@@ -436,7 +436,7 @@ def test_rr20_54_content_splits_cannot_collide():
     assert p1.plan_id != p2.plan_id      # pre-fix: identical ids
 
 
-def test_rr27_05_chained_new_file_ops_and_validator_shapes():
+def test_rr27_05_chained_new_file_ops_and_validator_shapes(sim_repo):
     """RR27-05 (fails pre-fix on both legs): (A) a new file created
     by operation 1 was never recorded — the SECOND operation on the
     same new file (header at (1,0), body appended at (2,1)) read
@@ -471,17 +471,21 @@ def test_rr27_05_chained_new_file_ops_and_validator_shapes():
     _, r2 = _apply_operations({"keep.py": ["a"]}, [op3])
     assert any("not in the target tree" in r for r in r2)
 
-    # Leg B: the validator shapes, exercised through the real
-    # simulate_plan validator loop's normalization — pinned at the
-    # loop's own semantics (a repo-less dry run is heavy; the unit
-    # under test is the return-shape contract)
-    def _normalize(res):
-        if res is None:
-            return []
-        if isinstance(res, str):
-            return [res]
-        return list(res)
+    # Leg B: the validator shapes THROUGH THE REAL LOOP (review
+    # residual — the first cut pinned a local mirror that proved
+    # nothing): None is a CLEAN pass (the stage passes, no
+    # 'validator raised' reason), a scalar string is ONE message
+    plan, _ = _plan(sim_repo)
+    rep_none = simulate_plan(
+        plan, sim_repo["git"],
+        validators=(("quiet", lambda p, t: None),))
+    assert rep_none.stage("cheap_validators").outcome == "pass"
+    assert not any("quiet" in r for r in rep_none.reasons)
 
-    assert _normalize(None) == []                       # clean pass
-    assert _normalize("syntax error") == ["syntax error"]  # one msg
-    assert _normalize(("a", "b")) == ["a", "b"]         # iterable
+    plan2, _ = _plan(sim_repo)
+    rep_str = simulate_plan(
+        plan2, sim_repo["git"],
+        validators=(("loud", lambda p, t: "one whole message"
+                     if "return 1" in t else None),))
+    assert rep_str.stage("cheap_validators").outcome == "fail"
+    assert any(r == "loud: one whole message" for r in rep_str.reasons)

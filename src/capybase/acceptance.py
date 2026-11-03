@@ -26,6 +26,11 @@ The core rules:
 from __future__ import annotations
 
 import math
+import re
+
+#: a duration spelling that parses (int/float digits, optional sign
+#: and decimal) — the numeric-string tolerance RR27-07's review added
+_NUMERIC_DURATION_RE = re.compile(r"^[-+]?\d+(\.\d+)?$")
 
 from dataclasses import dataclass, field
 
@@ -285,8 +290,14 @@ def evidence_envelope(outcome) -> list[OracleEvidence]:
             # RR27-07: timing telemetry can carry a non-finite float
             # (a toolchain's NaN clock) — int(nan) raised and took the
             # whole envelope down; a non-finite duration reads as no
-            # measurement
-            duration_ms=(lambda v: int(v) if isinstance(
-                v, (int, float)) and math.isfinite(v) else 0)(
+            # measurement. Review nit: a NUMERIC-STRING duration
+            # ('12') parsed under the old int(...) and must not
+            # silently read 0 — numeric strings coerce; anything else
+            # non-finite reads as no measurement
+            duration_ms=(lambda v: int(float(v)) if (
+                isinstance(v, (int, float)) and math.isfinite(v))
+                or (isinstance(v, str)
+                    and _NUMERIC_DURATION_RE.match(v.strip())
+                    and math.isfinite(float(v))) else 0)(
                 feats.get("syntax_duration_ms") or 0)))
     return ev

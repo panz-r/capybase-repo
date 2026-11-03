@@ -69,3 +69,11 @@ def test_rr27_07_failing_tests_stop_and_dropped_obligations_block_a():
     o_ok.validation = Mock(features={
         "syntax_passed": True, "syntax_duration_ms": 12.0})
     assert [e.duration_ms for e in evidence_envelope(o_ok)] == [12]
+    # review nit (fails pre-residual-fix): a NUMERIC-STRING duration
+    # parsed under the old int(...) and must not silently read 0
+    for v, want in (("12", 12), ("12.9", 12), ("nan", 0), ("x", 0)):
+        o_s = Mock()
+        o_s.validation = Mock(features={
+            "syntax_passed": True, "syntax_duration_ms": v})
+        assert [e.duration_ms
+                for e in evidence_envelope(o_s)] == [want], v

@@ -13,6 +13,8 @@ record — the pointer is not).
 
 from __future__ import annotations
 
+import math
+
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -50,10 +52,13 @@ class SpeculativeBranch:
         NEGATIVE would silently un-charge it — the tally is
         monotone, append-only like the journal it feeds."""
         resources = float(resources)
-        if resources < 0:
+        # RR27-12: NaN escapes every < comparison and poisoned the
+        # tally permanently (every later charge stayed NaN); inf is
+        # the same corruption. Non-finite refuses by name.
+        if resources < 0 or not math.isfinite(resources):
             raise ValueError(
-                f"negative charge {resources!r} refused — the "
-                "charge tally is monotone")
+                f"charge {resources!r} refused — the charge tally "
+                "is monotone and finite")
         self.charges += resources
 
 
@@ -122,49 +127,73 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         raise ValueError(
             f"the branch {branch.ref} is already closed — a "
             "double close would double-charge the ledger")
-    branch.closed = True
-    if counter_evidence:
-        spec_journal.append(
-            COUNTEREVIDENCE_FOUND, branch_ref=branch.ref,
-            detail=counter_evidence[:400],
-            resources=branch.charges)
-    else:
-        spec_journal.append(
-            DISCARDED, branch_ref=branch.ref,
-            detail="no counter-evidence",
-            resources=branch.charges)
-    wt_rm = _git(repo, "worktree", "remove", "--force",
-                 str(branch.worktree))
-    # RR-N-50 — history.py's law (libuv-0020's ENOSPC run left 288
-    # capybase-futureprobe-* dirs behind: the registration went, the
-    # directory stayed): a failed or partially-failed `git worktree
-    # remove` must not leak the directory. ALWAYS rmtree the path (a
-    # no-op when git succeeded), THEN prune — prune only clears the
-    # admin entry once the directory is gone from disk.
-    import shutil
-    shutil.rmtree(branch.worktree, ignore_errors=True)
-    if wt_rm.returncode != 0:
-        # the belt: a stale ADMIN entry (its directory already
-        # gone) is exactly what prune exists for
-        _git(repo, "worktree", "prune")
-    if keep_ref:
-        # the ADOPTION-CANDIDATE shape (S30-87): a CHANGED
-        # counterfactual's trajectory survives the teardown — the
-        # bookmark stays naming the adopted-trajectory tip (the
-        # worktree is still scratch and goes); the adoption seat
-        # consumes the ref, the all-fail cleanup deletes it
-        ref_rm = subprocess.CompletedProcess(args=(), returncode=0)
-    else:
-        ref_rm = _git(repo, "update-ref", "-d", branch.ref)
+    # RR27-12: the flag flips ONLY on a completed close. It used to
+    # flip BEFORE the journal append — a failed append (disk full,
+    # a lock) then leaked the worktree and ref FOREVER: the caller's
+    # belt retry (counterfactual_probe's except-BaseException close)
+    # hit the already-closed ValueError and gave up. With the flag
+    # late, a journal failure still tears down (the finally below),
+    # re-raises with closed still False, and the retry re-journals
+    # (the failed event never landed — no double charge) over an
+    # idempotent teardown.
+    try:
+        if counter_evidence:
+            spec_journal.append(
+                COUNTEREVIDENCE_FOUND, branch_ref=branch.ref,
+                detail=counter_evidence[:400],
+                resources=branch.charges)
+        else:
+            spec_journal.append(
+                DISCARDED, branch_ref=branch.ref,
+                detail="no counter-evidence",
+                resources=branch.charges)
+    finally:
+        # RR27-12: teardown ALWAYS runs — the record-first doctrine
+        # must not cost the resources when the record itself fails
+        wt_rm = _git(repo, "worktree", "remove", "--force",
+                     str(branch.worktree))
+        # RR-N-50 — history.py's law (libuv-0020's ENOSPC run left
+        # 288 capybase-futureprobe-* dirs behind: the registration
+        # went, the directory stayed): a failed or partially-failed
+        # `git worktree remove` must not leak the directory. ALWAYS
+        # rmtree the path (a no-op when git succeeded), THEN prune —
+        # prune only clears the admin entry once the directory is
+        # gone from disk.
+        import shutil
+        shutil.rmtree(branch.worktree, ignore_errors=True)
+        if wt_rm.returncode != 0:
+            # the belt: a stale ADMIN entry (its directory already
+            # gone) is exactly what prune exists for
+            _git(repo, "worktree", "prune")
+        # RR27-12 review residual: the REF deletion rides the finally
+        # too — a journal failure cleaned the worktree but left the
+        # bookmark until the caller's retry (probed: no update-ref
+        # ran on the failed close); the teardown is complete at this
+        # layer now, success or journal failure alike
+        if keep_ref:
+            # the ADOPTION-CANDIDATE shape (S30-87): a CHANGED
+            # counterfactual's trajectory survives the teardown —
+            # the bookmark stays naming the adopted-trajectory tip
+            # (the worktree is still scratch and goes); the adoption
+            # seat consumes the ref, the all-fail cleanup deletes it
+            ref_rm = subprocess.CompletedProcess(
+                args=(), returncode=0)
+        else:
+            ref_rm = _git(repo, "update-ref", "-d", branch.ref)
     if not Path(branch.worktree).exists():
-        # the worktree's now-empty parent is session scratch —
-        # prune it so the session root does not accumulate (gated
-        # on DISK TRUTH: post-fallback the directory may be gone
-        # via rmtree even when git's remove failed)
+        # RR27-12 re-claimed this parent rmdir as a shared-root
+        # EVICTION and was REJECTED — rmdir cannot delete a non-empty
+        # directory, so concurrent siblings were never evicted; the
+        # prune IS the pinned leave-no-trace law (RR-N-50: "the
+        # worktree AND its parent session dir leaked"; RR23-31's
+        # belt freeze asserts the same). The empty-instant race with
+        # a concurrent open is bounded by the opener's own
+        # mkdir(parents=True, exist_ok=True) before its worktree add.
         try:
             Path(branch.worktree).parent.rmdir()
         except OSError:
             pass
+    branch.closed = True
     return {"worktree_removed": not Path(branch.worktree).exists(),
             # RR20-69: the dummy success in the keep_ref shape must not
             # ALSO claim a deletion — the bookmark survives on disk, and

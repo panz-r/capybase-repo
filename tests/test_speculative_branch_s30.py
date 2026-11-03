@@ -299,3 +299,79 @@ def test_rr20_69_kept_ref_reports_not_deleted(tmp_path):
     assert r2 == {"worktree_removed": True,
                   "ref_deleted": True, "ref_kept": False}
     assert not _ref_exists(repo, b2.ref)
+
+
+def test_rr27_12_late_flag_journal_failure_retry_and_finite_charges(tmp_path):
+    """RR27-12 (Leg A + the NaN charge adopted — fails pre-fix; the
+    parent-eviction claim REJECTED under RR-N-50's standing pin):
+    (A) branch.closed flipped BEFORE the journal append — a failed
+    append (disk full, a lock) leaked the worktree and ref FOREVER:
+    the caller's belt retry (run_counterfactual's except-
+    BaseException close) hit the already-closed ValueError and gave
+    up (probe pre-fix verbatim). The flag flips only on a COMPLETED
+    close now: a journal failure still tears down (the finally), the
+    error re-raises with closed still False, and the retry re-
+    journals (the failed event never landed — no double charge) over
+    an idempotent teardown. (B) a NaN charge escapes every <
+    comparison and poisoned the tally permanently (every later
+    charge stayed NaN); non-finite refuses by name. The parent-rmdir
+    'eviction' claim is observation-false — rmdir cannot delete a
+    non-empty root, and the parent prune is RR-N-50's own pinned
+    leave-no-trace law."""
+    from unittest.mock import Mock
+    from capybase.speculative_branch import (
+        SpeculativeBranch, close_speculative_branch,
+    )
+
+    # Leg A: the flag is late — the failed close leaves closed=False
+    # (pre-fix: True) and the retry COMPLETES with exactly one event
+    branch = SpeculativeBranch(
+        ref="refs/capybase/spec/s1/0001", origin_oid="abc",
+        worktree=str(tmp_path / "wt_x"))
+    faulty = Mock()
+    faulty.append.side_effect = OSError("disk full")
+    with __import__("pytest").raises(OSError):
+        close_speculative_branch(Mock(), faulty, branch)
+    assert branch.closed is False            # pre-fix: True, sealed
+
+    # review residual (fails pre-residual-fix): a journal failure's
+    # teardown is COMPLETE — the ref deletion rides the finally too
+    # (the round's first cut cleaned the worktree but left the
+    # bookmark until a retry; a spy probe showed no update-ref ran)
+    repo2 = _repo(tmp_path)
+    seen2 = []
+    j2 = BridgedSpeculationJournal("s2", seen2.append)
+    b2 = open_speculative_branch(repo2, j2, _origin(repo2),
+                                 tmp_path / "spec2")
+    ref_existed = _ref_exists(repo2, b2.ref)
+    faulty2 = Mock()
+    faulty2.append.side_effect = OSError("disk full")
+    with __import__("pytest").raises(OSError):
+        close_speculative_branch(repo2, faulty2, b2)
+    assert ref_existed and not _ref_exists(repo2, b2.ref)
+    assert not Path(b2.worktree).exists()
+
+    good = Mock()
+    report = close_speculative_branch(Mock(), good, branch)
+    assert branch.closed is True
+    assert good.append.call_count == 1       # one event, no double
+    assert report["worktree_removed"] is True
+
+    # a successful close journals exactly once (control — the
+    # record-first doctrine stands)
+    b2 = SpeculativeBranch(ref="r2", origin_oid="o",
+                           worktree=str(tmp_path / "wt_y"))
+    j2 = Mock()
+    close_speculative_branch(Mock(), j2, b2, counter_evidence="ev")
+    assert j2.append.call_count == 1 and b2.closed is True
+    with __import__("pytest").raises(ValueError, match="already closed"):
+        close_speculative_branch(Mock(), j2, b2)
+
+    # Leg B: non-finite charges refuse; the tally stays honest
+    b3 = SpeculativeBranch(ref="r3", origin_oid="o", worktree="/tmp/z")
+    for bad in (float("nan"), float("inf"), -1.0):
+        with __import__("pytest").raises(ValueError, match="refused"):
+            b3.charge(bad)
+    b3.charge(1.5)
+    b3.charge(2.5)
+    assert b3.charges == 4.0
