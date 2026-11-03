@@ -33859,9 +33859,18 @@ attach_brief_advisory(prompt, _brief, _window)
             str(getattr(c, "provenance", "") or "").startswith(
                 "deterministic_source")
             for _u, c in accepted)
+        # R28-F1: a deterministic candidate on a WHOLE-FILE unit
+        # (the f1 takeover's) is a whole-side take whose drops are
+        # the side's OWN edits (sqlite-0091 died at 0.6667 under the
+        # 0.70 model bar); unit-level stamped takes keep 0.70.
+        _whole_file_take = bool(accepted) and all(
+            (getattr(u, "unit_kind", "") == "whole_file"
+             or getattr(u, "marker_span", None) is None)
+            and str(getattr(c, "model_name", "") or "") == "deterministic"
+            for u, c in accepted)
         _floor_bar = (
             None if _all_drs or _context_merge
-            else 0.20 if _designed_take else 0.70)
+            else 0.20 if _designed_take or _whole_file_take else 0.70)
         if accepted and (_floor_bar is not None or _context_merge):
             try:
                 from capybase.merge_intent import scaffold_presence

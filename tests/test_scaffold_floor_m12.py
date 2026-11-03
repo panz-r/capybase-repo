@@ -629,3 +629,124 @@ def test_s31_d2_conflict_content_metrics():
                  ">>>>>>> B\n")
     assert conflict_union_presence(
         mk_shared, "shared();\nx();\ny();\n") == 1.0
+
+
+def _r28f1_shapes():
+    """R28-F1's probe fixtures: 25 blanks, one hunk, 9 unique scaffold
+    lines in-window, 25 blanks — a take dropping three of the nine
+    measures exactly 0.6667 (sqlite-0091's shape; the min-lines law
+    forbids smaller denominators)."""
+    lines = [f"L{i} = {i}" for i in range(1, 10)]
+    marked = ("\n" * 25 + "<<<<<<<\nside a\n=======\nside b\n>>>>>>>\n"
+              + "\n".join(lines) + "\n" + "\n" * 25)
+    take = marked.replace(
+        "<<<<<<<\nside a\n=======\nside b\n>>>>>>>\n", "side b\n") \
+        .replace("L2 = 2\n", "").replace("L5 = 5\n", "") \
+        .replace("L8 = 8\n", "")
+    assert scaffold_presence(marked, take) == 0.6666666666666666
+    return marked, take
+
+
+def _r28f1_unit(kind, span, marked):
+    return ConflictUnit(
+        session_id="s", step_index=1, path="m.py", language="python",
+        unit_id="m.py:x", unit_kind=kind, marker_span=span,
+        base=ConflictSide(label="BASE", text="side a"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="side a"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="side b"),
+        original_worktree_text=marked)
+
+
+def _r28f1_cand(model, prov, text):
+    return CandidateResolution(
+        candidate_id="c1", unit_id="m.py:x", model_name=model,
+        prompt_version="deterministic_near_one_sided",
+        resolved_text=text, provenance=prov)
+
+
+def test_rr28_f1_whole_side_takeover_joins_the_designed_take_bar():
+    """R28-F1 (fails pre-fix): the floor's bar class follows the
+    LANDING'S SHAPE, not the provenance string — a DETERMINISTIC
+    candidate on a WHOLE-FILE unit (marker_span None, the exact unit
+    the f1 takeover constructs) is a whole-side take whose scaffold
+    drops are the SIDE'S OWN EDITS. sqlite-0091 (TRIAL-R28): the f1
+    replayed take — proven building by the machinery's own whole-side
+    probe — ate the 0.70 MODEL bar via its deterministic_structural
+    stamp, lost at 0.6667 on a windowed-line sliver, and the case
+    died markers-left with the winning shape in hand. The take at
+    0.6667 now passes the 0.20 designed-take bar and the write lands.
+    deterministic_structural is ALSO stamped by unit-level mechanisms
+    (structural_resolve, step_shape/pattern reuse) whose scaffold
+    drops ARE suspicious — only the whole-file landing joins."""
+    marked, take = _r28f1_shapes()
+    import tempfile
+    orch = _orch(Path(tempfile.mkdtemp(prefix="r28f1-victim-")), "r28f1-v")
+    result = StepResult(step_index=1)
+    orch._write_and_stage(
+        "m.py", take, result,
+        accepted=[(_r28f1_unit("whole_file", None, marked),
+                   _r28f1_cand("deterministic",
+                               "deterministic_structural", take))])
+    # the take LANDS: no floor event, the file written (pre-fix: the
+    # floor fired at share 0.6667 and the escalated original restored)
+    assert result.escalated is not True
+    assert _events(orch, "semantic_assurance_floor") == []
+    assert len(_events(orch, "file_written")) == 1
+    assert (Path(orch.git.repo) / "m.py").read_text() == take
+
+
+def test_rr28_f1_the_alien_take_still_refuses_at_the_take_bar():
+    """R28-F1 control: the 0.20 take bar still catches the wrong-file
+    shape — a whole-file deterministic take at share ~0.0 refuses and
+    the conflicted original is restored (the floor's founding class,
+    protected for takes too)."""
+    marked, _take = _r28f1_shapes()
+    alien = "x = 1\n"
+    import tempfile
+    orch = _orch(Path(tempfile.mkdtemp(prefix="r28f1-alien-")), "r28f1-a")
+    result = StepResult(step_index=1)
+    orch._write_and_stage(
+        "m.py", alien, result,
+        accepted=[(_r28f1_unit("whole_file", None, marked),
+                   _r28f1_cand("deterministic",
+                               "deterministic_structural", alien))])
+    assert result.escalated is True
+    ev = _events(orch, "semantic_assurance_floor")
+    assert len(ev) == 1 and ev[0]["share"] == 0.0
+    assert _events(orch, "file_written") == []
+    assert (Path(orch.git.repo) / "m.py").read_text() == marked
+
+
+def test_rr28_f1_model_merges_and_unit_level_structural_keep_070():
+    """R28-F1 controls (green both sides): a MODEL merge at 0.6667 on
+    a whole-file unit still refuses at the 0.70 bar, and a
+    deterministic STRUCTURAL candidate at 0.6667 on a UNIT-LEVEL unit
+    (marker_span set) still refuses — the shape guard's necessity:
+    the same provenance string rides unit-level mechanisms whose
+    scaffold drops ARE suspicious. And the designed_source family's
+    own semantics stand (a source take at 0.0 refuses at 0.20)."""
+    marked, take = _r28f1_shapes()
+    alien = "x = 1\n"
+    import tempfile
+    for tag, unit, cand, buf in (
+            ("model-merge-whole-file",
+             _r28f1_unit("whole_file", None, marked),
+             _r28f1_cand("llm", "llm", take), take),
+            ("unit-level-structural",
+             _r28f1_unit("text_marker_block", (26, 30), marked),
+             _r28f1_cand("deterministic",
+                         "deterministic_structural", take), take),
+            ("source-take-alien",
+             _r28f1_unit("whole_file", None, marked),
+             _r28f1_cand("deterministic",
+                         "deterministic_source_replayed_only", alien),
+             alien)):
+        orch = _orch(Path(tempfile.mkdtemp(prefix=f"r28f1-{tag}-")),
+                     "r28f1-c")
+        result = StepResult(step_index=1)
+        orch._write_and_stage("m.py", buf, result,
+                              accepted=[(unit, cand)])
+        ev = _events(orch, "semantic_assurance_floor")
+        assert result.escalated is True, tag
+        assert len(ev) == 1 and ev[0]["check"] == "scaffold_floor", tag
+        assert _events(orch, "file_written") == [], tag
