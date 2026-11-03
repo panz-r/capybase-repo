@@ -339,3 +339,66 @@ def test_rr20_70_multiline_change_not_false_flagged_as_revert():
                        "}\n")
     ok2, dropped2 = obligations_satisfied(obls2, resolved_revert)
     assert not ok2 and any("reverted to base" in d for d in dropped2)
+
+
+def test_rr27_11_malformed_refined_falls_back_and_whole_line_scoping_stands():
+    """RR27-11 (Leg A + the None door adopted — fails pre-fix; Leg B
+    part 1 REJECTED OBSERVATION-FALSE): (A) extract_obligations'
+    contract says NEVER RAISES, but the refined unpack was bare — a
+    dict/wrong-length/str/int refined_sides crashed it (probe
+    pre-fix: ValueError 'too many values to unpack'). Only a
+    3-element list/tuple refines; every other shape falls back to
+    the raw side texts. (None) obligations_satisfied(None) reads as
+    no lines instead of AttributeError.
+
+    LEG B part 1 (file-wide revert false alarm) REJECTED: the
+    report's own probe does not reproduce — `present` holds whole
+    STRIPPED LINES, so a comment prefix ('# note: default timeout =
+    30') can never equal 'timeout = 30' (live: (True, [])). The
+    reproducible shape needs the old line as an EXACT whole line
+    elsewhere — and that input is byte-identical, at this layer, to
+    a GENUINE revert (the model keeping base at the site): the
+    function sees only the resolved text, no spans. Pardoning the
+    duplicate shape would blind the genuine-revert detection this
+    check exists for (pinned by test_validator_flags_reverted_
+    edit); the conservative direction stands, frozen here."""
+    from unittest.mock import Mock
+    from capybase.obligations import (
+        Obligations, SideObligations, extract_obligations,
+        obligations_satisfied,
+    )
+
+    # Leg A: every malformed shape extracts (pre-fix: crash on the
+    # dict) — fallback to raw texts, empty obligations for empties
+    for shape in ({"current": "a", "base": "b", "replayed": "c",
+                   "extra": "d"},
+                  ["x"], "cbr", 7, None):
+        unit = Mock(refined_sides=shape,
+                    base=Mock(text="b\n"), current=Mock(text="c\n"),
+                    replayed=Mock(text="r\n"))
+        o = extract_obligations(unit)      # never raises
+        assert isinstance(o, Obligations)
+    # a WELL-FORMED refined triple still refines (control: the
+    # replace is classified as CHANGED, per _side_obligations' law)
+    unit3 = Mock(refined_sides=("c", "b", "r"),
+                 base=Mock(text="other\n"), current=Mock(text="c"),
+                 replayed=Mock(text="r"))
+    o3 = extract_obligations(unit3)
+    assert o3.current.changed == [("b", "c")]
+
+    # the None door
+    obls = Obligations(current=SideObligations(
+        changed=[("x = 1", "x = 2")]),
+        replayed=SideObligations())
+    assert obligations_satisfied(obls, None) == (True, [])
+
+    # Leg B freeze: whole-line scoping — the report's comment-prefix
+    # example NEVER trips; the genuine revert still catches
+    obls2 = Obligations(
+        current=SideObligations(changed=[("timeout = 30",
+                                          "timeout = 45")]),
+        replayed=SideObligations(changed=[("timeout = 30",
+                                           "timeout = 90")]))
+    composite = "timeout = min(45, 90)\n# note: default timeout = 30"
+    assert obligations_satisfied(obls2, composite) == (True, [])
+    assert obligations_satisfied(obls2, "timeout = 30")[0] is False

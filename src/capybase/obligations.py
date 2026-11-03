@@ -116,7 +116,12 @@ def extract_obligations(unit: "object") -> Obligations:
         refined = unit.refined_sides
     except (AttributeError, TypeError):
         pass
-    if refined is not None:
+    # RR27-11: the contract above says NEVER RAISES — a malformed
+    # refined_sides (a dict, a wrong-length sequence) crashed the
+    # bare unpack; anything but a 3-element list/tuple falls back to
+    # the raw side texts (the refinement is an optimization, not a
+    # precondition).
+    if isinstance(refined, (list, tuple)) and len(refined) == 3:
         current, base, replayed = refined
     else:
         base = _text(unit, "base")
@@ -181,7 +186,9 @@ def obligations_satisfied(
     obligations the resolution failed to carry (for the validator's message and
     the review bundle). Empty obligations impose no requirement.
     """
-    resolved_lines = resolved.splitlines()
+    # RR27-11: None reads as no lines (the never-raise posture of
+    # the extraction door above)
+    resolved_lines = (resolved or "").splitlines()
     present = {ln.strip() for ln in resolved_lines if ln.strip()}
     dropped: list[str] = []
 
