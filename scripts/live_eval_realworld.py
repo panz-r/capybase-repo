@@ -454,6 +454,21 @@ _PREPARE_DIAG: dict[str, dict] = {}
 #: dying pre-session. Env-overridable (the PASS_THRESHOLD precedent).
 _PREPARE_SOFT_WALL = int(
     os.environ.get("CAPYBASE_PREPARE_SOFT_WALL", "900"))
+
+#: R34-F2: the toolchain-era probe's walls. php-0102/0129 burned their
+#: ENTIRE case wall inside the probe (2287s/2289s, phase=toolchain_probe,
+#: no session, no model call): _run_shell_tree ran the gate with
+#: timeout=None, re-entering the same configure re-exec chain the
+#: prepare soft wall had just loop-killed. Per-RUN wall (one pristine
+#: side's incremental build is minutes on a warm tree at most) plus a
+#: per-PHASE wall across the three sides; a wall breach degrades to the
+#: existing per-side rc=None error path (toolchain_dead stays False, the
+#: case runs normally). Env-overridable (the PREPARE_SOFT_WALL
+#: precedent).
+_TOOLCHAIN_PROBE_RUN_WALL = int(
+    os.environ.get("CAPYBASE_TOOLCHAIN_PROBE_RUN_WALL", "600"))
+_TOOLCHAIN_PROBE_PHASE_WALL = int(
+    os.environ.get("CAPYBASE_TOOLCHAIN_PROBE_PHASE_WALL", "900"))
 _REBASE_DIAG: dict[str, dict] = {}
 # Sprint-20 S20.2: toolchain-era preflight cache (case_id -> probe dict,
 # None when no usable gate). Populated on the first run of a case; the
@@ -2883,19 +2898,35 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                 or C_BUILD_COMMANDS.get(case.dataset, ""))
     if not gate or gate == "true":
         return None
+    # R34-F2: a prepare phase that loop-killed (the S30-240 configure
+    # re-exec class) left the tree's gate unprobeable BY CONSTRUCTION —
+    # re-running it can only re-enter the same loop. Skip to the
+    # degraded session (which owns the case from there); the skip is
+    # recorded for the census.
+    _prep_diag = _PREPARE_DIAG.get(case.id) or {}
+    if _prep_diag.get("timed_out") or _prep_diag.get("loop_killed"):
+        return {"skipped": "prepare_loop_killed",
+                "prepare_rc": _prep_diag.get("rc")}
     target = repo / case.path
     if not target.exists():
         return None
     saved = target.read_bytes()
     probes: dict[str, dict] = {}
+    _probe_t0 = time.time()
     try:
         for name, text in (("current", case.current),
                            ("replayed", case.replayed),
                            ("oracle", case.expected_resolved)):
             target.write_text(text, encoding="utf-8")
+            if time.time() - _probe_t0 > _TOOLCHAIN_PROBE_PHASE_WALL:
+                probes[name] = {
+                    "rc": None, "sig": [], "dep_errors": False,
+                    "error": "probe phase wall exceeded",
+                }
+                continue
             try:
                 proc = _run_shell_tree(gate, cwd=str(repo),
-                                       timeout=None)
+                                       timeout=_TOOLCHAIN_PROBE_RUN_WALL)
                 out = (proc.stderr or "") + (proc.stdout or "")
                 probes[name] = {
                     "rc": proc.returncode,
@@ -2933,7 +2964,7 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                         ("replayed", case.replayed)):
                     target.write_text(text, encoding="utf-8")
                     tp = _run_shell_tree(cmd, cwd=str(repo),
-                                         timeout=None)
+                                         timeout=_TOOLCHAIN_PROBE_RUN_WALL)
                     out = (tp.stderr or "") + (tp.stdout or "")
                     if "No rule to make target" in out:
                         _suffix_ok = False
