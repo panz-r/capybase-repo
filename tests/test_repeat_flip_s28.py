@@ -292,3 +292,43 @@ def test_promote_copies_the_evidence_fields():
     assert kept.compiles is True
     assert kept.harness_builds == best.harness_builds
     assert kept.ship_gate_unproven is False
+
+
+# ---------------------------------------------------------------------------
+# R32-F1: the non-escalated oracle-identity door (S28-265's sibling)
+# ---------------------------------------------------------------------------
+
+def test_r32f1_non_escalated_identity_reads_gu():
+    """sqlite-0058 (TRIAL-R32): the shipped buffer byte-identical to
+    the oracle (zero unified diff), marker-free, NOT escalated — the
+    harness build failed and the oracle probe read UNDECIDABLE. The
+    tail called it ORACLE_DIVERGENT, a divergence that does not exist;
+    the sibling door reads the environment's class (GU) with a stamped
+    reason. Fails pre-fix at ORACLE_DIVERGENT."""
+    _M._UNVERIFIED_RELABEL = True
+    try:
+        r = _row(escalated=False, compiles=False, marker_free=True,
+                 matches_oracle=1.0, oracle_builds=None)
+        assert _M._verdict_chain(r) == "GATE_UNAVAILABLE"
+        assert "oracle-identity" in (r.reason or "")
+        # the identity bar: 0.95 (the relabel band) is NOT identity
+        r_mid = _row(escalated=False, compiles=False, marker_free=True,
+                     matches_oracle=0.95, oracle_builds=None)
+        assert _M._verdict_chain(r_mid) == "ORACLE_DIVERGENT"
+        # markers left is not this door's class
+        r_markers = _row(escalated=False, compiles=False,
+                         marker_free=False, matches_oracle=1.0,
+                         oracle_builds=None)
+        assert _M._verdict_chain(r_markers) == "ORACLE_DIVERGENT"
+        # an oracle that FAILS the same gate keeps the existing
+        # False-doors' jurisdiction (marker-free >= 0.95 under the
+        # relabel reads UNVERIFIED there — this door must not touch it)
+        r_false = _row(escalated=False, compiles=False, marker_free=True,
+                       matches_oracle=0.96, oracle_builds=False)
+        assert _M._verdict_chain(r_false) == "UNVERIFIED"
+        # the escalated identity door is unchanged (its own pin above)
+        r_esc = _row(escalated=True, marker_free=True,
+                     matches_oracle=0.998, oracle_builds=None)
+        assert _M._verdict_chain(r_esc) == "GATE_UNAVAILABLE"
+    finally:
+        _M._UNVERIFIED_RELABEL = False

@@ -29,6 +29,9 @@ Two members:
 
 from __future__ import annotations
 
+from capybase.merge_intent import FULL_FILE_DOMINANCE_FRACTION
+
+_DOMINANCE_FRACTION = FULL_FILE_DOMINANCE_FRACTION
 _LOSSY_BAR = 0.5
 
 
@@ -169,3 +172,187 @@ def composition_fallback(
         return (None, "composition_lossy_no_era_vote", payload)
     payload["era_vote"] = vote
     return (wholesale, "composition_lossy_wholesale_fallback", payload)
+
+
+def intent_contradiction_due(accepted, buffer, era_evidence,
+                             model_id) -> dict | None:
+    """R32-F2: the intent-contradiction facts, or None when not due.
+
+    The fire-surface census (R29/R30/R32, 75 union-observed files)
+    found the discriminator: a buffer that dropped the union's
+    majority (conflict_union_presence < 0.5 — the landing took the
+    LOW-churn side) is RIGHT nine times of ten — UNLESS the file's era
+    vote names the LOW-churn side while the HIGH side's churn is
+    dominant (>= FULL_FILE_DOMINANCE_FRACTION x base lines). Old-era
+    evidence cannot see a deliberate rewrite (the rewrite IS the era
+    change), so that conjunction is the one in-session signature of a
+    genuinely open intent question (duckdb-0143: era 12-0 replayed at
+    churn 183 vs current's dominant 993/1575; the human kept the
+    rewrite, 0.8855 in hand, and the deterministic stack took replayed
+    verbatim, 0.5747). Every leg is required: a model candidate
+    (model_name == the configured model id) means the model seat was
+    already consulted; union >= 0.5 or an era vote naming the HIGH
+    side is the census's nine-right-of-ten class and never fires."""
+    if not accepted or era_evidence is None:
+        return None
+    if any(str(getattr(c, "model_name", "") or "") == model_id
+           for _u, c in accepted):
+        return None
+    vote = era_evidence.get("vote")
+    if vote not in ("current", "replayed"):
+        return None
+    cur = float(era_evidence.get("cur_churn", 0) or 0)
+    rep = float(era_evidence.get("rep_churn", 0) or 0)
+    if cur == rep:
+        return None
+    high, low = ("current", "replayed") if cur > rep else (
+        "replayed", "current")
+    high_churn, low_churn = max(cur, rep), min(cur, rep)
+    if vote != low:
+        return None
+    base_lines = len(
+        (accepted[0][0].original_worktree_text or "").splitlines())
+    if high_churn < _DOMINANCE_FRACTION * max(base_lines, 1):
+        return None
+    from capybase.merge_intent import conflict_union_presence
+    original = accepted[0][0].original_worktree_text or ""
+    share = conflict_union_presence(original, buffer)
+    if share is None or share >= _LOSSY_BAR:
+        return None
+    return {
+        "vote": vote, "high_side": high, "low_side": low,
+        "high_churn": round(high_churn, 1),
+        "low_churn": round(low_churn, 1),
+        "base_lines": base_lines,
+        "union_share": round(share, 4),
+    }
+
+
+def intent_contradiction_consult(orch, path, accepted, buffer):
+    """R32-F2: run the consult at the write seat. Returns
+    (replacement_buffer_or_None, event_name, payload) or None when not
+    due/declined before asking. One bounded DecisionQuestion (the
+    empty-side fork's wire pattern); a confident take_rewrite replaces
+    the buffer with the deterministic wholesale HIGH-side construction
+    (no new merge machinery — the construction and the floor already
+    exist); decline/NONE/not-ready keeps today's buffer. Latched once
+    per path; journaled both ways; never raises into the write."""
+    if not getattr(orch.config.features,
+                   "intent_contradiction_consult", False):
+        return None
+    model_id = str(getattr(orch.config.model, "model", "") or "")
+    facts = intent_contradiction_due(accepted, buffer,
+                                     (getattr(orch, "_step_file_era",
+                                              None) or {}).get(path),
+                                     model_id)
+    if facts is None:
+        return None
+    tried = getattr(orch, "_intent_consult_tried", None)
+    if tried is None:
+        tried = orch._intent_consult_tried = set()
+    if path in tried:
+        return None
+    tried.add(path)
+    rewrite = f"take_rewrite_{facts['high_side']}"
+    keep = "keep_deterministic_answer"
+    state = [
+        "fork: a deterministic resolution landed the LOW-churn side of "
+        "a conflict file whose other side is a dominant rewrite",
+        f"file: {path}; base {facts['base_lines']} lines; the rewrite "
+        f"side ({facts['high_side']}) churned {facts['high_churn']} "
+        f"lines, the landed side ({facts['low_side']}) churned "
+        f"{facts['low_churn']}",
+        f"the file-era evidence (API-era hits) voted for the LANDED "
+        f"LOW-churn side — but era hits measure the file's OLD era; a "
+        f"deliberate rewrite IS the era change and cannot match them",
+        f"the landed buffer preserves only {facts['union_share']} of "
+        f"the two sides' conflict-region union",
+    ]
+    payload = {"check": "intent_contradiction", **facts}
+    try:
+        from capybase.decisions import (
+            DecisionQuestion, ask_question, build_client)
+        question = DecisionQuestion(
+            text=(
+                "A rebase conflict resolved deterministically to the "
+                "barely-changed side, while the other side rewrote the "
+                "file wholesale (a dominant churn). The era evidence "
+                "favors the barely-changed side — but era hits measure "
+                "the OLD API era and cannot see a deliberate rewrite. "
+                "Judge from the state which intent should govern the "
+                "file. If the right resolution requires weaving BOTH "
+                "sides (a real merge), answer NONE_OF_THE_ABOVE — a "
+                "merge is not expressible at this fork."),
+            options=[rewrite, keep],
+            criteria_descriptions={
+                rewrite: (
+                    f"Take the rewrite side ({facts['high_side']}) "
+                    f"wholesale: the file becomes that side's text; the "
+                    f"landed side's {facts['low_churn']}-churn edits "
+                    f"are discarded. The take then walks the normal "
+                    f"acceptance machinery (verification, the "
+                    f"build/test ship gate)."),
+                keep: (
+                    "Keep today's deterministic answer exactly as it "
+                    "stands (the low-churn side's landing)."),
+            },
+            context=state,
+            allow_none=True,
+            key="intent_contradiction_wholesale_rewrite",
+        )
+        client = getattr(orch, "_intent_consult_client", None)
+        if client is None:
+            client = orch._intent_consult_client = build_client(
+                getattr(orch.config, "systemone", None))
+        outcome = ask_question(client, question, unit_key=path)
+        payload["asked"] = True
+        if (outcome is not None and outcome.ok
+                and outcome.answer is not None):
+            payload["choice"] = outcome.answer.choice
+            payload["probabilities"] = getattr(
+                outcome.answer, "probabilities", None)
+        else:
+            payload["choice"] = None
+    except Exception as exc:  # noqa: BLE001 — fail-open, never the write
+        payload.update({"asked": False, "error": str(exc)[:200]})
+        return (None, "intent_contradiction_declined", payload)
+    if payload.get("choice") == rewrite:
+        # R33-CERT (the 0143 live runs): the landed units may be a
+        # take's constructed whole-file units carrying only the TAKEN
+        # side — the unit construction reads None (kept live) or, worse,
+        # splices an EMPTY side text into the span and builds a gutted
+        # file. The AUTHORITATIVE whole-file source for a side is the
+        # extraction-time stash (_step_file_sides — the era-vote site's
+        # pristine _true_stage_sides), then the live stages, then the
+        # unit construction. The kept payload carries each source's
+        # length so a blind kept is diagnosable from the journal.
+        _src = {}
+        wholesale = None
+        try:
+            wholesale = ((getattr(orch, "_step_file_sides", None)
+                          or {}).get(path, {})
+                         .get(facts["high_side"])) or None
+            _src["stash"] = len(wholesale or "")
+        except Exception as exc:  # noqa: BLE001 — fail-open
+            _src["stash"] = f"err:{str(exc)[:60]}"
+        if not (wholesale or "").strip():
+            wholesale = None
+            try:
+                sides, _base = orch._micro_stage_sides(path)
+                wholesale = (sides or {}).get(
+                    facts["high_side"]) or None
+                _src["stages"] = len(wholesale or "")
+            except Exception as exc:  # noqa: BLE001
+                _src["stages"] = f"err:{str(exc)[:60]}"
+        if not (wholesale or "").strip():
+            wholesale = _wholesale_side_buffer(accepted,
+                                               facts["high_side"])
+            _src["units"] = len(wholesale or "")
+        payload["sources"] = _src
+        payload["buffer_len"] = len(buffer or "")
+        if (wholesale or "").strip() and wholesale != buffer:
+            payload["action"] = "wholesale_rewrite"
+            return (wholesale,
+                    "intent_contradiction_rewrite_taken", payload)
+    payload["action"] = "kept_deterministic"
+    return (None, "intent_contradiction_declined", payload)

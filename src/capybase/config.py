@@ -1210,6 +1210,10 @@ class FeaturesConfig(BaseModel):
     # the arm — _accept_empty_side_winner + the ship gate stay the
     # acceptance authority (decisions are evidence, never authority).
     empty_side_decision: bool = False
+    # R32-F2: the intent-contradiction consult — one bounded decision
+    # question when a deterministic small-side take lands against a
+    # dominant rewrite the era vote contradicts (duckdb-0143's class).
+    intent_contradiction_consult: bool = False
     # S30-DECISION-SEATS B: the conflict-shape gate — when a HARD-
     # validated candidate's risk rejection is exclusively the three
     # preservation heuristics (both_sides_represented /

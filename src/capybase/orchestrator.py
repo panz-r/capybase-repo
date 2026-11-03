@@ -19423,6 +19423,18 @@ attach_brief_advisory(prompt, _brief, _budget)
                              "cur_churn": round(_evd["cur_churn"], 1),
                              "rep_churn": round(_evd["rep_churn"], 1)},
                             step_index=self.step, path=path)
+                        # R32-F2: the pristine whole-file side texts at
+                        # extraction time — the intent-contradiction
+                        # consult's authoritative wholesale source (the
+                        # stages may be consumed by write time).
+                        try:
+                            _sides, _b = _true_stage_sides(self.git, path)
+                            _fs = getattr(self, "_step_file_sides", None)
+                            if _fs is None:
+                                _fs = self._step_file_sides = {}
+                            _fs.setdefault(path, dict(_sides or {}))
+                        except Exception:  # noqa: BLE001 — advisory
+                            pass
             except Exception:  # noqa: BLE001 — S28-372: advisory telemetry
                 pass
             # Phase-1 whole-file fast path (wholesale-rewrite files): when
@@ -33829,7 +33841,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # vote's wholesale side replaces it (model merges exempt —
         # the law: composition_guard.composition_fallback).
         from capybase.composition_guard import (
-            composition_fallback, scaffold_floor_bars)
+            composition_fallback, intent_contradiction_consult,
+            scaffold_floor_bars)
         _fb = composition_fallback(
             buffer, accepted,
             (getattr(self, "_step_file_era", None) or {}).get(path))
@@ -33839,6 +33852,19 @@ attach_brief_advisory(prompt, _brief, _window)
                 buffer = _fb_buf
             self.journal.emit(_fb_ev, _fb_payload,
                               step_index=self.step, path=path)
+        # R32-F2: THE INTENT-CONTRADICTION CONSULT — a deterministic
+        # small-side take against a dominant rewrite the era vote
+        # contradicts is the one in-session intent question (the law:
+        # composition_guard.intent_contradiction_consult).
+        if accepted:
+            _ic = intent_contradiction_consult(self, path, accepted,
+                                               buffer)
+            if _ic is not None:
+                _ic_buf, _ic_ev, _ic_payload = _ic
+                if _ic_buf is not None:
+                    buffer = _ic_buf
+                self.journal.emit(_ic_ev, _ic_payload,
+                                  step_index=self.step, path=path)
         # The bar taxonomy (the S30-142/144 two-bar rule, the S30-175b
         # context-merge exemption, R28-F1's whole-file class) lives in
         # composition_guard.scaffold_floor_bars — the law text too.

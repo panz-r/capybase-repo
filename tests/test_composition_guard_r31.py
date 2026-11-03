@@ -285,3 +285,187 @@ def test_r31_the_moved_bar_taxonomy_is_behavior_identical():
     bar, _ = scaffold_floor_bars(
         [(unit_h, _r28f1_cand("deletion_respect_swap", "drs", take))])
     assert bar is None
+
+
+# -- R32-F2: the intent-contradiction consult ------------------------------
+
+from types import SimpleNamespace  # noqa: E402
+
+from capybase.composition_guard import (  # noqa: E402
+    intent_contradiction_due)
+
+
+def _r32f2_world():
+    """A duckdb-0143-shaped file: filler base, one hunk whose current
+    side is a 40-line rewrite block and whose replayed side is a 5-line
+    touch; the era evidence names the LOW side; the buffer is the
+    low-side take."""
+    cur_block = "\n".join(f"  rewrite_line_{i}();" for i in range(40))
+    rep_block = "\n".join(f"  touch_{i};" for i in range(5))
+    filler = "\n".join(f"filler {i}" for i in range(60))
+    original = (filler + "\n<<<<<<<\n" + cur_block
+                + "\n=======\n" + rep_block + "\n>>>>>>>\n")
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="m.cpp", language="cpp",
+        unit_id="m.cpp:1:0", marker_span=(60, 107),
+        base=ConflictSide(label="BASE", text="old\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text=cur_block + "\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text=rep_block + "\n"),
+        original_worktree_text=original)
+    take = original.replace(
+        "<<<<<<<\n" + cur_block + "\n=======\n" + rep_block
+        + "\n>>>>>>>\n", rep_block + "\n")
+    cand = CandidateResolution(
+        candidate_id="c0", unit_id="m.cpp:1:0", model_name="structural",
+        prompt_version="v", resolved_text=rep_block + "\n")
+    era = {"vote": "replayed", "cur_hits": 0, "rep_hits": 12,
+           "cur_churn": 40.0, "rep_churn": 5.0}
+    return unit, cand, era, original, take, cur_block
+
+
+def test_r32f2_the_due_law_fires_on_the_contradiction():
+    unit, cand, era, original, take, _ = _r32f2_world()
+    facts = intent_contradiction_due(
+        [(unit, cand)], take, era, model_id="fake")
+    assert facts is not None
+    assert facts["high_side"] == "current"
+    assert facts["vote"] == "replayed"
+    assert facts["union_share"] < 0.5
+
+
+def test_r32f2_neither_leg_fires_alone():
+    unit, cand, era, original, take, cur_block = _r32f2_world()
+    union = original.replace(
+        "<<<<<<<\n" + cur_block + "\n=======\n"
+        + "\n".join(f"  touch_{i};" for i in range(5)) + "\n>>>>>>>\n",
+        cur_block + "\n" + "\n".join(
+            f"  touch_{i};" for i in range(5)) + "\n")
+    # union >= 0.5: the census's right-9-of-10 class, never fires
+    assert intent_contradiction_due(
+        [(unit, cand)], union, era, model_id="fake") is None
+    # era vote names the HIGH side: never fires
+    assert intent_contradiction_due(
+        [(unit, cand)], take,
+        {**era, "vote": "current"}, model_id="fake") is None
+    # a model candidate means the model seat was already consulted
+    llm = CandidateResolution(
+        candidate_id="c1", unit_id="m.cpp:1:0", model_name="fake",
+        prompt_version="v", resolved_text=take)
+    assert intent_contradiction_due(
+        [(unit, llm)], take, era, model_id="fake") is None
+    # a non-dominant rewrite is not the contradiction class
+    assert intent_contradiction_due(
+        [(unit, cand)], take,
+        {**era, "cur_churn": 10.0}, model_id="fake") is None
+
+
+def test_r32f2_the_wiring_victim_takes_the_rewrite(tmp_path, monkeypatch):
+    """A confident take_rewrite replaces the landed low-side take with
+    the deterministic wholesale HIGH-side construction (duckdb-0143's
+    answer was the rewrite, in hand the whole time). Fails pre-fix."""
+    unit, cand, era, original, take, cur_block = _r32f2_world()
+    orch = _orch(tmp_path, "r32f2-victim")
+    orch.config.features.intent_contradiction_consult = True
+    orch._step_file_era = {"m.cpp": era}
+
+    def _fake_ask(client, question, unit_key=None):
+        return SimpleNamespace(
+            ok=True,
+            answer=SimpleNamespace(
+                choice="take_rewrite_current", probabilities=None))
+    import capybase.decisions as _dec
+    monkeypatch.setattr(_dec, "ask_question", _fake_ask)
+    orch._write_and_stage(
+        "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])
+    evs = _events(orch, "intent_contradiction_rewrite_taken")
+    assert len(evs) == 1 and evs[0]["action"] == "wholesale_rewrite"
+    on_disk = (Path(orch.git.repo) / "m.cpp").read_text()
+    assert cur_block in on_disk
+    assert on_disk == original.replace(
+        "<<<<<<<\n" + cur_block + "\n=======\n"
+        + "\n".join(f"  touch_{i};" for i in range(5)) + "\n>>>>>>>\n",
+        cur_block + "\n")
+    assert _events(orch, "file_written")
+
+
+def test_r32f2_declines_keep_the_deterministic_answer(tmp_path, monkeypatch):
+    unit, cand, era, original, take, _ = _r32f2_world()
+    orch = _orch(tmp_path, "r32f2-keep")
+    orch.config.features.intent_contradiction_consult = True
+    orch._step_file_era = {"m.cpp": era}
+
+    def _fake_ask(client, question, unit_key=None):
+        return SimpleNamespace(ok=True, answer=None)
+    import capybase.decisions as _dec
+    monkeypatch.setattr(_dec, "ask_question", _fake_ask)
+    orch._write_and_stage(
+        "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])
+    assert len(_events(orch, "intent_contradiction_declined")) == 1
+    assert (Path(orch.git.repo) / "m.cpp").read_text() == take
+
+
+def test_r32f2_wire_failure_never_touches_the_write(tmp_path, monkeypatch):
+    unit, cand, era, original, take, _ = _r32f2_world()
+    orch = _orch(tmp_path, "r32f2-wire")
+    orch.config.features.intent_contradiction_consult = True
+    orch._step_file_era = {"m.cpp": era}
+
+    def _boom(client, question, unit_key=None):
+        raise RuntimeError("endpoint down")
+    import capybase.decisions as _dec
+    monkeypatch.setattr(_dec, "ask_question", _boom)
+    orch._write_and_stage(
+        "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])
+    evs = _events(orch, "intent_contradiction_declined")
+    assert len(evs) == 1 and evs[0]["asked"] is False
+    assert (Path(orch.git.repo) / "m.cpp").read_text() == take
+
+
+def test_r32f2_the_flag_gates_the_seam(tmp_path):
+    unit, cand, era, original, take, _ = _r32f2_world()
+    orch = _orch(tmp_path, "r32f2-off")  # feature off by default
+    orch._step_file_era = {"m.cpp": era}
+    orch._write_and_stage(
+        "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])
+    assert _events(orch, "intent_contradiction_declined") == []
+    assert _events(orch, "intent_contradiction_rewrite_taken") == []
+    assert (Path(orch.git.repo) / "m.cpp").read_text() == take
+
+
+def test_r32f2_the_stage_sides_fallback(tmp_path, monkeypatch):
+    """R33-CERT (0143's first live run): the decision seat endorsed the
+    rewrite (take_rewrite_current 0.735) but the landed units were the
+    take's whole-file constructions carrying only the TAKEN side — the
+    unit-based construction read None and the endorsed rewrite was
+    silently kept. The consult must fall back to the stage sides (a
+    wholesale take IS that side's file)."""
+    unit, cand, era, original, take, cur_block = _r32f2_world()
+    bare = SimpleNamespace(text=None)  # the taken-side-only unit shape
+    unit.current = bare
+    orch = _orch(tmp_path, "r33-fallback")
+    orch.config.features.intent_contradiction_consult = True
+    orch._step_file_era = {"m.cpp": era}
+    filler = "\n".join(f"filler {i}" for i in range(60))
+    orch._step_file_sides = {  # the extraction-time stash (first source)
+        "m.cpp": {"current": filler + "\n" + cur_block + "\n",
+                  "replayed": filler + "\ntouch\n"}}
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides",
+        lambda path: ({}, "old\n"),  # stages consumed at write time
+        raising=False)
+
+    def _fake_ask(client, question, unit_key=None):
+        return SimpleNamespace(
+            ok=True, answer=SimpleNamespace(
+                choice="take_rewrite_current", probabilities=None))
+    import capybase.decisions as _dec
+    monkeypatch.setattr(_dec, "ask_question", _fake_ask)
+    orch._write_and_stage(
+        "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])
+    assert len(_events(orch, "intent_contradiction_rewrite_taken")) == 1
+    on_disk = (Path(orch.git.repo) / "m.cpp").read_text()
+    assert on_disk == filler + "\n" + cur_block + "\n"
+    assert _events(orch, "semantic_assurance_floor") == []

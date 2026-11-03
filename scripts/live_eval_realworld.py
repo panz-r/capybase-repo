@@ -2207,6 +2207,22 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
               "regional-deletion decision fork is ON for this run "
               "(one choice question at the ambiguous arm; the accept "
               "stack stays the authority).")
+    # R32-F2 (same opt-in discipline, fail-open): the
+    # intent-contradiction consult — a deterministic small-side take
+    # landing against a dominant rewrite the era vote names the OTHER
+    # (low) side for is a genuinely open intent question (duckdb-0143:
+    # every deterministic instrument pointed at the barely-changed
+    # side; the human kept the 5.6x-churn rewrite, 0.8855 in hand).
+    # One bounded choice question; a confident take-rewrite replaces
+    # the buffer with the deterministic wholesale construction.
+    cfg.features.intent_contradiction_consult = (
+        os.environ.get("CAPYBASE_INTENT_CONTRADICTION_CONSULT", "")
+        == "1")
+    if cfg.features.intent_contradiction_consult:
+        print("!! CAPYBASE_INTENT_CONTRADICTION_CONSULT=1: the "
+              "intent-contradiction consult is ON for this run (one "
+              "choice question when a small-side deterministic take "
+              "contradicts a dominant rewrite's era evidence).")
     # S30-DECISION-SEATS: the two polars-0015 seats — same opt-in
     # discipline (A/B rows byte-identical; C is a deliberate, journaled
     # experiment). Both fail-open to today's behavior with no systemone
@@ -4147,6 +4163,28 @@ def _verdict_chain(r: "CaseResult") -> str:
             and r.matches_oracle >= 0.95):
         if _UNVERIFIED_RELABEL and r.marker_free:
             return "UNVERIFIED"
+        return "GATE_UNAVAILABLE"
+    # R32-F1: THE NON-ESCALATED ORACLE-IDENTITY DOOR — S28-265's sibling
+    # for the rows that never escalated. The S265/S244 identity doors
+    # live inside `if r.escalated:`; this door serves the only other
+    # row shape that can carry their facts (sqlite-0058: the shipped
+    # buffer byte-identical to the oracle, the harness build failing —
+    # the oracle cannot compile in this sandbox either — yet the tail
+    # read ORACLE_DIVERGENT, a divergence that factually does not exist
+    # at a zero unified diff). marker-free + sim >= 0.99 + the oracle
+    # probe UNDECIDABLE (None) on a non-escalated ORACLE_DIVERGENT is
+    # the environment's class, not the resolver's. Same flag, same
+    # identity bar, same stamped-reason rule as S28-265.
+    if (verdict == "ORACLE_DIVERGENT"
+            and _UNVERIFIED_RELABEL
+            and r.marker_free
+            and getattr(r, "oracle_builds", None) is None
+            and r.matches_oracle >= 0.99
+            and not r.escalated):
+        r.reason = ("oracle-identity (non-escalated): the content "
+                    "matches the human resolution; the harness build "
+                    "failed and the oracle probe is undecidable — the "
+                    "environment's class (R32-F1, S28-265's sibling)")
         return "GATE_UNAVAILABLE"
     # S28-144(1): an ESCALATED session whose oracle ALSO fails the build
     # is un-passable in this environment — the escalation cannot implicate
