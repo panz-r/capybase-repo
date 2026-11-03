@@ -178,3 +178,50 @@ class TestCcacheEnv:
         assert "Succeeded getting cached result" in log, log[-2000:]
         # The recursion signature must never reappear.
         assert "Result: disabled" not in log, log[-2000:]
+
+
+def test_r34f1_capture_is_bounded_under_a_firehose_child():
+    """R34-F1 (the TRIAL-R34 double-OOM): php-0102's configure re-exec
+    loop streamed GBs of output; communicate()'s unbounded buffer grew
+    the harness ~1.4GB/s to 22-26GB and the kernel OOM-killer took the
+    process AND the desktop session's — twice. The capped reader keeps
+    each stream at _CAPTURE_CAP_BYTES (discarding the rest so the child
+    never blocks), stamps the truncation, and lets the timeout/killpg
+    contract alone decide a runaway's death."""
+    import resource
+    import sys as _sys
+    import tempfile
+    from capybase.verification import _CAPTURE_CAP_BYTES, _run_shell_tree
+    spew_dir = tempfile.mkdtemp()
+    spew_file = os.path.join(spew_dir, "spew.py")
+    with open(spew_file, "w") as fh:
+        fh.write(
+            "import sys\n"
+            "for _ in range(8_000):\n"
+            "    sys.stdout.write('x' * 65_536)\n"
+            "    sys.stderr.write('y' * 65_536)\n"
+        )  # ~500MB per stream
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    res = _run_shell_tree(
+        f"{_sys.executable} {spew_file}", cwd=spew_dir, timeout=600)
+    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    assert res.returncode == 0
+    assert len(res.stdout) <= _CAPTURE_CAP_BYTES + 200
+    assert "capture truncated" in res.stdout
+    assert "capture truncated" in res.stderr
+    assert res.stdout.startswith("x" * 64)      # the HEAD survives
+    # the harness's own high-water RSS moved by well under the spew
+    # (~500MB/stream unbounded would show ~1GB; the cap holds it to
+    # ~64MB per stream)
+    assert (after - before) < 600_000  # kB; the unbounded reader would show ~1.1GB
+
+
+def test_r34f1_small_output_unchanged():
+    import tempfile
+    from capybase.verification import _run_shell_tree
+    res = _run_shell_tree("echo hello; echo err >&2",
+                       cwd=tempfile.mkdtemp(), timeout=30)
+    assert res.stdout.strip() == "hello"
+    assert res.stderr.strip() == "err"
+    assert res.returncode == 0
+    assert "truncated" not in (res.stdout + res.stderr)

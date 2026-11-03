@@ -6675,6 +6675,10 @@ def _ccache_env(shim_dir: Path | None = None) -> dict[str, str]:
     return env
 
 
+#: R34-F1: per-stream capture ceiling for _run_shell_tree (bytes).
+_CAPTURE_CAP_BYTES = 64 * 1024 * 1024
+
+
 def _run_shell_tree(
     cmd: str,
     cwd: str,
@@ -6693,21 +6697,76 @@ def _run_shell_tree(
     preserving ``subprocess.run``'s contract for existing callers.
     """
     import signal
+    import selectors
+    import time as _rst_time
     proc = subprocess.Popen(
         cmd, shell=True, cwd=cwd, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         start_new_session=True,
     )
+
+    def _capped_communicate(deadline):
+        # R34-F1: BOUNDED CAPTURE. communicate() buffers a child's
+        # output without limit; a runaway child that streams a firehose
+        # (php-0102's configure re-exec loop spewed GBs at ~1.4GB/s —
+        # the harness OOM'd at 22-26GB twice, taking the desktop
+        # session's processes with it) kills the HOST before any
+        # timeout can engage. Cap each stream at _CAPTURE_CAP_BYTES
+        # (far above any legitimate build's diagnostics; downstream
+        # consumers bound their tails at 300 chars and parse the HEAD),
+        # then keep reading and DISCARDING so the child never blocks
+        # and the existing timeout/killpg contract alone decides when
+        # a runaway dies. The marker names the truncation for the
+        # census.
+        bufs = {proc.stdout: [], proc.stderr: []}
+        trunc = {proc.stdout: 0, proc.stderr: 0}
+        sel = selectors.DefaultSelector()
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        sel.register(proc.stderr, selectors.EVENT_READ)
+        open_streams = 2
+        while open_streams:
+            remaining = None if deadline is None else deadline - _rst_time.monotonic()
+            if remaining is not None and remaining <= 0:
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            for key, _mask in sel.select(
+                    timeout=remaining if remaining is not None else None):
+                stream = key.fileobj
+                chunk = stream.read(65536)
+                if not chunk:
+                    sel.unregister(stream)
+                    open_streams -= 1
+                    continue
+                kept = sum(len(b) for b in bufs[stream])
+                if kept < _CAPTURE_CAP_BYTES:
+                    bufs[stream].append(
+                        chunk[:_CAPTURE_CAP_BYTES - kept])
+                    trunc[stream] += max(
+                        0, len(chunk) - (_CAPTURE_CAP_BYTES - kept))
+                else:
+                    trunc[stream] += len(chunk)
+        out = "".join(bufs[proc.stdout])
+        err = "".join(bufs[proc.stderr])
+        if trunc[proc.stdout]:
+            out += f"\n[... capture truncated, {trunc[proc.stdout]} bytes discarded ...]\n"
+        if trunc[proc.stderr]:
+            err += f"\n[... capture truncated, {trunc[proc.stderr]} bytes discarded ...]\n"
+        return out, err
+
     try:
-        out, err = proc.communicate(timeout=timeout)
-        return subprocess.CompletedProcess(cmd, proc.returncode, stdout=out, stderr=err)
+        _deadline = None if timeout is None else (
+            _rst_time.monotonic() + timeout)
+        out, err = _capped_communicate(_deadline)
+        proc.wait()
+        return subprocess.CompletedProcess(
+            cmd, proc.returncode, stdout=out, stderr=err)
     except subprocess.TimeoutExpired as exc:
         try:
             os.killpg(proc.pid, signal.SIGKILL)  # pid == pgid (own session)
         except (ProcessLookupError, PermissionError):
             proc.kill()
         try:
-            exc.stdout, exc.stderr = proc.communicate(timeout=10)
+            exc.stdout, exc.stderr = _capped_communicate(
+                _rst_time.monotonic() + 10)
         except subprocess.TimeoutExpired:
             exc.stdout = exc.stderr = None
         raise
