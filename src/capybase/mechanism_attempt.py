@@ -29,6 +29,8 @@ M10-1's reconstruction needs.
 
 from __future__ import annotations
 
+import math
+
 import hashlib
 import json
 
@@ -91,7 +93,9 @@ def digest_of_strings(parts) -> str:
     """A deterministic digest over an iterable of strings
     (sorted, order-independent): the residual set's identity,
     the obligations' content, the failures' content."""
-    blob = json.dumps(sorted(str(p) for p in parts),
+    # RR27-10: None reads as no parts — the sorted() over None
+    # crashed callers passing an absent set
+    blob = json.dumps(sorted(str(p) for p in (parts or ())),
                       separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
@@ -118,8 +122,18 @@ def sides_digest(unit) -> str:
     # state, the same view routing_features reads).
     refined = getattr(unit, "refined_sides", None)
     if refined is not None and len(refined) == 3:
-        return ".".join(_digest(x) if isinstance(x, str) else "-"
-                        for x in refined)
+        # RR27-10: the refined branch applies the SAME duck-typed
+        # tolerance the raw branch below has had since RR24-84 — a
+        # ConflictSide (or any .text carrier) is its text; the old
+        # str-only test collapsed every side object to '-' and the
+        # digest went content-blind ('-.-.-'), colliding distinct
+        # units in M10-2's identical-state law.
+        def _side_text(x) -> str:
+            if isinstance(x, str):
+                return x
+            text = getattr(x, "text", None)
+            return text if isinstance(text, str) else "-"
+        return ".".join(_digest(_side_text(x)) for x in refined)
     parts = []
     for side in (getattr(unit, "base", None),
                  getattr(unit, "current", None),
@@ -155,6 +169,15 @@ def attempt_payload(*, mechanism: str, fingerprint: str,
         raise ValueError(
             f"mechanism attempt outcome {outcome!r} is outside "
             f"the vocabulary {sorted(OUTCOMES)}")
+    # RR27-10: wall_ms legitimately arrives as FLOAT milliseconds
+    # (perf_counter()*1000) — round to the int the schema wants
+    # instead of refusing the whole attempt
+    if isinstance(wall_ms, float) and not isinstance(wall_ms, bool):
+        if not math.isfinite(wall_ms):
+            raise ValueError(
+                "mechanism attempt wall_ms must be a non-negative "
+                f"int, got {wall_ms!r}")
+        wall_ms = int(round(wall_ms))
     for name, value in (
             ("residuals_before", residuals_before),
             ("residuals_after", residuals_after),
@@ -163,10 +186,13 @@ def attempt_payload(*, mechanism: str, fingerprint: str,
             ("wall_ms", wall_ms),
             ("model_calls", model_calls),
             ("validation_calls", validation_calls)):
-        if isinstance(value, bool) or not isinstance(value, int):
+        # RR27-10: and a negative count is a caller bug at every
+        # counter
+        if (isinstance(value, bool) or not isinstance(value, int)
+                or value < 0):
             raise ValueError(
-                f"mechanism attempt {name} must be an int, got "
-                f"{type(value).__name__}")
+                f"mechanism attempt {name} must be a non-negative "
+                f"int, got {value!r}")
     return {
         "mechanism": mechanism,
         "fingerprint": fingerprint,

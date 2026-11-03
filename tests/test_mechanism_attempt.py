@@ -503,3 +503,61 @@ def _unit_for_digest():
         base=SimpleNamespace(text="b"),
         current=SimpleNamespace(text="c"),
         replayed=SimpleNamespace(text="r"))
+
+
+def test_rr27_10_side_objects_digest_by_text_and_floats_round():
+    """RR27-10 (fails pre-fix on all legs): (A) the refined-sides
+    branch of sides_digest tested isinstance(x, str) ONLY — a
+    ConflictSide element (or any .text carrier) collapsed to '-' and
+    the digest went content-blind ('-.-.-'), colliding distinct units
+    in M10-2's identical-state law; the refined branch now applies
+    the SAME duck-typed tolerance the raw branch has had since
+    RR24-84 (string is the text; .text carriers are their text).
+    (B) attempt_payload refused FLOAT milliseconds outright — a
+    perf_counter()*1000 measurement crashed the attempt record;
+    floats round to the schema's int, non-finite/negative/bool
+    values refuse by name. digest_of_strings(None) reads as no
+    parts instead of TypeError."""
+    import pytest
+    from unittest.mock import Mock
+    from capybase.mechanism_attempt import (
+        attempt_payload, digest_of_strings, sides_digest,
+    )
+
+    # Leg A: side OBJECTS digest identically to their string texts
+    # (pre-fix: '-.-.-' for the object shape)
+    s1, s2, s3 = Mock(text="base"), Mock(text="cur"), Mock(text="rep")
+    d_obj = sides_digest(Mock(refined_sides=[s1, s2, s3]))
+    d_str = sides_digest(Mock(refined_sides=["base", "cur", "rep"]))
+    assert d_obj == d_str and d_obj != "-.-.-"
+    # a textless object reads as the DIGESTED absent marker (uniform
+    # with the string elements — the raw branch's own convention)
+    import hashlib
+    d_blank = sides_digest(Mock(refined_sides=[Mock(), "cur", "rep"]))
+    assert d_blank.split(".")[0] == hashlib.sha256(
+        b"-").hexdigest()[:12]
+
+    # Leg B: float milliseconds round; the degenerates refuse by name
+    p = attempt_payload(
+        mechanism="t", fingerprint="fp", outcome="solved",
+        residuals_before=1, residuals_after=0,
+        obligations_before=1, obligations_after=0,
+        wall_ms=12.4, model_calls=1, validation_calls=1)
+    assert p["wall_ms"] == 12 and isinstance(p["wall_ms"], int)
+    for bad in (float("nan"), float("inf"), -3, True):
+        with pytest.raises(ValueError, match="non-negative"):
+            attempt_payload(
+                mechanism="t", fingerprint="f", outcome="solved",
+                residuals_before=0, residuals_after=0,
+                obligations_before=0, obligations_after=0,
+                wall_ms=bad, model_calls=0, validation_calls=0)
+    # int rides unchanged (control)
+    p2 = attempt_payload(
+        mechanism="t", fingerprint="fp", outcome="solved",
+        residuals_before=0, residuals_after=0,
+        obligations_before=0, obligations_after=0,
+        wall_ms=12, model_calls=0, validation_calls=0)
+    assert p2["wall_ms"] == 12
+
+    # digest_of_strings(None) is the empty digest (pre-fix: TypeError)
+    assert digest_of_strings(None) == digest_of_strings(())
