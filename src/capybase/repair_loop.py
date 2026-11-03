@@ -295,3 +295,4 @@ class LoopState:
                            f"({cumulative_scope} files > "
                            f"{SCOPE_EXPLOSION_LIMIT})")
         return reasons
+

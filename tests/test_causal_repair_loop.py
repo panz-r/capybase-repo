@@ -1363,3 +1363,4 @@ def test_rr17_43_the_obligation_slots_reach_the_third_round_gate():
     flat = delta_progress_key(delta, unsatisfied_obligations=1)
     reasons2 = st.third_round_denial_reasons(flat, prev, lineage, 0)
     assert "obligations regressed" not in reasons2
+

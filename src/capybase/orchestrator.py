@@ -33822,55 +33822,27 @@ attach_brief_advisory(prompt, _brief, _window)
         # replayed take is the lowest legitimate witness (0.9458);
         # the alien class sits at ~0.0 (10x separation). Whole-file
         # conflicts have no scaffold to judge (None — vacuous).
-        # S30-142/S30-144: THE TWO-BAR RULE. (1) FULL EXEMPTION for
-        # deletion_respect_swap/prune buffers (mirrors the side-
-        # collapse guard's EXTEND-95 rule, found on axum-0017): one-
-        # sided BY CONSTRUCTION, honoring the dropped side exactly,
-        # verified whole-file — the floor's premise (a SILENT alien
-        # buffer) doesn't apply. (2) THE ALIEN BAR (0.20) for
-        # designed one-side takes (deterministic_source* provenance:
-        # the takeover portfolio, wholesale/fast-path takes, the
-        # stage family — found on duckdb-0032: the midband takeover
-        # fired its gates, the S30-42 both-rewrite adjudication
-        # ENDORSED the take, and the floor then vetoed it at 0.7432
-        # because the loser side's CLEAN-MERGED edits are part of
-        # the floor's baseline by construction — any takeover on
-        # such a file scores below the bar, so the general bar structurally
-        # overrides the adjudication with a rule blind to it). The
-        # alien bar keeps the floor's founding class (gutted
-        # buffers, ~0.0 share) protected for these takes too.
-        # (3) The 0.90 bar stands unchanged for every other
-        # candidate — sqlite-0103's tree_absent class and all
-        # model candidates keep the full floor.
-        _all_drs = bool(accepted) and all(
-            getattr(c, "model_name", "") in (
-                "deletion_respect_swap", "deletion_respect_prune")
-            for _u, c in accepted)
-        # S30-175b: FULL EXEMPTION for the context-merge landing — a
-        # model_context_merge candidate is a build-PASSED model merge whose
-        # PURPOSE is adjusting auto-merged lines outside the markers (the
-        # floor's baseline includes exactly those lines, so the floor
-        # structurally cannot judge it; the build + both-sides prompts are
-        # the authority). Journaled — an exemption must never be silent.
-        _context_merge = bool(accepted) and all(
-            str(getattr(c, "provenance", "") or "") == "model_context_merge"
-            for _u, c in accepted)
-        _designed_take = bool(accepted) and all(
-            str(getattr(c, "provenance", "") or "").startswith(
-                "deterministic_source")
-            for _u, c in accepted)
-        # R28-F1: a deterministic candidate on a WHOLE-FILE unit
-        # (the f1 takeover's) is a whole-side take whose drops are
-        # the side's OWN edits (sqlite-0091 died at 0.6667 under the
-        # 0.70 model bar); unit-level stamped takes keep 0.70.
-        _whole_file_take = bool(accepted) and all(
-            (getattr(u, "unit_kind", "") == "whole_file"
-             or getattr(u, "marker_span", None) is None)
-            and str(getattr(c, "model_name", "") or "") == "deterministic"
-            for u, c in accepted)
-        _floor_bar = (
-            None if _all_drs or _context_merge
-            else 0.20 if _designed_take or _whole_file_take else 0.70)
+        # R31/R30-F1: THE BOTH-SIDES-LOSSY COMPOSITION GUARD — a
+        # structural-mix buffer keeping <0.5 of BOTH sides' hunk
+        # lines is a fragmentary splice (libuv-0054: below do-nothing
+        # AND the in-hand wholesale take, every gate green); the era
+        # vote's wholesale side replaces it (model merges exempt —
+        # the law: composition_guard.composition_fallback).
+        from capybase.composition_guard import (
+            composition_fallback, scaffold_floor_bars)
+        _fb = composition_fallback(
+            buffer, accepted,
+            (getattr(self, "_step_file_era", None) or {}).get(path))
+        if _fb is not None:
+            _fb_buf, _fb_ev, _fb_payload = _fb
+            if _fb_buf is not None:
+                buffer = _fb_buf
+            self.journal.emit(_fb_ev, _fb_payload,
+                              step_index=self.step, path=path)
+        # The bar taxonomy (the S30-142/144 two-bar rule, the S30-175b
+        # context-merge exemption, R28-F1's whole-file class) lives in
+        # composition_guard.scaffold_floor_bars — the law text too.
+        _floor_bar, _context_merge = scaffold_floor_bars(accepted)
         if accepted and (_floor_bar is not None or _context_merge):
             try:
                 from capybase.merge_intent import scaffold_presence

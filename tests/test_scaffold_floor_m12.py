@@ -444,11 +444,14 @@ def test_s30243_the_windowed_law_and_bulk_invariance():
     root = Path(__file__).resolve().parents[1]
     h = (root / "scripts" / "live_eval_realworld.py").read_text()
     o = (root / "src" / "capybase" / "orchestrator.py").read_text()
+    # R31: the bar-taxonomy block moved VERBATIM to composition_guard
+    # (the 2MB cap) — the freeze follows the law's home.
+    g = (root / "src" / "capybase" / "composition_guard.py").read_text()
     assert re.search(
         r"scaffold_share.*is None\n\s*or r\.scaffold_share >= 0\.70",
         h), "the harness guard is not at 0.70"
     assert o.count("_share < 0.70:") == 4, "the four seats are not at 0.70"
-    assert re.search(r"else 0\.70\)", o), "the acceptance floor is not 0.70"
+    assert re.search(r"else 0\.70\)", g), "the acceptance floor is not 0.70"
 
     # the redis shape: the oracle keeps everything windowed AND whole
     d = _case("redis-history-0003")
