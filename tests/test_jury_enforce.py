@@ -774,3 +774,27 @@ def test_rr24_75_ctx_gate_and_validity_gates_on_active_routes():
         claim, c, p, packet, stale)
     assert type(out4).__name__ == "HumanReviewOutcome"
     assert "blocked" in out4.reason or "stale" in out4.reason
+
+
+# -- RR28-05: the empty authoritative ledger fails closed ----------------
+
+    def test_rr28_05_empty_ledger_blocks_accept(self):
+        """RR28-05 (fails pre-fix): items 1-6 of the denylist all fail
+        closed on absence; item 7 (session binding) skipped on an EMPTY
+        ledger — the strongest degraded state (nothing is bound to this
+        session) read as "no opinion" and an accept-route claim with no
+        session evidence passed. The empty ledger is now a blocking
+        reason."""
+        ledger = _ledger()
+        claim = _claim()
+        packet = _packet(claim, ledger)
+        ev = [e for e in packet.evidence if e.kind == "code"][0]
+        src = [e for e in packet.evidence if e.kind == "source_comment"][0]
+        ctx = _ctx(ledger=ledger)
+        ctx.ledger_lineage_ids = set()  # the empty authoritative ledger
+        out = EnforcementRouter().route(
+            claim, _v(evidence_ids=[ev.id]),
+            _v(evidence_ids=[src.id], juror="provenance"), packet, ctx)
+        assert not isinstance(out, AcceptOutcome), \
+            "an empty ledger must never read as session-bound"
+        assert "ledger empty" in (out.reason or "")

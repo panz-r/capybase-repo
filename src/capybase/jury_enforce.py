@@ -424,7 +424,12 @@ class EnforcementRouter:
                     f"frozen={ctx.frozen_fingerprint} candidate={ctx.candidate_fingerprint}")
         # 7. Session binding: the claim's lineage must be in the authoritative
         # ledger (stale-response rejection — a verdict from another case).
-        if ctx.ledger_lineage_ids and claim.lineage_id not in ctx.ledger_lineage_ids:
+        # RR28-05: an EMPTY ledger is the strongest degraded state
+        # (nothing is bound to this session) — items 1-6 all fail closed
+        # on absence; this one must too, not read as "no opinion".
+        if not ctx.ledger_lineage_ids:
+            return "authoritative ledger empty — session binding unverifiable"
+        if claim.lineage_id not in ctx.ledger_lineage_ids:
             return (f"claim lineage {claim.lineage_id} not in session ledger "
                     f"(stale response from another case)")
         # 8. The chair's route is itself NOT accept — the chair already decided
