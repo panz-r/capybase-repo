@@ -1378,6 +1378,7 @@ def _split_unit_at_entities(
     _decider = _frag_side if _broadcasted else "both"
     keep = _merge_tiny_fragments(
         cur_frags, rep_frags, _eff_min_sub, decider=_decider)
+    _packed = False
     if sum(keep) < 2 or len(cur_frags) > 3 * max(
             2, _side_lines // max(1, _eff_min_sub)):
         # Seam-heavy OR merge-degenerate (every fragment below the floor —
@@ -1386,6 +1387,7 @@ def _split_unit_at_entities(
         cur_frags, rep_frags = _pack_fragments(
             cur_frags, rep_frags, _eff_min_sub)
         keep = [True] * len(cur_frags)
+        _packed = True
     if sum(keep) < 2:
         _stamp_class_member_candidate(unit, cur_text, rep_text, lang,
                                       "fragments_below_min_sub_lines")
@@ -1421,8 +1423,33 @@ def _split_unit_at_entities(
     #   - Otherwise the sub-unit base is empty — a pure add/add at the entity
     #     level, which the structural resolver's one-sided rule resolves with
     #     zero model calls (exactly the "free" resolution the design intends).
-    base_kept = _fragment_base(unit.base.text or "", lang, n_subs, cur_pts, rep_pts,
-                               cur_has_struct, rep_has_struct)
+    # R29-F1 (RR29-51): the base is fragmented at ITS OWN entity
+    # boundaries and REGROUPED through the SAME keep-mask the sides
+    # went through — the old _fragment_base gate compared the base's
+    # own point count to the POST-merge n_subs (a quantity the base
+    # cannot influence), so ANY tiny-fragment absorption (the ≤7-line
+    # shared getter — near-universal at the oversized merge floor) or
+    # packing degraded the base to empty and every sub-unit mis-keyed
+    # add/add (the free one_sided_change win lost; base-relative
+    # calibration rules skewed). The PACKED degenerate class keeps
+    # today's empty base (packing derives chunk boundaries from the
+    # DECIDER side's sizes; the base has no faithful regrouping
+    # there) — conservative, and not the victim class.
+    base_kept = None
+    _base_txt = unit.base.text or ""
+    if (not _packed and _base_txt.strip()
+            and len(cur_pts) == len(rep_pts)):
+        _base_pts = _side_entity_split_points(_base_txt, lang)
+        if (_base_pts is not None
+                and len(_base_pts) == len(cur_pts)):
+            _base_frags = _fragment_at_points(_base_txt, _base_pts)
+            base_kept, _ = _apply_keep(_base_frags, _base_frags, keep)
+            if len(base_kept) != n_subs:
+                base_kept = None
+    if base_kept is None:
+        base_kept = _fragment_base(
+            unit.base.text or "", lang, n_subs, cur_pts, rep_pts,
+            cur_has_struct, rep_has_struct)
 
     # Parent-aware deletion context: compute the parent's deletion map once,
     # then stamp it on every sub-unit. This lets downstream rules (insertion_

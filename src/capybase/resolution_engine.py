@@ -296,6 +296,60 @@ def _expand_hi_to_safe_boundary(
     return hi
 
 
+def _unproject_separators(
+    text: str,
+    raw_side_texts: tuple[str, str, str],
+    projected_prompt: bool,
+) -> "str | None":
+    """R29-F3: collapse separator-projection echoes back to raw lines.
+
+    Only runs when ``projected_prompt`` (the unit's prompt sides were
+    separator-projected — each separator on its own line for diff3
+    alignment). A maximal run of consecutive lines whose newline-free
+    concatenation equals a REAL line from one of the raw sides is
+    replaced by that single line (the projection split WITHIN lines
+    and inserted only newlines, so joining with "" is the exact
+    inverse). Returns the rejoined text, or None when nothing
+    changed (the caller keeps the original).
+    """
+    if not projected_prompt or not text:
+        return None
+    raw_lines: set[str] = set()
+    for side in raw_side_texts:
+        for ln in (side or "").split("\n"):
+            if ln.strip():
+                raw_lines.add(ln)
+    if not raw_lines:
+        return None
+    out: list[str] = []
+    lines = text.split("\n")
+    i = 0
+    changed = False
+    while i < len(lines):
+        # longest-first: prefer the maximal faithful rejoin
+        joined = None
+        for k in range(min(8, len(lines) - i), 1, -1):
+            # every piece must be non-blank — the projection filters
+            # empty intermediates, so a trailing/interior blank line
+            # is content, never a projected split piece
+            if not all(ln.strip() for ln in lines[i:i + k]):
+                continue
+            cand_join = "".join(lines[i:i + k])
+            if cand_join in raw_lines:
+                joined = cand_join
+                break
+        if joined is not None:
+            out.append(joined)
+            i += k
+            changed = True
+        else:
+            out.append(lines[i])
+            i += 1
+    if not changed:
+        return None
+    return "\n".join(out)
+
+
 def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
     """Return the conflict sides to show in the prompt.
 
@@ -5505,6 +5559,28 @@ class ResolutionEngine:
             resolved_text,
             (getattr(unit, "structural_metadata", None) or {}).get(
                 "refined_placement"))
+        # R29-F3 (RR29-68's remaining leg): unproject the echoed
+        # alignment newlines — when the prompt's sides were
+        # separator-projected, a weak model echoes them verbatim and
+        # the exploded formatting ('foo\n(\nbar\n);' — grammatical,
+        # user-visible style corruption of unconflicted code) ships
+        # through every gate. The rejoin is CONSERVATIVE: a maximal
+        # run of candidate lines is rejoined only when the run's
+        # newline-free concatenation equals a REAL line from the raw
+        # sides (the projection only ever split WITHIN lines, so the
+        # joined form is the pre-projection original; a legitimate
+        # multi-line construct whose lines concatenate to an actual
+        # raw side line does not occur in practice).
+        _cur_raw = getattr(getattr(unit, "current", None), "text", "")
+        _rep_raw = getattr(getattr(unit, "replayed", None), "text", "")
+        _base_raw = getattr(getattr(unit, "base", None), "text", "")
+        _unproj = _unproject_separators(
+            resolved_text,
+            (_cur_raw or "", _rep_raw or "", _base_raw or ""),
+            (getattr(unit, "structural_metadata", None) or {}).get(
+                "diff3_projected") is not None)
+        if _unproj is not None:
+            resolved_text = _unproj
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:{uuid.uuid4().hex[:6]}",
             unit_id=unit.unit_id,

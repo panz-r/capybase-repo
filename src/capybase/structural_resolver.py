@@ -4426,11 +4426,29 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     # it. To get the inner entities (the actual unit of entity merge), re-enumerate
     # anchored INSIDE the container body.
     if len(base_ents) <= 1 and len(cur_ents) <= 1 and len(rep_ents) <= 1:
-        span = _inner_anchor(enc_text)
-        if span is not None:
-            base_ents = structural.enumerate_entities(_base_text, lang, container_span=span) or base_ents
-            cur_ents = structural.enumerate_entities(_cur_text, lang, container_span=span) or cur_ents
-            rep_ents = structural.enumerate_entities(_rep_text, lang, container_span=span) or rep_ents
+        # R29-F2 (RR29-52): anchor PER-TEXT — the old single span
+        # came from enc_text's coordinate space (the worktree
+        # container or the raw current side) while these
+        # enumerations run over the REFINED trio (post-RR-F-22
+        # narrower hunk slices that do not share row 0 with the
+        # container): units_in_container returned the children of
+        # whatever unit encloses that row in EACH fragment's own IR
+        # — a different container, or a tree-sitter recovery
+        # synthetic (the `or ents` fallback only caught EMPTY
+        # results, never wrong ones). Each side now anchors inside
+        # ITS OWN container copy — the second-non-blank-line law,
+        # applied in each text's own coordinates.
+        _b_span = _inner_anchor(_base_text)
+        _c_span = _inner_anchor(_cur_text)
+        _r_span = _inner_anchor(_rep_text)
+        if (_b_span is not None and _c_span is not None
+                and _r_span is not None):
+            base_ents = structural.enumerate_entities(
+                _base_text, lang, container_span=_b_span) or base_ents
+            cur_ents = structural.enumerate_entities(
+                _cur_text, lang, container_span=_c_span) or cur_ents
+            rep_ents = structural.enumerate_entities(
+                _rep_text, lang, container_span=_r_span) or rep_ents
 
     # Decline on duplicate identities: two entities sharing an identity (e.g.
     # Java/C++/Python method overloads, re-definitions) collide silently in the
