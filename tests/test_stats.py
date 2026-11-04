@@ -369,12 +369,19 @@ def test_rr15_06_isotonic_points_are_the_fitted_steps():
     serialized calibration profiles (isotonic_points → to_dict → disk)
     carried the uncalibrated noise instead of the fitted monotone
     thresholds (the huber sibling always stashed its fitted means).
-    The stash is the deduplicated (x_hi, pooled-mean) breakpoints."""
+    RR29-81 calibrated the stash's SHAPE: PER-POINT (x, fitted)
+    pairs — every training x carries its pooled block's mean, and a
+    refit over the pairs reproduces the live closure byte-identically
+    (the old deduplicated (x_hi, pooled-mean) breakpoints dropped the
+    block START and the replay refit interpolated where the live fit
+    is a step)."""
     from capybase.stats import isotonic_fit, isotonic_points
     xs, ys = [1.0, 2.0, 3.0, 4.0], [0.1, 0.9, 0.2, 0.8]
     f = isotonic_fit(xs, ys)
-    # pre-fix this was [(1,.1),(2,.9),(3,.2),(4,.8)] — the raw noise
-    assert f.isotonic_points == [(1.0, 0.1), (3.0, 0.55), (4.0, 0.8)]
+    # every training x rides its block's fitted mean (2.0 pooled
+    # into the [2,3] block at 0.55)
+    assert f.isotonic_points == [
+        (1.0, 0.1), (2.0, 0.55), (3.0, 0.55), (4.0, 0.8)]
     # the stashed steps agree with the callable's values
     assert f(2.0) == 0.55 and f(3.0) == 0.55
     # control: monotone input — one breakpoint per point, unchanged

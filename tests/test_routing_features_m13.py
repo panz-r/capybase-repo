@@ -155,11 +155,12 @@ def test_lineage_strength_rides_the_proofs(tmp_path):
     by_name = {f.name: f for f in feats}
     assert "lineage_strength" in by_name
     assert by_name["lineage_strength"].value == 0.5
-    # an empty store reads no feature at all (not a fake 0.0)
+    # an empty store reads the UNDECIDABLE sentinel (RR29-89: the
+    # vector stays fixed-width; never a fake 0.0)
     empty = LineageStore()
-    names = {f.name for f in pre_candidate_features(
+    feats = {f.name: f for f in pre_candidate_features(
         plan, dmap, 0, lineage=empty, tree_oid="oid1")}
-    assert "lineage_strength" not in names
+    assert feats["lineage_strength"].value is None
 
 
 def test_post_candidate_features_are_candidate_relative(tmp_path):
@@ -253,9 +254,14 @@ def test_no_tree_anchor_means_no_lineage_strength(tmp_path):
     store.prove(ent, "oid1", finder(t1))     # AUTHORITATIVE at oid1
     repo, plan = _stack(tmp_path)
     dmap = build_downstream_map(plan, 0)
-    names = {f.name for f in pre_candidate_features(
+    # RR29-89 calibrated: the feature always EMITS (the pre-candidate
+    # vector is fixed-width, the module's own RR23-33 law) — with
+    # value None, the documented UNDECIDABLE encoding. The falsy-trap
+    # law survives in the VALUE (never a fake 0.0); the ABSENCE was
+    # the ragged-vector defect.
+    feats = {f.name: f for f in pre_candidate_features(
         plan, dmap, 0, lineage=store, tree_oid="")}
-    assert "lineage_strength" not in names
+    assert feats["lineage_strength"].value is None
 
 
 def test_rr23_33_the_post_candidate_vocabulary_is_fixed():
