@@ -55,11 +55,14 @@ class _Outcome:
 
 
 def _tier_a_outcomes():
+    # RR28-14: the marker-oracle key completes the fixture (the
+    # marker census presence the tier always implicitly assumed)
     return [_Outcome("u1", "deterministic_exact_reuse",
                      {"syntax_passed": True,
                       "syntax_checked": True,
                       "syntax_tool": "py 3.11",
-                      "syntax_scope": "unit"})]
+                      "syntax_scope": "unit",
+                      "markers_remaining": False})]
 
 
 def _adapt(outcomes, tests_passed=None, recorder=None):
