@@ -209,8 +209,18 @@ class MergeContextBuilder:
     ) -> list[tuple[int, int]]:
         """The merge regions in BUFFER line coordinates (0-based,
         inclusive) — each unit's composed range and each failure line,
-        widened by k, overlapping regions merged, clamped to the file."""
-        n = len(buffer.splitlines())
+        widened by k, overlapping regions merged, clamped to the file.
+
+        RR28-04: the enumeration is ``split("\\n")`` — the coordinate
+        space of the range producer (parsers.py's splice_all_
+        resolutions_with_ranges works in ``split("\\n")`` lines);
+        ``splitlines()`` counts \\x0c/\\x0b/\\u2028/\\r as extra
+        boundaries, shifting every clamp on buffers that carry them.
+        The trailing-``""`` terminator element is not a line (excluded
+        from n, exactly as apply_replacements pops it)."""
+        n = len(buffer.split("\n"))
+        if buffer.endswith("\n"):
+            n -= 1
         spans = []
         for _s, _e in composed_ranges or []:
             spans.append((max(0, _s - k), min(n - 1, _e + k)))
@@ -269,7 +279,16 @@ class MergeContextBuilder:
         regions = self.regions_for(
             composed_buffer or "", composed_ranges or [], fl, context_k)
 
-        lines = (composed_buffer or "").splitlines()
+        # RR28-04: same split("\n") space as regions_for and the
+        # splice — the rendered window and the spliced region must be
+        # the SAME lines (the model answers replacements for what it
+        # saw; splitlines() shifts both on wide-boundary bytes). The
+        # trailing-"" terminator element is popped (not a line — a
+        # region never reaches it, and the elision notes count real
+        # lines only).
+        lines = (composed_buffer or "").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
         blocks: list[str] = []
         pos = 0
         for i, (s, e) in enumerate(regions, start=1):
@@ -397,15 +416,34 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         region rides verbatim (S30-195 Fix 1: omission = "no edit needed
         here" — the strict equality check burned the one-shot merge on
         duckdb-0002). Elided runs carry verbatim by construction. None
-        when the spliced result is empty."""
-        buf_lines = (composed_buffer or "").splitlines()
+        when the spliced result is empty.
+
+        RR28-04: the whole splice runs in ``split("\\n")`` space — the
+        producer's coordinates (never splitlines(): its wider boundary
+        class ate every ``\\r`` of a CRLF buffer and turned an in-band
+        \\u2028 into a real line break, silently corrupting the merged
+        bytes); a model replacement rides through the shared
+        ``_resolved_splice_lines`` helper, so its wide-boundary bytes
+        stay in-band AND the terminator law holds (empty text deletes
+        the region, a trailing ``\\n`` joins invisibly — byte parity
+        with the old behavior on LF-only buffers)."""
+        from capybase.adapters.parsers import _resolved_splice_lines
+        buf_lines = (composed_buffer or "").split("\n")
+        # the trailing-"" split element is the join model's TERMINATOR,
+        # not a line — RR7-37's re-supply below is the single authority
+        # for it (in splitlines space the element never existed; keep
+        # parity by popping it here instead of doubling it at the join)
+        if buf_lines and buf_lines[-1] == "":
+            buf_lines.pop()
         out_lines: list[str] = []
         pos = 0
         for i, (s, e) in enumerate(regions, start=1):
             out_lines.extend(buf_lines[pos:s])
-            out_lines.extend(
-                (by_id.get(i) if i in by_id
-                 else "\n".join(buf_lines[s:e + 1])).splitlines())
+            if i in by_id:
+                out_lines.extend(
+                    _resolved_splice_lines(by_id[i], followed=True))
+            else:
+                out_lines.extend(buf_lines[s:e + 1])
             pos = e + 1
         out_lines.extend(buf_lines[pos:])
         # RR7-37: the buffer's POSIX trailing newline survives the
