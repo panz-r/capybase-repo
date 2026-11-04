@@ -341,6 +341,26 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diag
         hm = _RUSTC_HEAD_RE.match(s)
         if hm:
             msg = normalize_message(hm.group("msg"))
+            # RR29-03: rustc/cargo's TRAILING SUMMARIES are derivatives
+            # of the real diagnostics above them (the S29-234 doctrine:
+            # build-driver summaries "stay in the audit but are never
+            # independent repair objectives" — the sibling consumer
+            # filters them on its own path). Minted ROLE_ROOT they
+            # poison the loop: the summaries embed the error COUNT, so
+            # an improving candidate (2 errors -> 1) reads as a NEW
+            # root diagnostic -> CANDIDATE_REGRESSION on strict
+            # improvement, plus a phantom repair objective.
+            _msg_raw = hm.group("msg")
+            if (_msg_raw.startswith("aborting due to")
+                    or _msg_raw.startswith("could not compile")
+                    or _msg_raw.startswith("build failed")):
+                out.append(Diagnostic(
+                    tool="rustc", message=msg, code=hm.group("code"),
+                    symbol=_first_symbol(msg),
+                    severity=hm.group("sev"),
+                    role=ROLE_DERIVATIVE))
+                pending = None
+                continue
             pending = Diagnostic(
                 tool="rustc", message=msg, code=hm.group("code"),
                 symbol=_first_symbol(msg),
@@ -609,6 +629,16 @@ def _baseline_diagnostics(baseline: ValidationEvidence | None) -> tuple[Diagnost
     return baseline.diagnostics
 
 
+def _root_diags(diags) -> tuple:
+    """RR29-03: ROLE_ROOT diagnostics only — derivatives (rustc/cargo
+    trailing summaries) never participate in the delta arithmetic:
+    their messages embed the error COUNT, so an improving candidate
+    (2 errors -> 1) manufactured a NEW diagnostic fingerprint and
+    read as CANDIDATE_REGRESSION on strict improvement."""
+    return tuple(d for d in (diags or ())
+                 if getattr(d, "role", None) != ROLE_DERIVATIVE)
+
+
 def classify_delta(baseline: ValidationEvidence | None,
                    candidate: ValidationEvidence,
                    roots: tuple[str, ...] = ()) -> DeltaReport:
@@ -752,7 +782,16 @@ def classify_delta(baseline: ValidationEvidence | None,
     rep.new_diagnostics = [d for d in candidate.diagnostics
                            if _repair_relevant(d)]
 
+    # RR29-03: the CONCLUSION keys on ROOT fingerprints only — the
+    # audit fields above (new_diagnostics, the families with their
+    # riding derivatives) keep everything, but a purely-DERIVATIVE new
+    # fingerprint (rustc's trailing "aborting due to N" — the message
+    # embeds the error COUNT, so an improving candidate 2->1 always
+    # mints one) must never brand the candidate a regression.
+    _cand_root_fps = {DiagnosticFingerprint.of(d, roots)
+                      for d in _root_diags(candidate.diagnostics)}
     if any(dd.relation in (Relation.NEW, Relation.ESCALATED)
+           and dd.fingerprint in _cand_root_fps
            for dd in rep.deltas):
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
     else:

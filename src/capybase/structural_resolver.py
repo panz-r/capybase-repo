@@ -3621,11 +3621,20 @@ def _find_single_list(text: str):
     """
     import re
 
-    m = re.search(r"\[(.*)\]", text, re.DOTALL)
+    # RR29-04: the SOLE bracket is located on the MASKED copy — the
+    # old RAW search found the bracket inside a string literal
+    # (PATTERN = "[a]" on both sides with edits INSIDE the string
+    # unioned into PATTERN = "[a, b, c]": a wrong deterministic merge
+    # that still parses, shipped with no model call). The mask is
+    # length-preserving, so the offsets transfer verbatim.
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked = blank_strings_and_comments(text, None)
+    m = re.search(r"\[(.*)\]", masked, re.DOTALL)
     if m is None:
         return None
-    inner = m.group(1)
-    if "[" in inner or "]" in inner:
+    inner = text[m.start() + 1:m.end() - 1]
+    m_inner = masked[m.start() + 1:m.end() - 1]
+    if "[" in m_inner or "]" in m_inner:
         return None
     open_off = m.start()  # offset of '['
     close_off = m.end()   # offset just after ']'
@@ -3694,11 +3703,16 @@ def _find_single_dict(text: str):
     """
     import re
 
-    m = re.search(r"\{(.*)\}", text, re.DOTALL)
+    # RR29-04: masked location, the list twin's law — a brace pair
+    # inside a string literal is content, never a dict.
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked = blank_strings_and_comments(text, None)
+    m = re.search(r"\{(.*)\}", masked, re.DOTALL)
     if m is None:
         return None
-    inner = m.group(1)
-    if "{" in inner or "}" in inner:
+    inner = text[m.start() + 1:m.end() - 1]
+    m_inner = masked[m.start() + 1:m.end() - 1]
+    if "{" in m_inner or "}" in m_inner:
         return None
     return (inner, m.start(), m.end())
 

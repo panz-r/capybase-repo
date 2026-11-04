@@ -3963,7 +3963,11 @@ def _try_majority_side_rescue(
             rep_count += 1
         elif res_text == cur_text:
             cur_count += 1
-    threshold = max(1, (len(accepted) * 2) // 3)  # ≥2/3
+    # RR29-06: CEIL — the floor made 2-or-4 accepted units a 50% bar
+    # (a side-takeover candidate fabricated on a plurality, not the
+    # documented supermajority; the >=2 gate makes n=2 reachable at
+    # once).
+    threshold = max(1, (len(accepted) * 2 + 2) // 3)  # ≥2/3
     if rep_count >= threshold and rep_count > cur_count:
         majority_side = "replayed"
     elif cur_count >= threshold and cur_count > rep_count:
@@ -34817,7 +34821,15 @@ attach_brief_advisory(prompt, _brief, _window)
         verified: list[tuple[str, str, object]] = []
         import time as _probe_time
 
-        for side, text in sides.items():
+        # RR29-08: the restore contract holds on EXCEPTION exits too —
+        # the old code restored only on the explicit no_side_verifies
+        # decline; a verify_file raise mid-loop (side 1 already
+        # written) propagated to the caller's rescue belt, which
+        # swallows it, leaving the stopped rebase presenting an
+        # unaccepted whole-file side as landed (silent corruption of
+        # the escalation state). Restore, then re-raise.
+        try:
+          for side, text in sides.items():
             _t0 = _probe_time.monotonic()
             # F2 (s27): NO brace-balance veto on PRISTINE side texts. The
             # counter is preprocessor-blind — select.c's braces inside #if
@@ -34875,6 +34887,15 @@ attach_brief_advisory(prompt, _brief, _window)
                     )
                     continue
                 verified.append((side, text, val))
+        except Exception:
+            # RR29-08: restore BEFORE re-raising — the caller's rescue
+            # belt swallows the raise; without this restore the stopped
+            # rebase presents the probed side as landed.
+            try:
+                self._write_worktree_only(path, buffer, accepted=None)
+            except Exception:  # noqa: BLE001 — restore is best-effort
+                pass
+            raise
 
         def _restore_spliced() -> None:
             # Leave the worktree holding the spliced buffer we started
@@ -37796,9 +37817,25 @@ attach_brief_advisory(prompt, _brief, _window)
                      "stability": "potentially_nondeterministic"},
                     step_index=self.step)
                 run2 = self._run_test_command(cmd, cwd=test_cwd)
-                conclusion2, delta2 = self._causal_gate_analysis(
-                    label, cmd, run2, test_cwd, confirmation_run=True,
-                    merged_paths=self._step_merged_paths(result))
+                # RR29-07: the first call's own policy is "except
+                # Exception — fail-open, always"; the confirmation
+                # re-run was bare — a transient raise (fs/git during
+                # the pristine rebuild) on EXACTLY the flaky-validator
+                # path this branch exists to de-risk terminated the
+                # whole session loop mid-rebase.
+                try:
+                    conclusion2, delta2 = self._causal_gate_analysis(
+                        label, cmd, run2, test_cwd, confirmation_run=True,
+                        merged_paths=self._step_merged_paths(result))
+                except Exception as exc:  # noqa: BLE001 — fail-open
+                    self.journal.emit(
+                        "causal_confirmation_error",
+                        {"label": label, "error": str(exc)[:200]},
+                        step_index=self.step)
+                    causal_conclusion = \
+                        ValidationConclusion.VALIDATION_UNKNOWN
+                    conclusion2 = None
+                    delta2 = None
                 if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
                     self.journal.emit(
                         "causal_confirmation_confirmed",
