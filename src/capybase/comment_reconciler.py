@@ -1661,12 +1661,15 @@ def _synthesize_code_reopen_requests(
         return []
     # Find high-trust deferred comments among the rejected lineages. Use the
     # resolved-version entry (the canonical text) when available; fall back to
-    # any version's entry.
-    seen_lineages: set[str] = set()
-    requests: list[dict] = []
+    # any version's entry. RR29-22: TWO-PASS selection — the frontier
+    # deliberately orders lineages with the resolved entry LAST (s27-84:
+    # "the resolved entry stays LAST, the model's anchor"), so the old
+    # in-order walk committed to the FIRST high-trust entry (the base
+    # variant) whenever it carried a high-trust keyword, driving the §10
+    # code reopen at the invariant phrasing the merge had already
+    # superseded.
+    by_lineage: dict[str, list] = {}
     for entry in frontier:
-        if entry.lineage_id in seen_lineages:
-            continue
         if entry.lineage_id not in rejected_lineages:
             continue
         if entry.cls != CommentClass.DEFERRED:
@@ -1674,13 +1677,17 @@ def _synthesize_code_reopen_requests(
         cls, trust = classify_comment_trust(entry.text, None)
         if trust != "high":
             continue
-        seen_lineages.add(entry.lineage_id)
+        by_lineage.setdefault(entry.lineage_id, []).append(entry)
+    requests: list[dict] = []
+    for lid, entries in by_lineage.items():
+        chosen = next(
+            (e for e in entries if e.version == "resolved"), entries[0])
         requests.append({
-            "lineage_id": entry.lineage_id,
-            "trust": trust,
-            "anchor_symbol": entry.anchor_symbol,
-            "comment_text": entry.text.strip(),
-            "version": entry.version,
+            "lineage_id": lid,
+            "trust": "high",
+            "anchor_symbol": chosen.anchor_symbol,
+            "comment_text": chosen.text.strip(),
+            "version": chosen.version,
         })
     return requests
 

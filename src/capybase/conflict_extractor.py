@@ -602,20 +602,31 @@ def _class_member_split_points(side_text: str, language: str) -> list[int]:
     calibrated stage may split on these points; today they are only
     measured and journaled.
 
-    Best-effort heuristics (string/comment lines skipped via a running
-    ignore-state); returns [] for non-C++ or unparseable input.
+    Best-effort heuristics on the CANONICAL MASKED lines (RR29-10/
+    RF-688 — string interiors, char literals, and comments never
+    classify or count); returns [] for non-C++ or unparseable input.
+    The points are LOAD-BEARING: _try_member_split_decline slices
+    sides by them.
     """
     if language not in ("cpp", "c++", "cc", "cxx", "hpp", "h"):
         return []
     if not side_text or not side_text.strip():
         return []
     lines = side_text.split("\n")
+    # RR29-10 (RF-688): classification and brace tracking ride the
+    # CANONICAL MASKED lines — the old raw walk's ignore-state only
+    # skipped FUTURE lines (a line with two complete string literals
+    # still armed in_string), every brace on the current raw line
+    # counted (char literals '{' included), and /* { */ comments
+    # leaked. These points are LOAD-BEARING since the member-split
+    # decline slices sides by them — corrupted points fed the resolver
+    # unbalanced fragments.
+    from capybase.brace_utils import masked_lines
+    masked = masked_lines(side_text, "cpp")
     points: list[int] = []
     # Opener stack: each entry is the brace depth INSIDE that opener's
     # body (depth after its '{'), plus whether it opened a class/struct.
     openers: list[tuple[int, bool]] = []
-    in_string: str | None = None
-    in_comment = False
 
     def _in_class_body() -> bool:
         return bool(openers) and openers[-1][1]
@@ -624,56 +635,51 @@ def _class_member_split_points(side_text: str, language: str) -> list[int]:
         return openers[-1][0] if openers else -1
 
     for i, raw in enumerate(lines):
-        if in_comment:
-            if "*/" in raw:
-                in_comment = False
-            continue
-        if in_string:
-            if in_string in raw:
-                in_string = None
-            continue
+        mline = masked[i] if i < len(masked) else raw
         stripped = raw.strip()
-        if not stripped or stripped.startswith(("//", "#")):
+        m_stripped = mline.strip()
+        if not m_stripped:
+            continue
+        if not stripped or m_stripped.startswith(("#",)):
             continue
         # Class-body classification BEFORE brace tracking so the opener's
         # own line is never a split point. While the INNERMOST opener is
         # the class, every line is directly in its body (a method body
         # would have pushed its own non-class opener on top).
         if _in_class_body():
-            if _CC_ACCESS_SPEC_RE.match(raw):
+            if _CC_ACCESS_SPEC_RE.match(m_stripped):
                 points.append(i)
             else:
                 first_word = ""
-                if "(" in stripped:
-                    head = stripped.split("(", 1)[0].split()
+                if "(" in m_stripped:
+                    head = m_stripped.split("(", 1)[0].split()
                     first_word = head[-1] if head else ""
                 if (
-                    "(" in stripped
+                    "(" in m_stripped
                     and first_word not in _CC_MEMBER_SKIP_WORDS
-                    and not stripped.endswith((";", ","))
-                    and not stripped.startswith("}")
+                    and not m_stripped.endswith((";", ","))
+                    and not m_stripped.startswith("}")
                 ):
                     # Body must open within this line or the next two
                     # non-blank lines, with no ';' before that '{'.
-                    window = stripped
+                    window = m_stripped
                     j = i + 1
                     while ("{" not in window and ";" not in window
                            and j < len(lines) and j <= i + 2):
-                        nxt = lines[j].strip()
+                        nxt = (masked[j] if j < len(masked)
+                               else lines[j]).strip()
                         if nxt:
                             window += " " + nxt
                         j += 1
                     if "{" in window and ";" not in window.split("{", 1)[0]:
                         points.append(i)
-        # Brace tracking (after classification).
-        if "/*" in raw and "*/" not in raw:
-            in_comment = True
-            continue
-        if '"' in raw.replace('\\"', ""):
-            in_string = '"'
-        is_class_opener = bool(re.search(r"\b(class|struct)\b", raw)) and (
-            "{" in raw or _opens_soon(lines, i))
-        for _ch in raw:
+        # Brace tracking (after classification) — on the masked line.
+        is_class_opener = bool(
+            re.search(r"\b(class|struct)\b", mline)) and (
+            "{" in mline
+            or _opens_soon(masked if len(masked) == len(lines)
+                           else lines, i))
+        for _ch in mline:
             if _ch == "{":
                 openers.append((len(openers) + 1, is_class_opener))
             elif _ch == "}" and openers:
@@ -830,13 +836,22 @@ def _delimiter_depth_profile(
 ) -> "list[tuple[int, int, int]]":
     """Per-line-END UNCLAMPED running delimiter depths for ``{}``/``()``/``[]``.
 
-    A string/comment-aware scan (escape sequences handled; ``//`` and
-    ``/* */`` comments skipped; the newline-centric scan makes a ``#``
-    comment matter only for the rest of its line, which cannot carry an
-    unbalanced quote on valid input). Entry ``i`` is the ``(brace, paren,
-    bracket)`` depth at the END of line ``i`` — UNCLAMPED, so a
-    MID-CONSTRUCT fragment (a conflict side beginning inside a body)
-    shows its enclosing-construct closures as NEGATIVE excursions.
+    RF-688 (RR29-09): counted on the CANONICAL MASKED lines — the old
+    hand-rolled char state machine had no ``#`` branch and persisted
+    ``in_str``/``in_char`` across newlines: a C ``#include "x.h"``
+    opened a phantom string that skipped every real brace until the
+    next code quote (the depth profile flattens on the most common C
+    prelude), and a Python ``# don't`` apostrophe set ``in_char`` and
+    swallowed subsequent lines — the true-top split filter then
+    admitted in-body points or rejected every real one. The canonical
+    lexer handles every string form (raw, f-string, lifetimes, digit
+    separators) AND both comment families per ``language``; the mask
+    is length-preserving so line indices align with ``split("\n")``.
+
+    Entry ``i`` is the ``(brace, paren, bracket)`` depth at the END of
+    line ``i`` — UNCLAMPED, so a MID-CONSTRUCT fragment (a conflict
+    side beginning inside a body) shows its enclosing-construct
+    closures as NEGATIVE excursions.
 
     THE TRUE-TOP-LEVEL LAW (the rust parser-quality fix): a fragment
     that closes constructs opened before it dips below zero; the
@@ -849,88 +864,18 @@ def _delimiter_depth_profile(
     (whole-file parses are clean; only fragments confused it).
     Balanced fragments never dip, so their minimum is 0 and the law
     reduces to the old all-zero check exactly.
-
-    RUST LIFETIMES (the registered residual, fixed): a lifetime ``'a``
-    is CODE, not a char literal — the char state must not swallow it
-    (an ``&'a self)`` swallow eats the ``)`` and the paren depth sticks,
-    rejecting every later point). The blanker's law, ported verbatim:
-    ``'`` + alpha/``_`` + no immediate closing quote + previous char not
-    alnum/``_`` (Family-A languages only), plus the C++14 digit
-    separator (``1'000'000``) — the same swallow disease one shape over.
     """
-    from capybase.adapters.string_lexer import _lang_uses_slash_comments
-    _slash = _lang_uses_slash_comments(language)
+    from capybase.brace_utils import masked_lines
     depth = [0, 0, 0]  # {, (, [
     openers = {"{": 0, "(": 1, "[": 2}
     closers = {"}": 0, ")": 1, "]": 2}
-    in_str = in_char = in_line_comment = in_block_comment = False
     profile: list[tuple[int, int, int]] = []
-    for line in side_text.split("\n"):
-        ch_i = 0
-        while ch_i < len(line):
-            ch = line[ch_i]
-            nxt = line[ch_i + 1] if ch_i + 1 < len(line) else ""
-            if in_line_comment:
-                break  # rest of the line is comment
-            if in_block_comment:
-                if ch == "*" and nxt == "/":
-                    in_block_comment = False
-                    ch_i += 2
-                    continue
-                ch_i += 1
-                continue
-            if in_str or in_char:
-                if ch == "\\":
-                    ch_i += 2
-                    continue
-                if (in_str and ch == '"') or (in_char and ch == "'"):
-                    in_str = in_char = False
-                ch_i += 1
-                continue
-            if ch == "/" and nxt == "/":
-                in_line_comment = True
-                break
-            if ch == "/" and nxt == "*":
-                in_block_comment = True
-                ch_i += 2
-                continue
-            if ch == '"':
-                in_str = True
-            elif ch == "'":
-                nxt1 = line[ch_i + 1] if ch_i + 1 < len(line) else ""
-                nxt2 = line[ch_i + 2] if ch_i + 2 < len(line) else ""
-                prev = line[ch_i - 1] if ch_i > 0 else ""
-                # Rust lifetime ('a / 'static / '_): code, not a literal
-                # (the blanker's law, verbatim). Family-A only — in
-                # Python/JS 'x' is always a literal.
-                if (
-                    _slash
-                    and (nxt1.isalpha() or nxt1 == "_")
-                    and nxt2 != "'"
-                    and not (prev.isalnum() or prev == "_")
-                ):
-                    pass  # code — the quote is part of the lifetime
-                # C++14 digit separator (1'000'000): hex'hex, no closing.
-                # prev must be NON-EMPTY — ``"" in "0123..."`` is TRUE in
-                # Python, so a bare prev (a line-start quote in this
-                # line-local port) would misread a string OPEN as a
-                # separator and count the braces inside the string
-                # (LIFETIME-REVIEW: the live-probed gotcha).
-                elif (
-                    prev
-                    and prev in "0123456789abcdefABCDEF"
-                    and nxt1 in "0123456789abcdefABCDEF"
-                    and nxt2 != "'"
-                ):
-                    pass
-                else:
-                    in_char = True
-            elif ch in openers:
+    for mline in masked_lines(side_text, language):
+        for ch in mline:
+            if ch in openers:
                 depth[openers[ch]] += 1
             elif ch in closers:
                 depth[closers[ch]] -= 1
-            ch_i += 1
-        in_line_comment = False
         profile.append((depth[0], depth[1], depth[2]))
     return profile
 
