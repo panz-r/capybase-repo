@@ -164,10 +164,27 @@ def test_accept_r3_constructs_outcome_without_import_error():
         def emit(self, *args, **kwargs):
             emitted.append(args)
 
-    stub = SimpleNamespace(journal=_Journal(), step=1)
+    recorded = []
+    # RR29-33: the seat now consults strictness BEFORE building the
+    # outcome (strict=False ⇒ "" ⇒ accept) and records the attempt.
+    from capybase.orchestrator import Orchestrator as _Orch
+    stub = SimpleNamespace(
+        journal=_Journal(), step=1,
+        config=SimpleNamespace(
+            routing=SimpleNamespace(enabled=False)),
+        strictness=SimpleNamespace(strict=False, mode="off"),
+        _record_resolution_attempt=lambda *a, **k: recorded.append((a, k)),
+    )
+    stub._strictness_blocks_pre_llm = \
+        _Orch._strictness_blocks_pre_llm.__get__(stub)
     unit = SimpleNamespace(unit_id="src/a.rs:1:0", path="src/a.rs")
     cand = SimpleNamespace(candidate_id="src/a.rs:1:0:r3")
-    outcome = Orchestrator._accept_r3(stub, unit, cand, None)
+    validation = SimpleNamespace(passed=True)
+    outcome = Orchestrator._accept_r3(stub, unit, cand, validation, None)
     assert outcome.accepted is cand
     assert outcome.mechanism == "r3_best_of_n"
+    # RR29-33: the REAL validation rides (the old None erased the
+    # audit funnel's record of what passed)
+    assert outcome.validation is validation
+    assert recorded, "the accept must ride the attribution funnel"
     assert emitted and emitted[0][0] == "candidate_accepted"

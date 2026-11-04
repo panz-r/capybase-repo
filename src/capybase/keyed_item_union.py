@@ -345,7 +345,14 @@ def _find_destination_container(
     if item_name is None or not other_side_text:
         return None
 
-    other_lines = other_side_text.splitlines()
+    # RR29-36: ONE coordinate space — splitlines() and split("\n")
+    # disagree on wide-boundary bytes (\x0c, \u2028, …): the masked
+    # list (split("\n") per RR28-04) grew longer than the raw walk's
+    # list and every index past the byte was the WRONG line, with the
+    # guard falling back to UNMASKED lines beyond the mask's length —
+    # the unmasked-walker disease resurrected on exactly the inputs
+    # RR28-04 proved occur.
+    other_lines = other_side_text.split("\n")
     item_line_idx = None
     # RR14-16: the EXACT-normalized item line is matched FIRST (the
     # named_field_union RR13-16 law) — a bare-name match bound the

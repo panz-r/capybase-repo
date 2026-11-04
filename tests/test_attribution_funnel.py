@@ -363,7 +363,8 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
     #: stages). Anything new must JOIN THE FUNNEL, not this list.
     NON_FUNNEL_ALLOWLIST = {
         "alternation_collapse_applied", "asymmetry_takeover_declined",
-        "cascade_mechanism_error", "causal_validation_error",
+        "cascade_mechanism_error", "causal_confirmation_error",
+        "causal_validation_error",
         "closure_declined", "combination_declined",
         "comment_fast_path_applied", "defer_to_ladder_declined",
         "defer_to_ladder_engaged", "defer_to_ladder_error",

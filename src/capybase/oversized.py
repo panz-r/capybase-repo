@@ -233,7 +233,18 @@ def one_sided_replayed_bytes(current_text: str, replayed_text: str,
         from collections import Counter
         matched_keys = set(rep_matched)
         cur_matched_seq = [k for k in cur_seq if k in matched_keys]
-        if Counter(rep_matched) == Counter(cur_matched_seq):
+        # RR29-37: multiset CONTAINMENT, not equality — a current-side
+        # duplicate of one matched entity made the multisets differ
+        # and the whole arrangement leg counted zero, letting the
+        # compound "replay reorder + current duplicate" shape vanish
+        # exactly as RR28-25 describes. A current-side surplus is a
+        # legitimate current insertion; only order inversion is drift.
+        # (A REPLAY-side surplus still declines the leg — conservative:
+        # the duplicated replayed body already rides the body-count
+        # leg above.)
+        _rep_mc = Counter(rep_matched)
+        _cur_mc = Counter(cur_matched_seq)
+        if all(_cur_mc[k] >= c for k, c in _rep_mc.items()):
             # subsequence test through a consuming iterator: every
             # replayed match must appear in current order
             it = iter(cur_matched_seq)

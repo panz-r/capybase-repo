@@ -1814,6 +1814,53 @@ def _soft_warning_failures(
 _DUP_DEF_MARKERS = ("cannot be overloaded", "redefinition", "redeclared")
 
 
+def _rest_definition_evidence(name_lines: dict[str, str]) -> set[str]:
+    """RR29-31/32: the rest-of-file names that count as DUPLICATE
+    EVIDENCE for a removal decision or a side recommendation.
+
+    ``_extract_definition_names`` (the broad cross-reference) admits
+    ``;``-terminated DECLARATIONS and scope-qualified methods
+    (``void Baz::helper() {``) alongside real top-level definitions —
+    fine for prompt enrichment, wrong as the sole evidence for
+    excising a side's code: a genuinely new implementation colliding
+    with a forward declaration or another class's same-name method
+    reads as "duplicate" and is silently removed (the file's own ban:
+    "false positives from same-name methods in different classes").
+    This view keeps only unqualified brace-bodied lines. Known
+    residual, accepted deliberately: an INDENTED in-class method
+    definition has no scope signal on its stripped line and still
+    counts — the compiler-guided removal path (gcc must NAME the
+    symbol) stays the backstop there.
+    """
+    out: set[str] = set()
+    for n, ln in name_lines.items():
+        if ln.rstrip().endswith(";"):
+            continue  # declaration, not a definition
+        head = ln.split("(")[0].rstrip()
+        tok = head.rsplit(None, 1)[-1] if head else ""
+        if "::" in tok:
+            continue  # a qualified method — another scope's symbol
+        out.add(n)
+    return out
+
+
+def _fixit_slice_bounds(sc: int, ec: int) -> tuple[int, int]:
+    """RR29-43: 0-based slice bounds for a gcc parseable-fixit column
+    pair (1-based inclusive). gcc encodes an INSERTION as start col =
+    end col + 1 (``{11:11-11:10}:";"``) — never zero-width (the
+    ``{L:C-L:C}`` shape this applier's comment long assumed). The
+    generic ``col_start/col_end`` pair overlapped by one character and
+    duplicated the byte left of the insertion point ('    a = b' +
+    ';' spliced as '    a = b;b') — the missing-token class, the
+    arm's charter, corrupted or declined. An insertion splices at
+    ``col_start`` only; zero-width (``sc == ec``) already reduced to
+    it.
+    """
+    col_start = max(0, sc - 1)
+    col_end = col_start if ec < sc else max(0, ec - 1)
+    return col_start, col_end
+
+
 def _remove_duplicate_function_blocks(
     text: str, fn_names: set[str],
 ) -> str | None:
@@ -1835,14 +1882,20 @@ def _remove_duplicate_function_blocks(
     lines = text.split("\n")
     removals: list[tuple[int, int]] = []  # (start, end_inclusive)
     for target in fn_names:
+        # RR29-30: word-boundary signature match — the raw substring
+        # test found target="init" inside "void reinit_cache(int n) {"
+        # and excised the WRONG function; the name must start on a
+        # word boundary and open the argument list.
+        sig_re = re.compile(rf"\b{re.escape(target)}\s*\(")
         for i, ln in enumerate(lines):
-            if target not in ln or "(" not in ln:
+            m = sig_re.search(ln)
+            if m is None:
                 continue
             stripped = ln.strip()
             if stripped.endswith(";"):
                 continue  # declaration, not definition
             # Require a return-type prefix before the name (not a bare call).
-            idx = ln.find(target)
+            idx = m.start()
             prefix = ln[:idx].strip()
             if not prefix:
                 # Multi-line signature: return type on the previous line,
@@ -1940,14 +1993,30 @@ def _remove_duplicate_type_blocks(text: str, names: set[str]) -> str | None:
                 i += 1
                 removed += 1
                 continue
+            # RR29-44: a forward DECLARATION (struct Peer;) — the
+            # function sibling's own guard. The brace scan starting
+            # here never opens and swallowed lines until the next
+            # balanced brace group ANYWHERE below (an unrelated
+            # helper's body rode along, compiler-attribution
+            # laundered by the passing verify).
+            if lines[i].strip().endswith(";") and "{" not in lines[i]:
+                out.append(lines[i])
+                i += 1
+                continue
             depth = 0
             seen_open = False
+            start = i
             while i < len(lines):
                 depth += lines[i].count("{") - lines[i].count("}")
                 seen_open = seen_open or "{" in lines[i]
                 i += 1
                 if seen_open and depth <= 0:
                     break
+            if not seen_open:
+                # never opened — not a removable definition; emit the
+                # scanned lines untouched
+                out.extend(lines[start:])
+                break
             if i < len(lines) and not lines[i].strip():
                 i += 1  # swallow the orphaned blank line
             removed += 1
@@ -2094,12 +2163,23 @@ def _enrich_duplicate_definition_failures(
         dupes: dict[str, tuple[int, str]] = {}  # name -> (1-based line, context)
 
         # Pass 1: the function gcc named.
+        # RR29-62: the rest-of-region guard pass 2 carries — grepping
+        # the full marker-laden orig_lines bound the FIRST match, the
+        # IN-REGION copy (the one the candidate is replacing), so the
+        # CEGIS note pointed the model at the copy it was authoring
+        # instead of the thousands-of-lines-away real definition.
         fm = _re_dup.search(r"::(\w+)\(", fmsg_n)
         if fm:
             fn = fm.group(1)
-            hit = _find_def_context(orig_lines, fn)
+            hit = _find_def_context(rest_lines, fn)
             if hit:
-                dupes[fn] = hit
+                # remap the rest-of-region line number back to the
+                # ORIGINAL file's coordinates (the region [s, e] was
+                # excised; lines after it shift down by its width)
+                _ln, _ctx = hit
+                if ms is not None and _ln - 1 >= ms[0]:
+                    _ln += ms[1] + 1 - ms[0]
+                dupes[fn] = (_ln, _ctx)
 
         # Pass 2: all candidate functions that already exist in the file.
         if _extract_definition_names is not None:
@@ -2212,8 +2292,16 @@ def _dup_def_side_recommendation(
     cur_defs = set(extract_fn(cur_text.split("\n")))
     rep_defs = set(extract_fn(rep_text.split("\n")))
 
-    cur_dupes = {n for n in cur_defs if n in rest_defs}
-    rep_dupes = {n for n in rep_defs if n in rest_defs}
+    # RR29-32: this recommendation feeds a DETERMINISTIC empty-accept —
+    # the evidence bar is definition-only. The broad bare-name view
+    # counted a single collision with a rest-of-file DECLARATION (or
+    # another scope's qualified method) as "ALL duplicates", and the
+    # current side's genuinely new function was erased on the
+    # unverified claim (the decline law: ambiguous attribution is
+    # never resolved by a deterministic accept).
+    real_rest = _rest_definition_evidence(rest_defs)
+    cur_dupes = {n for n in cur_defs if n in real_rest}
+    rep_dupes = {n for n in rep_defs if n in real_rest}
 
     # One side's function additions are ALL duplicates; the other is clean.
     if cur_dupes and cur_dupes == cur_defs and not rep_dupes:
@@ -3918,14 +4006,17 @@ def _rebase_continue_empty(cont) -> bool:
     (multistep-rebase regression: step 2's conflict skipped b.py's change).
     """
     text = f"{getattr(cont, 'stdout', '') or ''}\n{getattr(cont, 'stderr', '') or ''}".lower()
-    return any(
-        p in text
-        for p in (
-            "nothing to commit",
-            "is now empty",
-            "no changes",
-        )
-    )
+    # RR29-28: "no changes" alone is not empty-pick evidence — a
+    # real conflict's failure message can carry the phrase and the
+    # bare match silently --skipped a genuine pick (the docstring's
+    # own recorded regression shape). Require the phrase in the
+    # empty-pick CONTEXT: git's actual phrasing pairs it with nothing
+    # to stage/commit.
+    if "nothing to commit" in text or "is now empty" in text:
+        return True
+    return "no changes" in text and (
+        "nothing to" in text or "working tree" in text
+        or "nothing added" in text)
 
 
 def _try_majority_side_rescue(
@@ -5368,7 +5459,7 @@ def _try_gcc_fixit_repair(
         # (multi-line fix-its are rare and complex to apply safely).
         if sl != el:
             continue
-        col_end = max(0, ec - 1)
+        col_start, col_end = _fixit_slice_bounds(sc, ec)
         # S28-279: an unescaped fix-it may still carry REAL newlines (a
         # multi-line insertion, e.g. gcc's missing-include hints). Splice
         # the first line in place and insert the remainder as new lines;
@@ -8455,6 +8546,12 @@ class Orchestrator(_JuryPipelineMixin):
                     break
                 if choice == "skip":
                     self.out(f"  skipped {unit.unit_id} (left unmerged)")
+                    self.journal.emit(
+                        "interactive_unit_skipped",
+                        {"unit": unit.unit_id, "path": path},
+                        step_index=self.step, path=path,
+                        unit_id=unit.unit_id,
+                    )
                     continue
                 if choice == "paste":
                     outcome = self._interactive_paste(unit)
@@ -8650,10 +8747,17 @@ class Orchestrator(_JuryPipelineMixin):
             "    3) skip this unit (leave unmerged)\n"
             "    4) abort the rebase\n"
         )
-        choice = self.stdin_reader("  choice [1-4]: ").strip()
-        return {"1": "paste", "2": "edit", "3": "skip", "4": "abort"}.get(
-            choice, "skip"
-        )
+        # RR29-66: unrecognized input RE-PROMPTS — the old
+        # .get(choice, "skip") mapped a bare Enter to skip, and the
+        # skip contract's stage-side hole then committed literal
+        # markers on a fat-finger.
+        while True:
+            choice = self.stdin_reader("  choice [1-4]: ").strip()
+            _mapped = {"1": "paste", "2": "edit",
+                       "3": "skip", "4": "abort"}.get(choice)
+            if _mapped is not None:
+                return _mapped
+            self.out("  unrecognized choice — enter 1, 2, 3, or 4")
 
     def _interactive_paste(self, unit: ConflictUnit) -> UnitOutcome:
         """Read a pasted resolution and validate it through the full chain."""
@@ -11681,8 +11785,6 @@ class Orchestrator(_JuryPipelineMixin):
 
         # Self-gate: the caller (_resolve_unit) already checks the flag, but
         # _try_block_capture must be correct when called directly too.
-        if not True:
-            return None
         # Gate 1: must be a modify/delete with a known deleting side.
         md = unit.structural_metadata.get("merge_direction") or {}
         if md.get("kind") != "modify_delete" or not md.get("deleting_side"):
@@ -12924,12 +13026,18 @@ class Orchestrator(_JuryPipelineMixin):
 
         When the LLM produces a compiling merge but drops 1-2 lines that BOTH
         sides agreed on, this deterministic step restores them at the
-        best-matched position. Production-safe: only restores lines common to
-        both current AND replayed — never oracle-derived. The result must pass
-        brace-balance check.
+        best-matched position.
 
-        Returns the original candidate unchanged if no restoration was possible
-        or the candidate is deterministic.
+        RR29-20 (the honest claim): Phase 1 restores side-COMMON lines;
+        Phase 2 of the helper ALSO restores ONE-SIDE additions, bounded
+        by the modification-duplicate heuristic, the structural-token
+        skip, and brace balance — the old "only restores lines common
+        to both current AND replayed" claim described Phase 1 alone.
+        The restored text is a POST-ACCEPT MUTATION: outcome.validation
+        validated the pre-repair buffer, the repaired text's gate is
+        the brace balance + the Phase-2 whole-file validation — the
+        repair is journaled (intent_coverage_repair_applied) so the
+        audit sees the mutation.
         """
         if str(getattr(cand, "provenance", "") or "").startswith("deterministic"):
             return cand
@@ -13411,10 +13519,23 @@ class Orchestrator(_JuryPipelineMixin):
             info_dir.mkdir(parents=True, exist_ok=True)
             (info_dir / "alternates").write_text(
                 str(objects) + "\n")
+            # RR29-61: register the scratch dir — teardown lives in the
+            # shadow pass's finally, but a gate failure breaks out
+            # before it and the sa-capture-XXXX repo stayed INSIDE the
+            # user's worktree (visible to git status, exposed to
+            # git add -A). The step sweep reaps what the finallys
+            # miss; the discard calls in those finallys keep the set
+            # honest.
+            _reg = getattr(self, "_sa_scratch_dirs", None)
+            if _reg is None:
+                _reg = self._sa_scratch_dirs = set()
+            _reg.add(Path(base))
             return GitBackend(scratch), scratch
         except Exception as exc:  # noqa: BLE001 — best-effort
             if base:
                 shutil.rmtree(base, ignore_errors=True)
+                getattr(self, "_sa_scratch_dirs", set()).discard(
+                    Path(base))
             self._semantic_scratch_error = str(exc)[:200]
             return None, None
 
@@ -13506,6 +13627,8 @@ class Orchestrator(_JuryPipelineMixin):
         import shutil
 
         shutil.rmtree(scratch_path.parent, ignore_errors=True)
+        getattr(self, "_sa_scratch_dirs", set()).discard(
+            Path(scratch_path.parent))
         self.journal.emit(
             "semantic_assurance_skipped",
             {"step": self.step,
@@ -13806,6 +13929,8 @@ class Orchestrator(_JuryPipelineMixin):
         finally:
             shutil.rmtree(scratch_git.repo.parent,
                           ignore_errors=True)
+            getattr(self, "_sa_scratch_dirs", set()).discard(
+                Path(scratch_git.repo.parent))
 
     def _plan_rescue(self) -> bool:
         """RP11 (M8, S29-313b/c's corrected order): the
@@ -15847,6 +15972,28 @@ class Orchestrator(_JuryPipelineMixin):
             step_index=self.step, path=path)
         return None
 
+    @staticmethod
+    def _stamp_rescued_outcomes(result, accepted) -> None:
+        """RR29-29: stamp rescued (unit, candidate) pairs onto their
+        outcome rows — the rows appended at escalation time carry
+        accepted=None; a rescue shipped a candidate for that unit via
+        accepted_by_path, and every reader (the accept report, the
+        future-apply probe, the memory store) must agree with what
+        shipped."""
+        row_by_unit = {}
+        for o in result.outcomes:
+            # keyed by unit_id, not the unit object — ConflictUnit is
+            # a pydantic model and UNHASHABLE (instances raise
+            # TypeError as dict keys); unit_id is the pipeline's own
+            # stable unit key
+            uid = getattr(getattr(o, "unit", None), "unit_id", None)
+            if uid is not None:
+                row_by_unit.setdefault(uid, o)
+        for u, c in accepted:
+            o = row_by_unit.get(getattr(u, "unit_id", None))
+            if o is not None and o.accepted is None:
+                o.accepted = c
+
     def _defer_escalated_units_to_ladder(
         self, path: str, accepted: list, escalated_units: list,
         *, wall_deadline: float | None = None,
@@ -15923,33 +16070,41 @@ class Orchestrator(_JuryPipelineMixin):
                 pass
             return None
         if not _det:
-            # S28-365 D1 (flag-gated): the deterministic rungs declined —
-            # allow exactly ONE model re-resolve of the attributed unit
-            # (the full ladder: attribution + model + sidefix portfolio)
-            # within the CARRIED wall deadline — no fresh caps (S28-343).
-            # 0069's anatomy: Technologies.hpp has no deterministic rung;
-            # the t36 converter for its class was the chat arm.
-            self.journal.emit(
-                "defer_to_ladder_model_round",
-                {"path": path},
-                step_index=self.step, path=path)
-            try:
-                _det = self._whole_file_repair(
-                    path, _substrate, _original, _failures,
-                    deterministic_only=False,
-                    wall_deadline=wall_deadline,
-                )
-            except Exception as _m_exc:  # noqa: BLE001 — best-effort
+            # S28-365 D1: the deterministic rungs declined — allow
+            # exactly ONE model re-resolve of the attributed unit (the
+            # full ladder: attribution + model + sidefix portfolio)
+            # within the CARRIED wall deadline — no fresh caps
+            # (S28-343). RR29-69: the round is GATED on the named
+            # knob (config.future.enable_defer_model_resolve,
+            # default OFF) — the "flag-gated" comment named a flag
+            # that never existed in production, and the ladder's own
+            # budget law says deterministic-only; 0069's anatomy
+            # (Technologies.hpp has no deterministic rung; the t36
+            # converter for its class was the chat arm) is what the
+            # flag re-enables.
+            if getattr(getattr(self.config, "future", None),
+                       "enable_defer_model_resolve", False):
+                self.journal.emit(
+                    "defer_to_ladder_model_round",
+                    {"path": path},
+                    step_index=self.step, path=path)
                 try:
-                    self.journal.emit(
-                        "defer_to_ladder_error",
-                        {"path": path,
-                         "error": (f"{type(_m_exc).__name__}: "
-                                   f"{_m_exc}")[:200]},
-                        step_index=self.step, path=path)
-                except Exception:  # noqa: BLE001
-                    pass
-                return None
+                    _det = self._whole_file_repair(
+                        path, _substrate, _original, _failures,
+                        deterministic_only=False,
+                        wall_deadline=wall_deadline,
+                    )
+                except Exception as _m_exc:  # noqa: BLE001 — best-effort
+                    try:
+                        self.journal.emit(
+                            "defer_to_ladder_error",
+                            {"path": path,
+                             "error": (f"{type(_m_exc).__name__}: "
+                                       f"{_m_exc}")[:200]},
+                            step_index=self.step, path=path)
+                    except Exception:  # noqa: BLE001
+                        pass
+                    return None
             if not _det:
                 # S28-352 (the trial42 catch): the ladder-None decline was
                 # silent — the engaged event had no outcome between it and
@@ -16198,8 +16353,6 @@ class Orchestrator(_JuryPipelineMixin):
         pass (the skeleton-aware stack, S30-18's excuse included).
         Latched once per unit; one model call; returns the resolved
         outcome or None (the stall's escalation stands)."""
-        if not True:
-            return None
         if getattr(outcome, "_typed_plan_tried", False):
             return None
         if (unit.language or "").lower() != "python":
@@ -16907,8 +17060,19 @@ class Orchestrator(_JuryPipelineMixin):
             current = self.git._run_raw(
                 ["rev-parse", branch]).decode(
                 "utf-8", "replace").strip()
-        except Exception:  # noqa: BLE001 — unreadable → complete
-            current = ""
+        except Exception:  # noqa: BLE001 — unreadable
+            # RR29-21: an unreadable BRANCH reads as skip — the guard's
+            # own stated fail direction ("an unreadable ancestry answer
+            # reads not-ancestor — the mechanics skip, never clobber").
+            # The old "" fell through the forward-only guard to
+            # state="completed" -> update-ref branch tip, resetting the
+            # branch and discarding any post-adoption commits: the
+            # exact clobber the guard exists to prevent.
+            self.journal.emit(
+                "series_adoption_reconciled",
+                {"state": "unreadable_branch", "branch": branch},
+                step_index=0)
+            return
         # S30-122b: THE FORWARD-ONLY GUARD — the session may have
         # legitimately ADVANCED the branch past the adopted tip
         # (post-adoption commits); re-applying the journaled tip
@@ -18125,6 +18289,22 @@ class Orchestrator(_JuryPipelineMixin):
 
     def run(self) -> StepResult:
         """Full auto loop: resolve → stage → test → continue, with retries."""
+        try:
+            return self._run_inner()
+        finally:
+            # RR29-61: the zero-growth/teardown doctrine — reap any
+            # semantic-capture scratch the step sweeps and the shadow
+            # pass's finallys never reached (the LAST step's
+            # gate-failure escape had no later sweep; the sa-capture-
+            # XXXX repo lived inside the user's worktree, visible to
+            # git status and exposed to git add -A).
+            import shutil as _sh_sweep
+            for _sa_dir in list(getattr(self, "_sa_scratch_dirs", ())):
+                _sh_sweep.rmtree(_sa_dir, ignore_errors=True)
+            self._sa_scratch_dirs = set()
+
+    def _run_inner(self) -> StepResult:
+        """run()'s body (the RR29-61 finally bracket needed a seam)."""
         # Preflight.
         self.journal.emit("preflight_started", {})
         if not self.git.rebase_in_progress():
@@ -19233,6 +19413,36 @@ attach_brief_advisory(prompt, _brief, _budget)
         # the old step's frozen-code reason without a verdict.
         if hasattr(self, "_jury_blocked_paths"):
             self._jury_blocked_paths = set()
+        # RR29-46/54/59: the same S28-85 law, three latches the sweep
+        # missed — a declined pair, a consumed slot, and a stamped
+        # path are each facts about ONE step's buffer. The coherence
+        # model slot latched session-wide (every later file declined
+        # with model_budget_unavailable); the both-rewrite
+        # adjudication latch let later steps' takes skip adjudication
+        # unjudged; the gate-judge/rust-analyzer stamps suppressed
+        # re-derivation on paths whose later failures were perfectly
+        # judgeable.
+        if hasattr(self, "_coherence_model_used"):
+            self._coherence_model_used = False
+        if hasattr(self, "_side_choice_adjudicated"):
+            self._side_choice_adjudicated = set()
+        if hasattr(self, "_ju_stamped"):
+            self._ju_stamped = set()
+        if hasattr(self, "_ra_refuted"):
+            self._ra_refuted = set()
+        # RR29-61: reap semantic-capture scratch the shadow pass's
+        # finallys never reached (a gate failure breaks out before
+        # them; the zero-growth/teardown doctrine the module states).
+        # The DELIBERATELY retained backend (_semantic_scratch_git,
+        # the staged-tree r-backend) is spared.
+        _sa_kept = getattr(self, "_semantic_scratch_git", None)
+        _sa_keep = (Path(_sa_kept.repo.parent)
+                    if _sa_kept is not None else None)
+        for _sa_dir in list(getattr(self, "_sa_scratch_dirs", ())):
+            if _sa_keep is not None and _sa_dir == _sa_keep:
+                continue
+            shutil.rmtree(_sa_dir, ignore_errors=True)
+            self._sa_scratch_dirs.discard(_sa_dir)
         if not result.units_by_path:
             # No conflicts at this stop: nothing to resolve (rare).
             self.out("no conflict units at this stop; continuing.")
@@ -19770,6 +19980,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                     accepted = _deferred_acc
                     accepted_by_path[path] = accepted
                     escalated_units = []
+            if not escalated_units and accepted:
+                # RR29-29: audit honesty — the rescues above shipped
+                # candidates via accepted_by_path, but the outcome rows
+                # appended at escalation time still read accepted=None
+                # (reconcile_whole_file_outcomes repairs only
+                # whole_file-kind pairs). Stamp the shipped pairs onto
+                # their rows so the accept report, the future-apply
+                # probe, and the memory store agree with what shipped.
+                self._stamp_rescued_outcomes(result, accepted)
             if escalated_units:
                 escalated_unit = escalated_units[0]
                 result.escalated = True
@@ -19914,6 +20133,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                 _ss_sigs: list = []  # S28-140 same-signature stop window
                 _ss_round_model: list = []
                 _ss_no_clear = 0  # S28-158 no-clear-progress counter
+                # RR29-45: the undeclared-allowance history is a
+                # PER-FILE sequence fact (S28-116: extra rounds only
+                # while the count decreases round-over-round) — the
+                # instance-scoped list leaked file A's window into
+                # file B's first round (granting on foreign evidence)
+                # and later steps (denying genuine convergence).
+                self._wf_und_history = []
                 # S28-54: pristine whole-file sides for signature injection —
                 # full stage texts when readable (declarations can sit far
                 # outside a unit's fragment), else the union of the units'
@@ -19950,6 +20176,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                 _phase2_budget = self.config.policy.max_whole_file_repair_seconds
                 _phase2_start = _p2time.monotonic()
                 _phase2_model_used = False
+                # RR29-46: mirror onto self — four sibling sites read
+                # getattr(self, "_phase2_model_used", False) and the
+                # LOCAL never existed there, so every read yielded
+                # False (the F1 eligibility condition silently
+                # reduced to wf_retries >= 1; the journal reported
+                # phase2_model_used: False forever).
+                self._phase2_model_used = False
                 # _file_wall_deadline is computed at the start of this file's
                 # processing (Phase 1) and carried through Phase 2. It bounds
                 # total resolution + repair time per file, preventing the
@@ -21052,6 +21285,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                         )
                         if _used_model:
                             _phase2_model_used = True
+                            # RR29-46: the self-mirror of the local
+                            # (the four getattr readers).
+                            self._phase2_model_used = True
                     _osc.record(accepted, _osc_sig)
                 if file_validation is None or not file_validation.passed:
                     # Final deterministic repair attempt. The cheap O(n) repairs
@@ -21157,8 +21393,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # Wholesale winner floor — repair-exhaustion rescue:
                         # Phase 2 failed on a wholesale file, but the gate
                         # winner is still the best available whole answer.
+                        # RR29-60: pass the composed buffer — buffer=None
+                        # made the degenerate-output guard (pres >= 0.5 →
+                        # the woven output preserves the winner → never
+                        # floor) structurally inert at this site; the
+                        # floor's own None handling covers the no-output
+                        # case.
                         _floor = self._wholesale_winner_floor(
-                            path, language, units, buffer=None)
+                            path, language, units, buffer=buffer)
                     if _floor is not None:
                         accepted = _floor
                         accepted_by_path[path] = accepted
@@ -23868,6 +24110,16 @@ attach_brief_advisory(
             changed = True
         return changed
 
+    def _stash_inject_outcome(self, path, unit_id, symbol) -> None:
+        """RR29-65: stash at EVERY symbol_inject_applied exit — S28-260's
+        per-inject measurement covered the decllocal rung alone; the
+        five sibling exits (hoist, line_replace, derived_prototype,
+        synthesized_declaration, legacy inject) shipped unmeasured,
+        and the census read a clean record for the misfire class it
+        could not see (RR29-57's hoist among them)."""
+        self._pending_inject_outcome = {
+            "path": path, "unit_id": unit_id, "symbol": symbol}
+
     def _journal_tree_absent_starvation(self, failures, symbol, path):
         """S28-285 (duckdb-0126 case study): telemetry-first arbitration.
 
@@ -24017,6 +24269,7 @@ attach_brief_advisory(
                              "path": path},
                             step_index=self.step, path=path,
                             unit_id=unit.unit_id)
+                        self._stash_inject_outcome(path, unit.unit_id, symbol)
                         self._journal_tree_absent_starvation(failures, symbol, path)
                         return [(wf_unit, wf_cand)]
                     # v2 guard: skip the insert when a declaration already
@@ -24087,6 +24340,7 @@ attach_brief_advisory(
                         self._pending_inject_outcome = {
                             "path": path, "unit_id": unit.unit_id,
                             "symbol": symbol}
+                        self._stash_inject_outcome(path, unit.unit_id, symbol)
                         self._journal_tree_absent_starvation(failures, symbol, path)
                         return [(wf_unit, wf_cand)]
         # C1b REPLACE mode: for corrupted-line errors, try replacing the
@@ -24140,6 +24394,7 @@ attach_brief_advisory(
                 step_index=self.step, path=path, unit_id=unit.unit_id)
             # S28-304(a): one of the two unwired starvation sites (0126's
             # round-2 shape applied here with no telemetry).
+            self._stash_inject_outcome(path, unit.unit_id, None)
             self._journal_tree_absent_starvation(failures, None, path)
             return [(wf_unit, wf_cand)]
 
@@ -24183,6 +24438,7 @@ attach_brief_advisory(
                                     unit_id=unit.unit_id)
                                 # S28-304(a): the second unwired starvation
                                 # site — the derived-prototype exit.
+                                self._stash_inject_outcome(path, unit.unit_id, symbol)
                                 self._journal_tree_absent_starvation(
                                     failures, symbol, path)
                                 return [(wf_unit, wf_cand)]
@@ -24238,6 +24494,7 @@ attach_brief_advisory(
                              "path": path},
                             step_index=self.step, path=path,
                             unit_id=unit.unit_id)
+                        self._stash_inject_outcome(path, unit.unit_id, symbol)
                         self._journal_tree_absent_starvation(
                             failures, symbol, path)
                         return [(_su, _sc)]
@@ -24275,6 +24532,7 @@ attach_brief_advisory(
                 {"symbol": symbol, "decl": decls[0][:120],
                  "provenance": provenance, "path": path},
                 step_index=self.step, path=path, unit_id=unit.unit_id)
+            self._stash_inject_outcome(path, unit.unit_id, symbol)
             self._journal_tree_absent_starvation(failures, symbol, path)
             return [(wf_unit, wf_cand)]
         return None
@@ -26136,6 +26394,7 @@ attach_brief_advisory(
                                          "declaration": _decl[:120], "path": path},
                                         step_index=self.step, path=path,
                                         unit_id=unit.unit_id)
+                                    self._stash_inject_outcome(path, unit.unit_id, symbol)
                                     self._journal_tree_absent_starvation(
                                         failures, _decl[:40], path)
                                     _tried.add(f"storclass:{_sig}")
@@ -27102,9 +27361,18 @@ attach_brief_advisory(prompt, _brief, _window)
             return None
         patched_lines = patched_excerpt.split("\n")
         # The model was told to return the excerpt WITHOUT line-number
-        # prefixes; strip any it added anyway ("12: code").
+        # prefixes; strip any it added anyway — but ONLY the EXPECTED
+        # prefix for each position (RR29-50): the unconditional
+        # r"^\s*\d+:\s?" strip mangled legitimate numeric-prefix code
+        # lines ("    404: 'Not Found'," became "    'Not Found'," —
+        # a dict literal became a SET DISPLAY: valid Python, different
+        # semantics, passing verify_file and shipping).
         patched_lines = [
-            _re_mp.sub(r"^\s*\d+:\s?", "", ln) for ln in patched_lines
+            ln[len(_exp):] if ln.startswith(_exp) else ln
+            for ln, _exp in zip(
+                patched_lines,
+                (f"{win_start + k + 1}: "
+                 for k in range(len(patched_lines))))
         ]
         if abs(len(patched_lines) - len(excerpt)) > max(8, len(excerpt) // 2):
             return None  # grossly different shape — not a micro patch
@@ -27529,8 +27797,6 @@ attach_brief_advisory(prompt, _brief, _window)
         text) ride the current frame — the whole-file repair loop
         owns that residual."""
         futs = getattr(self.config, "future", None)
-        if not True:
-            return None
         cur = (getattr(unit.current, "text", "") or "")
         rep = (getattr(unit.replayed, "text", "") or "")
         if len(cur) + len(rep) < 10_000:
@@ -27672,9 +27938,6 @@ attach_brief_advisory(prompt, _brief, _window)
         dup-eradication repair on failure); neither/low-conf -> the
         escalation stands. The whole-file gate remains the
         authority."""
-        futs = getattr(self.config, "future", None)
-        if not True:
-            return None  # the oversized-rescue family's flag
         cur = (getattr(unit.current, "text", "") or "")
         rep = (getattr(unit.replayed, "text", "") or "")
         base = (getattr(getattr(unit, "base", None), "text", "") or "")
@@ -28023,6 +28286,14 @@ attach_brief_advisory(prompt, _brief, _window)
                                 f"P2 whole-side on model failure: "
                                 f"{_side_name} compiles cleanly"),
                         )
+                        # RR29-33/41 (the sixth seat): the strictness
+                        # consult the P1 arm one scope up already runs,
+                        # plus the funnel record this arm skipped — a
+                        # decline continues to the next side / None.
+                        if self._strictness_blocks_pre_llm(
+                                _wf_unit, _wf_cand, _val_p2,
+                                "p2_whole_side_fallback"):
+                            continue
                         self.journal.emit(
                             "p2_wholeside_accept",
                             {"side": _side_name, "path": unit.path},
@@ -28033,8 +28304,17 @@ attach_brief_advisory(prompt, _brief, _window)
                         )
                         _outcome_p2 = _UO_p2(unit=unit)
                         _outcome_p2.accepted = _wf_cand
-                        _outcome_p2.attempts = [cand, _wf_cand]
+                        _outcome_p2.attempts = [_wf_cand]
                         _outcome_p2.mechanism = "p2_whole_side_fallback"
+                        _outcome_p2.validation = _val_p2
+                        self._record_resolution_attempt(
+                            _outcome_p2,
+                            mechanism="p2_whole_side_fallback",
+                            candidate=_wf_cand, validation=_val_p2,
+                            decision="accept",
+                            reason=("P2 whole-side on model failure: "
+                                    f"{_side_name} compiles cleanly"),
+                        )
                         return _outcome_p2
         except Exception:  # noqa: BLE001 — best-effort extension
             pass
@@ -28192,8 +28472,6 @@ attach_brief_advisory(prompt, _brief, _window)
         if outcome.accepted is not None:
             self._maybe_journal_mutual_wholesale(unit, outcome.accepted)
             return outcome
-        if not True:
-            return outcome
         stash = getattr(self, "_step_preservation_stash", {}).get(
             unit.unit_id)
         if stash is None:
@@ -28232,17 +28510,36 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_preservation_stash.pop(unit.unit_id, None)
         return outcome
 
-    def _accept_r3(self, unit, candidate, context):
-        """Accept an R3 best-of-N winning candidate."""
+    def _accept_r3(self, unit, candidate, validation, context):
+        """Accept an R3 best-of-N winning candidate.
+
+        RR29-33: accept-path symmetry — the strictness consult the
+        normal accept path runs (a decline returns None so the caller
+        falls through to the feedback-retry loop), the REAL validation
+        object (the old ``validation = None`` erased the audit funnel's
+        record of what passed), and a ``_record_resolution_attempt``
+        entry so the mechanism rides the same attribution funnel as
+        every other accept seat.
+        """
         # s27-71: UnitOutcome is defined in THIS module (line ~69); the old
         # import from conflict_model raised ImportError on the accept path —
         # latent since sprint-23 (best-of-N was flag-gated then; always-on
         # since S30-139, the flag law).
+        if self._strictness_blocks_pre_llm(
+                unit, candidate, validation, "r3_best_of_n"):
+            return None
         outcome = UnitOutcome(unit=unit)
         outcome.accepted = candidate
         outcome.attempts = [candidate]
-        outcome.validation = None  # already validated by R3
+        outcome.validation = validation
         outcome.mechanism = "r3_best_of_n"
+        self._record_resolution_attempt(
+            outcome, mechanism="r3_best_of_n",
+            candidate=candidate, validation=validation,
+            decision="accept",
+            reason=("R3 best-of-N: temperature-diverse candidate "
+                    "passed all hard gates"),
+        )
         self.journal.emit(
             "candidate_accepted",
             {"candidate_id": candidate.candidate_id,
@@ -28263,10 +28560,10 @@ attach_brief_advisory(prompt, _brief, _window)
         population (different-quality output on different samples).
         All candidates go through the FULL validation — no shortcuts.
 
-        Returns a passing CandidateResolution, or None (caller proceeds
-        to the normal retry loop)."""
-        if not True:
-            return None
+        Returns a ``(passing CandidateResolution, its validation)`` pair,
+        or None (caller proceeds to the normal retry loop). RR29-33:
+        the validation rides along — the accept seat needs the real
+        object for its strictness consult and audit record."""
         # Only on compile-gate failures (not parse/marker — different class)
         _is_compile = any(
             "compile" in (getattr(f, "validator", "") or "").lower()
@@ -28295,7 +28592,7 @@ attach_brief_advisory(prompt, _brief, _window)
                              "unit_id": unit.unit_id},
                             step_index=self.step, path=unit.path,
                             unit_id=unit.unit_id)
-                        return cand
+                        return (cand, validation)
             except Exception:  # noqa: BLE001 — best-effort
                 continue
         return None
@@ -29903,11 +30200,17 @@ attach_brief_advisory(prompt, _brief, _window)
             if (retry_count == 0 and failures
                     and prev_candidate is not None
                     and prev_candidate.resolved_text):
-                _r3_cand = self._r3_best_of_n(
+                _r3_pair = self._r3_best_of_n(
                     unit, context,
                     base_candidate=prev_candidate, failures=failures)
-                if _r3_cand is not None:
-                    return self._accept_r3(unit, _r3_cand, context)
+                if _r3_pair is not None:
+                    # RR29-33: None = strictness declined — fall through
+                    # to the normal feedback-retry loop (the policy
+                    # tightened the accept, it never relaxes a retry).
+                    _r3_outcome = self._accept_r3(
+                        unit, _r3_pair[0], _r3_pair[1], context)
+                    if _r3_outcome is not None:
+                        return _r3_outcome
             # Surface a retrieval failure as an advisory (#idea 4): the context
             # builder has no journal, so it stashes the error for us to emit here.
             if self.context_builder.last_retrieval_error:
@@ -30474,7 +30777,11 @@ attach_brief_advisory(prompt, _brief, _window)
                     and validation.hard_failures
                     and all("empty resolution" in (getattr(f, "message", "") or "").lower()
                             for f in validation.hard_failures
-                            if getattr(f, "severity", "") == "error")):
+                            if getattr(f, "severity", "") == "error")
+                    # RR29-41: the strictness consult every accept seat
+                    # owes — a decline falls through to the normal flow
+                    and not self._strictness_blocks_pre_llm(
+                        unit, cand, validation, "dup_def_deletion_accept")):
                 outcome.accepted = cand
                 outcome.validation = validation
                 outcome.retry_count = retry_count
@@ -30528,12 +30835,29 @@ attach_brief_advisory(prompt, _brief, _window)
                         _dup_br: set[str] = set()
                         for _f in (validation.hard_failures or []):
                             _fm = (getattr(_f, "message", "") or "")
-                            for _m_fn in _re_fn.finditer(
-                                r"::(\w+)\(", _fm
-                            ):
-                                _fn = _m_fn.group(1)
-                                if _fn in cand.resolved_text:
-                                    _dup_br.add(_fn)
+                            _fm = _fm.replace(
+                                "\u2018", "'").replace("\u2019", "'")
+                            # RR29-30: only MARKER-CARRYING lines name
+                            # duplicates — gcc CONTEXT lines ("In
+                            # function 'Foo::parse()'") carry ::name(
+                            # shapes but never the marker, and their
+                            # captures excised unrelated functions.
+                            for _fln in _fm.splitlines():
+                                if not any(_m_fn in _fln
+                                           for _m_fn in _DUP_DEF_MARKERS):
+                                    continue
+                                for _m_fn in _re_fn.finditer(
+                                    r"::(\w+)\(", _fln
+                                ):
+                                    _fn = _m_fn.group(1)
+                                    # RR29-30: word-boundary admission
+                                    # — "init" must not match inside
+                                    # "reinit_cache(".
+                                    if _re_fn.search(
+                                        rf"\b{_re_fn.escape(_fn)}\s*\(",
+                                        cand.resolved_text,
+                                    ):
+                                        _dup_br.add(_fn)
                         if _dup_br:
                             _rt_br = _remove_duplicate_function_blocks(
                                 cand.resolved_text, _dup_br)
@@ -30542,7 +30866,13 @@ attach_brief_advisory(prompt, _brief, _window)
                                 _rc_br = cand.model_copy(
                                     update={"resolved_text": _rt_br})
                                 _rv_br = self.verification.verify(unit, _rc_br)
-                                if _rv_br.passed:
+                                # RR29-41: the strictness consult — a
+                                # decline leaves the unstripped candidate
+                                # to the normal retry/risk flow
+                                if (_rv_br.passed
+                                        and not self._strictness_blocks_pre_llm(
+                                            unit, _rc_br, _rv_br,
+                                            "dup_def_block_removal")):
                                     outcome.accepted = _rc_br
                                     outcome.validation = _rv_br
                                     outcome.retry_count = retry_count
@@ -30697,30 +31027,47 @@ attach_brief_advisory(prompt, _brief, _window)
                         # The ONLY blockers are advisory warnings on a
                         # cycling, compiled, side-close candidate.
                         # Accept it.
-                        blocker_names = sorted({w.validator for w in blocking})
-                        # Run intent-coverage repair BEFORE accepting — the
-                        # escape hatch returns before the normal accept path
-                        # (line ~9606) where _try_intent_coverage_repair
-                        # runs. Without this, escape-hatch-accepted
-                        # candidates never get dropped lines restored,
-                        # leaving the 0.94→0.95 gap unbridged.
-                        cand = self._try_intent_coverage_repair(unit, cand)
-                        outcome.accepted = cand
-                        outcome.validation = validation
-                        outcome.reason = (
-                            f"convergence escape hatch: accepted cycling "
-                            f"candidate (compiled, side-share "
-                            f"{_hatch_share:.2f}" + _cov_note
-                            + f", advisory-only blockers "
-                            f"{blocker_names}, seen "
-                            f"{outcome._seen_normalized_hashes[norm_hash]}×)"
-                        )
-                        self._record_resolution_attempt(
-                            outcome, mechanism="convergence_escape_hatch",
-                            candidate=cand, validation=validation,
-                            decision="accept", reason=outcome.reason,
-                        )
-                        return outcome
+                        # RR29-41: the strictness consult the normal
+                        # accept runs — a decline records the skip and
+                        # the cycle continues to the oscillation
+                        # backstop below (strictness never relaxes a
+                        # retry, only tightens an accept).
+                        if self._strictness_blocks_pre_llm(
+                                unit, cand, validation,
+                                "convergence_escape_hatch"):
+                            self._record_resolution_attempt(
+                                outcome, mechanism="convergence_escape_hatch",
+                                candidate=cand, validation=validation,
+                                decision="skip",
+                                reason="convergence escape hatch declined: "
+                                       "strictness policy refused the "
+                                       "auto-accept",
+                            )
+                        else:
+                            blocker_names = sorted({w.validator for w in blocking})
+                            # Run intent-coverage repair BEFORE accepting — the
+                            # escape hatch returns before the normal accept path
+                            # (line ~9606) where _try_intent_coverage_repair
+                            # runs. Without this, escape-hatch-accepted
+                            # candidates never get dropped lines restored,
+                            # leaving the 0.94→0.95 gap unbridged.
+                            cand = self._try_intent_coverage_repair(unit, cand)
+                            outcome.accepted = cand
+                            outcome.validation = validation
+                            outcome.reason = (
+                                f"convergence escape hatch: accepted cycling "
+                                f"candidate (compiled, side-share "
+                                f"{_hatch_share:.2f}" + _cov_note
+                                + f", advisory-only blockers "
+                                f"{blocker_names}, seen "
+                                f"{outcome._seen_normalized_hashes[norm_hash]}×)"
+                            )
+                            self._record_resolution_attempt(
+                                outcome, mechanism="convergence_escape_hatch",
+                                candidate=cand, validation=validation,
+                                decision="accept", reason=outcome.reason,
+                            )
+                            return outcome
 
             # Header file CEGIS cap: headers have no per-unit compile gate,
             # so retries are blind. Allow 1 retry (to act on risk feedback),
@@ -30805,6 +31152,16 @@ attach_brief_advisory(prompt, _brief, _window)
                         else:
                             _rest_rem = _orig_lines
                         _rd = _edn(_rest_rem)
+                        # RR29-31: the removal decision intersects on
+                        # DEFINITION EVIDENCE only — the broad map
+                        # admits ;-terminated declarations and other
+                        # scopes' qualified methods, so a genuinely
+                        # new implementation colliding by bare name
+                        # was excised on the cap path (the very
+                        # false-positive class this file bans for
+                        # _extract_definition_names). The broad map
+                        # stays for the journal payload below.
+                        _rd_real = _rest_definition_evidence(_rd)
                         _seen_texts: set[str] = set()
                         for _pc in [cand] + list(outcome.attempts):
                             if not (_pc and getattr(_pc, "resolved_text", "")
@@ -30814,7 +31171,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 continue
                             _seen_texts.add(_pc.resolved_text)
                             _cd = _edn(_pc.resolved_text.split("\n"))
-                            _dup_fns = {n for n in _cd if n in _rd}
+                            _dup_fns = {n for n in _cd if n in _rd_real}
                             self.journal.emit(
                                 "block_removal_scan",
                                 {"cand_len": len(_pc.resolved_text),
@@ -30844,7 +31201,14 @@ attach_brief_advisory(prompt, _brief, _window)
                                         _rc = _pc.model_copy(
                                             update={"resolved_text": _rt})
                                         _rv = self.verification.verify(unit, _rc)
-                                        if _rv.passed:
+                                        # RR29-41: the strictness consult —
+                                        # a decline leaves this attempt
+                                        # unrepaired (the cap escalation
+                                        # path continues below)
+                                        if (_rv.passed
+                                                and not self._strictness_blocks_pre_llm(
+                                                    unit, _rc, _rv,
+                                                    "dup_def_block_removal")):
                                             outcome.accepted = _rc
                                             outcome.validation = _rv
                                             outcome.retry_count = retry_count
@@ -30878,7 +31242,13 @@ attach_brief_advisory(prompt, _brief, _window)
                                 continue
                             _rc = _pc.model_copy(update={"resolved_text": _rt})
                             _rv = self.verification.verify(unit, _rc)
-                            if _rv.passed:
+                            # RR29-41: the strictness consult (this seat,
+                            # the 2a function-removal arm — same law as
+                            # the type arm above)
+                            if (_rv.passed
+                                    and not self._strictness_blocks_pre_llm(
+                                        unit, _rc, _rv,
+                                        "dup_def_block_removal")):
                                 outcome.accepted = _rc
                                 outcome.validation = _rv
                                 outcome.retry_count = retry_count
@@ -31060,6 +31430,29 @@ attach_brief_advisory(prompt, _brief, _window)
                         _selected = None    # breaks the boundary
                     if _selected is not None:
                         cand, validation = _selected
+                    # RR29-41: the strictness consult — on the SELECTED
+                    # pair (what would ship). A decline takes the cap's
+                    # escalate shape below, same stop the routed class
+                    # takes.
+                    if self._strictness_blocks_pre_llm(
+                            unit, cand, validation, "cap_boundary"):
+                        self._stop_decision(
+                            unit, eligible=("llm",),
+                            attempted=set(), budget_exhausted=False,
+                            state_seen_before=False,
+                            cegis_cap_reached=True)
+                        outcome.escalated = True
+                        outcome.retry_count = retry_count
+                        outcome.reason = (
+                            f"unit-count-aware retry cap reached "
+                            f"({_eff_budget} retries; strictness refused "
+                            f"the boundary accept)"
+                        )
+                        self._record_resolution_attempt(
+                            outcome, mechanism="llm",
+                            decision="escalate", reason=outcome.reason,
+                        )
+                        return outcome
                     outcome.accepted = cand
                     outcome.validation = validation
                     outcome.retry_count = retry_count
@@ -31139,7 +31532,12 @@ attach_brief_advisory(prompt, _brief, _window)
                     w for w in validation.warnings
                     if w.validator not in _ZB_ADVISORY
                 ]
-                if not _zb_non_advisory:
+                # RR29-41: the strictness consult — a decline falls
+                # through to the normal retry policy below (osc_budget=0
+                # escalates it, the policy's own choice)
+                if (not _zb_non_advisory
+                        and not self._strictness_blocks_pre_llm(
+                            unit, cand, validation, "zero_budget_escape")):
                     cand = self._try_intent_coverage_repair(unit, cand)
                     outcome.accepted = cand
                     outcome.validation = validation
@@ -31339,9 +31737,16 @@ attach_brief_advisory(prompt, _brief, _window)
                 if (len(_thr_lst) >= 2
                         and _thr_lst[-1] == _thr_lst[-2]):
                     decision.action = "escalate"
+                    # RR29-40: the count is the OBSERVED run length of
+                    # the identical failure (the trigger is the second
+                    # consecutive byte-identical draw — the old fixed
+                    # "3x" string contradicted the S28-311 comment and
+                    # every census that read the reason)
+                    _thr_count = _thr_lst.count(_thr_lst[-1])
                     decision.reasons.append(
                         "syntax-class draw throttle: byte-identical "
-                        "failure repeated 3x on this unit (S28-311)")
+                        f"failure repeated {_thr_count}x on this unit "
+                        "(S28-311)")
                     self.journal.emit(
                         "syntax_draw_throttled",
                         {"unit_id": unit.unit_id,
@@ -31741,6 +32146,23 @@ attach_brief_advisory(prompt, _brief, _window)
                                             # the main loop rejected one draw
                                             # earlier). Telemetry-first; any
                                             # parity gate rides a later flag.
+                                            # RR29-41: the bypass is no longer
+                                            # SILENT — the census event the
+                                            # strictness-skip law demands.
+                                            self.journal.emit(
+                                                "strictness_skipped",
+                                                {"unit_id": unit.unit_id,
+                                                 "mechanism":
+                                                     "shattered_repair",
+                                                 "reason":
+                                                     "s28-248 telemetry-first "
+                                                     "accept shape; parity "
+                                                     "gate rides a later "
+                                                     "flag",
+                                                 "mode": self.strictness.mode},
+                                                step_index=self.step,
+                                                path=unit.path,
+                                                unit_id=unit.unit_id)
                                             self.journal.emit(
                                                 "shattered_repair_accept",
                                                 {"unit_id": unit.unit_id,
@@ -32565,8 +32987,6 @@ attach_brief_advisory(prompt, _brief, _window)
         exists because SBCR loses on imbalanced conflicts; seeding a
         known-worse merge would anchor the model).
         """
-        if not True:
-            return
         text = cand.resolved_text or ""
         if not text.strip():
             return
@@ -32971,8 +33391,17 @@ attach_brief_advisory(prompt, _brief, _window)
         result: StepResult,
         *,
         accepted: list[tuple[ConflictUnit, CandidateResolution]] | None = None,
+        stage: bool = True,
     ) -> None:
         """Write the resolved file to the worktree and stage it.
+
+        ``stage=False`` (RR29-66) writes WITHOUT ``git add`` — the
+        interactive skip contract holds the path's unmerged index
+        entry open while the worktree keeps the human's pasted
+        resolutions for the units they did resolve. And a buffer
+        carrying conflict markers is NEVER staged: the stage-0 add
+        would destroy the unmerged entry and the rebase would commit
+        literal markers with an "all resolved" log line.
 
         A whole-file modify/delete accepted as a deletion (empty resolved text)
         is staged as a removal via ``git rm`` instead of write+add: the file
@@ -33288,13 +33717,26 @@ attach_brief_advisory(prompt, _brief, _window)
                 result.escalated = False
                 result.reason = ""
         if self.config.policy.stage_only_validated_paths:
-            self.git.stage_paths([path])
-            self.journal.emit(
-                "file_staged",
-                {"path": path},
-                step_index=self.step,
-                path=path,
-            )
+            # RR29-66: a marker-laden buffer is NEVER staged — the
+            # stage-0 add destroys the unmerged index entry and the
+            # rebase commits literal conflict markers under an "all
+            # units resolved" log line; and stage=False (the
+            # interactive skip contract) writes only, holding the
+            # path's unmerged entry open for the human's git.
+            if "<<<<<<<" in buffer or ">>>>>>>" in buffer:
+                self.journal.emit(
+                    "file_stage_refused_markers",
+                    {"path": path},
+                    step_index=self.step, path=path,
+                )
+            elif stage:
+                self.git.stage_paths([path])
+                self.journal.emit(
+                    "file_staged",
+                    {"path": path},
+                    step_index=self.step,
+                    path=path,
+                )
 
     def _write_worktree_only(
         self,
@@ -33893,12 +34335,21 @@ attach_brief_advisory(prompt, _brief, _window)
             del lines[start:end]
             pruned_by_span += 1
         for f in rest_findings:
-            remaining = ["".join(l.split()) for l in f.text.splitlines()
-                         if l.strip()]
+            # RR29-63: multiset semantics, as documented ("delete each
+            # non-blank block line once, WHEREVER it occurs") — the
+            # in-order pop(0) subsequence match pruned an unrelated
+            # earlier duplicate when a rewrite REORDERED the deleted
+            # block's lines (the block line itself survived: deleted
+            # content resurrected while live content dropped).
+            from collections import Counter as _C_prune
+            remaining = _C_prune(
+                "".join(l.split()) for l in f.text.splitlines()
+                if l.strip())
             out_lines: list[str] = []
             for ln in lines:
-                if remaining and "".join(ln.split()) == remaining[0]:
-                    remaining.pop(0)  # one occurrence per deleted line
+                _key = "".join(ln.split())
+                if remaining.get(_key, 0) > 0:
+                    remaining[_key] -= 1  # one occurrence per count
                     pruned_by_line += 1
                 else:
                     out_lines.append(ln)
@@ -34168,8 +34619,6 @@ attach_brief_advisory(prompt, _brief, _window)
         Returns True when the step should escalate (reason set, bundle
         written); False to continue staging.
         """
-        if not True:
-            return False
         # EXTEND-95: a deletion-respect PRUNE buffer is one-sided BY
         # CONSTRUCTION and honors the dropped side exactly (its deletions
         # were pruned, verified whole-file) — the guard's premise (a SILENT
@@ -34791,8 +35240,6 @@ attach_brief_advisory(prompt, _brief, _window)
         ``_try_true_side_portfolio``, or None when the rung declines (the
         caller proceeds with its repair loop unchanged).
         """
-        if not True:
-            return None
         if wall_deadline is not None:
             import time as _wsr_time
 
@@ -35043,8 +35490,6 @@ attach_brief_advisory(prompt, _brief, _window)
         ``_try_true_side_portfolio``, or None when the rescue declines
         (the caller's repair loop proceeds unchanged).
         """
-        if not True:
-            return None
         if wall_deadline is not None:
             import time as _str_time
 

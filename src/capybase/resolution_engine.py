@@ -563,8 +563,20 @@ def _side_intent_block(unit: ConflictUnit) -> str:
         from capybase.obligations import Obligations as _Obligations
         from capybase.obligations import _side_obligations
 
-        # Get the localized sides (same logic as _prompt_sides).
-        cur, base, rep = _prompt_sides(unit)
+        # RR29-68: obligations derive from the RAW/refined sides —
+        # NOT the prompt's separator-projected view. The projection's
+        # alignment newlines are phantom changed lines; deriving the
+        # "must preserve" block from them graded the model against an
+        # obligation set the verbatim side echo could never satisfy,
+        # while verification's change accounting used the raw sides
+        # (prompt and grading disagreed by construction).
+        refined = unit.structural_metadata.get("diff3_refined")
+        if refined is not None:
+            cur, base, rep = refined[0], refined[1], refined[2]
+        else:
+            cur = unit.current.text or ""
+            base = unit.base.text or ""
+            rep = unit.replayed.text or ""
         obligations = _Obligations(
             current=_side_obligations(base, cur),
             replayed=_side_obligations(base, rep),
@@ -1708,6 +1720,20 @@ def _resolve_prompt_parts(
     # mirror through it) sees base-as-delta for the one-side-empty
     # class; the parsing callers keep _prompt_sides pure.
     cur_lines, base_lines, rep_lines = _prompt_sides_display(unit)
+    # RR29-68: the honest notice when the sides are separator-
+    # projected (each separator on its own line for alignment) — the
+    # model must not echo the projection newlines into resolved_text
+    # (grammatical but user-visible style corruption of unconflicted
+    # code; weak-4B targets echo by default). Rendered INTO the sides
+    # block header so every prompt variant carries it.
+    _proj_note = ""
+    if unit.structural_metadata.get("diff3_projected") is not None:
+        _proj_note = (
+            "NOTE: the conflict sides below are shown with each "
+            "separator on its own line for alignment only. In your "
+            "resolved_text, write normal code formatting — never keep "
+            "a separator on a standalone line.\n\n"
+        )
     sv = context.structural_view
     enc_sig = sv.get("enclosing_node_signature") if sv else None
     enc_text = sv.get("enclosing_node_text") if sv else None
@@ -1907,6 +1933,9 @@ def _resolve_prompt_parts(
         _sides = _base_block + _cur_block + _rep_block
     else:
         _sides = _cur_block + _rep_block + _base_block
+    # RR29-68: the projection notice leads the sides block (order-
+    # invariant; see _proj_note above).
+    _sides = _proj_note + _sides
     # s27-83: `_shape_hint_block` was folded here for budget accounting but
     # never rendered into data_block (born dead, b9fb65b) — it inflated the
     # never-trimmed "essential" estimate with text the model never saw.

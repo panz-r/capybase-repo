@@ -777,7 +777,13 @@ class BothSidesRepresentedValidator:
     from base, M carries that side's change. Building the product program to
     *prove* that is out of scope, but there is a cheap *necessary* condition
     capybase can check deterministically: a valid combination must contain at
-    least one distinctive line from EACH side that added content. A merge that
+    least one distinctive TOKEN from EACH side that added content (RR29-39
+    honesty note: the enforced condition is token-granular — one incidental
+    token hit, not a line, marks the side represented; a merge dropping a
+    multi-line side addition over one shared type name passes here.
+    Deliberately weak: this validator biases toward retry, and the risk
+    engine weighs it with the preservation and intent-coverage signals
+    rather than gating on it alone). A merge that
     silently drops a side's additions violates §5.1 by construction.
 
     This complements :class:`PreservationHeuristicValidator`, which only catches
@@ -1961,13 +1967,15 @@ class _SmellDetector(ast.NodeVisitor):
 
     # --- NaN comparison -------------------------------------------------
     def visit_Compare(self, node) -> None:  # noqa: N802 - ast convention
-        for cmp in node.comparators:
-            if self._is_nan(cmp):
-                self.findings.append(SmellFinding(
-                    name="nan_comparison",
-                    detail="comparison to nan is always False/True; use isnan()",
-                ))
-                break  # one finding per Compare node
+        # RR29-38: the LEFT operand too — the docstring's own first
+        # example is the left-side form (np.nan == x), the always-false
+        # comparison the detector exists for.
+        if self._is_nan(node.left) or any(
+                self._is_nan(cmp) for cmp in node.comparators):
+            self.findings.append(SmellFinding(
+                name="nan_comparison",
+                detail="comparison to nan is always False/True; use isnan()",
+            ))
         self.generic_visit(node)
 
     @staticmethod
@@ -2861,6 +2869,31 @@ def hoist_local_declaration(
                 continue  # a different function's use — not ours to fix
             if i > decl_idx:
                 return None  # already ordered (in scope)
+            # RR29-57: scope-narrowing guard — the move places the
+            # declaration just above THIS use, INSIDE its enclosing
+            # block (scope is braces, not indentation — the decl line
+            # keeps its own text). A later in-scope use is visible
+            # only while that block stays OPEN: if the brace depth
+            # ever dips below the destination's between here and the
+            # use, the use lives in a sibling block. Decline: a move
+            # that narrows scope is not the neutrality the rung
+            # claims ("a move, not an insert").
+            _depths: list[int] = []
+            _d = 0
+            for _dl in lines:
+                _depths.append(_d)
+                _d += _dl.count("{") - _dl.count("}")
+            _D = _depths[i]
+            for j in range(i + 1, len(lines)):
+                if j == decl_idx:
+                    continue  # the declaration line itself is not a use
+                _lj = lines[j]
+                if not use_pat.search(_lj):
+                    continue
+                if not _same_function(lines, decl_idx, j):
+                    continue
+                if _depths[j] < _D or min(_depths[i:j + 1]) < _D:
+                    return None
             decl_line = lines.pop(decl_idx)
             lines.insert(i, decl_line)
             return "\n".join(lines) + ("\n" if (buffer or "").endswith("\n") else "")
@@ -5829,7 +5862,8 @@ _DRIFT_TOLERANT_CODES = frozenset({"E0432", "E0433"})
 
 
 def compute_diagnostic_delta(
-    baseline_errors, after_errors, *, suppress_codes: set[str] | None = None
+    baseline_errors, after_errors, *, suppress_codes: set[str] | None = None,
+    full_crate_context: bool = False,
 ) -> list[str]:
     """The errors in ``after`` that were NOT in ``baseline`` (#7).
 
@@ -5878,8 +5912,14 @@ def compute_diagnostic_delta(
         if msg is not None:
             code = (getattr(item, "code", "") or "").strip()
             msg_s = str(msg).strip()
-            # Drift-tolerant codes: key on code alone (crate-path resolution).
-            if code in _DRIFT_TOLERANT_CODES:
+            # Drift-tolerant codes: key on code alone (crate-path
+            # resolution) — ONLY without full crate context. RR29-49:
+            # the cargo fire-site's phase-scoping contract says a
+            # genuinely-new E0433 from cargo "MUST be a hard failure"
+            # (cargo can resolve crate paths); code-only keying there
+            # suppressed a NEW-symbol import error into the baseline
+            # on any repo already carrying an E0432/E0433.
+            if code in _DRIFT_TOLERANT_CODES and not full_crate_context:
                 return code, msg_s, code
             # All others: key on message (the existing behavior).
             # FU-RR45R-b': the LINE rides the msg (never the key) —
@@ -6021,6 +6061,51 @@ _PY_DEF_KIND = {
     ast.FunctionDef: "function",
     ast.AsyncFunctionDef: "function",
 }
+
+
+def _c_rawline_dupes(text: str):
+    """RR29-11: the C raw-line duplicate scan, ONE helper for the
+    merged whole AND the baseline. Allman-aware (the brace may sit on
+    the next non-blank line — the old same-line regex never counted
+    exactly the era-mixed C that degrades the parser) and
+    #ifdef-aware (points inside preprocessor conditionals drop:
+    same-named structs in mutually-exclusive #if/#else branches are
+    legitimate C). Returns None when nothing duplicates."""
+    import re as _re_dd
+    from capybase.conflict_extractor import (
+        _drop_points_inside_preprocessor_conditional as _drop_pp,
+    )
+    mask = _mask_strings_and_comments(text, "c")
+    lines = mask.split("\n")
+    counts: dict[str, list[int]] = {}
+    for _i, _ln in enumerate(lines, start=1):
+        _m = _re_dd.match(
+            r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
+            r"([A-Za-z_]\w*)\s*[^;{]*\{", _ln)
+        if _m is None:
+            # Allman: header line with no brace, '{' on a following
+            # non-blank line, nothing between
+            _h = _re_dd.match(
+                r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
+                r"([A-Za-z_]\w*)\s*[^;{]*$", _ln)
+            if _h is not None and _i < len(lines):
+                for _nxt in lines[_i:_i + 3]:
+                    _ns = _nxt.strip()
+                    if not _ns:
+                        continue
+                    if _ns.startswith("{"):
+                        _m = _h
+                    break
+        if _m is not None:
+            counts.setdefault(_m.group(1), []).append(_i)
+    if not counts:
+        return None
+    _all = sorted({r for rows in counts.values() for r in rows})
+    _keep = set(_drop_pp(text, [r - 1 for r in _all]))
+    out = [("struct", n, [r for r in rows if (r - 1) in _keep])
+           for n, rows in counts.items()]
+    out = [(k, n, r) for k, n, r in out if len(r) >= 2]
+    return out or None
 
 
 def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] | None:
@@ -7672,20 +7757,51 @@ def _parse_cc_error_location(msg: str) -> tuple[str | None, int | None]:
     """
     if not msg:
         return (None, None)
+    fp, line = _parse_cc_error_path(msg)
+    if fp is None:
+        return (None, None)
+    return (Path(fp).stem, line)
+
+
+def _parse_cc_error_path(msg: str) -> tuple[str | None, int | None]:
+    """The raw FILE PATH + line of a diagnostic (RR29-19's split of
+    _parse_cc_error_location — the stem wrapper stays for every
+    existing caller; the build gate needs the DIRECTORY to tell
+    same-stem siblings (tools/net.c vs src/net.c) apart)."""
+    if not msg:
+        return (None, None)
     m = _DIAG_LOC_RE.search(msg)
     if m and (m.group("p1") or m.group("p2")):
         file_path = m.group("p1") or m.group("p2")
-        stem = Path(file_path).stem
         lineno = m.group("l1") or m.group("l2") or m.group("l3")
-        return (stem, int(lineno) if lineno else None)
+        return (file_path, int(lineno) if lineno else None)
     m = _CC_ERROR_FILE_RE.search(msg)
     if m:
         file_path = m.group(1) + "." + m.group(2)
-        stem = Path(file_path).stem
         line_m = re.search(r":(\d+):\d+:", msg[m.start():])
         line = int(line_m.group(1)) if line_m else None
-        return (stem, line)
+        return (file_path, line)
     return (None, None)
+
+
+def _cc_attribution(msg: str, conflict_path: str) -> str | None:
+    """RR29-19: 'conflict' | 'sibling' | None (unparseable) —
+    DIRECTORY-AWARE. The old stem-only comparison classified a
+    pre-existing error in a same-stem different-directory sibling
+    (tools/net.c while resolving src/net.c — common in real trees) as a
+    genuine in-conflict-file error: a hard failure on infrastructure
+    the merge never touched, skipping the sibling-excuse path. Stem-only
+    stands when either side's path carries no directory (bare names,
+    some toolchain printings)."""
+    fp, _line = _parse_cc_error_path(msg)
+    if fp is None:
+        return None
+    a, b = Path(fp), Path(conflict_path)
+    if str(a.parent) in ("", ".") or str(b.parent) in ("", "."):
+        return "conflict" if a.stem == b.stem else "sibling"
+    if a.parent == b.parent and a.stem == b.stem:
+        return "conflict"
+    return "sibling"
 
 
 # FU-PH15-1b: amalgamation section markers. sqlite's mksqlite3c.tcl emits
@@ -7743,7 +7859,14 @@ def amalgamation_sections(file_path) -> "list[tuple[int, str]] | None":
                     continue
                 e = _AMALGAMATION_END_RE.search(ln)
                 if e:
-                    if stack:
+                    # RR29-18: pop ONLY on a name match — the pop never
+                    # compared to the stack top (though the push stores
+                    # exactly that stem), so a prose '/* End of test */'
+                    # inside an inlined body re-parented every later
+                    # diagnostic to the wrong section (the FU-PH15-1b
+                    # misattribution class). An unmatched End pops
+                    # nothing (the docstring's own law).
+                    if stack and Path(e.group(1)).stem == stack[-1]:
                         stack.pop()
                     transitions.append(
                         (lineno, stack[-1] if stack else None))
@@ -7841,6 +7964,13 @@ def _infer_rust_edition(repo_root: str, path: str) -> str:
                     continue
                 if stripped.startswith("edition"):
                     _, _, rest = stripped.partition("=")
+                    # RR29-15: split off an inline comment before
+                    # trimming — 'edition = "2018" # pinned' left the
+                    # tail glued to the quote-trim, failed the table,
+                    # and the standalone-rustc fallback compiled a
+                    # 2018 crate under 2021 parsing rules, MANUFACTURING
+                    # spurious errors attributed to the merge.
+                    rest = rest.split("#", 1)[0]
                     val = rest.strip().strip("'\"")
                     if val in _RUST_EDITIONS:
                         return val
@@ -8679,12 +8809,21 @@ class VerificationEngine:
                                     _pf_msg.replace(_pf_tmp.group(0), path)
                                     if _pf_tmp else (_pf_msg or ""))
                             _bs.record_probe(
-                                build_cmd, 0.0,
+                                # RR29-55: the short-circuit leg never
+                                # ran the build — the probe records the
+                                # oracle that ACTUALLY decided, not
+                                # build_cmd (a build verdict the census
+                                # would misattribute).
+                                ("preflight_standalone_gcc" if not _pf_ok
+                                 else build_cmd), 0.0,
                                 "pass" if _pf_ok else "skip_syntax_failed",
                                 path=path, note="S28-345 preflight",
                                 errors=None if _pf_ok else _pf_view[:300])
                             if not _pf_ok:
                                 syntax_ok = False
+                                # RR29-55: stamp the deciding oracle
+                                features["syntax_tool"] = \
+                                    "preflight_standalone_gcc"
                                 err_lines = (_pf_view or "").splitlines()
                                 msg = (f"build: preflight syntax failure "
                                        f"({_pf_view[:160]})")
@@ -8817,8 +8956,42 @@ class VerificationEngine:
                                     or "undefined reference" in ln
                                     for ln in err_lines
                                 ):
-                                    syntax_ok = True  # compile passed; link is infra
-                                    msg = "build: linker error (not a model defect; compile succeeded)"
+                                    # RR29-48: an undefined reference to
+                                    # a symbol DEFINED in either
+                                    # pristine side is merge-attributable
+                                    # — the resolution DROPPED a
+                                    # definition while the other side
+                                    # kept a call; only the merge
+                                    # produces it (both sides link).
+                                    # Never-defined symbols stay infra
+                                    # (the missing-deps class the arm
+                                    # was built for).
+                                    import re as _re_link
+                                    _drop_syms = set()
+                                    for _m_l in _re_link.finditer(
+                                        r"undefined reference to [`'](\w+)", 
+                                        "\n".join(err_lines),
+                                    ):
+                                        _sym = _m_l.group(1)
+                                        _pat_l = re.compile(
+                                            rf"\b{re.escape(_sym)}\b")
+                                        for _side_txt in (
+                                            pristine_side_texts or ()
+                                        ):
+                                            if _pat_l.search(_side_txt):
+                                                _drop_syms.add(_sym)
+                                                break
+                                    if _drop_syms:
+                                        syntax_ok = False
+                                        msg = (
+                                            "build: merge-attributable "
+                                            "undefined reference "
+                                            f"({', '.join(sorted(_drop_syms))} "
+                                            "defined in a pristine side; "
+                                            "the merge dropped it)")
+                                    else:
+                                        syntax_ok = True  # compile passed; link is infra
+                                        msg = "build: linker error (not a model defect; compile succeeded)"
                                 elif _is_missing_build_system(
                                         (proc.stderr or "") + (proc.stdout or "")):
                                     # The build system isn't materialized or
@@ -8912,10 +9085,10 @@ class VerificationEngine:
                                         if _is_cc_werror_warning(ln):
                                             werror_lines.append(ln)
                                             continue
-                                        file_stem, _ = _parse_cc_error_location(ln)
-                                        if file_stem is not None and file_stem != conflict_stem:
+                                        _attr = _cc_attribution(ln, path)
+                                        if _attr == "sibling":
                                             sibling_errors.append(ln)
-                                        elif file_stem == conflict_stem:
+                                        elif _attr == "conflict":
                                             # Positively identified as in the conflict
                                             # file → genuine defect.
                                             real_errors.append(ln)
@@ -9009,10 +9182,19 @@ class VerificationEngine:
                                 kind=_build_infra_abstain,
                                 **_probe_extra)
                     except FileNotFoundError as exc:
-                        # Build tool absent → skip (never a false fail), mirroring
-                        # the gcc-absent path below.
-                        syntax_ok = True
-                        msg = f"build command not available: {exc}"
+                        # RR29-58: INFRA DEATH, not tool absence —
+                        # _run_shell_tree runs shell=True, so an
+                        # absent tool exits 127 and never raises this;
+                        # the real raise is a vanished repo_root/
+                        # worktree (the ccache docstring's own class).
+                        # UNKNOWN is not pass (s27-72): the vanished-cc
+                        # sibling below already recorded it correctly
+                        # via the unknown contract.
+                        syntax_ok = False
+                        syntax_checked = False
+                        features.pop("syntax_passed", None)
+                        features["syntax_outcome"] = "unknown"
+                        msg = f"build branch infra failure: {exc}"
                     finally:
                         # Restore the pre-check worktree state immediately; the
                         # orchestrator writes the final buffer later iff validation
@@ -9021,7 +9203,11 @@ class VerificationEngine:
                             target_path.write_bytes(saved)
                         elif target_path.exists():
                             target_path.unlink(missing_ok=True)
-                if not syntax_ok and self.config.require_syntax_if_supported:
+                if (not syntax_ok and syntax_checked
+                        and self.config.require_syntax_if_supported):
+                    # RR29-58: infra death (syntax_checked=False) never
+                    # enters the repair ladder — UNKNOWN is not pass,
+                    # and it is not a repairable failure either.
                     # M12-7 (S30-49): THE ERROR-DRIVEN SECOND-CHANCE
                     # LADDER — includes first (cheapest; fixes the
                     # does-not-name-a-type class), then the cross-TU
@@ -9451,7 +9637,9 @@ class VerificationEngine:
         # model produces that pass line/token validators: a duplicated block
         # (both sides present, just twice) and stacked terminators (dead code).
         self._run_duplicate_definition_check(path, language, whole, hard, features, original=original)
-        self._run_unreachable_code_check(path, language, whole, hard, features)
+        self._run_unreachable_code_check(
+            path, language, whole, hard, features,
+            original=original)
 
         # LSP / type-checker diagnostics (Phase B): reject NEW errors.
         self._run_lsp_diagnostics(
@@ -9620,6 +9808,7 @@ class VerificationEngine:
         new_errors = compute_diagnostic_delta(
             list(baseline.errors),
             list(after.errors),
+            full_crate_context=True,
         )
         # M12-7 slice 6 (S30-115): THE USE RUNG'S FIRE-SITE — the rust
         # arm reaches the cross-file rung at last (the C arm's ladder
@@ -9657,7 +9846,8 @@ class VerificationEngine:
                 if not after2.checked:
                     break       # undecidable re-gate: never adopt on it
                 if not compute_diagnostic_delta(
-                        list(baseline.errors), list(after2.errors)):
+                        list(baseline.errors), list(after2.errors),
+                        full_crate_context=True):
                     repaired_text = candidate
                     break
         if repaired_text is not None:
@@ -9716,10 +9906,33 @@ class VerificationEngine:
         runner = lsp_mod.RustAnalyzerRunner(
             cargo_path=self.config.cargo_path,
             rust_analyzer_path=self.config.rust_analyzer_path,
+            # RR29-56: no subprocess cap (the S30-240 law) — the
+            # sibling syntax check already carries timeout=None for
+            # exactly this ("tokio-0110: the baseline's cold compile
+            # blew the 120s subprocess cap"); the constructor default
+            # silently deactivated the gate on the big trees where
+            # manifest conflicts live.
+            timeout=None,
         )
+        # RR29-47: resolve the NEAREST manifest directory (the sibling
+        # syntax check's own resolution) — a bare repo_root run never
+        # loads a nested manifest in a root-PACKAGE (non-workspace)
+        # repo, and both runs failed identically ("could not find
+        # Cargo.toml") so the delta-suppression stamped a cargo PASS
+        # on a broken manifest.
+        from capybase.adapters.lsp import nearest_cargo_manifest_dir
+        try:
+            _crate_dir = nearest_cargo_manifest_dir(repo_root, path)
+        except Exception:  # noqa: BLE001 — resolution is advisory
+            _crate_dir = None
+        if _crate_dir is None:
+            # unresolved (no manifest found for path — the fixture and
+            # bare-repo shapes): the historical repo_root run, never
+            # worse than before
+            _crate_dir = repo_root
         # After state: write the resolved manifest, run cargo check.
         with temp_worktree_file(repo_root, path, whole):
-            after = runner._check_cargo(whole, path, repo_root)
+            after = runner._check_cargo(whole, path, _crate_dir)
         if not after.checked:
             # cargo absent / failed → not checked (never a false fail).
             # s27-72: abstain records the UNKNOWN contract (s27-71 B5's
@@ -9733,7 +9946,8 @@ class VerificationEngine:
         # default blanking prefix.
         _baseline_src = _blank_markers_one_side(original)
         with temp_worktree_file(repo_root, path, _baseline_src):
-            baseline = runner._check_cargo(_baseline_src, path, repo_root)
+            baseline = runner._check_cargo(
+                _baseline_src, path, _crate_dir)
         if not baseline.checked:
             # Undecidable delta (unchecked baseline = empty error list) →
             # abstain, never count every candidate error as "new".
@@ -9749,6 +9963,7 @@ class VerificationEngine:
         new_errors = compute_diagnostic_delta(
             list(baseline.errors),
             list(after.errors),
+            full_crate_context=True,
         )
         syntax_ok = len(new_errors) == 0
         features["syntax_passed"] = syntax_ok
@@ -9903,17 +10118,7 @@ class VerificationEngine:
             # struct/union/enum name in one file is a merge defect unless
             # the baseline has it).
             if (dupes is None and language in ("c", "cpp", "c++")):
-                import re as _re_dd
-                _dd_mask = _mask_strings_and_comments(whole, "c")
-                _dd_counts: dict[str, list[int]] = {}
-                for _i, _ln in enumerate(_dd_mask.split("\n"), start=1):
-                    _m = _re_dd.match(
-                        r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
-                        r"([A-Za-z_]\w*)\s*[^;{]*\{", _ln)
-                    if _m:
-                        _dd_counts.setdefault(_m.group(1), []).append(_i)
-                dupes = [("struct", n, rows) for n, rows in _dd_counts.items()
-                         if len(rows) >= 2] or None
+                dupes = _c_rawline_dupes(whole)
         else:
             return
         if dupes is None:
@@ -9946,6 +10151,13 @@ class VerificationEngine:
                     baseline_dupes = structural.duplicate_definitions(baseline_text, language)
                 except Exception:
                     baseline_dupes = None
+                if (baseline_dupes is None
+                        and language in ("c", "cpp", "c++")):
+                    # RR29-11: the fallback's own activation condition
+                    # (parser degraded) emptied baseline_keys — every
+                    # raw-line duplicate read as merge-introduced. The
+                    # SAME fallback scans the baseline.
+                    baseline_dupes = _c_rawline_dupes(baseline_text)
             if baseline_dupes:
                 baseline_keys = {(d[0], d[1]) for d in baseline_dupes}
         # Filter out pre-existing duplicates.
@@ -9984,6 +10196,8 @@ class VerificationEngine:
         whole: str,
         hard: list[VerificationFailure],
         features: dict[str, float | int | str | bool],
+        *,
+        original: str = "",
     ) -> None:
         """Reject unreachable code after an unconditional terminator.
 
@@ -10008,6 +10222,23 @@ class VerificationEngine:
             # Parse failed: the syntax check reports it. Don't double-report.
             return
         features["unreachable_code_checked"] = True
+        # RR29-12: BASELINE-AWARE, the sibling duplicate-definition
+        # check's own law 150 lines up ("duplicates that already
+        # existed in the pre-conflict file are NOT flagged") — the
+        # no-worse-than-before principle. Pre-existing dead code (a
+        # return followed by a legacy debug line) in a region the merge
+        # never touched used to hard-fail sim-perfect resolutions and
+        # drove the repair loop outside the conflict.
+        baseline_keys: set[tuple[str, str]] = set()
+        if original:
+            baseline_text = (
+                _blank_markers(original, language or "python")
+                if contains_markers(original) else original)
+            baseline_findings = _py_unreachable_code(baseline_text)
+            if baseline_findings:
+                baseline_keys = {(f, k) for f, k, _l in baseline_findings}
+        findings = [f for f in findings
+                    if (f[0], f[1]) not in baseline_keys]
         features["unreachable_code_count"] = len(findings)
         for funcname, term_kind, line in findings:
             hard.append(

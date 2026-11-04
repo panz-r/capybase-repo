@@ -349,10 +349,11 @@ class ValidationConfig(BaseModel):
     require_no_markers: bool = True
     require_exact_splice_scope: bool = True
     require_syntax_if_supported: bool = True
-    # S28-345 (pilot-gated, default OFF): sequenced syntax-first — the
-    # standalone check precedes a C/C++ buffer's first full tree build;
-    # a syntax failure retires the 300s window (a non-parsing file will
-    # not compile).
+    # S28-345: sequenced syntax-first — the standalone check precedes
+    # a C/C++ buffer's first full tree build; a syntax failure retires
+    # the 300s window (a non-parsing file will not compile). RR29-55:
+    # the comment said "pilot-gated, default OFF" while the default
+    # has been ON — reconciled (the pilot graduated).
     enable_syntax_preflight: bool = True
     reject_if_copies_one_side: bool = True
     # Sprint-19 P2 (churn-aware preservation heuristic): when the ONLY
@@ -677,6 +678,14 @@ class FutureConfig(BaseModel):
     # replayed additions, target dedups respected. See
     # capybase.list_union.
     enable_list_union: bool = True
+    # RR29-69: the defer-ladder's model round — the code called it
+    # "flag-gated" (S28-365 D1) while no flag existed anywhere in
+    # production; the ladder's own budget law promises "deterministic-
+    # only — no model draws" and an operator had no off-switch. The
+    # flag now exists and DEFAULTS OFF, restoring the documented
+    # contract (the S28-343 budget law); turn it on explicitly if the
+    # 0069-class chat arm is wanted on the ladder's decline tail.
+    enable_defer_model_resolve: bool = False
     # SBCR (combination-search) tuning. The fitness is character-level Gestalt
     # similarity, mean-aggregated over both parents (arXiv:2605.16646 §4.1).
     # These knobs make the research-tuned parameters configurable without code

@@ -36,7 +36,8 @@ if TYPE_CHECKING:
     from capybase.history import HistoryContext
 
 RegionKeyQuality = Literal["low", "medium", "high"]
-FutureRegionDetectionQuality = Literal["none", "heuristic", "diff"]
+FutureRegionDetectionQuality = Literal["none", "heuristic", "diff",
+                                       "diff_symbol"]
 FutureProbeQuality = Literal["none", "path_patch", "sequence_patch"]
 
 # Equal-weighted signals (sum to 1.0). Kept as named constants so the model is
@@ -155,13 +156,20 @@ def _region_key_quality(ctx: "HistoryContext") -> RegionKeyQuality:
     concrete span (``start_line``/``end_line``), which only exists when tree-
     sititter ran and produced an enclosing-node span. The heuristic fallback
     runs precisely when the span is missing. So:
-    - ``diff``  → high (span known + diff matched)
+    - ``diff`` / ``diff_symbol`` → high (span known + diff matched; the
+      symbol scan is the TIGHTEST detector — RR28-24's rationale — and
+      must not score below a mere span-overlap "diff")
     - ``heuristic`` → medium (name known, but span missing → guessed)
     - ``none`` with region touches → medium (matched somehow, method not recorded)
     - ``none`` with no region touches → low (no region signal at all)
     """
     method = ctx.region_detection_method
-    if method == "diff":
+    # RR29-35: diff_symbol joins the high tier — region touches are
+    # non-empty whenever the method is set, so the old fall-through
+    # scored the strongest evidence "medium" (0.1 composite below a
+    # span-overlap "diff" — enough to flip the re-stamp threshold at
+    # the margin for exactly the rename/move cases it exists for).
+    if method in ("diff", "diff_symbol"):
         return "high"
     if method == "heuristic":
         return "medium"

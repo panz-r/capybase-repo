@@ -1544,19 +1544,37 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     # insertion, then ALSO emit base[i] and advance (i += 1) — otherwise the
     # walk sets i=end=i and loops forever. (Two disjoint pure insertions at
     # different anchors are unambiguous: each lands before its own anchor.)
-    merged_ops: dict[int, tuple[int, list[str]]] = {}
-    for i1, i2, repl in cur_ops + rep_ops:
-        merged_ops[i1] = (i2, repl)
+    # RR29-67: splice from the RAW diffs — the classification above
+    # (spans/anchors) stays on the normalized table (a lint-class
+    # edit is equivalence-only and must not count as a conflict),
+    # but the SPLICE consumes the raw ops: _token_change_ops folds
+    # _TOKEN_EQUIV pairs (NULL→nullptr, and→&&) into "no change", so
+    # a side's lint edit was diff-INVISIBLE and silently dropped
+    # from the merged file (RR13-03 fixed exactly this for the lint
+    # path; token_disjoint still diffed through the folded table).
+    raw_cur = _raw_token_change_ops(bt, ct)
+    raw_rep = _raw_token_change_ops(bt, rt)
+    merged_ops: dict[int, list[tuple[int, list[str]]]] = {}
+    for i1, i2, repl in raw_cur + raw_rep:
+        merged_ops.setdefault(i1, []).append((i2, repl))
+    # order per anchor: pure insertions (end == i) BEFORE span
+    # replacements — the insertion lands before the anchor's own
+    # replacement tokens
+    for _k in merged_ops:
+        merged_ops[_k].sort(key=lambda t: 0 if t[0] == _k else 1)
     out: list[str] = []
     i = 0
     n = len(bt)
     while i < n:
         if i in merged_ops:
-            end, repl = merged_ops[i]
-            out.extend(repl)
-            if end > i:
+            for _end, repl in merged_ops[i]:
+                out.extend(repl)
+            # the widest consuming op defines the jump; insertions
+            # alone keep base[i] (landing before it)
+            jump = max(_end for _end, _ in merged_ops[i])
+            if jump > i:
                 # A replace/delete: jump past the consumed base span.
-                i = end
+                i = jump
             else:
                 # A pure insertion: keep base[i] and advance (the insertion
                 # lands before it). Guards against the i=end=i infinite loop.
@@ -1568,8 +1586,8 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     # Trailing pure insertions anchored AT n (after the last base token) are
     # recorded at index n, which the loop above (i < n) never reaches. Emit them.
     if n in merged_ops:
-        _, repl = merged_ops[n]
-        out.extend(repl)
+        for _end, repl in merged_ops[n]:
+            out.extend(repl)
     result_text = _detokenize(out)
     # Line-expansion guard: token_disjoint edits tokens WITHIN existing lines.
     # When one side expanded the base into many more lines (a rewrite, not a
@@ -3406,6 +3424,15 @@ def _try_directive_union(unit) -> str | None:
     # ordering with shared collapsed.
     out: list[str] = []
     emitted = False
+    # RR29-17: the single-anchor emission is valid only for the common
+    # case it documents ("both added after the same base #include").
+    # With DIFFERING anchor sets it relocated a side's include from its
+    # anchor (after line 10, before the module's types) to the other's
+    # (line 2) — ahead of the declarations it depends on, compiling on
+    # lucky orders so validation never caught it. Decline the divergent
+    # shape; insertion_union owns the disjoint-anchor territory.
+    if set(cur_ins) != set(rep_ins):
+        return None
     min_anchor = min(min(cur_ins), min(rep_ins))
     for i, bl in enumerate(base_lines):
         if i == min_anchor and not emitted:
@@ -4504,6 +4531,29 @@ def _try_entity_disjoint(unit: ConflictUnit) -> str | None:
     # have handled it. Decline to avoid duplicate logic — but guard anyway.
     if not cur_touched or not rep_touched:
         return None
+    # RR29-42: per-side DELETED base ids. detect_renames_2way's
+    # ``removed`` is rename-only by contract ("disappeared because
+    # they were renamed away") — entity DELETIONS were tracked
+    # nowhere, so the walk's else branch re-emitted every deleted
+    # base entity verbatim: a both-sides-agreed deletion resurrected
+    # as dead code in a shipped, compiling candidate. A base id is
+    # deleted by a side when it is absent from that side's canon
+    # coverage (renames canonicalize INTO coverage, so a rename is
+    # presence, not deletion).
+    _base_ids = {e.identity for e in base_ents}
+    cur_by_canon_pre = {_canon(e.identity, cur_renames): e
+                        for e in cur_ents}
+    rep_by_canon_pre = {_canon(e.identity, rep_renames): e
+                        for e in rep_ents}
+    cur_deleted = _base_ids - set(cur_by_canon_pre)
+    rep_deleted = _base_ids - set(rep_by_canon_pre)
+    deleted_by_both = cur_deleted & rep_deleted
+    # CALIBRATED against the established replace contract (the RR-N-22
+    # pins): a ONE-side deletion means the OTHER side still carries the
+    # entity — the walk's conservative keep stands (nothing is lost).
+    # Only a BOTH-sides deletion is an agreed intent the walk must
+    # honor; pre-fix it resurrected as dead code in a compiling,
+    # validator-passing candidate.
     # Agreed ADDITIONS: an entity both sides ADDED with the same body is an
     # agreed change, not a conflict (mirrors ``agreed_renames`` for renames).
     # Without this, a shared addition landed in both touched sets, counted as
@@ -4539,6 +4589,11 @@ def _try_entity_disjoint(unit: ConflictUnit) -> str | None:
     seen: set = set()
     for e in base_ents:
         ident = e.identity
+        # RR29-42: both sides deleted it — the agreed deletion stands
+        # (the walk previously re-emitted it verbatim: dead code
+        # resurrected in a compiling candidate).
+        if ident in deleted_by_both:
+            continue
         # Skip base entities renamed away — the renamed version is emitted below
         # via the side's entity list, so we must NOT also keep the old name.
         if ident in all_removed:
@@ -4757,11 +4812,27 @@ def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
     # touched entities and additions flow through unchanged from entity_disjoint's
     # logic (we re-derive the walk here for clarity, since this path only fires on
     # the overlap tail).
+    # RR29-42 (the mirror): the same deletion law the main walk now
+    # enforces — this walk had NO all_removed/deletion handling at
+    # all, so a both-sides-agreed deletion resurrected verbatim.
+    # One-side deletions keep the conservative keep (the RR-N-22
+    # replace contract).
+    def _m_canon(ident, renames):
+        # the mirror's local twin of entity_disjoint's _canon: a
+        # renamed identity maps back to its base id
+        return renames.get(ident, ident)
+    _m_base_ids = {e.identity for e in base_ents}
+    _m_cur_cov = {_m_canon(e.identity, cur_renames) for e in cur_ents}
+    _m_rep_cov = {_m_canon(e.identity, rep_renames) for e in rep_ents}
+    _m_deleted_both = (_m_base_ids - _m_cur_cov) \
+        & (_m_base_ids - _m_rep_cov)
     seen: set = set()
     merged_ids: list = []
     # Walk base entities in order; substitute composed/touched versions.
     for e in base_ents:
         ident = e.identity
+        if ident in _m_deleted_both:
+            continue  # both sides deleted it — the deletion stands
         if ident in compositions:
             merged_ids.append(compositions[ident])
             seen.add(ident)

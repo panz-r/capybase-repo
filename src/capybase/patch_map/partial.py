@@ -335,8 +335,17 @@ def obligations_from_plan(
                 obligation_id=ch.change_id,
                 path=fp.path,
                 operation=ch.operation.value,
+                # RR29-34: the join key is the change's OWN source
+                # path (PlannedChange.source_path — the OLD path for
+                # a rename, exactly what mapped_by_path keys by);
+                # fp.path is the NEW path, and a rename's lookup
+                # missed every key, shipping (0, 0) sentinels into
+                # the P18 ledger. The fp.path key stays as the
+                # fallback for same-path plans (the legacy join).
                 source_span=source_spans.get(
-                    (fp.path, ch.change_id), (0, 0)),
+                    (getattr(ch, "source_path", None) or fp.path,
+                     ch.change_id),
+                    source_spans.get((fp.path, ch.change_id), (0, 0))),
                 target_span=(ch.target_span.start, ch.target_span.end),
                 preimage=ch.preimage,
                 postimage=ch.postimage,

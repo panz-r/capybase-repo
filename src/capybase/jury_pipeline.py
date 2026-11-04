@@ -17,6 +17,29 @@ from capybase.escalation import write_review_bundle
 from capybase.langs import any_of as _lang_any_of
 
 
+def _merge_container_children(flat, recursive):
+    """RR29-13: merge a recursive enumeration into the flat one.
+
+    The flat (non-recursive) pass sees only direct container children; a
+    buffer whose top level is one mod/impl/class enumerates [] or
+    containers-only, hiding the survivors from deletion evidence. The
+    recursive pass sees the children (labeled by containment, e.g. every
+    container-nested fn is a "method"). Identity per the Entity law is
+    (kind, name); duplicates by that key are dropped, flat order first.
+    """
+    if not recursive:
+        return list(flat or [])
+    out = list(flat or [])
+    seen = {(getattr(e, "kind", ""), getattr(e, "name", ""))
+            for e in out}
+    for child in recursive:
+        key = (getattr(child, "kind", ""), getattr(child, "name", ""))
+        if key not in seen:
+            seen.add(key)
+            out.append(child)
+    return out
+
+
 def _juror_verdict_to_dict(v) -> dict:
     """Serialize a JurorVerdict (or None) for the jury_shadow artifact."""
     if v is None:
@@ -264,7 +287,20 @@ class JuryPipelineMixin:
                 for _n, _t in (("base", base_text), ("current", current_text),
                                ("replayed", replayed_text),
                                ("resolved", buffer)):
-                    _ents[_n] = structural.enumerate_entities(_t, lang)
+                    _e = structural.enumerate_entities(_t, lang)
+                    if _n == "resolved" and _e is not None:
+                        # RR29-13: the resolved side feeds fast path 1's
+                        # DELETION evidence, and the non-recursive pass
+                        # skips container children (a mod/impl-wrapped
+                        # buffer enumerates [] or containers-only) — the
+                        # survivors read as deleted. Merge the recursive
+                        # pass so the children are SEEN (scopen-shifted
+                        # method anchors; the frontier's family compare
+                        # does the scope translation).
+                        _e = _merge_container_children(
+                            _e, structural.enumerate_entities(
+                                _t, lang, recursive=True))
+                    _ents[_n] = _e
         except Exception:  # noqa: BLE001 — entities are advisory
             _ents = {}
         ledger = build_comment_ledger(

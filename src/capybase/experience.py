@@ -122,10 +122,20 @@ class RepairExperience:
         # mine_patterns.
         pair_mechs: list[str] = []
         for op in plan.operations:
-            m = _re.match(r"^(?:transform|registry):(.+?)->(.+)$",
-                          op.via)
-            if m:
-                pairs.append((m.group(1), m.group(2)))
+            # RR29-23: rsplit at the LAST arrow — the lazy first-arrow
+            # split tore C++/Rust call forms containing arrows
+            # (transform:ptr->get()->ptr.get() recovered
+            # ("ptr", "get()->ptr.get()")); three identical sessions
+            # mined a bogus rule one rail from rewriting ptr to
+            # get()->ptr.get() everywhere it matched. The display
+            # string is not an injective wire format; last-arrow is
+            # the conservative reading (new symbols rarely contain
+            # arrows — and a first-arrow old form still round-trips
+            # when no arrow follows).
+            m = _re.match(r"^(?:transform|registry):(.+)$", op.via)
+            if m and "->" in m.group(1):
+                old_sym, _, new_sym = m.group(1).rpartition("->")
+                pairs.append((old_sym, new_sym))
                 pair_mechs.append(op.via)
         reasons = {r.obligation_id: r.reason
                    for r in plan.residuals}

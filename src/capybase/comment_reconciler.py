@@ -398,6 +398,16 @@ def select_comment_frontier_with_fast_paths(
     # deletion). Without entities the comment-derived set stands
     # (the degraded legacy shape).
     resolved_anchors: set[str] = set()
+    # RR29-13: an EMPTY enumeration is not "all anchors deleted" —
+    # enumerate_entities returns [] (not None) when the parse succeeds
+    # but everything is container-scope (its non-recursive path skips
+    # impl/mod/namespace children), so a resolution that wraps free
+    # functions into one class emptied resolved_anchors and fast path
+    # 1 mass-deleted every docstring via synthetic ATTACHED_CODE_REMOVED
+    # actions. Empty-while-sources-enumerable = unreliable: the
+    # comment-derived resolved set stands (the RR18-22 degraded shape).
+    if resolved_entities is not None and len(resolved_entities) == 0:
+        resolved_entities = None
     if resolved_entities is not None:
         for ent in resolved_entities or ():
             name = getattr(ent, "name", "") or ""
@@ -419,6 +429,32 @@ def select_comment_frontier_with_fast_paths(
             else:
                 source_anchors.add(e.anchor_symbol)
 
+    # RR29-13, second leg: presence evidence for the delete guard is
+    # compared across SCOPES, and the parser's function/method split
+    # is containment-derived — a fn inside any container (class, impl,
+    # even a bare mod) parses as "method", so a resolution that wraps
+    # free functions rescopes every anchor from function:name to
+    # method:name and the exact-string compare read the survivors as
+    # deleted. Within the {function, method} family the kind label is
+    # scope noise, not identity: a same-name anchor of either kind is
+    # presence. Other kinds (class/struct/field/…) keep the exact
+    # (kind, name) identity the Entity law prescribes.
+    def _rescope_family_name(anchor: str) -> str | None:
+        kind, sep, name = anchor.partition(":")
+        if sep and kind in ("function", "method"):
+            return name
+        return None
+
+    _resolved_family_names = {
+        n for n in (_rescope_family_name(a) for a in resolved_anchors)
+        if n is not None}
+
+    def _anchor_present(anchor: str) -> bool:
+        if anchor in resolved_anchors:
+            return True
+        fam = _rescope_family_name(anchor)
+        return fam is not None and fam in _resolved_family_names
+
     frontier: list[LedgerEntry] = []
     fast_path_actions: list[CommentAction] = []
     for lid, entries in by_lineage.items():
@@ -427,7 +463,7 @@ def select_comment_frontier_with_fast_paths(
         lineage_anchors = {e.anchor_symbol for e in entries if e.anchor_symbol}
         deleted_anchors = {
             a for a in lineage_anchors
-            if a in source_anchors and a not in resolved_anchors
+            if a in source_anchors and not _anchor_present(a)
         }
         if deleted_anchors:
             # Only emit a delete if there's NO resolved entry (the comment is
@@ -737,7 +773,15 @@ def apply_comment_plan(
     for action in plan.actions:
         entry = by_lineage.get(action.lineage_id)
         if entry is None:
-            continue  # action targets a non-resolved entry (deleted comment) — skip
+            # RR29-24: an action on a lineage with NO resolved entry
+            # (the merge driver dropped the comment — the exact
+            # recovery scenario RR18-22 names) no-ops silently while
+            # the tallies counted it performed, violating the
+            # report-counts-what-happened law (S31F-FU4). Ride the
+            # skipped channel with region 0 so the caller journals it
+            # and the tallies exclude it.
+            skipped.append((action.lineage_id, action.operation, 0))
+            continue
         # RR4-24: at most ONE action per lineage — duplicate actions
         # spliced at identical offsets against an already-spliced buffer
         # (the first edit shifts the region, the second slices stale

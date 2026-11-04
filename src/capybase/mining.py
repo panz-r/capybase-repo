@@ -176,8 +176,19 @@ def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
     census only."""
     groups: dict[tuple[str, str, str], list] = {}
     for rec in records:
+        # RR29-14: support counts RECORDS, not sites — the same record
+        # was appended once per operation, so ONE repair applying the
+        # same transform at 3 sites read as support 3 with consistency
+        # 1.0 (identical pairs trivially self-agree), clearing
+        # DEFAULT_MIN_SUPPORT from a single session ("at least this
+        # many agreeing records" — the store's CX2 law: support is
+        # EVIDENCE, not line count). Dedup pair-keys within the record.
+        _seen_keys: set[tuple[str, str, str]] = set()
         for mech, pair in zip(rec.mechanisms, rec.rewrites):
             key = (mech, pair[0], pair[1])
+            if key in _seen_keys:
+                continue
+            _seen_keys.add(key)
             groups.setdefault(key, []).append(rec)
     # group by (mechanism, HEAD tokens) — the head is the CALLEE (the
     # word immediately before the first '('), falling back to the

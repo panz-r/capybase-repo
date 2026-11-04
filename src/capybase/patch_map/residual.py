@@ -121,9 +121,18 @@ def extract_residuals(
                 base=tuple(ch.preimage),
                 current=tuple(lines[lo:hi]),
                 replayed=tuple(ch.postimage),
+                # RR29-34 (partial.py's twin): the change's OWN source
+                # path first — a rename's fp.path lookup missed every
+                # key and shipped (0, 0) sentinels; fp.path stays as
+                # the same-path fallback.
                 source_span=source_spans.get(
-                    (fp.path, ch.change_id), (0, 0)),
+                    (getattr(ch, "source_path", None) or fp.path,
+                     ch.change_id),
+                    source_spans.get((fp.path, ch.change_id), (0, 0))),
                 target_span=(ch.target_span.start, ch.target_span.end),
-                anchors=anchor_ev.get((fp.path, ch.change_id), ()),
+                anchors=anchor_ev.get(
+                    (getattr(ch, "source_path", None) or fp.path,
+                     ch.change_id),
+                    anchor_ev.get((fp.path, ch.change_id), ())),
             ))
     return out

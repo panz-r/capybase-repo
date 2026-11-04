@@ -498,7 +498,7 @@ def test_rr4_17_run_reads_the_union_at_the_stash_site():
     the bare `set(result.units_by_path.keys())` read is gone."""
     import inspect
     from capybase.orchestrator import Orchestrator
-    src = inspect.getsource(Orchestrator.run)
+    src = inspect.getsource(Orchestrator._run_inner)  # RR29-61 seam
     assert "self._step_merged_paths(result)" in src
     assert "set(result.units_by_path.keys())" not in src
 
@@ -540,7 +540,7 @@ def test_rr3_04_the_rung_is_indiction_only():
     _run_tests) is the policy guarantee."""
     import inspect
     from capybase.orchestrator import Orchestrator
-    src = inspect.getsource(Orchestrator.run)
+    src = inspect.getsource(Orchestrator._run_inner)  # RR29-61 seam
     needle = "_micro_repaired = ("
     i = src.index(needle)
     block = src[i:i + 400]

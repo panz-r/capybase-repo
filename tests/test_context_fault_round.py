@@ -367,7 +367,8 @@ def test_rr_f11_seam_capture_and_disk_write_wiring():
     i_cfr = resolve_src.index("_cfr_ok = self._try_context_fault_round(",
                               i_write)
     assert i_write < i_cfr, "the buffer is written BEFORE the round"
-    run_src = inspect.getsource(orch_mod.Orchestrator.run)
+    run_src = inspect.getsource(
+            orch_mod.Orchestrator._run_inner)  # RR29-61 seam
     assert "self._seam_entry_diagnostics = []" in run_src
 
 

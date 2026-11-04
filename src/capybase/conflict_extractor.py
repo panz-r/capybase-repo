@@ -1019,8 +1019,13 @@ def _compute_parent_deletion_meta(unit: ConflictUnit) -> dict:
     # Count non-blank base lines deleted by each side (delete opcodes only).
     def _count_deleted(base_l: list[str], side_l: list[str]) -> int:
         sm = SequenceMatcher(None, base_l, side_l, autojunk=False)
+        # RR29-16: NON-BLANK base lines only, per the contract ("True
+        # if either side deleted >5 non-blank base lines") — raw opcode
+        # lengths let a reformat that drops 6 blank lines set
+        # parent_has_deletions=True and trip the massive-deletion
+        # declines on a genuinely additive merge.
         return sum(
-            (i2 - i1)
+            sum(1 for bl in base_l[i1:i2] if bl.strip())
             for tag, i1, i2, _j1, _j2 in sm.get_opcodes()
             if tag == "delete"
         )
@@ -1068,6 +1073,17 @@ def _try_member_split_decline(
         k: v for k, v in unit.structural_metadata.items()
         if k.startswith("parent_")
     } or None
+    # RR29-53: a TOP-LEVEL unit carries no parent_* keys at split
+    # time, so the member-split sub-units never saw the nlohmann
+    # guard (the deletion-heavy parent read as pure insertions; the
+    # union family fired on fragments of a deletion refactor).
+    # Compute the meta HERE — the entity path's fresh computation at
+    # its own site stays the authority for its own sub-units.
+    _fresh_meta = _compute_parent_deletion_meta(unit)
+    if parent_meta is None:
+        parent_meta = _fresh_meta
+    else:
+        parent_meta = {**_fresh_meta, **parent_meta}
     # RR-F-05: each sub-unit carries ITS member's texts — slice each side
     # at its own member points (the entity splitter's cur_kept/rep_kept
     # model), padding the shorter side's tail with "" (the empty_side
@@ -1262,6 +1278,12 @@ def _split_unit_at_entities(
     rep_has_struct = bool(rep_pts)
 
     _broadcasted = False
+    # RR29-64: the side FRAGMENTED AT ITS OWN entity points is the
+    # structure-carrying decider — the broadcast side's fragments past
+    # the first are empty by construction, so seeding the tiny-merge
+    # from it collapses the split back into packed chunks (the
+    # sqlite-0077 class loses per-entity granularity).
+    _frag_side = "both"
     if cur_has_struct and rep_has_struct:
         # Symmetric conflict: both sides carry the entities. They must agree on
         # the entity count for the fragments to align — a mismatch means the two
@@ -1285,12 +1307,14 @@ def _split_unit_at_entities(
                 cur_frags = _fragment_at_points(cur_text, cur_pts)
                 rep_frags = _broadcast_fragment(rep_text, len(cur_frags))
                 _broadcasted = True
+                _frag_side = "cur"
             elif (len(rep_pts) >= 3 * max(1, len(cur_pts))
                     and _rep_lines >= 3 * _cur_lines
                     and not _is_continuation_shaped(cur_text, lang)):
                 rep_frags = _fragment_at_points(rep_text, rep_pts)
                 cur_frags = _broadcast_fragment(cur_text, len(rep_frags))
                 _broadcasted = True
+                _frag_side = "rep"
             else:
                 return [unit]
         else:
@@ -1312,6 +1336,7 @@ def _split_unit_at_entities(
         cur_frags = _fragment_at_points(cur_text, cur_pts)
         rep_frags = _broadcast_fragment(rep_text, len(cur_frags))
         _broadcasted = True
+        _frag_side = "cur"
     elif rep_has_struct and not cur_has_struct:
         # Lopsided add (mirror): replayed carries the entities. Split REPLAYED;
         # current is broadcast across the same count. Same continuation guard,
@@ -1321,6 +1346,7 @@ def _split_unit_at_entities(
         rep_frags = _fragment_at_points(rep_text, rep_pts)
         cur_frags = _broadcast_fragment(cur_text, len(rep_frags))
         _broadcasted = True
+        _frag_side = "rep"
     else:
         # Neither side has interior entity boundaries — nothing useful to
         # split at the entity level. Sprint-19 P5 (journal-only): when the
@@ -1349,9 +1375,7 @@ def _split_unit_at_entities(
     # when the region is small enough to need merging.
     _eff_min_sub = (min_sub_lines if _side_lines < 200
                     else max(4, _side_lines // 12))
-    _decider = "both"
-    if _broadcasted:
-        _decider = "cur" if cur_has_struct else "rep"
+    _decider = _frag_side if _broadcasted else "both"
     keep = _merge_tiny_fragments(
         cur_frags, rep_frags, _eff_min_sub, decider=_decider)
     if sum(keep) < 2 or len(cur_frags) > 3 * max(
