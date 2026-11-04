@@ -165,11 +165,20 @@ class TestRunner:
         import time as _tests_time
         from capybase.verification import capped_communicate
         try:
+            _deadline = _tests_time.monotonic() + self.timeout
             out, err = capped_communicate(
-                proc, command, self.timeout,
-                _tests_time.monotonic() + self.timeout)
+                proc, command, self.timeout, _deadline)
             if hasattr(proc, "wait"):
-                proc.wait()
+                # RR29-02: capped_communicate returns the moment both
+                # pipes hit EOF — its deadline dies with it. A child
+                # that closes its pipes and hangs (detaching launch
+                # tools, stuck cleanup) used to park this wait forever:
+                # no verdict, no killpg — the exact child class the
+                # deadline exists for (the old communicate(timeout=)
+                # waited the child under it). The REMAINING budget
+                # covers the wait; expiry routes into the killpg leg.
+                proc.wait(timeout=max(0.0, _deadline
+                                       - _tests_time.monotonic()))
             returncode = proc.returncode
         except subprocess.TimeoutExpired:
             try:
@@ -186,6 +195,14 @@ class TestRunner:
                 proc.stdout.close()
                 proc.stderr.close()
                 out, err = "", ""
+            # RR29-25: reap the SIGKILLed direct child (best-effort,
+            # bounded) — the old communicate(timeout=10) waited it; the
+            # port returned with a zombie per gate timeout in exactly
+            # the long-lived session this runner serves.
+            try:
+                proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001 — reaping is best-effort
+                pass
             return TestRunResult(
                 passed=False,
                 returncode=-1,

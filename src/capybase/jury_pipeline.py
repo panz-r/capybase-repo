@@ -135,7 +135,32 @@ class JuryPipelineMixin:
                     path, current_outcome, units, language,
                     base_text, current_text, replayed_text, mode=jury_mode,
                 )
-            except Exception:  # noqa: BLE001 — jury is advisory; never block
+            except Exception as exc:  # noqa: BLE001
+                if jury_mode == "enforce":
+                    # RR29-01: the RR28-02 fix moved only the ACTION out
+                    # of this swallow — a raise escaping _run_jury itself
+                    # (chair.route, the packet builders, journal.emit —
+                    # seams unguarded after RR28-01) still staged the
+                    # buffer mode-blind: acceptance by omission, the
+                    # exact shape both fixes eliminated on their legs.
+                    # Enforce fails closed through the same RR-F-39
+                    # latch + journaled event as the action leg.
+                    self.journal.emit(
+                        "jury_enforce_degraded",
+                        {"lineage_id": "",
+                         "reason": f"jury run failed: "
+                                   f"{type(exc).__name__}"},
+                        step_index=self.step, path=path)
+                    if not hasattr(self, "_jury_blocked_paths"):
+                        self._jury_blocked_paths: set[str] = set()
+                    self._jury_blocked_paths.add(path)
+                    # RR29-01: any stranded degrade outcomes from THIS
+                    # run are superseded by the path-level decline —
+                    # clear them so the next run (enforce or shadow)
+                    # never inherits another path's lineage.
+                    self._pending_jury_degraded = []
+                    return None
+                # shadow: the advisory swallow stands (never block)
                 enforce_outcomes = []
             # Enforce mode: act on the typed outcomes. Shadow returns [].
             # RR28-02: the enforcement ACTION is authority in this mode —
@@ -658,9 +683,17 @@ class JuryPipelineMixin:
         # RR28-01: degrade outcomes ride the same channel as the
         # router's — any appended HumanReviewOutcome reaches the
         # caller's _apply_jury_enforcement (never acceptance).
-        if getattr(self, "_pending_jury_degraded", None):
+        # RR29-01: the drain is a FINALLY, gated on enforce — the old
+        # last-statement drain ran only on normal exit and
+        # unconditionally: a raise after an append stranded typed
+        # outcomes on the instance (the next ENFORCE run mis-applied
+        # another path's lineage; an intervening SHADOW run silently
+        # consumed them — the degradation lost its case-level stop),
+        # and a shadow run drained state it had no right to touch.
+        if mode == "enforce" and getattr(self,
+                                         "_pending_jury_degraded", None):
             enforce_outcomes.extend(self._pending_jury_degraded)
-            self._pending_jury_degraded = []
+        self._pending_jury_degraded = []
         return enforce_outcomes
 
     def _apply_jury_enforcement(
