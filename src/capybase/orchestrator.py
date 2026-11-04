@@ -26830,11 +26830,26 @@ attach_brief_advisory(
             'Return JSON: {"resolved_text": "<the corrected excerpt, '
             'roughly the same number of lines, no line-number prefixes>"}'
         )
+        # R36-F1 (the evidence gap): this seat was the ONE LLM ask that
+        # never persisted its round — the protobuf-0055 forensics found
+        # prompts/ empty for exactly this candidate, leaving what the
+        # model was shown unverifiable. Same discipline as every other
+        # seat: prompt before the call, response after.
+        _wf_unit_id = getattr(
+            accepted[fault_idx][0], "unit_id", "") or path
+        _store = getattr(self.journal, "store_prompt", None)
+        if (_store is not None and self.config.journal.enabled
+                and self.config.journal.store_prompts):
+            _store(_wf_unit_id, 0, prompt)
         try:
             resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
         except Exception:  # noqa: BLE001 — endpoint failure → legacy path
             return None
         raw = (getattr(resp, "text", "") or "").strip()
+        _store_r = getattr(self.journal, "store_response", None)
+        if (_store_r is not None and self.config.journal.enabled
+                and self.config.journal.store_prompts):
+            _store_r(_wf_unit_id, 0, raw or "")
         if not raw:
             return None
         answer = None
@@ -29459,22 +29474,33 @@ attach_brief_advisory(prompt, _brief, _window)
                 "generated_file_side", self._try_generated_file_side, unit)
             if early is not None:
                 return early
-        if self._phase_gate("structural_resolve", failures) and self.config.features.structural_resolution:
-            early = self._cascade_mechanism(
-                "structural_resolve", self._try_structural_resolve, unit)
-            if early is not None:
-                return early  # accepted deterministically; LLM loop skipped entirely
-
         # Empty-side fragment rule (EXTEND-96): when exactly one marker-block
         # side is EMPTY, the deterministic option space is {"", other side} —
         # discriminated by the empty side's FILE-level kind. Resolves the
         # zenodo-0027 class (mid-expression deletion fragments) without an
         # LLM call; failure falls through, as everywhere in this cascade.
+        # R36-F1: runs BEFORE structural_resolve. Structural's block-level
+        # rules cannot see a coherent deletion through a split unit's empty
+        # base slice — base==replayed=='' reads as "replayed conceded" and
+        # one_sided_change accepts the survivor (protobuf-0055: replayed's
+        # pure 521-line file deletion lost to current's 0.991-jaccard light
+        # edit on every sub-unit; the deletion law never got a seat). The
+        # file-level kind IS this law's whole jurisdiction, so it claims
+        # one-side-empty units first; everything it cannot discriminate it
+        # declines, and structural serves the rest exactly as before (the
+        # two laws agree on the 'unchanged'/'added' kinds — both take the
+        # survivor — so the reorder is invisible outside the disagreement).
         if self._phase_gate("empty_side_fragment", failures):
             early = self._cascade_mechanism(
                 "empty_side_fragment", self._try_empty_side_fragment, unit)
             if early is not None:
                 return early  # accepted via the empty-side rule
+
+        if self._phase_gate("structural_resolve", failures) and self.config.features.structural_resolution:
+            early = self._cascade_mechanism(
+                "structural_resolve", self._try_structural_resolve, unit)
+            if early is not None:
+                return early  # accepted deterministically; LLM loop skipped entirely
 
         # Docs-union (S27-08): changelog-shaped conflicts resolve to the
         # ordered union of both sides' entries (append-only logs). Runs
