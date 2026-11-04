@@ -210,6 +210,8 @@ def _continue_made_progress(
     head_now: str | None, prev_head: str | None,
     pos_now: "tuple[int, int] | None", prev_pos: "tuple[int, int] | None",
     in_progress: bool,
+    *,
+    last_known_pos: "tuple[int, int] | None" = None,
 ) -> bool:
     """The stuck-continue watchdog's progress predicate (RR-N-43).
 
@@ -225,12 +227,26 @@ def _continue_made_progress(
     unconditional None-tolerance made _progressed always True, reset
     _stuck_continues every iteration, and left the watchdog unable to
     fire — an unbounded spin on ``git rebase --continue``. With prev
-    None and now None, only HEAD advancement counts."""
-    return bool(
-        head_now != prev_head
-        or (pos_now is not None and pos_now != prev_pos)
-        or (prev_pos is not None and pos_now is None and in_progress)
-    )
+    None and now None, only HEAD advancement counts.
+
+    RR29-75: the comparison anchor for a KNOWN position is
+    ``last_known_pos`` (the caller maintains it across None reads —
+    the observed ``prev_pos`` None's out on every glitch). The old
+    recovery clause compared a returning position against the None'd
+    prev and counted EVERY flicker cycle as an advance: a wedged
+    rebase whose read alternates None/(2,5) at frozen HEAD made
+    progress on each iteration and reset the watchdog forever. A
+    known position is progress only when it MOVED from the last
+    known anchor; a None read is tolerated ONCE per glitch (the
+    previous observed read was known) — a None RUN grants nothing
+    (persistent None is the wedged class)."""
+    if head_now != prev_head:
+        return True
+    if pos_now is not None:
+        anchor = (last_known_pos if last_known_pos is not None
+                  else prev_pos)
+        return pos_now != anchor
+    return prev_pos is not None and in_progress
 
 
 def _normalize_for_convergence(text: str, language: str | None) -> str:
@@ -8394,7 +8410,11 @@ class Orchestrator(_JuryPipelineMixin):
             reason = "no rebase in progress; nothing to inspect"
             self.journal.emit("escalated", {"reason": reason})
             bundle = write_review_bundle(self.paths, reason=reason)
-            self.out(self._warn(f"! {reason}") + f"\n  review bundle: {bundle}")
+            _bundle_note = (f"\n  review bundle: {bundle}"
+                            if bundle is not None
+                            else "\n  review bundle NOT written "
+                                 "(disk or serialization failure)")
+            self.out(self._warn(f"! {reason}") + _bundle_note)
             return StepResult(step_index=self.step, escalated=True, reason=reason)
         self.journal.emit("preflight_passed", {})
         result = self._gather_step()
@@ -8470,9 +8490,16 @@ class Orchestrator(_JuryPipelineMixin):
 
         Offered per unit: (1) paste a resolution, (2) edit the file directly,
         (3) skip the unit (leave it unmerged), (4) abort the rebase. After all
-        units resolve, re-validate (whole-file + test gate) and continue the
-        rebase; loop for further stops. If the human skips/aborts, return the
-        (still-escalated) result so the caller's abort logic runs.
+        units resolve, continue the rebase and loop for further stops; the
+        continuation's own gates judge the result (RR29-78 honesty note:
+        there is no inline whole-file + test re-gate here — pasted
+        resolutions are validated AT PASTE TIME through
+        _apply_manual_resolution, direct edits are deliberately staged
+        unvalidated (the human owns the content; a broken edit fails
+        loudly at the downstream pick), and skipped units hold the path
+        unmerged via the RR29-66 stage refusal). If the human
+        skips/aborts, return the (still-escalated) result so the
+        caller's abort logic runs.
 
         Only meaningful when a rebase is in progress and a human is present; the
         caller guards on TTY/``interactive`` before invoking this.
@@ -8538,6 +8565,14 @@ class Orchestrator(_JuryPipelineMixin):
             # original escalation's outcomes) so the human sees what was tried.
             prior = [o for o in result.outcomes if o.unit.path == path]
             accepted: list[tuple[ConflictUnit, CandidateResolution]] = []
+            # RR29-70: a direct-edit success CONSUMES the path's
+            # units — the re-offer loop's inner break alone fell
+            # through to the outer per-unit loop, presenting the
+            # next unit from STALE sides against a worktree that no
+            # longer held its markers; a later paste then spliced
+            # from the stale original and silently overwrote the
+            # staged direct-edit resolution.
+            file_consumed = False
             for unit in units:
                 self.out(self._render_unit_interactive(unit, prior))
                 choice = self._interactive_menu(unit)
@@ -8576,6 +8611,7 @@ class Orchestrator(_JuryPipelineMixin):
                                     # and move to the next file (units consumed).
                                     self._stage_after_edit(path, result)
                                     accepted = []  # don't double-splice
+                                    file_consumed = True
                                     break
                                 continue
                             if choice2 == "paste":
@@ -8586,7 +8622,7 @@ class Orchestrator(_JuryPipelineMixin):
                                 self.out("  paste rejected again; re-offering")
                                 continue
                             break
-                        if aborted:
+                        if aborted or file_consumed:
                             break
                         continue
                     accepted.append((unit, outcome.accepted))
@@ -8864,8 +8900,14 @@ class Orchestrator(_JuryPipelineMixin):
         return False
 
     def _stage_after_edit(self, path: str, result: StepResult) -> None:
-        """After a direct edit, validate the whole file (cargo check etc.) and
-        stage it. The human owns the file content; we only verify + stage."""
+        """After a direct edit, stage the file. RR29-78 (the honest
+        posture, the blueprint's docstring option): the human owns the
+        content and this seat stages WITHOUT a verify_file pass — a
+        gate here would block the human's mid-workflow intent on
+        shapes the downstream rebase gate and test gate judge anyway
+        (the pick fails loudly downstream if the edit broke the
+        build). The paste path IS validated (_apply_manual_resolution
+        -> verify); the edit path deliberately is not."""
         self.git.stage_paths([path])
         self.journal.emit(
             "file_staged", {"path": path, "via": "interactive_edit"},
@@ -12726,16 +12768,26 @@ class Orchestrator(_JuryPipelineMixin):
             # the step cannot spuriously fire drift (there was no resolution to
             # drift from).
             return "deterministic"
-        from capybase.provenance import LLM_PROVENANCES
+        from capybase.provenance import LLM_PROVENANCES, base_provenance
 
+        # RR29-82: decorated stamps ("plain_llm+intent_coverage",
+        # "+prefix_dedup", accumulated provenance_suffix) match
+        # through their BASE — exact membership let every decorated
+        # model provenance read deterministic here, silently
+        # suppressing the behavioral-drift advisory for
+        # model-resolved regressions (the redundant |{"history_-
+        # augmented_llm"} below was the author suspecting exactly
+        # this and handling the wrong thing).
         llm_markers = LLM_PROVENANCES | {"history_augmented_llm"}
         deterministic_markers = frozenset({
             "deterministic_structural", "deterministic_brace_repair",
             "exact_history_reuse", "combination_search",
             "test_gated_side", "block_capture",
         })
-        has_llm = any(p in llm_markers for p in provs)
-        has_det = any(p in deterministic_markers for p in provs)
+        has_llm = any(base_provenance(p) in llm_markers
+                      or p in llm_markers for p in provs)
+        has_det = any(base_provenance(p) in deterministic_markers
+                      or p in deterministic_markers for p in provs)
         if has_llm and has_det:
             return "mixed"
         if has_llm:
@@ -18325,7 +18377,11 @@ class Orchestrator(_JuryPipelineMixin):
             reason = "no rebase in progress; start your rebase, then run capybase when it stops on a conflict"
             self.journal.emit("escalated", {"reason": reason})
             bundle = write_review_bundle(self.paths, reason=reason)
-            self.out(self._warn(f"! {reason}") + f"\n  review bundle: {bundle}")
+            _bundle_note = (f"\n  review bundle: {bundle}"
+                            if bundle is not None
+                            else "\n  review bundle NOT written "
+                                 "(disk or serialization failure)")
+            self.out(self._warn(f"! {reason}") + _bundle_note)
             return StepResult(step_index=self.step, escalated=True, reason=reason)
         self.journal.emit("preflight_passed", {})
         # S29-129: the bisect snapshot - the tikv-0038 class showed a
@@ -18354,6 +18410,10 @@ class Orchestrator(_JuryPipelineMixin):
         _stuck_continues = 0
         _prev_head: str | None = None
         _prev_pos: "tuple[int, int] | None" = None
+        # RR29-75: the last KNOWN position, held across None reads
+        # (the observed prev None's out on every glitch) — the
+        # flickering watchdog's comparison anchor.
+        _last_known_pos: "tuple[int, int] | None" = None
         while True:
             self.step += 1
             self._step_plan_rescues = []
@@ -18635,7 +18695,8 @@ class Orchestrator(_JuryPipelineMixin):
             # watchdog could never fire.
             _progressed = _continue_made_progress(
                 _head_now, _prev_head, _pos_now, _prev_pos,
-                self.git.rebase_in_progress())
+                self.git.rebase_in_progress(),
+                last_known_pos=_last_known_pos)
             if cont.returncode != 0 and not _progressed:
                 _stuck_continues += 1
                 # s27-51 forensics: every wedged iteration must be visible —
@@ -18658,6 +18719,8 @@ class Orchestrator(_JuryPipelineMixin):
                 _stuck_continues = 0
             _prev_head = _head_now
             _prev_pos = _pos_now
+            if _pos_now is not None:
+                _last_known_pos = _pos_now
             result.continued = True
             if not self.git.rebase_in_progress():
                 # Rebase finished cleanly. Run the resurrection scan: the rebase
@@ -19442,6 +19505,18 @@ attach_brief_advisory(prompt, _brief, _budget)
             self._ju_stamped = set()
         if hasattr(self, "_ra_refuted"):
             self._ra_refuted = set()
+        # RR29-71: the file-era caches live ONE STEP ("the cache
+        # lives one step; advisory only" — the write site's own
+        # docstring); the reset block covered ten sibling _step_*
+        # caches but not these two, so a step-1 vote blocked fresh
+        # computation in step 3 — biasing that path's prompts, the
+        # whole-file takeover's era_vote_conflicts margin, and the
+        # intent-contradiction consult (which reads _step_file_sides
+        # as authoritative).
+        if hasattr(self, "_step_file_era"):
+            self._step_file_era = {}
+        if hasattr(self, "_step_file_sides"):
+            self._step_file_sides = {}
         # RR29-61: reap semantic-capture scratch the shadow pass's
         # finallys never reached (a gate failure breaks out before
         # them; the zero-growth/teardown doctrine the module states).
@@ -27080,13 +27155,33 @@ attach_brief_advisory(
             msg = getattr(f, "message", "") or ""
             if msg.strip() and len(err_msgs) < 3:
                 err_msgs.append(msg.strip()[:400])
-            m = _re_wf.search(r"(\d+):(\d+):\s*(?:fatal\s+)?error:\s*(.+)", msg)
+            # RR29-86: the diagnostic's FILE part must name the
+            # target (basename equality — the RR21-06 law the
+            # signature-repair sibling already carries); a header
+            # diagnostic anchored the +/-12-line window at the
+            # target file's unrelated line and the model was told
+            # the error was on correct code. A message with NO file
+            # part falls back to the bare position form (no file
+            # evidence, no misattribution).
+            m = _re_wf.search(
+                r"([^\s:][^:\n]*):(\d+):(\d+):\s*"
+                r"(?:fatal\s+)?error:\s*(.+)", msg)
             if m:
-                try:
-                    err_line = int(m.group(1))
-                except ValueError:
+                from pathlib import Path as _P_mp
+                if _P_mp(m.group(1)).name != _P_mp(path).name:
                     continue
-                break
+                _ln = m.group(2)
+            else:
+                m = _re_wf.search(
+                    r"(\d+):(\d+):\s*(?:fatal\s+)?error:\s*(.+)", msg)
+                if not m:
+                    continue
+                _ln = m.group(1)
+            try:
+                err_line = int(_ln)
+            except ValueError:
+                continue
+            break
         if err_line is None or not 1 <= err_line <= len(lines):
             return None
         idx = err_line - 1
@@ -28307,6 +28402,16 @@ attach_brief_advisory(prompt, _brief, _window)
                         # consult the P1 arm one scope up already runs,
                         # plus the funnel record this arm skipped — a
                         # decline continues to the next side / None.
+                        # RR29-80: the arm is gated to span-None
+                        # units exactly as P1's fragment guard scopes
+                        # — a marker-span unit's whole-file side is
+                        # not a span resolution (attaching it made
+                        # _resolved_buffer splice the entire side file
+                        # INTO the conflict span: lines 1-99 + the
+                        # whole side + 111-500, a doubled module that
+                        # can parse and ship).
+                        if unit.marker_span is not None:
+                            continue
                         if self._strictness_blocks_pre_llm(
                                 _wf_unit, _wf_cand, _val_p2,
                                 "p2_whole_side_fallback"):
@@ -28319,7 +28424,11 @@ attach_brief_advisory(prompt, _brief, _window)
                         from capybase.conflict_model import (
                             UnitOutcome as _UO_p2,
                         )
-                        _outcome_p2 = _UO_p2(unit=unit)
+                        # RR29-80: the outcome rides the WHOLE-FILE
+                        # carrier (_wf_unit) the arm itself built —
+                        # the verified shape must equal the consumed
+                        # shape (the M12-5c/S30-39b scaffold law).
+                        _outcome_p2 = _UO_p2(unit=_wf_unit)
                         _outcome_p2.accepted = _wf_cand
                         _outcome_p2.attempts = [_wf_cand]
                         _outcome_p2.mechanism = "p2_whole_side_fallback"
@@ -33126,17 +33235,18 @@ attach_brief_advisory(prompt, _brief, _window)
         (combination_search, exact_history_reuse, block_capture, etc.) don't
         carry the "deterministic" prefix and would be wrongly flagged.
         """
-        _LLM_PROVENANCES = frozenset({
-            "plain_llm", "history_augmented_llm",
-            "plain_llm+intent_coverage", "history_augmented_llm+intent_coverage",
-        })
+        from capybase.provenance import LLM_PROVENANCES, base_provenance
         for outcome in result.outcomes:
             if not outcome.accepted:
                 continue
             prov = str(getattr(outcome.accepted, "provenance", "") or "")
-            # Check exact match against known LLM labels, or any label that
-            # contains "llm" (catches future variants).
-            if prov in _LLM_PROVENANCES or "llm" in prov.lower():
+            # RR29-82: the stale inline copy is GONE — base-
+            # decomposed membership through the shared module law
+            # (model_decomposed/model_context_merge/micro_patch_repair
+            # were missing here entirely, saved only by a
+            # "llm"-substring heuristic that missed them too).
+            if (prov in LLM_PROVENANCES
+                    or base_provenance(prov) in LLM_PROVENANCES):
                 return True
         return False
 
@@ -37735,7 +37845,16 @@ attach_brief_advisory(prompt, _brief, _window)
         else:
             sections = None
             _git = getattr(self, "git", None)
-            for root in (getattr(_git, "repo", None), test_cwd):
+            # RR29-77: the BUILD TREE copy is preferred over the
+            # repo-worktree copy — FU-PH15-1b's premise is the
+            # amalgamation the gate ACTUALLY produced (an out-of-tree
+            # gate regenerates sqlite3.c into the build dir with
+            # shifted offsets); a present-but-STALE repo-root copy
+            # short-circuited the loop and localized against the
+            # wrong offsets (the wrong section owner, the wrong
+            # merged source, the repair ladder seeded in the wrong
+            # file — wrong-file attribution is worse than none).
+            for root in (test_cwd, getattr(_git, "repo", None)):
                 if root is None:
                     continue
                 sections = amalgamation_sections(Path(root) / ref)
@@ -37790,13 +37909,24 @@ attach_brief_advisory(prompt, _brief, _window)
         # localization or declines).
         from capybase.verification import _DIAG_LOC_RE
         _merged_by_basename: dict[str, str] = {}
+        _basename_counts: dict[str, int] = {}
         _merged_by_stem: dict[str, str] = {}
         _stem_counts: dict[str, int] = {}
         for _p in _merged_paths:
-            _merged_by_basename.setdefault(Path(_p).name, _p)
+            _bn = Path(_p).name
+            _basename_counts[_bn] = _basename_counts.get(_bn, 0) + 1
+            _merged_by_basename.setdefault(_bn, _p)
             _st = Path(_p).stem
             _stem_counts[_st] = _stem_counts.get(_st, 0) + 1
             _merged_by_stem[_st] = _p
+        # RR29-76: the basename map gets the stem map's own prune
+        # doctrine ("claimed twice: names neither — wrong-file
+        # attribution is worse than none") — setdefault kept
+        # whichever path arrived first, so a merge on both
+        # include/config.h and src/config.h seeded the repair ladder
+        # in the wrong file.
+        for _bn in [k for k, n in _basename_counts.items() if n > 1]:
+            del _merged_by_basename[_bn]
         for _st in [k for k, n in _stem_counts.items() if n > 1]:
             del _merged_by_stem[_st]        # claimed twice: names neither
         _merged_stems = set(_merged_by_stem)

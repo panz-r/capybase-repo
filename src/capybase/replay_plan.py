@@ -131,17 +131,23 @@ class ReplayPlan:
         # or adapted content collided on one id, and the experience
         # store's (plan_id, rewrites) dedup silently dropped every
         # later session's record — starving the pattern miner.
+        # RR29-88: EVERY identity field is delimiter-framed like the
+        # content hash below — the ':'-joined (oid, file, via) fields
+        # let distinct pairs render the same signature (oid "b:c" +
+        # file "d" vs oid "b" + file "c:d"; Linux paths may legally
+        # carry ':'), a shared plan_id, and the experience store's
+        # dedup silently dropping the second distinct plan.
         op_signatures = [
-            "{}:{}:{}-{}:{}:{}".format(
-                op.obligation_id, op.file, op.span[0], op.span[1],
-                op.via,
+            "\x1f".join((
+                str(op.obligation_id), str(op.file), str(op.span[0]),
+                str(op.span[1]), str(op.via),
                 # RR20-54: the content hash is DELIMITER-FRAMED —
                 # the bare join collided ("ab"+"c" vs "a"+"bc" hash
                 # identically), so two plans differing only in how
                 # the same text splits across operations shared a
                 # plan_id and the experience store conflated them.
                 hashlib.sha256(
-                    "\x1f".join(op.content).encode()).hexdigest()[:8])
+                    "\x1f".join(op.content).encode()).hexdigest()[:8]))
             for op in sorted(self.operations,
                              key=lambda o: (o.file, o.span,
                                             o.obligation_id))]
@@ -342,6 +348,20 @@ def verify_replay_plan(plan: ReplayPlan, obligations) -> list[str]:
                     f"{oid}: OBSOLETE_WITH_PROOF without strong "
                     f"evidence (the bar: proven evolution + "
                     f"subsumption)")
+    # RR29-84: the OPERATION half of exactly-once — coverage ran
+    # STATES vs input oids only, so an operation for a no-edit state
+    # (ALREADY_SATISFIED) or for an oid absent from the accounting
+    # entirely executed with zero accounting lines (the exact
+    # no-silent-satisfaction shape the invariant bans; hand-built
+    # plans are the verifier's documented adversary).
+    for op in plan.operations:
+        _st = accounted.get(op.obligation_id)
+        if _st not in (ReplayObligationState.DIRECT_TRANSPORT,
+                       ReplayObligationState.TRANSFORMED):
+            reasons.append(
+                f"{op.obligation_id}: operation on a "
+                f"{_st.value if _st is not None else 'missing'} "
+                f"state — operations ride accounted edits only")
     by_file: dict[str, list[tuple[int, int]]] = {}
     for op in plan.operations:
         by_file.setdefault(op.file, []).append(op.span)

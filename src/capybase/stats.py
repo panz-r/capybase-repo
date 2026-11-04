@@ -177,10 +177,24 @@ def isotonic_fit(
     # training noise), so persisted calibration profiles replayed the
     # uncalibrated scores instead of the fitted thresholds (the huber
     # sibling always stashed its fitted means).
+    # RR29-81: PER-POINT (x, fitted) pairs, exactly as the huber
+    # sibling stashes its fitted means — the live closure assigns
+    # every training x its BLOCK's mean, and a refit over these
+    # pairs reproduces the closure byte-identically (same blocks,
+    # same interpolation between them). The old (block_END_x, mean)
+    # pairs dropped the block START x and deduped on x_hi alone (two
+    # adjacent blocks sharing x_hi lost the second mean entirely),
+    # so the replay refit treated each survivor as a singleton block
+    # and LINEARLY INTERPOLATED where the live fit is a STEP — the
+    # retrieval red-floor derivation and the journaled calibrated
+    # scores silently diverged, worst on the poorly-separated models
+    # calibration exists for.
     pts: list[tuple[float, float]] = []
-    for x_h, m in zip(xs_hi, means):
-        if not pts or pts[-1][0] != x_h:
-            pts.append((x_h, m))
+    _bi = 0
+    for _x in sx:
+        while _bi + 1 < len(xs_hi) and _x > xs_hi[_bi]:
+            _bi += 1
+        pts.append((_x, means[_bi]))
     f.isotonic_points = pts  # type: ignore[attr-defined]
     return f
 

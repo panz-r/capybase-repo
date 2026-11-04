@@ -314,16 +314,33 @@ def test_zealous_bails_when_deletion_spans_past_other_change():
 
 
 def test_region_covered_pure_deletion_within_span_still_accepted():
-    # The span-containment fix must not over-fire on a legitimate agreed
-    # deletion fully contained within the spanning side's span. cur replaces
-    # base[1:4] (B,C,D) with X; rep deletes base[2:3] (C) — deletion is within
-    # [1,4). The deletion of C is covered by cur's replacement (which also
-    # dropped C). _region_covered returns True.
+    # RR29-74 calibrated this pin: an INTERIOR deletion under a
+    # SHRINKING span now DECLINES — len(emitted) < span length
+    # proves only that SOME content shrank, not that THIS line was
+    # deleted by the spanning side (the docstring's own condition
+    # (b), unmet; the old arithmetic conceded the inner deletion
+    # unexamined). The TAIL deletion stays covered: the spanning
+    # side's replacement ending early IS the tail's deletion.
     from capybase.structural_resolver import _region_covered
+    # interior deletion under shrinkage: decline (escalates)
     assert _region_covered(
         emitted=["X"], span_start=1, span_end=4,
         r_start=2, r_end=3, r_replacement=[],
+    ) is False
+    # tail deletion under the same shrinkage: covered (the spanning
+    # side's replacement ending early IS the tail's deletion — the
+    # agreed-trailing-deletion shape the docstring exempts)
+    assert _region_covered(
+        emitted=["X"], span_start=1, span_end=4,
+        r_start=3, r_end=4, r_replacement=[],
     ) is True
+    # a length-preserving span never covers a deletion (its interior
+    # offsets all carry content) — only shrinkage can, and only at
+    # the tail
+    assert _region_covered(
+        emitted=["B", "X", "D"], span_start=1, span_end=4,
+        r_start=2, r_end=3, r_replacement=[],
+    ) is False
 
 
 def test_container_trailer_preserved_when_last_entity_renamed():

@@ -144,13 +144,19 @@ def pre_candidate_features(plan, dmap, i,
             value=NO_LATER_COMMIT,   # known absence, not unknown
             phase=PRE_CANDIDATE,
             provenance="series_plan:series_end"))
+    # RR29-89: the vector is FIXED per phase (the module's own
+    # RR23-33 law; the post-candidate phase already emits sentinels
+    # instead of dropping) — lineage_strength always emits, with
+    # None as the documented UNDECIDABLE encoding when the store,
+    # the tree anchor, or the entries are absent (a ragged 3-or-4
+    # row crashes or mis-aligns the M13-8 learner's batches).
     if lineage is not None and tree_oid:
-        # no tree anchor -> the strength is UNDECIDABLE, not zero:
-        # every proven entry would read STALE against "" and the
-        # feature would emit a confident fake 0.0 (the falsy-trap
-        # law, feature edition). Absent, like the empty store.
         entries = lineage.entries()
         if entries:
+            # no tree anchor -> the strength is UNDECIDABLE, not
+            # zero: every proven entry would read STALE against ""
+            # and the feature would emit a confident fake 0.0 (the
+            # falsy-trap law, feature edition).
             proven_n = sum(
                 1 for e in entries
                 if lineage.authority(e, tree_oid) == AUTHORITATIVE)
@@ -160,6 +166,17 @@ def pre_candidate_features(plan, dmap, i,
                 phase=PRE_CANDIDATE,
                 provenance=(f"lineage_store:proven={proven_n}/"
                             f"total={len(entries)}@tree")))
+        else:
+            features.append(RoutingFeature(
+                name="lineage_strength", value=None,
+                phase=PRE_CANDIDATE,
+                provenance="lineage_store:empty"))
+    else:
+        features.append(RoutingFeature(
+            name="lineage_strength", value=None,
+            phase=PRE_CANDIDATE,
+            provenance="lineage_store:undecidable"
+                       f"({'store' if lineage is None else 'anchor'})"))
     return features
 
 

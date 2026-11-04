@@ -220,7 +220,32 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
                 "cherry-pick failed without a conflict (input or "
                 "object error): "
                 + err_msg[:200])
-        git_tree = _run("rev-parse", "HEAD^{tree}").stdout.strip()
+        # RR29-73: the two verdict-feeding git reads are .ok-checked
+        # and raise per the module's own law (infra errors "must NOT
+        # silently vanish … raise RuntimeError — never a fabricated
+        # verdict"); a failed rev-parse yielded "" and the OID
+        # comparison fabricated MISMATCH with an empty ground truth.
+        _rp = _run("rev-parse", "HEAD^{tree}")
+        if not _rp.ok:
+            raise RuntimeError(
+                "rev-parse of the source tree failed: "
+                + _rp.stderr.strip()[:200])
+        git_tree = _rp.stdout.strip()
+        # RR29-73: created-file EOL and MODE derive from the SOURCE
+        # commit's blob (HEAD here — post-pick, pre-reset): eol
+        # defaulted True (forcing a trailing newline on a NOEOL
+        # creation) and write_text always produced a regular 100644
+        # file, so byte-perfect NOEOL/executable/symlink creations
+        # were permanently MISMATCH — poisoning the correctness rate
+        # RP15's Tier-A gate reads.
+        _touched_early = sorted({op.file for op in plan.operations})
+        _src_meta: dict[str, tuple[str, str | None]] = {}
+        for _f in _touched_early:
+            _ls = _run("ls-tree", "HEAD", "--", _f)
+            if _ls.ok and _ls.stdout.strip():
+                _parts = _ls.stdout.split()
+                # "<mode> <type> <oid>	<path>"
+                _src_meta[_f] = (_parts[0], _parts[2])
 
         # -- the plan's side: reset to the target, apply, write --
         r2 = _run("reset", "--hard", base.stdout.strip())
@@ -267,12 +292,31 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
             if not lines:
                 if path.exists():
                     path.unlink()
-            else:
+                continue
+            _mode, _src_oid = _src_meta.get(f, ("100644", None))
+            if f not in eol:
+                # a CREATED file (absent from the target index): the
+                # source commit's blob decides the EOL (RR29-73)
+                _sb = _run("show", _src_oid) if _src_oid else None
+                eol[f] = (_sb.stdout.endswith("\n")
+                          if (_sb is not None and _sb.ok) else True)
+            if _mode == "120000":
+                # a symlink creation: the blob content IS the target
+                # path — materialize the link, not a regular file
+                if path.exists() or path.is_symlink():
+                    path.unlink()
                 path.parent.mkdir(parents=True, exist_ok=True)
-                body = "\n".join(lines)
-                if eol.get(f, True):
-                    body += "\n"
-                path.write_text(body, encoding="utf-8")
+                import os as _os_sym
+                _os_sym.symlink("\n".join(lines).rstrip("\n"), path)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            body = "\n".join(lines)
+            if eol.get(f, True):
+                body += "\n"
+            path.write_text(body, encoding="utf-8")
+            if _mode == "100755":
+                import os as _os_x
+                _os_x.chmod(path, 0o755)
         add = _run("add", "-A")
         wt = _run("write-tree")
         if not (add.ok and wt.ok):
@@ -290,6 +334,10 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
         # -- unequal: diff the trees WHILE both exist in the
         #    scratch's ODB — the mismatch names its files --
         diff = _run("diff", "--name-only", git_tree, plan_tree)
+        if not diff.ok:
+            raise RuntimeError(
+                "tree diff failed (never a fabricated verdict): "
+                + diff.stderr.strip()[:200])
         names = [ln for ln in diff.stdout.splitlines() if ln]
         return _done(OracleVerdict.MISMATCH, git_tree=git_tree,
                      plan_tree=plan_tree,

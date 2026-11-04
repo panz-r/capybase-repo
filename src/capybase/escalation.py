@@ -47,7 +47,11 @@ def write_review_bundle(
         import logging
         logging.getLogger(__name__).debug(
             "review bundle not written", exc_info=True)
-        return paths.final / "review-bundle.md"
+        # RR29-83: None on failure — the old fallback returned the
+        # SAME path the callers print, so a missing artifact was
+        # indistinguishable from a complete one (four sites said
+        # "review bundle: final/review-bundle.md" unconditionally).
+        return None
 
 
 def _write_review_bundle_impl(
@@ -170,7 +174,15 @@ def _write_review_bundle_impl(
             lines.append(f"- confidence: {alt.self_reported_confidence}")
             lines.append(f"- needs_human: {alt.needs_human}")
             if alt.explanation:
-                lines.append(f"- explanation: {alt.explanation}")
+                # RR29-87: the RR25-33 escaping law — every line of a
+                # multi-line explanation rides the blockquote (the
+                # best-candidate site at ~148 already does); a raw
+                # multi-line or '##'-leading explanation restructured
+                # the bundle the human_review route advertises.
+                lines.append("- explanation:")
+                lines.extend(
+                    f"> {ln}".rstrip()
+                    for ln in str(alt.explanation).splitlines())
             _append_fenced(lines, alt.resolved_text)
             lines.append("")
 
@@ -232,7 +244,14 @@ def _write_review_bundle_impl(
         lines.append(reconciliation_report.rstrip("\n"))
         lines.append("")
 
-    out.write_text("\n".join(lines), encoding="utf-8")
+    # RR29-83: temp-file + os.replace — a single non-atomic
+    # write_text left a TRUNCATED bundle on ENOSPC mid-flush, and
+    # the human_route's callers print the path unconditionally (a
+    # half-written artifact indistinguishable from a complete one).
+    import os as _os_atomic
+    _tmp = out.with_name(out.name + ".partial")
+    _tmp.write_text("\n".join(lines), encoding="utf-8")
+    _os_atomic.replace(_tmp, out)
     return out
 
 
@@ -288,7 +307,11 @@ def _metadata_dict(unit: ConflictUnit, key: str) -> dict:
     """RR25-33: structural_metadata values are DATA — provenance
     or merge_direction as a plain string (a real wire shape)
     crashed .get and the exception swallowed the whole bundle."""
-    v = unit.structural_metadata.get(key)
+    # RR29-83: the metadata itself may be None (pydantic does NOT
+    # normalize model_copy(update={"structural_metadata": None}) —
+    # RR15-44's own warning); .get on None raised AttributeError and
+    # the wrapper's swallow dropped the WHOLE bundle to a DEBUG log.
+    v = (unit.structural_metadata or {}).get(key)
     return v if isinstance(v, dict) else {}
 
 

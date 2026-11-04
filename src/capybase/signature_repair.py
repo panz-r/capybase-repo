@@ -61,8 +61,13 @@ _DECL_TYPO = r"[A-Za-z_][\w:<>,&*\s]*"
 #: window falsely declined the genuine declaration. None of these
 #: keywords begins a real type, so no true declaration is excluded.
 _RESERVED_STATEMENT_KEYWORDS = frozenset({
-    "return", "throw", "delete", "co_return", "co_yield", "goto",
-    "case", "new", "sizeof",
+    # RR29-85: co_await joins its coroutine siblings (co_return/
+    # co_yield were present; co_await is the one of the three that
+    # commonly appears as 'keyword identifier;' — it classified as a
+    # DECLARATION of the awaited name, permanently declining genuine
+    # injections or memoizing a failed probe on C++20 shapes).
+    "return", "throw", "delete", "co_return", "co_yield", "co_await",
+    "goto", "case", "new", "sizeof",
     # RR13-12: the control-flow heads the typo class could impersonate
     # as a "type" — 'else foo = 1;' (and if/for/while/switch/typedef/
     # break/continue/default shapes) classified as declarations.

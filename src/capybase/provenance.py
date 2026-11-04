@@ -277,8 +277,33 @@ LLM_PROVENANCES: frozenset[str] = frozenset({
 
 
 def provenance_label(provenance: str) -> str:
-    """Human label for a provenance value, falling back gracefully."""
-    return PROVENANCE_LABELS.get(provenance or LEGACY_PROVENANCE, provenance or LEGACY_PROVENANCE)
+    """Human label for a provenance value, falling back gracefully.
+
+    RR29-82: a DECORATED stamp ("plain_llm+intent_coverage") labels
+    by its base first — the decorated suffix is pipeline provenance,
+    not a new mechanism the label table must enumerate."""
+    key = provenance or LEGACY_PROVENANCE
+    if key in PROVENANCE_LABELS:
+        return PROVENANCE_LABELS[key]
+    return PROVENANCE_LABELS.get(base_provenance(key), key)
+
+
+def base_provenance(provenance: str) -> str:
+    """RR29-82: the BASE of a possibly-decorated provenance stamp.
+
+    The accept paths compose open values by concatenation
+    ("plain_llm+intent_coverage", "+prefix_dedup",
+    "+boundary_echo_strip", accumulated provenance_suffix) — the
+    module's charter says "the complete set of provenance values"
+    while the producer stamps beyond it, and every consumer had to
+    reinvent the split (langs.py resolves "+"-stages by trying the
+    full string, then each '+-separated base). This is that law,
+    shared: the full string when it is itself a known base, else the
+    leading '+'-separated segment."""
+    p = LEGACY_PROVENANCE if provenance is None else str(provenance)
+    if p in PROVENANCE_LABELS:
+        return p
+    return p.split("+", 1)[0] if p else p
 
 
 def is_valid(provenance: str) -> bool:
@@ -288,4 +313,7 @@ def is_valid(provenance: str) -> bool:
     the asymmetry let a missing stamp PASS report labeling while
     FAILING validity guards."""
     p = LEGACY_PROVENANCE if provenance is None else provenance
-    return p == LEGACY_PROVENANCE or p in PROVENANCE_LABELS
+    # RR29-82: decorated stamps are valid when their base is — the
+    # accept paths compose open "+"-suffixed values.
+    return (p == LEGACY_PROVENANCE or p in PROVENANCE_LABELS
+            or base_provenance(p) in PROVENANCE_LABELS)

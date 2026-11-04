@@ -501,7 +501,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
                 if tag != "equal"
             ]
             from collections import Counter as _Counter_lv
-            _counts = _Counter_lv(_detect_lint_transforms_from_ops(raw_ops))
+            _counts = _Counter_lv(_detect_lint_transforms_from_ops(
+                raw_ops, bt))
             transforms = [t for t, c in _counts.items() if c >= 5]
         if transforms:
             applied = _apply_lint_transforms(lint_res, transforms)
@@ -1323,9 +1324,17 @@ _TOKEN_EQUIV: dict[str, str] = {
     "and": "&&", "or": "||", "not": "!",
     "bitand": "&", "bitor": "|", "xor": "^", "compl": "~",
     "and_eq": "&=", "or_eq": "|=", "xor_eq": "^=", "not_eq": "!=",
-    # std:: prefix normalization (for comparison only)
-    "std::size_t": "size_t", "std::nullptr_t": "nullptr_t",
-    "std::move": "move", "std::forward": "forward",
+    # RR29-79: the four std:: entries are DELETED — they were dead
+    # from birth (the tokenizer splits '::' into the symbol class, so
+    # no single token ever carried a 'std::' prefix; an exact
+    # single-token lookup could never see them) and the table stopped
+    # advertising an equivalence the mechanism cannot express. The
+    # recognition gap is real and REGISTERED: std::move(x) vs move(x)
+    # still diffs as a two-token delete, falsely declining
+    # identical-intent sides — closing it needs an index-preserving
+    # pair normalization threaded through _token_change_ops' raw
+    # splicing (a surgery on the ops' coordinate contract, not a
+    # table edit).
 }
 
 
@@ -1335,7 +1344,9 @@ def _norm_tok(tok: str) -> str:
 
 
 def _norm_tokens(toks: list[str]) -> list[str]:
-    """Normalize a token list for comparison (preserves length)."""
+    """Normalize a token list for comparison (preserves length — the
+    op indices consumers splice with index the RAW token list, so a
+    normalizer that DROPS tokens would misalign every later op)."""
     return [_norm_tok(t) for t in toks]
 
 
@@ -1879,7 +1890,8 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
         else:
             mech_text, sem_text = replayed, current
             mech_ops = rep_ops
-        detected_transforms = _detect_lint_transforms_from_ops(mech_ops)
+        detected_transforms = _detect_lint_transforms_from_ops(
+            mech_ops, bt)
         if detected_transforms:
             result = _apply_lint_transforms(sem_text, detected_transforms)
             if result != sem_text:
@@ -1891,8 +1903,8 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     # tokens via _norm_tokens which maps and→&& — making lint transforms invisible.
     cur_raw_ops = _raw_token_change_ops(bt, ct)
     rep_raw_ops = _raw_token_change_ops(bt, rt)
-    cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops)
-    rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops)
+    cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops, bt)
+    rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops, bt)
     # Count how many times each transform appears
     from collections import Counter
     cur_counts = Counter(cur_transforms)
@@ -1945,8 +1957,8 @@ def _try_file_level_lint(
         return ops_r
     cur_raw_ops = _raw_ops(bt, ct)
     rep_raw_ops = _raw_ops(bt, rt)
-    cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops)
-    rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops)
+    cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops, bt)
+    rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops, bt)
     cur_set = set(t for t in cur_transforms if t in file_transforms)
     rep_set = set(t for t in rep_transforms if t in file_transforms)
     # The lint side has MORE of the file-level transforms applied.
@@ -2022,17 +2034,27 @@ def detect_file_level_lint_transforms(units) -> list[tuple[str, str]]:
 
 def _detect_lint_transforms_from_ops(
     ops: list[tuple[int, int, list[str]]],
+    base_toks: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """Extract known lint transforms from token change ops.
 
     Returns a list of (old, new) pairs where the replacement matches a
     known lint transform. May contain duplicates (for frequency counting).
+
+    RR29-72: when ``base_toks`` is supplied, the op's BASE span must
+    join to the ``old`` side too — matching the replacement alone let
+    a single unrelated edit (flag = 1 → flag = true) fabricate
+    ("TRUE", "true") and Path 1 rewire every whole-word TRUE in the
+    otherwise-untouched text.
     """
     detected: list[tuple[str, str]] = []
     for _i1, _i2, repl in ops:
         new_text = "".join(repl).strip()
+        old_text = ("".join(base_toks[_i1:_i2]).strip()
+                    if base_toks is not None else None)
         for old, new in _LINT_TRANSFORMS:
-            if new_text == new:
+            if new_text == new and (
+                    old_text is None or old_text == old):
                 detected.append((old, new))
     return detected
 
@@ -3967,7 +3989,16 @@ def _region_covered(
         if r_end > span_end:
             return False
         offset = r_start - span_start
-        return offset >= len(emitted)
+        if len(emitted) == (span_end - span_start):
+            return offset >= len(emitted)
+        # RR29-74: under shrinkage the positional offset is arbitrary
+        # — an INTERIOR deletion's "covered" verdict rested only on
+        # SOME content shrinking, not on THIS line's deletion (the
+        # docstring's own condition (b), unmet). Tail deletions
+        # (r_end == span_end) stay covered — the spanning side's
+        # replacement ending early IS the tail's deletion; interior
+        # ones decline so the conflict escalates.
+        return r_end == span_end and offset >= len(emitted)
     if len(emitted) != (span_end - span_start):
         return False
     offset = r_start - span_start

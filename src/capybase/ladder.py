@@ -159,7 +159,15 @@ class LadderPlan:
             raise ValueError(
                 "ladder plan levels must be ascending — the "
                 "ladder is walked in order, never scrambled")
-        costs = tuple(d.get("costs", ()))
+        # RR29-90: a JSON-null costs must fail as the family's
+        # narrated ValueError, not tuple(None)'s TypeError — every
+        # other malformed-field branch speaks.
+        _raw_costs = d.get("costs", ())
+        if not isinstance(_raw_costs, (list, tuple)):
+            raise ValueError(
+                "ladder plan costs must be a list of the canonical "
+                f"per-level costs (got {type(_raw_costs).__name__})")
+        costs = tuple(_raw_costs)
         if len(costs) != len(levels) \
                 or any(isinstance(c, bool)
                        or not isinstance(c, int)
