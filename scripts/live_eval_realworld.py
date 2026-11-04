@@ -4696,6 +4696,19 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     orch.verification, _ex, case_id=case.id)
         try:
             _phase_stamp(case.id, "session")
+            # R35 (the R34-F3 hunt): the harness python's RSS at each
+            # case start — the accumulation curve across cases names
+            # whether the 16-24GB growth is gradual (a cross-case leak)
+            # or a single-case spike (the php firehose class).
+            try:
+                with open("/proc/self/status") as _st:
+                    for _ln in _st:
+                        if _ln.startswith("VmRSS"):
+                            print(f"[mem] {case.id} session-start "
+                                  f"{_ln.split()[1]} kB", flush=True)
+                            break
+            except Exception:  # noqa: BLE001 — diagnostic only
+                pass
             step = orch.run()
             res.escalated = bool(step.escalated)
             res.reason = step.reason or ""

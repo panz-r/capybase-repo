@@ -104,14 +104,14 @@ class TestRunner:
             proc = subprocess.Popen(
                 argv,
                 cwd=cwd or str(self.git.repo),
+                # R35: BINARY pipes — the capture is the shared capped
+                # reader below (R34-F1/F1b's law: unbounded communicate()
+                # OOM'd the host at 16-24GB on firehose children — the
+                # php session gates; byte reads so trickle children
+                # cannot park the deadline). The RR19-58 decode concern
+                # lives in the reader's errors="replace".
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
-                # RR19-58: strict decode raised UnicodeDecodeError out of
-                # communicate() on binary output (core dumps, memory
-                # prints), skipping the killpg cleanup below and leaking
-                # the whole session as an orphaned daemon.
-                errors="replace",
                 start_new_session=True,
             )
         except FileNotFoundError as exc:
@@ -162,8 +162,14 @@ class TestRunner:
                     summary=f"test command failed to start: {exc}",
                 ),
             )
+        import time as _tests_time
+        from capybase.verification import capped_communicate
         try:
-            out, err = proc.communicate(timeout=self.timeout)
+            out, err = capped_communicate(
+                proc, command, self.timeout,
+                _tests_time.monotonic() + self.timeout)
+            if hasattr(proc, "wait"):
+                proc.wait()
             returncode = proc.returncode
         except subprocess.TimeoutExpired:
             try:
@@ -171,7 +177,9 @@ class TestRunner:
             except (ProcessLookupError, PermissionError):
                 proc.kill()
             try:
-                out, err = proc.communicate(timeout=10)
+                out, err = capped_communicate(
+                    proc, command, self.timeout,
+                    _tests_time.monotonic() + 10)
             except subprocess.TimeoutExpired:
                 # a grandchild that escaped the session holds the pipes —
                 # close them rather than blocking run() forever

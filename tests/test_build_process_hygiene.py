@@ -258,3 +258,64 @@ def test_r34f1b_the_deadline_fires_on_a_slow_trickle_child():
     elapsed = _t.monotonic() - t0
     assert raised, "the trickle child must hit the wall"
     assert elapsed < 10, f"the wall fired late ({elapsed:.1f}s)"
+
+
+def test_r35_the_session_gate_runner_is_capture_bounded(tmp_path):
+    """R35 (the R34-F3 root cause, second home): the session's own
+    TestRunner ran every build gate through Popen(PIPE) + an UNBOUNDED
+    communicate() — the exact R34-F1 bug class in the runner the
+    orchestrator uses — and php-0042's session ballooned the harness to
+    16.7GB inside its gate window (the first R35 run's kill). The
+    runner now routes through the shared capped reader: bounded
+    capture, byte-level reads, deadline correctness."""
+    import sys as _sys
+    from capybase.adapters.tests import TestRunner
+    from capybase.verification import _CAPTURE_CAP_BYTES
+    d = tmp_path / "g"
+    d.mkdir()
+    spew = d / "spew.py"
+    spew.write_text(
+        "import sys\n"
+        "for _ in range(8_000):\n"
+        "    sys.stdout.write('x' * 65_536)\n"
+        "    sys.stderr.write('y' * 65_536)\n"
+        "sys.stdout.write('\\nDONE\\n')\n")
+
+    class _Git:
+        repo = str(d)
+
+    runner = TestRunner(_Git(), timeout_seconds=600)
+    run = runner.run(f"{_sys.executable} {spew}", cwd=str(d))
+    assert len(run.stdout) <= _CAPTURE_CAP_BYTES + 200
+    assert "capture truncated" in run.stdout
+    assert "capture truncated" in run.stderr
+    assert run.stdout.startswith("x" * 64)
+    assert run.returncode == 0
+
+
+def test_r35_the_runner_wall_fires_on_a_trickle(tmp_path):
+    """The same runner's wall: a slow-trickle child under a 2s runner
+    timeout must read the timeout path promptly (R34-F1b's class in
+    the runner's seat)."""
+    import time as _t
+    import sys as _sys
+    from capybase.adapters.tests import TestRunner
+    d = tmp_path / "t"
+    d.mkdir()
+    trickle = d / "trickle.py"
+    trickle.write_text(
+        "import sys, time\n"
+        "for _ in range(200):\n"
+        "    sys.stdout.write('x')\n"
+        "    sys.stdout.flush()\n"
+        "    time.sleep(0.2)\n")
+
+    class _Git:
+        repo = str(d)
+
+    runner = TestRunner(_Git(), timeout_seconds=2)
+    t0 = _t.monotonic()
+    run = runner.run(f"{_sys.executable} {trickle}", cwd=str(d))
+    elapsed = _t.monotonic() - t0
+    assert run.returncode == -1  # the timeout path's structured verdict
+    assert elapsed < 15, f"the wall fired late ({elapsed:.1f}s)"
