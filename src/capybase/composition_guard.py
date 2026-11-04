@@ -356,3 +356,128 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
                     "intent_contradiction_rewrite_taken", payload)
     payload["action"] = "kept_deterministic"
     return (None, "intent_contradiction_declined", payload)
+
+
+def add_add_due(sides):
+    """R35-F1's due-law: the file is an ADD/ADD conflict — the base
+    side is EMPTY and BOTH sides grew real content (the census: 51
+    corpus cases, ~3.2%; the oracle is ONE SIDE VERBATIM in 47/51 —
+    add/add resolutions are takes, not unions — while every
+    file-level instrument degenerates on the empty base: the
+    asymmetry gate divides by max(base,1), the portfolio gate
+    likewise, and NO add/add-dedicated chooser existed; the
+    structural compose keeps whichever side's entities happen to
+    fit — arbitrary against a 92% one-side-verbatim oracle).
+
+    ``sides`` is the extraction-time stash entry (the dict from
+    _true_stage_sides plus the base key). Returns the facts dict
+    when due, None when the shape is not add/add or the sides are
+    unavailable."""
+    if not sides:
+        return None
+    cur = sides.get("current") or ""
+    rep = sides.get("replayed") or ""
+    base = sides.get("base") or ""
+    if base.strip():
+        return None          # a base exists — not an add/add file
+    if not (cur.strip() and rep.strip()):
+        return None          # one side empty — not both-new
+    return {
+        "cur_lines": len(cur.splitlines()),
+        "rep_lines": len(rep.splitlines()),
+        "base_lines": 0,
+    }
+
+
+def add_add_consult(orch, path, accepted, buffer):
+    """R35-F1: THE ADD/ADD INTENT CONSULT — one bounded decision
+    question on an empty-base file (both sides created it), the
+    R32-F2 wire template. A confident take replaces the buffer with
+    that side's wholesale construction (the extraction-time stash —
+    the same authoritative source the intent-contradiction consult
+    reads); an abstain (allow_none: a real weave is not expressible
+    at this fork) or any wire failure leaves today's structural
+    answer byte-identical. Fail-open everywhere: the decisions seat
+    is evidence, never authority — the accept stack still gates
+    whatever lands."""
+    if not getattr(orch.config.features, "add_add_consult", False):
+        return None
+    sides = (getattr(orch, "_step_file_sides", None) or {}).get(path)
+    facts = add_add_due(sides)
+    if facts is None:
+        return None
+    tried = getattr(orch, "_add_add_consult_tried", None)
+    if tried is None:
+        tried = orch._add_add_consult_tried = set()
+    if path in tried:
+        return None
+    tried.add(path)
+    take_cur = "take_current_file"
+    take_rep = "take_replayed_file"
+    payload = {"check": "add_add", **facts,
+               "buffer_len": len(buffer or "")}
+    try:
+        from capybase.decisions import (
+            DecisionQuestion, ask_question, build_client)
+        question = DecisionQuestion(
+            text=(
+                "A rebase conflict where BOTH sides created the same "
+                "new file (no common base). The two versions are "
+                "different constructions of the file's purpose. Judge "
+                "from the state which side's file should govern. If "
+                "the right resolution requires weaving BOTH sides (a "
+                "real merge of the two constructions), answer "
+                "NONE_OF_THE_ABOVE — a merge is not expressible at "
+                "this fork."),
+            options=[take_cur, take_rep],
+            criteria_descriptions={
+                take_cur: (
+                    f"Take the CURRENT side's file wholesale "
+                    f"({facts['cur_lines']} lines; the upstream "
+                    f"target's construction). The replayed side's "
+                    f"construction is discarded."),
+                take_rep: (
+                    f"Take the REPLAYED side's file wholesale "
+                    f"({facts['rep_lines']} lines; the commit being "
+                    f"replayed's construction). The current side's "
+                    f"construction is discarded."),
+            },
+            context=[
+                "fork: both sides created this file; there is no base "
+                "to preserve",
+                f"file: {path}",
+                f"the current construction: {facts['cur_lines']} lines; "
+                f"the replayed construction: {facts['rep_lines']} lines",
+                "the corpus census: add/add resolutions are one-side "
+                "takes in ~92% of cases — a union is usually wrong",
+            ],
+            allow_none=True,
+            key="add_add_wholesale_take",
+        )
+        client = getattr(orch, "_add_add_consult_client", None)
+        if client is None:
+            client = orch._add_add_consult_client = build_client(
+                getattr(orch.config, "systemone", None))
+        outcome = ask_question(client, question, unit_key=path)
+        payload["asked"] = True
+        if (outcome is not None and outcome.ok
+                and outcome.answer is not None):
+            payload["choice"] = outcome.answer.choice
+            payload["probabilities"] = getattr(
+                outcome.answer, "probabilities", None)
+        else:
+            payload["choice"] = None
+    except Exception as exc:  # noqa: BLE001 — fail-open, never the write
+        payload.update({"asked": False, "error": str(exc)[:200]})
+        return (None, "add_add_consult_declined", payload)
+    side = {"current": take_cur, "replayed": take_rep}
+    for s, opt in side.items():
+        if payload.get("choice") == opt:
+            wholesale = (sides.get(s) or "").strip() and sides.get(s)
+            if wholesale and wholesale != buffer:
+                payload["action"] = f"wholesale_{s}"
+                return (wholesale, "add_add_file_taken", payload)
+            payload["action"] = f"already_{s}"
+            return (None, "add_add_consult_declined", payload)
+    payload["action"] = "kept_structural"
+    return (None, "add_add_consult_declined", payload)

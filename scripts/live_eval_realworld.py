@@ -2233,6 +2233,20 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     cfg.features.intent_contradiction_consult = (
         os.environ.get("CAPYBASE_INTENT_CONTRADICTION_CONSULT", "")
         == "1")
+    # R35-F1 (same opt-in discipline, fail-open): the add/add intent
+    # consult — an empty-base file (both sides created it) is a
+    # genuinely open intent question; one bounded choice question, a
+    # confident take replaces the buffer with that side's wholesale
+    # construction (the extraction-time stash), else the structural
+    # answer stands. add_add_file_taken / add_add_consult_declined
+    # journal events are the audit trail.
+    cfg.features.add_add_consult = (
+        os.environ.get("CAPYBASE_ADD_ADD_CONSULT", "") == "1")
+    if cfg.features.add_add_consult:
+        print("!! CAPYBASE_ADD_ADD_CONSULT=1: the add/add intent "
+              "consult is ON for this run (one choice question per "
+              "empty-base file; the accept stack stays the "
+              "authority).")
     if cfg.features.intent_contradiction_consult:
         print("!! CAPYBASE_INTENT_CONTRADICTION_CONSULT=1: the "
               "intent-contradiction consult is ON for this run (one "

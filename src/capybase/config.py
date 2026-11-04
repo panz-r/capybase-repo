@@ -1214,6 +1214,10 @@ class FeaturesConfig(BaseModel):
     # question when a deterministic small-side take lands against a
     # dominant rewrite the era vote contradicts (duckdb-0143's class).
     intent_contradiction_consult: bool = False
+    # R35-F1: the add/add intent consult — one bounded decision
+    # question on an empty-base file (both sides created it); the
+    # census: 51 corpus cases, oracle one-side-verbatim in 47/51.
+    add_add_consult: bool = False
     # S30-DECISION-SEATS B: the conflict-shape gate — when a HARD-
     # validated candidate's risk rejection is exclusively the three
     # preservation heuristics (both_sides_represented /

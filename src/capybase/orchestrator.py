@@ -19414,19 +19414,25 @@ attach_brief_advisory(prompt, _brief, _budget)
                              "cur_churn": round(_evd["cur_churn"], 1),
                              "rep_churn": round(_evd["rep_churn"], 1)},
                             step_index=self.step, path=path)
-                        # R32-F2: the pristine whole-file side texts at
-                        # extraction time — the intent-contradiction
-                        # consult's authoritative wholesale source (the
-                        # stages may be consumed by write time).
-                        try:
-                            _sides, _b = _true_stage_sides(self.git, path)
-                            _fs = getattr(self, "_step_file_sides", None)
-                            if _fs is None:
-                                _fs = self._step_file_sides = {}
-                            _fs.setdefault(path, dict(_sides or {}))
-                        except Exception:  # noqa: BLE001 — advisory
-                            pass
             except Exception:  # noqa: BLE001 — S28-372: advisory telemetry
+                pass
+            # R32-F2: the pristine whole-file side texts at extraction
+            # time — the intent-contradiction consult's authoritative
+            # wholesale source (the stages may be consumed by write
+            # time). R35-F1: the stash is UNCONDITIONAL per path and
+            # carries the BASE side too — the add/add consult's due-law
+            # is base-EMPTY (era evidence degenerates on an empty base,
+            # so the old era-gated stash never fired for exactly the
+            # files it was built for).
+            try:
+                _sides, _b = _true_stage_sides(self.git, path)
+                _fs = getattr(self, "_step_file_sides", None)
+                if _fs is None:
+                    _fs = self._step_file_sides = {}
+                _stashed = dict(_sides or {})
+                _stashed["base"] = _b or ""
+                _fs.setdefault(path, _stashed)
+            except Exception:  # noqa: BLE001 — advisory
                 pass
             # Phase-1 whole-file fast path (wholesale-rewrite files): when
             # the full-file context says one side rewrote the file, take
@@ -33002,7 +33008,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # vote's wholesale side replaces it (model merges exempt —
         # the law: composition_guard.composition_fallback).
         from capybase.composition_guard import (
-            composition_fallback, intent_contradiction_consult,
+            add_add_consult, composition_fallback,
+            intent_contradiction_consult,
             scaffold_floor_bars)
         _fb = composition_fallback(
             buffer, accepted,
@@ -33018,6 +33025,17 @@ attach_brief_advisory(prompt, _brief, _window)
         # contradicts is the one in-session intent question (the law:
         # composition_guard.intent_contradiction_consult).
         if accepted:
+            # R35-F1: the add/add consult claims the empty-base files
+            # FIRST (the file-shape law; the intent-contradiction due
+            # needs a dominant rewrite against a base that add/add
+            # files do not have — the two laws are disjoint in space).
+            _aa = add_add_consult(self, path, accepted, buffer)
+            if _aa is not None:
+                _aa_buf, _aa_ev, _aa_payload = _aa
+                if _aa_buf is not None:
+                    buffer = _aa_buf
+                self.journal.emit(_aa_ev, _aa_payload,
+                                  step_index=self.step, path=path)
             _ic = intent_contradiction_consult(self, path, accepted,
                                                buffer)
             if _ic is not None:
