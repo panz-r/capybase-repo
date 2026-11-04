@@ -1795,14 +1795,23 @@ def _apply_lint_transforms(
     Each (old, new) pair replaces whole-word occurrences of ``old`` with
     ``new``. Word boundaries prevent partial matches (``Anderson`` won't
     match ``and``). Only fires when ``old`` is not already in ``new`` form.
+
+    RR28-06 (RF-686): the rewrite is syntax-aware — string-literal and
+    comment interiors are never touched. The old raw ``re.sub`` rewrote
+    every word-boundary occurrence on the WHOLE text: ``and``/``or``/
+    ``not`` are C++ alternative tokens AND English words, so a lint-side
+    pass silently rewrote the refactor side's ``"read or write"`` to
+    ``"read || write"`` (compilation-insensitive, the behavior change
+    ships) and corrupted comments the same way. The transforms are C++
+    alternative tokens — the mask runs in the C++ comment style.
     """
-    import re as _re_lt
+    from capybase.brace_utils import sub_word_boundary_literal
     result = text
     for old, new in transforms:
         if old == new:
             continue
-        # Word-boundary replacement: \b ensures we don't match inside identifiers
-        result = _re_lt.sub(r"\b" + _re_lt.escape(old) + r"\b", new, result)
+        result = sub_word_boundary_literal(
+            result, old, new, language="cpp")
     return result
 
 

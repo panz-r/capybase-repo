@@ -276,18 +276,30 @@ def _rs_use_statements(text: str):
     none of them. Statements are accumulated until their braces
     balance and a `;` lands, then joined onto one line for the
     single-statement regex. An unterminated tail is dropped (rustfmt
-    never emits one)."""
+    never emits one).
+
+    RR28-08 (RF-685): depth and the ``;`` terminator count on MASKED
+    lines — rustfmt keeps comments INSIDE grouped imports, and a
+    ``{``-bearing comment held depth at 1 past the real ``};`` (the
+    buffer never yielded: the guardrail silently saw nothing) while a
+    ``;``-bearing comment truncated the accumulation into a mangled
+    statement. The opener match runs on the masked line too (a
+    commented-out ``use`` never starts a statement); the yielded text
+    stays raw (it feeds the obligation)."""
+    from capybase.brace_utils import masked_lines
+    masked = masked_lines(text, "rust")
     buf = ""
     depth = 0
-    for line in text.split("\n"):
+    for k, line in enumerate(text.split("\n")):
+        mline = masked[k] if k < len(masked) else line
         if not buf:
-            if not _RS_USE_START_RE.match(line):
+            if not _RS_USE_START_RE.match(mline):
                 continue
             buf = line
         else:
             buf = buf + " " + line.strip()
-        depth += line.count("{") - line.count("}")
-        if depth <= 0 and ";" in line:
+        depth += mline.count("{") - mline.count("}")
+        if depth <= 0 and ";" in mline:
             yield buf
             buf = ""
             depth = 0

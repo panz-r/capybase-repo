@@ -326,7 +326,17 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
     as an 'exclusive choice' (the report's retries=3 vs retries=10
     victim). The indentation walk finds the enclosing def/class/
     async-def header; braces now count on comment/string-stripped
-    lines (f'{var}' and '{' literals corrupted the depth)."""
+    lines (f'{var}' and '{' literals corrupted the depth).
+    RR28-22 (RF-685): the strip is the CANONICAL length-preserving
+    mask, not the partial _STRIP_RE this walk grew — the regex
+    covered double-quoted strings and SINGLE-line /* */ only, so
+    char literals ('{'), single-quoted strings, f-string
+    interiors, and MULTI-LINE block comments all leaked braces
+    (probe: a multi-line comment carrying '}' inside fn a bound
+    the anchor to the outer impl; a '}' literal collapsed depth
+    to 0 and read top-level — the None == None exclusive-drop).
+    "php" selects the masker's BOTH-comment-styles mode (# and //):
+    the seat serves python and brace languages in one pass."""
     if 0 <= idx < len(lines):
         line = lines[idx]
         curr_indent = len(line) - len(line.lstrip())
@@ -341,18 +351,21 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
                         r"^\s*(?:def|class|async\s+def)\s+"
                         r"[A-Za-z_]\w*", prev):
                     return " ".join(prev.split())
-    _STRIP_RE = re.compile(
-        r'"(?:\\.|[^"\\])*"|//.*|/\*.*?\*/')
+    from capybase.brace_utils import masked_lines as _masked_lines
+    mlines = _masked_lines("\n".join(lines), "php")
+
+    def _mcount(j: int) -> int:
+        mln = mlines[j] if j < len(mlines) else lines[j]
+        return mln.count("{") - mln.count("}")
+
     depth = 0
     for j in range(idx):
-        clean = _STRIP_RE.sub("", lines[j])
-        depth += clean.count("{") - clean.count("}")
+        depth += _mcount(j)
     if depth <= 0:
         return None
     d = depth
     for j in range(idx - 1, -1, -1):
-        clean = _STRIP_RE.sub("", lines[j])
-        d -= clean.count("{") - clean.count("}")
+        d -= _mcount(j)
         if d < depth and _CONTAINER_HEAD_RE.match(lines[j]):
             return " ".join(lines[j].split())
         if d <= 0:

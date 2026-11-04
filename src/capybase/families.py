@@ -101,9 +101,23 @@ def import_insert_at(lines: list[str]) -> int:
     # import (`from typing import (` / `use x::{`) extends the match
     # to its CLOSING line — the insertion lands after the block, never
     # inside the unclosed delimiter list.
+    # RR28-17 (RF-685): the depth/opens counts run on MASKED lines —
+    # the member_lookup twin's RR17-40 law ("ONE law for both call
+    # sites", RR-N-53's own claim). An unbalanced brace in a comment
+    # or string above the import block used to hold depth >= 1 for the
+    # rest of the file (no depth==0 anchor: the fallback landed the
+    # injection at the top of the file), and a comment inside a
+    # multiline import group kept opens > 0 and walked the insertion
+    # to EOF. "php" selects the masker's BOTH-comment-styles mode
+    # (# and //) — the seat is language-agnostic. The import regex and
+    # the meta scan below read the RAW lines (they must SEE #include,
+    # #[...], and docstrings); only the counting rides the mask.
+    from capybase.brace_utils import masked_lines as _masked_lines
+    mlines = _masked_lines("\n".join(lines), "php")
     depth = 0
     for i, ln in enumerate(lines):
-        delta = ln.count("{") - ln.count("}")
+        mln = mlines[i] if i < len(mlines) else ln
+        delta = mln.count("{") - mln.count("}")
         # RR18-09: python has no braces — indentation IS the scope
         # signal, and the old ^\s* pattern made every indented
         # import/from inside a function, try:, or TYPE_CHECKING
@@ -116,12 +130,12 @@ def import_insert_at(lines: list[str]) -> int:
         if depth == 0 and re.match(
                 r"^(import |use |from )|^\s*#include", ln):
             insert_at = i + 1
-            opens = (ln.count("(") - ln.count(")")
-                     + ln.count("{") - ln.count("}"))
+            opens = (mln.count("(") - mln.count(")")
+                     + mln.count("{") - mln.count("}"))
             j = i
             while opens > 0 and j + 1 < len(lines):
                 j += 1
-                nxt = lines[j]
+                nxt = mlines[j] if j < len(mlines) else lines[j]
                 opens += (nxt.count("(") - nxt.count(")")
                           + nxt.count("{") - nxt.count("}"))
                 insert_at = j + 1

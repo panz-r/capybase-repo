@@ -299,14 +299,28 @@ def propose_keyed_item_union(
         applied_cert=_applied_cert)
 
 
-def _is_file_level(other_lines: list[str], item_line_idx: int) -> bool:
+def _is_file_level(other_lines: list[str], item_line_idx: int,
+                   masked_other: list[str] | None = None) -> bool:
     """True when the item is TOP-LEVEL in the other side (the file is the
     module). Walks backward counting braces: any depth-0 closing of an
     impl/mod/trait block above the item means the item is inside it.
+
+    RR28-07 (RF-685): the walk counts braces on MASKED lines — the same
+    RR22-14 law its sibling scan 70 lines below already carries (a
+    ``}``-bearing doc comment above an item inside ``extern "C" {`` /
+    ``bitflags! {`` — headers the sibling's container regex does not
+    match — netted the walk to <= 0 and the item ESCAPED its container
+    to a file-level EOF destination: a fn freed from an extern block
+    changes linkage). The caller passes its already-computed masked
+    list; the fallback masks the joined lines (indices align).
     """
+    if masked_other is None:
+        from capybase.brace_utils import masked_lines
+        masked_other = masked_lines("\n".join(other_lines), "rust")
     depth = 0
     for j in range(item_line_idx - 1, -1, -1):
-        depth -= other_lines[j].count("}") - other_lines[j].count("{")
+        mline = masked_other[j] if j < len(masked_other) else other_lines[j]
+        depth -= mline.count("}") - mline.count("{")
         if depth > 0:
             return False  # inside an open block
     return True
@@ -388,7 +402,9 @@ def _find_destination_container(
         # destination is the candidate's end-of-file, with the item's own
         # indentation from the other side preserved. Guarded by the
         # name-collision check in the codec like any container.
-        if not _is_file_level(other_lines, item_line_idx):
+        # RR28-07: the file-level walk rides the SAME masked lines the
+        # header scan above already computed.
+        if not _is_file_level(other_lines, item_line_idx, _masked_other):
             return None
         cand_lines = text.splitlines()
         if not cand_lines:

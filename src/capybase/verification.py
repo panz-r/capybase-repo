@@ -3171,6 +3171,15 @@ def _dedup_rust_use_statements(text: str) -> str | None:
     if not text:
         return None
     lines = text.split("\n")
+    # RR28-09 (RF-685): the group-span walk counts braces on MASKED
+    # lines — the RR17-40 pattern this file already applies 90 lines
+    # away. A `{`-bearing comment inside a grouped use held depth > 0
+    # past the group's `};` (the span swallowed the following
+    # statements, canonical came back None, and real duplicate uses
+    # below the group escaped dedup entirely); a `}`-bearing comment
+    # truncated the span. Length-preserving mask — indices align.
+    from capybase.brace_utils import masked_lines as _mlines
+    mlines = _mlines(text, "rust")
     # Parse into logical statements: (start, end_exclusive, attrs_start,
     # indent, attrs, canonical, split) — split is (prefix, items) for flat
     # groups, None otherwise.
@@ -3217,7 +3226,9 @@ def _dedup_rust_use_statements(text: str) -> str | None:
             break
         attrs_start = last_complete
         stmt_lines = [ln]
-        depth = ln.count("{") - ln.count("}")
+        depth = (mlines[i].count("{") - mlines[i].count("}")
+                 if i < len(mlines) else
+                 ln.count("{") - ln.count("}"))
         j = i
         # RR15-39 (leg 1): strip trailing // comments before the
         # terminator test — `use a::B; // shared` ends with "shared",
@@ -3231,11 +3242,19 @@ def _dedup_rust_use_statements(text: str) -> str | None:
                 and j + 1 < n:
             j += 1
             stmt_lines.append(lines[j])
-            depth += lines[j].count("{") - lines[j].count("}")
+            mln = mlines[j] if j < len(mlines) else lines[j]
+            depth += mln.count("{") - mln.count("}")
             if depth < 0:
                 break  # malformed — treat as non-dedupable
         stmt = "\n".join(stmt_lines)
-        canonical = _use_stmt_canonical_key(stmt) if depth == 0 else None
+        # RR28-09 leg 2: canonicalization sees the statement WITHOUT
+        # line comments — a trailing `// old { names` unbalanced the
+        # brace count and the whole group read non-dedupable even with
+        # the span fixed (the same comment class RR15-39's terminator
+        # test already strips; the kept line keeps its comment).
+        stmt_clean = "\n".join(
+            re.sub(r"//.*$|/\*.*?\*/", "", sl) for sl in stmt_lines)
+        canonical = _use_stmt_canonical_key(stmt_clean) if depth == 0 else None
         split = _split_use_group(canonical) if canonical else None
         stmts.append({
             "attrs_start": attrs_start, "start": i, "end": j + 1,

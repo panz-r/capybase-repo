@@ -26,9 +26,61 @@ def _mask_strings_and_comments(text: str, language: str | None = None) -> str:
     ``{``/``}``); ``string_lexer`` handles every string form correctly.
     ``string_char=" "`` preserves this function's historical space-replacement
     output so callers' behavior is byte-identical.
+
+    Note: ``language="php"`` selects the masker's BOTH-comment-styles mode
+    (``//``/``/* */`` AND ``#``) — the right choice for a language-agnostic
+    scanner that must survive python ``#`` comments and rust/c ``//`` comments
+    in one pass.
     """
     from capybase.adapters.string_lexer import blank_strings_and_comments
     return blank_strings_and_comments(text, language, string_char=" ")
+
+
+def masked_lines(text: str, language: str | None = None) -> list[str]:
+    """RF-685: the canonical masked line list every brace/paren/terminator
+    scan counts on — the canonical mask (length-preserving, raw-string- and
+    f-string-aware) split on ``"\\n"``, so masked indices align with
+    ``text.split("\\n")`` indices one-for-one.
+
+    The RR22-14/RR17-40 law in one place: syntax scanners that count braces
+    (or test terminators like ``;``) on RAW lines drift back toward the
+    string/comment-brace corruption this family keeps re-fixing — six such
+    walkers were found in the RR28 review alone. Count on the masked lines;
+    read content (headers, keywords) from the raw lines at the same index.
+    """
+    return _mask_strings_and_comments(text, language).split("\n")
+
+
+def sub_word_boundary_literal(
+    text: str, old: str, new: str, *, language: str | None = None,
+) -> str:
+    """RF-686: word-boundary rewrite with a LITERAL replacement, optionally
+    syntax-aware. The three stamped laws in one helper so the next sibling
+    copies the fixed shape instead of regressing all three (the RR28-06
+    finding was exactly such a regression):
+
+    - RR16-19: word boundaries — ``Anderson`` never matches ``and``.
+    - RR22-04: the replacement is substituted through a lambda, LITERALLY —
+      a template ``new`` parses backslashes (``\\1`` raises ``re.error`` on
+      the groupless pattern; ``\\t`` silently corrupts).
+    - RR14-15 (when ``language`` is given): string-literal and comment
+      interiors are never rewritten — the whole text is masked once
+      (length-preserving, so match indices splice into the raw text) and
+      only matches that survive on the MASKED text are replaced.
+    """
+    import re as _re
+    rx = _re.compile(rf"\b{_re.escape(old)}\b")
+    if language is None:
+        return rx.sub(lambda _m: new, text)
+    masked = _mask_strings_and_comments(text, language)
+    out: list[str] = []
+    pos = 0
+    for m in rx.finditer(masked):
+        out.append(text[pos:m.start()])
+        out.append(new)
+        pos = m.end()
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def brackets_balanced_masked(s: str, language: str | None = None) -> bool:
