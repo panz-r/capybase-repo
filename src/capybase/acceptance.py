@@ -63,7 +63,8 @@ class UnitEvidence:
     deterministic: bool          # provenance starts with "deterministic"
     syntax_unknown: bool         # features["syntax_outcome"] == "unknown"
     syntax_failed: bool          # features["syntax_passed"] is False
-    markers_remaining: bool      # features["markers_remaining"]
+    markers_remaining: bool      # markers_remaining OR whole_file_markers_remaining
+    markers_missing: bool        # RR28-14: no marker oracle ever ran (s27-71)
     verifier_disagreement: bool  # accepted while suspected_validator_error
     obligations_dropped: bool    # warnings survived on the accepted unit
     safety: str | None = None    # D-class ("exact"/"structural"/"policy"/"heuristic")
@@ -110,7 +111,16 @@ def _unit_evidence(outcome) -> UnitEvidence:
         syntax_unknown=(feats.get("syntax_outcome") == "unknown"
                         or syntax_missing),
         syntax_failed=feats.get("syntax_passed") is False,
-        markers_remaining=bool(feats.get("markers_remaining")),
+        # RR28-14: the s27-71 mirror extended to the marker oracle —
+        # absence is NOT clean (a features dict that never saw a marker
+        # check reads missing, not pass), and the whole-file leak key
+        # (verification writes whole_file_markers_remaining when no
+        # sibling blocks remain) reaches the same STOP channel.
+        markers_missing=not ("markers_remaining" in feats
+                             or "whole_file_markers_remaining" in feats),
+        markers_remaining=bool(
+            feats.get("markers_remaining")
+            or feats.get("whole_file_markers_remaining")),
         verifier_disagreement=bool(
             getattr(cand, "suspected_validator_error", False)),
         obligations_dropped=any(
@@ -191,6 +201,16 @@ def decide(
         reasons.append(
             f"unknown oracle(s) — compile evidence missing for: "
             f"{', '.join(unknown[:4])}")
+        return PolicyDecision("B", PROPOSE_FOR_REVIEW, reasons)
+
+    # RR28-14: the s27-71 mirror for the MARKER oracle — a unit whose
+    # features never saw a marker check degrades to B (missing evidence
+    # is not complete evidence), never AUTO_APPLY.
+    m_missing = [e.unit_id for e in evidence if e.markers_missing]
+    if m_missing:
+        reasons.append(
+            f"marker oracle missing — no marker check ran for: "
+            f"{', '.join(m_missing[:4])}")
         return PolicyDecision("B", PROPOSE_FOR_REVIEW, reasons)
 
     # Tier A: D0/D1-class resolutions with complete oracles. "Deterministic"
