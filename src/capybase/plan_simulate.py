@@ -147,10 +147,17 @@ def _apply_operations(texts, operations):
         # (len+1, len) but never beyond.
         # RR27-05: a file CREATED earlier in this batch has as many
         # lines as its creation ops contributed — the old texts-only
-        # count read 0 and the chained append then failed span fit
+        # count read 0 and the chained append then failed span fit.
+        # RR28-23 probe: the generator originally read len(op.content)
+        # — the CURRENT op (the enclosing loop variable), summed once
+        # per qualifying prior entry — not the prior op_'s content;
+        # insertion-only chains passed by arithmetic accident while
+        # any replace/append after a multi-line creation died in
+        # validation (probe: header(1,0)[h1,h2] + append(3,2) ->
+        # "does not fit (1 lines)").
         _n_lines = len(texts.get(op.file, ()))
         if op.file in created_files:
-            _n_lines += sum(len(op.content) for span_, op_
+            _n_lines += sum(len(op_.content) for span_, op_
                             in per_file.get(op.file, [])
                             if span_[0] <= lo)
         if (lo < 1 or hi > _n_lines
@@ -177,8 +184,20 @@ def _apply_operations(texts, operations):
         # RR16-26: a new file's ops carry no texts entry — the empty
         # list IS the pre-insertion file.
         lines = work.setdefault(f, [])
-        for (lo, hi), op in sorted(ops, key=lambda x: x[0],
-                                   reverse=True):
+        # RR28-23: a CREATED file's chained ops live in ACCUMULATED
+        # coordinates — the space the RR27-05 validation law counts
+        # prior ops' content in — so the descending original-coordinate
+        # order is invalid for them: a ≥3-op chain's tail REVERSES (a
+        # slice start past the growing list's end clamps to append).
+        # Ascending, stable on equal starts (list order — the exact
+        # order the validator accumulated in), replays the chain as
+        # validated; ordinary files keep the descending law, where
+        # original coordinates stay valid.
+        if f in created_files:
+            ordered = sorted(ops, key=lambda x: x[0][0])
+        else:
+            ordered = sorted(ops, key=lambda x: x[0], reverse=True)
+        for (lo, hi), op in ordered:
             lines[lo - 1:hi] = list(op.content)
     return work, reasons
 
