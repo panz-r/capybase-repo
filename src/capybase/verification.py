@@ -6715,6 +6715,7 @@ def capped_communicate(proc, cmd, timeout, deadline):
         return out or "", err or ""
     bufs = {proc.stdout: [], proc.stderr: []}
     trunc = {proc.stdout: 0, proc.stderr: 0}
+    drained_total = [0]
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ)
     sel.register(proc.stderr, selectors.EVENT_READ)
@@ -6728,11 +6729,24 @@ def capped_communicate(proc, cmd, timeout, deadline):
                 timeout=max(0.05, remaining)
                 if remaining is not None else None):
             stream = key.fileobj
-            chunk = _rst_os.read(stream.fileno(), 65536)
+            # R35b: 1MB reads (16x fewer transient objects) — the 64KB
+            # churn over minutes of GB/s firehose grew glibc arenas the
+            # allocator never returns (the post-R35 certificate still
+            # hit the 16G cap WITH bounded capture); and every 256MB
+            # drained, malloc_trim(0) hands freed arenas back to the OS.
+            chunk = _rst_os.read(stream.fileno(), 1 << 20)
             if not chunk:
                 sel.unregister(stream)
                 open_streams -= 1
                 continue
+            drained_total[0] += len(chunk)
+            if drained_total[0] >= (256 << 20):
+                drained_total[0] = 0
+                try:
+                    import ctypes
+                    ctypes.CDLL("libc.so.6").malloc_trim(0)
+                except Exception:  # noqa: BLE001 — advisory
+                    pass
             kept = sum(len(b) for b in bufs[stream])
             if kept < _CAPTURE_CAP_BYTES:
                 bufs[stream].append(
