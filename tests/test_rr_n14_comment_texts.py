@@ -97,7 +97,9 @@ class _FakeOrch:
 
 
 # the unbound-method driving convention
-_FakeOrch._run_comment_pass = Orchestrator.__dict__["_run_comment_pass"]
+_FakeOrch._run_comment_pass = next(c.__dict__["_run_comment_pass"]
+          for c in Orchestrator.__mro__
+          if "_run_comment_pass" in c.__dict__)
 
 
 def test_rr_n14_comment_pass_ledger_gets_whole_file_base(monkeypatch):

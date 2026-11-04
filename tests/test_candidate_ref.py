@@ -461,7 +461,7 @@ def test_policy_module_tier_table():
     class _U:
         unit_id = "u1"
     class _V:
-        features = {"syntax_passed": True}
+        features = {"syntax_passed": True, "markers_remaining": False}
         warnings = []
     class _C_det:
         provenance = "deterministic_structural"

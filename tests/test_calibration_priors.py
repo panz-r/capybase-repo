@@ -53,7 +53,7 @@ class _U:
 
 
 class _V:
-    features = {"syntax_passed": True}
+    features = {"syntax_passed": True, "markers_remaining": False}
     warnings = []
 
 

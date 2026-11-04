@@ -140,7 +140,9 @@ class _FakeOrch:
 
 
 _FakeOrch._apply_jury_enforcement = (
-    Orchestrator.__dict__["_apply_jury_enforcement"])
+    next(c.__dict__["_apply_jury_enforcement"]
+             for c in Orchestrator.__mro__
+             if "_apply_jury_enforcement" in c.__dict__))
 
 
 def test_rr_n13_reloop_adopts_and_gets_the_seeds_and_frozen_base():

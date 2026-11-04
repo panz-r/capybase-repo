@@ -135,7 +135,8 @@ def test_tier_a_requires_d0_d1_not_heuristic_determinism():
         unit_id = "u1"
 
     class _V:
-        features = {"syntax_passed": True}
+        features = {"syntax_passed": True,
+                     "markers_remaining": False}
         warnings = []
 
     class _CExact:
