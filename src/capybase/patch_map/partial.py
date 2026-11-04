@@ -304,11 +304,17 @@ def obligations_from_plan(
 ):
     """The ledger for one plan, or None when any change is blocking
     (the whole-commit boundary) or a residual lacks its resolution."""
-    source_spans: dict[str, tuple[int, int]] = {}
-    for mcs in (mapped_by_path or {}).values():
+    # RR28-13: keyed by (path, change_id), mirroring residual.py's
+    # RR25-30 twin — per-file extractors assign per-file sequential
+    # ids ("c0", "c1", ...), and the flat change_id keying let a
+    # LATER file's "c0" silently overwrite an earlier file's
+    # source_span (probe: two files' c0 obligations BOTH carried the
+    # second file's span).
+    source_spans: dict[tuple, tuple[int, int]] = {}
+    for path, mcs in (mapped_by_path or {}).items():
         for mc in mcs:
-            source_spans[mc.change_id] = (mc.source_span.start,
-                                          mc.source_span.end)
+            source_spans[(path, mc.change_id)] = (
+                mc.source_span.start, mc.source_span.end)
     out: list[PatchObligation] = []
     for fp in plan.files:
         for ch in fp.changes:
@@ -329,7 +335,8 @@ def obligations_from_plan(
                 obligation_id=ch.change_id,
                 path=fp.path,
                 operation=ch.operation.value,
-                source_span=source_spans.get(ch.change_id, (0, 0)),
+                source_span=source_spans.get(
+                    (fp.path, ch.change_id), (0, 0)),
                 target_span=(ch.target_span.start, ch.target_span.end),
                 preimage=ch.preimage,
                 postimage=ch.postimage,

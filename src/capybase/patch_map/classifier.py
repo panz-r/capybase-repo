@@ -82,10 +82,20 @@ def _anchor_for(
     text = ""
     duplicates = 1
     if t is not None:
-        text = target_lines[t]
+        tgt_text = target_lines[t]
+        # RR28-16: source_text's field contract is "the anchor line's
+        # content in S" (types.py) — the ws-refill pairs exist
+        # precisely because T's bytes DIFFER (reindent/trailing churn),
+        # and recording T's bytes under an S contract made every
+        # ws-mapped anchor's shadow-audit evidence mislabelled. The
+        # duplicate window below stays TARGET-local (its semantics
+        # count T's duplicates), comparing T's bytes as before.
+        text = (source_lines[src_line - 1]
+                if source_lines is not None else tgt_text)
         lo, hi = max(0, t - ANCHOR_AMBIGUITY_WINDOW), \
             min(len(target_lines), t + ANCHOR_AMBIGUITY_WINDOW + 1)
-        duplicates = sum(1 for line in target_lines[lo:hi] if line == text)
+        duplicates = sum(
+            1 for line in target_lines[lo:hi] if line == tgt_text)
     # P2b evidence: the anchor's pair came from the whitespace-refill —
     # the kind rides the evidence; the transport still compares bytes.
     kind = ("myers_lcs_ws" if t is not None and ws_pairs
@@ -110,7 +120,8 @@ def _anchor_for(
 
         if vouch is not None and _vouched_at(t):
             vouched = sum(1 for i in range(lo, hi)
-                          if target_lines[i] == text and _vouched_at(i))
+                          if target_lines[i] == tgt_text
+                          and _vouched_at(i))
             if vouched == 1:
                 duplicates = 1
                 if kind == "myers_lcs":
