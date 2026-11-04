@@ -384,9 +384,16 @@ def admission_over_trajectory(counterexample, touched_files,
                             if p in texts]
             maintains[entity] = bool(target_texts) and any(
                 pat.search(t) for t in target_texts)
-        elif looks_path:
+        elif looks_path and name_part is None:
             # the rename-chain walk over the BARE path (renames map
-            # bare paths — a prefixed key never matched a link)
+            # bare paths — a prefixed key never matched a link).
+            # RR28-26: SYM entities never ride this branch — a
+            # sym:path::name constraint needs the symbol's TEXT
+            # evidence, and with texts absent the fail-closed
+            # default below governs (the file being touched is not
+            # the symbol being alive; a later commit deleting the
+            # symbol while the trajectory touched the file for an
+            # unrelated edit used to ADMIT the dead end).
             maintains[entity] = any(
                 n in touched for n in _identities(path_part))
         elif texts:

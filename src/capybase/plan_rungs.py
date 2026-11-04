@@ -80,6 +80,15 @@ class OperationBound:
     path: str
     span: tuple[int, int]
     kinds: tuple[str, ...] = tuple(sorted(SUPPORTED_OPERATIONS))
+    #: RR28-28: the target file's line count when the composer knows
+    #: it. The ``(k, k)`` realization of an insertion slot is a
+    #: single-line REPLACEMENT of line k — constructible only
+    #: mid-file (``k <= n``); at an EOF slot (``k = n+1``) the
+    #: simulate fit law can never build it, so the parse declines
+    #: that realization there and the exact insertion form
+    #: ``(lo, lo-1)`` stands. None (the default — the ladder's
+    #: composer does not carry texts yet) keeps today's admission.
+    line_count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -320,6 +329,15 @@ def parse_rung_response(job: ModelPlanJob | None,
             # blueprint's split legs are algebraically the same
             # test there, so only the empty-bound leg changes.
             if lo > hi:
+                # RR28-28: the (k, k) realization is MID-FILE only —
+                # at an EOF slot (k = n+1) line k does not exist and
+                # the simulate fit law rejects it structurally (a
+                # wasted model ask + escalation-after-failure); with
+                # the bound's line_count known, decline it here.
+                if (span[0], span[1]) == (lo, lo) \
+                        and by_id[oid].line_count is not None \
+                        and lo > by_id[oid].line_count:
+                    return None  # the exact (lo, lo-1) form stands
                 if (span[0], span[1]) not in ((lo, lo - 1), (lo, lo)):
                     return None      # outside the insertion slot
             elif not (lo <= span[0] and span[1] <= hi):

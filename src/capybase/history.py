@@ -90,7 +90,10 @@ class ReplayCommit:
             touched_files=list(d.get("touched_files", [])),
             diffstat=dict(d.get("diffstat", {})),
             patch_id=str(d.get("patch_id", "")),
-            index=int(d.get("index", 0)),
+            # RR28-27: a hand-edited rebase_plan.json must
+            # degrade, not kill ingestion — _safe_int is the
+            # same function's tolerance helper
+            index=_safe_int(d.get("index", 0)) or 0,
         )
 
 
