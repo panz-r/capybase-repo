@@ -8750,14 +8750,26 @@ class Orchestrator(_JuryPipelineMixin):
         # RR29-66: unrecognized input RE-PROMPTS — the old
         # .get(choice, "skip") mapped a bare Enter to skip, and the
         # skip contract's stage-side hole then committed literal
-        # markers on a fat-finger.
-        while True:
+        # markers on a fat-finger. Bounded at 5 attempts: a closed
+        # stdin (Ctrl-D — the reader returns "") must not hang the
+        # session; the bounded fall-through is the SAFE default
+        # (skip: the unit stays unmerged, the stage refusal holds
+        # the path open), journaled so the census sees it.
+        for _attempt in range(5):
             choice = self.stdin_reader("  choice [1-4]: ").strip()
             _mapped = {"1": "paste", "2": "edit",
                        "3": "skip", "4": "abort"}.get(choice)
             if _mapped is not None:
                 return _mapped
             self.out("  unrecognized choice — enter 1, 2, 3, or 4")
+        try:
+            self.journal.emit(
+                "interactive_menu_unanswered",
+                {"unit": unit.unit_id, "attempts": 5},
+                step_index=self.step, unit_id=unit.unit_id)
+        except Exception:  # noqa: BLE001 — telemetry only
+            pass
+        return "skip"
 
     def _interactive_paste(self, unit: ConflictUnit) -> UnitOutcome:
         """Read a pasted resolution and validate it through the full chain."""
@@ -24117,6 +24129,12 @@ attach_brief_advisory(
         synthesized_declaration, legacy inject) shipped unmeasured,
         and the census read a clean record for the misfire class it
         could not see (RR29-57's hoist among them)."""
+        if symbol is None:
+            # the S28-304(a) arm carries no single symbol — nothing
+            # measurable; a None stash would read as "" in the
+            # consumer and flag "persisted" on ANY residual
+            # symbol-shaped error (round-29 review pass).
+            return
         self._pending_inject_outcome = {
             "path": path, "unit_id": unit_id, "symbol": symbol}
 
@@ -24394,7 +24412,6 @@ attach_brief_advisory(
                 step_index=self.step, path=path, unit_id=unit.unit_id)
             # S28-304(a): one of the two unwired starvation sites (0126's
             # round-2 shape applied here with no telemetry).
-            self._stash_inject_outcome(path, unit.unit_id, None)
             self._journal_tree_absent_starvation(failures, None, path)
             return [(wf_unit, wf_cand)]
 
@@ -33391,17 +33408,15 @@ attach_brief_advisory(prompt, _brief, _window)
         result: StepResult,
         *,
         accepted: list[tuple[ConflictUnit, CandidateResolution]] | None = None,
-        stage: bool = True,
     ) -> None:
         """Write the resolved file to the worktree and stage it.
 
-        ``stage=False`` (RR29-66) writes WITHOUT ``git add`` — the
-        interactive skip contract holds the path's unmerged index
-        entry open while the worktree keeps the human's pasted
-        resolutions for the units they did resolve. And a buffer
-        carrying conflict markers is NEVER staged: the stage-0 add
-        would destroy the unmerged entry and the rebase would commit
-        literal markers with an "all resolved" log line.
+        RR29-66: a buffer carrying conflict markers is NEVER staged —
+        the stage-0 add would destroy the unmerged index entry and the
+        rebase would commit literal markers under an "all resolved"
+        log line (the interactive skip contract's backstop; a skipped
+        unit's markers always remain in the spliced buffer, and a
+        skip-only file never reaches this seat).
 
         A whole-file modify/delete accepted as a deletion (empty resolved text)
         is staged as a removal via ``git rm`` instead of write+add: the file
@@ -33720,16 +33735,14 @@ attach_brief_advisory(prompt, _brief, _window)
             # RR29-66: a marker-laden buffer is NEVER staged — the
             # stage-0 add destroys the unmerged index entry and the
             # rebase commits literal conflict markers under an "all
-            # units resolved" log line; and stage=False (the
-            # interactive skip contract) writes only, holding the
-            # path's unmerged entry open for the human's git.
+            # units resolved" log line.
             if "<<<<<<<" in buffer or ">>>>>>>" in buffer:
                 self.journal.emit(
                     "file_stage_refused_markers",
                     {"path": path},
                     step_index=self.step, path=path,
                 )
-            elif stage:
+            else:
                 self.git.stage_paths([path])
                 self.journal.emit(
                     "file_staged",

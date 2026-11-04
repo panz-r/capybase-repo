@@ -183,8 +183,12 @@ def test_rr29_65_every_inject_exit_stashes():
     n_stash = len(re.findall(r"_stash_inject_outcome\(path, unit\.unit_id",
                              src))
     n_emit = src.count('"symbol_inject_applied"')
-    assert n_stash >= 7, n_stash
-    assert n_emit <= n_stash + 1, (n_emit, n_stash)
+    assert n_stash >= 6, n_stash
+    assert n_emit <= n_stash + 2, (n_emit, n_stash)
+    # the review pass: the None-symbol arm (S28-304(a)) must not
+    # stash — the consumer reads "" as always-present
+    assert "_stash_inject_outcome(path, unit.unit_id, None)" not in src
+    assert "if symbol is None:" in src
 
 
 def test_rr29_66_interactive_skip_contract():
@@ -200,6 +204,21 @@ def test_rr29_66_interactive_skip_contract():
     assert orch._interactive_menu(
         NS(unit_id="m.py:1:0")) == "skip"
     assert any("unrecognized" in s for s in seen)
+    # the review pass: a CLOSED stdin (EOF -> "") must not hang the
+    # session — bounded re-prompts fall through to the journaled skip
+    emitted = []
+
+    class _J:
+        def emit(self, *a, **k):
+            emitted.append(a)
+
+    orch2 = Orchestrator.__new__(Orchestrator)
+    orch2.out = lambda msg: None
+    orch2.journal = _J()
+    orch2.step = 1
+    orch2.stdin_reader = lambda prompt="": ""   # EOF forever
+    assert orch2._interactive_menu(NS(unit_id="m.py:1:0")) == "skip"
+    assert any(a[0] == "interactive_menu_unanswered" for a in emitted)
     src = ORCH.read_text()
     assert "file_stage_refused_markers" in src
     assert "interactive_unit_skipped" in src
