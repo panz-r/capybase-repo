@@ -86,11 +86,27 @@ def _cap_text(s: str, max_len: int) -> str:
 
 class GitBackend:
     def __init__(self, repo: str | Path = ".", *, check_git: bool = True,
-                 timeout_seconds: float = 0) -> None:
+                 timeout_seconds: float | None = None) -> None:
         self.repo = Path(repo).resolve()
-        # #14: optional per-command timeout (0 = disabled, the default for
-        # backward compat). When > 0, subprocess.run gets timeout= and a
-        # TimeoutExpired is caught → GitResult(ok=False, stderr="timed out").
+        # #14: optional per-command timeout. When > 0, subprocess.run
+        # gets timeout= and a TimeoutExpired is caught →
+        # GitResult(ok=False, stderr="timed out").
+        # RR28-18: the constructor default WAS 0 — uncapped everywhere,
+        # though the module advertises the capability and every sibling
+        # git helper carries walls (the bounded-execution convention
+        # for plumbing; the env honors user global config, so a
+        # blocking core.hooksPath hook had NO wall anywhere in an
+        # autonomous run). The default now comes from CAPYBASE_GIT_WALL
+        # (300s, env-overridable — the R34-F2 pattern); an EXPLICIT
+        # timeout_seconds=0 remains the documented uncapped escape
+        # hatch (``0 or None`` is None at the run arms).
+        if timeout_seconds is None:
+            import os as _os
+            try:
+                timeout_seconds = float(
+                    _os.environ.get("CAPYBASE_GIT_WALL", "300"))
+            except ValueError:
+                timeout_seconds = 300.0
         self.timeout_seconds = timeout_seconds
         # RR20-37: the canonical empty-tree OID, per REPOSITORY object
         # format (SHA-1 and SHA-256 repos hash the empty tree

@@ -304,9 +304,17 @@ def aggregate_roots(roots: list[Path]) -> ShadowStats:
             # every direct-session scan came back empty.
             candidates = [root / "journal.jsonl"]
         else:
-            candidates = sorted(root.glob("**/journal.jsonl"),
-                                key=lambda p: p.stat().st_mtime,
-                                reverse=True)
+            # RR28-20: a journal vanishing between glob and the sort
+            # key's stat() (concurrent pruning/rotation) raised
+            # FileNotFoundError out of the WHOLE multi-root sweep —
+            # the exact TOCTOU shape RR23-24 fixed one layer down.
+            # Vanished candidates sort LAST and the tolerant reader
+            # below counts the skip as its one error.
+            candidates = sorted(
+                (p for p in root.glob("**/journal.jsonl")),
+                key=lambda p: (p.stat().st_mtime
+                               if p.exists() else 0.0),
+                reverse=True)
         for j in candidates:
             session_dir = j.parent
             if session_dir in seen:

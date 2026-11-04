@@ -6734,6 +6734,14 @@ def capped_communicate(proc, cmd, timeout, deadline):
         return out or "", err or ""
     bufs = {proc.stdout: [], proc.stderr: []}
     trunc = {proc.stdout: 0, proc.stderr: 0}
+
+    def _render(stream) -> str:
+        out_s = b"".join(bufs[stream]).decode("utf-8", errors="replace")
+        if trunc[stream]:
+            out_s += (f"\n[... capture truncated, "
+                      f"{trunc[stream]} bytes discarded ...]\n")
+        return out_s
+
     drained_total = [0]
     sel = selectors.DefaultSelector()
     sel.register(proc.stdout, selectors.EVENT_READ)
@@ -6743,7 +6751,15 @@ def capped_communicate(proc, cmd, timeout, deadline):
         remaining = (None if deadline is None
                      else deadline - _rst_time.monotonic())
         if remaining is not None and remaining <= 0:
-            raise subprocess.TimeoutExpired(cmd, timeout)
+            # RR28-21: subprocess.run's contract attaches the output
+            # captured SO FAR — the accumulated head (up to the cap,
+            # with the same truncation-marker rendering the return
+            # path uses), never a bare raise that drops the buffers
+            # on the floor (every wall-killed prepare lost the
+            # configure output that explains the wall).
+            raise subprocess.TimeoutExpired(
+                cmd, timeout, output=_render(proc.stdout),
+                stderr=_render(proc.stderr))
         for key, _mask in sel.select(
                 timeout=max(0.05, remaining)
                 if remaining is not None else None):
@@ -6829,11 +6845,19 @@ def _run_shell_tree(
             os.killpg(proc.pid, signal.SIGKILL)  # pid == pgid (own session)
         except (ProcessLookupError, PermissionError):
             proc.kill()
+        # RR28-21: the pre-kill HEAD (attached at the raise) and the
+        # post-kill drain are the same pipes in temporal order —
+        # append, never replace; and a drain that itself times out
+        # keeps the head (the old code nulled both).
+        _head_out, _head_err = exc.stdout, exc.stderr
         try:
-            exc.stdout, exc.stderr = capped_communicate(
+            _d_out, _d_err = capped_communicate(
                 proc, cmd, timeout, _rst_time.monotonic() + 10)
+            exc.stdout = ((_head_out or "") + (_d_out or "")) or None
+            exc.stderr = ((_head_err or "") + (_d_err or "")) or None
         except subprocess.TimeoutExpired:
-            exc.stdout = exc.stderr = None
+            if _head_out is None and _head_err is None:
+                exc.stdout = exc.stderr = None
         raise
 
 

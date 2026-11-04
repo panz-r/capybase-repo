@@ -160,10 +160,32 @@ def _ensure_series_objects(source_repo, base_sha, upstream_sha,
     lines += [ln.split()[0]
               for ln in ups.stdout.splitlines() if ln.strip()]
     bare = "\n".join(dict.fromkeys(lines))
-    batch = subprocess.run(
-        ["git", "-C", str(source_repo), "cat-file", "--batch-check"],
-        input=bare, capture_output=True, text=True,
-        env=plumbing_env())
+    # RR28-12: the batch check performs the PROMISOR'S OWN LAZY
+    # FETCH — network-capable when the promisor is a remote, and the
+    # bounded-execution convention for plumbing applies (the RR7-38
+    # "deliberately unbounded" doctrine covers COMPILER runs only).
+    # A stalled promisor (dead VPN, hung mirror) wedged the gate
+    # until the case wall burned — the R34-F2 pattern here: an
+    # env-overridable wall breaching into the named refusal the
+    # failure branch below already carries.
+    import os as _os
+    try:
+        _fetch_wall = float(_os.environ.get(
+            "CAPYBASE_PROMISOR_FETCH_WALL", "300"))
+    except ValueError:
+        _fetch_wall = 300.0
+    try:
+        batch = subprocess.run(
+            ["git", "-C", str(source_repo), "cat-file",
+             "--batch-check"],
+            input=bare, capture_output=True, text=True,
+            env=plumbing_env(), timeout=_fetch_wall or None)
+    except subprocess.TimeoutExpired:
+        return False, ("the promisor's lazy fetch breached the "
+                       f"wall ({_fetch_wall:.0f}s; "
+                       "CAPYBASE_PROMISOR_FETCH_WALL) — the series' "
+                       "blobs are not locally available (stalled "
+                       "promisor)")
     if (rl.returncode != 0 or batch.returncode != 0
             or " missing" in batch.stdout):
         # one named class, two triggers: the object WALK itself

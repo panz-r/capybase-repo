@@ -2956,6 +2956,16 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
         stem = Path(case.path).stem
         try:
             for suffix in (".lo", ".o"):
+                # RR28-19: the target-probe loop rides the SAME phase
+                # clock the main loop enforces — it runs only after all
+                # three main probes passed, but unbounded in aggregate
+                # (~3 sides x the run wall, up to two suffixes) it could
+                # burn ~3600s past the budget the census assumes.
+                if time.time() - _probe_t0 > _TOOLCHAIN_PROBE_PHASE_WALL:
+                    target_probe = {
+                        "rc": None, "error": "probe phase wall exceeded",
+                    }
+                    break
                 cmd = f"make {stem}{suffix}"
                 _suffix_ok = True
                 for name, text in (
