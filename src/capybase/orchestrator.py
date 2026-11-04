@@ -22416,8 +22416,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                     path, current_outcome, units, language,
                     base_text, current_text, replayed_text, mode=jury_mode,
                 )
-                # Enforce mode: act on the typed outcomes. Shadow returns [].
-                if jury_mode == "enforce" and enforce_outcomes:
+            except Exception:  # noqa: BLE001 — jury is advisory; never block
+                enforce_outcomes = []
+            # Enforce mode: act on the typed outcomes. Shadow returns [].
+            # RR28-02: the enforcement ACTION is authority in this mode —
+            # it runs OUTSIDE the advisory swallow; a raise inside it
+            # fails closed through the RR-F-39 latch, never returns the
+            # buffer (an unknown enforcement state is not acceptance).
+            if jury_mode == "enforce" and enforce_outcomes:
+                try:
                     return self._apply_jury_enforcement(
                         path, current_outcome.buffer, accepted, units,
                         language, original, enforce_outcomes,
@@ -22428,8 +22435,17 @@ attach_brief_advisory(prompt, _brief, _budget)
                         pre_comment_buffer=(
                             buffer if reopen_attempts == 0 else None),
                     )
-            except Exception:  # noqa: BLE001 — jury is advisory; never block
-                pass
+                except Exception as exc:  # noqa: BLE001
+                    self.journal.emit(
+                        "jury_enforce_action_failed",
+                        {"path": path,
+                         "error": f"{type(exc).__name__}: "
+                                  f"{str(exc)[:120]}"},
+                        step_index=self.step, path=path)
+                    if not hasattr(self, "_jury_blocked_paths"):
+                        self._jury_blocked_paths: set[str] = set()
+                    self._jury_blocked_paths.add(path)
+                    return None
         return current_outcome.buffer if current_outcome.succeeded else None
 
     def _run_comment_pass(
@@ -22639,6 +22655,34 @@ attach_brief_advisory(prompt, _brief, _budget)
             except Exception:  # noqa: BLE001 — review bundle is advisory
                 pass
 
+    def _jury_enforce_degraded(self, path: str, lineage_id: str,
+                               reason: str) -> None:
+        """RR28-01: an enforce-mode degradation becomes a typed
+        fail-closed HumanReviewOutcome appended to the running
+        aggregation (any single human_review taints the case per
+        _apply_jury_enforcement's law) — never a silent skip. Journaled
+        under its own census name; the event that used to fire here
+        (jury_shadow_skipped) named the wrong mode."""
+        self.journal.emit(
+            "jury_enforce_degraded",
+            {"lineage_id": lineage_id, "reason": reason},
+            step_index=self.step, path=path)
+        try:
+            from capybase.jury_enforce import (
+                HumanReviewOutcome, ReviewBundleSpec)
+            if not hasattr(self, "_pending_jury_degraded"):
+                self._pending_jury_degraded = []
+            self._pending_jury_degraded.append(HumanReviewOutcome(
+                route="human_review", claim_id="", lineage_id=lineage_id,
+                effective_verdict="unknown", reason=reason,
+                review_bundle=ReviewBundleSpec(
+                    session_id=getattr(self.journal, "session_id", ""),
+                    reason=reason)))
+        except Exception:  # noqa: BLE001 — the latch still fails closed
+            if not hasattr(self, "_jury_blocked_paths"):
+                self._jury_blocked_paths: set[str] = set()
+            self._jury_blocked_paths.add(path)
+
     def _run_jury(
         self, path: str, outcome, units: list, language: str | None,
         base_text: str, current_text: str, replayed_text: str,
@@ -22687,6 +22731,17 @@ attach_brief_advisory(prompt, _brief, _budget)
                 ContradictionJuror, ProvenanceJuror, DeterministicChair,
             )
         except ImportError:
+            # RR28-01: a no-jury pass in enforce mode is acceptance by
+            # absence — latch instead (the RR-F-39 escalation channel);
+            # shadow keeps the honest empty return.
+            if mode == "enforce":
+                self.journal.emit(
+                    "jury_enforce_degraded",
+                    {"reason": "shadow_jury unavailable"},
+                    step_index=self.step, path=path)
+                if not hasattr(self, "_jury_blocked_paths"):
+                    self._jury_blocked_paths: set[str] = set()
+                self._jury_blocked_paths.add(path)
             return []
         # The LLM complete callable (reuses the resolution engine).
         def _complete(prompt: str) -> str:
@@ -22729,7 +22784,18 @@ attach_brief_advisory(prompt, _brief, _budget)
                     enable_code_reopen=enable_reopen,
                 )
             except ImportError:
+                # RR28-01: enforce without its router would silently
+                # convert the mode into a no-jury pass at the guard
+                # below — latch (fail closed through the escalation
+                # channel); the shadow recording still continues.
                 enforce_router = None
+                self.journal.emit(
+                    "jury_enforce_degraded",
+                    {"reason": "jury_enforce unavailable"},
+                    step_index=self.step, path=path)
+                if not hasattr(self, "_jury_blocked_paths"):
+                    self._jury_blocked_paths: set[str] = set()
+                self._jury_blocked_paths.add(path)
         claims_evaluated = 0
         enforce_outcomes: list = []
         for action in outcome.final_plan.actions:
@@ -22745,13 +22811,23 @@ attach_brief_advisory(prompt, _brief, _budget)
                 )
                 atom_raw = _complete(atom_prompt)
                 claims = parse_atomized_claims(atom_raw, action.lineage_id)
-            except Exception as exc:  # noqa: BLE001 — advisory
-                self.journal.emit(
-                    "jury_shadow_skipped",
-                    {"lineage_id": action.lineage_id,
-                     "reason": f"atomize failed: {type(exc).__name__}"},
-                    step_index=self.step, path=path,
-                )
+            except Exception as exc:  # noqa: BLE001
+                # RR28-01: shadow keeps the advisory skip; enforce FAILS
+                # CLOSED — the claim cannot be evaluated, so the mode's
+                # own contract (a degraded state is a HumanReviewOutcome,
+                # never acceptance-by-omission) constructs one and the
+                # aggregation below routes it to a review bundle.
+                if mode == "enforce":
+                    self._jury_enforce_degraded(
+                        path, action.lineage_id,
+                        f"atomize failed: {type(exc).__name__}")
+                else:
+                    self.journal.emit(
+                        "jury_shadow_skipped",
+                        {"lineage_id": action.lineage_id,
+                         "reason": f"atomize failed: {type(exc).__name__}"},
+                        step_index=self.step, path=path,
+                    )
                 continue
             if not claims:
                 continue
@@ -22766,13 +22842,23 @@ attach_brief_advisory(prompt, _brief, _budget)
                 try:
                     c_verdict = ContradictionJuror(_complete).judge(packet)
                     p_verdict = ProvenanceJuror(_complete).judge(packet)
-                except Exception as exc:  # noqa: BLE001 — advisory
-                    self.journal.emit(
-                        "jury_shadow_skipped",
-                        {"claim_id": claim.claim_id,
-                         "reason": f"juror failed: {type(exc).__name__}"},
-                        step_index=self.step, path=path,
-                    )
+                except Exception as exc:  # noqa: BLE001
+                    # RR28-01 (defensive mirror): the jurors self-guard
+                    # their LLM faults (RR17-61) so this leg is residue —
+                    # but if any leg ever reaches it in enforce mode the
+                    # skip must not become acceptance-by-omission.
+                    if mode == "enforce":
+                        self._jury_enforce_degraded(
+                            path, claim.lineage_id,
+                            f"juror failed: {type(exc).__name__}")
+                    else:
+                        self.journal.emit(
+                            "jury_shadow_skipped",
+                            {"claim_id": claim.claim_id,
+                             "reason":
+                                 f"juror failed: {type(exc).__name__}"},
+                            step_index=self.step, path=path,
+                        )
                     continue
                 # SJ5: the deterministic chair routes (shadow or real).
                 decision = chair.route(claim, c_verdict, p_verdict, packet)
@@ -22849,6 +22935,12 @@ attach_brief_advisory(prompt, _brief, _budget)
             {"claims_evaluated": claims_evaluated, "mode": mode},
             step_index=self.step, path=path,
         )
+        # RR28-01: degrade outcomes ride the same channel as the
+        # router's — any appended HumanReviewOutcome reaches the
+        # caller's _apply_jury_enforcement (never acceptance).
+        if getattr(self, "_pending_jury_degraded", None):
+            enforce_outcomes.extend(self._pending_jury_degraded)
+            self._pending_jury_degraded = []
         return enforce_outcomes
 
     def _apply_jury_enforcement(
