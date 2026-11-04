@@ -49,10 +49,12 @@ SUPPORTED_OPERATIONS = frozenset({
     "APPLY", "NOOP", "MODIFY", "INSERT", "DELETE",
 })
 
-#: The strong-evidence bar for OBSOLETE_WITH_PROOF: the evidence
-#: must carry BOTH the proven-evolution marker and the subsumption
-#: marker. "failed to locate" NEVER qualifies.
-_OBSOLETE_PROOF_MARKER = "proven evolution"
+#: The strong-evidence bar for OBSOLETE_WITH_PROOF: the subsumption
+#: marker plus a PARSEABLE proven-evolution line (the review pass
+#: retired the bare "proven evolution" substring constant — the
+#: RR28-15 parse, ``proven evolution: old -> new``, subsumes it and
+#: is strictly stronger; negation-framed lines parse nothing).
+#: "failed to locate" NEVER qualifies.
 _OBSOLETE_SUBSUMPTION_MARKER = "subsumes the effect"
 
 

@@ -233,8 +233,19 @@ def _validation_lines(validation: Any) -> list[str]:
         return ["- validation: (not run)"]
     feats = getattr(validation, "features", {}) or {}
     lines: list[str] = []
-    markers = feats.get("markers_remaining")
-    lines.append("- no conflict markers" if not markers else "- ! conflict markers remain")
+    # RR28-14's mirror (the round's own review pass): absence is NOT
+    # cleanliness — the marker oracle never ran — and the WHOLE-FILE
+    # leak key drives the same line as the per-unit one (risk.py
+    # reads both; the old renderer blessed a whole-file leak whenever
+    # the per-unit key was clean).
+    if ("markers_remaining" not in feats
+            and "whole_file_markers_remaining" not in feats):
+        lines.append("- ! marker oracle NOT RUN (reduced trust)")
+    elif feats.get("markers_remaining") or feats.get(
+            "whole_file_markers_remaining"):
+        lines.append("- ! conflict markers remain")
+    else:
+        lines.append("- no conflict markers")
     syntax = feats.get("syntax_passed")
     if syntax is True:
         lines.append("- syntax passed")

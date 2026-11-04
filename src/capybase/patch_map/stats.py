@@ -290,6 +290,18 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             stats.errors += 1
 
 
+def _mtime_or_zero(p: Path) -> float:
+    """RR28-20 (review-pass hardening): the sort key's stat can race
+    with pruning/rotation — exists()-then-stat() still TOCTOUs (the
+    file can vanish between the two calls); the try collapses the
+    whole class. A vanished candidate sorts LAST and the tolerant
+    reader below counts the skip as its one error."""
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def aggregate_roots(roots: list[Path]) -> ShadowStats:
     """Scan roots (repo roots, candidates dirs, or direct session dirs)
     for retained session bundles and fold them all."""
@@ -304,17 +316,10 @@ def aggregate_roots(roots: list[Path]) -> ShadowStats:
             # every direct-session scan came back empty.
             candidates = [root / "journal.jsonl"]
         else:
-            # RR28-20: a journal vanishing between glob and the sort
-            # key's stat() (concurrent pruning/rotation) raised
-            # FileNotFoundError out of the WHOLE multi-root sweep —
-            # the exact TOCTOU shape RR23-24 fixed one layer down.
-            # Vanished candidates sort LAST and the tolerant reader
-            # below counts the skip as its one error.
+            # RR28-20: vanished candidates never kill the sweep
             candidates = sorted(
-                (p for p in root.glob("**/journal.jsonl")),
-                key=lambda p: (p.stat().st_mtime
-                               if p.exists() else 0.0),
-                reverse=True)
+                root.glob("**/journal.jsonl"),
+                key=_mtime_or_zero, reverse=True)
         for j in candidates:
             session_dir = j.parent
             if session_dir in seen:
