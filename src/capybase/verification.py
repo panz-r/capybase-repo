@@ -7168,14 +7168,33 @@ def _load_unity_map(repo_root: str) -> dict[str, tuple[str, str, str, str]]:
     return mapping
 
 
+def _unity_include_line_index(tu_text: str,
+                              include_line: str) -> int | None:
+    """The index of the TU's LIVE include line — the UNIQUE line-equal
+    occurrence (0-based, split("\\n") space). None when absent or
+    duplicated: a commented-out copy above the live include
+    (``// #include "src/foo.cpp" (moved up)`` CONTAINS the include
+    line as a substring) must not capture the splice, and a duplicated
+    include leaves the live copy unknowable — both decline and the
+    caller keeps the legacy verdict (RR28-10)."""
+    hits = [i for i, ln in enumerate(tu_text.split("\n"))
+            if ln == include_line]
+    return hits[0] if len(hits) == 1 else None
+
+
 def _unity_tu_substitute(tu_text: str, include_line: str,
                          candidate_text: str) -> str | None:
     """The unity TU with ``include_line``'s ``#include "...src"`` replaced by
     the candidate text INLINED — a TU that compiles the candidate under the
-    TU's exact flags. None when the line appears zero times."""
-    if include_line not in tu_text:
+    TU's exact flags. None when the line is absent or not the unique
+    line-equal occurrence (RR28-10: the splice lands on the LIVE include,
+    never on a substring occurrence inside a comment)."""
+    idx = _unity_include_line_index(tu_text, include_line)
+    if idx is None:
         return None
-    return tu_text.replace(include_line, candidate_text, 1)
+    lines = tu_text.split("\n")
+    lines[idx] = candidate_text
+    return "\n".join(lines)
 
 
 def _cc_own_file_verdict(rc: int, stderr: str,
@@ -7307,8 +7326,11 @@ def _real_semantics_check(
     # err_line 6). A TU-preamble/tail error lands outside the buffer
     # after translation and defers — correct (it is not the
     # candidate's). Line-1 TUs are unchanged (offset 0).
-    include_ln = tu_text.count("\n", 0, tu_text.index(include_line)) + 1 \
-        if include_line in tu_text else 1
+    # RR28-10: include_ln derives from the SAME unique line-equal
+    # index the substitute spliced at (the old substring index named
+    # the commented copy's line, shifting every own_line translation).
+    _inc_idx = _unity_include_line_index(tu_text, include_line)
+    include_ln = (_inc_idx + 1) if _inc_idx is not None else 1
     failed, message, own_line = verdict
     if own_line is not None:
         own_line = own_line - include_ln + 1
