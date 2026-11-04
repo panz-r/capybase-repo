@@ -57,10 +57,25 @@ _OBSOLETE_SUBSUMPTION_MARKER = "subsumes the effect"
 
 
 def meets_obsolete_bar(evidence: tuple[str, ...]) -> bool:
-    """The strong-evidence bar, one place: both markers present."""
-    joined = "\n".join(evidence or ())
-    return (_OBSOLETE_PROOF_MARKER in joined
-            and _OBSOLETE_SUBSUMPTION_MARKER in joined)
+    """The strong-evidence bar, one place: the subsumption marker PLUS
+    a parseable, non-empty proven-evolution line.
+
+    RR28-15: the old bar was two INDEPENDENT substring tests over the
+    join — lexically defeatable by one line carrying both markers
+    while asserting their negation ("declined: no proven evolution and
+    nothing subsumes the effect"), and the builder's belt re-checks
+    with this SAME function so it added nothing against the class. The
+    bar now demands the structured shape the stack itself produces
+    (the upstream_check._symbols_from parse): ``proven evolution:
+    old -> new`` with non-empty symbols, alongside the subsumption
+    marker — a negation-framed line parses nothing and declines."""
+    if _OBSOLETE_SUBSUMPTION_MARKER not in "\n".join(evidence or ()):
+        return False
+    # lazy: upstream_check imports this module for its own belt —
+    # a module-level import would cycle
+    from capybase.upstream_check import _symbols_from
+    old, new = _symbols_from(evidence)
+    return bool(old and new)
 
 
 @dataclass(frozen=True)

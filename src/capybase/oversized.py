@@ -199,15 +199,48 @@ def one_sided_replayed_bytes(current_text: str, replayed_text: str,
     exists nowhere on the current side would vanish into glue (the
     name-keyed test read the name as 'present' and counted nothing).
     A sibling IDENTICAL to its current twin counts nothing (glue
-    preserves it byte-for-byte — reassemble never touches it)."""
+    preserves it byte-for-byte — reassemble never touches it).
+
+    RR28-25: ARRANGEMENT drift counts too. A replayed-side
+    REARRANGEMENT of byte-identical entities (bodies match by name,
+    positions swapped) passed the body test with zero: every swapped
+    entity has a current-side counterpart, every component reads
+    identical, and the glue is byte-identical — yet the reassembly
+    splices into the CURRENT arrangement, so the replayed commit's
+    reorder silently vanishes from a shipped, compiling candidate
+    (whole-file verification cannot see an arrangement change). The
+    matched entities' replayed ORDER must be a subsequence of their
+    current order (current-side insertions are legitimate; a swap is
+    not); on drift, the matched entities' bytes count as one-sided —
+    the same conservative-decline character as the body test."""
+    cur_entities = _entities(current_text, language) or ()
+    rep_entities = _entities(replayed_text, language) or ()
     cur_bodies_by_name: dict[str, set] = {}
-    for e in _entities(current_text, language) or []:
+    for e in cur_entities:
         cur_bodies_by_name.setdefault(e.name, set()).add(
             getattr(e, "body", "") or "")
-    return sum(len(getattr(e, "body", "") or "")
-               for e in _entities(replayed_text, language) or []
-               if (getattr(e, "body", "") or "")
-               not in cur_bodies_by_name.get(e.name, set()))
+    one_sided = sum(len(getattr(e, "body", "") or "")
+                    for e in rep_entities
+                    if (getattr(e, "body", "") or "")
+                    not in cur_bodies_by_name.get(e.name, set()))
+    # RR28-25: the arrangement leg (see docstring)
+    cur_seq = [(e.name, getattr(e, "body", "") or "") for e in cur_entities]
+    rep_matched = [(e.name, getattr(e, "body", "") or "")
+                   for e in rep_entities
+                   if (getattr(e, "body", "") or "")
+                   in cur_bodies_by_name.get(e.name, set())]
+    if rep_matched:
+        from collections import Counter
+        matched_keys = set(rep_matched)
+        cur_matched_seq = [k for k in cur_seq if k in matched_keys]
+        if Counter(rep_matched) == Counter(cur_matched_seq):
+            # subsequence test through a consuming iterator: every
+            # replayed match must appear in current order
+            it = iter(cur_matched_seq)
+            ordered = all(want in it for want in rep_matched)
+            if not ordered:
+                one_sided += sum(len(b) for _, b in rep_matched)
+    return one_sided
 
 
 def reassemble(current_text: str, components: list[Component],

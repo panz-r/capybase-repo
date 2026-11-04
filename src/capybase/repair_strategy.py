@@ -356,12 +356,23 @@ def revise_strategy(strategy: RepairStrategy,
         supporting = [e for e in supporting
                       if e.get("object") not in refuted_objects]
     # v1 op->claim tie: a PlannedEdit's rationale names the object
-    # symbol it was built from, so a refuted object drops its ops. The
-    # drop closes over DEPENDENCIES: an op whose depends_on edit was
+    # symbol it was built from, so a refuted object drops its ops.
+    # RR28-03: the tie is the LAYER'S OWN boundary matcher, never raw
+    # substring containment — the deciding layer matches symbols with
+    # word-boundary awareness (revision._signal_names, the RR16-19
+    # law), and a refuted "bar" substring-matched "baritone evolved
+    # to …", silently dropping a FROZEN (unimplicated, supported)
+    # operation and then narrating it as "refuted by build evidence"
+    # (a false statement in the next round's brief). The rationale
+    # embeds the symbol verbatim, so a boundary hit is exactly
+    # "derived from that claim".
+    from capybase.revision import _signal_names
+    kept = [i for i, o in enumerate(strategy.operations)
+            if not any(_signal_names(o.rationale, obj)
+                       for obj in refuted_objects)]
+    # The drop closes over DEPENDENCIES: an op whose depends_on edit was
     # dropped is orphaned (its precondition no longer exists) and drops
     # too — iteratively, until the surviving set is stable.
-    kept = [i for i, o in enumerate(strategy.operations)
-            if not any(obj in o.rationale for obj in refuted_objects)]
     changed = True
     while changed:
         changed = False

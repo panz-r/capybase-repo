@@ -87,7 +87,8 @@ class PyrightRunner:
         if exe is None:
             return Diagnostics(checked=False, tool="pyright")
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".py", delete=False, encoding="utf-8"
+            mode="w", suffix=".py", delete=False, encoding="utf-8",
+            errors="surrogateescape",
         ) as tf:
             tf.write(source)
             tmp = tf.name
@@ -99,7 +100,8 @@ class PyrightRunner:
                 timeout=self.timeout,
                 cwd=repo_root,
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (FileNotFoundError, subprocess.TimeoutExpired,
+                UnicodeError):
             return Diagnostics(checked=False, tool="pyright")
         finally:
             Path(tmp).unlink(missing_ok=True)
@@ -183,7 +185,12 @@ class RustAnalyzerRunner:
             # (cargo never ran); the parent is created so the check
             # happens (the created file's cleanup is unchanged).
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            target_path.write_text(source, encoding="utf-8")
+            # RR28-11: house text carries lone surrogates for any
+            # non-UTF-8 byte (RR17-46 surrogateescape decode) —
+            # a strict write crashes on exactly the files that
+            # most need the honest "not checked" degradation
+            target_path.write_text(
+                source, encoding="utf-8", errors="surrogateescape")
             proc = subprocess.run(
                 [cargo, "check", "--message-format=json", "--quiet"],
                 capture_output=True,
@@ -191,7 +198,8 @@ class RustAnalyzerRunner:
                 timeout=self.timeout,
                 cwd=run_cwd,
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (FileNotFoundError, subprocess.TimeoutExpired,
+                UnicodeError):
             return Diagnostics(checked=False, tool="cargo")
         finally:
             if original is not None:
@@ -235,7 +243,8 @@ class RustAnalyzerRunner:
         if exe is None:
             return Diagnostics(checked=False, tool="rust-analyzer")
         with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".rs", delete=False, encoding="utf-8"
+            mode="w", suffix=".rs", delete=False, encoding="utf-8",
+            errors="surrogateescape",
         ) as tf:
             tf.write(source)
             tmp = tf.name
@@ -247,7 +256,8 @@ class RustAnalyzerRunner:
                 timeout=self.timeout,
                 cwd=repo_root,
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired):
+        except (FileNotFoundError, subprocess.TimeoutExpired,
+                UnicodeError):
             return Diagnostics(checked=False, tool="rust-analyzer")
         finally:
             Path(tmp).unlink(missing_ok=True)

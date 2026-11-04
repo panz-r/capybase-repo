@@ -412,7 +412,12 @@ class HistoryQueryService:
         # that yielded a match so history confidence (#9 step 1) can weight diff
         # matches above subject-heuristic matches.
         future_region: list[ReplayCommit] = []
-        method_rank = {"diff": 2, "heuristic": 1, "none": 0}
+        # RR28-24: diff_symbol — the RR18-10 symbol-scan rescue — is the
+        # STRONGEST method (the changed code itself names the region,
+        # tighter than span overlap, never mind the subject heuristic);
+        # rank 0 let it lose to "none" while region matches existed.
+        method_rank = {"diff_symbol": 3, "diff": 2, "heuristic": 1,
+                       "none": 0}
         best_method = "none"
         for c in future_file:
             touches, method = self._touches_region(c, region_key)

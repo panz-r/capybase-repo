@@ -49,7 +49,10 @@ _W_PROBE = 0.2
 
 # Sub-scores for the ordinal quality fields. ``none`` always = 0.
 _REGION_KEY_SCORE: dict[str, float] = {"low": 0.0, "medium": 0.5, "high": 1.0}
-_DETECTION_SCORE: dict[str, float] = {"none": 0.0, "heuristic": 0.35, "diff": 1.0}
+# RR28-24: diff_symbol is the tightest detector (the changed lines
+# name the region symbol) — full credit, above span-overlap diff.
+_DETECTION_SCORE: dict[str, float] = {"none": 0.0, "heuristic": 0.35,
+                                     "diff": 1.0, "diff_symbol": 1.0}
 _PROBE_SCORE: dict[str, float] = {"none": 0.0, "path_patch": 0.6, "sequence_patch": 1.0}
 
 #: Confidence threshold for re-stamping an LLM candidate's provenance to
