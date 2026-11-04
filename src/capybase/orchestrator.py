@@ -23230,6 +23230,18 @@ attach_brief_advisory(prompt, _brief, _budget)
         if key in latch:
             return _decline("declined_latch", path)
         latch.add(key)
+        # R33-F1: a consult DECISION rides this buffer (the intent seat
+        # asked and chose — keep the deterministic landing, or take the
+        # rewrite). The frame take would overwrite it on build-failure
+        # probe evidence this corpus has repeatedly shown unreliable in
+        # environmentally broken trees (duckdb-0143: the consult
+        # endorsed the landing, environmental breakage failed its
+        # builds, the take shipped the OTHER side — the endorsement
+        # overriden by a probe). The endorsed buffer's failure is the
+        # verdict chain's to judge (the S28-244 UNVERIFIED relabel, the
+        # escalation), never a wholesale side-swap's.
+        if key in getattr(self, "_intent_consult_decided", set()):
+            return _decline("declined_intent_consult_decided", path)
 
         sides = self._stall_stage_sides(path)
         if not sides:
@@ -33012,6 +33024,16 @@ attach_brief_advisory(prompt, _brief, _window)
                 _ic_buf, _ic_ev, _ic_payload = _ic
                 if _ic_buf is not None:
                     buffer = _ic_buf
+                # R33-F1: a DECIDED consult (the seat chose keep or
+                # rewrite) endorses this path's intent — the stall-frame
+                # take must not overwrite it (the fork declines on this
+                # record; an abstain/unavailable seat does NOT endorse).
+                if _ic_payload.get("choice") is not None:
+                    _decided = getattr(self, "_intent_consult_decided",
+                                       None)
+                    if _decided is None:
+                        _decided = self._intent_consult_decided = set()
+                    _decided.add((self.step, path))
                 self.journal.emit(_ic_ev, _ic_payload,
                                   step_index=self.step, path=path)
         # The bar taxonomy (the S30-142/144 two-bar rule, the S30-175b
