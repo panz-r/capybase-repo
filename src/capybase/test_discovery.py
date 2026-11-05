@@ -296,6 +296,7 @@ def discover_tests(git: GitBackend, *, source_oid: str,
     r_blobs = _ls_tree_blobs(git, replay_oid)
     t_blobs = _ls_tree_blobs(git, target_oid)
     c_blobs: dict[str, str] = {}
+    c_ok = False
     if candidate_oid:
         # RR21-25: the candidate leg rode the SAME -z law as S/R/T
         # (RR20-31) — the inline newline-split ls-tree C-QUOTED paths
@@ -307,7 +308,14 @@ def discover_tests(git: GitBackend, *, source_oid: str,
         # raises, this leg swallows).
         try:
             c_blobs = _ls_tree_blobs(git, candidate_oid)
+            c_ok = True
         except ValueError:
+            # RR34-31: the read FAILED — unknown is not absent. The
+            # old {}-swallow left candidate_oid truthy, presence
+            # became a NON-EMPTY all-False dict, RR16-37's empty
+            # guard PASSED, and transplant obligations were
+            # fabricated from a swallowed infrastructure error —
+            # the docstring's own promise is EMPTY presence.
             c_blobs = {}
     paths = {p for p in
              (set(s_blobs) | set(r_blobs) | set(t_blobs))
@@ -319,6 +327,5 @@ def discover_tests(git: GitBackend, *, source_oid: str,
             path=p, source_sha=s, replay_sha=r, target_sha=t,
             provenance=_classify(s, r, t))
     inventory.candidate_presence = {
-        p: (p in c_blobs) for p in inventory.entries} \
-        if candidate_oid else {}
+        p: (p in c_blobs) for p in inventory.entries} if c_ok else {}
     return inventory

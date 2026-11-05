@@ -50,8 +50,7 @@ from enum import Enum
 from pathlib import Path
 
 from capybase.candidate_ref import (
-    _create_session_odb,
-    _delete_anchors,
+    _create_session_odb, _delete_anchors, discard_session_scratch,
 )
 from capybase.git_backend import GitBackend
 from capybase.session import new_session_id
@@ -92,10 +91,13 @@ class BehaviorVector:
     exception_class: str = ""
     serialized_result: str = ""
     state_delta: str = ""
+    #: RR34-11: the timeout signal lives HERE, not in a -1 sentinel
+    #: (subprocess reports signal deaths as -signum: SIGHUP is -1).
+    timed_out: bool = False
 
     def fingerprint(self) -> str:
-        blob = f"{self.exit_code}\x00{self.stdout}\x00" \
-               f"{self.stderr}\x00{self.exception_class}"
+        blob = f"{self.exit_code}\x00{self.timed_out}\x00" \
+               f"{self.stdout}\x00{self.stderr}\x00{self.exception_class}"
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
@@ -107,19 +109,22 @@ _EXCEPTION_RE = re.compile(
 
 def _classify(vector: BehaviorVector) -> ResultKind:
     """The v1 classification: deterministic, surface-driven. The
-    sentinels FIRST (a timeout WITH partial output is still a
-    timeout — the review's catch: the empty-streams requirement
-    let partial output escape to EXIT_STATUS/EXCEPTION); the
-    infra sentinel (-2: the command never ran) => UNKNOWN — no
-    behavioral observation happened, and an infra error is not a
-    behavior. rc!=0 with a parsed traceback class => EXCEPTION;
-    rc!=0 => EXIT_STATUS; rc=0 with stdout => OUTPUT; nothing
-    captured => UNKNOWN. VALUE and STATE_DELTA are later layers'
-    kinds (SA8's value probes, the state-delta hook) — the
-    executor never guesses them."""
-    if vector.exit_code == -1:
+    explicit timed_out flag FIRST (a timeout WITH partial output is
+    still a timeout — the review's catch: the empty-streams
+    requirement let partial output escape to EXIT_STATUS/EXCEPTION);
+    RR34-11: a NEGATIVE exit code is a signal death (subprocess
+    reports -signum) or the internal never-ran sentinel — infra,
+    never behavior, never authority (the old -1/-2 sentinels
+    collided with SIGHUP/SIGINT deaths: a SIGHUP-killed probe set
+    read as four TIMEOUT observations and the table derived
+    authority from an infra crash). rc!=0 with a parsed traceback
+    class => EXCEPTION; rc!=0 => EXIT_STATUS; rc=0 with stdout =>
+    OUTPUT; nothing captured => UNKNOWN. VALUE and STATE_DELTA are
+    later layers' kinds (SA8's value probes, the state-delta hook) —
+    the executor never guesses them."""
+    if vector.timed_out:
         return ResultKind.TIMEOUT
-    if vector.exit_code == -2:
+    if vector.exit_code < 0:
         return ResultKind.UNKNOWN
     if vector.exit_code != 0:
         # RR20-49: tracebacks ride EITHER stream — pytest/unittest
@@ -224,11 +229,7 @@ def run_behavior_probe(git: GitBackend, *, probe_id: str,
         return observations
     finally:
         if scratch_repo is not None:
-            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
-            sessions_dir = scratch_repo.parent.parent
-            if sessions_dir.is_dir() \
-                    and not any(sessions_dir.iterdir()):
-                sessions_dir.rmdir()
+            discard_session_scratch(scratch_repo)
         _delete_anchors(git, session)
 
 
@@ -267,7 +268,10 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
         return BehaviorObservation(
             probe_id, version, in_f, ResultKind.UNKNOWN,
             "version did not materialize cleanly",
-            BehaviorVector(exit_code=-2, stderr=why), env_f)
+            # -1000: the internal never-ran sentinel — not a possible
+            # returncode (signals are -1..-64, exits 0..255), so it
+            # can never collide with a real death (RR34-11)
+            BehaviorVector(exit_code=-1000, stderr=why), env_f)
     workdir = Path(scratch_repo) / cwd_rel \
         if cwd_rel else Path(scratch_repo)
     env = dict(os.environ)
@@ -296,7 +300,7 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
             stdout=proc.stdout[-4000:], stderr=proc.stderr[-4000:])
     except subprocess.TimeoutExpired as exc:
         vector = BehaviorVector(
-            exit_code=-1,
+            exit_code=-1, timed_out=True,
             stdout=(exc.stdout or b"").decode("utf-8",
                                               "replace")[-2000:]
             if isinstance(exc.stdout, bytes) else
@@ -306,14 +310,14 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
             if isinstance(exc.stderr, bytes) else
             (exc.stderr or "")[-2000:])
     except OSError as exc:
-        vector = BehaviorVector(exit_code=-2, stderr=str(exc)[:400])
+        vector = BehaviorVector(exit_code=-1000, stderr=str(exc)[:400])
     kind = _classify(vector)
     m = (_EXCEPTION_RE.search(vector.stderr)
          or _EXCEPTION_RE.search(vector.stdout))
     if kind is ResultKind.EXCEPTION and m:
         vector = BehaviorVector(
             exit_code=vector.exit_code, stdout=vector.stdout,
-            stderr=vector.stderr,
+            stderr=vector.stderr, timed_out=vector.timed_out,
             exception_class=m.group("cls"))
     normalized = (f"{kind.value}:"
                   f"{vector.exception_class or ''}:"

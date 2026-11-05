@@ -200,13 +200,16 @@ def test_rr32_23_strip_covers_its_gates_spellings():
     \\s*-indented echoes; the per-line strip required the exact
     unindented 'N: ' prefix — an indented echo fired the gate but
     stripped NOTHING and the numbering shipped into the candidate.
-    The strip compares lstrip()'d against the expected prefix and
-    cuts the consumed span (leading whitespace kept)."""
+    MOVED-LAW PIN (RR34-13): the strip is now DERIVED FROM THE GATE
+    — the gate's own regex match is cut (leading whitespace kept),
+    so every spelling the gate accepts strips identically by
+    construction (the indent law carried; the tab spelling is
+    RR34-13's)."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     i = src.index("def _strip_expected(ln: str, num: int) -> str:")
     seg = src[i:i + 400]
-    assert "_ls = ln.lstrip()" in seg
-    assert "_ls[len(_want):]" in seg
+    assert '_re_wf.match(rf"(\\s*){num}:\\s", ln)' in seg
+    assert "_m.group(1) + ln[_m.end():]" in seg
 
 
 # ---------------------------------------------------------------- 25
@@ -318,8 +321,13 @@ def test_rr32_29_producer_scan_uses_the_shared_key_law():
     from capybase.evidence_attribution import _derive
     src = (REPO / "src/capybase/evidence_attribution.py").read_text()
     i = src.index("def _touched")
-    seg = src[i:i + 2000]
-    assert "parse_claim_keys(dec)[0]" in seg
+    seg = src[i:i + 2600]
+    # MOVED-LAW PIN (RR34-12): the twin now consumes the parser's
+    # UNRESOLVED reason — the decision is skipped WHOLE and counted
+    # into the report's census (the [0]-only discard is the bug).
+    assert "pkeys, _unres = parse_claim_keys(dec)" in seg
+    assert "unresolved_key_decisions.add(id(dec))" in seg
+    assert "parse_claim_keys(dec)[0]" not in seg
     assert "except (ValueError, TypeError):\n                    continue" \
         not in seg
 

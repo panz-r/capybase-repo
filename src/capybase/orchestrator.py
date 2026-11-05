@@ -27364,29 +27364,23 @@ attach_brief_advisory(
         # (YAML keys, map literals) must not be mangled.
         if ans_lines and _re_wf.match(
                 rf"\s*{win_start + 1}:\s", ans_lines[0]):
-            # RR31-06: position-verified, PER LINE (the RR29-50 law the
-            # micro-patch arm below already carries) — the line-zero
-            # gate said the model echoed numbering, but the
-            # unconditional sub still mangled interior "N:" CONTENT
-            # lines ('404: "Not Found"' inside the region) that merely
-            # match the numeric-prefix shape; strip line k only when
-            # it starts with the EXPECTED win_start+k+1 prefix.
-            # RR32-23: the strip covers its gate's spellings — the
-            # gate accepts \s*-indented echoes with any post-colon
-            # whitespace; the exact unindented "N: " prefix stripped
-            # NOTHING on an indented echo (the gate fired, no line
-            # lost its numbering, and the candidate shipped the
-            # numbers). Leading-whitespace-tolerant compare with the
-            # consumed span cut; interior N: content lines still
-            # untouched (only the EXPECTED prefix at the line's
-            # leading edge strips).
+            # RR31-06: position-verified, PER LINE (the RR29-50 law
+            # the micro-patch arm below carries) — strip line k only
+            # when it starts with the EXPECTED win_start+k+1 prefix;
+            # interior "N:" CONTENT lines ('404: "Not Found"' inside
+            # the region) merely match the shape and stay.
+            # RR32-23 + RR34-13: the strip IS the gate — the gate's
+            # own regex match is CUT, so every spelling the gate
+            # accepts (any leading whitespace; any post-colon
+            # whitespace INCLUDING a tab — the literal "N: " compare
+            # stripped NOTHING on a tab-echoed answer and the
+            # numbered text shipped) strips identically; the pair
+            # cannot diverge again.
             def _strip_expected(ln: str, num: int) -> str:
-                _want = f"{num}: "
-                _ls = ln.lstrip()
-                if not _ls.startswith(_want):
+                _m = _re_wf.match(rf"(\s*){num}:\s", ln)
+                if not _m:
                     return ln
-                _lead = len(ln) - len(ln.lstrip())
-                return ln[:_lead] + _ls[len(_want):]
+                return _m.group(1) + ln[_m.end():]
             ans_lines = [
                 _strip_expected(ln, win_start + k + 1)
                 for k, ln in enumerate(ans_lines)

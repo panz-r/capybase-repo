@@ -95,7 +95,14 @@ def parse_cargo(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
     combined = f"{stdout}\n{stderr}"
     diags: list[str] = []
 
-    if _CARGO_LOCK_RE.search(combined):
+    # RR34-33: the lock line is PROGRESS, not the verdict — a run
+    # that waited on the lock, then ran and FAILED prints BOTH the
+    # phrase and ``test result: FAILED.``; the old always-first
+    # return reported the completed failure as transient (retries
+    # burned, the real regression never named). The lock verdict
+    # stands only when NO completion signal exists.
+    if _CARGO_LOCK_RE.search(combined) \
+            and not _CARGO_TEST_RESULT_RE.search(combined):
         diags.append("build directory is locked by another cargo process")
         return TestVerdict(
             kind="lock_contention", tool="cargo", diagnostics=diags,
@@ -271,8 +278,14 @@ def classify_test_output(
     # Lock contention wins even on timeout: the build never started compiling
     # because another process held the lock — retrying is correct, and the
     # timeout was just the wall clock while blocked.
+    # RR34-33: the dispatch rides the TOOL — a pytest command whose
+    # output happens to carry the cargo phrase went to parse_cargo
+    # and came back tool="cargo" (parse_cargo's own lock gate now
+    # requires the missing completion signal, so the completed-fail
+    # misroute is dead at both seats).
     combined = f"{stdout}\n{stderr}"
-    if _CARGO_LOCK_RE.search(combined):
+    if _CARGO_LOCK_RE.search(combined) \
+            and _tool_of(command) == "cargo":
         return parse_cargo(stdout, stderr, returncode=returncode)
 
     # s27-74 (ninth pass): the pytest lock/port-in-use regex was defined

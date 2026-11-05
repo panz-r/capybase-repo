@@ -44,8 +44,7 @@ from pathlib import Path, PurePosixPath
 from capybase.cross_commit import _language_for_path
 from capybase.brace_utils import brackets_balanced_masked
 from capybase.candidate_ref import (
-    _create_session_odb,
-    _delete_anchors,
+    _create_session_odb, _delete_anchors, discard_session_scratch,
 )
 from capybase.git_backend import GitBackend
 from capybase.replay_plan import ReplayPlan, verify_replay_plan
@@ -410,15 +409,5 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
         # gc), the anchors with it, and the main repo's ODB is
         # byte-identical after ANY outcome
         if scratch_repo is not None:
-            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
-            sessions_dir = scratch_repo.parent.parent
-            if sessions_dir.is_dir() and not any(sessions_dir.iterdir()):
-                # RR27-05: a concurrent session touching the directory
-                # between the emptiness check and the rmdir turns a
-                # best-effort cleanup into an unhandled crash in the
-                # FINALLY path — teardown must never fail the run
-                try:
-                    sessions_dir.rmdir()
-                except OSError:
-                    pass
+            discard_session_scratch(scratch_repo)
         _delete_anchors(git, session)

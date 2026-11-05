@@ -43,9 +43,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from capybase.candidate_ref import (
-    _create_session_odb,
-    _delete_anchors,
-    _resolve_oid,
+    _create_session_odb, _delete_anchors, _resolve_oid,
+    discard_session_scratch,
 )
 from capybase.git_backend import GitBackend, GitError
 from capybase.config import Config
@@ -493,10 +492,7 @@ def rehearse_rebase(
                 scratch_git.remove_worktree(worktree_path, force=True)
             scratch_git.prune_worktrees()
         if scratch_repo is not None:
-            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
-            sessions_dir = scratch_repo.parent.parent
-            if sessions_dir.is_dir() and not any(sessions_dir.iterdir()):
-                sessions_dir.rmdir()
+            discard_session_scratch(scratch_repo)
         if pre_sid is not None:
             _delete_anchors(git, pre_sid)
         # Restore the prior signal handlers so we don't leak the interrupt hook.

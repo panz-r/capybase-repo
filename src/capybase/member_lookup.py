@@ -593,7 +593,11 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
     masked = _mask_strings_and_comments(whole, "cpp").split("\n")
     last_inc = -1
     for i, ln in enumerate(masked):
-        if ln.lstrip().startswith("#include"):
+        # RR34-14: the ANCHOR seat takes the membership seat's own
+        # spelling law (_INC_PREFIX_MASKED) — the literal '#include'
+        # prefix missed '#  include' (legal C; a spaced-hash LAST
+        # include anchored stale and the restore landed earlier).
+        if _INC_PREFIX_MASKED.match(ln):
             last_inc = i
     inserts = [f'#include "{h}"' + ("\r" if crlf else "")
                for h in missing]

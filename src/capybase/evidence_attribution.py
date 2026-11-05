@@ -165,6 +165,12 @@ def attribute(path, *, producers: list | None = None) -> dict:
     raw_names = _producers_of(events)
     names = sorted(raw_names) if producers is None else \
         sorted(p for p in producers if p in raw_names)
+    # RR34-12: the unresolved census — decisions whose claim keys did
+    # not parse are UNRESOLVED (the shared law's own words: never
+    # decide over the surviving subset); the report NAMES them
+    # (unique decisions, not per-producer scan invocations)
+    # instead of letting the producer scan decide silently.
+    unresolved_key_decisions: set[int] = set()
 
     def _touched(producer: str) -> int:
         # how many decisions' input claims this producer's records
@@ -203,7 +209,17 @@ def attribute(path, *, producers: list | None = None) -> dict:
             # decision the same report marks unresolved.
             from capybase.evidence_fabric import (
                 _claim_key, parse_claim_keys)
-            keys = set(parse_claim_keys(dec)[0])
+            pkeys, _unres = parse_claim_keys(dec)
+            if _unres is not None:
+                # RR34-12: _derive marks this decision UNRESOLVED;
+                # the twin one seat over kept only [0] and counted
+                # the producer record via the surviving key — false
+                # redundant_support over a decision the same report
+                # marks unresolved. The decision is skipped WHOLE
+                # and counted into the census.
+                unresolved_key_decisions.add(id(dec))
+                continue
+            keys = set(pkeys)
             for et, payload in events:
                 if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
                         payload, dict):
@@ -242,6 +258,9 @@ def attribute(path, *, producers: list | None = None) -> dict:
             if et == EVENT_EVIDENCE_OBSERVED and isinstance(p, dict)
             and str((p.get("record") or {}).get("id") or "")
             not in admitted),
+        # RR34-12: decisions the producer scan skipped WHOLE — their
+        # keys did not parse (the shared parse_claim_keys law).
+        "unresolved_key_decisions": len(unresolved_key_decisions),
         "producers": [],
     }
     flips_by_producer: dict[str, set[int]] = {}
@@ -290,6 +309,9 @@ def attribute(path, *, producers: list | None = None) -> dict:
             s for p, s in flips_by_producer.items()
             if p != entry["producer"]]) if flips_by_producer else set()
         entry["unique_wins"] = len(mine - others)
+    # RR34-12: the census is read AFTER the producer loop — the dict
+    # literal snapshots the counter before _touched has run.
+    report["unresolved_key_decisions"] = len(unresolved_key_decisions)
     return report
 
 

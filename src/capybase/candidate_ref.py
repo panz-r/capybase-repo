@@ -319,6 +319,24 @@ def _create_session_odb(
     return GitBackend(scratch), scratch
 
 
+def discard_session_scratch(scratch_repo: Path) -> None:
+    """RF-705 (RR34-08): the scratch teardowns' ONE shared form —
+    rmtree the session dir, discard the sessions parent when empty.
+    RR27-05's law, stated once for all four copies: a concurrent
+    session touching the directory between the emptiness check and
+    the rmdir turns a best-effort cleanup into an unhandled crash in
+    a FINALLY path — teardown must never fail the run (three of the
+    four copies ran the rmdir bare; the race destroys the already-
+    computed successful return)."""
+    shutil.rmtree(scratch_repo.parent, ignore_errors=True)
+    sessions_dir = scratch_repo.parent.parent
+    if sessions_dir.is_dir() and not any(sessions_dir.iterdir()):
+        try:
+            sessions_dir.rmdir()
+        except OSError:
+            pass
+
+
 def _delete_anchors(git: GitBackend, session_id: str) -> None:
     """Delete a session's anchor refs (best-effort — cleanup never masks
     the primary outcome)."""

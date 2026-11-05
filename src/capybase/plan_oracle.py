@@ -41,8 +41,7 @@ from enum import Enum
 from pathlib import Path
 
 from capybase.candidate_ref import (
-    _create_session_odb,
-    _delete_anchors,
+    _create_session_odb, _delete_anchors, discard_session_scratch,
 )
 from capybase.git_backend import GitBackend
 from capybase.plan_simulate import _apply_operations
@@ -351,9 +350,5 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
     finally:
         # ALWAYS DISCARD — same pattern as RP9, worktree-free
         if scratch_repo is not None:
-            shutil.rmtree(scratch_repo.parent, ignore_errors=True)
-            sessions_dir = scratch_repo.parent.parent
-            if sessions_dir.is_dir() \
-                    and not any(sessions_dir.iterdir()):
-                sessions_dir.rmdir()
+            discard_session_scratch(scratch_repo)
         _delete_anchors(git, session)

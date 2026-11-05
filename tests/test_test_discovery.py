@@ -465,11 +465,15 @@ def test_rr21_25_candidate_leg_reads_verbatim_paths(tmp_path):
         "tests/uni-é.py": True,
     }
     # the documented tolerance: a bogus candidate oid reports empty
-    # presence (all False), never raises
+    # presence, never raises. MOVED-LAW PIN (RR34-31): the old
+    # assertion enshrined the all-False NON-EMPTY lie — the swallow
+    # left candidate_oid truthy, RR16-37's empty guard PASSED on
+    # the non-empty dict, and transplant obligations were fabricated
+    # from a swallowed infrastructure error; unknown is not absent.
     inv2 = discover_tests(git, source_oid="HEAD", replay_oid="HEAD",
                           target_oid="HEAD", candidate_oid="deadbeef")
-    assert inv2.candidate_presence and all(
-        v is False for v in inv2.candidate_presence.values())
+    assert inv2.candidate_presence == {}
+    assert inv2.transplant_signals() == []
 
 
 def test_rr23_32_directory_matching_is_exact_components():

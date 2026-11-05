@@ -148,10 +148,11 @@ def test_the_baseline_guard_flags_drift(tmp_path):
 
 
 def test_tolerance_missing_and_empty(tmp_path):
-    # RR30-33 added the named fabric_skipped_records count
+    # RR30-33 added the named fabric_skipped_records count; RR34-12
+    # added the unresolved-key census
     assert attribute(tmp_path / "nowhere.jsonl") == {
         "baseline_agreed": True, "decisions": 0, "producers": [],
-        "fabric_skipped_records": 0}
+        "fabric_skipped_records": 0, "unresolved_key_decisions": 0}
     empty = tmp_path / "journal.jsonl"
     empty.write_text("corrupt\n", encoding="utf-8")
     r = attribute(empty)

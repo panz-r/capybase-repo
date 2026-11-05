@@ -113,7 +113,21 @@ def import_insert_at(lines: list[str]) -> int:
     # the meta scan below read the RAW lines (they must SEE #include,
     # #[...], and docstrings); only the counting rides the mask.
     from capybase.brace_utils import masked_lines as _masked_lines
-    mlines = _masked_lines("\n".join(lines), "php")
+    # RR34-14: the masks align with THIS function's `lines` 1:1 —
+    # masked_lines indexes text.split("\n"), and a caller handing
+    # newline-TERMINATED lines (apply_family's out) doubled the
+    # join's cells, so mlines[i] read the WRONG line (the depth
+    # gate and the meta region both drifted). Strip each line's own
+    # terminator before the join; the mask keeps cross-line state.
+    _joined = "\n".join(l[:-1] if l.endswith("\n") else l
+                        for l in lines)
+    mlines = _masked_lines(_joined, "php")
+    # the include arm reads the CPP mask — php masks '#' comments,
+    # so a REAL '#include' went blank and the anchor arm never fired
+    # (the insert fell to the meta region, past trailing blanks);
+    # cpp masks /* */ and // interiors only: a decorative include
+    # inside a block comment is blank, a real one survives.
+    _cpplines = _masked_lines(_joined, "cpp")
     depth = 0
     for i, ln in enumerate(lines):
         mln = mlines[i] if i < len(mlines) else ln
@@ -127,8 +141,16 @@ def import_insert_at(lines: list[str]) -> int:
         # column 0; #include keeps tolerant leading whitespace (the
         # C preprocessor allows it, and braced languages carry
         # scope in depth, not indent).
-        if depth == 0 and re.match(
-                r"^(import |use |from )|^\s*#include", ln):
+        # RR34-14: the anchor arms read the MASKS — a decorative
+        # include inside a block comment (cpp-masked blank) or an
+        # import named inside a comment/string (php-masked blank)
+        # never binds the anchor (the insert landed INSIDE the
+        # comment; the reparse rejects, the ladder cites the wrong
+        # root); the include spelling takes the membership law's
+        # tolerant form ('#  include' is legal C).
+        _cpp = _cpplines[i] if i < len(_cpplines) else ln
+        if depth == 0 and (re.match(r"^(import |use |from )", mln)
+                           or re.match(r"^\s*#\s*include", _cpp)):
             insert_at = i + 1
             opens = (mln.count("(") - mln.count(")")
                      + mln.count("{") - mln.count("}"))
@@ -151,7 +173,10 @@ def import_insert_at(lines: list[str]) -> int:
         if s.startswith('"""') or s.startswith("'''"):
             # walk to this docstring's CLOSING delimiter line;
             # the opener's own parity tells whether it already
-            # closed on the same line
+            # closed on the same line. RR34-14: the leg is
+            # TERMINAL — insert right after the closer (the
+            # masked-blank meta lines below would otherwise walk
+            # the region past it into the trailing blanks).
             q = '"""' if '"""' in s else "'''"
             if s.count(q) >= 2:
                 insert_at = i + 1   # one-line docstring
@@ -160,12 +185,26 @@ def import_insert_at(lines: list[str]) -> int:
                     if q in lines[k]:
                         insert_at = k + 1
                         break
-            continue
+            break
         # ``#``-prefixed metadata — but an OUTER attribute (``#[...``)
         # belongs to the FIRST ITEM and breaks the scan (S30-114b:
         # inserting between an attribute and its item orphans it).
+        # RR34-14: the region reads the MASK — a block-comment
+        # interior/closer line ('#include "old.h"' or ' */' inside a
+        # /* */) is masked blank and rides the region (the raw scan
+        # stopped AT the interior's '#', landing the insert inside
+        # the comment); a masked-blank line that is real code does
+        # not exist before the first item (strings there are the
+        # docstring leg above).
+        _mln = mlines[i] if i < len(mlines) else ln
+        # S30-114b preserved: a '#[' outer attribute BREAKS the scan
+        # — its php-masked blank must not ride the meta region (the
+        # masked-blank leg defers to the raw '#' law, which excludes
+        # '#[').
         if ((s.startswith("#") and not s.startswith("#["))
-                or s.startswith("//") or s.startswith("/*") or not s):
+                or s.startswith("//") or s.startswith("/*")
+                or not s or (not _mln.strip()
+                             and not s.startswith("#"))):
             insert_at = i + 1
             continue
         break

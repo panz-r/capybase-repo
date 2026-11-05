@@ -134,9 +134,14 @@ def test_the_classification_kinds():
                               "last):\n  File ...\nValueError: "
                               "bad\n")
     assert _classify(v) is ResultKind.EXCEPTION
-    # TIMEOUT: the sentinel (rc -1, nothing captured)
+    # TIMEOUT: the EXPLICIT flag (MOVED-LAW PIN, RR34-11: the -1
+    # SENTINEL collided with SIGHUP deaths — a bare -1 vector is a
+    # signal death now, UNKNOWN, never behavior; the timeout is
+    # the timed_out=True the executor sets on TimeoutExpired)
+    assert _classify(BehaviorVector(
+        exit_code=-1, timed_out=True)) is ResultKind.TIMEOUT
     assert _classify(BehaviorVector(exit_code=-1)) is \
-        ResultKind.TIMEOUT
+        ResultKind.UNKNOWN
     # UNKNOWN: rc=0 with nothing on stdout
     assert _classify(BehaviorVector(exit_code=0)) is \
         ResultKind.UNKNOWN
@@ -216,15 +221,15 @@ def test_a_stdin_reading_probe_hits_a_uniform_eof(four_versions):
 def test_the_classification_sentinels_hold_under_partial_output():
     # the review's catch, pinned: a timeout WITH partial output is
     # still a timeout — the old empty-streams requirement let
-    # partial stdout escape to EXIT_STATUS; and the infra
-    # sentinel (-2: the command never ran) is UNKNOWN, never a
-    # behavior kind
-    assert _classify(BehaviorVector(exit_code=-1,
+    # partial stdout escape to EXIT_STATUS; and the infra sentinel
+    # (the command never ran) is UNKNOWN, never a behavior kind.
+    # MOVED-LAW (RR34-11): the timeout rides timed_out=True; a bare
+    # -1/-2 is a SIGNAL death (SIGHUP/SIGINT) — infra, UNKNOWN.
+    assert _classify(BehaviorVector(exit_code=-1, timed_out=True,
                                     stdout="partial")) is \
         ResultKind.TIMEOUT
-    assert _classify(BehaviorVector(exit_code=-2,
-                                    stderr="[Errno 2] No such "
-                                           "file")) is \
+    assert _classify(BehaviorVector(
+        exit_code=-2, stderr="[Errno 2] No such file")) is \
         ResultKind.UNKNOWN
 
 
