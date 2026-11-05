@@ -4613,6 +4613,13 @@ class ResolutionEngine:
                     reduced_context=recovery_reduced_context)
                 if _NM_MARKER in prompt:
                     pv += "#nm"
+                # RR33-11: the recovery draws journal under baseline
+                # framing while repair/retry tag the profile — the
+                # version tag's attribution contract broken exactly
+                # where the calibration differs most (recovery).
+                prof_tag = active_profile().tag()
+                if prof_tag:
+                    pv += prof_tag
                 return prompt, pv, prompt_trims
             if shatter and prev_candidate and prev_candidate.resolved_text:
                 # The context-shattering repair (s25 item 4): replace the full
@@ -4621,6 +4628,9 @@ class ResolutionEngine:
                 pv = "shattered_repair.v1"
                 prompt = build_shattered_repair_prompt(
                     unit, prev_candidate, list(failures or []))
+                prof_tag = active_profile().tag()
+                if prof_tag:
+                    pv += prof_tag
                 return prompt, pv, prompt_trims
             if failures and prev_candidate and prev_candidate.resolved_text:
                 pv = PROMPT_REPAIR
@@ -4679,7 +4689,9 @@ class ResolutionEngine:
                 if len(prompt) > REPAIR_PROMPT_CHAR_CAP:
                     prompt = build_shattered_repair_prompt(
                         unit, prev_candidate, list(failures or []))
-                    return prompt, "shattered_repair.v1#size", prompt_trims
+                    prof_tag = active_profile().tag()
+                    return prompt, "shattered_repair.v1#size" + (
+                        prof_tag or ""), prompt_trims
                 prof_tag = active_profile().tag()
                 if prof_tag:
                     pv = PROMPT_REPAIR + prof_tag

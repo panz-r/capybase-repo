@@ -1057,6 +1057,8 @@ def _run_check(
     config: Config,
     repo: str,
     *,
+    provider: str | None = None,
+    profile: str | None = None,
     out=sys.stdout,
     client_factory: Callable[[ModelConfig], object] | None = None,
 ) -> int:
@@ -1082,20 +1084,26 @@ def _run_check(
     lines.append(f"config source : {src}")
     lines.append(f"model         : {config.model.model!r} @ {config.model.base_url}")
 
-    # Calibration presence (warn, not block). RR30-21: the field
-    # defaults to "" (no ambient calibration — the AGENTS law: a live
-    # run without a profile is an error, and `check` is where that
-    # surfaces readably); Path("") is "." and .exists() is True, so
-    # the unguarded branch printed "profile : . (present)" on every
-    # default install and the absent line was unreachable.
-    if config.calibration.model_profile_path:
-        profile_p = Path(config.calibration.model_profile_path)
-        if profile_p.exists():
-            lines.append(f"profile       : {profile_p} (present)")
-        else:
-            lines.append(f"profile       : {profile_p} (absent — run `capybase calibrate` to tune; resolution still works with built-in defaults)")
+    # Calibration presence (warn, not block) — through the RUN's own
+    # resolution chain (RR33-02): the old line read
+    # config.calibration.model_profile_path (set only by the flag
+    # RR33-01 found dead, never by the provider mechanism the run
+    # actually loads), so a valid provider install printed "(absent —
+    # resolution still works with built-in defaults)" — both halves
+    # false: the run loads the provider's profile and REFUSES without
+    # one (exit 2). RR30-21's Path("") fix is subsumed: the resolved
+    # chain names the file or names the refusal.
+    try:
+        from capybase.provider_config import resolve_provider
+        _rp = resolve_provider(provider=provider, profile=profile)
+    except Exception as _pexc:  # noqa: BLE001 — check never blocks here
+        lines.append(
+            f"profile       : (no calibration resolves — `run` will "
+            f"refuse: {_pexc})")
     else:
-        lines.append("profile       : (absent — no calibration profile configured; run `capybase calibrate` to tune; resolution still works with built-in defaults)")
+        lines.append(
+            f"profile       : {_rp.profile_path} (present — loaded by "
+            f"`run` via provider {_rp.provider.name or '<env>'})")
 
     # Tools (informational; a missing optional tool never blocks).
     tools = []
@@ -1670,7 +1678,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("check", "status", "metrics"):
         try:
             if args.command == "check":
-                return _run_check(config, repo=args.repo)
+                return _run_check(
+                    config, repo=args.repo,
+                    provider=getattr(args, "provider", None),
+                    profile=getattr(args, "profile", None))
             if args.command == "status":
                 return _run_status(config, repo=args.repo,
                                    session_id=args.session)
@@ -1920,7 +1931,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         _resolved = resolve_provider(
-            provider=getattr(args, "provider", None))
+            provider=getattr(args, "provider", None),
+            # RR33-01: the global --profile flag was dead here — the
+            # resolution saw only the provider file's calibration and
+            # a user's explicit selection was silently ignored (the
+            # precedence statute: flag → env → file, per field).
+            profile=getattr(args, "profile", None))
         config, _knobs, _report = apply_to_config(config, _resolved)
         # RR23-10: quiet is a CONTRACT (porcelain hooks capture stderr
         # and treat any byte as failure) — the calibration banner is
@@ -1958,6 +1974,18 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - top-level CLI guard
         print(f"capybase: error: {exc}", file=sys.stderr)
         return 2
+
+    # RR33-06: WHICH calibration was in force is a journal fact, not
+    # a stderr banner — quiet is a CONTRACT (RR23-10) and muted the
+    # only record; the old model_profile_applied event died with the
+    # ambient path. Emit at the entry, before any session work.
+    orch.journal.emit(
+        "calibration_applied",
+        {"provider": getattr(args, "provider", None),
+         "model": _report.get("profile_model"),
+         "path": str(_report.get("profile_path")),
+         "sections": list(_report.get("sections") or []),
+         "prompt_layout": _report.get("prompt_layout")})
 
     if args.command == "inspect":
         result = orch.inspect()
