@@ -28,8 +28,6 @@ flags itself unusable rather than attributing over drift.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from capybase.evidence_fabric import (
     Decision,
     Fabric,
@@ -296,6 +294,13 @@ def render_attribution(report: dict) -> str:
     lines.append(f"  decisions: {report['decisions']}   "
                  f"baseline agreed: "
                  f"{'yes' if report['baseline_agreed'] else 'NO'}")
+    # RR30-33: the fabric-skipped count is human-visible too — a
+    # torn journal's producers report with zero admitted records.
+    if report.get("fabric_skipped_records"):
+        lines.append(f"  ! {report['fabric_skipped_records']} evidence "
+                     "record(s) skipped by the fabric replay "
+                     "(undeclared claims / malformed records) — "
+                     "not counted as any producer's support")
     if not report["baseline_agreed"]:
         lines.append("  ! the full-fabric replay diverges from the "
                      "recorded decisions —")

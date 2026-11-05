@@ -1379,13 +1379,10 @@ def _normalized_line_share(cand: str, side: str) -> float:
 def _hatch_blocks_unsafe_exclusive(blocking) -> bool:
     """RR30-09: True when any blocking advisory warning carries an
     unsafe exclusive proof class (DELETE_MODIFY/STRUCTURAL_CODE) — the
-    convergence hatch must decline these: the Phase-5 routing's
-    "converts dangerous exclusive choices back to escalation" survives
-    the hatch, and compile-clean is not proof for these classes (the
-    hatch's own docstring records STRUCTURAL_CODE was in the original
-    scoping). VerificationWarning carries DETAIL — check-result
-    features are dropped at that boundary — so the class reads from
-    detail."""
+    hatch must decline these: the Phase-5 escalation routing survives
+    the hatch, and compile-clean is not proof for these classes.
+    VerificationWarning carries DETAIL (check-result features are
+    dropped at that boundary), so the class reads from detail."""
     return any((getattr(w, "detail", None) or {}).get(
         "exclusive_proof_class", "") in ("DELETE_MODIFY", "STRUCTURAL_CODE")
         for w in blocking)
@@ -31083,7 +31080,9 @@ attach_brief_advisory(prompt, _brief, _window)
             # both_sides_represented and unclassified proof_class (the hatch
             # otherwise fired on a validator that rarely blocks). The advisory
             # set now covers the validators the risk layer treats as retry-able
-            # soft warnings.
+            # soft warnings. RR30-09: advisory-by-NAME is not the whole
+            # law — an unsafe exclusive class still declines (see
+            # _hatch_blocks_unsafe_exclusive).
             conv_threshold = getattr(self.config.policy, "cegis_convergence_threshold", 2)
             if (conv_threshold > 0 and cand.resolved_text
                     and not validation.hard_failures
@@ -31104,9 +31103,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     w for w in validation.warnings
                     if w.validator in _ADVISORY
                 ]
-                # RR30-09: the proof-class gate — dangerous exclusive
-                # choices escalate; the hatch declines them (see
-                # _hatch_blocks_unsafe_exclusive).
+                # RR30-09: dangerous exclusive choices escalate; the
+                # hatch declines them (_hatch_blocks_unsafe_exclusive).
                 _unsafe_exclusive = _hatch_blocks_unsafe_exclusive(blocking)
                 non_advisory = [
                     w for w in validation.warnings
@@ -31156,7 +31154,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                  if _hatch_cov is not None else "")
                     if _unsafe_exclusive:
                         # RR30-09: decline BEFORE the share bar — no
-                        # share measurement can authorize a dangerous
+                        # share measurement authorizes a dangerous
                         # exclusive choice.
                         self._record_resolution_attempt(
                             outcome, mechanism="convergence_escape_hatch",
@@ -33625,15 +33623,12 @@ attach_brief_advisory(prompt, _brief, _window)
                 if _aa_buf is not None:
                     buffer = _aa_buf
                 # RR30-28: a TAKEN add/add consult is a consult DECISION
-                # riding this buffer — R33-F1's law was never scoped to
-                # only the sibling consult. Without the record the
-                # stall-frame fork's exactly-one-clean probe could write
-                # the OTHER side's whole frame over the consult-endorsed
-                # take (duckdb-0143's harm pattern one seat over), with
-                # no event naming the contradiction. The decided shapes
-                # are the wholesale take and the already-equal
-                # confirmation; kept_structural (an abstain/NONE answer)
-                # records nothing.
+                # riding this buffer (R33-F1's law, never scoped to the
+                # sibling alone) — without the record the fork's
+                # exactly-one-clean probe could write the OTHER side's
+                # frame over the endorsed take (duckdb-0143's harm one
+                # seat over). Decided shapes: wholesale_* and already_*;
+                # kept_structural (abstain) records nothing.
                 _aa_action = str(_aa_payload.get("action", ""))
                 if _aa_action.startswith(("wholesale_", "already_")):
                     _decided = getattr(self, "_intent_consult_decided",
@@ -35739,15 +35734,12 @@ attach_brief_advisory(prompt, _brief, _window)
                 pass
 
         for side, text in sides.items():
-            # RR30-42: the restore contract holds on EXCEPTION exits
-            # too — RR29-08's law, verbatim, at the twin it missed: a
-            # verify_file raise used to exit with the LAST PROBED SIDE
-            # on disk while the caller's belt swallowed the raise (the
-            # exhaustion path continues), and the end-of-step write
-            # staged an unaccepted pristine side exactly as if it were
-            # the resolution. Restore the PRE-PROBE text through this
-            # site's own helper (the target is the disk's pre-probe
-            # state, NOT the wsr twin's buffer), then re-raise.
+            # RR30-42: RR29-08's restore contract on EXCEPTION exits
+            # too, at the twin it missed — a verify_file raise used to
+            # exit with the last probed side on disk while the caller's
+            # belt swallowed it, staging an unaccepted pristine side as
+            # the resolution. Restore the PRE-PROBE disk text (this
+            # site's own helper, not the wsr twin's buffer), re-raise.
             try:
                 _t0 = _probe_time.monotonic()
                 # F2 (s27): NO brace-balance veto on pristine side texts —
@@ -38482,12 +38474,10 @@ attach_brief_advisory(prompt, _brief, _window)
                         label, cmd, run2, test_cwd, confirmation_run=True,
                         merged_paths=self._step_merged_paths(result))
                 except Exception as exc:  # noqa: BLE001 — fail-open
-                    # RR30-40: the safe-state assignments come FIRST and
-                    # the emit is guarded — the except block's first
-                    # statement used to be the unguarded emit, and a
-                    # raise from a broken sink (ENOSPC/EROFS) escaped
-                    # the except and killed the session loop: the exact
-                    # failure RR29-07 landed to prevent, one emit over.
+                    # RR30-40: safe-state assignments FIRST, the emit
+                    # guarded — a broken sink's raise from the old
+                    # leading emit escaped the except and killed the
+                    # session loop (the failure RR29-07 prevents).
                     causal_conclusion = \
                         ValidationConclusion.VALIDATION_UNKNOWN
                     conclusion2 = None

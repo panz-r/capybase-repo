@@ -14,12 +14,9 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from tests.test_composition_guard_r31 import _events, _orch
-from tests.test_r35_f1 import (
-    CUR_FILE, REP_FILE, STRUCTURAL, _add_add_world, _stash,
-)
+from tests.test_composition_guard_r31 import _orch
+from tests.test_r35_f1 import STRUCTURAL, _add_add_world, _stash
 from tests.test_stall_frame_fork import _FakeOrch, _fork
-from capybase.orchestrator import Orchestrator
 
 
 # ---------------------------------------------------------------- 26

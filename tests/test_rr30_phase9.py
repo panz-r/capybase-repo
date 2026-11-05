@@ -20,9 +20,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from capybase.config import Config
-from capybase.orchestrator import Orchestrator
-
 REPO = Path(__file__).resolve().parents[1]
 
 

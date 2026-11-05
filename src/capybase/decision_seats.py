@@ -154,12 +154,14 @@ def measure_conflict_shape(
         replayed_text: str) -> tuple[str | None, dict]:
     """The deterministic shape pre-classifier. Returns (shape,
     measurements): "MUTUAL_REWRITE" only in the stark band (a
-    substantial base with BOTH sides' retention at or under
-    SHAPE_RETENTION_MAX), else None — the wire question owns
-    everything ambiguous. Deliberately guesses only the ONE shape
-    whose softening the measurements can carry: a wrong deterministic
-    MUTUAL_REWRITE is the one harmful error, so the band is narrow;
-    the other shapes soften nothing and stay wire-only."""
+    substantial base with BOTH sides NON-EMPTY and retention at or
+    under SHAPE_RETENTION_MAX — RR30-10: an empty side is a DELETION,
+    honestly REMOVAL_VS_MODIFICATION, and routes to the wire), else
+    None — the wire question owns everything ambiguous. Deliberately
+    guesses only the ONE shape whose softening the measurements can
+    carry: a wrong deterministic MUTUAL_REWRITE is the one harmful
+    error, so the band is narrow; the other shapes soften nothing and
+    stay wire-only."""
     base_n = len(_substantive_lines(base_text))
     ret_cur = _retention(base_text, current_text)
     ret_rep = _retention(base_text, replayed_text)

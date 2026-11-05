@@ -22,8 +22,6 @@ Per DECISION: which policy version, which rule path, which claims.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from capybase.evidence_fabric import (
     CLASS_MODEL_PROPOSAL,
     POLARITY_CONTRADICT,

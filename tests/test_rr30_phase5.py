@@ -26,8 +26,6 @@ def test_rr30_13_local_override_no_longer_shadows_the_tracked_repo_toml(
     was never read — a partial .local ([tests] only) silently reverted
     every strictness knob the tracked template carried. The chain is
     config-dir → tracked → .local now."""
-    import tomllib
-
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "capybase.toml").write_text(
