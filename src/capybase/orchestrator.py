@@ -1408,6 +1408,19 @@ def _takeover_land(orch, path, side, take_text, sides, base_text,
     return True
 
 
+def _decline_restored(restore, journal, event, payload, step, path) -> None:
+    """RR32-12: safe-state FIRST, the emit guarded (RR30-40's law) —
+    the whole-side-repair/rescue decline arms emitted BEFORE the
+    restore: a journal sink raising mid-emit stranded the last
+    PROBED side on the disk the stopped rebase then presented as
+    landed (the RR29-08/RR30-42/RR31-24 class, on the new guards)."""
+    restore()
+    try:
+        journal.emit(event, payload, step_index=step, path=path)
+    except Exception:  # noqa: BLE001 — the state stands
+        pass
+
+
 def _takeover_resurrection_blocks(orch, base, ours, take):
     """R38-F1: the path-local resurrection pre-commit for wholesale
     side takes — base blocks the CURRENT side deleted that the take
@@ -35609,12 +35622,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 pass
 
         if not verified:
-            self.journal.emit(
+            _decline_restored(
+                _restore_spliced, self.journal,
                 "whole_side_repair_declined",
-                {"reason": "no_side_verifies"},
-                step_index=self.step, path=path,
-            )
-            _restore_spliced()
+                {"reason": "no_side_verifies"}, self.step, path)
             return None
         choice: str | None = None
         via: str | None = None
@@ -35672,12 +35683,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 step_index=self.step, path=path,
             )
         if choice is None:
-            self.journal.emit(
+            _decline_restored(
+                _restore_spliced, self.journal,
                 "whole_side_repair_declined",
-                {"reason": "adjudication_declined"},
-                step_index=self.step, path=path,
-            )
-            _restore_spliced()
+                {"reason": "adjudication_declined"}, self.step, path)
             return None
         for side, text, val in verified:
             if side != choice:
@@ -35686,13 +35695,13 @@ attach_brief_advisory(prompt, _brief, _window)
             _res = _takeover_resurrection_blocks(
                 self, base_text, sides.get("current", ""), text)
             if _res:
-                self.journal.emit(
+                _decline_restored(
+                    _restore_spliced, self.journal,
                     "whole_side_repair_declined",
                     {"reason": "take_resurrects_deleted_content",
                      "side": side, "blocks": len(_res),
                      "lines": sum(b.block_line_count for b in _res)},
-                    step_index=self.step, path=path)
-                _restore_spliced()
+                    self.step, path)
                 return None
             from capybase.conflict_model import (
                 CandidateResolution as _WSR_CR,
@@ -35859,12 +35868,10 @@ attach_brief_advisory(prompt, _brief, _window)
 
         ok_sides = [s for s, (ok, _) in outcomes.items() if ok]
         if not ok_sides:
-            self.journal.emit(
+            _decline_restored(
+                _restore_spliced, self.journal,
                 "side_takeover_rescue_declined",
-                {"reason": "no_side_verifies"},
-                step_index=self.step, path=path,
-            )
-            _restore_spliced()
+                {"reason": "no_side_verifies"}, self.step, path)
             return None
         if len(ok_sides) == 2:
             # Both sides file-validate. When the drifted buffer is known,
@@ -35918,13 +35925,13 @@ attach_brief_advisory(prompt, _brief, _window)
         _res = _takeover_resurrection_blocks(
             self, base_text, sides.get("current", ""), text)
         if _res:
-            self.journal.emit(
+            _decline_restored(
+                _restore_spliced, self.journal,
                 "side_takeover_rescue_declined",
                 {"reason": "take_resurrects_deleted_content",
                  "side": side, "blocks": len(_res),
                  "lines": sum(b.block_line_count for b in _res)},
-                step_index=self.step, path=path)
-            _restore_spliced()
+                self.step, path)
             return None
         from capybase.conflict_model import (
             CandidateResolution as _STR_CR,

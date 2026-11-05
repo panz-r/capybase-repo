@@ -224,3 +224,72 @@ def test_rr32_17_armed_bar_declines_on_unreadable_sides():
     seg = src[i:i + 900]
     assert "side share unreadable" in seg
     assert "_unsafe_exclusive = True" in seg
+
+
+# ------------------------------------------------- 12 (review pass)
+
+def test_rr32_12_review_decline_restores_before_the_emit():
+    """RR32-12 (the round's REVIEW pass — the finding the Phase-4
+    commit mislabeled as landed): the five post-probe decline arms
+    emitted BEFORE _restore_spliced() — a journal sink raising
+    mid-emit stranded the last PROBED side on the disk the stopped
+    rebase then presented as landed. Restore FIRST, emit guarded
+    (RR30-40's shape): the sink's raise never escapes and the
+    pre-probe (spliced) buffer is what is left on disk."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.orchestrator import Orchestrator
+
+    class _RaisingJournal(_J):
+        def emit(self, ev, payload, **kw):  # noqa: D102
+            if ev == "whole_side_repair_declined":
+                raise OSError("sink down")
+            super().emit(ev, payload, **kw)
+
+    class _FakeGit:
+        repo = "/tmp/fake-repo"
+
+        def __init__(self, stages):
+            self._stages = stages
+
+        def read_stage_blob(self, path, stage):
+            return self._stages[stage].encode()
+
+    class _FailVer:
+        def verify_file(self, *a, **k):  # noqa: D102
+            return NS(passed=False,
+                      hard_failures=[NS(message="err")])
+
+    base = "".join(f"base line {i}\n" for i in range(50))
+    cur = base.replace("base line 3\n", "cur line 3\n")
+    rep = base.replace("base line 7\n", "rep line 7\n")
+    spliced = base.replace("base line 3\n", "broken {{{\n")
+    units = [ConflictUnit(
+        session_id="s", step_index=1, path="f.c", language="c",
+        unit_id="f.c:0:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=spliced,
+        marker_span=(0, 1),
+    )]
+    orch = object.__new__(Orchestrator)
+    orch.journal = _RaisingJournal()
+    orch.step = 1
+    orch.git = _FakeGit({1: base, 2: cur, 3: rep})
+    orch.verification = _FailVer()
+    orch.resolution_engine = None
+    orch.config = NS(future=NS(enable_whole_side_repair_rung=True))
+    writes: list[str] = []
+    orch._write_worktree_only = (
+        lambda path, buffer, *, accepted=None: writes.append(buffer))
+    out = orch._try_whole_side_repair_rung(
+        "f.c", "c", spliced, units, spliced, wall_deadline=None)
+    assert out is None                    # the decline stands
+    # RESTORED first: the spliced buffer is the last thing on disk —
+    # pre-fix the sink's raise escaped BEFORE the restore, leaving
+    # the probed side as the final write (and the exception uncaught)
+    assert writes[-1] == spliced
+    assert len(writes) == 3               # probe x2 + the restore
+    # the raise was swallowed at the decline arm — no probe events lost
+    assert [e for e, _ in orch.journal.events] == [
+        "whole_side_probe", "whole_side_probe"]
