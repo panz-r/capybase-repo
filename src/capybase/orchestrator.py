@@ -16162,13 +16162,10 @@ class Orchestrator(_JuryPipelineMixin):
                 pass
             return None
         if not _det:
-            # S28-365 D1: the deterministic rungs declined — allow
-            # exactly ONE model re-resolve of the attributed unit (the
-            # full ladder: attribution + model + sidefix portfolio)
-            # within the CARRIED wall deadline — no fresh caps
-            # (S28-343). RR29-69: the round is GATED on the named
-            # knob (config.future.enable_defer_model_resolve,
-            # default OFF) — the "flag-gated" comment named a flag
+            # S28-365 D1: the rungs declined — ONE model re-resolve of
+            # the attributed unit within the CARRIED wall deadline
+            # (S28-343). RR29-69: gated on enable_defer_model_resolve
+            # (default OFF) — the "flag-gated" comment named a flag
             # that never existed in production, and the ladder's own
             # budget law says deterministic-only; 0069's anatomy
             # (Technologies.hpp has no deterministic rung; the t36
@@ -16257,32 +16254,20 @@ class Orchestrator(_JuryPipelineMixin):
             {"path": path, "substrate_units": len(substrate)},
             step_index=self.step, path=path,
         )
-        # M12-1 (S30-17): THE MULTI-UNIT FALL-THROUGH (the lineage
-        # round) — the S30-15 live finding: the beam's pystringfix
-        # candidate was py_compile-CLEAN but the whole-file gate
-        # rejected the ASSEMBLY on a DIFFERENT family (another unit's
-        # defect), and the rescue discarded a real repair. TWO ROUNDS
-        # ONLY (the M12-1 law), gated by DIAGNOSTIC LINEAGE: round 2
-        # fires iff the gate's residual failures are a NEW signature
-        # (the previous root eliminated or materially advanced — the
-        # same signature means the repair changed nothing that matters,
-        # and _wf_repair_tried's signature registry blocks the repeat
-        # anyway). Round 2 repairs the REPAIRED substrate with the
-        # residual failures.
+        # M12-1 (S30-17): THE MULTI-UNIT FALL-THROUGH — the beam's
+        # clean pystringfix candidate was rejected on the ASSEMBLY's
+        # DIFFERENT family (S30-15). TWO ROUNDS ONLY, gated by
+        # DIAGNOSTIC LINEAGE (round 2 iff the residual signature is
+        # NEW); round 2 repairs the repaired substrate.
         _original = substrate[0][0].original_worktree_text
         # M12-2 (S30-25/27): THE SUBSTRATE SNAPSHOT (the shared writer)
         self._persist_terminal_substrate(
             path, substrate, failures, _original, "beam_")
-        # M12-1 (S30-20): THE ASSEMBLY-PASS RESCUE — the sklearn-0005
-        # live finding: the units failed on PER-UNIT skeleton noise (the
-        # conflict boundary's docstring cut poisons every single-region
-        # splice) while the ASSEMBLY of their best attempts PARSES — the
-        # whole-file gate verifies it clean. The change requirement
-        # existed to guard unverified echo content; a GATE-PASSED
-        # unchanged assembly needs no change — it IS the resolution.
-        # SCOPED TO SYNTAX-FAMILY failures only: py_compile-clean is the
-        # syntax gate's authority alone — a content-level failure (a
-        # NameError) passing the compile must NOT ride this rescue.
+        # M12-1 (S30-20): THE ASSEMBLY-PASS RESCUE — units failed on
+        # per-unit skeleton noise while the ASSEMBLY parses (sklearn-
+        # 0005); a GATE-PASSED unchanged assembly IS the resolution.
+        # SCOPED TO SYNTAX-family failures only (a NameError passing
+        # compile must not ride it).
         try:
             _ap_before = _resolved_buffer(_original, substrate)
             _ap_val = self.verification.verify_file(
@@ -16302,10 +16287,8 @@ class Orchestrator(_JuryPipelineMixin):
         if (_ap_val is not None and not _ap_val.passed
                 and _ap_syntax_only
                 and (_ap_val.hard_failures or [])):
-            # S30-21: the gate's rejection of a PARSING assembly is the
-            # load-bearing diagnostic (the live finding: the seam rung
-            # says assembly_parses while the whole-file gate declines —
-            # the beyond-syntax reason must be recorded, not swallowed).
+            # S30-21: the gate's rejection of a PARSING assembly is
+            # the load-bearing diagnostic — record it, never swallow.
             self.journal.emit(
                 "beam_assembly_gate_declined",
                 {"path": path,
@@ -16331,13 +16314,9 @@ class Orchestrator(_JuryPipelineMixin):
                 step_index=self.step, path=path)
             return substrate
         _round_substrate = substrate
-        # S30-21b: the assembly-pass pre-check's gate failures are the
-        # LIVE diagnostics of the exact buffer the rounds repair — the
-        # escalated units' splice diagnostics are STALE against it
-        # (sklearn-0005: the escalated failures still say
-        # mismatched-closer at the splice while the assembly's actual
-        # defect is duplicate_definition at 2763). The rungs must see
-        # the assembly's own defects; the gate's failures lead.
+        # S30-21b: the pre-check's gate failures are the LIVE
+        # diagnostics of the buffer the rounds repair; the escalated
+        # splice diagnostics are STALE (sklearn-0005). Gate leads.
         _gate_failures = (
             list(_ap_val.hard_failures)
             if (_ap_val is not None and not _ap_val.passed
@@ -31711,10 +31690,26 @@ attach_brief_advisory(prompt, _brief, _window)
                     w for w in validation.warnings
                     if w.validator not in _ZB_ADVISORY
                 ]
+                # RR31-18: the escape consults the SAME proof-class
+                # gate the convergence hatch got in this commit's own
+                # RR30-09 — advisory NAMES alone let a one-side
+                # DELETE_MODIFY/STRUCTURAL_CODE copy accept at attempt
+                # 0, before the hardened hatch (which needs >=2
+                # convergence cycles) is ever reached. The decline is
+                # journaled like the hatch's own.
+                if _hatch_blocks_unsafe_exclusive(validation.warnings):
+                    self.journal.emit(
+                        "zero_budget_escape_declined",
+                        {"path": unit.path,
+                         "reason": "unsafe exclusive proof class"},
+                        step_index=self.step, path=unit.path,
+                        unit_id=unit.unit_id)
                 # RR29-41: the strictness consult — a decline falls
                 # through to the normal retry policy below (osc_budget=0
                 # escalates it, the policy's own choice)
                 if (not _zb_non_advisory
+                        and not _hatch_blocks_unsafe_exclusive(
+                            validation.warnings)
                         and not self._strictness_blocks_pre_llm(
                             unit, cand, validation, "zero_budget_escape")):
                     cand = self._try_intent_coverage_repair(unit, cand)
@@ -35187,17 +35182,15 @@ attach_brief_advisory(prompt, _brief, _window)
             if not (enabled and gates.get("fires")):
                 return None
             trigger = "asymmetry_takeover"
-            # The winner is gate-determined; adjudication is for choosing
-            # between two plausibly-good sides (the dup-pathology flow).
-            # Here the losing side is by construction the stale one, and an
-            # LLM asked to choose suffers "merge guilt" — weaving stale
-            # lines back. The churn heuristic would return the gate winner
-            # anyway (ratio >= 0.90 >> its 0.35 refinement band).
+            # Gate-determined winner (no adjudication): the loser is
+            # stale by construction and an LLM choice suffers "merge
+            # guilt"; the churn heuristic returns the gate winner
+            # anyway (0.90 >> its 0.35 band).
             asym_winner = gates.get("winner")
         verified: list[tuple[str, str, object]] = []
-        # The asymmetry takeover needs only the gate winner — the loser is
-        # by construction stale. The dup-pathology flow verifies both sides
-        # (adjudication chooses between two plausibly-good versions).
+        # The asymmetry takeover verifies only the gate winner (the
+        # loser is by construction stale); the dup-pathology flow
+        # verifies both (adjudication chooses).
         if asym_winner is not None and asym_winner not in sides:
             # s27-84: the gate winner was dropped from the pristine sides
             # (whitespace-only stage blob) — decline the takeover LOUDLY
@@ -35219,13 +35212,9 @@ attach_brief_advisory(prompt, _brief, _window)
             import time as _ts_time
 
             if _ts_time.monotonic() > wall_deadline - 120:
-                # Whole-file verification runs a build per candidate; with
-                # very little wall clock left, don't start builds we can't
-                # finish. 120s covers one ccache-warm targeted verify — the
-                # earlier 300s margin starved the recovery entirely on
-                # cases whose Phase 1 burned the budget on empty-LLM
-                # retries (protobuf-0043: the only mechanism that could
-                # fix the duplicate never got to run).
+                # Don't start builds we can't finish: 120s covers one
+                # ccache-warm verify (the old 300s margin starved the
+                # recovery — protobuf-0043).
                 self.journal.emit(
                     "true_side_portfolio_skipped",
                     {"reason": "wall_deadline", "trigger": trigger},
@@ -35233,6 +35222,25 @@ attach_brief_advisory(prompt, _brief, _window)
                 )
                 return None
         _side_declines: dict[str, str] = {}
+        # RR31-24: the pre-probe disk text, read once — the restore
+        # contract (RR29-08/RR30-42) reaches the THIRD probe loop now:
+        # a verify_file raise used to escape to the caller's _fp=None
+        # belt with the last probed side on disk, staged by the
+        # end-of-step flow.
+        try:
+            from pathlib import Path as _P24
+            _pre_probe = (_P24(self.git.repo) / path).read_text()
+        except Exception:  # noqa: BLE001 — restore fallback only
+            _pre_probe = (per_unit_buffer if per_unit_buffer is not None
+                          else original)
+
+        def _restore_pre_probe() -> None:
+            try:
+                self._write_worktree_only(
+                    path, _pre_probe, accepted=None)
+            except Exception:  # noqa: BLE001
+                pass
+
         for side, text in _candidates:
             try:
                 # Brace sanity only for code files — prose/config files have
@@ -35243,13 +35251,17 @@ attach_brief_advisory(prompt, _brief, _window)
                     continue
             except Exception:
                 pass
-            self._write_worktree_only(path, text, accepted=None)
-            # The probed text IS pristine — its own brace count cannot veto
-            # it (F2): the compile decides.
-            val = self.verification.verify_file(
-                path, language, original, [],
-                repo_root=str(self.git.repo), whole_text=text,
-                pristine_side_texts=[text])
+            try:
+                self._write_worktree_only(path, text, accepted=None)
+                # The probed text IS pristine — its own brace count cannot
+                # veto it (F2): the compile decides.
+                val = self.verification.verify_file(
+                    path, language, original, [],
+                    repo_root=str(self.git.repo), whole_text=text,
+                    pristine_side_texts=[text])
+            except Exception:
+                _restore_pre_probe()
+                raise
             if not val.passed:
                 _side_declines[side] = "verify_failed"
                 continue

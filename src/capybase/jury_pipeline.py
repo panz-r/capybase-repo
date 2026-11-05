@@ -216,15 +216,25 @@ class JuryPipelineMixin:
                             buffer if reopen_attempts == 0 else None),
                     )
                 except Exception as exc:  # noqa: BLE001
-                    self.journal.emit(
-                        "jury_enforce_action_failed",
-                        {"path": path,
-                         "error": f"{type(exc).__name__}: "
-                                  f"{str(exc)[:120]}"},
-                        step_index=self.step, path=path)
+                    # RR31-23: LATCH FIRST (the RR30-40 law, cloned one
+                    # handler down) — this try sits OUTSIDE the caller-
+                    # leg handler's scope, so an emit raise on a broken
+                    # sink escaped un-belted: acceptance-by-omission on
+                    # the fix's own trigger class. Latch, then the emit
+                    # guarded, then return None.
                     if not hasattr(self, "_jury_blocked_paths"):
                         self._jury_blocked_paths: set[str] = set()
                     self._jury_blocked_paths.add(path)
+                    self._pending_jury_degraded = []
+                    try:
+                        self.journal.emit(
+                            "jury_enforce_action_failed",
+                            {"path": path,
+                             "error": f"{type(exc).__name__}: "
+                                      f"{str(exc)[:120]}"},
+                            step_index=self.step, path=path)
+                    except Exception:  # noqa: BLE001 — latch stands
+                        pass
                     return None
         return current_outcome.buffer if current_outcome.succeeded else None
 
