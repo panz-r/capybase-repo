@@ -14709,8 +14709,16 @@ class Orchestrator(_JuryPipelineMixin):
         src_spans = {(o.path, o.source_span)
                      for o in view["obligations"]}
         hits = stale = 0
+        from capybase.series_lineage import _lines as _sl_lines
         for e in latest_lineages(entries):
-            lines = (texts.get(e.current.path) or "").split("\n")
+            # RR33-27: the RR16-43-diseased split("\n") lived here —
+            # a VANISHED file fit [""] (span (1,1) verified) while
+            # the digest belt is conditional and tag-less foreign
+            # records skip it, so a dead correspondence counted a
+            # lineage hit (fail-unsafe on the funnel's success
+            # metric). The convention's own helper: a missing file
+            # fits nothing; a tag-less record needs the digest.
+            lines = _sl_lines(texts.get(e.current.path) or "")
             cur = e.current.span
             if not (1 <= cur[0] <= cur[1] <= len(lines)):
                 stale += 1          # the region drifted away
@@ -14724,6 +14732,9 @@ class Orchestrator(_JuryPipelineMixin):
                 if current_digest != m.group(1):
                     stale += 1      # the content moved on
                     continue
+            else:
+                stale += 1  # no digest evidence — unverifiable, no hit
+                continue
             if (e.original.path, e.original.span) in src_spans:
                 hits += 1
         self._shadow_emit(
@@ -30883,25 +30894,17 @@ attach_brief_advisory(prompt, _brief, _window)
             if _echo_rescue is not None:
                 cand, validation = _echo_rescue
                 outcome.validation = validation
-            # P6b (s24 cycle-H): splice-level delimiter repair. The
-            # candidate-level P6 check can't see context imbalances — a
-            # candidate whose first line closes something opened BEFORE the
-            # marker span is internally balanced alone but yields
-            # "SyntaxError: unmatched ')'" spliced (zenodo-0079: confident
-            # candidates failing identically across retries, dying at
-            # no-progress). On a delimiter-shaped failure, repair the
-            # SPLICED text and re-splice the candidate from it.
-            # G5/G11 (sprint-26): the brace+scope form — rustc reports the
-            # same splice class as "mismatched closing delimiter: `}`" and
-            # the structural gate as "brace imbalance detected at line N"
-            # (axum-0019, sea-orm-0014). The deterministic brace balancer
-            # (_try_balance_braces) owns the repair; unlike the paren form
-            # it may REMOVE lines, so the marker span is re-mapped through
-            # a line diff before the region is extracted back out.
-            # S27-extend-21: the surgery lives in ONE place —
-            # verification.splice_level_delimiter_repair — shared with the
-            # whole-file repair beam rung (whole-file-gate failures with the
-            # same shape previously never reached it).
+            # P6b (s24 cycle-H): splice-level delimiter repair — the
+            # candidate-level P6 check can't see context imbalances
+            # (a candidate internally balanced alone yields
+            # "unmatched ')'" spliced; zenodo-0079's confident
+            # candidates failing identically to no-progress). G5/G11
+            # (sprint-26): the brace+scope form too (axum-0019,
+            # sea-orm-0014) — _try_balance_braces owns the repair and
+            # may REMOVE lines, so the marker span is re-mapped
+            # through a line diff. S27-extend-21: the surgery lives
+            # in ONE place (verification.splice_level_delimiter_
+            # repair), shared with the whole-file beam rung.
             if (not validation.passed
                     and unit.marker_span is not None
                     and cand.resolved_text):

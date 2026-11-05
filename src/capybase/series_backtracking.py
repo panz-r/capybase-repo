@@ -48,6 +48,7 @@ from capybase.search_history import (
 from capybase.speculative import (
     BRANCH_PASSED,
     FLOOR_REFUSED as BRANCH_FLOOR_REFUSED,
+    NO_DISTINCT_ALTERNATIVE,
     SpeculativeBranch,
 )
 
@@ -177,6 +178,13 @@ def run_backtracking_session(
         branch = branch_runner(
             escalation_position - selection.distance,
             fingerprint, tree)
+        # RR33-28 (leg 1): NO_DISTINCT_ALTERNATIVE replayed nothing
+        # and failed nothing (the novelty gate refused BEFORE any
+        # work) — the flat path below counted it a failure-before-
+        # original-point, a counter asserting a failure that never
+        # ran, and charged the too-expensive detector a unit.
+        if branch.outcome == NO_DISTINCT_ALTERNATIVE:
+            continue
         # RR-F-37: EVERY executed branch records — the session-wide
         # memory's contract (the sibling loop run_speculative_search
         # records; without this, a later session reconsidering the
@@ -193,7 +201,14 @@ def run_backtracking_session(
         if not hist.seen(key):
             hist.record(key, origin.replay_item, branch.outcome)
         m.commits_replayed += len(branch.steps)
-        m.total_speculative_cost += 1.0
+        # RR33-28 (leg 2): the cost is the branch's OWN work — the
+        # commits it actually replayed, floored at one for the
+        # replayed-but-empty shapes. The flat 1.0 fed the
+        # too-expensive detector branch COUNT, not cost ("a fake
+        # zero for work that ran is a lie the ledger must not
+        # hold" — the symmetric lie: fake units for work that
+        # didn't).
+        m.total_speculative_cost += max(1.0, float(len(branch.steps)))
         if branch.outcome == BRANCH_FLOOR_REFUSED:
             m.alternatives_rejected_current_policy += 1
             continue

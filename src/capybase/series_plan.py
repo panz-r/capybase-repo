@@ -641,7 +641,14 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
                 pat = re.compile(
                     rf"(?<!\w){re.escape(n)}(?!\w)")
                 for f_j, text in sorted(cj.texts.items()):
-                    if f_j == f_obl:
+                    # RR33-26: the exclusion guard must know the
+                    # ALIAS — after a downstream rename old->new the
+                    # file's own body (under its CURRENT path) minted
+                    # 'mention' touches on its own regions, exactly
+                    # the false-dependency densification RR17-19
+                    # documents.
+                    if f_j == f_obl or f_obl in current_to_orig.get(
+                            f_j, ()):
                         continue
                     if pat.search(text):
                         _touch(symbol_region(f_obl, n), cj.sha,
@@ -663,7 +670,11 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
             reserved = stem.lower() in _RESERVED_STEMS
             pat = re.compile(rf"\b{re.escape(stem)}\b")
             for f_j, text in sorted(cj.texts.items()):
-                if f_j == f_obl:
+                # RR33-26: the alias-aware exclusion (see the symbol
+                # scan above) — the renamed file's own body is not a
+                # foreign module mention of itself.
+                if f_j == f_obl or f_obl in current_to_orig.get(
+                        f_j, ()):
                     continue
                 if reserved:
                     hit = any(

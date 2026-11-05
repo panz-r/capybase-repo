@@ -456,7 +456,13 @@ def rehearse_rebase(
         # StepResult directly — it's authoritative — and attribute it to the
         # last step (the journal has populated report.steps by now).
         if result.escalated and result.reason:
-            report.errors.append(result.reason)
+            # RR33-25: the sibling branch's own guard — the
+            # orchestrator emits BOTH the journal event and the
+            # StepResult with the same string, and the unconditional
+            # append put the escalation reason in report.errors
+            # twice (multiplicity miscounted downstream).
+            if result.reason not in report.errors:
+                report.errors.append(result.reason)
             if report.steps:
                 report.steps[-1].escalated = True
                 report.steps[-1].detail = result.reason

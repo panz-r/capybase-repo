@@ -147,6 +147,17 @@ def close_speculative_branch(repo, spec_journal, branch, *,
                 DISCARDED, branch_ref=branch.ref,
                 detail="no counter-evidence",
                 resources=branch.charges)
+        # RR33-24: the event has LANDED — flip now, BEFORE the
+        # unwinding. An OS-level raise in the teardown below used to
+        # escape with closed still False over a landed event, and
+        # the caller's belt re-close re-journalled the same charges
+        # (counterevidence_found and later discarded for one ref;
+        # charge_summary double-counting — RR27-12's no-double-
+        # charge reasoning held only for APPEND failures). RR27-12's
+        # own law is preserved: a FAILED append still leaves closed
+        # False (the event never landed — the retry re-journals over
+        # the idempotent teardown).
+        branch.closed = True
     finally:
         # RR27-12: teardown ALWAYS runs — the record-first doctrine
         # must not cost the resources when the record itself fails
