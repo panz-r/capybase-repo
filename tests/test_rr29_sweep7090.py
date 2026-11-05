@@ -35,14 +35,19 @@ def test_rr29_74_interior_deletion_under_shrinkage_declines():
     """RR29-74 (fails pre-fix): the deletion branch's offset
     arithmetic conceded interior deletions whenever ANY content
     shrank — the tail-consistency law (r_end == span_end) now
-    separates them."""
+    separates them. RR31-02 tightened the tail arm further:
+    coverage additionally demands the emitted block EQUAL the
+    unchanged base prefix (content-verified tail deletion)."""
     from capybase.structural_resolver import _region_covered
+    _base = ["A", "B", "C", "D", "E"]
     assert _region_covered(
         emitted=["X"], span_start=1, span_end=4,
-        r_start=2, r_end=3, r_replacement=[]) is False
+        r_start=2, r_end=3, r_replacement=[],
+        base_lines=_base) is False
     assert _region_covered(
-        emitted=["X"], span_start=1, span_end=4,
-        r_start=3, r_end=4, r_replacement=[]) is True
+        emitted=["B"], span_start=1, span_end=4,
+        r_start=2, r_end=4, r_replacement=[],
+        base_lines=_base) is True
 
 
 def test_rr29_75_flickering_position_never_resets_the_watchdog():

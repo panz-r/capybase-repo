@@ -1565,6 +1565,34 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     # path; token_disjoint still diffed through the folded table).
     raw_cur = _raw_token_change_ops(bt, ct)
     raw_rep = _raw_token_change_ops(bt, rt)
+    # RR31-01: re-run the SAME three disjointness gates on the RAW op
+    # table — the normalized gates above fold _TOKEN_EQUIV pairs into
+    # no-change, so a side's lint edit is diff-INVISIBLE to them while
+    # the raw splice still consumes it: at a raw anchor collision the
+    # walk emitted both sides' replacements in sort order (a deletion
+    # silently overridden by a lint rewrite — valid-but-wrong — or the
+    # both-write garbage 'nullptr0' that burns the resolution). Where
+    # raw says collide, the seat declines; the normalized gates stay
+    # the fast path for genuinely disjoint edits.
+    _r_cur_spans: set[int] = set()
+    _r_cur_ins: set[int] = set()
+    for _i1, _i2, _ in raw_cur:
+        if _i1 == _i2:
+            _r_cur_ins.add(_i1)
+        else:
+            _r_cur_spans.update(range(_i1, _i2))
+    _r_rep_spans: set[int] = set()
+    _r_rep_ins: set[int] = set()
+    for _i1, _i2, _ in raw_rep:
+        if _i1 == _i2:
+            _r_rep_ins.add(_i1)
+        else:
+            _r_rep_spans.update(range(_i1, _i2))
+    if (_r_cur_spans & _r_rep_spans
+            or _r_cur_spans & _r_rep_ins
+            or _r_rep_spans & _r_cur_ins
+            or _r_cur_ins & _r_rep_ins):
+        return None  # raw collision the folded table hid -> LLM owns it
     merged_ops: dict[int, list[tuple[int, list[str]]]] = {}
     for i1, i2, repl in raw_cur + raw_rep:
         merged_ops.setdefault(i1, []).append((i2, repl))
@@ -3923,7 +3951,8 @@ def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
             for rs in range(i + 1, end):
                 if rs in rep_regions:
                     re_, rrep = rep_regions[rs]
-                    if not _region_covered(rep, i, end, rs, re_, rrep):
+                    if not _region_covered(
+                            rep, i, end, rs, re_, rrep, base_lines):
                         return None
             out.extend(rep)
             i = end
@@ -3933,7 +3962,8 @@ def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
             for cs in range(i + 1, end):
                 if cs in cur_regions:
                     ce, crep = cur_regions[cs]
-                    if not _region_covered(rep, i, end, cs, ce, crep):
+                    if not _region_covered(
+                            rep, i, end, cs, ce, crep, base_lines):
                         return None
             out.extend(rep)
             i = end
@@ -3945,7 +3975,7 @@ def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
 
 def _region_covered(
     emitted: list[str], span_start: int, span_end: int, r_start: int, r_end: int,
-    r_replacement: list[str],
+    r_replacement: list[str], base_lines: list[str],
 ) -> bool:
     """True if the other side's region replacement is already covered by ``emitted``.
 
@@ -3969,17 +3999,18 @@ def _region_covered(
     edit "covered" — silently dropping the other side's change. When the lengths
     differ, decline (return False) so the conflict escalates.
 
-    Exception: a pure DELETION (``r_replacement == []``) is covered whenever the
-    spanning side emitted no content at the deletion's positional offset AND the
-    deletion is fully contained within the spanning side's span. The
-    ``offset >= len(emitted)`` check is sound regardless of span length (a
-    deletion adds nothing, so a shorter emitted list still correctly indicates
-    the line is gone). The span-containment check (``r_end <= span_end``) is
-    essential: without it, a deletion that extends PAST the spanning side's span
-    would be declared "covered" and the base lines beyond the span (which the
-    spanning side deliberately kept) would be silently dropped from the merge.
-    Applying the length guard to deletions would wrongly reject agreed deletions
-    (both sides drop the same trailing line), so only containment is required.
+    Exception: a pure DELETION (``r_replacement == []``) is covered when the
+    deletion is fully contained within the spanning side's span AND the spanning
+    side genuinely deleted those lines — either length-preserving with nothing
+    emitted at the offset, or (RR31-02) SHRUNK with the emitted block EQUAL to
+    the unchanged base prefix ``base_lines[span_start:r_start]`` (the shrinkage
+    is then exactly the tail's deletion). Length-only evidence cannot say that —
+    interior shrinkage shifts surviving tail lines past the offset too — so
+    unverified shrinkage declines and the conflict escalates. The
+    span-containment check (``r_end <= span_end``) is essential: without it, a
+    deletion that extends PAST the spanning side's span would be declared
+    "covered" and the base lines beyond the span (which the spanning side
+    deliberately kept) would be silently dropped from the merge.
     """
     if not r_replacement:
         # A pure deletion is covered if (a) the deletion region is fully
@@ -3995,10 +4026,16 @@ def _region_covered(
         # — an INTERIOR deletion's "covered" verdict rested only on
         # SOME content shrinking, not on THIS line's deletion (the
         # docstring's own condition (b), unmet). Tail deletions
-        # (r_end == span_end) stay covered — the spanning side's
-        # replacement ending early IS the tail's deletion; interior
-        # ones decline so the conflict escalates.
-        return r_end == span_end and offset >= len(emitted)
+        # (r_end == span_end) stay covered only when CONTENT-VERIFIED
+        # (RR31-02): the emitted block must EQUAL the unchanged base
+        # prefix base_lines[span_start:r_start] — the shrinkage is
+        # then exactly the tail's deletion. Length-only evidence
+        # passed interior shrinkage too (surviving tail lines shifted
+        # past the offset) and the replayed deletion silently dropped
+        # from the merge; the equality subsumes the offset test.
+        if r_end != span_end:
+            return False
+        return emitted == base_lines[span_start:r_start]
     if len(emitted) != (span_end - span_start):
         return False
     offset = r_start - span_start
@@ -4316,6 +4353,9 @@ class _EntityMergeCtx:
 
     enc_text: str
     lang: str
+    base_text: str
+    cur_text: str
+    rep_text: str
     base_ents: list
     cur_ents: list
     rep_ents: list
@@ -4475,6 +4515,9 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     return _EntityMergeCtx(
         enc_text=enc_text,
         lang=lang,
+        base_text=_base_text,
+        cur_text=_cur_text,
+        rep_text=_rep_text,
         base_ents=base_ents,
         cur_ents=cur_ents,
         rep_ents=rep_ents,
@@ -4597,6 +4640,23 @@ def _try_entity_disjoint(unit: ConflictUnit) -> str | None:
     cur_deleted = _base_ids - set(cur_by_canon_pre)
     rep_deleted = _base_ids - set(rep_by_canon_pre)
     deleted_by_both = cur_deleted & rep_deleted
+    # RR31-04: enumeration ABSENCE is not deletion evidence on its
+    # own — the maps come from tree-sitter runs over the refined
+    # slices, and a recovery quirk recurring on BOTH sides (the same
+    # broken shape) drops a LIVE entity from both maps → reads as
+    # deleted_by_both → the walk's `continue` silently omits it from
+    # the shipped merge (fail-invisible code loss). Corroborate each
+    # agreed deletion against the RAW side texts: the entity's
+    # stripped header line must be gone from BOTH. Still present in
+    # either → parse gap, not deletion → the conservative KEEP (the
+    # entity re-emits verbatim: fail-visible dead code, the
+    # pre-RR29-42 behavior) instead of the drop.
+    _corroborated: set = set()
+    for _ident in deleted_by_both:
+        _hdr = _entity_header_line(base_by_id[_ident].body)
+        if _hdr and _hdr not in ctx.cur_text and _hdr not in ctx.rep_text:
+            _corroborated.add(_ident)
+    deleted_by_both = _corroborated
     # CALIBRATED against the established replace contract (the RR-N-22
     # pins): a ONE-side deletion means the OTHER side still carries the
     # entity — the walk's conservative keep stands (nothing is lost).

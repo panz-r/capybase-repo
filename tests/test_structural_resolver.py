@@ -319,27 +319,40 @@ def test_region_covered_pure_deletion_within_span_still_accepted():
     # proves only that SOME content shrank, not that THIS line was
     # deleted by the spanning side (the docstring's own condition
     # (b), unmet; the old arithmetic conceded the inner deletion
-    # unexamined). The TAIL deletion stays covered: the spanning
-    # side's replacement ending early IS the tail's deletion.
+    # unexamined). RR31-02 moved the law again: even a TAIL deletion
+    # (r_end == span_end) stays covered only when CONTENT-VERIFIED —
+    # the emitted block EQUALS the unchanged base prefix up to the
+    # deletion (the shrinkage is then exactly the tail's deletion);
+    # length-only evidence passed interior shrinkage too, with the
+    # tail lines surviving shifted and the replayed deletion
+    # silently dropped from the merge.
     from capybase.structural_resolver import _region_covered
+    _base = ["A", "B", "C", "D", "E"]
     # interior deletion under shrinkage: decline (escalates)
     assert _region_covered(
         emitted=["X"], span_start=1, span_end=4,
-        r_start=2, r_end=3, r_replacement=[],
+        r_start=2, r_end=3, r_replacement=[], base_lines=_base,
     ) is False
-    # tail deletion under the same shrinkage: covered (the spanning
-    # side's replacement ending early IS the tail's deletion — the
-    # agreed-trailing-deletion shape the docstring exempts)
+    # content-verified tail deletion: the spanning side emitted
+    # exactly the unchanged base prefix (kept B, deleted C,D) — the
+    # agreed-trailing-deletion shape the law exempts
+    assert _region_covered(
+        emitted=["B"], span_start=1, span_end=4,
+        r_start=2, r_end=4, r_replacement=[], base_lines=_base,
+    ) is True
+    # UNVERIFIED tail shrinkage: emitted differs from the base
+    # prefix (the wholesale-rewrite shape) — declines (RR31-02;
+    # accepted under RR29-74's length-only test)
     assert _region_covered(
         emitted=["X"], span_start=1, span_end=4,
-        r_start=3, r_end=4, r_replacement=[],
-    ) is True
+        r_start=3, r_end=4, r_replacement=[], base_lines=_base,
+    ) is False
     # a length-preserving span never covers a deletion (its interior
-    # offsets all carry content) — only shrinkage can, and only at
-    # the tail
+    # offsets all carry content) — only shrinkage can, and only
+    # content-verified
     assert _region_covered(
         emitted=["B", "X", "D"], span_start=1, span_end=4,
-        r_start=2, r_end=3, r_replacement=[],
+        r_start=2, r_end=3, r_replacement=[], base_lines=_base,
     ) is False
 
 
