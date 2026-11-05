@@ -119,7 +119,14 @@ class EnforcementContext:
     prompt_version: str = "jury-prompt-v1"
     config_version: str = "jury-cfg-v1"
     context_truncated: bool = False
-    truncation_accounted: bool = True
+    # RR31-16: the fail-closed default — an unaccounted truncation
+    # fails the denylist leg; only the RR30-05 handshake (the packet
+    # STATES the cut) sets True explicitly. The old True default was
+    # the fail-open direction inside the fail-closed seat: a
+    # hand-built context_truncated=True that omitted the field read
+    # as accounted, and the denylist's unaccounted leg was
+    # structurally unreachable.
+    truncation_accounted: bool = False
     frozen_code: str = ""
     ledger_entries: list = field(default_factory=list)
     # Whether autonomous code_reopen is enabled. When False (the default + the
@@ -625,10 +632,24 @@ class EnforcementRouter:
                 f"claim {claim.claim_id} is a synthesized claim with no source "
                 f"or code support; the next proposal must remove it or ground it")
         elif effective == "UNVERIFIABLE_INHERITED_CLAIM":
-            validation = (
-                f"claim {claim.claim_id} is an unverifiable inherited claim; the "
-                f"next proposal must restore the original inherited text verbatim "
-                f"(the comment pass must not rewrite unverifiable rationale)")
+            # RR31-15: the string is origin-aware, mirroring the
+            # disposition beside it — a SYNTHESIZED claim under this
+            # route gets the REMOVE order (there is nothing to restore
+            # TO), else the CEGIS re-loop's feedback head ordered the
+            # next proposal to preserve the updater's invention
+            # verbatim through the prompt channel while the structured
+            # disposition said remove.
+            if disposition == "remove":
+                validation = (
+                    f"claim {claim.claim_id} is an unverifiable claim of "
+                    f"synthesized origin; the next proposal must remove the "
+                    f"synthesized text (an invented claim cannot be restored)")
+            else:
+                validation = (
+                    f"claim {claim.claim_id} is an unverifiable inherited "
+                    f"claim; the next proposal must restore the original "
+                    f"inherited text verbatim (the comment pass must not "
+                    f"rewrite unverifiable rationale)")
         else:
             validation = (
                 f"claim {claim.claim_id} ({effective}) cannot be established; "

@@ -132,12 +132,23 @@ def _extract_code_blocks(
         if lang in ("python", "py"):
             _def_indent = len(lines[start_idx]) - len(
                 lines[start_idx].lstrip())
+            # RR31-17: decline toward truncated — a BLANK boundary
+            # line is ambiguous (a body blank vs the gap before the
+            # next def) and the old not-truncated guess left the cut
+            # unstated; stating a cut that didn't happen is benign,
+            # hiding one is not.
             _truncated = bool(
-                _nxt.strip()
-                and len(_nxt) - len(_nxt.lstrip()) > _def_indent)
+                len(_nxt) - len(_nxt.lstrip()) > _def_indent
+                or not _nxt.strip())
         else:
+            # RR31-17: count braces on MASKED lines (the shared
+            # brace_utils law) — a brace in a string literal or
+            # comment (`printf("}");`) shifted the raw depth so a
+            # genuine cut read closed and went unstated.
+            from capybase.brace_utils import (
+                _mask_strings_and_comments as _bmask)
             _depth = 0
-            for _wl in window:
+            for _wl in _bmask("\n".join(window), lang).split("\n"):
                 _depth += _wl.count("{") - _wl.count("}")
             _truncated = _depth > 0
     if truncation_out is not None:
@@ -191,9 +202,15 @@ def _is_def_line(ln: str, func_name: str, lang: str = "") -> bool:
         return False
     if re.search(r"\b(?:def|fn|function|fun|func)\b", ln):
         return True
-    if lang in ("python", "py", "rust", "rs", "go", "golang",
-                "javascript", "js", "typescript", "ts", "kotlin",
-                "swift"):
+    # RR31-21: the set is DERIVED (the RR26-09 any_of doctrine) and
+    # the spelling is canonicalized first — the hand-rolled tuple
+    # missed the alias table's jsx/tsx spellings, so a .tsx/.jsx
+    # claim fell through to the `name (` call-site fallback and the
+    # wrong-region evidence RR30-08 eliminated reproduced there.
+    from capybase.langs import any_of as _defkw_any, canonical_language
+    if canonical_language(lang or "") in _defkw_any(
+            "python", "rust", "go", "javascript", "typescript",
+            "kotlin", "swift"):
         # a def-keyword language: no keyword on the line means a call
         return False
     return re.search(rf"\b{re.escape(func_name)}\s*\(", ln) is not None
@@ -420,6 +437,12 @@ def packet_to_dict(packet: EvidencePacket) -> dict:
         },
         "code_fingerprint": packet.code_fingerprint,
         "unit_id": packet.unit_id,
+        # RR31-17: the stated-cut handshake's juror leg — the flag
+        # rode only the flight record while the jurors adjudicated
+        # the 40-line window as a complete view; the prompt builders
+        # render this as a stated-cut line.
+        "context_truncated": getattr(
+            packet, "context_truncated", False),
         "evidence": [
             {"id": ev.id, "kind": ev.kind, "text": ev.text,
              "provenance": ev.provenance, "anchor_hash": ev.anchor_hash,

@@ -184,7 +184,19 @@ class TestRunner:
                 proc.wait(timeout=max(0.0, _deadline
                                        - _tests_time.monotonic()))
             returncode = proc.returncode
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as _te:
+            # RR31-22: the exception's payload APPENDS, never replaces —
+            # two raise sites reach this handler with different heads:
+            # the FIRST communicate itself timing out (pipes-open
+            # child; capped_communicate's RR28-21 contract attaches the
+            # output captured so far, and the pre-bind ("", "") head
+            # would discard it) vs. a pipes-closed child hanging past
+            # proc.wait (RR29-02 — the head is ALREADY in out/err from
+            # the successful communicate and the wait's TimeoutExpired
+            # carries no payload; a replace rebind would blank it, the
+            # exact RR30-41 regression).
+            out = (out or "") + (_te.stdout or "")
+            err = (err or "") + (_te.stderr or "")
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):

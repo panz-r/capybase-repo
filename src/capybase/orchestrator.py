@@ -2013,6 +2013,35 @@ def _extract_type_definition_names(lines: list[str]) -> set[str]:
     return names
 
 
+def _rest_type_definition_evidence(lines: list[str]) -> set[str]:
+    """RR31-08: the rest-of-file type names that count as DUPLICATE
+    EVIDENCE for the removal decision. The broad extractor admits
+    `class Peer;` FORWARD DECLARATIONS (no brace), and the removal arm
+    then excised a candidate's genuinely-new DEFINITION on the
+    strength of a bare declaration (RR29-31's own bar: declarations
+    are not definitions). Brace bodies need a `{` on the matched line
+    or the next non-blank line (the Allman-aware form _c_rawline_dupes
+    uses); one-line `using` aliases are definitions as they stand."""
+    names: set[str] = set()
+    for i, ln in enumerate(lines):
+        m = _TYPE_DEF_START.match(ln)
+        if not m:
+            continue
+        if m.group(2):          # using-alias: complete on the line
+            names.add(m.group(2))
+            continue
+        if "{" in ln:
+            names.add(m.group(1))
+            continue
+        for nxt in lines[i + 1:i + 3]:
+            if not nxt.strip():
+                continue
+            if nxt.lstrip().startswith("{"):
+                names.add(m.group(1))
+            break
+    return names
+
+
 def _remove_duplicate_type_blocks(text: str, names: set[str]) -> str | None:
     """Remove duplicate TYPE definition blocks from ``text``.
 
@@ -16997,22 +17026,7 @@ class Orchestrator(_JuryPipelineMixin):
             # S30-121: THE CROSS-RESTART NAMESPACE SWEEP (the
             # registered note, built): a RESUMED session reuses
             # its sid while the journal's in-memory mint counter
-            # restarts at zero — pre-crash orphan refs under
-            # refs/capybase/spec/<sid>/ would either be silently
-            # OVERWRITTEN by later mints (the same name minted
-            # again) or survive forever at never-reminted names,
-            # breaking the leave-no-trace audits. NOTHING reads
-            # those refs post-restart (the escalation snapshot
-            # re-freezes in memory), so the session OWNS its
-            # namespace: construction sweeps it clean,
-            # re-establishing the invariant that every ref under
-            # the sid is THIS journal's mint. S30-121b: THE
-            # WORKTREE HALF — the orphaned CHECKOUT and its git
-            # registration under <session>/spec-worktrees/NNNN
-            # (a crash mid-speculation): a re-mint of the same
-            # NNNN would hit 'worktree add: already exists' and
-            # REFUSE the speculation. Per-op best-effort (never
-            # blocks the session); every outcome counted.
+            # (history compressed)
             try:
                 _ns = f"refs/capybase/spec/{self.session_id}"
                 _names = self.git._run_raw(
@@ -18508,25 +18522,7 @@ class Orchestrator(_JuryPipelineMixin):
                 # Sprint-19 P4: a positively-attributed in-file compile
                 # error escalates even under advisory gates (compiler
                 # authority); unattributable failures keep the advisory
-                # behavior (protobuf-0065 shipped a build-broken merge at
-                # sim 0.997 because rc=2 parsed as unknown with empty
-                # diagnostics and tests.required=False let it through).
-                # Sprint-20 S20.6: before that escalate, one bounded
-                # micro-CEGIS round (deterministic duplicate repair +
-                # missing-symbol micro-patch, re-gated by the same
-                # command) — a buffer this close to the oracle deserves
-                # one tiny repair before the honest stop. Only on the
-                # indictment path (the attribution names the shape; a
-                # policy failure without attribution never arms it).
-                # RR3-04: the `not tests.required` exclusion dropped —
-                # the indictment sets under required gates too (a
-                # required gate that runs a build fails with attributed
-                # compile errors), _micro_re_gate re-runs THE SAME
-                # pre_continue command so a pass is the required gate
-                # genuinely passing (the causal rung's own policy-safety
-                # argument, one rung cheaper and deterministic-first),
-                # and skipping the cheapest rung under required starved
-                # it straight to the LLM causal loop or the escalate.
+                # (history compressed)
                 _micro_repaired = (
                     bool(getattr(self, "_last_tests_compiler_indictment",
                                  False))
@@ -25178,23 +25174,7 @@ attach_brief_advisory(
             # F4-HOISTED (s27-extend-12): the side-pick runs FIRST in the
             # beam. Its old position (after the attribution logic) was
             # shadowed for pp-class failures — the nearest-preceding-unit
-            # attribution jumped straight to the model re-resolve and
-            # returned before the deterministic rungs ran (sqlite-0099's
-            # trace). A verifying side is the cheapest correct answer;
-            # everything else (model included) costs more.
-            # S27-extend-21 (churn guard): the side splice DROPS the loser
-            # side's changes, so on a genuinely TWO-SIDED conflict (both
-            # sides changed significantly) taking a side loses content —
-            # the model repair should get its chance at the merge first.
-            # Same condition + threshold as F1 tier-1 (the mechanism that
-            # owns this decision class): land a side only when the loser
-            # side ≈ base (near-one-sided).
-            # S28-268 (queue: the tree-absent-member deletion rung): when
-            # the failures name a member ABSENT FROM THE ENTIRE TREE
-            # (fixed-string git grep), the churn guard's premise inverts —
-            # taking the replayed side loses only content the tree cannot
-            # compile. Try the replayed side-pick FIRST, bypassing the
-            # churn guard. Flag-gated (default OFF); zero model requests.
+            # (history compressed)
             if (language in ("c", "cpp", "c++")
                     and True
                     and f"treeabsent:{_sig}" not in _tried):
@@ -27285,8 +27265,19 @@ attach_brief_advisory(
         # (YAML keys, map literals) must not be mangled.
         if ans_lines and _re_wf.match(
                 rf"\s*{win_start + 1}:\s", ans_lines[0]):
+            # RR31-06: position-verified, PER LINE (the RR29-50 law the
+            # micro-patch arm below already carries) — the line-zero
+            # gate said the model echoed numbering, but the
+            # unconditional sub still mangled interior "N:" CONTENT
+            # lines ('404: "Not Found"' inside the region) that merely
+            # match the numeric-prefix shape; strip line k only when
+            # it starts with the EXPECTED win_start+k+1 prefix.
             ans_lines = [
-                _re_wf.sub(r"^\s*\d+:\s?", "", ln) for ln in ans_lines
+                ln[len(_exp):] if ln.startswith(_exp) else ln
+                for ln, _exp in zip(
+                    ans_lines,
+                    (f"{win_start + k + 1}: "
+                     for k in range(len(ans_lines))))
             ]
         # Dual-shape handler: a region-scale answer splices back into the
         # window; a full-file-scale answer (a model that ignored the frame
@@ -31347,7 +31338,12 @@ attach_brief_advisory(prompt, _brief, _window)
                                 # 'enum class X'" — the function-oriented
                                 # scan sees nothing in a types-only
                                 # candidate. Same compiler-guided doctrine.
-                                _rest_types = _extract_type_definition_names(
+                                # RR31-08: rest-side BODY evidence
+                                # (a rest `class Peer;` forward
+                                # declaration is not duplicate
+                                # evidence for a candidate's
+                                # `class Peer {...}`)
+                                _rest_types = _rest_type_definition_evidence(
                                     _rest_rem)
                                 _cand_types = _extract_type_definition_names(
                                     _pc.resolved_text.split("\n"))

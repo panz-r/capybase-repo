@@ -134,6 +134,13 @@ def build_contradiction_prompt(packet: EvidencePacket) -> str:
         f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]!r}"
         for ev in d["evidence"]
     )
+    # RR31-17: the stated-cut line - the jurors are TOLD the window
+    # is a cut (the flight record's acknowledgment was never
+    # obtained; the flag never reached the prompt).
+    stated_cut = (
+        "NOTE: the evidence above is a TRUNCATED WINDOW of the code "
+        "(context limit); the full function is not shown - adjudicate "
+        "accordingly." if d.get("context_truncated") else "")
     return f"""{ _CORE_JUROR_INSTRUCTIONS }
 
 You are the CONTRADICTION juror. Your task is adversarial: attempt to find a
@@ -148,6 +155,7 @@ Claim to evaluate:
 
 Evidence (reference only these IDs):
 {evidence_lines}
+{stated_cut}
 
 Contradiction subtypes (use one if CONTRADICTED):
   WRONG_POLARITY, OVERBROAD_QUANTIFIER, MISSING_PRECONDITION, WRONG_EXCEPTION,
@@ -198,6 +206,10 @@ def build_provenance_prompt(packet: EvidencePacket) -> str:
         f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]!r}"
         for ev in evidence
     )
+    stated_cut = (
+        "NOTE: the evidence above is a TRUNCATED WINDOW of the code "
+        "(context limit); the full function is not shown - adjudicate "
+        "accordingly." if d.get("context_truncated") else "")
     return f"""{ _CORE_JUROR_INSTRUCTIONS }
 
 You are the PROVENANCE juror. Your task: determine whether the claim is grounded
@@ -211,6 +223,7 @@ Claim to evaluate:
 
 Evidence (reference only these IDs):
 {evidence_lines}
+{stated_cut}
 
 Provenance classifications:
   inherited_exact, inherited_paraphrase, inherited_narrowed, inherited_strengthened,

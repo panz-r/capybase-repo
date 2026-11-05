@@ -314,9 +314,14 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
             if eol.get(f, True):
                 body += "\n"
             path.write_text(body, encoding="utf-8")
-            if _mode == "100755":
-                import os as _os_x
-                _os_x.chmod(path, 0o755)
+            # RR31-13: the mode materializes ABSOLUTELY — the old
+            # promotion-only chmod (only 100755 → 0755) left a
+            # DEMOTED file's previous executable bit intact
+            # (write_text preserves an existing file's mode), so git
+            # recorded 100755 and the oracle false-MISMATCHed a
+            # correct plan.
+            import os as _os_x
+            _os_x.chmod(path, 0o755 if _mode == "100755" else 0o644)
         add = _run("add", "-A")
         wt = _run("write-tree")
         if not (add.ok and wt.ok):

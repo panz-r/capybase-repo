@@ -362,12 +362,25 @@ def _norm_include_path(p: str) -> str:
 
 def _included_paths(text: str) -> set:
     """The normalized inner paths of every include line in the
-    text (both bracket forms — the S30-123 comparison key)."""
-    return {
-        _norm_include_path(m.group(1))
-        for ln in (text or "").splitlines()
-        if (m := _INCLUDE_LINE.match(ln))
-    }
+    text (both bracket forms — the S30-123 comparison key).
+    RR31-20: MEMBERSHIP binds on the MASKED line (the RR30-25
+    anchor's own law — a real include keeps its '#include ' prefix
+    in the masked view, only the quoted path blanks), and the PATH
+    reads from the raw line at that index — a block comment's
+    decorative '#include' put the header in `have` and suppressed
+    the genuine insert (the rung returned None citing a header
+    that exists only in a comment)."""
+    if not text:
+        return set()
+    masked = _mask_strings_and_comments(text, "cpp").split("\n")
+    out = set()
+    for ln, mln in zip(text.split("\n"), masked):
+        if not mln.lstrip().startswith("#include"):
+            continue  # comment/string interior never binds
+        m = _INCLUDE_LINE.match(ln)
+        if m:
+            out.add(_norm_include_path(m.group(1)))
+    return out
 
 
 def include_form_resolves(repo_root, conflict_path: str,
@@ -536,9 +549,11 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
     have = _included_paths(whole)
     missing = []
     for h in headers:
-        line = f'#include "{h}"'
-        if (line not in whole
-                and _norm_include_path(h) not in have
+        # RR31-20: the raw substring leg (`line not in whole`) read
+        # comment interiors too — the masked membership set alone
+        # decides (it already covers both bracket forms and the
+        # a/./b.h spellings via the S30-123 normalization).
+        if (_norm_include_path(h) not in have
                 and h not in missing):
             missing.append(h)
     if not missing:

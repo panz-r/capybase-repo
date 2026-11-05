@@ -158,8 +158,13 @@ class ReplayPlan:
         # experience store's dedup silently dropped the second
         # distinct failure mode from the corpus. Proof bodies hash
         # delimiter-framed (RR20-54's law) with a stable oid sort.
+        # RR31-14: BOTH identity fields are \x1f-framed (the
+        # proof-signature form directly below — RR24-58's own framing
+        # statute) — the ':' join let an id/reason boundary shift (an
+        # id containing ':' or a reason beginning ':') collide two
+        # distinct residual modes.
         res_signatures = [
-            f"res:{r.obligation_id}:{r.reason}"
+            f"res:{chr(31).join([r.obligation_id, r.reason])}"
             for r in sorted(self.residuals,
                             key=lambda r: r.obligation_id)]
         proof_signatures = [
