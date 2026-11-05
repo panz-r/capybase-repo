@@ -96,9 +96,12 @@ def test_rr31_09_base_regroup_gates_on_fragment_counts():
     assert len(_fragment_at_points("a\nb\nc", [0, 2])) == 2  # not 3
     src = (REPO / "src/capybase/conflict_extractor.py").read_text()
     i = src.index("_base_frags = _fragment_at_points(_base_txt, _base_pts)")
-    seg = src[i:i + 900]
+    seg = src[i:i + 1400]
     assert "len(_base_frags) == len(_base_pts) + 1" in seg
-    assert "len(_base_frags) >= n_subs" in seg
+    # RR32-31 tightened the second leg to the EXACT keep-mask length
+    # (the >= n_subs form missed len(keep) > n_subs after absorption
+    # — the truncation half of the class survived)
+    assert "len(_base_frags) == len(keep)" in seg
     assert "len(base_kept) != n_subs" in seg   # the post-hoc guard kept
 
 
@@ -280,7 +283,11 @@ def test_rr31_35_add_add_asked_path_declines_the_intent_seat():
         _step_file_era={"f.py": {"vote": "current",
                                  "cur_churn": 100.0,
                                  "rep_churn": 900.0}},
-        _add_add_consult_tried={"f.py"},
+        # RR32-28: the decline keys on the DECIDED latch (TRIED is
+        # written before the ask — an add/add abstain or wire error
+        # permanently blocked the still-due consult under the old
+        # keying)
+        _intent_consult_decided={"f.py"},
         _intent_consult_tried=set(),
         _step_file_sides={})
     unit = NS(original_worktree_text="l\n" * 50)
@@ -297,15 +304,16 @@ def test_rr31_35_add_add_asked_path_declines_the_intent_seat():
         cg.intent_contradiction_due = real_due
     assert out is not None and out[0] is None      # no buffer change
     assert out[1] == "intent_consult_declined"
-    assert out[2]["reason"] == "add_add_already_asked"
+    assert out[2]["reason"] == "consult_decided_for_path"
     # control (green both sides): an un-asked path proceeds PAST the
     # disjointness gate — the question latch spends (the question
     # itself fails on the seat-less fake; the latch is the observable)
     orch2 = NS(
         config=orch.config,
         _step_file_era=orch._step_file_era,
-        _add_add_consult_tried=set(),
-        _intent_consult_tried=set(),
+        _add_add_consult_tried={"f.py"},   # RR32-28: a TRIED-but-
+        _intent_consult_decided=set(),     # abstained add/add no
+        _intent_consult_tried=set(),       # longer blocks the ask
         _step_file_sides={})
     cg.intent_contradiction_due = (
         lambda *a, **k: {"high_side": "replayed", "low_side": "current",

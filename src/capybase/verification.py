@@ -2849,21 +2849,26 @@ def _declaration_line_idx(
 
 
 def _linker_definition_evidence(sym: str, side_texts) -> bool:
-    """RR31-05: does any pristine side carry DEFINITION evidence for a
-    linker-reported symbol? The old ``\b{sym}\b`` occurrence test let a
-    side that merely CALLS (or mentions in a comment) the symbol flag
+    """RR31-05/RR32-25: does any pristine side carry DEFINITION
+    evidence for a linker-reported symbol? The old \b{sym}\b
+    occurrence test let a side that merely CALLS the symbol flag
     merge-attribution — rejecting on linker infra the excuse arm was
-    built to grant. The bar mirrors the module family's rest-evidence
-    law: ``_extract_definition_names`` with the ;-terminated
-    DECLARATIONS dropped, plus the demangled-chain spellings (the
-    capture keeps ``Foo::bar``; the outermost class rides as a second
-    candidate — a dropped class definition mints undefined refs to
-    every method)."""
+    built to grant. The bar: _extract_definition_names with
+    ;-terminated DECLARATIONS dropped, over ALL CONTIGUOUS SUBCHAINS
+    of the demangled name (for ns::Foo::bar: the class Foo, the
+    qualified ns::Foo, the method Foo::bar, the qualified method,
+    the namespace ns — the old outermost-only split yielded the
+    NAMESPACE and evidence failed for every three-segment shape).
+    The chain regex matches the def line's HEAD (before the body
+    brace) — an out-of-line void ns::Foo::bar() { matches; a def
+    line merely CONTAINING the call does not."""
     from capybase.structural_resolver import (
         _extract_definition_names as _eln)
+    parts = sym.split("::")
     cands = {sym}
-    if "::" in sym:
-        cands.add(sym.split("::", 1)[0])
+    for lo in range(len(parts)):
+        for hi in range(lo + 1, len(parts) + 1):
+            cands.add("::".join(parts[lo:hi]))
     for txt in side_texts or ():
         names = _eln((txt or "").split("\n"))
         defs = [ln for ln in names.values()
@@ -2871,15 +2876,16 @@ def _linker_definition_evidence(sym: str, side_texts) -> bool:
         if any(n in cands for n in names
                if not names[n].rstrip().endswith(";")):
             return True
+        heads = "\n".join(ln.split("{")[0] for ln in defs)
         for c in cands:
-            if "::" in c and re.search(rf"\b{re.escape(c)}\b",
-                                       "\n".join(defs)):
+            if "::" in c and re.search(rf"\b{re.escape(c)}\b", heads):
                 return True
-        outer = next((c for c in cands if "::" not in c), None)
-        if (outer and re.search(
-                rf"\b(?:class|struct|enum)\s+{re.escape(outer)}\b[^;]*\{{",
-                txt or "")):
-            return True
+        for bare in (c for c in cands if "::" not in c):
+            if re.search(
+                    rf"\b(?:class|struct|enum)\s+"
+                    rf"{re.escape(bare)}\b[^;]*\{{",
+                    txt or ""):
+                return True
     return False
 
 
@@ -3729,13 +3735,33 @@ def whole_file_dead_code_repair(
     spans = _py_unreachable_spans(resolved_text)
     if not spans:
         return None
+    # RR32-05: sweep ONLY the flagged occurrences. The validator's
+    # baseline suppression (RR29-12/RR30-45) deliberately does NOT
+    # flag pre-existing dead code — but the old sweep ran the raw
+    # detector over the whole text and its adopt gate demanded the
+    # detector come back EMPTY, impossible without deleting the
+    # baseline's dead lines too: in any file with pre-existing dead
+    # code the rung either declined forever or shipped having
+    # deleted lines the merge never touched — the no-worse-than-
+    # before doctrine inverted by the validator's own repair seat.
+    _flagged: set[int] = set()
+    for f in failures:
+        if getattr(f, "validator", "") != "unreachable_code":
+            continue
+        _ln = (getattr(f, "detail", None) or {}).get("line")
+        if isinstance(_ln, int):
+            _flagged.add(_ln - 1)          # 0-based
     lines = resolved_text.split("\n")
     delete: set[int] = set()
+    _kept_spans: set[tuple[int, int]] = set()
     for _func, _kind, start1, end1 in spans:
         start0 = start1 - 1
         end0 = end1  # exclusive
         if start0 < 0 or end0 > len(lines):
             return None
+        if _flagged and not (set(range(start0, end0)) & _flagged):
+            _kept_spans.add((start1, end1))   # baseline class: survives
+            continue
         delete.update(range(start0, end0))
     if not delete:
         return None
@@ -3743,8 +3769,15 @@ def whole_file_dead_code_repair(
     if not any(line.strip() for line in kept):
         return None  # the deletion would empty the file — refuse
     repaired = "\n".join(kept)
-    if _py_unreachable_spans(repaired) != []:
-        return None  # must clear the detector completely
+    # adopt gate: every FLAGGED defect cleared, and nothing NEW —
+    # the remaining spans must be a subset of the baseline class
+    # that survived the sweep.
+    _rem = {(s1, e1) for _f, _k, s1, e1
+            in _py_unreachable_spans(repaired)}
+    if any(set(range(s1 - 1, e1)) & _flagged for s1, e1 in _rem):
+        return None  # a flagged defect survived the deletion
+    if not _rem <= _kept_spans:
+        return None  # the deletion itself created new dead code
     return repaired, len(delete)
 
 
@@ -6223,35 +6256,63 @@ def _c_rawline_dupes(text: str):
     mask = _mask_strings_and_comments(text, "c")
     lines = mask.split("\n")
 
-    def _scrub_annotations(ln: str) -> str:
+    def _scrub_annotations(text: str) -> str:
         # RR31-27: RR30-46's '(' exclusion made annotated aggregate
         # definitions INVISIBLE to both branches — the name group
         # caught '__attribute__' and the parameter-list guard died on
         # the following '('. Scrub GCC/MSVC annotation spans (one
         # BALANCED paren group each) before matching: the tag name
         # surfaces, and a real parameter list still excludes.
-        while True:
-            _k = next((ln.find(w) for w in ("__attribute__", "__declspec")
-                       if ln.find(w) >= 0), -1)
-            if _k < 0:
-                return ln
-            _o = ln.find("(", _k)
-            if _o < 0:
-                return ln[:_k] + " "
-            _d = 0
-            for _p in range(_o, len(ln)):
-                if ln[_p] == "(":
-                    _d += 1
-                elif ln[_p] == ")":
-                    _d -= 1
-                    if _d == 0:
-                        ln = ln[:_k] + " " + ln[_p + 1:]
+        # RR32-24: the scan runs over the WHOLE masked text with the
+        # paren balance carried ACROSS lines — a multi-line
+        # __attribute__((.., span never balances on its first line
+        # and the per-line scrub left it intact, hiding the
+        # aggregate again. Newlines inside a scrubbed span stay
+        # newlines (length AND line structure preserved).
+        out = []
+        i = 0
+        n = len(text)
+        while i < n:
+            rest = text[i:]
+            hit = -1
+            kw = ""
+            for w in ("__attribute__", "__declspec"):
+                j = rest.find(w)
+                if j >= 0 and (hit < 0 or j < hit):
+                    hit, kw = j, w
+            if hit < 0:
+                out.append(rest)
+                break
+            out.append(rest[:hit])
+            o = rest.find("(", hit)
+            if o < 0:
+                out.append(" " * len(kw))
+                i += hit + len(kw)
+                continue
+            d = 0
+            end = -1
+            for p in range(o, len(rest)):
+                if rest[p] == "(":
+                    d += 1
+                elif rest[p] == ")":
+                    d -= 1
+                    if d == 0:
+                        end = p
                         break
-            else:
-                return ln   # unbalanced: leave the line alone
+            if end < 0:
+                # unbalanced to EOF: scrub the keyword only
+                out.append(" " * len(kw))
+                i += hit + len(kw)
+                continue
+            _nl = chr(10)
+            out.append("".join(
+                _nl if ch == _nl else " "
+                for ch in rest[hit:end + 1]))
+            i += end + 1
+        return "".join(out)
     counts: dict[str, list[int]] = {}
-    for _i, _ln in enumerate(lines, start=1):
-        _ln = _scrub_annotations(_ln)
+    _slines = _scrub_annotations(mask).split("\n")
+    for _i, _ln in enumerate(_slines, start=1):
         # RR30-46: the header pattern excludes '(' — a parameter list
         # names a FUNCTION whose return type is the tag
         # (struct Config *config_new(void): the name group caught
@@ -6259,9 +6320,20 @@ def _c_rawline_dupes(text: str):
         # factory as a type definition on both the same-line and the
         # Allman branch — a merge adding a second factory hard-failed
         # duplicate_definition on perfectly valid C).
+        # RR32-24: a multi-line annotation SPLITS the header across
+        # the scrubbed newline (the keyword on one line, the name and
+        # brace on the next) — try the line JOINED with its
+        # continuation; the recorded line number stays the header's
+        # own (the join only fires when the solo line cannot match,
+        # so two adjacent complete headers are unaffected).
+        _nxt = _slines[_i].lstrip() if _i < len(_slines) else ""
+        _j = (_ln + " " + _nxt) if _nxt else _ln
         _m = _re_dd.match(
             r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
-            r"([A-Za-z_]\w*)\s*[^(;{]*\{", _ln)
+            r"([A-Za-z_]\w*)\s*[^(;{]*\{", _ln) or (
+            _re_dd.match(
+                r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
+                r"([A-Za-z_]\w*)\s*[^(;{]*\{", _j))
         if _m is None:
             # Allman: header line with no brace, '{' on a following
             # non-blank line, nothing between
@@ -8091,9 +8163,16 @@ def _cc_attribution(msg: str, conflict_path: str) -> str | None:
     if fp is None:
         return None
     a, b = Path(fp), Path(conflict_path)
+    # RR32-26: the stems fold like the directory tails (RR31-29
+    # folded one axis and left the other) — a case-differing FILE
+    # spelling passed the folded directory check and failed the
+    # byte-sensitive stem check -> 'sibling', excusing the conflict
+    # file's own error. False 'conflict' is the false-alarm side,
+    # the lesser evil.
+    _stem_eq = a.stem.lower() == b.stem.lower()
     if str(a.parent) in ("", ".") or str(b.parent) in ("", "."):
-        return "conflict" if a.stem == b.stem else "sibling"
-    if _cc_same_directory(a, b) and a.stem == b.stem:
+        return "conflict" if _stem_eq else "sibling"
+    if _cc_same_directory(a, b) and _stem_eq:
         return "conflict"
     return "sibling"
 

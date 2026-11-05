@@ -1443,16 +1443,19 @@ def _split_unit_at_entities(
         if (_base_pts is not None
                 and len(_base_pts) == len(cur_pts)):
             _base_frags = _fragment_at_points(_base_txt, _base_pts)
-            # RR31-09: gate on the FRAGMENT count AFTER the point
-            # filtering — _fragment_at_points drops points at 0/EOF,
-            # so an EOF-minted point kept the POINT-count comparison
-            # green while the fragments numbered one fewer:
-            # _apply_keep then raised IndexError (iterating the
-            # n_subs keep-mask) or silently truncated the tail base,
-            # never reaching the post-hoc guard. A full regroup has
-            # exactly points+1 fragments and at least n_subs of them.
+            # RR31-09/RR32-31: gate on the FRAGMENT counts AFTER the
+            # point filtering — _fragment_at_points drops points at
+            # 0/EOF, so an EOF-minted point kept the POINT-count
+            # comparison green while the fragments numbered fewer.
+            # RR32-31: the gate is EXACT against the keep-mask —
+            # _apply_keep enumerates keep only: a SHORT base list
+            # IndexErrors (the n_subs guard missed len(keep) >
+            # n_subs after absorption), a LONG base list silently
+            # truncates the tail base fragments out of every
+            # sub-unit. A full regroup has exactly points+1
+            # fragments, one per keep leg.
             if (len(_base_frags) == len(_base_pts) + 1
-                    and len(_base_frags) >= n_subs):
+                    and len(_base_frags) == len(keep)):
                 base_kept, _ = _apply_keep(_base_frags, _base_frags, keep)
                 if len(base_kept) != n_subs:
                     base_kept = None

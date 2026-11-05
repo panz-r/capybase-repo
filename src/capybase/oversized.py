@@ -245,28 +245,30 @@ def one_sided_replayed_bytes(current_text: str, replayed_text: str,
         _rep_mc = Counter(rep_matched)
         _cur_mc = Counter(cur_matched_seq)
         if all(_cur_mc[k] >= c for k, c in _rep_mc.items()):
-            # RR31-07: the consuming iterator accepts ANY order-
-            # preserving embedding — a current-side duplicate in
-            # front of a swap supplied a second occurrence to embed
-            # through (cur [B,A,B] vs rep [A,B] passed while the
-            # mirror [B,A,A] declined: the same drift class decided
-            # by which side of the swap the duplicate sits). Align
-            # on FIRST occurrences — dedup both sequences keeping
-            # the first instance, then embed — so an inversion of
-            # the canonical order cannot hide behind a later
-            # duplicate.
-            def _first_occ(seq):
-                _seen: set = set()
+            # RR31-07/RR32-19: the ORDER test runs over
+            # OCCURRENCE-LABELED keys — the k-th occurrence of a
+            # key in the replayed order must map to the k-th
+            # occurrence in current. The raw consuming iterator
+            # accepted any embedding (a duplicate in front of a
+            # swap supplied a second occurrence to embed through);
+            # the first-occurrence dedup that replaced it erased
+            # duplicate-position drift (cur [X,Y,X] vs rep [X,X,Y]
+            # both reduced to [X,Y] and passed). Labeling subsumes
+            # both laws: a swap before a duplicate fails (its
+            # first occurrence is spent), a duplicate-boundary
+            # reorder fails (the k-th occurrence has no k-th
+            # counterpart after the anchor), a legitimate current
+            # duplicate insertion passes (extra later occurrences
+            # are never demanded).
+            def _labeled(seq):
+                _n: dict = {}
                 _out = []
                 for _k in seq:
-                    if _k in _seen:
-                        continue
-                    _seen.add(_k)
-                    _out.append(_k)
+                    _n[_k] = _n.get(_k, 0) + 1
+                    _out.append((_k, _n[_k]))
                 return _out
-            it = iter(_first_occ(cur_matched_seq))
-            ordered = all(
-                want in it for want in _first_occ(rep_matched))
+            it = iter(_labeled(cur_matched_seq))
+            ordered = all(want in it for want in _labeled(rep_matched))
             if not ordered:
                 one_sided += sum(len(b) for _, b in rep_matched)
     return one_sided

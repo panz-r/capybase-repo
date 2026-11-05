@@ -423,6 +423,14 @@ def _blank_strings_and_comments_scan(
                     # diverged masked line counts from the source (the
                     # brace-depth walkers then IndexError'd off the end).
                     _nxt = src[i + 1]
+                    if _nxt == "\n":
+                        # RR32-02: the emitted newline is a REAL line
+                        # — every other newline path increments
+                        # cur_line; the omission shifted the unclosed
+                        # opener's line by one per preceding
+                        # line-continuation, and the repair rung
+                        # appended the closer to the WRONG raw line.
+                        cur_line += 1
                     out.append(
                         "\n" if _nxt == "\n"
                         else (string_char if blank_strings else _nxt))
@@ -629,7 +637,16 @@ def _blank_strings_and_comments_scan(
 
     if (unclosed_string_out is not None and st.in_str is not None
             and st.str_open_line >= 0):
-        unclosed_string_out.append((st.str_open_line, st.in_str))
+        # RR32-01: a RAW opener (rust r#".. / r#"..#, C++ R"(..)")
+        # reports kind "raw" — its closer is quote+hash(es) or the
+        # paren delimiter, NOT a bare quote; consumers that can only
+        # append a plain closer must decline the class instead of
+        # "repairing" it into a still-unterminated string.
+        _kind = st.in_str
+        if (_kind in ('"', "'")
+                and (st.hash_count > 0 or st.in_cpp_raw)):
+            _kind = "raw"
+        unclosed_string_out.append((st.str_open_line, _kind))
     return "".join(out)
 
 

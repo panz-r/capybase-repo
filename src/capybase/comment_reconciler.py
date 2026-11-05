@@ -1104,7 +1104,11 @@ def render_reconciliation_report(
     # kept tally and render as their own skip lines.
     _skipped = [s for s in (skipped_actions or [])
                 if isinstance(s, (tuple, list)) and len(s) == 4]
-    _skip_ids = {s[0] for s in _skipped}
+    # RR32-27: the tuples are (CAUSE, lineage, op, lines) — the id
+    # rides slot 1. Slot 0 put the CAUSE STRINGS in _skip_ids, so no
+    # real lineage was ever excluded and cap-skipped mutations
+    # rendered BOTH as skips and as notable decisions taken.
+    _skip_ids = {s[1] for s in _skipped}
     _skip_by_op: dict[str, int] = {}
     for _cause, _lid, _op, _rln in _skipped:
         _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1

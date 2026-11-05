@@ -638,14 +638,23 @@ def _cap_boundary_advisory(validation, cand) -> bool:
     whose candidates PASSED validation with advisory
     both_sides_represented warnings, all escalated at the cap with
     0.949 content. Such a candidate is accepted, not escalated (the
-    zero-budget escape's doctrine at any unit-count budget)."""
+    zero-budget escape's doctrine at any unit-count budget).
+    RR32-18: ...INCLUDING its proof-class gate — the advisory NAMES
+    set carries preservation_heuristic, whose failed advisory can
+    ride exclusive_proof_class DELETE_MODIFY/STRUCTURAL_CODE (the
+    one-side-copy class): advisory names alone accepted it here (the
+    third name-only accept; the seats are budget-disjoint, so the
+    common <=20-unit regime meets ONLY this ungated one).
+    """
     return (
         validation is not None
         and validation.passed
         and not validation.hard_failures
         and bool((getattr(cand, "resolved_text", "") or "").strip())
         and not [w for w in (validation.warnings or [])
-                 if getattr(w, "validator", "") not in _ZB_ADVISORY])
+                 if getattr(w, "validator", "") not in _ZB_ADVISORY]
+        and not _hatch_blocks_unsafe_exclusive(
+            validation.warnings or []))
 
 
 def _empty_terminal_grant_due(outcome) -> bool:
@@ -27273,12 +27282,25 @@ attach_brief_advisory(
             # lines ('404: "Not Found"' inside the region) that merely
             # match the numeric-prefix shape; strip line k only when
             # it starts with the EXPECTED win_start+k+1 prefix.
+            # RR32-23: the strip covers its gate's spellings — the
+            # gate accepts \s*-indented echoes with any post-colon
+            # whitespace; the exact unindented "N: " prefix stripped
+            # NOTHING on an indented echo (the gate fired, no line
+            # lost its numbering, and the candidate shipped the
+            # numbers). Leading-whitespace-tolerant compare with the
+            # consumed span cut; interior N: content lines still
+            # untouched (only the EXPECTED prefix at the line's
+            # leading edge strips).
+            def _strip_expected(ln: str, num: int) -> str:
+                _want = f"{num}: "
+                _ls = ln.lstrip()
+                if not _ls.startswith(_want):
+                    return ln
+                _lead = len(ln) - len(ln.lstrip())
+                return ln[:_lead] + _ls[len(_want):]
             ans_lines = [
-                ln[len(_exp):] if ln.startswith(_exp) else ln
-                for ln, _exp in zip(
-                    ans_lines,
-                    (f"{win_start + k + 1}: "
-                     for k in range(len(ans_lines))))
+                _strip_expected(ln, win_start + k + 1)
+                for k, ln in enumerate(ans_lines)
             ]
         # Dual-shape handler: a region-scale answer splices back into the
         # window; a full-file-scale answer (a model that ignored the frame
@@ -35244,6 +35266,11 @@ attach_brief_advisory(prompt, _brief, _window)
                  "phase1": phase1_fast_path,
                  "side_declines": _side_declines},
                 step_index=self.step, path=path)
+            # RR32-20: the decline exits restore too — the probe loop
+            # leaves the LAST PROBED (verify-FAILED) side on disk and
+            # the end-of-step sweep stages unresolved-path worktree
+            # content; RR31-24 wrapped the raise exit only.
+            _restore_pre_probe()
             return None
         if asym_winner is not None:
             choice, via = asym_winner, "gate_determined"
@@ -35304,6 +35331,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                  "errors": _fb_merge[:3]},
                                 step_index=self.step, path=path,
                             )
+                            _restore_pre_probe()   # RR32-20
                             return None
             from capybase.conflict_model import (
                 CandidateResolution as _TS_CR,

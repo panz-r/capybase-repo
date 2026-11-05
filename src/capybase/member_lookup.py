@@ -348,6 +348,12 @@ ACTION_MODULE_REF = "module_ref"        # the python-import /
 _INCLUDE_LINE = re.compile(
     r"^\s*#\s*include\s+[\"<]([^\">]+)[\">]")
 
+#: RR32-21: the membership gate over MASKED lines — the directive
+#: prefix with the matcher's own spelling tolerance (hash-space
+#: forms), pure code so never masked; the quotes the full matcher
+#: needs are blanked by the masker.
+_INC_PREFIX_MASKED = re.compile(r"^\s*#\s*include\b")
+
 
 def _norm_include_path(p: str) -> str:
     """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — normalize
@@ -375,7 +381,14 @@ def _included_paths(text: str) -> set:
     masked = _mask_strings_and_comments(text, "cpp").split("\n")
     out = set()
     for ln, mln in zip(text.split("\n"), masked):
-        if not mln.lstrip().startswith("#include"):
+        # RR32-21: the membership gate carries the matcher's own
+        # SPELLING tolerance ('#  include' is legal) while staying
+        # masked — the mask blanks the quotes, so the full matcher
+        # cannot run on the masked line; the directive prefix (pure
+        # code) can. The literal '#include' prefix was narrower than
+        # the matcher it armed, so a spaced-hash existing line fell
+        # out of `have` and the rung inserted a duplicate beside it.
+        if not _INC_PREFIX_MASKED.match(mln):
             continue  # comment/string interior never binds
         m = _INCLUDE_LINE.match(ln)
         if m:
@@ -495,8 +508,16 @@ def cross_file_plan(location: MemberLocation,
     member-inject arm's territory, slice 4). USE sites are not
     planned (a use does not make the member available)."""
     included = set()      # normalized inner paths (S30-123)
+    # RR32-22: the membership scan reads MASKED lines (the
+    # _included_paths form) — a comment-interior '#include' matched
+    # the RAW scan and classified the genuine include
+    # ACTION_ALREADY, abstaining the deterministic cross-file repair.
     for text in sides:
-        for ln in (text or "").splitlines():
+        _masked = _mask_strings_and_comments(text or "", "cpp")
+        for ln, mln in zip((text or "").splitlines(),
+                           _masked.splitlines()):
+            if not _INC_PREFIX_MASKED.match(mln):
+                continue   # comment/string interior never binds
             m = _INCLUDE_LINE.match(ln)
             if m:
                 included.add(_norm_include_path(m.group(1)))

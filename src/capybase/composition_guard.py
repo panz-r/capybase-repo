@@ -260,16 +260,19 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
                                      model_id)
     if facts is None:
         return None
-    # RR31-35: the disjointness the chain claims, ENFORCED — the
-    # add/add seat (which runs first at this write seat) already
-    # asked the path's side question; a second wholesale-take
-    # authority stacked on one buffer is the overlap the seats'
-    # own documentation disclaims. Journaled so the census sees it.
-    if path in (getattr(orch, "_add_add_consult_tried", None)
+    # RR31-35/RR32-28: the disjointness the chain claims, ENFORCED
+    # — but keyed on the DECIDED latch, not TRIED: TRIED is written
+    # BEFORE the ask, and an add/add ABSTAIN (NONE_OF_THE_ABOVE —
+    # deliberately recorded nowhere) or a wire error permanently
+    # blocked the still-due intent consult (the dominance gate
+    # passes trivially on an empty-base file). Only a DECIDED take
+    # (the endorsement latch, which abstains leave empty) blocks the
+    # second wholesale-take authority.
+    if path in (getattr(orch, "_intent_consult_decided", None)
                 or set()):
         return (None, "intent_consult_declined",
                 {"check": "intent_contradiction",
-                 "reason": "add_add_already_asked", "path": path})
+                 "reason": "consult_decided_for_path", "path": path})
     tried = getattr(orch, "_intent_consult_tried", None)
     if tried is None:
         tried = orch._intent_consult_tried = set()

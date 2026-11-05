@@ -511,13 +511,18 @@ def mine_call_families(path: str, before_text: str,
         # validate( x ) counted as two); the multi-line miner already
         # normalizes (arguments=", ".join(norm0)) — the two miners
         # now agree on their own denominator.
-        # RR31-31: interior spacing normalized too (the multi-line
-        # miner's own form) — the outer-only strip let foo(a,b) and
-        # foo(a, b) count as two independent sites, inflating the
-        # independence denominator the tiering reads.
+        # RR31-31/RR32-30: the SINGLE-LINE identity normalizes
+        # through the multi-line miner's own law — split_args (a
+        # comma inside a nested group or a string never splits) with
+        # empties dropped, then ", "-joined. The bare-comma split
+        # kept trailing-comma empties (foo(a, b,) split the
+        # denominator) and split on string-interior commas
+        # (f("x,y") vs f("x, y") over-joined).
+        _norm_args = split_args(args0.strip())
+        _norm = (", ".join(i.strip() for i in _norm_args if i.strip())
+                 if _norm_args is not None else args0.strip())
         groups.setdefault(key, []).append(FamilySite(
-            arguments=", ".join(
-                p.strip() for p in args0.split(",")),
+            arguments=_norm,
             s0=before_lines[i1], s1=after_lines[j1]))
     families = []
     for (callee0, callee1, tr_key), sites in groups.items():

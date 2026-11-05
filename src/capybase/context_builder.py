@@ -116,7 +116,14 @@ class SharedBuilderCore:
             return detail["preprocessor_imbalance_line"]
         if isinstance(detail.get("lines"), list) and detail["lines"]:
             try:
-                return int(detail["lines"][0])
+                # RR32-04: the duplicate validator leads its MESSAGE
+                # with rows[-1] (the OFFENDING duplicate) precisely so
+                # repair attribution lands there — the rows are sorted
+                # ascending, so [0] is the legitimate ORIGINAL: the
+                # anchor systematically pointed at the wrong unit (or
+                # out of every span, context-latching a unit-fixable
+                # duplicate). The LAST row is the offender.
+                return int(detail["lines"][-1])
             except (TypeError, ValueError):
                 pass
         # FU-RR45R-b': the diagnostic-delta failures carry their lines

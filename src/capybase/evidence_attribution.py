@@ -194,13 +194,16 @@ def attribute(path, *, producers: list | None = None) -> dict:
             # read unconsumed (false deprecation telemetry). The
             # fabric's tolerant _claim_key parses every spelling;
             # an unparseable key skips (it can match nothing).
-            from capybase.evidence_fabric import _claim_key
-            keys = set()
-            for k in dec.input_claims:
-                try:
-                    keys.add(_claim_key(k))
-                except (ValueError, TypeError):
-                    continue
+            # RR32-29: the shared parse_claim_keys law (RR31-34) —
+            # an unparseable key made _derive mark the decision
+            # UNRESOLVED while THIS site skipped the key and kept
+            # counting, so a decision whose only producer record
+            # attached to a bad key lost redundant_support in the
+            # producer scan: false deprecation telemetry over a
+            # decision the same report marks unresolved.
+            from capybase.evidence_fabric import (
+                _claim_key, parse_claim_keys)
+            keys = set(parse_claim_keys(dec)[0])
             for et, payload in events:
                 if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
                         payload, dict):
