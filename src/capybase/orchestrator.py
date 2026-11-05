@@ -16302,8 +16302,9 @@ class Orchestrator(_JuryPipelineMixin):
         # bytes — returning the substrate ships the defect on a verdict
         # the text never earned. Fall through to the rounds, whose
         # rungs produce candidates that CARRY the repair.
-        _ap_own_bytes = not (_ap_val.features or {}).get(
-            "coherence_repair_applied") if _ap_val is not None else True
+        _ap_own_bytes = not (
+            getattr(_ap_val, "features", None) or {}
+        ).get("coherence_repair_applied") if _ap_val is not None else True
         if (_ap_val is not None and _ap_val.passed and _ap_syntax_only
                 and _ap_own_bytes):
             self.journal.emit(
@@ -16384,8 +16385,9 @@ class Orchestrator(_JuryPipelineMixin):
                     repo_root=str(self.git.repo), whole_text=_after)
             except Exception:  # noqa: BLE001 — the gate is best-effort
                 return None
-            if _val.passed and not (_val.features or {}).get(
-                    "coherence_repair_applied"):
+            if _val.passed and not (
+                    getattr(_val, "features", None) or {}
+            ).get("coherence_repair_applied"):
                 # R30-F1: own-bytes pass only — a coherence-repaired
                 # pass certified repaired text the beam does not carry.
                 return beam
