@@ -177,8 +177,22 @@ def decide(
     if broken:
         return PolicyDecision(
             "C", STOP,
-            [f"accepted unit(s) carry failing evidence: "
+            ["defects on accepted unit(s) — syntax/markers: "
              f"{', '.join(broken[:4])}"])
+    # RR33-03: obligations dropped on an ACCEPTED unit is a defect
+    # face, not a tier-A demotion — the fabric adapter has observed
+    # it PROOF-CONTRADICT since RR24-23 while this policy held the
+    # step at B: two contradictory decision events in one journal
+    # (acceptance_trust B/PROPOSE beside the EF8 trace's C/STOP) and
+    # a permanent shadow agrees: False. One verdict per evidence
+    # kind, both sides — the `broken` axiom: defects on accepted
+    # units are a stop.
+    dropped = [e.unit_id for e in evidence if e.obligations_dropped]
+    if dropped:
+        return PolicyDecision(
+            "C", STOP,
+            [f"required obligation(s) dropped on accepted unit(s): "
+             f"{', '.join(dropped[:4])}"])
 
     # RR27-07: the step-level test gate's EXPLICIT failure is hard
     # evidence of the same class — a D0/D1 resolution that breaks the

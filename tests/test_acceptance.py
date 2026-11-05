@@ -42,10 +42,14 @@ def test_rr27_07_failing_tests_stop_and_dropped_obligations_block_a():
     assert decide([mk()], tests_passed=True).decision == "AUTO_APPLY"
     assert decide([mk()], tests_passed=None).decision == "AUTO_APPLY"
 
-    # dropped obligations block Tier A — review decides (pre-fix: A)
+    # dropped obligations block Tier A — review decides (pre-fix: A).
+    # RR33-03 moved the law UP: the fabric adapter has observed
+    # obligations_dropped PROOF-CONTRADICT since RR24-23 while this
+    # policy held B — two contradictory decision events in one
+    # journal; one verdict per evidence kind, the defect axiom stops.
     d2 = decide([mk(warnings=[Mock(message="unmet obligation: x")])],
                 tests_passed=True)
-    assert d2.tier == "B" and d2.decision == "PROPOSE_FOR_REVIEW"
+    assert d2.tier == "C" and d2.decision == "STOP"
     # clean warnings do not block (control)
     assert decide([mk(warnings=[Mock(message="unrelated note")])],
                   tests_passed=True).decision == "AUTO_APPLY"

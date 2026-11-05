@@ -9616,28 +9616,19 @@ class Orchestrator(_JuryPipelineMixin):
             explanation=f"deterministic resolution via {result.rule} rule",
             provenance="deterministic_structural",
         )
-        # Rule-class-aware validation: rules that provably preserve structure
-        # (one_sided_change, disjoint_edits, etc.) use fast_verify (skip
-        # expensive syntax/AST validators). Rules that recombine or heuristically
-        # merge tokens/lines (token_disjoint, insertion_union, etc.) use FULL
-        # verify — their splices can introduce syntax errors that the cheap
-        # validators miss. This enforces the safety contract: "every deterministic
-        # candidate is validated before acceptance; a rejected candidate falls
-        # through to the LLM."
-        #
-        # Rules that PROVABLY preserve structure (safe to skip syntax check):
-        #   - take one side verbatim: one_sided_change, identical_sides, delete_side
-        #   - non-overlapping line splice: disjoint_edits, zealous_merge
-        #   - entity-level disjoint: entity_disjoint
-        #   - clean rename-vs-body partition: refactoring_aware_merge
-        #
-        # Rules that need FULL verify (recombinant/heuristic — can break syntax):
-        #   - token_disjoint: recombinant token splice
-        #   - mechanical_reapply_merge: heuristic anchor re-application
-        #   - partial_disjoint_merge: conservative core default relies on Phase B
-        #   - all union rules: insertion_union, list_union, dict_union, brace_union,
-        #     convergent_addition_merge, directive_union
-        #   - value resolution: text_value_resolution, dependency_version_resolution
+        # Rule-class-aware validation: rules that PROVABLY preserve
+        # structure (verbatim-side takes: one_sided_change,
+        # identical_sides, delete_side; non-overlapping splices:
+        # disjoint_edits, zealous_merge, entity_disjoint; the clean
+        # rename/body partition: refactoring_aware_merge) skip the
+        # expensive syntax/AST validators via fast_verify, enforcing
+        # the safety contract ("every deterministic candidate is
+        # validated before acceptance; a rejected one falls through
+        # to the LLM"). Recombinant/heuristic rules (token_disjoint's
+        # token splice, mechanical_reapply_merge's anchors,
+        # partial_disjoint_merge's Phase-B default, every union rule,
+        # value resolution) can introduce syntax errors the cheap
+        # validators miss — FULL verify.
         _STRUCTURE_PRESERVING_RULES = frozenset({
             "delete_side", "identical_sides", "one_sided_change",
             "disjoint_edits", "zealous_merge", "entity_disjoint",
@@ -15586,27 +15577,18 @@ class Orchestrator(_JuryPipelineMixin):
             resume_hint=f"git rebase --continue  # after reviewing {backup_ref}",
         )
         # Provenance-aware resurrection filtering (the session-level
-        # downgrades). RR-F-32: the OLD third arm here compared every
-        # flagged block against the FULL replayed blob with min-similarity
-        # coverage and downgraded when all blocks "matched" — but the
-        # replayed branch forked BEFORE onto's cleanup, so its blob
-        # carries the dead code BY DEFINITION: coverage read ~1.0 for
-        # every genuine resurrection and the stop guard was disabled for
-        # exactly the class it exists to catch (scan_resurrections' own
-        # convergent-add comment states the law: a resurrection's block
-        # came from base, so it appears verbatim in any side that didn't
-        # touch it — checking the full blob wrongly classifies every
-        # genuine resurrection as convergent). The correct rule — the
-        # block's lines were EXPLICITLY ADDED by replayed relative to
-        # the merge base — is ALREADY ENFORCED per block, upstream, by
-        # the scan's convergent-add filter (100% non-blank membership in
-        # _added_lines(base, replayed); a block explained that way never
-        # becomes a finding). A handler-side re-implementation could
-        # never fire true on a surviving finding, so the arm is REMOVED,
-        # not re-metricized: every finding that reaches this handler
-        # has already failed the replayed-added test, and the two
-        # SESSION-provenance downgrades below (resolved-file, takeover)
-        # are the legitimate explicit-choice classes.
+        # downgrades). RR-F-32: the OLD third arm compared every
+        # flagged block against the FULL replayed blob — but replayed
+        # forked BEFORE onto's cleanup, so coverage read ~1.0 for
+        # every genuine resurrection and the guard was disabled for
+        # exactly its class. The correct rule (the block was
+        # EXPLICITLY ADDED by replayed vs the merge base) is already
+        # enforced upstream by the scan's convergent-add filter
+        # (100% non-blank membership in _added_lines(base,
+        # replayed)); a handler-side re-implementation could never
+        # fire true on a surviving finding — the arm is REMOVED, not
+        # re-metricized. The two SESSION-provenance downgrades below
+        # (resolved-file, takeover) are the legitimate classes.
         _effective_policy = cfg.resurrection_policy
         if _effective_policy == "stop" and findings:
             _downgrade_reason: str | None = None
@@ -30483,6 +30465,15 @@ attach_brief_advisory(prompt, _brief, _window)
                             unit, context,
                             failures=failures, prev_candidate=prev_candidate,
                             pending_recovery=pending_recovery, attempt=retry_count,
+                            # RR33-04: the mirror must carry the draw's
+                            # recovery axis — the ladder's draw 2+ sends
+                            # the REDUCED-context build (halved budget,
+                            # cegis_recovery_rc.v1); a mirror without
+                            # the axis stored the full-context prompt
+                            # and the sent one became unrecoverable.
+                            recovery_reduced_context=(
+                                pending_recovery
+                                and recovery_retry_count >= 2),
                         )
                         # Post-construction oversized check: the pre-construction
                         # guard (_llm_oversized_for_window) measures only the
@@ -38892,6 +38883,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 _fab, _unit_ev = adapt_acceptance(
                     result.outcomes, step=result.step_index,
                     candidate_ref=_cand_ref,
+                    tests_passed=result.tests_passed,   # RR33-03
                     recorder=lambda et, payload: self.journal.emit(
                         et, payload, step_index=result.step_index))
                 _unit_ids = [e.unit_id for e in _unit_ev]
@@ -38929,7 +38921,13 @@ attach_brief_advisory(prompt, _brief, _window)
             self.journal.emit(
                 "accept_report_written",
                 {"path": str(report.relative_to(self.paths.repo_root)),
-                 "units": sum(1 for o in result.outcomes if o.accepted is not None)},
+                 # RR33-05: the same superseded filter the report
+                 # body, the policy, and the fabric adapter apply —
+                 # the tally and the staging read one source.
+                 "units": sum(
+                     1 for o in result.outcomes
+                     if o.accepted is not None
+                     and not getattr(o, "superseded", False))},
                 step_index=result.step_index,
             )
         except Exception as exc:  # noqa: BLE001 - advisory report; never block the rebase

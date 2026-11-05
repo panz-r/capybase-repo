@@ -89,7 +89,7 @@ def _unit_id(outcome) -> str:
 
 
 def adapt_acceptance(outcomes, *, step: int, candidate_ref,
-                     recorder=None) -> tuple:
+                     recorder=None, tests_passed=None) -> tuple:
     """One step's acceptance evidence as fabric acts.
     Returns (fabric, per_unit_evidence) — the UnitEvidence list so
     the parity gate can name units, not just counts."""
@@ -199,6 +199,23 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
                 independence_group=(f"disagreement:{step}:"
                                     f"{ev.unit_id}")),
                 claims=[key])
+    # RR33-03: the step-level tests gate's EXPLICIT failure — legacy
+    # tier C since RR27-07 with NO fabric record, so fabric_tier
+    # could re-derive A/AUTO_APPLY ABOVE the legacy stop (the exact
+    # fabric-above-legacy direction RR24-23's fix comment claims
+    # eliminated). One refuting record on every unit claim.
+    if tests_passed is False and unit_ev:
+        fab.observe(EvidenceRecord(
+            id=f"tests-failed:{step}",
+            producer="acceptance/tests_gate",
+            producer_version="s27",
+            subjects=(cand,),
+            assertion=("the step-level test gate explicitly failed"),
+            polarity=POLARITY_CONTRADICT,
+            evidence_class=CLASS_PROOF,
+            independence_group=f"tests:{step}"),
+            claims=[unit_claim_key(e.unit_id, cand)
+                    for e in unit_ev])
     return fab, unit_ev
 
 
