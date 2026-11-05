@@ -449,9 +449,13 @@ def _manifest_codec():
                 # RR33-22: RR22-18's family law at the transplant —
                 # hardcoded "\n" seeded bare LFs into CRLF manifests
                 # (mixed endings, git whitespace/safecrlf churn).
+                # R33RP-3 (RR33 review): the anchor's GAINED
+                # terminator is the file's own eol too — the bare
+                # "\n" mixed endings into a CRLF manifest exactly at
+                # the anchor line this branch exists to terminate.
                 _eol = "\r\n" if "\r\n" in text else "\n"
                 if not cand_lines[j].endswith("\n"):
-                    return (pos, pos, "\n" + item_stripped + _eol)
+                    return (pos, pos, _eol + item_stripped + _eol)
                 return (pos, pos, item_stripped + _eol)
         return None
 

@@ -343,7 +343,15 @@ def detect_resurrection(
                     base_span=(start, end),
                     coverage=round(cov, 4),
                     result_line_count=len(result_lines),
-                    block_line_count=len(lines),
+                    # RR33-10: the size gate's OWN measure — the raw
+                    # len(lines) let 37 blank/separator lines inflate
+                    # a 3-line dead function to "brought back 40
+                    # line(s)" (~13x), ranked blank-padded blocks
+                    # above code-dense ones in the largest-first
+                    # sorts, and inflated count-keyed calibration
+                    # features. The text keeps the raw lines; the
+                    # COUNT reports substance.
+                    block_line_count=_nonblank(lines),
                 )
             )
     findings.sort(key=lambda b: (b.block_line_count, b.coverage), reverse=True)

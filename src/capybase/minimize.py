@@ -264,6 +264,25 @@ def minimize_input(minimal_input: dict, predicate, *,
         raise ValueError(
             "minimal_input keys must all be strings (the JSON "
             "value space SA6's structured input lives in)")
+
+    def _check_keys(obj, path: str) -> None:
+        # RR33-37: the mixed-key guard covered TOP-LEVEL keys only —
+        # {"payload": {1: "x", "a": "y"}} passed the door and raised
+        # the unnamed deep TypeError from sorted() mid-shrink. Every
+        # dict level is the JSON value space.
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if not isinstance(k, str):
+                    raise ValueError(
+                        f"{path} keys must all be strings at every "
+                        "depth (the JSON value space SA6's structured "
+                        f"input lives in); got {type(k).__name__}")
+                _check_keys(v, f"{path}[{k!r}]")
+        elif isinstance(obj, (list, tuple)):
+            for i, v in enumerate(obj):
+                _check_keys(v, f"{path}[{i}]")
+
+    _check_keys(minimal_input, "minimal_input")
     oracle = _Oracle(predicate, max_calls)
     original = copy.deepcopy(minimal_input)
     if not oracle.verify(original, force=True):

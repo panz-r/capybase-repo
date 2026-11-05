@@ -105,10 +105,15 @@ class ReplayResidual:
 
 def _framed(*fields) -> str:
     """RF-696 (RR31-14's law, extracted): ONE framing form for every
-    identity-signature field list — chr(31) between fields, so a
-    field containing the separator (or the ':' the ad-hoc forms
-    used) can never shift a boundary and collide two distinct
-    identities on one plan_id."""
+    identity-signature field list — chr(31) between fields. RR33-12:
+    the ACTUAL guarantee is collision-freedom against the ':' the
+    ad-hoc forms used and any field that does not itself contain
+    chr(31) — a field carrying the separator still shifts a boundary
+    (framed("a\\x1fb", "c") == framed("a", "b\\x1fc")); every current
+    caller's fields are structurally separator-free (enums, oids,
+    numbers). The embedding-PROOF form is length-prefixing
+    (sibling_benchmark/escalation_snapshot) — adopt it here only if
+    a field ever gains free-text content."""
     return chr(31).join(str(f) for f in fields)
 
 

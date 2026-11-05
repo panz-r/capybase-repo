@@ -873,7 +873,13 @@ def _import_codec():
                 dest_stripped = dest_line.rstrip("\r\n")   # RR33-17
                 for i, ln in enumerate(lines):
                     if ln.rstrip("\r\n") == dest_stripped:
-                        ending = "\n" if ln.endswith("\n") else ""
+                        # R33RP-2 (RR33 review): the replacement keeps
+                        # the destination's OWN ending — the hardcoded
+                        # "\n" left the one line the primitive touches
+                        # LF-terminated inside a CRLF file (the family
+                        # EOL law the same round landed at the
+                        # manifest sibling, RR33-22).
+                        ending = ln[len(ln.rstrip("\r\n")):]
                         start = sum(len(l) for l in lines[:i])
                         self.edit_strings.append(new_line.strip())
                         self.closed_paths.append("::".join(leaf.path))
@@ -881,7 +887,7 @@ def _import_codec():
                             " ".join(item.split()))   # RR33-23
                         self._closed_leaves.append(leaf)
                         return (start, start + len(ln),
-                                new_line.rstrip("\n") + ending)
+                                new_line.rstrip("\r\n") + ending)
                 return None  # destination vanished — unresolved
             # ...fall back to a separate line adjacent to the destination.
             result = _add_separate_use_line(dest_line, [leaf], text)
@@ -897,7 +903,19 @@ def _import_codec():
                 if ln.rstrip("\r\n") == dest_stripped:
                     pos = sum(len(l) for l in lines[:i + 1])
                     pos = min(pos, len(text))
-                    line_text = added[0] + "\n" if added else ""
+                    # R33RP-2: the inserted line rides the file's OWN
+                    # ending (the destination's), and a destination
+                    # without its terminator gains one FIRST — RR16-20's
+                    # no-fusion law at this leg's EOF shape ("use
+                    # a;use c;" glued mid-line pre-fix).
+                    _end = ln[len(ln.rstrip("\r\n")):]
+                    if not _end:
+                        _end = "\r\n" if "\r\n" in text else "\n"
+                        line_text = (_end + added[0] + _end
+                                     if added else "")
+                    else:
+                        line_text = (added[0] + _end
+                                     if added else "")
                     self.edit_strings.extend(added)
                     self.closed_paths.append("::".join(leaf.path))
                     self.closed_lines.append(

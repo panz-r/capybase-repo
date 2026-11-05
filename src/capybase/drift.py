@@ -65,7 +65,13 @@ class DriftReport:
 
     @property
     def is_drift(self) -> bool:
-        return bool(self.regressed_tests) and self.mechanism != "deterministic"
+        # RR33-31: "none" (an escalated, no-outcome step) is in the
+        # advisory gate with deterministic — there was no resolution
+        # to drift from — but it never feeds pre_existing below, so
+        # regressions observed on escalated steps can no longer
+        # launder a prior LLM step's regression out of the totals.
+        return bool(self.regressed_tests) and self.mechanism not in (
+            "deterministic", "none")
 
     def render(self) -> str:
         n = len(self.regressed_tests)
@@ -121,7 +127,9 @@ class DriftMonitor:
         Returns the :class:`DriftReport` (appended to history), or None when the
         monitor is inactive. The caller journals the report when
         ``report.is_drift`` is True. ``mechanism`` must be one of
-        ``"deterministic"``, ``"llm"``, ``"mixed"``.
+        ``"deterministic"``, ``"llm"``, ``"mixed"``, or ``"none"``
+        (RR33-31: an escalated no-outcome step — never fires the
+        advisory and never feeds ``pre_existing``).
         """
         if not self._active:
             return None
@@ -140,8 +148,13 @@ class DriftMonitor:
 
     @property
     def total_regressions(self) -> int:
-        """Total regressions across model-produced steps this session.
+        """Total regressions across non-deterministic steps this session.
 
+        RR33-31: the set is ``llm``/``mixed`` plus escalated ``none``
+        steps — the accumulated tree still carries the prior model
+        edits, so a fresh regression there is counted, never
+        laundered (an escalated observation must not erase what an
+        earlier model step broke).
         Deterministic steps are excluded: a regression observed after a
         verbatim replay was not caused by the replay (it pre-existed on the
         base), so it does not count toward LLM-induced drift. RR17-29

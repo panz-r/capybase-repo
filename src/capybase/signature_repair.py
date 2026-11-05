@@ -110,13 +110,22 @@ def extract_signature_gaps(
     _want_base = target_path.replace("\\", "/").split("/")[-1] \
         if target_path else ""
     for msg in messages or []:
-        m_loc = _LOCATION_RE.search(msg or "")
-        loc_path = m_loc.group(1) if m_loc else ""
-        line = int(m_loc.group(2)) if m_loc else None
-        if _want_base and loc_path:
-            loc_base = loc_path.replace("\\", "/").split("/")[-1]
-            if loc_base != _want_base:
-                continue
+        # RR33-33: ALL locations, not the first — gcc's include-chain
+        # preamble emits several `path:line:col:` blocks per message,
+        # and the single-search form either discarded the TARGET's
+        # real diagnostic line on a basename mismatch or stamped a
+        # same-basename preamble's line on every identifier. The
+        # DIAGNOSTIC's own location is the LAST of the matching ones.
+        _locs = [
+            (m.group(1), int(m.group(2)))
+            for m in _LOCATION_RE.finditer(msg or "")]
+        if _want_base and _locs:
+            _locs = [
+                (p, ln) for p, ln in _locs
+                if p.replace("\\", "/").split("/")[-1] == _want_base]
+            if not _locs:
+                continue          # none of them is the file under repair
+        loc_path, line = _locs[-1] if _locs else ("", None)
         for pat in (_NOT_DECLARED_RE, _NO_MEMBER_RE):
             for m in pat.finditer(msg or ""):
                 key = (m.group(1), line)
@@ -208,16 +217,24 @@ def inject_declaration(
         if re.search(r"\b" + re.escape(identifier) + r"\b", lines[idx]):
             target = idx
     if target is None:
-        # Fallback: first line that names the identifier in a non-comment
-        # position and is not itself a declaration (inserting before the
-        # declaration would be nonsense). Keeps the arm usable when the
-        # diagnostic's path prefix shifts line numbers (coherence repairs
-        # rewrote the buffer).
+        # Fallback: first line that names the identifier in a
+        # non-comment position and is not itself a declaration
+        # (inserting before the declaration would be nonsense).
+        # Keeps the arm usable when the diagnostic's path prefix
+        # shifts line numbers (coherence repairs rewrote the
+        # buffer). RR33-34: the search runs on MASKED lines — the
+        # raw form counted trailing-comment and string-literal
+        # mentions as code, so a mis-aimed injection memoized a
+        # false gate-decline for the (identifier, decl) pair even
+        # at the correct site.
+        from capybase.adapters.string_lexer import (
+            blank_strings_and_comments as _blank)
         for i, line in enumerate(lines):
             s = line.strip()
             if s.startswith("//") or s.startswith("*"):
                 continue
-            if (re.search(r"\b" + re.escape(identifier) + r"\b", line)
+            masked = _blank(line, "c")   # the gcc/C++ diagnostic class
+            if (re.search(r"\b" + re.escape(identifier) + r"\b", masked)
                     and not pat.match(line)):
                 target = i
                 break

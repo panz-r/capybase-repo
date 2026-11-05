@@ -71,7 +71,7 @@ from capybase.cluster_repair import (
 #: itself verifies nothing (the vacuous pass, at source level).
 _TRANSPLANT_SUPPRESSIONS = tuple(_SUPPRESSION_TOKENS) + (
     "pytest.skip", "pytest.xfail", "pytest.mark.skipif", "skipif",
-    "#[ignore]",
+    "pytest.exit", "#[ignore]", "GTEST_SKIP", "SKIP();",
 )
 
 _SUPPORTED_LANGUAGES = ("python", "rust", "c")
@@ -520,9 +520,14 @@ class TestTransplantPlan:
 
 #: statements whose INTRODUCTION makes every assertion downstream
 #: pass vacuously (a silent exit mid-test is a skip in disguise —
-#: ``raise`` stays allowed: an abort fails loudly, never lies)
+#: ``raise`` stays allowed: an abort fails loudly, never lies).
+#: RR33-32: the QUALIFIED spellings — std::process::exit(0) hid
+#: behind "std" under the no-::-split law, and pytest.exit(...) /
+#: GTEST_SKIP(); dodged both the prefixes and the suppression
+#: tokens, laundering vacuous passes into accepted transplants.
 _EARLY_EXIT_PREFIXES = ("return", "exit", "quit", "sys.exit",
-                        "os._exit")
+                        "os._exit", "process::exit", "std::process::"
+                        "exit", "pytest.exit")
 
 
 def _statements(text: str, language: str | None = None) -> list:

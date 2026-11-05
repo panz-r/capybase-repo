@@ -285,6 +285,18 @@ class GitBackend:
         oid = res.stdout.strip()
         return oid or None
 
+    def symbolic_ref(self, ref: str) -> str:
+        """The ref's symbolic full name (``heads/main`` →
+        ``refs/heads/main``); EMPTY when the spelling is not a ref
+        (a peeled oid, a commit expression — RR33-35's alias gate
+        distinguishes branch aliases from the up-to-date no-op)."""
+        res = self._run(
+            ["rev-parse", "--symbolic-full-name", ref],
+            what="rev-parse --symbolic-full-name")
+        if not res.ok:
+            return ""
+        return (res.stdout or "").strip()
+
     def is_ancestor(self, maybe_ancestor: str, descendant: str) -> bool:
         """True if ``maybe_ancestor`` is an ancestor of ``descendant``.
 

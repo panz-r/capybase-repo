@@ -169,9 +169,18 @@ def _ensure_series_objects(source_repo, base_sha, upstream_sha,
     # env-overridable wall breaching into the named refusal the
     # failure branch below already carries.
     import os as _os
+    import math as _math
     try:
         _fetch_wall = float(_os.environ.get(
             "CAPYBASE_PROMISOR_FETCH_WALL", "300"))
+        # RR33-30: float() catches only ValueError — inf/nan escaped
+        # as OverflowError/TypeError from subprocess.run's timeout,
+        # crashing materialize_series_context before its fallback;
+        # 0 silently REMOVED the wall RR28-12 built. Non-finite or
+        # non-positive reads as the documented default (RR33-07's
+        # clamp form).
+        if not _math.isfinite(_fetch_wall) or _fetch_wall <= 0:
+            _fetch_wall = 300.0
     except ValueError:
         _fetch_wall = 300.0
     try:

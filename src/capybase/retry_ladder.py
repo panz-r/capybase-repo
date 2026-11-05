@@ -12,9 +12,10 @@ renderers. Each attempt gets a profile variant; the axes rotate:
   attempt 2: output_layout changed (JSON_V6 ↔ MARKDOWN_CODE)
   attempt 3: instruction_position changed (BOTTOM ↔ TOP_HEAVY)
   attempts 4+: the cumulative corners (RR17-58) — so+ol, so+ip,
-  ol+ip, so+ol+ip, base, then the cycle wraps (all 8 palette
-  corners before any repeat; no two consecutive attempts share
-  a presentation)
+  ol+ip, so+ol+ip, then the cycle wraps (RR23-35: the SEVEN
+  non-base corners before any repeat — the BASE presentation is
+  never re-served as a retry corner; no two consecutive attempts
+  share a presentation)
 """
 from __future__ import annotations
 

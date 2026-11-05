@@ -12856,7 +12856,9 @@ class Orchestrator(_JuryPipelineMixin):
     def _step_mechanism(self, result: "StepResult") -> str:
         """The coarse resolution class of a step's accepted outcomes.
 
-        Returns ``"deterministic"``, ``"llm"``, or ``"mixed"`` — the mechanism
+        Returns ``"deterministic"``, ``"llm"``, ``"mixed"``, or
+        ``"none"`` (no accepted outcomes — RR33-31's escalated
+        stamp) — the mechanism
         gate for the behavioral drift detector (drift-review immediate action
         #1). A deterministic step (exact-history reuse, structural union, brace
         repair, test-gated side pick, combination search, block capture) is a
@@ -12871,10 +12873,13 @@ class Orchestrator(_JuryPipelineMixin):
             if o.accepted is not None and not getattr(o, "superseded", False)
         ]
         if not provs:
-            # No accepted outcomes (e.g. escalated) — treat as deterministic so
-            # the step cannot spuriously fire drift (there was no resolution to
-            # drift from).
-            return "deterministic"
+            # No accepted outcomes (escalated) — RR33-31: their own
+            # mechanism. The old "deterministic" stamp let drift's
+            # pre_existing collect regressions observed on ESCALATED
+            # steps, laundering a prior LLM step's regression out of
+            # total_regressions; "none" neither fires the advisory
+            # (no resolution to drift from) nor feeds pre_existing.
+            return "none"
         from capybase.provenance import LLM_PROVENANCES, base_provenance
 
         # RR29-82: decorated stamps ("plain_llm+intent_coverage",

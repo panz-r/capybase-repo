@@ -330,7 +330,8 @@ def resolve_provider(
             "  1. --provider NAME        (a JSON under "
             f"{providers_dir(config_dir)}/; see `capybase provider list`)\n"
             "  2. CAPYBASE_PROVIDER=NAME (same lookup via environment)\n"
-            "  3. explicit --base-url URL --model ID flags\n"
+            "  3. CAPYBASE_BASE_URL=URL CAPYBASE_MODEL=ID (per-field "
+            "environment override)\n"
             "Provider files live OUTSIDE the repository; hosts and IPs are "
             "never tracked in repo code (a pre-commit hook enforces this)."
         )

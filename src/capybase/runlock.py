@@ -192,6 +192,26 @@ def _acquire_lock_file(repo: str | Path) -> bool:
             except FileExistsError:
                 if live_lock(repo) is not None:
                     return False  # a live run won the race
+                # RR33-29: distinguish PROVABLY stale (parseable and
+                # not live — live_lock's own verdict above — evict)
+                # from a MID-WRITE lock (unparseable, non-empty,
+                # young — the winner may still be writing; evicting
+                # it let two concurrent runs mutate one worktree
+                # under a lock that reported success to both). An
+                # unparseable lock evicts only when EMPTY and older
+                # than a grace window (a crashed pre-write create).
+                try:
+                    json.loads(p.read_text(encoding="utf-8"))
+                    _parseable = True
+                except (OSError, json.JSONDecodeError):
+                    _parseable = False
+                if not _parseable:
+                    try:
+                        _st = p.stat()
+                    except OSError:
+                        return False
+                    if _st.st_size > 0 or (time.time() - _st.st_mtime) < 5.0:
+                        return False
                 try:
                     p.unlink()    # stale — evict, retry once
                 except OSError:

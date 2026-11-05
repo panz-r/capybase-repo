@@ -217,12 +217,27 @@ def _check_not_self_rebase(git: "GitBackend", target: str) -> PreflightCheck:
     # guard and a self-rebase began (probe: '@' and
     # 'refs/heads/main' passed while HEAD/main were blocked).
     cur = git.current_branch() or ""
+    # RR33-35 (calibrated against RR16-64's pinned law): an ALIAS
+    # that SYMBOLICALLY names the current branch blocks — heads/main
+    # and friends — but plain resolved-OID equality may NOT block: a
+    # freshly-cut branch shares the upstream's OID and that shape is
+    # the up-to-date no-op, not a self-rebase (RR16-64's probe). An
+    # oid-coincident DIFFERENTLY-NAMED target passes with the
+    # HONEST detail (the old pass text "target differs from current
+    # HEAD" was false exactly here).
     self_targets = {"HEAD", "@"} if not cur else {
         "HEAD", "@", cur, f"refs/heads/{cur}"}
-    if target in self_targets:
+    if target in self_targets or (
+            cur and git.symbolic_ref(target) == f"refs/heads/{cur}"):
         return PreflightCheck(
             name="not-self-rebase", ok=False, blocking=True,
             detail=f"target {target!r} is the current branch; rebasing onto itself is a no-op",
+        )
+    if target_oid == head_oid:
+        return PreflightCheck(
+            name="not-self-rebase", ok=True, blocking=True,
+            detail="target resolves to the current HEAD (the "
+                   "up-to-date no-op shape)",
         )
     return PreflightCheck(
         name="not-self-rebase", ok=True, blocking=True,

@@ -192,6 +192,27 @@ def propose_list_union(
             union.append(l)
             seen.add(n)
 
+    # R33RP-1 (RR33 review — RR33-21's second half, skipped in the
+    # round): current_entries counted the FILE-GLOBAL distinct set,
+    # so a name legitimately under two sections still undercounted
+    # the journal's current side while the merge (post-RR33-21)
+    # carries both. The honest count is per-section first
+    # occurrences over cur_lines — the union loop's own measure of
+    # current's lines (an addition can never displace one: the
+    # pre-filter drops any addition sharing a norm with ANY current
+    # line, so a current line drops only behind another current
+    # line of the same section).
+    _c_seen: set[str] = set()
+    _c_entries = 0
+    for l in cur_lines:
+        _n = _norm(l)
+        if not _n:
+            _c_seen.clear()
+            continue
+        if _n not in _c_seen:
+            _c_seen.add(_n)
+            _c_entries += 1
+
     return ListUnionResult(
         # RR22-06: the trailing newline follows EITHER side's POSIX
         # ending — never silently dropped when current was empty and
@@ -201,6 +222,6 @@ def propose_list_union(
         nl.join(union) + (nl if (current.endswith("\n")
                                  or replayed.endswith("\n")) else ""),
         None,
-        current_entries=len(cur_set),
+        current_entries=_c_entries,
         replayed_entries=len(rep_adds),
     )

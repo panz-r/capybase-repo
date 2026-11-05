@@ -240,8 +240,12 @@ def _item_codec():
             # mid-line at EOF, certified APPLIED by a local_validity
             # that is literally `return True`. Prepend the newline
             # when the insertion point doesn't follow one.
+            # R33RP-3 (RR33 review): the separator is the file's OWN
+            # eol — a hardcoded "\n" left a bare LF inside a CRLF
+            # file (the RR33-22 law this guard's sibling states).
             if pos > 0 and not text[:pos].endswith(("\n", "\r")):
-                insertion = "\n" + insertion
+                insertion = (
+                    ("\r\n" if "\r\n" in text else "\n") + insertion)
             self.edit_notes.append(
                 f"insert {item_name_str} before line {container_close_line}")
             return (pos, pos, insertion)

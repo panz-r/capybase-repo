@@ -248,9 +248,12 @@ def test_rr16_64_up_to_date_is_not_a_self_rebase(tmp_path):
     subprocess.run(["git", "checkout", "-q", "-b", "feature/auth"],
                    cwd=repo, check=True)
     gb = GitBackend(repo)
-    # the victim: up-to-date branch onto its upstream (same OID)
+    # the victim: up-to-date branch onto its upstream (same OID).
+    # RR33-35 moved the DETAIL wording: "target differs from current
+    # HEAD" was FALSE for exactly this shape — the honest text names
+    # the up-to-date no-op.
     r = _check_not_self_rebase(gb, "main")
-    assert r.ok and "target differs" in r.detail
+    assert r.ok and "up-to-date" in r.detail
     # the true self-rebase shapes still refuse
     assert not _check_not_self_rebase(gb, "feature/auth").ok
     assert not _check_not_self_rebase(gb, "HEAD").ok
