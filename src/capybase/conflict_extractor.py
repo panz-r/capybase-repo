@@ -321,9 +321,27 @@ class ConflictExtractor:
         """
         for u in units:
             try:
-                d = direction(
-                    u.base.text or "", u.current.text or "", u.replayed.text or ""
-                )
+                # RR32-08: classify at the grain the consumer rules
+                # use. Marker units bind the WHOLE-FILE base with
+                # block-region sides, so direction(whole_base, block,
+                # block) counts every base line the block lacks as
+                # deleted and stashes junk — a verbatim-base block
+                # read modify_delete/current-deleted while the
+                # resolver's delete_side rule, preferring the diff3
+                # hunk, saw no deletion (block-capture's gate engaged
+                # on the contradiction; the bundle annotated the
+                # wrong side as DELETED). Prefer the refined triple
+                # when present — the same refinement the resolver
+                # prefers; without it both seats read the same raw
+                # texts (whole-file units: already the right grain).
+                _ref = u.refined_sides
+                if _ref is not None:
+                    _cur, _base, _rep = _ref
+                else:
+                    _cur = u.current.text or ""
+                    _base = u.base.text or ""
+                    _rep = u.replayed.text or ""
+                d = direction(_base, _cur, _rep)
                 u.structural_metadata["merge_direction"] = {
                     "kind": d.kind,
                     "current": d.current,
