@@ -2848,6 +2848,41 @@ def _declaration_line_idx(
     return None
 
 
+def _linker_definition_evidence(sym: str, side_texts) -> bool:
+    """RR31-05: does any pristine side carry DEFINITION evidence for a
+    linker-reported symbol? The old ``\b{sym}\b`` occurrence test let a
+    side that merely CALLS (or mentions in a comment) the symbol flag
+    merge-attribution — rejecting on linker infra the excuse arm was
+    built to grant. The bar mirrors the module family's rest-evidence
+    law: ``_extract_definition_names`` with the ;-terminated
+    DECLARATIONS dropped, plus the demangled-chain spellings (the
+    capture keeps ``Foo::bar``; the outermost class rides as a second
+    candidate — a dropped class definition mints undefined refs to
+    every method)."""
+    from capybase.structural_resolver import (
+        _extract_definition_names as _eln)
+    cands = {sym}
+    if "::" in sym:
+        cands.add(sym.split("::", 1)[0])
+    for txt in side_texts or ():
+        names = _eln((txt or "").split("\n"))
+        defs = [ln for ln in names.values()
+                if not ln.rstrip().endswith(";")]
+        if any(n in cands for n in names
+               if not names[n].rstrip().endswith(";")):
+            return True
+        for c in cands:
+            if "::" in c and re.search(rf"\b{re.escape(c)}\b",
+                                       "\n".join(defs)):
+                return True
+        outer = next((c for c in cands if "::" not in c), None)
+        if (outer and re.search(
+                rf"\b(?:class|struct|enum)\s+{re.escape(outer)}\b[^;]*\{{",
+                txt or "")):
+            return True
+    return False
+
+
 def _brace_depths(lines: list[str]) -> list[int]:
     """Depth AFTER each line (string/comment masked); 0 = outside any
     block — the file's top level."""
@@ -2929,9 +2964,18 @@ def hoist_local_declaration(
             # use, the use lives in a sibling block. Decline: a move
             # that narrows scope is not the neutrality the rung
             # claims ("a move, not an insert").
+            # RR31-03: count braces on MASKED lines — the module's
+            # own depth authority (_same_function's _brace_depths four
+            # calls up) — a string-literal brace ('char* s = "{";')
+            # inflated the raw series so a REAL scope dip between the
+            # destination and a later use read open: the hoist
+            # narrowed scope, the later use went undeclared, and the
+            # repaired text failed compile on the rung's own watch.
+            _mlines = _mask_strings_and_comments(
+                "\n".join(lines), "cpp").split("\n")
             _depths: list[int] = []
             _d = 0
-            for _dl in lines:
+            for _dl in _mlines:
                 _depths.append(_d)
                 _d += _dl.count("{") - _dl.count("}")
             _D = _depths[i]
@@ -4617,7 +4661,15 @@ def _try_repair_struct_semicolon(text: str, error_msg: str):
         j -= 1
     if j < 0 or j >= len(lines):
         return None
-    lines[j] = lines[j].rstrip() + ";"
+    # RR31-19: insert after the BRACE POSITION, not raw EOL — the
+    # masked anchor binds j but the raw append put the ';' INSIDE a
+    # trailing comment ('} // S' -> '} // S;'), leaving the struct
+    # unterminated on a reparse-unchanged cause: a wasted round and
+    # the escalation citing a repair that changed nothing. The mask
+    # preserves offsets, so the masked line's trailing '}' index IS
+    # the raw brace's index; splice there.
+    _k = len(masked[j].rstrip()) - 1
+    lines[j] = lines[j][:_k + 1] + ";" + lines[j][_k + 1:]
     return "\n".join(lines)
 
 
@@ -6173,8 +6225,36 @@ def _c_rawline_dupes(text: str):
     import re as _re_dd
     mask = _mask_strings_and_comments(text, "c")
     lines = mask.split("\n")
+
+    def _scrub_annotations(ln: str) -> str:
+        # RR31-27: RR30-46's '(' exclusion made annotated aggregate
+        # definitions INVISIBLE to both branches — the name group
+        # caught '__attribute__' and the parameter-list guard died on
+        # the following '('. Scrub GCC/MSVC annotation spans (one
+        # BALANCED paren group each) before matching: the tag name
+        # surfaces, and a real parameter list still excludes.
+        while True:
+            _k = next((ln.find(w) for w in ("__attribute__", "__declspec")
+                       if ln.find(w) >= 0), -1)
+            if _k < 0:
+                return ln
+            _o = ln.find("(", _k)
+            if _o < 0:
+                return ln[:_k] + " "
+            _d = 0
+            for _p in range(_o, len(ln)):
+                if ln[_p] == "(":
+                    _d += 1
+                elif ln[_p] == ")":
+                    _d -= 1
+                    if _d == 0:
+                        ln = ln[:_k] + " " + ln[_p + 1:]
+                        break
+            else:
+                return ln   # unbalanced: leave the line alone
     counts: dict[str, list[int]] = {}
     for _i, _ln in enumerate(lines, start=1):
+        _ln = _scrub_annotations(_ln)
         # RR30-46: the header pattern excludes '(' — a parameter list
         # names a FUNCTION whose return type is the tag
         # (struct Config *config_new(void): the name group caught
@@ -7940,14 +8020,29 @@ def _parse_cc_error_path(msg: str) -> tuple[str | None, int | None]:
     return (None, None)
 
 
-def _cc_parent_parts(p: Path) -> tuple:
+def _cc_parent_parts(p: Path, *, _resolve: bool = False) -> tuple:
     """RR30-44: the parent's normalized component tail — absolute
     roots, drive letters, '.' and leading '..' legs dropped, so a
     suffix comparison sees through CMake/out-of-tree ABSOLUTE
     spellings (/repo/src vs src) and subdir-build ../-relative ones
-    (../src vs src)."""
+    (../src vs src). RR31-29: the tail is also CASE-FOLDED and the
+    parent runs through realpath FIRST (exists-tolerant — resolves
+    the symlinked build-tree prefixes that exist, textual otherwise):
+    a diagnostic printed through `Src/net.c` while the conflict path
+    is `src/net.c`, or through a symlinked parent, defeated the
+    byte-equal suffix comparison and read as "sibling" — excusing
+    the merge's own error, the wrong-accept class this law closed.
+    The fold errs strict: a false "conflict" is a false alarm, the
+    lesser evil (the fix's own claim)."""
     import os.path as _op
-    parts = _op.normpath(str(p.parent)).replace("\\", "/").split("/")
+    _parent = str(p.parent)
+    if _resolve:
+        try:
+            _parent = _op.realpath(_parent)
+        except Exception:  # noqa: BLE001 — textual on resolution fault
+            pass
+    parts = (_op.normpath(_parent).replace("\\", "/").lower()
+             .split("/"))
     tail: list[str] = []
     for comp in parts:
         if comp in ("/", "", "."):
@@ -7968,12 +8063,19 @@ def _cc_same_directory(a: Path, b: Path) -> bool:
     a normalized match with equal stems is the conflict file (a false
     'conflict' is a false alarm, the lesser evil next to excusing the
     error the gate exists to catch)."""
-    pa, pb = _cc_parent_parts(a), _cc_parent_parts(b)
-    if pa == pb:
-        return True
-    shorter, longer = sorted((pa, pb), key=len)
-    return longer[len(longer) - len(shorter):] == shorter if shorter \
-        else True
+    def _suffix(x: tuple, y: tuple) -> bool:
+        if x == y:
+            return True
+        shorter, longer = sorted((x, y), key=len)
+        return longer[len(longer) - len(shorter):] == shorter if shorter \
+            else True
+    # spelling tails first (RR30-44's law, case-folded); the
+    # realpath-resolved tails are the SYMLINK alternative (RR31-29) —
+    # resolution is CWD-relative for relative spellings, so it only
+    # ever WIDENS acceptance when both sides resolve to one directory
+    return (_suffix(_cc_parent_parts(a), _cc_parent_parts(b))
+            or _suffix(_cc_parent_parts(a, _resolve=True),
+                       _cc_parent_parts(b, _resolve=True)))
 
 
 def _cc_attribution(msg: str, conflict_path: str) -> str | None:
@@ -9162,20 +9264,25 @@ class VerificationEngine:
                                     # (the missing-deps class the arm
                                     # was built for).
                                     import re as _re_link
+                                    # RR31-05: the evidence bar is a
+                                    # DEFINITION in a pristine side —
+                                    # see _linker_definition_evidence
+                                    # (module level) for the law.
                                     _drop_syms = set()
                                     for _m_l in _re_link.finditer(
-                                        r"undefined reference to [`'](\w+)", 
+                                        r"undefined reference to "
+                                        r"[`']([A-Za-z_]\w*(?:::\w+)*)",
                                         "\n".join(err_lines),
                                     ):
                                         _sym = _m_l.group(1)
-                                        _pat_l = re.compile(
-                                            rf"\b{re.escape(_sym)}\b")
-                                        for _side_txt in (
-                                            pristine_side_texts or ()
-                                        ):
-                                            if _pat_l.search(_side_txt):
-                                                _drop_syms.add(_sym)
-                                                break
+                                        _cands = {_sym}
+                                        if "::" in _sym:
+                                            _cands.add(
+                                                _sym.split("::", 1)[0])
+                                        if _linker_definition_evidence(
+                                                _sym,
+                                                pristine_side_texts or ()):
+                                            _drop_syms.add(_sym)
                                     if _drop_syms:
                                         syntax_ok = False
                                         msg = (
@@ -10335,7 +10442,13 @@ class VerificationEngine:
         # the check must not fire (pristine-side verifications — F1 takeovers,
         # compile-clean side probes — were falsely vetoed on exactly this:
         # 29 sqlite cases carry such patterns and the ORACLE itself has one).
-        baseline_keys: set[tuple[str, str]] = set()
+        # RR31-25: the suppression is OCCURRENCE-COUNTED (the
+        # multiset doctrine the comment below cites) — the key-SET
+        # suppressed EVERY future occurrence of a pair the baseline
+        # carried (twice = forever): a baseline legally carrying two
+        # block-scoped copies hid a merge-ADDED third, the "both
+        # sides concatenated" shape the check exists to catch.
+        baseline_counts: dict[tuple[str, str], int] = {}
         if original:
             baseline_text = (
                 _blank_markers(original, language or "python")
@@ -10365,10 +10478,16 @@ class VerificationEngine:
                     _raw_b = _c_rawline_dupes(baseline_text) or []
                     baseline_dupes = (list(baseline_dupes or [])
                                       + _raw_b) or None
-            if baseline_dupes:
-                baseline_keys = {(d[0], d[1]) for d in baseline_dupes}
-        # Filter out pre-existing duplicates.
-        new_dupes = [(k, n, r) for k, n, r in dupes if (k, n) not in baseline_keys]
+            for _bk, _bn, _brows in (baseline_dupes or []):
+                _bkey = (_bk, _bn)
+                # RR30-49's parser+raw UNION can list a key twice —
+                # the count is the max rows any listing carried.
+                baseline_counts[_bkey] = max(
+                    baseline_counts.get(_bkey, 0), len(_brows or []))
+        # Filter out pre-existing duplicates: a finding flags only
+        # when the whole carries MORE occurrences than the baseline.
+        new_dupes = [(k, n, r) for k, n, r in dupes
+                     if len(r) > baseline_counts.get((k, n), 0)]
         features["duplicate_definition_count"] = len(new_dupes)
         for kind, name, rows in new_dupes:
             # The leading row is the FIRST definition; the message leads with
@@ -10446,6 +10565,7 @@ class VerificationEngine:
         # doctrine the duplicate validator's fingerprint_counts uses:
         # a kind is pre-existing only up to the baseline's COUNT of it.
         baseline_counts: dict[tuple[str, str], int] = {}
+        baseline_lines: dict[tuple[str, str], set[int]] = {}
         if original:
             baseline_text = (
                 _blank_markers(original, language or "python")
@@ -10454,13 +10574,31 @@ class VerificationEngine:
             for _f, _k, _l in (baseline_findings or []):
                 baseline_counts[(_f, _k)] = \
                     baseline_counts.get((_f, _k), 0) + 1
+                baseline_lines.setdefault((_f, _k), set()).add(_l)
+        # RR31-26: occurrence identity is the finding's OWN LINE, not
+        # its file-order ordinal — the ordinal walk suppressed the
+        # first baseline_count occurrences regardless of whose they
+        # were: a merge-introduced stacked return PRECEDING the
+        # pre-existing dead line was suppressed and the untouched
+        # baseline line flagged (half fail-alarm, half fail-open).
+        # Line-matching findings are pre-existing by identity; an
+        # EXCESS count (whole above baseline) flags the non-matching
+        # occurrences first — a pure line SHIFT (equal counts, no
+        # line match) still suppresses (RR29-12's protection).
         _kept: list = []
-        _seen: dict[tuple[str, str], int] = {}
+        _per_key: dict[tuple[str, str], list] = {}
         for f in findings:
-            key = (f[0], f[1])
-            _seen[key] = _seen.get(key, 0) + 1
-            if _seen[key] > baseline_counts.get(key, 0):
-                _kept.append(f)      # occurrence ABOVE the baseline's
+            _per_key.setdefault((f[0], f[1]), []).append(f)
+        for _key, _fs in _per_key.items():
+            _excess = len(_fs) - baseline_counts.get(_key, 0)
+            if _excess <= 0:
+                continue
+            _bl = baseline_lines.get(_key, set())
+            _unmatched = [f for f in _fs if f[2] not in _bl]
+            _matched = [f for f in _fs if f[2] in _bl]
+            _flag = (_unmatched[:_excess] if len(_unmatched) >= _excess
+                     else _unmatched + _matched[:_excess - len(_unmatched)])
+            _kept.extend(_flag)
         findings = _kept
         features["unreachable_code_count"] = len(findings)
         for funcname, term_kind, line in findings:

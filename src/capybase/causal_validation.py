@@ -809,8 +809,20 @@ def classify_delta(baseline: ValidationEvidence | None,
            and dd.fingerprint in _cand_root_fps
            for dd in rep.deltas):
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
-    elif (not _cand_root_fps and cand_counts
+    elif (cand_counts
               and base.outcome is ValidatorOutcome.PASS):
+        # RR31-28: the arm's gate is NO NEW ROOT FINGERPRINTS, not
+        # the absence of all root fingerprints — the first arm above
+        # already brands NEW/ESCALATED root fps, so reaching here
+        # means none exist. The old `not _cand_root_fps` gate let
+        # ANY root-role diagnostic defeat the arm, including a
+        # PRE-EXISTING warning the baseline also carried (gcc/rustc
+        # heads mint warnings ROLE_ROOT): the candidate FAILED a
+        # validator the baseline PASSED with its only parseable NEW
+        # evidence demoted to derivative-role — and having MORE
+        # (unattributable) evidence yielded the SOFTER verdict
+        # (NO_NEW_REGRESSION): evidence quantity inverting the
+        # outcome-first conclusion.
         # RR30-48: OUTCOME-AWARE — the candidate FAILED a validator the
         # baseline PASSED, and its only parseable new evidence is
         # derivative-role (demoted build-driver summaries). The
