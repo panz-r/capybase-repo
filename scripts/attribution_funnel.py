@@ -41,6 +41,9 @@ _FUNNEL_EVENTS = {
     "tests_started", "tests_finished", "compiler_authority_override",
     "causal_validation", "causal_authority_override", "causal_gate_continue",
     "micro_cegis_started", "micro_cegis_declined",
+    # RR31-18: the zero-budget escape's proof-class decline — a
+    # funnel-visible result event (the census's every-outcome law)
+    "zero_budget_escape_declined",
     "micro_cegis_stage_rollback",
     "repair_clusters", "causal_repair_coalesced",
     "causal_repair_fillin", "causal_repair_model_rung",

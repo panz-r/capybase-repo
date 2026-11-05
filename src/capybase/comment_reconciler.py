@@ -1622,16 +1622,22 @@ def run_comment_cegis(
         # Success. S31F-FU4: skipped oversized actions (kept in place)
         # are journaled and excluded from the applied tallies — the
         # report must not claim a delete that did not happen.
-        for _lid, _op, _rln in _skipped_actions:
+        # RR31-12: the skip tuple carries its CAUSE — the journal
+        # names it, never the cap's wording for an absent entry.
+        for _cause, _lid, _op, _rln in _skipped_actions:
             events.append(("comment_action_skipped", {
                 "lineage_id": _lid, "operation": _op,
                 "region_lines": _rln,
+                "cause": _cause,
                 "reason": (
+                    (f"no resolved ledger entry for the lineage — "
+                     f"the merge driver dropped the comment")
+                    if _cause == "no_resolved_entry" else
                     f"region exceeds COMMENT_ACTION_MAX_LINES "
                     f"({COMMENT_ACTION_MAX_LINES}) — kept in place"),
             }))
         _skip_by_op: dict[str, int] = {}
-        for _lid, _op, _rln in _skipped_actions:
+        for _cause, _lid, _op, _rln in _skipped_actions:
             _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1
         kept = sum(1 for a in plan.actions if a.operation in ("keep", "preserve_verbatim"))
         rewritten = sum(1 for a in plan.actions if a.operation == "rewrite") - _skip_by_op.get("rewrite", 0)

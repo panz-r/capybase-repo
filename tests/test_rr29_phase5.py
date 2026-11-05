@@ -249,7 +249,8 @@ def test_rr29_24_unapplicable_actions_ride_the_skipped_channel():
     plan = NS(actions=[NS(lineage_id="L9", operation="delete")])
     out, skipped = apply_comment_plan(resolved, [], plan, "python")
     assert out == resolved                       # buffer unchanged
-    assert skipped == [("L9", "delete", 0)], skipped
+    # RR31-12: the skip tuple carries its CAUSE first
+    assert skipped == [("no_resolved_entry", "L9", "delete", 0)], skipped
 
 
 def test_rr29_27_no_dead_flag_guards_anywhere():

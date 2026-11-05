@@ -13885,6 +13885,11 @@ class Orchestrator(_JuryPipelineMixin):
         self._semantic_scratch_git = None
         if scratch_git is None or r_tree is None:
             return
+        # RR31-30: the event key imports at the METHOD head —
+        # the emit rides paths that skip the probe-section
+        # imports (the NameError was swallowed by the never-a-
+        # gate except and the shadow event silently vanished).
+        from capybase.semantic_shadow import SA_SHADOW_EVENT
         try:
             c_tree = self._semantic_staged_tree(scratch_git)
             stopped = self.git.rebase_stopped_sha()
@@ -13923,8 +13928,7 @@ class Orchestrator(_JuryPipelineMixin):
                 KIND_DISCOVERED_TEST, ProbeSpec)
             from capybase.semantic_assurance import \
                 BehaviorVersion
-            from capybase.semantic_shadow import (
-                SA_SHADOW_EVENT, shadow_verdict)
+            from capybase.semantic_shadow import shadow_verdict
             from capybase.test_discovery import (
                 discover_tests, is_executable_test_script)
 
@@ -14023,7 +14027,7 @@ class Orchestrator(_JuryPipelineMixin):
                 stop_reason="counterexample_found" if witnesses
                 else "sufficiently_evidenced")
             self.journal.emit(
-                _SA_SHADOW_EVENT,
+                SA_SHADOW_EVENT,
                 {**verdict.event(),
                  "shapes": {r.probe_id: r.shape
                             for r in report.records},

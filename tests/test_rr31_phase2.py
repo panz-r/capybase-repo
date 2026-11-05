@@ -392,13 +392,12 @@ def test_rr31_21_def_keyword_set_is_derived_from_the_alias_table():
 
 # ---------------------------------------------------------------- 25
 
-def test_rr31_25_duplicate_suppression_counts_occurrences():
+def test_rr31_25_duplicate_suppression_counts_occurrences(monkeypatch):
     """RR31-25 (fails pre-fix): the duplicate seat suppressed by a
     (kind, name) key-SET — a baseline legally carrying TWO counted
     copies (the cited sqlite block-scoped pattern) suppressed a
     merge-ADDED third, the 'both sides concatenated' shape the check
     exists to catch."""
-    import sys
     from types import SimpleNamespace as NS
     from capybase.verification import VerificationEngine
     fake = NS(
@@ -407,21 +406,17 @@ def test_rr31_25_duplicate_suppression_counts_occurrences():
             [("struct", "NetBuf", [1, 2, 3])] if "REPAIRED" in text
             else [("struct", "NetBuf", [1, 2])]),
     )
-    real = sys.modules.get("capybase.adapters.structural")
-    sys.modules["capybase.adapters.structural"] = fake
-    try:
-        hard, feats = [], {}
-        VerificationEngine._run_duplicate_definition_check(
-            None, "f.c", "c", "REPAIRED x", hard, feats, original="b x")
-        assert len(hard) == 1 and hard[0].severity == "error"
-        # control (green both sides): equal counts stay suppressed
-        hard2, _ = [], {}
-        VerificationEngine._run_duplicate_definition_check(
-            None, "f.c", "c", "b x", hard2, {}, original="b x")
-        assert hard2 == []
-    finally:
-        if real is not None:
-            sys.modules["capybase.adapters.structural"] = real
+    monkeypatch.setitem(sys.modules, "capybase.adapters.structural",
+                        fake)
+    hard, feats = [], {}
+    VerificationEngine._run_duplicate_definition_check(
+        None, "f.c", "c", "REPAIRED x", hard, feats, original="b x")
+    assert len(hard) == 1 and hard[0].severity == "error"
+    # control (green both sides): equal counts stay suppressed
+    hard2, _ = [], {}
+    VerificationEngine._run_duplicate_definition_check(
+        None, "f.c", "c", "b x", hard2, {}, original="b x")
+    assert hard2 == []
 
 
 # ---------------------------------------------------------------- 26
