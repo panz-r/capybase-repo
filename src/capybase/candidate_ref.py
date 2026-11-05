@@ -568,17 +568,20 @@ def run_candidate_rebase(
         _tiers: dict[str, list[str]] = {"A": [], "B": [], "C": []}
         _decisions = {"A": "AUTO_APPLY", "B": "PROPOSE_FOR_REVIEW",
                       "C": "STOP"}
+        # RR32-06 (RF-698): project from THE canonical tolerant reader
+        # (iter_journal_events, the EF-M one-iterator law) — the
+        # hand-rolled loop caught only JSONDecodeError (a torn line
+        # TRUNCATED the aggregation: tiers are emitted per step, so a
+        # late STOP could vanish and the prefix-only tier fed the
+        # promotion gate — a STOP-evidence candidate auto-landing
+        # without --approve) and decoded without errors="replace".
         try:
-            for _line in orch.paths.journal.read_text(
-                    encoding="utf-8").splitlines():
-                try:
-                    _ev = json.loads(_line)
-                except json.JSONDecodeError:
-                    continue
-                if _ev.get("event_type") == "acceptance_trust":
-                    _p = _ev.get("payload", {})
-                    _t = _p.get("tier", "B")
-                    _rs = _p.get("reasons") or []
+            from capybase.journal import iter_journal_events
+            for _sess, _etype, _p in iter_journal_events(
+                    orch.paths.journal):
+                if _etype == "acceptance_trust":
+                    _t = (_p or {}).get("tier", "B")
+                    _rs = (_p or {}).get("reasons") or []
                     _tiers.setdefault(_t, []).append(
                         "; ".join(str(r) for r in _rs)[:120])
         except Exception:  # noqa: BLE001 — aggregation is best-effort

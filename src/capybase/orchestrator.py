@@ -1385,6 +1385,29 @@ def _normalized_line_share(cand: str, side: str) -> float:
     return len(_c & _s) / len(_c)
 
 
+def _takeover_land(orch, path, side, take_text, sides, base_text,
+                   site) -> bool:
+    """RR32-09: the resurrection law at EVERY takeover landing —
+    the check the two rung seats pre-commit (R38-F1), cloned to the
+    F1 ballot, its tier-2 fallbacks, and the churn fallback: a take
+    that resurrects current-deleted content declines under the
+    shared journal name and never records; a clean take records the
+    path for the end-of-rebase scan. ours is current's stage text —
+    the same calibration the rung seats carry."""
+    if _takeover_resurrection_blocks(
+            orch, base_text or "", (sides or {}).get("current", ""),
+            take_text or ""):
+        orch.journal.emit(
+            "take_resurrects_deleted_content",
+            {"path": path, "side": side, "site": site},
+            step_index=orch.step, path=path)
+        return False
+    if not hasattr(orch, "_takeover_landed_paths"):
+        orch._takeover_landed_paths = {}
+    orch._takeover_landed_paths[path] = side
+    return True
+
+
 def _takeover_resurrection_blocks(orch, base, ours, take):
     """R38-F1: the path-local resurrection pre-commit for wholesale
     side takes — base blocks the CURRENT side deleted that the take
@@ -16088,8 +16111,7 @@ class Orchestrator(_JuryPipelineMixin):
             step_index=self.step, path=path)
         return None
 
-    @staticmethod
-    def _stamp_rescued_outcomes(result, accepted) -> None:
+    def _stamp_rescued_outcomes(self, result, accepted) -> None:
         """RR29-29: stamp rescued (unit, candidate) pairs onto their
         outcome rows — the rows appended at escalation time carry
         accepted=None; a rescue shipped a candidate for that unit via
@@ -16109,6 +16131,21 @@ class Orchestrator(_JuryPipelineMixin):
             o = row_by_unit.get(getattr(u, "unit_id", None))
             if o is not None and o.accepted is None:
                 o.accepted = c
+            # RR32-13: rescue-stamp the D1 convergence ledger too —
+            # the counts persisted at the ESCALATED return describe a
+            # unit whose resolution was rescued and shipped; a
+            # same-step re-entry inherited the phantom cycles (the
+            # escape hatch accepting on an inherited 'seen 2x', the
+            # no-progress guard firing on one fresh failure). The
+            # shipped bytes have no cycles: clear the rescued uid.
+            _uid = getattr(u, "unit_id", None)
+            if _uid:
+                _sh = getattr(self, "_step_convergence_hashes", None)
+                if _sh is not None:
+                    _sh.pop(_uid, None)
+                _fs = getattr(self, "_step_failure_sigs", None)
+                if _fs is not None:
+                    _fs.pop(_uid, None)
 
     def _defer_escalated_units_to_ladder(
         self, path: str, accepted: list, escalated_units: list,
@@ -16245,6 +16282,21 @@ class Orchestrator(_JuryPipelineMixin):
             self.journal.emit(
                 "defer_to_ladder_declined",
                 {"path": path, "gate_passed": False},
+                step_index=self.step, path=path,
+            )
+            return None
+        # RR32-03: the own-bytes law (17369f51's two beam gates,
+        # cloned) — a pass earned by verify_file's INTERNAL string
+        # repair (coherence_repair_applied, live post-R30-F1)
+        # certifies a REPAIRED variant this seat cannot return: the
+        # rescue would clear the escalation on a verdict the
+        # never-earned substrate did not earn.
+        if (getattr(_val, "features", None) or {}).get(
+                "coherence_repair_applied"):
+            self.journal.emit(
+                "defer_to_ladder_declined",
+                {"path": path, "gate_passed": True,
+                 "reason": "borrowed_verdict_own_bytes"},
                 step_index=self.step, path=path,
             )
             return None
@@ -17498,21 +17550,7 @@ class Orchestrator(_JuryPipelineMixin):
             # THE UNTRUSTED DOCTRINE (P72, at the generation's
             # door): the view carries diagnostics DERIVED FROM
             # REPO CONTENT — wrapped in the untrusted-source
-            # delimiters, never bare in the prompt. The SIBLING
-            # BLOCK (S30-98, M14-5 slice 2) is repo-derived data
-            # under the same doctrine — its own wrapped section,
-            # only when the recovery loop stashed sibling sites.
-            # THE SEAL CHECK (the S30-98b escape find): content
-            # EMBEDDING a delimiter would close its wrapped
-            # region early — everything after reads as trusted
-            # instructions. The sibling block filters unsealable
-            # sites at composition; the VIEW cannot be filtered
-            # (it IS the ask's evidence) — an unsealable view is
-            # the NAMED REFUSAL, never a broken wrap. S30-120b:
-            # the DELIMITER-ONLY layer by design — markers do not
-            # unseal, and the view's evidence can legitimately
-            # carry conflict-shaped text (over-refusing on
-            # markers would kill live generations)
+            # (history compressed — the law stands; see git log)
             from capybase.model_probes import (
                 UNTRUSTED_BEGIN,
                 UNTRUSTED_END,
@@ -21718,15 +21756,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _f1_side = None
                         if _f1_side is not None:
                             _f1_text = _sides_f1.get(_f1_side, "")
-                            if _f1_text.strip():
+                            if _f1_text.strip() and _takeover_land(
+                                    self, path, _f1_side, _f1_text,
+                                    _sides_f1, _base_f1,
+                                    "f1_tier1_takeover"):
                                 self.journal.emit(
                                     "f1_tier1_takeover",
                                     {"side": _f1_side, "path": path},
                                     step_index=self.step, path=path,
                                 )
-                                if not hasattr(self, "_takeover_landed_paths"):
-                                    self._takeover_landed_paths = {}
-                                self._takeover_landed_paths[path] = _f1_side
                                 _f1_unit = units[0].model_copy(
                                     update={
                                         "unit_id": f"{path}:f1_tier1",
@@ -21971,21 +22009,28 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                      "path": path},
                                                     step_index=self.step,
                                                     path=path)
-                                                accepted = [(_ou, _oc)]
-                                                # s27-72: map update (see tier-1)
-                                                accepted_by_path[path] = accepted
-                                                buffer = _ot
-                                                file_validation = None
-                                                if not hasattr(self, "_takeover_landed_paths"):
-                                                    self._takeover_landed_paths = {}
-                                                self._takeover_landed_paths[path] = _other
-                                                self._write_and_stage(
-                                                    path, buffer, result,
-                                                    accepted=accepted)
-                                                continue
+                                                if _takeover_land(
+                                                        self, path, _other,
+                                                        _ot, _sides_f1,
+                                                        _base_f1,
+                                                        "f1_tier2_fallback"):
+                                                    accepted = [(_ou, _oc)]
+                                                    # s27-72: map update (see tier-1)
+                                                    accepted_by_path[path] = accepted
+                                                    buffer = _ot
+                                                    file_validation = None
+                                                    self._write_and_stage(
+                                                        path, buffer, result,
+                                                        accepted=accepted)
+                                                    continue
                                     except Exception:  # noqa: BLE001 — fallback is best-effort
                                         pass
-                                if _f2_text.strip() and _f2_ok:
+                                if (_f2_text.strip() and _f2_ok
+                                        and _takeover_land(
+                                            self, path, _f2_side,
+                                            _f2_text, _sides_f1,
+                                            _base_f1,
+                                            "f1_tier2_takeover")):
                                     _f2_unit = units[0].model_copy(
                                         update={
                                             "unit_id": f"{path}:f1_tier2",
@@ -22009,9 +22054,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     accepted_by_path[path] = accepted
                                     buffer = _f2_text
                                     file_validation = None
-                                    if not hasattr(self, "_takeover_landed_paths"):
-                                        self._takeover_landed_paths = {}
-                                    self._takeover_landed_paths[path] = _f2_side
                                     # Same as tier-1: land the adjudicated side
                                     # (write + stage) before moving on. The bare
                                     # `continue` discarded the tier-2 choice —
@@ -22054,7 +22096,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _heuristic_side = _hf_side_from_pipe
                                 _heuristic_text = (_sides_f1 or {}).get(
                                     _heuristic_side, "")
-                                if _heuristic_text.strip():
+                                if _heuristic_text.strip() and _takeover_land(
+                                        self, path, _heuristic_side,
+                                        _heuristic_text, _sides_f1,
+                                        _base_f1, "f1_churn_fallback"):
                                     self.journal.emit(
                                         "f1_churn_fallback_takeover",
                                         {"side": _heuristic_side, "path": path},
@@ -22083,9 +22128,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     accepted = [(_hf_unit, _hf_cand)]
                                     accepted_by_path[path] = accepted
                                     buffer = _heuristic_text
-                                    if not hasattr(self, "_takeover_landed_paths"):
-                                        self._takeover_landed_paths = {}
-                                    self._takeover_landed_paths[path] = _heuristic_side
                                     self._write_and_stage(
                                         path, buffer, result, accepted=accepted)
                                     continue
@@ -31130,7 +31172,19 @@ attach_brief_advisory(prompt, _brief, _window)
                         except Exception:  # noqa: BLE001 — best-effort
                             pass
 
-                    if _bar_armed and _hs_cur.strip() and _hs_rep.strip():
+                    if (_bar_armed and not (_hs_cur.strip()
+                                            and _hs_rep.strip())):
+                        # RR32-17: an ARMED bar with unreadable sides
+                        # declines the hatch — the bar initialized to
+                        # a perfect 1.0 and only measured when both
+                        # stage sides READ, so a git-side failure left
+                        # the guard False and the hatch accepted
+                        # recording "side-share 1.00": unknown read as
+                        # the perfect score in an authorization
+                        # decision (the unknown-is-not-pass gate).
+                        _unsafe_exclusive = True
+                        _cov_note = " (side share unreadable)"
+                    elif _bar_armed and _hs_cur.strip() and _hs_rep.strip():
                         # the UNION share — a resolution must be BUILT
                         # FROM the sides' content, not look like ONE
                         # side (a merge combines both; a hallucination
@@ -32416,6 +32470,15 @@ attach_brief_advisory(prompt, _brief, _window)
                                     _np_f1_side = None
                             except Exception:  # noqa: BLE001
                                 _np_f1_side = None
+                            if _np_f1_side is not None:
+                                # RR32-10: the sibling runs the law too
+                                _np_text0 = _np_sides.get(_np_f1_side, "")
+                                _np_f1_side = (
+                                    _np_f1_side if _takeover_land(
+                                        self, unit.path, _np_f1_side,
+                                        _np_text0, _np_sides, _np_base,
+                                        "f1_noprogress_rescue")
+                                    else None)
                             if _np_f1_side is not None:
                                 self.journal.emit(
                                     "f1_noprogress_rescue",
@@ -35362,6 +35425,15 @@ attach_brief_advisory(prompt, _brief, _window)
                 provenance=f"deterministic_source_{side}_only_stage",
                 prompt_version="true_side_portfolio.v1",
             )
+            # RR32-10: the portfolio's take runs the resurrection
+            # law and records its landing — the end-of-rebase stop
+            # refusing to ship still left the take STAGED while the
+            # escalation carried the superseded near-answer (the
+            # sqlite-0011 ordering, byte for byte).
+            if not _takeover_land(self, path, side, text, sides,
+                                  base_text, "true_side_portfolio"):
+                _restore_pre_probe()
+                return None
             self.journal.emit(
                 "true_side_portfolio",
                 {"side": side, "via": via, "trigger": trigger,
@@ -35618,7 +35690,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     "whole_side_repair_declined",
                     {"reason": "take_resurrects_deleted_content",
                      "side": side, "blocks": len(_res),
-                     "lines": sum(b.result_line_count for b in _res)},
+                     "lines": sum(b.block_line_count for b in _res)},
                     step_index=self.step, path=path)
                 _restore_spliced()
                 return None
@@ -35850,7 +35922,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 "side_takeover_rescue_declined",
                 {"reason": "take_resurrects_deleted_content",
                  "side": side, "blocks": len(_res),
-                 "lines": sum(b.result_line_count for b in _res)},
+                 "lines": sum(b.block_line_count for b in _res)},
                 step_index=self.step, path=path)
             _restore_spliced()
             return None

@@ -619,7 +619,7 @@ class FutureApplyResult:
     """
 
     probed: bool
-    applies: bool
+    applies: "bool | None"   # RR32-14: None = the check could not run (infra)
     future_commit_subject: str
     reason: str
     intervening_applied: bool | None = None
@@ -788,6 +788,20 @@ def future_apply_probe(
                 continue  # skip commits with no patch (advisory)
             tested_any = True
             applies = worktree_git.check_apply(patch, path_filter=resolved_path)
+            if applies is None:
+                # RR32-14: the check could not run (a CAPYBASE_GIT_WALL
+                # expiry reads rc=-1) — infra, not a verdict; the
+                # sibling leg structure-checks and returns inconclusive
+                # for exactly this class.
+                return FutureApplyResult(
+                    probed=False, applies=None,
+                    future_commit_subject=commit.subject,
+                    reason=(
+                        f"future-commit apply check did not run for "
+                        f"\"{commit.subject}\" (git wall/infra) — "
+                        f"inconclusive, never a regression verdict"
+                    ),
+                )
             if not applies:
                 return FutureApplyResult(
                     probed=True, applies=False,

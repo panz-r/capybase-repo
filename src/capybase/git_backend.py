@@ -578,6 +578,12 @@ class GitBackend:
             args, what="apply --check",
             input_bytes=patch,
         )
+        # RR32-14: a wall timeout (ok=False, rc=-1) is INFRA, not a
+        # verdict — returning ok read as "does NOT apply cleanly" and
+        # the strict gate escalated on infrastructure. None = the
+        # check could not run (the caller's inconclusive leg).
+        if not res.ok and res.returncode < 0:
+            return None
         return res.ok
 
     # ------------------------------------------------------------------ rebase control
@@ -615,8 +621,15 @@ class GitBackend:
         return self._run(["rebase", "--skip"], what="rebase --skip")
 
     def dirty_tracked_files(self) -> list[str]:
-        """Unstaged modifications to tracked files (``git diff --name-only``)."""
+        """Unstaged modifications to tracked files (``git diff --name-only``).
+
+        RR32-15: returns [] on an unreadable result — a wall timeout's
+        EMPTY stdout otherwise parsed as "no dirty files", the stash
+        was skipped, and the continue refused on a genuinely dirty
+        worktree; the caller re-checks .ok when [] is load-bearing."""
         r = self._run(["diff", "--name-only"], what="diff --name-only")
+        if not r.ok:
+            return []
         return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
 
     def unmerged_paths(self) -> list[str]:

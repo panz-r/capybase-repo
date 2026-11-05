@@ -323,8 +323,17 @@ def detect_resurrection(
     cov_threshold = max(0.0, min(1.0, cov_threshold))
     result_lines = result.splitlines()
     findings: list[ResurrectedBlock] = []
+    _ours_lines = ours.splitlines()
     for start, end, lines in _removed_regions(base, ours):
         if _nonblank(lines) < min_block_lines:
+            continue
+        # RR32-11: a deletion whose content SURVIVES elsewhere in
+        # ours removed a COPY, not the content — a duplicated block's
+        # surviving twin satisfied coverage against the deleted copy
+        # and a current take (identical to ours, structurally
+        # incapable of resurrecting) was declined on identical-twin
+        # content, discarding the highest-similarity candidate.
+        if _coverage_against(lines, _ours_lines) >= 0.999:
             continue
         cov = _coverage_against(lines, result_lines)
         if cov >= cov_threshold:
