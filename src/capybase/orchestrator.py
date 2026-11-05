@@ -1385,6 +1385,9 @@ def _normalized_line_share(cand: str, side: str) -> float:
     return len(_c & _s) / len(_c)
 
 
+_BUNDLE_UNSET = object()  # RR32-07: no capture vs a captured None
+
+
 def _takeover_land(orch, path, side, take_text, sides, base_text,
                    site) -> bool:
     """RR32-09: the resurrection law at EVERY takeover landing —
@@ -8586,6 +8589,19 @@ class Orchestrator(_JuryPipelineMixin):
     # and continues the rebase — keeping capybase the single owner of the process.
     # ==================================================================
 
+    def _bundle_note(self, bundle=_BUNDLE_UNSET) -> str:
+        """RR32-07 (RR29-83's contract at the last three sites): the
+        human-facing prints state the artifact's truth — ``bundle``
+        is the adjacent write's return when there is one (a captured
+        None stays the failure note even with a stale bundle on
+        disk), else the file's existence is the premise."""
+        _bp = self.paths.final / "review-bundle.md"
+        _ok = (_bp.exists() if bundle is _BUNDLE_UNSET
+               else bundle is not None)
+        return (f"  review bundle: {_bp}\n" if _ok
+                else "  review bundle NOT written (disk or "
+                     "serialization failure)\n")
+
     def interactive_resolve(self, result: StepResult) -> StepResult:
         """On escalation, present the unresolvable conflicts to the human for an
         interactive decision, then continue the rebase.
@@ -8609,7 +8625,7 @@ class Orchestrator(_JuryPipelineMixin):
         self.out(
             "\n! capybase could not auto-resolve the conflict(s) below.\n"
             "  Review the context, then choose how to proceed.\n"
-            f"  review bundle: {self.paths.final / 'review-bundle.md'}\n"
+            + self._bundle_note()
         )
         # Decide which units to present. The escalation's own ``units_by_path``
         # (carried from _resolve_step) is authoritative when present: for a
@@ -10155,29 +10171,17 @@ class Orchestrator(_JuryPipelineMixin):
                 best_j = j
                 best_blk_base = blk.base_text or ""
                 best_blk_other = blk_other or ""
-        # Absorbed-side check (s27-59, duckdb-0013's
-        # generate_extensions_function.py): the non-empty side's text may
-        # ALREADY exist verbatim in the pristine region outside the marker
-        # block — the surviving file absorbed that content elsewhere
-        # (HEAD moved the dict entry above the block; the replayed side
-        # re-adds it inside). Resolving to the other side then DUPLICATES
-        # the content and the file breaks; the correct answer is the empty
-        # side (pure duplicate suppression). Runs before the jaccard gate:
-        # the rewrite heuristic measures against the diff3 BASE, which is
-        # irrelevant when the pristine FILE already contains the content.
-        # s27-66 review fix: check against the region OUTSIDE the marker
-        # block, in the RAW original. The blanked baseline keeps the
-        # non-empty side's own lines as comment ghosts (`# line`), and a
-        # single-line other_block substring-matches its own ghost — every
-        # one-line replayed addition would be wrongly suppressed.
-        # s27-71 hardening (fifth-pass review D1): the "pristine region"
-        # must exclude SIBLING units' unresolved conflict blocks too —
-        # their marker lines and BOTH sides' content are not decided
-        # pristine text, and a sibling that later resolves to the side
-        # WITHOUT the content would turn this unit's suppression into a
-        # file-level loss. The extractor records sibling spans
-        # (sibling_units metadata); without them, only this unit's own
-        # span is excluded (single-unit files are unaffected either way).
+        # Absorbed-side check (s27-59, duckdb-0013): the non-empty
+        # side's text may ALREADY exist verbatim in the pristine
+        # region outside the marker block — resolving to that side
+        # would DUPLICATE it; the correct answer is the empty side.
+        # Runs before the jaccard gate (the rewrite heuristic measures
+        # the diff3 BASE, irrelevant when the pristine FILE already
+        # has the content). s27-66: check the region OUTSIDE the block
+        # in the RAW original — the blanked baseline keeps comment
+        # ghosts a one-line addition substring-matches. s27-71: exclude
+        # SIBLING units' unresolved blocks too (sibling_units
+        # metadata; absent, only this unit's own span is excluded).
         _span = unit.marker_span
         _orig_lines = (unit.original_worktree_text or "").split("\n")
         _excl = {_span}
@@ -12705,9 +12709,8 @@ class Orchestrator(_JuryPipelineMixin):
             self.out(
                 self._warn(
                     f"! escalated and aborted rebase — repo back at {start_oid[:8]}"
-                ) + "\n"
-                f"  review bundle: {self.paths.final / 'review-bundle.md'}\n"
-                f"  backup branch {backup_ref} still points at the pre-rebase "
+                ) + "\n" + self._bundle_note()
+                + f"  backup branch {backup_ref} still points at the pre-rebase "
                 f"HEAD; reset to it with `git reset --hard {backup_ref}`, or "
                 f"delete it with `git branch -D {backup_ref}`"
             )
@@ -15547,7 +15550,7 @@ class Orchestrator(_JuryPipelineMixin):
             },
             step_index=self.step,
         )
-        write_review_bundle(
+        _rb_bundle = write_review_bundle(
             self.paths,
             reason=(
                 f"suspected silent resurrection of deleted content "
@@ -15632,8 +15635,7 @@ class Orchestrator(_JuryPipelineMixin):
                 self._warn(
                     f"! suspected silent resurrection — {n_paths} path(s) brought "
                     f"back {n_lines} line(s) the target branch deleted."
-                ) + "\n"
-                f"  review bundle: {self.paths.final / 'review-bundle.md'}\n"
+                ) + "\n" + self._bundle_note(_rb_bundle)
                 + (f"  backup branch {backup_ref} points at the pre-rebase "
                    f"HEAD {start_oid[:8]}\n" if not self.candidate_mode else "")
                 + "  the rebase is left stopped. Resolve the "
@@ -21448,27 +21450,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                             self._phase2_model_used = True
                     _osc.record(accepted, _osc_sig)
                 if file_validation is None or not file_validation.passed:
-                    # Final deterministic repair attempt. The cheap O(n) repairs
-                    # (brace balance, prefix dedup, boundary echo, import dedup)
-                    # live inside _whole_file_repair, which the budget gate above
-                    # (wf_retries >= wf_budget) starves when LLM retries consume
-                    # the budget. Give them a final shot on the last-failed
-                    # buffer — they're deterministic and the result is re-validated.
-                    # Surfaced in the C live-eval (redis pubsub.c): the model
-                    # dropped one closing brace; the deterministic brace repair
-                    # fixes it, but the budget broke before it could run.
-                    #
-                    # This also runs on Exit A (file_validation is None): when the
-                    # LLM re-resolve escalated, the deterministic repairs were
-                    # previously skipped entirely. But splice-junction defects
-                    # (a dropped brace, a duplicated boundary line) are exactly
-                    # what the deterministic beam is for — the LLM re-resolve
-                    # failed not because the defect is hard, but because
-                    # attribution pointed at the wrong unit. The deterministic
-                    # beam operates on the spliced buffer directly, so it doesn't
-                    # depend on correct fault attribution. 6 of 7 repair-failed
-                    # cases in the v3 C corpus were at sim >= 0.95 (model output
-                    # correct) — the deterministic pass may close them.
+                    # Final deterministic repair attempt: the cheap O(n)
+                    # repairs inside _whole_file_repair are starved when
+                    # LLM retries consume the wf budget (redis pubsub.c:
+                    # the model dropped one brace; the brace repair fixes
+                    # it, the budget broke first). Also runs on Exit A
+                    # (file_validation None): splice-junction defects are
+                    # what the deterministic beam is for — it works on
+                    # the spliced buffer, independent of fault
+                    # attribution; 6 of 7 v3 C repair-fails were at
+                    # sim >= 0.95 (model output correct).
                     if not accepted:
                         # S28-233 (the CARRIER-2 census): the beam's arms
                         # (pystring closer, block dedup, symbol injection)
