@@ -490,10 +490,15 @@ class HistoryQueryService:
                 # noisy subject heuristic.
                 return False, "diff"
             # diff_result is None → fetch failed → fall through to subject heuristic.
-        # Strategy 2: subject-name fallback.
+        # Strategy 2: subject-name fallback. RR33-08: guard the
+        # POST-transform value (the _diff_touches_symbol twin's
+        # form) — a truthy raw name like "<anonymous>" transforms to
+        # an empty list and the pre-transform guard raised IndexError
+        # out of the degrade-to-empty contract.
         if key.kind == "unknown" or not key.name:
             return False, "none"
-        name = key.name.split("(")[0].split("<")[0].strip().split()[-1] if key.name else ""
+        name = key.name.split("(")[0].split("<")[0].strip()
+        name = name.split()[-1] if name else ""
         name = name.rstrip(":=(<")
         if not name:
             return False, "none"

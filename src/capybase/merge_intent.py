@@ -433,8 +433,14 @@ def classify_deletion_stability(
 
     # Check block presence at each commit in the sequence.
     # present[i] = True if the block's lines appear in blob_sequence[i].
+    # RR33-07: the RR26-19 sanitization this module's own caller
+    # carries — a non-finite min_coverage fails every >= comparison
+    # in IEEE-754, every blob reads "absent", stable_blocks empties,
+    # and the resurrection guard goes blind with no error named.
+    _mc = min_coverage if math.isfinite(min_coverage) else 0.85
+    _mc = max(0.0, min(1.0, _mc))
     present = [
-        _coverage_against(block_lines, blob.splitlines()) >= min_coverage
+        _coverage_against(block_lines, blob.splitlines()) >= _mc
         for blob in blob_sequence
     ]
 

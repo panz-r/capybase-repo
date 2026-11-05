@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import shutil
 import subprocess
 import time
@@ -166,8 +167,26 @@ def _resolve_oid(git: GitBackend, ref: str) -> str:
 
 
 def _write_state(path: Path, state: dict) -> None:
+    """RR33-09: atomic (RR29-83's law) — a plain write_text truncated
+    by a crash/SIGTERM leaves a session_state.json that EXISTS, so
+    the interrupt-salvage guard's exists() checks skip the fallback
+    write exactly as RR16-24 built them to prevent; promote then
+    refuses as unreadable. tmp + os.replace is all-or-nothing."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _mtime(p: Path) -> float:
+    """RR33-14: the state-file sorts tolerate a candidate dir deleted
+    between glob and stat — a vanishing candidate degrades to the
+    oldest position (never crashes run_candidate_rebase before the
+    worktree exists)."""
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def _default_remote(git: GitBackend, source_ref: str) -> str | None:
@@ -213,7 +232,7 @@ def _matching_retained_candidate(
     # that state dirs carry -2/-3 uniquifier suffixes (the base dir sorts
     # after its suffixed siblings)
     for sp in sorted(root.glob("*/session_state.json"),
-                     key=lambda p: p.stat().st_mtime, reverse=True):
+                     key=_mtime, reverse=True):
         try:
             prior = json.loads(sp.read_text())
         except Exception:  # noqa: BLE001
@@ -252,9 +271,13 @@ def _create_session_odb(
     mid-run — the scratch's borrowed objects must not be reclaimable
     underneath a live run (the shared-clone hazard, named by git's docs).
     """
-    git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/source", source_oid)
-    git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/target", target_oid)
     try:
+        # RR33-15: the anchor pair INSIDE the cleanup try — a failed
+        # target create_ref used to raise before it, leaking the
+        # source anchor forever (the teardown deliberately skips
+        # when the scratch never came up).
+        git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/source", source_oid)
+        git.create_ref(f"{ANCHORS_NAMESPACE}/{session_id}/target", target_oid)
         # s27-89's .rebase-agent/ exclusion belongs to the MAIN repo: the
         # state root (candidates + session dirs + this scratch) lives
         # there, while the orchestrator's own append (it runs inside the
@@ -769,7 +792,7 @@ def _latest_candidate_state(repo: Path) -> Path | None:
     if not root.is_dir():
         return None
     states = sorted(root.glob("*/session_state.json"),
-                    key=lambda p: p.stat().st_mtime, reverse=True)
+                    key=_mtime, reverse=True)
     for p in states:
         try:
             data = json.loads(p.read_text())
