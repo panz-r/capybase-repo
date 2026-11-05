@@ -220,7 +220,12 @@ def test_rr30_21_default_profile_reports_absent(repo, capsys, monkeypatch):
                     client_factory=lambda mc: _Reachable())
     text = buf.getvalue()
     assert "(present)" not in text
-    assert "(absent" in text and "profile" in text
+    # RR33-02 moved the law: check resolves through the RUN's own
+    # chain — with nothing configured the honest line is the run's
+    # refusal wording (never a presence claim, never the
+    # built-in-defaults promise)
+    assert "no calibration resolves" in text
+    assert "`run` will refuse" in text
     assert rc in (0, 1)
 
 
