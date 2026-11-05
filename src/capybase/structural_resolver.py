@@ -331,8 +331,16 @@ def _classify_conflict_shape(unit: ConflictUnit) -> str:
     return "general"
 
 
-def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
+def resolve_structurally(unit: ConflictUnit,
+                         declines: "list | None" = None,
+                         ) -> StructuralResolution:
     """S30-161a wrapper: the refined-hunk width contract.
+
+    R31-F1: ``declines`` is the optional out-param journal channel
+    (the RR30-05 truncation_out idiom) — rule-internal declines that
+    would otherwise be silent (the raw splice collision, the
+    both-sides-deletion drops) append ``(event, payload)`` pairs for
+    the seat to journal; None keeps the pure-function contract.
 
     The rules below run on the diff3-refined hunk when the extractor
     recorded one, but their output is spliced into the FULL worktree
@@ -345,7 +353,7 @@ def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
     the sides were not stripped, which is width-safe.
     """
     placement = (unit.structural_metadata or {}).get("refined_placement")
-    result = _resolve_structurally_core(unit)
+    result = _resolve_structurally_core(unit, declines=declines)
     if result.resolved and result.text is not None and placement:
         prefix = placement["prefix"]
         # RF-15: the width contract's ONE implementation (the RR3-12
@@ -365,7 +373,9 @@ def resolve_structurally(unit: ConflictUnit) -> StructuralResolution:
     return result
 
 
-def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
+def _resolve_structurally_core(
+        unit: ConflictUnit,
+        declines: "list | None" = None) -> StructuralResolution:
     """Attempt the deterministic resolution rules in priority order.
 
     Returns the first that applies, else an unresolved result. The unit's sides
@@ -573,7 +583,7 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
         # single most common real-world conflict that line-level merging cannot
         # resolve deterministically. Declines the moment two sides touch the
         # SAME entity (a genuine intra-entity conflict → existing resolvers).
-        merged = _try_entity_disjoint(unit)
+        merged = _try_entity_disjoint(unit, declines=declines)
         if merged is not None:
             return StructuralResolution(rule="entity_disjoint", text=merged)
 
@@ -605,7 +615,8 @@ def _resolve_structurally_core(unit: ConflictUnit) -> StructuralResolution:
         # (clickhouse-0024). The LLM gets this shape instead.
         _shape = _classify_conflict_shape(unit)
         if _shape != "rewrite_vs_edit":
-            merged = _try_token_disjoint(base, current, replayed)
+            merged = _try_token_disjoint(
+                base, current, replayed, declines=declines)
             if merged is not None:
                 return StructuralResolution(rule="token_disjoint", text=merged)
 
@@ -1452,6 +1463,29 @@ def _raw_token_change_ops(
     return ops
 
 
+def _raw_ops_with_folds(
+        base_toks: list[str],
+        other_toks: list[str]) -> "tuple[list[tuple[int, int, list[str]]], bool]":
+    """R31-F1 (RF-695): the ONE op table for the token-disjoint seat.
+
+    A single raw diff per side — ``(base_start, base_end_excl,
+    replacement_toks)`` — plus ``has_real_edit``: whether ANY op
+    survives _TOKEN_EQUIV folding (its replacement normalizes equal
+    to its run ⇒ equivalence-only, the lint class). Classification
+    AND splice consume the same table: the old seat classified on
+    the normalized diff and spliced the raw one — two coordinate
+    systems joined by an unchecked boundary that RR29-67 introduced
+    and RR31-01 had to bolt a recheck onto; raw spans subsume the
+    normalized ones (raw-equal tokens are norm-equal), so the gates
+    run once, on raw, and the folded view survives only as the
+    no-real-edit early decline."""
+    ops = _raw_token_change_ops(base_toks, other_toks)
+    has_real = any(
+        _norm_tokens(repl) != _norm_tokens(base_toks[i1:i2])
+        for i1, i2, repl in ops)
+    return ops, has_real
+
+
 def _token_change_ops(base_toks: list[str], other_toks: list[str]) -> list[tuple[int, int, list[str]]]:
     """Non-equal regions between two token sequences, as ``(base_start, base_end_excl, replacement_toks)``.
 
@@ -1474,7 +1508,8 @@ def _token_change_ops(base_toks: list[str], other_toks: list[str]) -> list[tuple
     return ops
 
 
-def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
+def _try_token_disjoint(base: str, current: str, replayed: str,
+                        declines: "list | None" = None) -> str | None:
     """Merge two sides whose edits touch DISJOINT TOKENS on the same text.
 
     Survey §4.2 (Summer, layer 3): the line-granular rules decline when two
@@ -1514,40 +1549,56 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     bt = _tokenize_with_macros(base)
     ct = _tokenize_with_macros(current)
     rt = _tokenize_with_macros(replayed)
-    cur_ops = _token_change_ops(bt, ct)
-    rep_ops = _token_change_ops(bt, rt)
-    if not cur_ops or not rep_ops:
-        return None  # a side made no token change → an earlier rule handles it
+    # R31-F1 (RF-695): ONE table per side — the raw ops plus the
+    # has-real-edit fold flag. The old seat classified on the
+    # normalized diff and spliced the raw one (RR29-67), a boundary
+    # RR31-01 had to re-check; the raw table subsumes the normalized
+    # one, so the gates run once, here, on the ops the splice
+    # actually consumes.
+    raw_cur, cur_real = _raw_ops_with_folds(bt, ct)
+    raw_rep, rep_real = _raw_ops_with_folds(bt, rt)
+    if not cur_real or not rep_real:
+        return None  # a side whose every change folds to equivalence —
+        # lint-only sides carry no merge intent; an earlier rule owns them
 
     # Test for overlap on base-token indices. Two cases must count as conflict:
     #  (a) replace/delete spans that intersect (both sides change the same token);
     #  (b) pure insertions (i1 == i2) anchored at the same base position — their
     #      relative order is ambiguous (like zealous_merge/disjoint_edits, which
     #      deliberately refuse pure insertions for exactly this reason).
+    # RR31-01's law, now the ONLY gate pass: a raw collision — including
+    # one the old normalized gates folded invisible (a lint rewrite vs
+    # a deletion of the same token: the override/garbage splice shapes)
+    # — declines with the collision JOURNALED for the census.
     cur_spans: set[int] = set()
     cur_insert_anchors: set[int] = set()
-    for i1, i2, _ in cur_ops:
+    for i1, i2, _ in raw_cur:
         if i1 == i2:
             cur_insert_anchors.add(i1)
         else:
             cur_spans.update(range(i1, i2))
     rep_spans: set[int] = set()
     rep_insert_anchors: set[int] = set()
-    for i1, i2, _ in rep_ops:
+    for i1, i2, _ in raw_rep:
         if i1 == i2:
             rep_insert_anchors.add(i1)
         else:
             rep_spans.update(range(i1, i2))
-    # (a) replace/delete overlap → conflict.
+    _collide = None
     if cur_spans & rep_spans:
-        return None
-    # (b) a pure insertion landing INSIDE a replace/delete region, OR two pure
-    # insertions at the same anchor → ambiguous → decline. (An insertion inside
-    # a replaced region is also ambiguous: where in the replacement does it go?)
-    if cur_spans & rep_insert_anchors or rep_spans & cur_insert_anchors:
-        return None
-    if cur_insert_anchors & rep_insert_anchors:
-        return None
+        _collide = sorted(cur_spans & rep_spans)[0]
+    elif cur_spans & rep_insert_anchors:
+        _collide = sorted(cur_spans & rep_insert_anchors)[0]
+    elif rep_spans & cur_insert_anchors:
+        _collide = sorted(rep_spans & cur_insert_anchors)[0]
+    elif cur_insert_anchors & rep_insert_anchors:
+        _collide = sorted(cur_insert_anchors & rep_insert_anchors)[0]
+    if _collide is not None:
+        if declines is not None:
+            declines.append((
+                "raw_splice_collision",
+                {"anchor": _collide, "rule": "token_disjoint"}))
+        return None  # raw collision -> the LLM owns it
 
     # Disjoint: walk base tokens, applying both sides' replacements at their
     # spans. An edit at base index i replaces tokens [i, end) with `repl`. A
@@ -1555,44 +1606,6 @@ def _try_token_disjoint(base: str, current: str, replayed: str) -> str | None:
     # insertion, then ALSO emit base[i] and advance (i += 1) — otherwise the
     # walk sets i=end=i and loops forever. (Two disjoint pure insertions at
     # different anchors are unambiguous: each lands before its own anchor.)
-    # RR29-67: splice from the RAW diffs — the classification above
-    # (spans/anchors) stays on the normalized table (a lint-class
-    # edit is equivalence-only and must not count as a conflict),
-    # but the SPLICE consumes the raw ops: _token_change_ops folds
-    # _TOKEN_EQUIV pairs (NULL→nullptr, and→&&) into "no change", so
-    # a side's lint edit was diff-INVISIBLE and silently dropped
-    # from the merged file (RR13-03 fixed exactly this for the lint
-    # path; token_disjoint still diffed through the folded table).
-    raw_cur = _raw_token_change_ops(bt, ct)
-    raw_rep = _raw_token_change_ops(bt, rt)
-    # RR31-01: re-run the SAME three disjointness gates on the RAW op
-    # table — the normalized gates above fold _TOKEN_EQUIV pairs into
-    # no-change, so a side's lint edit is diff-INVISIBLE to them while
-    # the raw splice still consumes it: at a raw anchor collision the
-    # walk emitted both sides' replacements in sort order (a deletion
-    # silently overridden by a lint rewrite — valid-but-wrong — or the
-    # both-write garbage 'nullptr0' that burns the resolution). Where
-    # raw says collide, the seat declines; the normalized gates stay
-    # the fast path for genuinely disjoint edits.
-    _r_cur_spans: set[int] = set()
-    _r_cur_ins: set[int] = set()
-    for _i1, _i2, _ in raw_cur:
-        if _i1 == _i2:
-            _r_cur_ins.add(_i1)
-        else:
-            _r_cur_spans.update(range(_i1, _i2))
-    _r_rep_spans: set[int] = set()
-    _r_rep_ins: set[int] = set()
-    for _i1, _i2, _ in raw_rep:
-        if _i1 == _i2:
-            _r_rep_ins.add(_i1)
-        else:
-            _r_rep_spans.update(range(_i1, _i2))
-    if (_r_cur_spans & _r_rep_spans
-            or _r_cur_spans & _r_rep_ins
-            or _r_rep_spans & _r_cur_ins
-            or _r_cur_ins & _r_rep_ins):
-        return None  # raw collision the folded table hid -> LLM owns it
     merged_ops: dict[int, list[tuple[int, list[str]]]] = {}
     for i1, i2, repl in raw_cur + raw_rep:
         merged_ops.setdefault(i1, []).append((i2, repl))
@@ -3900,6 +3913,27 @@ def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
         # No replace/delete regions against base (only possible insertions,
         # already excluded above) → nothing for zealous to merge here.
         return None
+    # R31-OBS-1: REGION-ABUTMENT modify/delete — git's own conflict
+    # class. A pure-deletion region of one side TOUCHING a changed
+    # region of the other conflicts under git's alignment on every
+    # probed shape (same-length, shrunk, grown, interior-delete,
+    # delete-before-replace — merge-file rc=1 on all; only SEPARATED
+    # edits merge clean). The count-differential guard below skips
+    # the same-count class, and the histogram's block alignment can
+    # separate what git overlaps — the walk then dropped the deleted
+    # tail lines the other side kept as context, silently deciding a
+    # git-flagged conflict. Deletion-vs-deletion abutment stays
+    # mergeable (agreed or adjacent deletions are not this class).
+    for _ds, _de in [(st, e) for st, (e, r) in cur_regions.items()
+                     if not r]:
+        for _os, (_oe, _orp) in rep_regions.items():
+            if _orp and (_de == _os or _ds == _oe):
+                return None
+    for _ds, _de in [(st, e) for st, (e, r) in rep_regions.items()
+                     if not r]:
+        for _os, (_oe, _orp) in cur_regions.items():
+            if _orp and (_de == _os or _ds == _oe):
+                return None
     # Modify/delete adjacency guard (mirrors the disjoint rule's guard). A
     # deletion by one side of a base line ADJACENT to a line the other side
     # changed is a genuine conflict (git flags it — the diffs overlap when
@@ -4531,7 +4565,8 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     )
 
 
-def _try_entity_disjoint(unit: ConflictUnit) -> str | None:
+def _try_entity_disjoint(unit: ConflictUnit,
+                          declines: "list | None" = None) -> str | None:
     """Resolve when both sides add/modify DISTINCT entities in one container.
 
     Git's line-diff reports a conflict whenever two sides insert at the same base
@@ -4656,6 +4691,17 @@ def _try_entity_disjoint(unit: ConflictUnit) -> str | None:
         _hdr = _entity_header_line(base_by_id[_ident].body)
         if _hdr and _hdr not in ctx.cur_text and _hdr not in ctx.rep_text:
             _corroborated.add(_ident)
+    # R31-F1 (R31-OBS-2): the per-identity census — every CORROBORATED
+    # agreed deletion names itself on the declines channel (the seat
+    # journals it); a deterministic merge that DROPS base entities is
+    # census-visible, never silent.
+    if declines is not None:
+        for _ident in sorted(deleted_by_both, key=repr):
+            declines.append((
+                "both_sides_deleted",
+                {"identity": (list(_ident)
+                              if isinstance(_ident, tuple) else _ident),
+                 "rule": "entity_disjoint"}))
     deleted_by_both = _corroborated
     # CALIBRATED against the established replace contract (the RR-N-22
     # pins): a ONE-side deletion means the OTHER side still carries the

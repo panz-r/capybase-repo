@@ -2265,7 +2265,7 @@ def test_rr3_12_no_blank_line_before_suffix_on_trailing_newline_core(monkeypatch
         text="core a\ncore b\n",        # trailing newline — the hazard
         deferred_core_offset=None)
     monkeypatch.setattr(sr, "_resolve_structurally_core",
-                        lambda u: core)
+                        lambda u, declines=None: core)
     out = sr.resolve_structurally(unit)
     assert out.text == "pre line\ncore a\ncore b\nsuf line", repr(out.text)
 
@@ -2284,7 +2284,7 @@ def test_rr3_12_newline_free_core_unchanged(monkeypatch):
         rule="one_sided_change",
         text="core a\ncore b", deferred_core_offset=None)
     monkeypatch.setattr(sr, "_resolve_structurally_core",
-                        lambda u: core)
+                        lambda u, declines=None: core)
     out = sr.resolve_structurally(unit)
     assert out.text == "pre\ncore a\ncore b\nsuf", repr(out.text)
 
@@ -2306,14 +2306,14 @@ def test_rr3_12_review_formfeed_stays_one_line(monkeypatch):
     core = sr.StructuralResolution(
         rule="one_sided_change",
         text="x = 1\x0c# page break\nval = 2", deferred_core_offset=None)
-    monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u: core)
+    monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u, declines=None: core)
     out = sr.resolve_structurally(unit)
     assert out.text == "x = 1\x0c# page break\nval = 2\nsuf", repr(out.text)
     # a genuinely blank final line above the artifact SURVIVES
     core2 = sr.StructuralResolution(
         rule="one_sided_change", text="a\n\n",
         deferred_core_offset=None)
-    monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u: core2)
+    monkeypatch.setattr(sr, "_resolve_structurally_core", lambda u, declines=None: core2)
     out2 = sr.resolve_structurally(unit)
     assert out2.text == "a\n\nsuf", repr(out2.text)
 

@@ -9478,7 +9478,16 @@ class Orchestrator(_JuryPipelineMixin):
                     **_wf_sides, "base": _wf_base}
             except Exception:  # noqa: BLE001 — metadata is advisory
                 pass
-        result = resolve_structurally(unit)
+        # R31-F1: the declines channel — rule-internal declines that
+        # were silent in the pure-function contract (the raw splice
+        # collision, the corroborated both-sides deletions) journal
+        # here, at the seat, census-visible.
+        _struct_declines: list = []
+        result = resolve_structurally(unit, declines=_struct_declines)
+        for _d_ev, _d_payload in _struct_declines:
+            self.journal.emit(
+                _d_ev, _d_payload, step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
 
         if not result.resolved or result.text is None:
             self._record_resolution_attempt(
@@ -9863,20 +9872,7 @@ class Orchestrator(_JuryPipelineMixin):
         # Each candidate is validated. The first that passes is accepted.
         # Provenance strings are literals (registered in provenance.py).
         # S30-161b/165b: THE ERA-ORDERED SIDE-TAKES. current-first list
-        # order decided redis-0049's wholesale near-tie silently (file
-        # churn 11115 vs 11109) and duckdb-0127's non-tie outright (churn
-        # 4 vs 21 — the side that changed LEAST, the era-incoherent take)
-        # while the file's auto-merged majority already spoke the other
-        # era's API. Whenever the file-era vote exists it orders the
-        # side-takes — on any churn (the user's S30-165b scope); the
-        # near-tie fact rides as telemetry. The guards are unchanged and
-        # load-bearing: every candidate still validates, and the file
-        # gate + repair ladder + ship gate stay the authorities. The
-        # harvest reads decided_by + the hits to measure the vote's
-        # ordering accuracy (redis-0032's vocabulary-biased vote is the
-        # known counterexample — it said current where the legacy order
-        # also chose current, so it changes outcomes only when it says
-        # replayed).
+        # (history compressed)
         _first, _second = "current", "replayed"
         _decided_by = "order"
         _near_tie = False
@@ -11998,22 +11994,7 @@ class Orchestrator(_JuryPipelineMixin):
         # Gate 3 (S28-143): churn-asymmetry decline for IN-FILE marker
         # blocks. When the block sits inside a larger file (marker_span
         # set) and the DELETING side's churn dwarfs the keeper's, the
-        # deletion is a wholesale rewrite and keep-vs-delete exceeds a
-        # binary decision (scikit-learn-0002: the replayed side IS the
-        # oracle verbatim, 17.8x churn, and capture's keep_block verdict
-        # resurrected the deleted block — the file-level floor's
-        # preservation signal is diluted by the rest of the file, so
-        # nothing corrects the unit-level call). Decline WITHOUT a model
-        # call; the churn-aware whole-file machinery owns the choice.
-        # WHOLE-FILE units (AU/UA: marker_span None) are exempt — there,
-        # capture is the designed file-level decision path and the
-        # modify/delete rebase tests pin its behavior.
-        # S30-249: the churn is measured on the CONFLICT REGION
-        # (aligned_region_churn) — marker units carry a whole-file base,
-        # and file-vs-region churn made this gate structurally blind
-        # (measured ~1.1x on scikit-learn-0002 where the region truth was
-        # 7.2x). When the alignment is weak the gate declines to measure
-        # rather than gate on garbage.
+        # (history compressed — the law and its markers stand; see git log)
         _max_asym = float(getattr(self.config.future,
                                   "block_capture_max_churn_asym", 5.0) or 0)
         if (_max_asym > 0 and who == "replayed"
@@ -29952,19 +29933,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # Empty-side fragment rule (EXTEND-96): when exactly one marker-block
         # side is EMPTY, the deterministic option space is {"", other side} —
         # discriminated by the empty side's FILE-level kind. Resolves the
-        # zenodo-0027 class (mid-expression deletion fragments) without an
-        # LLM call; failure falls through, as everywhere in this cascade.
-        # R36-F1: runs BEFORE structural_resolve. Structural's block-level
-        # rules cannot see a coherent deletion through a split unit's empty
-        # base slice — base==replayed=='' reads as "replayed conceded" and
-        # one_sided_change accepts the survivor (protobuf-0055: replayed's
-        # pure 521-line file deletion lost to current's 0.991-jaccard light
-        # edit on every sub-unit; the deletion law never got a seat). The
-        # file-level kind IS this law's whole jurisdiction, so it claims
-        # one-side-empty units first; everything it cannot discriminate it
-        # declines, and structural serves the rest exactly as before (the
-        # two laws agree on the 'unchanged'/'added' kinds — both take the
-        # survivor — so the reorder is invisible outside the disagreement).
+        # (history compressed — the law and its markers stand; see git log)
         if self._phase_gate("empty_side_fragment", failures):
             early = self._cascade_mechanism(
                 "empty_side_fragment", self._try_empty_side_fragment, unit)
@@ -33604,23 +33573,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # M12-5b: THE SCAFFOLD FLOOR — every acceptance funnels
         # through this write, so the structural check rides here: the
         # buffer must preserve the file's undisputed scaffold (the
-        # conflicted original's lines outside every hunk). An empty
-        # or alien buffer passes per-file compile gates yet is not a
-        # resolution of the file at all; the floor trips BEFORE the
-        # write, restores the conflicted original (so the terminal
-        # state carries the markers, not a gutted file), journals
-        # the SA event, and escalates. A STRUCTURAL reason only —
-        # the oracle is never consulted and no similarity threshold
-        # runs here. CALIBRATION (0.90): the marker's clean regions
-        # carry CLEANLY-MERGED content, so a legitimate one-side take
-        # may drop the other side's clean edits (sqlite-0103's replayed
-        # witness 0.9458 vs the alien class ~0.0). Whole-file conflicts
-        # have no scaffold to judge (None — vacuous).
-        # R31/R30-F1: THE BOTH-SIDES-LOSSY COMPOSITION GUARD — a
-        # structural-mix buffer keeping <0.5 of BOTH sides' hunk lines
-        # is a fragmentary splice (libuv-0054); the era vote's
-        # wholesale side replaces it (model merges exempt — the law:
-        # composition_guard.composition_fallback).
+        # (history compressed — the law and its markers stand; see git log)
         from capybase.composition_guard import (
             add_add_consult, composition_fallback,
             intent_contradiction_consult, intent_consult_decided,
@@ -36675,24 +36628,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # RR-F-28: the INVOCATION-level transaction. The per-round
         # snapshot below only undoes its own round: a CONTINUE-verdict
         # round banks its mutation as the next round's baseline, and a
-        # later round's decline (or plain round exhaustion) exited with
-        # the banked, gate-failing mutation staged on disk AND in the
-        # index — the caller's next arms and the honest escalation then
-        # judged a mutated tree. Every decline exit now hands back the
-        # PRE-SEAM state (the F-04 doctrine, at the causal seam). The
-        # files dict grows by FIRST-TOUCH capture: a later round may
-        # touch a path outside this initial set (a new diagnostic's
-        # file), and a file absent from the snapshot reads as
-        # attempt-created — capturing its bytes before its FIRST
-        # mutation (== its pre-invocation bytes; nothing else writes
-        # between) keeps the restore from deleting a pre-existing file.
-        # RR4-18: the union law — on transport/rescue steps the result
-        # channel is EMPTY by design (the paths live in the unit-loop
-        # accumulation and _step_conflict_paths); the snapshot's initial
-        # set read the channel alone and starved both the rollback scope
-        # and (below) the repair graph's candidate path set, declining
-        # the loop immediately. NOT step_scoped: path-set membership —
-        # a stale entry never participates, a missing path starves.
+        # (history compressed — the law and its markers stand; see git log)
         _initial_paths = sorted(
             set(self._step_merged_paths(result))
             | {d.path for d in roots if d.path})

@@ -2964,20 +2964,17 @@ def hoist_local_declaration(
             # use, the use lives in a sibling block. Decline: a move
             # that narrows scope is not the neutrality the rung
             # claims ("a move, not an insert").
-            # RR31-03: count braces on MASKED lines — the module's
-            # own depth authority (_same_function's _brace_depths four
-            # calls up) — a string-literal brace ('char* s = "{";')
-            # inflated the raw series so a REAL scope dip between the
-            # destination and a later use read open: the hoist
-            # narrowed scope, the later use went undeclared, and the
-            # repaired text failed compile on the rung's own watch.
-            _mlines = _mask_strings_and_comments(
-                "\n".join(lines), "cpp").split("\n")
-            _depths: list[int] = []
-            _d = 0
-            for _dl in _mlines:
-                _depths.append(_d)
-                _d += _dl.count("{") - _dl.count("}")
+            # RR31-03: count braces on MASKED lines — a string-literal
+            # brace ('char* s = "{"';') inflated the raw series so a
+            # REAL scope dip between the destination and a later use
+            # read open: the hoist narrowed scope, the later use went
+            # undeclared, and the repaired text failed compile on the
+            # rung's own watch. R31-F1 (RF-694): the series DERIVES
+            # from the module's ONE depth authority (_brace_depths —
+            # after-line depths masked by the same law); the hoist's
+            # before-line view is the after-line series shifted one.
+            _da = _brace_depths(lines)
+            _depths: list[int] = [0] + _da[:-1]
             _D = _depths[i]
             for j in range(i + 1, len(lines)):
                 if j == decl_idx:
