@@ -2752,14 +2752,21 @@ def inject_symbol_declaration(
     s = (decl_line or "").strip()
     if not s.endswith(";") or "\n" in s:
         return None
-    lines = (buffer or "").splitlines()
+    # RR34-01b (found while fixing the relocation grid): the
+    # reassembly rode splitlines() + a bare-LF join — a CRLF buffer
+    # came back whole-file LF (live-probed; the RR24-41 family law
+    # at this chain's emit). split("\n") cells keep their own \r and
+    # map 1:1 to splitlines indexes; the inserted line rides the
+    # buffer's own convention; the join is byte-exact either way
+    # (a trailing terminator is the phantom "" cell, no suffix).
+    lines = (buffer or "").split("\n")
     norm = s.replace(" ", "")
     for ln in lines:
         if ln.strip().replace(" ", "") == norm:
             return None  # already imported/declared
     at = symbol_injection_point(buffer, language)
-    lines.insert(at, s)
-    return "\n".join(lines) + ("\n" if (buffer or "").endswith("\n") else "")
+    lines.insert(at, s + ("\r" if "\r\n" in (buffer or "") else ""))
+    return "\n".join(lines)
 
 
 def inject_local_declaration(

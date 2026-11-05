@@ -14373,24 +14373,37 @@ class Orchestrator(_JuryPipelineMixin):
                      "error": str(exc)[:200]}, self.step)
             return _decline("not_fully_verified", states=counts)
 
-        # RP12: the records ride the RESCUE decision (the
-        # fully-verified bar passed — offline replay re-derives it
-        # from the evidence alone)
+        # RP12: the records ride the RESCUE decision (the fully-
+        # verified bar passed; offline replay re-derives it from the
+        # evidence alone)
         self._emit_plan_fabric(plan, report, stopped,
                                legacy_rescued=True)
 
         # construct: the pristine target + the plan's operations
-        # (RP9's applier — the original-coordinates structural
-        # checks are the construction's own gates). The EMPTY
-        # construction — every obligation proven ALREADY_SATISFIED,
-        # nothing to write — is the draft's whole-commit SKIP: the
-        # restored-to-T pick is empty and continue drops it
-        # (probe-verified), journaled with the draft's phrase so
-        # the funnel reads the skip, never a silent empty rescue
+        # (RP9's applier; the original-coordinates structural checks
+        # are the construction's own gates). An EMPTY construction —
+        # every obligation ALREADY_SATISFIED, nothing to write — is
+        # the draft's whole-commit SKIP: restored-to-T pick is empty,
+        # continue drops it (probe-verified), journaled with the
+        # draft's phrase so the funnel reads the skip.
         from capybase.plan_simulate import _apply_operations
         touched = sorted({op.file for op in plan.operations})
-        texts = {f: (target_texts.get(f) or "").split("\n")
-                 for f in touched}
+        # RR34-10: the landing rides the SAME line space the
+        # simulation judged — phantom popped, and a file ABSENT from
+        # the target stays absent (the created-file law live where
+        # the plan ships; the old unpoppled feed admitted a phantom-
+        # span replace the simulator declines and made every new
+        # file a [""] 1-liner).
+        _eol, texts = {}, {}
+        for f in touched:
+            _t = target_texts.get(f)
+            if _t is None:
+                continue
+            _eol[f] = _t.endswith("\n")
+            _ls = _t.split("\n")
+            if _eol[f]:
+                _ls.pop()
+            texts[f] = _ls
         new_texts, structural = _apply_operations(
             texts, plan.operations)
         if structural:
@@ -14401,20 +14414,26 @@ class Orchestrator(_JuryPipelineMixin):
         # install in one shot (the transport landing pattern):
         # restore-first clears the conflicted/staged state to
         # pristine HEAD (= T at this stop), the constructed content
-        # lands, everything stages
-        # S30-183: the landing snapshot BEFORE restore-first (the
-        # checkout collapses the index stages), then the shared
-        # LANDING GATE judges the constructed tree before the
-        # add/continue commits it. An EMPTY construction (skip)
-        # writes nothing — the worktree equals HEAD, nothing to judge.
+        # lands, everything stages. S30-183: the landing snapshot
+        # BEFORE restore-first (the checkout collapses the index
+        # stages); the shared LANDING GATE judges the constructed
+        # tree before add/continue commits it. An EMPTY construction
+        # writes nothing — the worktree equals HEAD.
         _snap = self.git.snapshot_unmerged()
         unmerged = [u.path for u in self.git.list_unmerged_paths()]
         for path in unmerged:
             self.git._run_ok(["checkout", "HEAD", "--", path],
                              what=f"plan rescue restore {path}")
         for path, lines in new_texts.items():
-            Path(self.git.repo, path).write_text(
-                "\n".join(lines), encoding="utf-8")
+            _p = Path(self.git.repo, path)
+            if not lines:        # RR18-40's law at the landing: an
+                if _p.exists():  # EMPTY result is a deletion, not a
+                    _p.unlink()  # 0-byte blob
+                continue
+            _body = "\n".join(lines)
+            if _eol.get(path, True):
+                _body += "\n"
+            _p.write_text(_body, encoding="utf-8")
         _gate, _gnote = "unavailable", "empty construction"
         if new_texts:
             _gate, _gnote = self._transport_landing_gate(
@@ -21238,23 +21257,19 @@ attach_brief_advisory(prompt, _brief, _budget)
                                  "history": _hist[-6:]},
                                 step_index=self.step, path=path,
                             )
-                        # The COUNT budget applies in BOTH modes. Tiered mode
-                        # previously bypassed it (only time/model breaks):
-                        # sqlite-0040's d40d105a flight ran 1,221 deterministic
-                        # beam cycles inside its 200s cap — two repairs
-                        # oscillating (line_replace at line 1 vs derived
-                        # prototype), each ~0.16s, spinning until the time
-                        # budget died. Design v2's tiered contract is ONE
-                        # deterministic beam pass + 1 model re-resolve; the
-                        # configured max_whole_file_repair_retries must hold.
-                        # S28-74 (fix-pass live evidence): a signature-gap
-                        # budget raise (floor 3) was tried and REVERTED — the
-                        # band's repair rounds whack-a-mole NEW undeclared
-                        # identifiers instead of converging (0127: tokenizer
-                        # -> state -> parser_cache -> tokenizer), 4-8x wall
-                        # time for zero conversions, and 0125 hit the 1200s
-                        # case timeout. The raise's premise (each round
-                        # closes ~1 error) does not hold for this shape.
+                        # The COUNT budget applies in BOTH modes —
+                        # tiered previously bypassed it (sqlite-0040:
+                        # 1,221 beam cycles inside a 200s cap, two
+                        # repairs oscillating until the time budget
+                        # died). Design v2's tiered contract is ONE
+                        # deterministic beam pass + 1 model
+                        # re-resolve. S28-74: a signature-gap budget
+                        # raise (floor 3) was REVERTED — the band's
+                        # rounds whack-a-mole NEW identifiers (0127:
+                        # tokenizer -> state -> parser_cache ->
+                        # tokenizer), 4-8x wall for zero
+                        # conversions; the raise's premise (each
+                        # round closes ~1 error) does not hold.
                         break
                     _osc_sig = _osc.signature(file_validation.hard_failures)
                     if _osc.is_cycle(_osc_sig):
@@ -31622,23 +31637,21 @@ attach_brief_advisory(prompt, _brief, _window)
                 )
                 if _progress:
                     outcome._progress_grant_used = True
-                # S28-145 (the php-0005 shape, census-completed): the capped
-                # attempts carried ZERO hard failures — pure soft/semantic
-                # signals, the near-oracle shape `_close` already covers for
-                # single-failing-unit files. In multi-unit files the
-                # failing-unit count denied that grant and every unit
-                # escalated on soft fails alone (php-0005: four units, one
-                # draw each, 0.949). Grant ONE extra retry per unit for the
-                # zero-hard-failure shape regardless of file unit count;
-                # latched once like P8's grant, the cap stays the ceiling.
-                # S28-145 re-target (the screening run's catch): at the cap
-                # boundary, a compiling candidate whose only blockers are
-                # the advisory soft signals is ACCEPTED, not escalated —
-                # the zero-budget escape's doctrine at any unit-count
-                # budget (php-0005's rerun: five passed=True candidates
-                # with advisory both_sides_represented, all escalated at
-                # 0.949 content). Zero model requests: the candidate
-                # already exists.
+                # S28-145 (the php-0005 shape, census-completed): the
+                # capped attempts carried ZERO hard failures — pure
+                # soft/semantic signals, the near-oracle shape _close
+                # covers for single-unit files; multi-unit counts
+                # denied that grant and every unit escalated on soft
+                # fails alone (php-0005: four units, one draw each,
+                # 0.949). Grant ONE extra retry per unit for the
+                # zero-hard-failure shape at any unit count; latched
+                # once like P8's grant, the cap stays the ceiling.
+                # Re-target (the screening run's catch): at the cap
+                # boundary a compiling candidate whose only blockers
+                # are advisory soft signals is ACCEPTED, not
+                # escalated (php-0005's rerun: five passed=True
+                # candidates escalated at 0.949). Zero model
+                # requests: the candidate already exists.
                 _cap_advisory_accept = (
                     _cap_boundary_advisory(validation, cand)
                     and retry_count == _eff_budget)
@@ -31821,25 +31834,22 @@ attach_brief_advisory(prompt, _brief, _window)
                     )
                     return outcome
 
-            # First-empty fast-fail (reviewer-consensus hardening): recover
-            # deterministically instead of retrying when the empty response
-            # was never going to change. Two arms:
-            #
-            # 1. SMALL fresh unit (< 1500 tokens): the model can't handle
-            #    this fragment's prompt shape — retrying the same prompt
-            #    statistically won't change that but burns 30-60s per retry
-            #    of the Phase-1 budget (protobuf-0043's empty-LLM sub-units
-            #    starved every downstream recovery).
-            # 2. OVERSIZED prompt (>= empty_oversized_token_floor, or >= 90%
-            #    of a known context window): the endpoint returns empty for
-            #    prompts past its effective limit — every retry of the SAME
-            #    oversized prompt is a guaranteed 30-60s dead burn. The
-            #    oversized check at propose-time catches the extreme class
-            #    (> window AND > 10K tokens); this arm catches the 6K-window
-            #    gray zone the pre-check deliberately tolerates.
-            #
-            # Fall through to the normal retry policy when recovery declines
-            # (no behavior loss).
+            # First-empty fast-fail (reviewer-consensus hardening):
+            # recover deterministically instead of retrying when the
+            # empty response was never going to change. Two arms:
+            # 1. SMALL fresh unit (< 1500 tokens): the model can't
+            #    handle this prompt shape — retries statistically
+            #    won't change that but burn 30-60s each of Phase-1
+            #    budget (protobuf-0043's empty sub-units starved
+            #    downstream recovery).
+            # 2. OVERSIZED prompt (>= empty_oversized_token_floor,
+            #    or >= 90% of a known window): the endpoint returns
+            #    empty past its effective limit — every retry of the
+            #    SAME prompt is a dead burn. The propose-time check
+            #    catches the extreme class; this arm catches the
+            #    6K-window gray zone it tolerates.
+            # Fall through to the normal retry policy when recovery
+            # declines (no behavior loss).
             _tok_est = getattr(context, "token_estimate", 0)
             _llm_window = int(getattr(self.config.model, "context_window", 0) or 0)
             _empty_oversized = (

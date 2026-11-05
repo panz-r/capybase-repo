@@ -27,23 +27,20 @@ import re
 from dataclasses import dataclass, field
 
 from capybase.cluster_repair import RepairApplication, _rewrite_identifier
-from capybase.repair_graph import RepairCluster
+from capybase.repair_graph import RepairCluster, language_for
 
 
-def _rewrite_scoped(text: str, old: str, new: str, lines: tuple[int, ...]):
+def _rewrite_scoped(text: str, old: str, new: str, lines: tuple[int, ...],
+                    *, language: str | None = None):
     """Whole-word rewrite confined to the proposal's explicit lines —
     the corruption guard's escape hatch (a scoped rewrite may touch a
-    name that still exists elsewhere)."""
-    rx = re.compile(rf"\b{re.escape(old)}\b")
-    wanted = set(lines)
-    out, changed = [], []
-    for i, ln in enumerate(text.splitlines(keepends=True), start=1):
-        if i in wanted and rx.search(ln):
-            changed.append(i)
-            out.append(rx.sub(lambda _m: new, ln))
-        else:
-            out.append(ln)
-    return "".join(out), changed
+    name that still exists elsewhere). RR34-04: ONE rewrite law —
+    delegates to the applier's own _rewrite_identifier (string spans
+    masked, comment-led lines skipped, RR22-04 literal replacement);
+    the old raw rx.sub corrupted string content on model-scoped lines
+    while the unscoped path enforced exactly this masking."""
+    return _rewrite_identifier(text, old, new, target_lines=set(lines),
+                               language=language)
 
 #: The typed vocabulary (the draft's list verbatim).
 TYPED_KINDS = (
@@ -363,10 +360,18 @@ def _parse_transform_object(d, kinds) -> TypedTransform | None:
     field validation both parse paths share."""
     if not isinstance(d, dict) or d.get("kind") not in kinds:
         return None
-    lines = d.get("lines") or []
-    if not isinstance(lines, list) or \
-            not all(isinstance(n, int) and n > 0 for n in lines):
+    # RR34-03: a malformed `lines` DECLINES the response — the
+    # occurrence law four lines below, mirrored: [3.0]/["3"] coercing
+    # to [] would mean UNSCOPED (the file-wide rewrite the escape
+    # hatch exists to prevent) from a garbage value. Bools are ints
+    # to isinstance; rejected explicitly.
+    lines = d.get("lines")
+    if lines is None:
         lines = []
+    if not isinstance(lines, list) or \
+            not all(isinstance(n, int) and not isinstance(n, bool)
+                    and n > 0 for n in lines):
+        return None
     # a malformed occurrence DECLINES the whole response — a garbage
     # value silently becoming 0 would mean replace-ALL
     occurrence = d.get("occurrence") or 0
@@ -540,10 +545,15 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
                           f"(scope lines or use a call-level kind)")
         if tt.lines:
             new_lines, changed = _rewrite_scoped(
-                text, tt.symbol, tt.replacement, tt.lines)
+                text, tt.symbol, tt.replacement, tt.lines,
+                language=language_for(tt.file))
         else:
+            # RR34-05: language through — a lone rust lifetime quote
+            # masked to end-of-line and the typed rung declined a
+            # repair the deterministic path performs.
             new_lines, changed = _rewrite_identifier(
-                text, tt.symbol, tt.replacement)
+                text, tt.symbol, tt.replacement,
+                language=language_for(tt.file))
         if not changed:
             return None, f"'{tt.symbol}' not found in {tt.file}"
         return RepairApplication(

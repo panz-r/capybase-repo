@@ -73,19 +73,30 @@ class StorageClassRelocationMechanism:
         tried_key = f"{ctx.path}:{decl_sig}"
         if tried_key in self._tried:
             return None
-        self._tried.add(tried_key)
-        # RR26-03: the source's newline convention survives the
-        # splice (split/join on \n silently stripped every \r from
-        # CRLF files), and the pop is bounds-checked
-        nl = "\r\n" if "\r\n" in spliced else "\n"
-        lines = spliced.split(nl)
+        # RR34-01: ONE grid — the finder indexes split("\n") space;
+        # popping on split(nl) SHIFTED the index on mixed-ending
+        # buffers (any CRLF plus tool-spliced bare-\n lines —
+        # live-probed: int w(void); popped for int q's index,
+        # re-injected at file scope, and SHIPPED) while the bounds
+        # check caught only the out-of-range subcase. Pop and rejoin
+        # on the finder's own grid — cells keep their own \r, the
+        # join is byte-exact for LF, CRLF, and mixed (RR26-03's
+        # convention-survival intent, now true end-to-end).
+        lines = spliced.split("\n")
         if not 0 <= mis[0] < len(lines):
             return None
         decl = lines.pop(mis[0])
         relocated = inject_symbol_declaration(
-            nl.join(lines), decl, ctx.language)
+            "\n".join(lines), decl, ctx.language)
         if relocated is None:
             return None
+        # RR34-02: arm on OUTCOME — the latch used to fire before the
+        # bounds check and the fallible inject, so a non-attempt
+        # (bounds decline, dedup/malformed None) permanently consumed
+        # the one-shot mechanism; a later round with an evolved
+        # buffer and a genuinely relocatable declaration declined at
+        # the door forever.
+        self._tried.add(tried_key)
         # RR19-68: RepairContext carries path/language/step_index —
         # not a unit. The unit reference (for the whole-file metadata)
         # is OPTIONAL: a caller that stashes the unit on the context

@@ -709,7 +709,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
     return apps
 
 def project_expected_after_rewrites(
-        after_text: str, rewrites) -> str:
+        after_text: str, rewrites, language: str | None = None) -> str:
     """RF-23 (the RR12-52 law, ONE place): project an obligation's
     expected content through a repair's rewrite pairs with the SAME
     boundary semantics the applier uses — identifier-shaped pairs
@@ -721,14 +721,20 @@ def project_expected_after_rewrites(
     old name rides inside a longer identifier (ctx in init_ctx) must
     NOT fall into substring replacement (the guard would rewrite
     content the applier's own boundaries left untouched, and reject
-    valid renames / flag preserved obligations as regressed)."""
-    import re as _re
+    valid renames / flag preserved obligations as regressed).
+    RR34-06: the identifier leg ROUTES THROUGH the applier's own
+    _rewrite_identifier — string masking and comment-led skips
+    included — so the projection cannot judge the applier by a laxer
+    model (an obligation whose after-text carried the old name inside
+    a string was projected as rewritten, then flagged
+    repair_erases_edits against the applier's correct output)."""
     expected = after_text
     for old, new in rewrites or ():
         if not old:
             continue
         if _IDENT_LINE_RE.fullmatch(old):
-            expected = _re.sub(rf"\b{_re.escape(old)}\b", new, expected)
+            expected = _rewrite_identifier(expected, old, new,
+                                           language=language)[0]
         elif old in expected:
             expected = expected.replace(old, new)
     return expected
@@ -752,7 +758,8 @@ def repair_erases_edits(application, edits) -> list[str]:
         if not after:
             continue
         expected = project_expected_after_rewrites(
-            after, application.rewrites)
+            after, application.rewrites,
+            language=language_for(application.file))
         if expected not in application.new_text:
             erased.append(e.id)
     return erased
