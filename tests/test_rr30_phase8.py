@@ -135,10 +135,10 @@ def test_rr30_28_taken_add_add_records_the_consult_decision(
     orch._write_and_stage(
         "new.py", STRUCTURAL, StepResult(step_index=1),
         accepted=[(unit, cand)])
-    # the record exists at the orch's CURRENT step (the consult seam
-    # runs before the step counter advances in this harness)
-    assert "new.py" in {pth for _s, pth
-                        in orch._intent_consult_decided}
+    # the record exists, PATH-keyed (RR31-32: session-scoped like the
+    # question latch — a later step's fork cannot side-swap a decision
+    # the seat can never re-make)
+    assert "new.py" in orch._intent_consult_decided
 
 
 def test_rr30_28_fork_declines_over_a_consult_endorsed_take():
@@ -147,7 +147,8 @@ def test_rr30_28_fork_declines_over_a_consult_endorsed_take():
     the consult's buffer stands byte-identical."""
     fake = _FakeOrch(clean_texts={None} | set())  # a clean frame exists
     fake.clean_texts = {fake.cur_text}
-    fake._intent_consult_decided = {(fake.step, fake.path)}
+    # RR31-32: path-keyed (session-scoped)
+    fake._intent_consult_decided = {fake.path}
     assert _fork(fake) is False
     assert (fake.repo / fake.path).read_text() == fake.merged_text
 

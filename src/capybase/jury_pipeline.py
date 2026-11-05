@@ -887,8 +887,11 @@ class JuryPipelineMixin:
         counterexamples = [o for o in outcomes
                            if isinstance(o, CommentCounterexampleOutcome)]
         # 1. code_reopen: re-enter the code CEGIS (gated; only present when the
-        #    feature is on + quorum met).
-        if reopen_outcomes:
+        #    feature is on + quorum met). RR31-33: the sibling leg's taint
+        #    guard, cloned — a human_review anywhere in the case is
+        #    terminal (the latch below), and a full CEGIS re-entry must
+        #    not run first on a case the latch already condemns.
+        if reopen_outcomes and not has_human_review:
             reopen_requests = [{
                 "lineage_id": o.lineage_id,
                 "trust": "high",

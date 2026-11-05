@@ -260,6 +260,16 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
                                      model_id)
     if facts is None:
         return None
+    # RR31-35: the disjointness the chain claims, ENFORCED — the
+    # add/add seat (which runs first at this write seat) already
+    # asked the path's side question; a second wholesale-take
+    # authority stacked on one buffer is the overlap the seats'
+    # own documentation disclaims. Journaled so the census sees it.
+    if path in (getattr(orch, "_add_add_consult_tried", None)
+                or set()):
+        return (None, "intent_consult_declined",
+                {"check": "intent_contradiction",
+                 "reason": "add_add_already_asked", "path": path})
     tried = getattr(orch, "_intent_consult_tried", None)
     if tried is None:
         tried = orch._intent_consult_tried = set()

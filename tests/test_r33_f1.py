@@ -46,7 +46,9 @@ def _fork_orch(tmp_path, endorsed: bool):
         return (repo / "app.py").read_text().startswith("REP-FRAME")
     orch._micro_re_gate = _gate
     if endorsed:
-        orch._intent_consult_decided = {(orch.step, "app.py")}
+        # RR31-32: session-scoped (path-keyed) — the endorsement
+        # protects every later step, matching the question latch
+        orch._intent_consult_decided = {"app.py"}
     return orch, repo, endorsed_text
 
 

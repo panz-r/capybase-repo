@@ -13923,7 +13923,8 @@ class Orchestrator(_JuryPipelineMixin):
                 KIND_DISCOVERED_TEST, ProbeSpec)
             from capybase.semantic_assurance import \
                 BehaviorVersion
-            from capybase.semantic_shadow import shadow_verdict
+            from capybase.semantic_shadow import (
+                SA_SHADOW_EVENT, shadow_verdict)
             from capybase.test_discovery import (
                 discover_tests, is_executable_test_script)
 
@@ -14022,7 +14023,7 @@ class Orchestrator(_JuryPipelineMixin):
                 stop_reason="counterexample_found" if witnesses
                 else "sufficiently_evidenced")
             self.journal.emit(
-                "semantic_assurance_shadow",
+                _SA_SHADOW_EVENT,
                 {**verdict.event(),
                  "shapes": {r.probe_id: r.shape
                             for r in report.records},
@@ -18730,8 +18731,18 @@ class Orchestrator(_JuryPipelineMixin):
                         "progress (empty pick not skippable?)"
                     )
                     break
-            else:
+            elif cont.returncode == 0 or _pos_now is not None:
+                # RR31-10: only a REAL advance (a clean continue, head
+                # movement, or the KNOWN position moving from its
+                # anchor) resets the counter. The None-read tolerance
+                # (the s27-67 single-glitch grant) must not: at frozen
+                # HEAD, alternating None/known-frozen reads oscillated
+                # stuck 1,0,1,0 forever and the escalation never fired
+                # — the commit's own "None RUN grants nothing"
+                # principle, extended to alternating runs.
                 _stuck_continues = 0
+            # else: the tolerated glitch HOLDS the counter (neither
+            # incremented nor reset)
             _prev_head = _head_now
             _prev_pos = _pos_now
             if _pos_now is not None:
@@ -23594,7 +23605,12 @@ attach_brief_advisory(prompt, _brief, _budget)
         # overriden by a probe). The endorsed buffer's failure is the
         # verdict chain's to judge (the S28-244 UNVERIFIED relabel, the
         # escalation), never a wholesale side-swap's.
-        if key in getattr(self, "_intent_consult_decided", set()):
+        # RR31-32: the endorsement is PATH-keyed (matching the
+        # question latch's session scope) — the step-keyed record
+        # could never block a later step's fork while the spent
+        # question latch guaranteed no re-ask: the fork side-swapped a
+        # decision the seat could never re-make.
+        if path in getattr(self, "_intent_consult_decided", set()):
             return _decline("declined_intent_consult_decided", path)
 
         sides = self._stall_stage_sides(path)
@@ -31065,20 +31081,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # Compiled-candidate convergence escape hatch (Phase 6 D1, broadened
             # Phase 10). When the candidate is cycling (same normalized hash
             # seen ≥ convergence_threshold times), passes ALL hard validation
-            # (no syntax/compile errors), and is blocked ONLY by advisory
-            # warnings (the soft heuristics the risk layer retries on), accept
-            # it instead of retrying. The model has already tried its best; the
-            # candidate compiles; the blocking concern is a semantic judgment
-            # (field type, import ordering, both-sides representation) not a
-            # correctness defect. "Do not spend additional iterations asking the
-            # same model to satisfy the same heuristic."
-            #
-            # Originally limited to preservation_heuristic/STRUCTURAL_CODE,
-            # but flight data showed the actual cycling blockers are
-            # both_sides_represented and unclassified proof_class. The
-            # advisory set now covers the validators the risk layer
-            # treats as retry-able soft warnings. RR30-09: an unsafe
-            # exclusive class still declines.
+            # (history compressed)
             conv_threshold = getattr(self.config.policy, "cegis_convergence_threshold", 2)
             if (conv_threshold > 0 and cand.resolved_text
                     and not validation.hard_failures
@@ -31911,8 +31914,15 @@ attach_brief_advisory(prompt, _brief, _window)
                     # the identical failure (the trigger is the second
                     # consecutive byte-identical draw — the old fixed
                     # "3x" string contradicted the S28-311 comment and
-                    # every census that read the reason)
-                    _thr_count = _thr_lst.count(_thr_lst[-1])
+                    # every census that read the reason). RR31-11: the
+                    # TRAILING RUN, walked back from the tail — the
+                    # total-occurrence count misinformed on interleaved
+                    # history ([A,B,A,A] read "3x" for a run of 2).
+                    _thr_count = 1
+                    while (_thr_count < len(_thr_lst)
+                           and _thr_lst[-1 - _thr_count]
+                           == _thr_lst[-1]):
+                        _thr_count += 1
                     decision.reasons.append(
                         "syntax-class draw throttle: byte-identical "
                         f"failure repeated {_thr_count}x on this unit "
@@ -33644,7 +33654,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                        None)
                     if _decided is None:
                         _decided = self._intent_consult_decided = set()
-                    _decided.add((self.step, path))
+                    _decided.add(path)   # RR31-32: session-scoped
                 self.journal.emit(_aa_ev, _aa_payload,
                                   step_index=self.step, path=path)
             _ic = intent_contradiction_consult(self, path, accepted,
@@ -33665,7 +33675,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                        None)
                     if _decided is None:
                         _decided = self._intent_consult_decided = set()
-                    _decided.add((self.step, path))
+                    _decided.add(path)   # RR31-32: session-scoped
                 self.journal.emit(_ic_ev, _ic_payload,
                                   step_index=self.step, path=path)
         # The bar taxonomy (the S30-142/144 two-bar rule, the S30-175b
@@ -37054,20 +37064,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # RR5-25: an UNMEASURED key must never claim progress.
                 # On a FAILED re-gate with no delta (fail-open, causal
                 # disabled, nothing parseable) the perfect lineage key
-                # (0,0,...) is strictly less than any measured prev_key
-                # — post_repair_verdict returned CONTINUE and the loop
-                # iterated on broken state it had no evidence about,
-                # while the P75 journal booked phantom eliminations
-                # (prev_key[0] - 0 roots 'eliminated'). Equality IS the
-                # honest synthesis: a stall, the RR-F-28 restore, the
-                # escalated journal. The PASS path (ok True) never
-                # reaches a verdict — the loop returns success above.
-                # RR17-43: the obligation accounting feeds the
-                # progress key's slot 2 (not just the telemetry
-                # below) — both obligation/residual slots had
-                # defaulted to 0 since P66, structurally dead in the
-                # third-round grant's regression checks. Residuals
-                # have no honest source in this loop and stay 0.
+                # (history compressed)
                 obl_preserved = obl_regressed = 0
                 try:
                     for e in edits:

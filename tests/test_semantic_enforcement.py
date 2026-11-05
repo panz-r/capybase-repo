@@ -291,8 +291,11 @@ def test_a_line_that_parses_but_is_not_an_event_is_named(tmp_path):
                           [], extra_lines=lines)
     rows, unreadable = shadow_rows_from_roots([tmp_path])
     assert len(rows) == 1 and unreadable == 2
-    # a numeric session_id namespaces nothing (tolerant): the
-    # row keeps its own subject
+    # a numeric session_id namespaces through the CANONICAL reader's
+    # str-coercion (RR31-30: the funnel projects from
+    # iter_journal_events like every other consumer — the old local
+    # isinstance-guard skipped the prefix; the shared reader's
+    # normalized view namespaces it, same as the rest of the family)
     numeric = json.dumps({
         "event_type": "semantic_assurance_shadow",
         "session_id": 123,
@@ -302,7 +305,7 @@ def test_a_line_that_parses_but_is_not_an_event_is_named(tmp_path):
     rows2, unreadable2 = shadow_rows_from_roots(
         [tmp_path / "n"])
     assert len(rows2) == 1 and unreadable2 == 0
-    assert rows2[0].subject == "step-2"
+    assert rows2[0].subject == "123/step-2"
 
 
 def test_the_session_scope_folds_symlinked_dirs(tmp_path):

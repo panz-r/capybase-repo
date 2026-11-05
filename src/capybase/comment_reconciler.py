@@ -779,8 +779,12 @@ def apply_comment_plan(
             # the tallies counted it performed, violating the
             # report-counts-what-happened law (S31F-FU4). Ride the
             # skipped channel with region 0 so the caller journals it
-            # and the tallies exclude it.
-            skipped.append((action.lineage_id, action.operation, 0))
+            # and the tallies exclude it. RR31-12: the tuple carries
+            # its CAUSE — the renderer used to print this skip as
+            # "0 lines > 40-line cap", the blast-radius cap's own
+            # wording, for an entry that never existed.
+            skipped.append(("no_resolved_entry",
+                            action.lineage_id, action.operation, 0))
             continue
         # RR4-24: at most ONE action per lineage — duplicate actions
         # spliced at identical offsets against an already-spliced buffer
@@ -797,7 +801,8 @@ def apply_comment_plan(
         _region_lines = (
             resolved_text[entry.start:entry.end].count("\n") + 1)
         if _region_lines > COMMENT_ACTION_MAX_LINES:
-            skipped.append((action.lineage_id, action.operation,
+            skipped.append(("region_cap",
+                            action.lineage_id, action.operation,
                             _region_lines))
             continue
         if action.operation == "delete" or (
@@ -1098,10 +1103,10 @@ def render_reconciliation_report(
     # mutations (kept in place) move from their operation's tally to the
     # kept tally and render as their own skip lines.
     _skipped = [s for s in (skipped_actions or [])
-                if isinstance(s, (tuple, list)) and len(s) == 3]
+                if isinstance(s, (tuple, list)) and len(s) == 4]
     _skip_ids = {s[0] for s in _skipped}
     _skip_by_op: dict[str, int] = {}
-    for _lid, _op, _rln in _skipped:
+    for _cause, _lid, _op, _rln in _skipped:
         _skip_by_op[_op] = _skip_by_op.get(_op, 0) + 1
     # Tally dispositions.
     kept = sum(1 for a in actions if a.operation in ("keep", "preserve_verbatim"))
@@ -1137,12 +1142,24 @@ def render_reconciliation_report(
 
     # S31F-FU4: skipped mutations render as their own decisions (a skip
     # IS the notable decision — the disposition was declined).
-    if _skipped:
+    # RR31-12: cause-distinct channels — the cap and the absent
+    # entry render under their own headers, never each other's
+    # wording.
+    _cap_skips = [t for t in _skipped if t[0] == "region_cap"]
+    _absent = [t for t in _skipped if t[0] == "no_resolved_entry"]
+    if _cap_skips:
         lines.append("Skipped by the blast-radius cap (kept in place):")
-        for _lid, _op, _rln in _skipped:
+        for _cause, _lid, _op, _rln in _cap_skips:
             lines.append(
                 f"- {_lid} {_op} SKIPPED ({_rln} lines > "
                 f"{COMMENT_ACTION_MAX_LINES}-line cap)")
+        lines.append("")
+    if _absent:
+        lines.append("Skipped with no resolved ledger entry (kept in place):")
+        for _cause, _lid, _op, _rln in _absent:
+            lines.append(
+                f"- {_lid} {_op} SKIPPED (no resolved entry for the "
+                f"lineage — the merge driver dropped the comment)")
         lines.append("")
 
     # Notable decisions: each non-keep action with a reason_code.

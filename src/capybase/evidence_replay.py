@@ -142,20 +142,10 @@ def replay_decisions(path, *, policies: dict | None = None,
             # characters); STRUCTURED keys pass through verbatim —
             # the policies' own key vocabulary (a hand-built
             # 2-element key is the policy's business, not ours).
-            from capybase.evidence_fabric import _claim_key
-            claim_keys = []
-            bad_key = None
-            for k in recorded.input_claims:
-                if isinstance(k, str):
-                    try:
-                        claim_keys.append(_claim_key(k))
-                    except (ValueError, TypeError) as exc:
-                        bad_key = f"unparseable claim key: {type(exc).__name__}: {exc}"
-                        break
-                else:
-                    claim_keys.append(tuple(k)
-                                      if isinstance(k, (list, tuple))
-                                      else k)
+            # RR31-34: the shared parsing law (parse_claim_keys) —
+            # the identical rule the attribution seat now uses.
+            from capybase.evidence_fabric import parse_claim_keys
+            claim_keys, bad_key = parse_claim_keys(recorded)
             if bad_key is not None:
                 report["unresolved"].append(
                     {"policy": recorded.policy_name,

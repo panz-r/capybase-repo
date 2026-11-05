@@ -51,6 +51,12 @@ _STOP_REASONS = frozenset({
     STOP_BUDGET_EXHAUSTED, STOP_ALL_LEVELS_RAN,
 })
 
+#: RR31-30: the shared event key — the emit twin (the
+#: orchestrator's shadow seat) and every reader (the SA
+#: funnel) name the SAME constant; a bare literal at one site
+#: is the alone-leg rename breakage RR30-39 fixed elsewhere.
+SA_SHADOW_EVENT = "semantic_assurance_shadow"
+
 
 @dataclass(frozen=True)
 class ShadowVerdict:

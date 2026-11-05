@@ -942,8 +942,10 @@ def test_oversized_region_delete_is_skipped_not_applied():
     result, skipped = apply_comment_plan(resolved, frontier, plan, "python")
     assert result == resolved  # the docstring SURVIVES
     assert len(skipped) == 1
-    assert skipped[0][0] == lid and skipped[0][1] == "delete"
-    assert skipped[0][2] > COMMENT_ACTION_MAX_LINES
+    # RR31-12: (cause, lineage, operation, region_lines)
+    assert skipped[0][:2] == ("region_cap", lid)
+    assert skipped[0][2] == "delete"
+    assert skipped[0][3] > COMMENT_ACTION_MAX_LINES
 
 
 def test_small_comment_delete_still_applies():
@@ -981,7 +983,8 @@ def test_report_counts_what_actually_happened():
     ])
     report = render_reconciliation_report(
         plan=plan, succeeded=True, attempts=1,
-        skipped_actions=[("LC5", "delete", COMMENT_ACTION_MAX_LINES + 100)])
+        skipped_actions=[("region_cap", "LC5", "delete",
+                             COMMENT_ACTION_MAX_LINES + 100)])
     assert "Deleted: 0" in report
     assert "Kept unchanged: 2" in report  # LC1 + the skipped delete
     assert "Skipped (oversized region): 1" in report

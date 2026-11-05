@@ -511,9 +511,14 @@ def mine_call_families(path: str, before_text: str,
         # validate( x ) counted as two); the multi-line miner already
         # normalizes (arguments=", ".join(norm0)) — the two miners
         # now agree on their own denominator.
+        # RR31-31: interior spacing normalized too (the multi-line
+        # miner's own form) — the outer-only strip let foo(a,b) and
+        # foo(a, b) count as two independent sites, inflating the
+        # independence denominator the tiering reads.
         groups.setdefault(key, []).append(FamilySite(
-            arguments=args0.strip(), s0=before_lines[i1],
-            s1=after_lines[j1]))
+            arguments=", ".join(
+                p.strip() for p in args0.split(",")),
+            s0=before_lines[i1], s1=after_lines[j1]))
     families = []
     for (callee0, callee1, tr_key), sites in groups.items():
         if len(sites) < min_repeats:

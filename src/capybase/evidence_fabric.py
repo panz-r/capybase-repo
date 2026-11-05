@@ -844,3 +844,25 @@ def _claim_key(value) -> tuple[str, str, str]:
         if len(parts) == 3:
             return (parts[0], parts[1], parts[2])
     raise ValueError(f"not a claim reference: {value!r}")
+
+
+def parse_claim_keys(dec) -> "tuple[list, str | None]":
+    """RR31-34: THE one claim-key parsing law for the replay trio —
+    string keys parse through ``_claim_key`` (tuple(k) shredded them
+    into characters), structured keys pass verbatim (the policies'
+    own key vocabulary). Any unparseable key names itself in the
+    returned reason and the caller must treat the decision as
+    UNRESOLVED — never decide over the surviving subset (attribution
+    silently dropped unparseable keys and certified the remainder
+    while replay broke-and-reported; one law now)."""
+    keys: list = []
+    for k in getattr(dec, "input_claims", None) or ():
+        if isinstance(k, str):
+            try:
+                keys.append(_claim_key(k))
+            except (ValueError, TypeError) as exc:
+                return keys, (f"unparseable claim key: "
+                              f"{type(exc).__name__}: {exc}")
+        else:
+            keys.append(tuple(k) if isinstance(k, (list, tuple)) else k)
+    return keys, None

@@ -100,13 +100,14 @@ def _derive(fab, decisions, registry):
         # from the recorded decision for a baseless reason (the
         # counterfactual report then declared itself unusable).
         # Unparseable keys skip: they can match nothing on the fabric.
-        from capybase.evidence_fabric import _claim_key
-        claim_keys = []
-        for k in dec.input_claims:
-            try:
-                claim_keys.append(_claim_key(k))
-            except (ValueError, TypeError):
-                continue
+        # RR31-34: the shared parsing law — an unparseable key makes
+        # the decision UNRESOLVED (replay's own break-and-report),
+        # never a certification over the surviving subset.
+        from capybase.evidence_fabric import parse_claim_keys
+        claim_keys, _bad_key = parse_claim_keys(dec)
+        if _bad_key is not None:
+            out.append({"decision": dec, "result": None})
+            continue
         try:
             replayed = cls().decide_keys(fab, claim_keys)
         except Exception:  # noqa: BLE001 — RR30-32: replay's RR19-45

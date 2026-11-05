@@ -241,32 +241,29 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
             if session_dir in seen:
                 continue
             seen.add(session_dir)
-            for line in journal.read_text(
-                    encoding="utf-8",
-                    errors="replace").splitlines():
+            # RR31-30: project from THE canonical tolerant reader
+            # (iter_journal_events, the EF-M one-reader law) — the
+            # hand-rolled json.loads caught only JSONDecodeError, so
+            # a deeply-nested line raising RecursionError crashed the
+            # funnel where the iterator skips. The unreadable census
+            # survives as a LINE count (non-empty lines the iterator
+            # did not turn into events), not a second parser.
+            from capybase.journal import iter_journal_events
+            from capybase.semantic_shadow import SA_SHADOW_EVENT
+            _nonempty = sum(
+                1 for ln in journal.read_text(
+                    encoding="utf-8", errors="replace").splitlines()
+                if ln.strip())
+            _events = iter_journal_events(journal)
+            unreadable += max(0, _nonempty - len(_events))
+            for session, etype, payload in _events:
+                if etype != SA_SHADOW_EVENT:
+                    continue
                 try:
-                    ev = json.loads(line)
-                except json.JSONDecodeError:
-                    unreadable += 1
-                    continue
-                if not isinstance(ev, dict):
-                    # a line that parses but is not an event
-                    # object (an array, a scalar) is garbled
-                    # evidence — counted, never a crash (the
-                    # contract the docstring names; the funnel's
-                    # read is looser here and would crash)
-                    unreadable += 1
-                    continue
-                if ev.get("event_type") != \
-                        "semantic_assurance_shadow":
-                    continue
-                try:
-                    row = ShadowVerdict.from_dict(
-                        ev.get("payload") or {})
+                    row = ShadowVerdict.from_dict(payload or {})
                 except ValueError:
                     unreadable += 1
                     continue
-                session = ev.get("session_id")
                 if isinstance(session, str) and session:
                     # replace(), not a field-by-field rebuild —
                     # a field SA17 gains later must ride, never

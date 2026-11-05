@@ -1443,9 +1443,19 @@ def _split_unit_at_entities(
         if (_base_pts is not None
                 and len(_base_pts) == len(cur_pts)):
             _base_frags = _fragment_at_points(_base_txt, _base_pts)
-            base_kept, _ = _apply_keep(_base_frags, _base_frags, keep)
-            if len(base_kept) != n_subs:
-                base_kept = None
+            # RR31-09: gate on the FRAGMENT count AFTER the point
+            # filtering — _fragment_at_points drops points at 0/EOF,
+            # so an EOF-minted point kept the POINT-count comparison
+            # green while the fragments numbered one fewer:
+            # _apply_keep then raised IndexError (iterating the
+            # n_subs keep-mask) or silently truncated the tail base,
+            # never reaching the post-hoc guard. A full regroup has
+            # exactly points+1 fragments and at least n_subs of them.
+            if (len(_base_frags) == len(_base_pts) + 1
+                    and len(_base_frags) >= n_subs):
+                base_kept, _ = _apply_keep(_base_frags, _base_frags, keep)
+                if len(base_kept) != n_subs:
+                    base_kept = None
     if base_kept is None:
         base_kept = _fragment_base(
             unit.base.text or "", lang, n_subs, cur_pts, rep_pts,
