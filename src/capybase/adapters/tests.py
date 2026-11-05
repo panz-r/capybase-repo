@@ -164,6 +164,10 @@ class TestRunner:
             )
         import time as _tests_time
         from capybase.verification import capped_communicate
+        # RR30-41: bound up front — the first capped_communicate can
+        # itself raise TimeoutExpired (a pipes-open hang), and the
+        # killpg leg's append must not NameError on an unbound head.
+        out, err = "", ""
         try:
             _deadline = _tests_time.monotonic() + self.timeout
             out, err = capped_communicate(
@@ -185,16 +189,29 @@ class TestRunner:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 proc.kill()
+            # RR30-41: APPEND, never replace — RR28-21's law at the
+            # sibling runner (_run_shell_tree), verbatim: the pre-kill
+            # head and the post-kill drain are the same pipes in
+            # temporal order. The first capped_communicate only returns
+            # when BOTH pipes hit EOF, so the child's complete failure
+            # output (prints the verdict, closes pipes, hangs — the
+            # exact class RR29-02 targets) is already IN out/err; the
+            # old re-bind on the drained pipes got immediate EOF and
+            # overwrote it with ("", "") — a real failure and a silent
+            # hang became indistinguishable and classify_test_output
+            # ran on zero diagnostics.
             try:
-                out, err = capped_communicate(
+                _post_out, _post_err = capped_communicate(
                     proc, command, self.timeout,
                     _tests_time.monotonic() + 10)
+                out = (out or "") + (_post_out or "")
+                err = (err or "") + (_post_err or "")
             except subprocess.TimeoutExpired:
                 # a grandchild that escaped the session holds the pipes —
-                # close them rather than blocking run() forever
+                # close them rather than blocking run() forever (the
+                # pre-kill head survives; only the drain is empty)
                 proc.stdout.close()
                 proc.stderr.close()
-                out, err = "", ""
             # RR29-25: reap the SIGKILLed direct child (best-effort,
             # bounded) — the old communicate(timeout=10) waited it; the
             # port returned with a zombie per gate timeout in exactly

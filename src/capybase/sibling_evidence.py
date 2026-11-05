@@ -203,6 +203,10 @@ NOT_REALIZED = "not_realized"        # the replay left the site unchanged
 # manufactures exactly the false FourWayExample it claims to prevent,
 # just smoothly).
 SITE_DRIFT = "site_drift"
+# RR30-35: an EMPTY s0 (a pure-insert site) — an empty needle matches
+# every position, so nothing is ambiguous and everything would be
+# fabricated (the ordinal-th line of the file read as "the site").
+SITE_DEGENERATE = "site_degenerate"
 
 
 @dataclass
@@ -231,6 +235,17 @@ def correlate_site(site, t0_whole: str, t1_whole: str, *,
     t0_lines = t0_whole.splitlines(keepends=True)
     t1_lines = t1_whole.splitlines(keepends=True)
     s0_lines = site.s0.splitlines(keepends=True)
+    # RR30-35: a pure-insert site (s0 empty — 3+ identical inserts)
+    # has an empty needle: _line_positions matches EVERY index, the
+    # multi-match ambiguity branch never fires, and the RR22-22 drift
+    # guard degenerates to a same-line-count check — a FourWayExample
+    # with s0="" would be written into the sha-stamped manifest as a
+    # "unique contiguous match" that is neither unique nor a match
+    # (the exact false-example class the module's RR22-22 comment
+    # says interpolation was REJECTED for manufacturing). The
+    # orchestrator's conflict-local twin already guards `if s1_lines:`.
+    if not s0_lines:
+        return SITE_DEGENERATE, None
     positions = _line_positions(t0_lines, s0_lines)
     if not positions:
         return SITE_ABSENT, None
@@ -489,8 +504,15 @@ def mine_call_families(path: str, before_text: str,
         kind, extra = tr
         key = (callee0, callee1, f"{kind}:{extra}" if extra
                else kind)
+        # RR30-36: the STORED arguments are STRIPPED — the family
+        # key is built from _args_transform (which strips both sides:
+        # foo(x) and foo( x ) join ONE family) while the RAW spelling
+        # inflated the independence denominator (validate(x) /
+        # validate( x ) counted as two); the multi-line miner already
+        # normalizes (arguments=", ".join(norm0)) — the two miners
+        # now agree on their own denominator.
         groups.setdefault(key, []).append(FamilySite(
-            arguments=args0, s0=before_lines[i1],
+            arguments=args0.strip(), s0=before_lines[i1],
             s1=after_lines[j1]))
     families = []
     for (callee0, callee1, tr_key), sites in groups.items():

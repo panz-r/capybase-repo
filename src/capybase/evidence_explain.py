@@ -29,42 +29,30 @@ from capybase.evidence_fabric import (
     POLARITY_CONTRADICT,
     Decision,
     Fabric,
+    ESTABLISHING_CLASSES,
     EVENT_DECISION_MADE,
     freshness,
 )
 
 
 def _iter_journal(path):
-    """The tolerant journal reader (the same doctrine as every
-    fabric reader; EF-M consolidates the iterators)."""
-    import json
+    """(fabric_events, decisions) projected from the canonical
+    iter_journal_events. RR30-39: EF-M/RR21-52's law — EVERY journal
+    consumer projects from the ONE iterator ("a second tolerant parser
+    is a defect"); this hand-rolled twin accepted non-dict payloads
+    into the decision path, converging with the canonical reader only
+    by downstream tolerance."""
+    from capybase.journal import iter_journal_events
 
-    p = Path(path)
-    if not p.is_file():
-        return [], []
-    try:
-        text = p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return [], []
     fabric_events: list[tuple[str, object]] = []
     decisions: list[Decision] = []
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-        except Exception:  # noqa: BLE001 — wrong json skips
-            continue
-        if not isinstance(d, dict) or not d.get("event_type"):
-            continue
-        et = str(d["event_type"])
+    for _sid, et, payload in iter_journal_events(path):
         if et == EVENT_DECISION_MADE:
-            dec = Decision.from_dict(d.get("payload") or {})
+            dec = Decision.from_dict(payload or {})
             if dec is not None:
                 decisions.append(dec)
         else:
-            fabric_events.append((et, d.get("payload")))
+            fabric_events.append((et, payload))
     return fabric_events, decisions
 
 
@@ -138,10 +126,19 @@ def explain_session(path, *, current: dict | None = None) -> str:
                         "    nothing deterministic established this "
                         "claim (a proposal, not a fact)")
                 elif state == "ESTABLISHED":
+                    # RR30-38: only ESTABLISHING-CLASS records credit
+                    # the establishment — `beside` is every
+                    # non-proposal non-contrad record (HEURISTIC and
+                    # ADVISORY included), and crediting a linter
+                    # beside the verifier overstated what the human
+                    # reads ("never overstate" — the branch four lines
+                    # down already applies it to context).
+                    _establishers = sorted({
+                        r.producer for r in beside
+                        if r.evidence_class in ESTABLISHING_CLASSES})
                     out.append(
                         "    established despite them by: "
-                        + ", ".join(sorted(
-                            r.producer for r in beside)))
+                        + ", ".join(_establishers))
                 else:
                     # deterministic records exist but did NOT establish
                     # (weaker classes / the floor) — never overstate

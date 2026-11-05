@@ -1032,8 +1032,11 @@ class StructuralConfig(BaseModel):
     # xdiff backend for ``git merge-file`` alignment. Histogram
     # anchors on rare lines → tighter, more stable conflict regions than Myers
     # on noisy code (conflict-size reduction in ~10% of conflicting merges).
-    # One of "histogram" (default), "patience", "minimal", "myers". Unknown
-    # values fall back to histogram silently; refinement is advisory only.
+    # One of "histogram" (default), "patience", "minimal", "myers". RR30-20:
+    # a value outside the Literal is a load-time ValidationError (the
+    # loader's model_validate raises before any refinement runs) — the
+    # old "falls back to histogram silently" sentence documented a
+    # fail-open that cannot occur; the typo fails loudly at load.
     diff_algorithm: Literal["histogram", "patience", "minimal", "myers"] = "histogram"
     # Sesame-style separator projection: for brace/semicolon
     # languages (Rust/C/Java/JS/...), split each ``{`` ``}`` ``(`` ``)`` ``;`` onto
@@ -1492,33 +1495,48 @@ class Config(BaseModel):
             # only wants to tweak its test gate silently loses its model config.
             # An explicit ``path`` file or the config-dir file itself is loaded
             # standalone (no merge): the merge is only for repo-local overrides.
+            #
+            # RR30-13: the TRACKED repo capybase.toml is a chain layer too,
+            # never a silent casualty of the .local precedence — the chain is
+            # config-dir → tracked → .local (each layer deep-merged over the
+            # last, .local winning at the leaf). The old merge read config-dir
+            # + the ONE winning repo file: with both repo files present the
+            # resolver returned the .local file alone, so a partial .local
+            # ([tests] timeout_seconds = 60) silently reverted every strictness
+            # knob the tracked template carried — the no-silent-loss law the
+            # comment above states for the global layer, broken at the repo
+            # layer.
             repo_local = _repo_local_config_path(path)
             dir_toml = cdir / "capybase.toml"
             diags: list[str] = []
             sources: dict[str, str] = {}
+            chain: list[tuple[Path, str]] = []
             if repo_local is not None and dir_toml.is_file() and resolved != dir_toml:
-                # EACH file migrates to the current schema BEFORE merging: a
+                chain.append((dir_toml, f"config-dir file ({dir_toml})"))
+            if repo_local is not None and repo_local.name == "capybase.local.toml":
+                tracked = Path("capybase.toml")
+                if tracked.is_file():
+                    tracked = tracked.resolve()
+                    if not any(p == tracked for p, _ in chain):
+                        chain.append((tracked, f"tracked repo file ({tracked})"))
+            if chain:
+                # EACH layer migrates to the current schema BEFORE merging: a
                 # v1 config-dir file under a v2 repo-local override must get
                 # its v1 keys MIGRATED, not silently ignored.
-                with open(dir_toml, "rb") as fh:
-                    base_data = tomllib.load(fh)
-                with open(resolved, "rb") as fh:
-                    override_data = tomllib.load(fh)
-                base_sources: dict[str, str] = {}
-                override_sources: dict[str, str] = {}
-                _collect_leaf_sources(
-                    base_sources, base_data, f"config-dir file ({dir_toml})")
-                base_data, base_ver = _normalize_config_dict(
-                    base_data, diags, base_sources)
-                _collect_leaf_sources(
-                    override_sources, override_data,
-                    f"repo-local file ({resolved})")
-                override_data, override_ver = _normalize_config_dict(
-                    override_data, diags, override_sources)
-                sources.update(base_sources)
-                sources.update(override_sources)
-                data = _deep_merge_toml(base_data, override_data)
-                version = max(base_ver, override_ver)
+                data: dict = {}
+                version = 0
+                for layer, label in [*chain, (resolved,
+                                              f"repo-local file ({resolved})")]:
+                    with open(layer, "rb") as fh:
+                        ldata = tomllib.load(fh)
+                    lsources: dict[str, str] = {}
+                    _collect_leaf_sources(lsources, ldata, label)
+                    ldata, lver = _normalize_config_dict(
+                        ldata, diags, lsources)
+                    data = (_deep_merge_toml(data, ldata) if data
+                            else ldata)
+                    version = max(version, lver)
+                    sources.update(lsources)
                 cfg = cls.model_validate(data)
             else:
                 with open(resolved, "rb") as fh:

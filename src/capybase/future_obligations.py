@@ -291,7 +291,11 @@ def _rs_use_statements(text: str):
     buf = ""
     depth = 0
     for k, line in enumerate(text.split("\n")):
-        mline = masked[k] if k < len(masked) else line
+        # RR30-18: masked_lines' one-for-one law (fixed at the lexer
+        # for every language) makes the fallback unreachable — and it
+        # fails CLOSED (blank), never silently reverting to raw-line
+        # counting, the exact drift RF-685 landed to kill.
+        mline = masked[k] if k < len(masked) else ""
         if not buf:
             if not _RS_USE_START_RE.match(mline):
                 continue

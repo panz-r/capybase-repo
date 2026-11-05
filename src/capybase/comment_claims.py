@@ -339,24 +339,51 @@ inherited_strengthened, merged_from_sources, synthesized, origin_uncertain.
 
 def parse_atomized_claims(
     raw_response: str, lineage_id: str,
+    source_variants: "list[str] | None" = None,
 ) -> list[Claim]:
     """Parse the atomizer's JSON response into Claim objects.
 
     Lenient: reuses the canonical JSON parser (handles small-model breakage).
     Falls back to deterministic kind/modality/origin classification when the
-    model omits a field. Returns [] on unparseable input.
+    model omits a field. Returns [] on unparseable input. Callers that must
+    DISTINGUISH "model said zero claims" from "unparseable" (the jury's
+    fail-closed law, RR30-01) use :func:`parse_atomized_claims_verbose`.
+    """
+    return parse_atomized_claims_verbose(
+        raw_response, lineage_id, source_variants)[0]
+
+
+def parse_atomized_claims_verbose(
+    raw_response: str, lineage_id: str,
+    source_variants: "list[str] | None" = None,
+) -> "tuple[list[Claim], list[str]]":
+    """The claims PLUS the degradation warnings (RR30-01).
+
+    The old lenient contract returned [] for THREE distinct shapes —
+    non-dict salvage, a salvaged dict with no claims list, every
+    claim dict lacking text — and the jury's ``if not claims:
+    continue`` vanished the rewritten comment from enforcement in
+    BOTH modes (no degraded outcome, no latch, no event): a
+    truncated atomizer JSON shipped the comment unjuried. The
+    warnings let the caller route warned-empty to the fail-closed
+    path while a CLEAN zero-claim answer stays a legitimate skip.
     """
     from capybase.adapters.parsers import parse_resolution_json
-    data, _warns = parse_resolution_json(raw_response, layout="json_v6")
+    data, warns = parse_resolution_json(raw_response, layout="json_v6")
     if not isinstance(data, dict):
-        return []
+        return [], (warns or ["atomize response not a JSON object"])
     claims_raw = data.get("claims", [])
     if not isinstance(claims_raw, list):
-        return []
+        return [], (warns or ["atomize response carries no claims list"])
+    if warns:
+        # salvaged-but-warned: the claims themselves are suspect
+        return [], warns
     out: list[Claim] = []
+    _shaped = 0
     for c in claims_raw:
         if not isinstance(c, dict):
             continue
+        _shaped += 1
         # RR26-18: the id is SEQUENTIAL, never the model's echoed
         # index — a small model reusing one index across claims minted
         # duplicate claim_ids, and the jury keys its replay/enforcement
@@ -374,7 +401,19 @@ def parse_atomized_claims(
             modality = detect_modality(text)
         origin = str(c.get("origin", ""))
         if origin not in CLAIM_ORIGINS:
-            origin = "origin_uncertain"
+            # RR30-02: the docstring's own promise — the deterministic
+            # ORIGIN classifier, not the constant. origin_uncertain
+            # routed synthesized claims to human_review (escaping the
+            # counterexample channel) and made inherited invariants
+            # unreachable for code_reopen; classify_claim_origin was
+            # imported into the pipeline and never called.
+            try:
+                origin = classify_claim_origin(
+                    text, source_variants or [])
+            except Exception:  # noqa: BLE001 — classifier is pure
+                origin = "origin_uncertain"
+            if origin not in CLAIM_ORIGINS:
+                origin = "origin_uncertain"
         out.append(Claim(
             claim_id=f"{lineage_id}.{idx}",
             lineage_id=lineage_id,
@@ -383,7 +422,10 @@ def parse_atomized_claims(
             kind=kind,
             modality=modality,
         ))
-    return out
+    if not out and _shaped:
+        # every claim dict lacked text (a truncation shape)
+        return out, [f"{_shaped} claim entries carried no text"]
+    return out, []
 
 
 __all__ = [

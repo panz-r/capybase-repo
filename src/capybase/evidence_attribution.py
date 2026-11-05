@@ -33,51 +33,48 @@ from pathlib import Path
 from capybase.evidence_fabric import (
     Decision,
     Fabric,
+    EVENT_DECISION_MADE,
     EVENT_EVIDENCE_OBSERVED,
 )
 
 
 def _load(path):
-    """(fabric_events, decisions) from one journal — the tolerant
-    reader (EF-M consolidates the iterators)."""
-    import json
+    """(fabric_events, decisions) from one journal. RR30-39: projected
+    from the canonical iter_journal_events (EF-M/RR21-52's law — every
+    journal consumer projects from the ONE iterator; this hand-rolled
+    twin accepted non-dict payloads into the decision path, converging
+    with the canonical reader only by downstream tolerance) and keyed
+    on the EVENT_DECISION_MADE constant (a literal rename used to
+    silently break this leg alone)."""
+    from capybase.journal import iter_journal_events
 
-    p = Path(path)
     events: list[tuple[str, object]] = []
     decisions: list[Decision] = []
-    if not p.is_file():
-        return events, decisions
-    try:
-        text = p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return events, decisions
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            d = json.loads(line)
-        except Exception:  # noqa: BLE001 — wrong json skips
-            continue
-        if not isinstance(d, dict) or not d.get("event_type"):
-            continue
-        et = str(d["event_type"])
-        if et == "decision_made":
-            dec = Decision.from_dict(d.get("payload") or {})
+    for _sid, et, payload in iter_journal_events(path):
+        if et == EVENT_DECISION_MADE:
+            dec = Decision.from_dict(payload or {})
             if dec is not None:
                 decisions.append(dec)
         else:
-            events.append((et, d.get("payload")))
+            events.append((et, payload))
     return events, decisions
 
 
-def _producers_of(events) -> dict[str, int]:
+def _producers_of(events, admitted=None) -> dict[str, int]:
+    """RR30-33: ``admitted`` (the rebuilt fabric's record-id set) is
+    the authority — the raw scan used to count records the fabric
+    SKIPPED whole (a torn journal's undeclared-claim
+    evidence_observed) and id-less records that matched every other
+    id-less record of any producer."""
     out: dict[str, int] = {}
     for et, payload in events:
         if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
                 payload, dict):
             continue
         rec = payload.get("record") or {}
+        rid = str(rec.get("id") or "")
+        if admitted is not None and rid not in admitted:
+            continue
         producer = str(rec.get("producer") or "")
         if producer:
             out[producer] = out.get(producer, 0) + 1
@@ -88,9 +85,14 @@ def _derive(fab, decisions, registry):
     """Re-derive every decision over the fabric; returns
     [{recorded, replayed}] with None where the policy is
     unknown."""
+    from capybase.evidence_replay import resolve_policy_class
     out = []
     for dec in decisions:
-        cls = registry.get(dec.policy_name)
+        # RR30-34: the RR26-32 normalized lookup, shared with the
+        # replay sibling — casing/underscores are spelling, not
+        # identity; the exact-only lookup certified baseline_agreed
+        # over a SUBSET of the decisions replay re-derives.
+        cls = resolve_policy_class(registry, dec.policy_name)
         if cls is None:
             out.append({"decision": dec, "result": None})
             continue
@@ -107,7 +109,19 @@ def _derive(fab, decisions, registry):
                 claim_keys.append(_claim_key(k))
             except (ValueError, TypeError):
                 continue
-        replayed = cls().decide_keys(fab, claim_keys)
+        try:
+            replayed = cls().decide_keys(fab, claim_keys)
+        except Exception:  # noqa: BLE001 — RR30-32: replay's RR19-45
+            # law at THIS site ("TOLERANT, ALWAYS … reported
+            # (unresolved), never a crash") — a policy EXECUTION error
+            # (a legacy journal's obsolete claim schema raising
+            # IndexError inside decide_keys) killed the whole
+            # attribution run and bypassed the honesty guard by
+            # crashing instead of reporting; the decision rides as
+            # unresolved (result None), the path the unknown-policy
+            # leg already takes.
+            out.append({"decision": dec, "result": None})
+            continue
         out.append({"decision": dec,
                     "result": (replayed.result,
                                replayed.rule_path)})
@@ -123,6 +137,13 @@ def attribute(path, *, producers: list | None = None) -> dict:
     events, decisions = _load(path)
     registry = policy_registry()
     base_fab = Fabric.from_events(events)
+    # RR30-33: the fabric's admission set governs the producer scans —
+    # a raw-scan record the fabric skipped whole (torn journal, lost
+    # claim_created) was counted as the producer's support while base
+    # and every counterfactual were IDENTICAL (the skipped record is
+    # in neither), reading redundant_support over evidence the
+    # evidentiary base never contained.
+    admitted = {r.id for r in base_fab.records}
     base = _derive(base_fab, decisions, registry)
     # RR19-70: the honesty guard must not pass VACUOUSLY — a journal
     # whose policies are ALL unknown to the registry (renamed, custom,
@@ -138,9 +159,13 @@ def attribute(path, *, producers: list | None = None) -> dict:
             b["result"] == (b["decision"].result,
                             b["decision"].rule_path)
             for b in evaluable_base)) if decisions else True
-    observed = _producers_of(events)
-    names = sorted(observed) if producers is None else \
-        sorted(p for p in producers if p in observed)
+    observed = _producers_of(events, admitted)
+    # RR30-33: the NAME census comes from the RAW scan — a producer
+    # whose every record the fabric skipped still REPORTS (records: 0,
+    # unconsumed), it does not vanish; the counts stay admission-bound.
+    raw_names = _producers_of(events)
+    names = sorted(raw_names) if producers is None else \
+        sorted(p for p in producers if p in raw_names)
 
     def _touched(producer: str) -> int:
         # how many decisions' input claims this producer's records
@@ -152,9 +177,15 @@ def attribute(path, *, producers: list | None = None) -> dict:
                     payload, dict):
                 continue
             rec = payload.get("record") or {}
+            rid = str(rec.get("id") or "")
+            # RR30-33: only fabric-ADMITTED records attach — the
+            # intersection also kills the id-less cross-match (an
+            # empty id is never in the admission set).
+            if rid not in admitted:
+                continue
             if str(rec.get("producer") or "") != producer:
                 continue
-            producer_records.add(str(rec.get("id") or ""))
+            producer_records.add(rid)
         touched = 0
         for dec in decisions:
             # RR24-66: string-form keys ('P|S|O', legacy or
@@ -202,6 +233,13 @@ def attribute(path, *, producers: list | None = None) -> dict:
     report = {
         "baseline_agreed": baseline_agreed,
         "decisions": len(decisions),
+        # RR30-33: the skipped count is NAMED, never silently folded
+        # into a producer's support.
+        "fabric_skipped_records": sum(
+            1 for et, p in events
+            if et == EVENT_EVIDENCE_OBSERVED and isinstance(p, dict)
+            and str((p.get("record") or {}).get("id") or "")
+            not in admitted),
         "producers": [],
     }
     flips_by_producer: dict[str, set[int]] = {}
@@ -232,7 +270,9 @@ def attribute(path, *, producers: list | None = None) -> dict:
         touched = _touched(producer)
         report["producers"].append({
             "producer": producer,
-            "records": observed[producer],
+            # RR30-33: admission-bound count — 0 for a fabric-skipped
+            # producer (the raw count lives in fabric_skipped_records).
+            "records": observed.get(producer, 0),
             "decisions_consuming": touched,
             "decisions_changed": len(flips),
             "flips": flips[:20],

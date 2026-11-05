@@ -183,11 +183,14 @@ class ValidationConfig:
     # = standalone gcc (the existing behavior). Set by the orchestrator from
     # tests.pre_continue, or by the live-eval driver from C_BUILD_COMMANDS.
     cc_build_command: str = ""
-    # S28-345 sequenced syntax-first preflight (mirrors config.ValidationConfig;
-    # the live flag). A parse-failed C/C++ buffer retires its first full-build
-    # window without the 300s compile. NOTE: this class is the bridge TARGET —
-    # a field that exists only on config.py's pydantic twin is silently dropped
-    # by from_dict (tests/test_validation_bridge_parity_s28.py guards the set).
+    # S28-345 sequenced syntax-first preflight (mirrors config.ValidationConfig
+    # — the config twin is the LIVE flag, default True since the pilot
+    # graduated; this bridge target defaults False and is populated from the
+    # twin by from_dict, so an unbridged construction reads OFF). A
+    # parse-failed C/C++ buffer retires its first full-build window without
+    # the 300s compile. NOTE: a field that exists only on config.py's
+    # pydantic twin is silently dropped by from_dict
+    # (tests/test_validation_bridge_parity_s28.py guards the set).
     enable_syntax_preflight: bool = False
     # Clippy lint check (mirrors config.ValidationConfig; the live flags).
     enable_clippy: bool = False
@@ -402,9 +405,23 @@ def _classify_exclusive_choice(
         return "SAFE_SCALAR"
     if cf.get("value_resolution"):
         return "SAFE_SCALAR"
-    # README.md and Cargo.toml version strings.
+    # README.md and Cargo.toml version strings. RR30-27: the
+    # extension arm is gated on the SCALAR shape — the dropped side's
+    # exclusive lines must share ONE anchor (the version-string
+    # specimen: both sides changed the same key). A multi-anchor
+    # .md/.toml exclusive set (a features-table reorganization:
+    # same-anchor rows rewritten differently per side) is an
+    # additive-loss shape the extension is not proof of — it falls to
+    # the general ladder (GENERIC_EXCLUSIVE: unrecognized, not
+    # claimed-scalar). Calibrated stance: risk.py's RR-F-26 discard
+    # set treats SAFE_SCALAR and GENERIC_EXCLUSIVE identically, so
+    # this is LABEL honesty (census/journal consumers read the true
+    # class), not a routing change.
     if lang in ("markdown", "toml") or path.endswith((".md", ".toml")):
-        return "SAFE_SCALAR"
+        from capybase.change_accounting import _anchor_of
+        _anchors = {_anchor_of(getattr(o, "line", "")) for o in missing}
+        if len(_anchors) <= 1:
+            return "SAFE_SCALAR"
     # .stderr files (compiler diagnostic snapshots).
     if path.endswith(".stderr"):
         return "SAFE_SCALAR"
@@ -477,6 +494,14 @@ class PreservationHeuristicValidator:
         # where copying one side IS correct (the other side's changes are all
         # present/equivalent/comment-only). When obligations are missing, carry
         # the exact missing lines in `detail` for the repair prompt.
+        # RR30-09: the unsafe exclusive classes fall through to a FAILED
+        # warning (the additive-missing site when the shape is mixed, the
+        # generic one-side flag when the missing set is all-exclusive) —
+        # the class identity rides along in features so downstream seats
+        # (the convergence hatch) can decline on it instead of reading
+        # validator NAMES alone. Bound at function scope: both landing
+        # sites are outside the copied_one branch that computes it.
+        _fallen_exclusive_class = ""
         if copied_one:
             try:
                 from capybase.change_accounting import (
@@ -559,6 +584,10 @@ class PreservationHeuristicValidator:
                 # version bumps, struct field types, import restructures, and
                 # delete-vs-add are fundamentally different merge problems.
                 proof_class = _classify_exclusive_choice(ctx, missing)
+                # RR30-09: the unsafe classes fall through to a FAILED
+                # warning below — the class identity rides along so the
+                # hatch can decline on it, not on validator names.
+                _fallen_exclusive_class = proof_class
                 if proof_class in ("DELETE_MODIFY", "STRUCTURAL_CODE"):
                     # Unsafe exclusive: the choice may violate branch intent.
                     # Fall through to the additive-missing path (which will
@@ -685,6 +714,10 @@ class PreservationHeuristicValidator:
                         "conflict_type": conflict_type,
                         "action": action,
                         "deferred_comments": len(deferred),
+                        # RR30-09: VerificationWarning carries DETAIL (the
+                        # check-result features are dropped at this boundary)
+                        # — the class rides here for the hatch.
+                        "exclusive_proof_class": _fallen_exclusive_class or "",
                     },
                     features={
                         "copied_one_side": True,
@@ -692,6 +725,12 @@ class PreservationHeuristicValidator:
                         "copied_replayed_side": copied_replayed,
                         "change_accounted": False,
                         "conflict_exclusive": False,
+                        # RR30-09: the exclusive-choice class when the
+                        # fall-through brought us here (empty for the
+                        # genuinely-mixed shape) — the hatch's
+                        # decline set reads THIS, not validator names.
+                        "exclusive_proof_class":
+                            _fallen_exclusive_class or "",
                     },
                 )
             # missing is None (change-accounting failed) → fall back to flag.
@@ -760,11 +799,18 @@ class PreservationHeuristicValidator:
             detail={
                 "copied_current": copied_current,
                 "copied_replayed": copied_replayed,
+                # RR30-09: this flag is where an ALL-exclusive unsafe
+                # class lands (additive_missing is empty by definition
+                # in that shape) — without the class here the hatch
+                # would read a bare name and accept the escalation
+                # candidate.
+                "exclusive_proof_class": _fallen_exclusive_class or "",
             },
             features={
                 "copied_one_side": copied_one,
                 "copied_current_side": copied_current,
                 "copied_replayed_side": copied_replayed,
+                "exclusive_proof_class": _fallen_exclusive_class or "",
             },
         )
 
@@ -3450,12 +3496,26 @@ def _try_repair_string_literal(
         lines[i] = lines[i] + '"'
     else:
         return None
-    # verify: no remaining unbalanced lines. RAW parity here — the
+    # verify: no remaining unbalanced lines. RR30-11: MASKED parity —
+    # the detection above ran masked (an apostrophe inside a comment is
+    # not a literal delimiter), so the re-verify must too: raw parity
+    # here made any comment line with an odd apostrophe count ("// the
+    # user's config") force return None AFTER a correct repair — the
+    # rung was silently unavailable on essentially every realistic
+    # C/C++ candidate, and the budget flowed to the LLM path with a
+    # reason no journal named. The repaired line ITSELF stays raw: the
     # masker's own char-literal handling is asymmetric on the repaired
-    # shape ('a;' masks unevenly), so masked parity would false-fail the
-    # just-repaired line.
-    for line in lines:
-        s2, d2 = _quote_parity(line)
+    # shape ('a;' masks unevenly) and masked parity would false-fail
+    # the fix it just made.
+    if _use_masked:
+        _re_masked = _mask_strings_and_comments(
+            "\n".join(lines), language).split("\n")
+        if len(_re_masked) != len(lines):  # masker must preserve structure
+            return None
+    else:
+        _re_masked = lines
+    for j, line in enumerate(lines):
+        s2, d2 = _quote_parity(line if j == i else _re_masked[j])
         if s2 % 2 == 1 or d2 % 2 == 1:
             return None
     return "\n".join(lines)
@@ -4512,11 +4572,23 @@ def _try_repair_struct_semicolon(text: str, error_msg: str):
     if not (0 <= i < len(lines)):
         return None
     # the error may point at the NEXT construct's line — walk back to
-    # the closing brace
+    # the closing brace. RR30-24: the walk reads MASKED lines (the
+    # masking law every sibling rung follows — the inject rung's own
+    # masked walk sits directly above): a box-comment's decorative
+    # ' * }' bound the raw walk's anchor and the ';' landed INSIDE the
+    # comment — the standalone reparse failed unchanged-cause (a
+    # wasted round, and the escalation cited a repair that never had
+    # a chance). Depth-accounting verification was calibrated out: a
+    # depth-0 requirement regresses namespace-wrapped structs (the
+    # closer's cumulative depth is the namespace's 1), and the inner-
+    # lambda misbind stays contained by the re-verify rail exactly as
+    # before — masked anchoring removes the comment leg without
+    # trading it for a namespace leg.
+    masked = _mask_strings_and_comments(text, "cpp").split("\n")
     j = i
-    while j >= 0 and not lines[j].rstrip().endswith("}"):
+    while j >= 0 and not masked[j].rstrip().endswith("}"):
         j -= 1
-    if j < 0:
+    if j < 0 or j >= len(lines):
         return None
     lines[j] = lines[j].rstrip() + ";"
     return "\n".join(lines)
@@ -6072,22 +6144,26 @@ def _c_rawline_dupes(text: str):
     same-named structs in mutually-exclusive #if/#else branches are
     legitimate C). Returns None when nothing duplicates."""
     import re as _re_dd
-    from capybase.conflict_extractor import (
-        _drop_points_inside_preprocessor_conditional as _drop_pp,
-    )
     mask = _mask_strings_and_comments(text, "c")
     lines = mask.split("\n")
     counts: dict[str, list[int]] = {}
     for _i, _ln in enumerate(lines, start=1):
+        # RR30-46: the header pattern excludes '(' — a parameter list
+        # names a FUNCTION whose return type is the tag
+        # (struct Config *config_new(void): the name group caught
+        # 'Config' and [^;{]* ate '*config_new(void)', counting the
+        # factory as a type definition on both the same-line and the
+        # Allman branch — a merge adding a second factory hard-failed
+        # duplicate_definition on perfectly valid C).
         _m = _re_dd.match(
             r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
-            r"([A-Za-z_]\w*)\s*[^;{]*\{", _ln)
+            r"([A-Za-z_]\w*)\s*[^(;{]*\{", _ln)
         if _m is None:
             # Allman: header line with no brace, '{' on a following
             # non-blank line, nothing between
             _h = _re_dd.match(
                 r"\s*(?:typedef\s+)?(?:struct|union|enum)\s+"
-                r"([A-Za-z_]\w*)\s*[^;{]*$", _ln)
+                r"([A-Za-z_]\w*)\s*[^(;{]*$", _ln)
             if _h is not None and _i < len(lines):
                 for _nxt in lines[_i:_i + 3]:
                     _ns = _nxt.strip()
@@ -6100,12 +6176,65 @@ def _c_rawline_dupes(text: str):
             counts.setdefault(_m.group(1), []).append(_i)
     if not counts:
         return None
-    _all = sorted({r for rows in counts.values() for r in rows})
-    _keep = set(_drop_pp(text, [r - 1 for r in _all]))
-    out = [("struct", n, [r for r in rows if (r - 1) in _keep])
-           for n, rows in counts.items()]
-    out = [(k, n, r) for k, n, r in out if len(r) >= 2]
+    # RR30-47: the guard amnesty is EXCLUSIVITY-AWARE, not depth-only.
+    # The old depth drop (the splitter's _drop_pp, right for ITS law)
+    # dropped EVERY row inside any conditional: orthogonal guards
+    # (#ifdef HAVE_SSL / #ifdef ENABLE_TRACE both defining one struct —
+    # co-active under dual macros, a genuine redefinition), a merge
+    # duplicating an already-guarded struct inside its own #ifdef, and
+    # a depth-0 original plus a guarded copy all sailed. The stated
+    # justification covers only STRUCTURAL exclusivity: same-named
+    # rows drop when EVERY pair sits in different alternatives of the
+    # SAME condition chain (never active together).
+    sigs = _pp_condition_signatures(mask)
+
+    def _pair_exclusive(a: int, b: int) -> bool:
+        da, db = dict(sigs[a - 1]), dict(sigs[b - 1])
+        return any(da[c] != db[c] for c in da.keys() & db.keys())
+
+    out = []
+    for _n, _rows in counts.items():
+        _keep = [r for r in _rows
+                 if not all(_pair_exclusive(r, o)
+                            for o in _rows if o != r)]
+        if len(_keep) >= 2:
+            out.append(("struct", _n, _keep))
     return out or None
+
+
+def _pp_condition_signatures(masked_text: str) -> list[list[tuple[int, int]]]:
+    """RR30-47: per-line preprocessor condition signatures over the
+    MASKED text — the active (chain-id, branch-token) stack. Each
+    #if/#ifdef/#ifndef mints a chain with token 0; #else/#elif
+    advances the token (a new alternative of the SAME chain);
+    #endif retires the chain. Two rows are structurally exclusive iff
+    they share a chain with DIFFERENT tokens."""
+    sigs: list[list[tuple[int, int]]] = []
+    stack: list[tuple[int, int]] = []
+    _next = 0
+    for raw in masked_text.split("\n"):
+        stripped = raw.strip()
+        if stripped.startswith("#"):
+            d = (stripped[1:].lstrip().split(None, 1)[0]
+                 if stripped[1:].lstrip() else "")
+            if d in ("if", "ifdef", "ifndef"):
+                sigs.append(list(stack))   # the directive line: outer
+                _next += 1
+                stack.append((_next, 0))
+                continue
+            if d in ("else", "elif"):
+                if stack:
+                    _c, _t = stack[-1]
+                    stack[-1] = (_c, _t + 1)
+                sigs.append(list(stack))
+                continue
+            if d == "endif":
+                if stack:
+                    stack.pop()
+                sigs.append(list(stack))
+                continue
+        sigs.append(list(stack))
+    return sigs
 
 
 def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] | None:
@@ -7784,6 +7913,42 @@ def _parse_cc_error_path(msg: str) -> tuple[str | None, int | None]:
     return (None, None)
 
 
+def _cc_parent_parts(p: Path) -> tuple:
+    """RR30-44: the parent's normalized component tail — absolute
+    roots, drive letters, '.' and leading '..' legs dropped, so a
+    suffix comparison sees through CMake/out-of-tree ABSOLUTE
+    spellings (/repo/src vs src) and subdir-build ../-relative ones
+    (../src vs src)."""
+    import os.path as _op
+    parts = _op.normpath(str(p.parent)).replace("\\", "/").split("/")
+    tail: list[str] = []
+    for comp in parts:
+        if comp in ("/", "", "."):
+            continue
+        if comp == "..":
+            tail = []  # a leading walk-up leg carries no identity
+            continue
+        tail.append(comp)
+    return tuple(tail)
+
+
+def _cc_same_directory(a: Path, b: Path) -> bool:
+    """RR30-44: same directory under SPELLING normalization — one
+    parent's component tail is a suffix of the other's. String
+    parent equality excused genuine conflict-file errors printed in a
+    non-canonical spelling (/repo/src/net.c vs src/net.c -> 'sibling'
+    -> syntax_ok=True); the suffix law keeps the strict direction —
+    a normalized match with equal stems is the conflict file (a false
+    'conflict' is a false alarm, the lesser evil next to excusing the
+    error the gate exists to catch)."""
+    pa, pb = _cc_parent_parts(a), _cc_parent_parts(b)
+    if pa == pb:
+        return True
+    shorter, longer = sorted((pa, pb), key=len)
+    return longer[len(longer) - len(shorter):] == shorter if shorter \
+        else True
+
+
 def _cc_attribution(msg: str, conflict_path: str) -> str | None:
     """RR29-19: 'conflict' | 'sibling' | None (unparseable) —
     DIRECTORY-AWARE. The old stem-only comparison classified a
@@ -7792,14 +7957,17 @@ def _cc_attribution(msg: str, conflict_path: str) -> str | None:
     genuine in-conflict-file error: a hard failure on infrastructure
     the merge never touched, skipping the sibling-excuse path. Stem-only
     stands when either side's path carries no directory (bare names,
-    some toolchain printings)."""
+    some toolchain printings). RR30-44: the directory comparison is
+    SPELLING-NORMALIZED (see _cc_same_directory) — absolute and
+    ../-relative printings of the conflict file itself no longer
+    excuse its own errors."""
     fp, _line = _parse_cc_error_path(msg)
     if fp is None:
         return None
     a, b = Path(fp), Path(conflict_path)
     if str(a.parent) in ("", ".") or str(b.parent) in ("", "."):
         return "conflict" if a.stem == b.stem else "sibling"
-    if a.parent == b.parent and a.stem == b.stem:
+    if _cc_same_directory(a, b) and a.stem == b.stem:
         return "conflict"
     return "sibling"
 
@@ -10117,8 +10285,10 @@ class VerificationEngine:
             # outside strings; scope-blind (any 2+ definitions of the same
             # struct/union/enum name in one file is a merge defect unless
             # the baseline has it).
+            _whole_from_raw = False
             if (dupes is None and language in ("c", "cpp", "c++")):
                 dupes = _c_rawline_dupes(whole)
+                _whole_from_raw = True
         else:
             return
         if dupes is None:
@@ -10151,13 +10321,23 @@ class VerificationEngine:
                     baseline_dupes = structural.duplicate_definitions(baseline_text, language)
                 except Exception:
                     baseline_dupes = None
-                if (baseline_dupes is None
-                        and language in ("c", "cpp", "c++")):
+                if language in ("c", "cpp", "c++") and (
+                        _whole_from_raw or baseline_dupes is None):
                     # RR29-11: the fallback's own activation condition
                     # (parser degraded) emptied baseline_keys — every
                     # raw-line duplicate read as merge-introduced. The
-                    # SAME fallback scans the baseline.
-                    baseline_dupes = _c_rawline_dupes(baseline_text)
+                    # SAME fallback scans the baseline. RR30-49: the
+                    # baseline scans with the SAME TOOL the whole's
+                    # answer came from — a parser-HEALTHY baseline that
+                    # normalizes away a raw-line duplicate the regex
+                    # sees (the Allman/#ifdef shapes this subsystem
+                    # teaches the parser to miss) emptied baseline_keys
+                    # whenever only the WHOLE degraded, hard-failing
+                    # pre-existing duplicates as merge-introduced.
+                    # UNION: the parser's own findings count too.
+                    _raw_b = _c_rawline_dupes(baseline_text) or []
+                    baseline_dupes = (list(baseline_dupes or [])
+                                      + _raw_b) or None
             if baseline_dupes:
                 baseline_keys = {(d[0], d[1]) for d in baseline_dupes}
         # Filter out pre-existing duplicates.
@@ -10229,16 +10409,32 @@ class VerificationEngine:
         # return followed by a legacy debug line) in a region the merge
         # never touched used to hard-fail sim-perfect resolutions and
         # drove the repair loop outside the conflict.
-        baseline_keys: set[tuple[str, str]] = set()
+        # RR30-45: the suppression is OCCURRENCE-COUNTED, not shaped —
+        # the old key-set drop suppressed EVERY future occurrence of a
+        # (function, terminator) pair the baseline carried once: one
+        # pre-existing dead line whitewashed a merge-introduced STACKED
+        # return in the same function (the check's own target), and a
+        # pre-existing pair in one owner whitewashed same-named owners
+        # (class methods share the bare def name). The multiset
+        # doctrine the duplicate validator's fingerprint_counts uses:
+        # a kind is pre-existing only up to the baseline's COUNT of it.
+        baseline_counts: dict[tuple[str, str], int] = {}
         if original:
             baseline_text = (
                 _blank_markers(original, language or "python")
                 if contains_markers(original) else original)
             baseline_findings = _py_unreachable_code(baseline_text)
-            if baseline_findings:
-                baseline_keys = {(f, k) for f, k, _l in baseline_findings}
-        findings = [f for f in findings
-                    if (f[0], f[1]) not in baseline_keys]
+            for _f, _k, _l in (baseline_findings or []):
+                baseline_counts[(_f, _k)] = \
+                    baseline_counts.get((_f, _k), 0) + 1
+        _kept: list = []
+        _seen: dict[tuple[str, str], int] = {}
+        for f in findings:
+            key = (f[0], f[1])
+            _seen[key] = _seen.get(key, 0) + 1
+            if _seen[key] > baseline_counts.get(key, 0):
+                _kept.append(f)      # occurrence ABOVE the baseline's
+        findings = _kept
         features["unreachable_code_count"] = len(findings)
         for funcname, term_kind, line in findings:
             hard.append(

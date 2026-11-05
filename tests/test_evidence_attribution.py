@@ -148,8 +148,10 @@ def test_the_baseline_guard_flags_drift(tmp_path):
 
 
 def test_tolerance_missing_and_empty(tmp_path):
+    # RR30-33 added the named fabric_skipped_records count
     assert attribute(tmp_path / "nowhere.jsonl") == {
-        "baseline_agreed": True, "decisions": 0, "producers": []}
+        "baseline_agreed": True, "decisions": 0, "producers": [],
+        "fabric_skipped_records": 0}
     empty = tmp_path / "journal.jsonl"
     empty.write_text("corrupt\n", encoding="utf-8")
     r = attribute(empty)
@@ -202,14 +204,22 @@ def test_rr24_66_string_claim_keys_count_as_consumed(tmp_path):
     from capybase.evidence_attribution import attribute
 
     journal = tmp_path / "journal.jsonl"
+    # RR30-33: the claim must be DECLARED with parseable refs for the
+    # record to be fabric-admitted (consumption flows through admitted
+    # records now); the STRING-form decision keys — this test's law —
+    # ride unchanged.
     events = [
+        {"event_type": "claim_created",
+         "payload": {"claim": ["validates", "region:R1", "file:F1"]}},
         {"event_type": "evidence_observed",
-         "payload": {"record": {"id": "r1", "producer": "probe_a"},
-                     "claims": [["validates", "plan:1", "patch:2"]]}},
+         "payload": {"record": {"id": "r1", "producer": "probe_a",
+                                "polarity": "SUPPORT",
+                                "evidence_class": "PROOF"},
+                     "claims": [["validates", "region:R1", "file:F1"]]}},
         {"event_type": "decision_made",
          "payload": {"result": "auto", "policy_name": "p",
                      "policy_version": "1",
-                     "input_claims": ["validates|plan:1|patch:2"],
+                     "input_claims": ["validates|region:R1|file:F1"],
                      "evidence_ids": ["r1"], "rule_path": ""}},
     ]
     journal.write_text(
@@ -242,14 +252,26 @@ def test_rr27_08_payload_claims_and_derive_parse_every_spelling(tmp_path):
     # Leg A: the payload carries STRING claims; the decision keys are
     # strings too — the producer reads CONSUMED (pre-fix: unconsumed)
     journal = tmp_path / "journal.jsonl"
+    # RR30-33: declared claim (parseable refs) so the record is
+    # fabric-admitted; the string spellings — this test's law — ride
+    # on both the payload's claims and the decision's input_claims.
     events = [
+        {"event_type": "claim_created",
+         "payload": {"claim": ["validates", "region:R1", "file:F1"]}},
         {"event_type": "evidence_observed",
-         "payload": {"record": {"id": "r1", "producer": "probe_s"},
-                     "claims": ["validates|plan:1|patch:2"]}},
+         "payload": {"record": {"id": "r1", "producer": "probe_s",
+                                "polarity": "SUPPORT",
+                                "evidence_class": "PROOF"},
+                     # the recorder's list spelling (a string-form
+                     # payload claim is malformed for the fabric's
+                     # replay and skips whole — RR30-33); the law's
+                     # subject is the STRING decision key below
+                     "claims": [["validates", "region:R1",
+                                 "file:F1"]]}},
         {"event_type": "decision_made",
          "payload": {"result": "auto", "policy_name": "p",
                      "policy_version": "1",
-                     "input_claims": ["validates|plan:1|patch:2"],
+                     "input_claims": ["validates|region:R1|file:F1"],
                      "evidence_ids": ["r1"], "rule_path": ""}},
     ]
     journal.write_text(

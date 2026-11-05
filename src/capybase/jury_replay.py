@@ -43,7 +43,7 @@ from capybase.jury_enforce import (
     canonical_record_hash,
 )
 from capybase.jury_evidence import EvidencePacket, EvidenceItem, validate_evidence_packet
-from capybase.shadow_jury import JurorVerdict
+from capybase.shadow_jury import JurorVerdict, _validated_confidence_band
 
 
 # The brief's golden route distribution (re-derived from the 22 recorded
@@ -128,7 +128,11 @@ def _reconstruct_verdict(vd: dict | None, juror_name: str) -> JurorVerdict | Non
         subtype=str(vd.get("subtype", "")),
         evidence_ids=[str(x) for x in ev_ids],
         witness=witness,
-        confidence_band=str(vd.get("confidence_band", "medium")),
+        # RR30-14: the replay twin of the parse-site validation — a
+        # pre-fix session's recorded garbage band replays as "medium",
+        # the same coercion the live parse applies.
+        confidence_band=_validated_confidence_band(
+            vd.get("confidence_band", "medium")),
         explanation=str(vd.get("explanation", "")),
         juror=str(vd.get("juror", juror_name)),
     )

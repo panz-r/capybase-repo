@@ -547,8 +547,16 @@ def apply_include_rows(whole: str, headers: list) -> "str | None":
     # bare-LF row in a CRLF file ships mixed endings.
     crlf = "\r\n" in whole
     lines = whole.split("\n")
+    # RR30-25: the anchor scans MASKED lines (the RR17-40 law the
+    # use-scan below already follows) — a block comment's decorative
+    # '#include' line bound the raw scan's last anchor and the
+    # restore landed INSIDE the comment (the reparse rejects the
+    # insert and the ladder burns its round citing the wrong root).
+    # A real include keeps its '#include ' prefix in the masked view;
+    # only the quoted path is masked.
+    masked = _mask_strings_and_comments(whole, "cpp").split("\n")
     last_inc = -1
-    for i, ln in enumerate(lines):
+    for i, ln in enumerate(masked):
         if ln.lstrip().startswith("#include"):
             last_inc = i
     inserts = [f'#include "{h}"' + ("\r" if crlf else "")

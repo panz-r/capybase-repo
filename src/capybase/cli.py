@@ -34,6 +34,7 @@ from typing import Callable
 from capybase import __version__
 from capybase.config import Config, ModelConfig
 from capybase.orchestrator import Orchestrator
+from pydantic import ValidationError
 
 # Where `capybase calibrate` writes the profile when no explicit --profile
 # path is given. This is an OUTPUT path only — profiles are never loaded from
@@ -540,7 +541,12 @@ def build_parser() -> argparse.ArgumentParser:
         "evidence",
         help="the evidence fabric's offline surfaces (journal replay)",
     )
-    ev_sub = ev_p.add_subparsers(dest="evidence_cmd", metavar="CMD")
+    # RR30-22: required — bare `capybase evidence` used to fall past
+    # every offline-mining branch into the provider gate and (with a
+    # provider configured) constructed a full Orchestrator before a
+    # generic "unknown command" error.
+    ev_sub = ev_p.add_subparsers(dest="evidence_cmd", metavar="CMD",
+                                 required=True)
     ev_replay = ev_sub.add_parser(
         "replay",
         help="recompute a session journal's decisions WITHOUT "
@@ -592,7 +598,12 @@ def build_parser() -> argparse.ArgumentParser:
              "calibration profile); provider JSONs live in the shared config "
              "dir, never in the repo",
     )
-    prov_sub = prov_p.add_subparsers(dest="provider_cmd", metavar="CMD")
+    # RR30-22: required — bare `capybase provider` reached
+    # `assert args.provider_cmd == "show"` (a raw AssertionError; an
+    # AttributeError under -O) instead of the house convention: a
+    # caller error is a clean usage error with rc 2.
+    prov_sub = prov_p.add_subparsers(dest="provider_cmd", metavar="CMD",
+                                     required=True)
     prov_show = prov_sub.add_parser(
         "show", help="resolve and print one provider config"
     )
@@ -1053,9 +1064,10 @@ def _run_check(
 
     Runs the full rebase preflight (including an LLM ping — the highest-value
     check), plus calibration-presence and tooling availability. Prints a
-    readable report and exits 0 ("ready to rebase") or non-zero (blocking
-    failure, or warnings only with ``--strict``). ``client_factory`` lets tests
-    inject a fake LLM client; when None the real client is built.
+    readable report and exits 0 ("ready to rebase") or 1 (blocking failure;
+    WARN rows are informational only — there is no --strict mode).
+    ``client_factory`` lets tests inject a fake LLM client; when None the
+    real client is built.
     """
     import shutil
     from pathlib import Path
@@ -1070,12 +1082,20 @@ def _run_check(
     lines.append(f"config source : {src}")
     lines.append(f"model         : {config.model.model!r} @ {config.model.base_url}")
 
-    # Calibration presence (warn, not block).
-    profile_p = Path(config.calibration.model_profile_path)
-    if profile_p.exists():
-        lines.append(f"profile       : {profile_p} (present)")
+    # Calibration presence (warn, not block). RR30-21: the field
+    # defaults to "" (no ambient calibration — the AGENTS law: a live
+    # run without a profile is an error, and `check` is where that
+    # surfaces readably); Path("") is "." and .exists() is True, so
+    # the unguarded branch printed "profile : . (present)" on every
+    # default install and the absent line was unreachable.
+    if config.calibration.model_profile_path:
+        profile_p = Path(config.calibration.model_profile_path)
+        if profile_p.exists():
+            lines.append(f"profile       : {profile_p} (present)")
+        else:
+            lines.append(f"profile       : {profile_p} (absent — run `capybase calibrate` to tune; resolution still works with built-in defaults)")
     else:
-        lines.append(f"profile       : {profile_p} (absent — run `capybase calibrate` to tune; resolution still works with built-in defaults)")
+        lines.append("profile       : (absent — no calibration profile configured; run `capybase calibrate` to tune; resolution still works with built-in defaults)")
 
     # Tools (informational; a missing optional tool never blocks).
     tools = []
@@ -1570,6 +1590,16 @@ def main(argv: list[str] | None = None) -> int:
         config = Config.load(config_dir=args.config)
     except NotADirectoryError as exc:
         print(f"capybase: error: {exc}", file=sys.stderr)
+        return 2
+    except ValidationError as exc:
+        # RR30-20: an invalid value in the toml (e.g. a mistyped
+        # diff_algorithm) used to escape as a raw pydantic traceback
+        # and brick every command — the house convention is a clean
+        # error line and rc 2 (the same contract as NotADirectoryError
+        # above). The Literal stays fail-loud: config errors surface
+        # at load, never as silent runtime fallbacks.
+        print(f"capybase: error: invalid capybase config: {exc}",
+              file=sys.stderr)
         return 2
 
     # Comment jury CLI override (mutually exclusive group). --no-jury is the

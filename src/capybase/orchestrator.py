@@ -1376,6 +1376,21 @@ def _normalized_line_share(cand: str, side: str) -> float:
     return len(_c & _s) / len(_c)
 
 
+def _hatch_blocks_unsafe_exclusive(blocking) -> bool:
+    """RR30-09: True when any blocking advisory warning carries an
+    unsafe exclusive proof class (DELETE_MODIFY/STRUCTURAL_CODE) — the
+    convergence hatch must decline these: the Phase-5 routing's
+    "converts dangerous exclusive choices back to escalation" survives
+    the hatch, and compile-clean is not proof for these classes (the
+    hatch's own docstring records STRUCTURAL_CODE was in the original
+    scoping). VerificationWarning carries DETAIL — check-result
+    features are dropped at that boundary — so the class reads from
+    detail."""
+    return any((getattr(w, "detail", None) or {}).get(
+        "exclusive_proof_class", "") in ("DELETE_MODIFY", "STRUCTURAL_CODE")
+        for w in blocking)
+
+
 def _hatch_share_terms(cand: str, cur: str, rep: str, whole_file: bool):
     """S31F-3: the hatch second bar's two terms against the sides' union.
 
@@ -31089,6 +31104,10 @@ attach_brief_advisory(prompt, _brief, _window)
                     w for w in validation.warnings
                     if w.validator in _ADVISORY
                 ]
+                # RR30-09: the proof-class gate — dangerous exclusive
+                # choices escalate; the hatch declines them (see
+                # _hatch_blocks_unsafe_exclusive).
+                _unsafe_exclusive = _hatch_blocks_unsafe_exclusive(blocking)
                 non_advisory = [
                     w for w in validation.warnings
                     if w.validator not in _ADVISORY
@@ -31135,7 +31154,20 @@ attach_brief_advisory(prompt, _brief, _window)
                             is None)
                     _cov_note = (f", coverage {_hatch_cov:.2f}"
                                  if _hatch_cov is not None else "")
-                    if _hatch_share < 0.5 or (
+                    if _unsafe_exclusive:
+                        # RR30-09: decline BEFORE the share bar — no
+                        # share measurement can authorize a dangerous
+                        # exclusive choice.
+                        self._record_resolution_attempt(
+                            outcome, mechanism="convergence_escape_hatch",
+                            candidate=cand, validation=validation,
+                            decision="skip",
+                            reason="convergence escape hatch declined: "
+                                   "unsafe exclusive proof class "
+                                   "(DELETE_MODIFY/STRUCTURAL_CODE) — "
+                                   "escalation survives the hatch",
+                        )
+                    elif _hatch_share < 0.5 or (
                             _hatch_cov is not None and _hatch_cov < 0.5):
                         self._record_resolution_attempt(
                             outcome, mechanism="convergence_escape_hatch",
@@ -33567,7 +33599,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # the law: composition_guard.composition_fallback).
         from capybase.composition_guard import (
             add_add_consult, composition_fallback,
-            intent_contradiction_consult,
+            intent_contradiction_consult, intent_consult_decided,
             scaffold_floor_bars)
         _fb = composition_fallback(
             buffer, accepted,
@@ -33592,6 +33624,23 @@ attach_brief_advisory(prompt, _brief, _window)
                 _aa_buf, _aa_ev, _aa_payload = _aa
                 if _aa_buf is not None:
                     buffer = _aa_buf
+                # RR30-28: a TAKEN add/add consult is a consult DECISION
+                # riding this buffer — R33-F1's law was never scoped to
+                # only the sibling consult. Without the record the
+                # stall-frame fork's exactly-one-clean probe could write
+                # the OTHER side's whole frame over the consult-endorsed
+                # take (duckdb-0143's harm pattern one seat over), with
+                # no event naming the contradiction. The decided shapes
+                # are the wholesale take and the already-equal
+                # confirmation; kept_structural (an abstain/NONE answer)
+                # records nothing.
+                _aa_action = str(_aa_payload.get("action", ""))
+                if _aa_action.startswith(("wholesale_", "already_")):
+                    _decided = getattr(self, "_intent_consult_decided",
+                                       None)
+                    if _decided is None:
+                        _decided = self._intent_consult_decided = set()
+                    _decided.add((self.step, path))
                 self.journal.emit(_aa_ev, _aa_payload,
                                   step_index=self.step, path=path)
             _ic = intent_contradiction_consult(self, path, accepted,
@@ -33604,7 +33653,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 # rewrite) endorses this path's intent — the stall-frame
                 # take must not overwrite it (the fork declines on this
                 # record; an abstain/unavailable seat does NOT endorse).
-                if _ic_payload.get("choice") is not None:
+                # RR30-29: the predicate matches the ACTUAL option ids —
+                # on this wire an abstain is the choice STRING
+                # NONE_OF_THE_ABOVE, which the old `is not None` recorded
+                # as a decided endorsement.
+                if intent_consult_decided(_ic_payload.get("choice")):
                     _decided = getattr(self, "_intent_consult_decided",
                                        None)
                     if _decided is None:
@@ -35676,27 +35729,6 @@ attach_brief_advisory(prompt, _brief, _window)
         outcomes: dict[str, tuple[bool, object]] = {}
         import time as _probe_time
 
-        for side, text in sides.items():
-            _t0 = _probe_time.monotonic()
-            # F2 (s27): NO brace-balance veto on pristine side texts —
-            # the validation build is the arbiter (see the repair rung).
-            self._write_worktree_only(path, text, accepted=None)
-            val = self.verification.verify_file(
-                path, language, original, [],
-                repo_root=str(self.git.repo), whole_text=text,
-                pristine_side_texts=[text])
-            self.journal.emit(
-                "side_takeover_rescue_probe",
-                {"side": side, "passed": bool(val.passed),
-                 "duration_s": round(_probe_time.monotonic() - _t0, 1)},
-                step_index=self.step, path=path,
-            )
-            if (val.passed
-                    and getattr(val, "resolved_text", None) is not None):
-                # R1 (s22): repaired ≠ pristine — decline the side.
-                val = None
-            outcomes[side] = (bool(val and val.passed), val)
-
         def _restore_spliced() -> None:
             # Leave the worktree holding what it held before the probes
             # (the last accepted content), so the caller's remaining
@@ -35705,6 +35737,40 @@ attach_brief_advisory(prompt, _brief, _window)
                 self._write_worktree_only(path, _pre_probe_text, accepted=None)
             except Exception:  # noqa: BLE001
                 pass
+
+        for side, text in sides.items():
+            # RR30-42: the restore contract holds on EXCEPTION exits
+            # too — RR29-08's law, verbatim, at the twin it missed: a
+            # verify_file raise used to exit with the LAST PROBED SIDE
+            # on disk while the caller's belt swallowed the raise (the
+            # exhaustion path continues), and the end-of-step write
+            # staged an unaccepted pristine side exactly as if it were
+            # the resolution. Restore the PRE-PROBE text through this
+            # site's own helper (the target is the disk's pre-probe
+            # state, NOT the wsr twin's buffer), then re-raise.
+            try:
+                _t0 = _probe_time.monotonic()
+                # F2 (s27): NO brace-balance veto on pristine side texts —
+                # the validation build is the arbiter (see the repair rung).
+                self._write_worktree_only(path, text, accepted=None)
+                val = self.verification.verify_file(
+                    path, language, original, [],
+                    repo_root=str(self.git.repo), whole_text=text,
+                    pristine_side_texts=[text])
+                self.journal.emit(
+                    "side_takeover_rescue_probe",
+                    {"side": side, "passed": bool(val.passed),
+                     "duration_s": round(_probe_time.monotonic() - _t0, 1)},
+                    step_index=self.step, path=path,
+                )
+                if (val.passed
+                        and getattr(val, "resolved_text", None) is not None):
+                    # R1 (s22): repaired ≠ pristine — decline the side.
+                    val = None
+                outcomes[side] = (bool(val and val.passed), val)
+            except Exception:
+                _restore_spliced()
+                raise
 
         ok_sides = [s for s, (ok, _) in outcomes.items() if ok]
         if not ok_sides:
@@ -38416,14 +38482,23 @@ attach_brief_advisory(prompt, _brief, _window)
                         label, cmd, run2, test_cwd, confirmation_run=True,
                         merged_paths=self._step_merged_paths(result))
                 except Exception as exc:  # noqa: BLE001 — fail-open
-                    self.journal.emit(
-                        "causal_confirmation_error",
-                        {"label": label, "error": str(exc)[:200]},
-                        step_index=self.step)
+                    # RR30-40: the safe-state assignments come FIRST and
+                    # the emit is guarded — the except block's first
+                    # statement used to be the unguarded emit, and a
+                    # raise from a broken sink (ENOSPC/EROFS) escaped
+                    # the except and killed the session loop: the exact
+                    # failure RR29-07 landed to prevent, one emit over.
                     causal_conclusion = \
                         ValidationConclusion.VALIDATION_UNKNOWN
                     conclusion2 = None
                     delta2 = None
+                    try:
+                        self.journal.emit(
+                            "causal_confirmation_error",
+                            {"label": label, "error": str(exc)[:200]},
+                            step_index=self.step)
+                    except Exception:  # noqa: BLE001 — state stands
+                        pass
                 if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
                     self.journal.emit(
                         "causal_confirmation_confirmed",

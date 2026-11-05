@@ -165,8 +165,20 @@ def measure_conflict_shape(
     ret_rep = _retention(base_text, replayed_text)
     m = {"base_lines": base_n, "retention_current": ret_cur,
          "retention_replayed": ret_rep}
+    # RR30-10: an EMPTY side (no substantive lines) is a DELETION —
+    # its 0.0 retention is numerically indistinguishable from a full
+    # rewrite's, but the honest label is REMOVAL_VS_MODIFICATION,
+    # which softens nothing. Deletion shapes route to the wire. A
+    # NON-EMPTY side with 0.0 retention genuinely discarded the base
+    # (the textbook mutual rewrite) and stays in-band — the report's
+    # floored-bound alternative would have demoted exactly that shape
+    # (both sides rewrite, keep nothing) and lost the seat's one
+    # endpoint-down win.
+    _cur_kept = bool(_substantive_lines(current_text))
+    _rep_kept = bool(_substantive_lines(replayed_text))
     mutual = (
         base_n >= SHAPE_MIN_BASE_LINES
+        and _cur_kept and _rep_kept
         and ret_cur is not None and ret_rep is not None
         and ret_cur <= SHAPE_RETENTION_MAX
         and ret_rep <= SHAPE_RETENTION_MAX)
@@ -204,6 +216,17 @@ def _digest(text: str, limit: int) -> str:
         tail_lines.append(line)
         tail_chars += len(line) + 1
     tail_lines.reverse()
+    # RR30-26: each half's FIRST admitted line is unguarded (the loops
+    # check the budget only once one line is in) — a single huge line
+    # (minified JSON, a generated data row) blew the bound the digest
+    # exists to enforce, and three such sides hit the packet guard's
+    # packet_budget_exhausted and silently skipped the seat. The huge
+    # line hard-truncates to its half's budget with an elision mark
+    # (mid-token, deliberately: the token is a data blob, not code).
+    if head_lines and len(head_lines[0]) > budget:
+        head_lines = [head_lines[0][:max(1, budget - 1)] + "…"]
+    if tail_lines and len(tail_lines[-1]) > budget:
+        tail_lines = [tail_lines[-1][:max(1, budget - 1)] + "…"]
     head = "\n".join(head_lines)
     tail = "\n".join(tail_lines)
     return (f"{head}\n[… {len(lines)} lines total, middle elided …]\n"

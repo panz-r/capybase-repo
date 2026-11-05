@@ -115,12 +115,26 @@ class ShadowVerdict:
                 raise ValueError(
                     "shadow verdict counterexample ids must be "
                     f"strings, got {type(item).__name__}")
+        # RR30-37: the constructor's two invariants, mirrored —
+        # from_dict exists to round-trip them, but validated only
+        # list-ness/int-ness/strict ascent: levels_run=[] ("zero
+        # levels means nothing was measured") and [-1] (negatives
+        # are not levels any walker produces) both deserialized and
+        # folded through dedup_verdicts into the rung-coverage union.
+        if not levels_raw:
+            raise ValueError(
+                "a shadow verdict names the levels that ran — "
+                "zero levels means nothing was measured")
         for item in levels_raw:
             if isinstance(item, bool) \
                     or not isinstance(item, int):
                 raise ValueError(
                     "shadow verdict levels must be integers, "
                     f"got {type(item).__name__}")
+            if item < 0:
+                raise ValueError(
+                    "shadow verdict levels must be non-negative "
+                    f"(the ladder's rungs are 0-based), got {item}")
         subject = d.get("subject", "")
         if not isinstance(subject, str) or not subject:
             raise ValueError(

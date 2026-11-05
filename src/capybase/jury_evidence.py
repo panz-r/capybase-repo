@@ -50,6 +50,12 @@ class EvidencePacket:
     """The bounded evidence set for one claim (design §7)."""
     claim: Claim
     evidence: list[EvidenceItem] = field(default_factory=list)
+    # RR30-05: the 40-line code window cut a still-continuing
+    # function — the jurors adjudicate a PARTIAL view and the
+    # enforcement context must record it (the handshake the denylist's
+    # truncation item exists for; it was structurally dead with zero
+    # setters).
+    context_truncated: bool = False
     code_fingerprint: str = ""  # sha256 of the frozen executable tokens
     unit_id: str = ""
     # RR17-61: the BUILD-TIME validation verdict (this builder runs
@@ -89,6 +95,7 @@ def _test_id(test_name: str) -> str:
 
 def _extract_code_blocks(
     frozen_code: str, anchor_symbol: str, lang: str, max_blocks: int = 6,
+    truncation_out: "list[bool] | None" = None,
 ) -> list[tuple[str, str, str]]:
     """Extract anchored code blocks for the claim's enclosing function.
 
@@ -108,7 +115,7 @@ def _extract_code_blocks(
     # Locate the function start (a line containing the func name + def/fn keyword).
     start_idx = None
     for i, ln in enumerate(lines):
-        if _is_def_line(ln, func_name):
+        if _is_def_line(ln, func_name, lang):
             start_idx = i
             break
     if start_idx is None:
@@ -116,6 +123,25 @@ def _extract_code_blocks(
     # Extract a bounded window (the function + a few lines). For brace languages,
     # find the matching closing brace; for Python, find the dedent.
     window = lines[start_idx:start_idx + 40]  # cap at 40 lines
+    # RR30-05: the window truncated a still-continuing function when
+    # (python) the next line is non-blank and still inside the body,
+    # or (brace languages) no depth-0 closer appeared inside it.
+    _truncated = False
+    if start_idx + 40 < len(lines):
+        _nxt = lines[start_idx + 40]
+        if lang in ("python", "py"):
+            _def_indent = len(lines[start_idx]) - len(
+                lines[start_idx].lstrip())
+            _truncated = bool(
+                _nxt.strip()
+                and len(_nxt) - len(_nxt.lstrip()) > _def_indent)
+        else:
+            _depth = 0
+            for _wl in window:
+                _depth += _wl.count("{") - _wl.count("}")
+            _truncated = _depth > 0
+    if truncation_out is not None:
+        truncation_out.append(_truncated)
     blocks: list[tuple[str, str, str]] = []
     # Split the window into ~3-4 chunks of ~5-10 lines each for granular evidence.
     chunk_size = max(5, len(window) // 3)
@@ -142,21 +168,34 @@ def _extract_signature(
     if not func_name:
         return ""
     for ln in frozen_code.split("\n"):
-        if _is_def_line(ln, func_name):
+        if _is_def_line(ln, func_name, lang):
             return ln.strip()
     return ""
 
 
-def _is_def_line(ln: str, func_name: str) -> bool:
+def _is_def_line(ln: str, func_name: str, lang: str = "") -> bool:
     """RR24-81: the definition-line test — the name as a WHOLE WORD
     (the raw substring matched get inside get_config and extracted
     the WRONG function), and either a def-style keyword or the
     brace-language shape `name (` (the keyword-only test returned
-    nothing for 100% of C/C++/Java definitions)."""
+    nothing for 100% of C/C++/Java definitions).
+
+    RR30-08: the `name (` fallback is for BRACE languages only. On
+    def-keyword languages (python/rust-family) the fallback matched
+    CALL SITES ABOVE the definition — a caller at line 10 became the
+    SIG evidence for a function defined at line 50 and the CODE
+    window anchored the caller's neighborhood (the anchor hash
+    validates — it IS in the buffer — so the validator structurally
+    cannot catch wrong-region evidence)."""
     if not re.search(rf"\b{re.escape(func_name)}\b", ln):
         return False
     if re.search(r"\b(?:def|fn|function|fun|func)\b", ln):
         return True
+    if lang in ("python", "py", "rust", "rs", "go", "golang",
+                "javascript", "js", "typescript", "ts", "kotlin",
+                "swift"):
+        # a def-keyword language: no keyword on the line means a call
+        return False
     return re.search(rf"\b{re.escape(func_name)}\s*\(", ln) is not None
 
 
@@ -220,7 +259,14 @@ def build_evidence_packet(
             id=_sig_id(func_name), kind="signature", text=sig,
         ))
     # Code evidence (anchored blocks with hashes).
-    for label, block_text, h in _extract_code_blocks(frozen_code, anchor_symbol, lang):
+    _window_trunc: list[bool] = []
+    for label, block_text, h in _extract_code_blocks(
+            frozen_code, anchor_symbol, lang,
+            truncation_out=_window_trunc):
+        # RR30-05: the window cut rides the packet — the enforcement
+        # handshake the denylist's truncation item exists for
+        if _window_trunc and _window_trunc[0]:
+            packet.context_truncated = True
         func_name = anchor_symbol.split(":", 1)[-1]
         packet.evidence.append(EvidenceItem(
             id=_code_id(func_name, label), kind="code", text=block_text, anchor_hash=h,
@@ -300,10 +346,20 @@ def validate_evidence_packet(
             errors.append(f"duplicate evidence id: {ev.id}")
         seen_ids.add(ev.id)
         if ev.kind == "code":
-            if ev.anchor_hash:
-                if frozen_hashes is None:
-                    frozen_hashes = _frozen_window_hashes(frozen_code)
-            if ev.anchor_hash and ev.anchor_hash not in frozen_hashes:
+            # RR30-04: the absence IS the error — "every code evidence
+            # hash belongs to the frozen buffer" was conditional on
+            # the hash existing, so a hash-less CODE item (a public
+            # constructor; jury_replay hand-builds packets) validated
+            # clean and could satisfy a code-reopen's executable
+            # evidence bar with unverified text ("missing evidence is
+            # a refusal, never a pass").
+            if not ev.anchor_hash:
+                errors.append(
+                    f"code evidence {ev.id} has no anchor_hash")
+                continue
+            if frozen_hashes is None:
+                frozen_hashes = _frozen_window_hashes(frozen_code)
+            if ev.anchor_hash not in frozen_hashes:
                 errors.append(
                     f"code evidence {ev.id} anchor_hash not found in frozen buffer "
                     f"(hash {ev.anchor_hash})"

@@ -343,11 +343,15 @@ def _juror_to_dict(v: JurorVerdict | None) -> dict | None:
 def _disposition_for(origin: str, effective: str) -> str:
     """The comment-counterexample disposition for a (origin, verdict) pair.
 
-    - CONTRADICTED → rewrite (the claim is false; replace with an accurate one)
-      unless it's unverifiable-inherited → restore (keep the original).
+    - CONTRADICTED → rewrite (the claim is false; replace with an accurate one).
     - UNGROUNDED_NEW_CLAIM → remove (the synthesized claim has no support).
-    - UNVERIFIABLE_INHERITED_CLAIM → restore (preserve the inherited text; the
-      comment pass should not have rewritten it).
+    - UNVERIFIABLE_INHERITED_CLAIM → restore for an INHERITED origin
+      (preserve the text the comment pass should not have rewritten);
+      REMOVE for a SYNTHESIZED origin (RR30-07: the invented claim
+      cannot be "restored" — there is nothing to restore TO, and the
+      old unconditional restore ordered the CEGIS loop to preserve
+      the updater's invention verbatim, surviving the re-loop and
+      shipping).
     - NON_CHECKABLE → narrow (can't be proven either way; keep a weaker form).
     """
     if effective == "CONTRADICTED":
@@ -355,6 +359,8 @@ def _disposition_for(origin: str, effective: str) -> str:
     if effective == "UNGROUNDED_NEW_CLAIM":
         return "remove"
     if effective == "UNVERIFIABLE_INHERITED_CLAIM":
+        if origin in ("synthesized", "origin_uncertain"):
+            return "remove"
         return "restore"
     return "narrow"
 
@@ -662,6 +668,17 @@ class EnforcementRouter:
             effective=effective,
             extra={"contract_text": claim.text},
         )
+        # RR30-03: the enclosing-entity anchor from the ledger (the
+        # "function:foo" string the consumer's ':'-check and
+        # unit-attribution walk expect) — the old producer stuffed the
+        # chair's witness DICT into the field, ':'-in-dict is key
+        # membership (always False), and every jury-driven reopen
+        # re-resolved unit 0 regardless of where the violating code
+        # lived.
+        _anchor = next(
+            (e.anchor_symbol for e in (ctx.ledger_entries or [])
+             if getattr(e, "lineage_id", "") == claim.lineage_id
+             and getattr(e, "anchor_symbol", "")), "")
         return CodeReopenOutcome(
             route="code_reopen", claim_id=claim.claim_id,
             lineage_id=claim.lineage_id, effective_verdict=effective,
@@ -669,6 +686,7 @@ class EnforcementRouter:
             decision_record=record, chair_decision=decision,
             contradiction_verdict=c_verdict, provenance_verdict=p_verdict,
             contract_text=claim.text, witness=decision.witness,
+            anchor_symbol=_anchor,
         )
 
 

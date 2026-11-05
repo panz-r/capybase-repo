@@ -332,10 +332,20 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diag
         if m:
             if pending is not None and pending.path is None:
                 out.remove(pending)
+                # RR30-48: a SPAN-BEARING diagnostic is never a terminal
+                # summary — the prefix match demotes on message CONTENT
+                # alone, so a genuine root that starts with the summary
+                # phrases (compile_error!("could not compile without the
+                # `serde` feature"), "build failed: regenerate vendored
+                # tables") vanished from root_new_diagnostics and the
+                # gate; attaching the location restores the root role.
+                _was_demoted = pending.role == ROLE_DERIVATIVE
                 pending = replace(pending,
                                   path=normalize_path(m.group("path"), roots),
                                   line=int(m.group("line")),
-                                  col=int(m.group("col")))
+                                  col=int(m.group("col")),
+                                  role=ROLE_ROOT if _was_demoted
+                                  else pending.role)
                 out.append(pending)
             continue
         hm = _RUSTC_HEAD_RE.match(s)
@@ -354,12 +364,17 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diag
             if (_msg_raw.startswith("aborting due to")
                     or _msg_raw.startswith("could not compile")
                     or _msg_raw.startswith("build failed")):
-                out.append(Diagnostic(
+                # RR30-48: the demoted diagnostic stays PENDING — a
+                # following span (a compile_error! root that happens
+                # to start with a summary phrase) attaches and flips
+                # it back to ROLE_ROOT; a true terminal summary has
+                # no span and stays derivative either way.
+                pending = Diagnostic(
                     tool="rustc", message=msg, code=hm.group("code"),
                     symbol=_first_symbol(msg),
                     severity=hm.group("sev"),
-                    role=ROLE_DERIVATIVE))
-                pending = None
+                    role=ROLE_DERIVATIVE)
+                out.append(pending)
                 continue
             pending = Diagnostic(
                 tool="rustc", message=msg, code=hm.group("code"),
@@ -794,6 +809,22 @@ def classify_delta(baseline: ValidationEvidence | None,
            and dd.fingerprint in _cand_root_fps
            for dd in rep.deltas):
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
+    elif (not _cand_root_fps and cand_counts
+              and base.outcome is ValidatorOutcome.PASS):
+        # RR30-48: OUTCOME-AWARE — the candidate FAILED a validator the
+        # baseline PASSED, and its only parseable new evidence is
+        # derivative-role (demoted build-driver summaries). The
+        # outcome-first rule this function itself encodes ("a failure
+        # the baseline passed is candidate-caused") must not be
+        # bypassed by role demotion: counts and deltas iterate ALL
+        # diagnostics with no role filter, so the demoted fingerprint
+        # kept cand_counts non-empty and skipped the not-cand_counts
+        # arm — a genuinely broken build passed the gate as
+        # "introduced nothing new".
+        rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
+        rep.note = ("the candidate failed a validator the baseline "
+                    "passed; its only parseable new diagnostics are "
+                    "derivative-role (unattributed evidence)")
     else:
         rep.conclusion = ValidationConclusion.NO_NEW_REGRESSION
         rep.note = ("the candidate introduced no diagnostic the baseline lacked"

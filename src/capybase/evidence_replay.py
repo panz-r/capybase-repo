@@ -36,6 +36,21 @@ from capybase.evidence_fabric import (
 )
 
 
+def resolve_policy_class(registry, name):
+    """RR26-32 exact-name-first lookup with the NORMALIZED fallback —
+    an external journal's "repair_policy"/"repairpolicy" names the
+    same class the registry keys CamelCase; the name is an identity,
+    casing/underscores are spelling. RR30-34: extracted so attribution
+    shares the ONE law (its exact-only lookup certified baseline_agreed
+    over a SUBSET while this replay re-derived the full set)."""
+    cls = registry.get(name)
+    if cls is None:
+        _norm = {k.strip().lower().replace("_", ""): v
+                 for k, v in registry.items()}
+        cls = _norm.get(str(name).strip().lower().replace("_", ""))
+    return cls
+
+
 def policy_registry() -> dict:
     """The name -> policy-class registry (the replay's policy
     lookup; the override map's keys are the same names)."""
@@ -106,12 +121,7 @@ def replay_decisions(path, *, policies: dict | None = None,
         # an external journal's "repair_policy"/"repairpolicy" names
         # the same class the registry keys CamelCase; the name is an
         # identity, casing/underscores are spelling
-        cls = registry.get(recorded.policy_name)
-        if cls is None:
-            _norm = {k.strip().lower().replace("_", ""): v
-                     for k, v in registry.items()}
-            cls = _norm.get(
-                recorded.policy_name.strip().lower().replace("_", ""))
+        cls = resolve_policy_class(registry, recorded.policy_name)
         if cls is None:
             report["unresolved"].append(
                 {"policy": recorded.policy_name,

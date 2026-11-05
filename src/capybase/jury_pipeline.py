@@ -168,12 +168,16 @@ class JuryPipelineMixin:
                     # exact shape both fixes eliminated on their legs.
                     # Enforce fails closed through the same RR-F-39
                     # latch + journaled event as the action leg.
-                    self.journal.emit(
-                        "jury_enforce_degraded",
-                        {"lineage_id": "",
-                         "reason": f"jury run failed: "
-                                   f"{type(exc).__name__}"},
-                        step_index=self.step, path=path)
+                    # RR30-40: the LATCH+CLEAR come FIRST — the handler's
+                    # own comment names journal.emit as a field-observed
+                    # raise seam, and when the original raise CAME from a
+                    # broken sink (ENOSPC/EROFS) the unguarded emit here
+                    # failed identically, skipping the latch, the
+                    # pending-clear and the return — the step crashed (or
+                    # an outer belt swallowed the chained raise) and the
+                    # buffer proceeded with the stranded pending intact:
+                    # the degradation path degraded nothing on its own
+                    # trigger class.
                     if not hasattr(self, "_jury_blocked_paths"):
                         self._jury_blocked_paths: set[str] = set()
                     self._jury_blocked_paths.add(path)
@@ -182,6 +186,15 @@ class JuryPipelineMixin:
                     # clear them so the next run (enforce or shadow)
                     # never inherits another path's lineage.
                     self._pending_jury_degraded = []
+                    try:
+                        self.journal.emit(
+                            "jury_enforce_degraded",
+                            {"lineage_id": "",
+                             "reason": f"jury run failed: "
+                                       f"{type(exc).__name__}"},
+                            step_index=self.step, path=path)
+                    except Exception:  # noqa: BLE001 — the latch stands
+                        pass           # regardless of the sink's health
                     return None
                 # shadow: the advisory swallow stands (never block)
                 enforce_outcomes = []
@@ -444,9 +457,32 @@ class JuryPipelineMixin:
         _apply_jury_enforcement's law) — never a silent skip. Journaled
         under its own census name; the event that used to fire here
         (jury_shadow_skipped) named the wrong mode."""
+        # RR30-16: the degraded outcome carries a minimal decision
+        # record and persists through the SAME artifact channel as
+        # the router path (the flight-recorder contract: every jury
+        # decision reconstructable without re-running the model — a
+        # degraded run is a decision).
+        import json as _json_deg
+        _record = {
+            "route": "human_review",
+            "claim_id": "",
+            "lineage_id": lineage_id,
+            "effective_verdict": "unknown",
+            "reason": reason,
+            "degraded": True,
+            "session_id": self.journal.paths.session_id,
+        }
+        _deg_key = ""
+        try:
+            _deg_key, _ = self.journal.store_comment_artifact(
+                "jury_enforce_decision",
+                _json_deg.dumps(_record, indent=2), ext="json")
+        except Exception:  # noqa: BLE001 — artifact is advisory
+            pass
         self.journal.emit(
             "jury_enforce_degraded",
-            {"lineage_id": lineage_id, "reason": reason},
+            {"lineage_id": lineage_id, "reason": reason,
+             "artifact_key": _deg_key},
             step_index=self.step, path=path)
         try:
             from capybase.jury_enforce import (
@@ -456,15 +492,38 @@ class JuryPipelineMixin:
             self._pending_jury_degraded.append(HumanReviewOutcome(
                 route="human_review", claim_id="", lineage_id=lineage_id,
                 effective_verdict="unknown", reason=reason,
+                decision_record=_record,
                 review_bundle=ReviewBundleSpec(
-                    session_id=getattr(self.journal, "session_id", ""),
-                    reason=reason)))
+                    session_id=self.journal.paths.session_id,
+                    reason=f"[{lineage_id}] {reason}")))
         except Exception:  # noqa: BLE001 — the latch still fails closed
             if not hasattr(self, "_jury_blocked_paths"):
                 self._jury_blocked_paths: set[str] = set()
             self._jury_blocked_paths.add(path)
 
     def _run_jury(
+        self, path: str, outcome, units: list, language: str | None,
+        base_text: str, current_text: str, replayed_text: str,
+        *, mode: str = "shadow",
+    ) -> list:
+        # RR30-50: the drain's FINALLY — the comment below claimed it
+        # and the code was straight-line tail: a BaseException
+        # (KeyboardInterrupt/SystemExit) between an append and the tail
+        # bypassed BOTH the tail and the caller's except-Exception
+        # (which clears on the plain-Exception paths), stranding typed
+        # outcomes on the instance — the next ENFORCE run extended
+        # another path's lineage, the exact mis-application RR29-01's
+        # comment called dead. The normal-exit drain stays in the
+        # inner tail (it must deliver into the RETURNED list); the
+        # finally clears what an in-flight exception would strand.
+        try:
+            return self._run_jury_inner(
+                path, outcome, units, language, base_text,
+                current_text, replayed_text, mode=mode)
+        finally:
+            self._pending_jury_degraded = []
+
+    def _run_jury_inner(
         self, path: str, outcome, units: list, language: str | None,
         base_text: str, current_text: str, replayed_text: str,
         *, mode: str = "shadow",
@@ -505,7 +564,8 @@ class JuryPipelineMixin:
             return []
         try:
             from capybase.comment_claims import (
-                build_atomize_prompt, parse_atomized_claims, classify_claim_origin,
+                build_atomize_prompt, parse_atomized_claims,
+                parse_atomized_claims_verbose, classify_claim_origin,
             )
             from capybase.jury_evidence import build_evidence_packet
             from capybase.shadow_jury import (
@@ -526,7 +586,16 @@ class JuryPipelineMixin:
             return []
         # The LLM complete callable (reuses the resolution engine).
         def _complete(prompt: str) -> str:
-            resp = self.resolution_engine.raw_complete(prompt)
+            # RR30-17: the S28-23 floor its _propose sibling carries
+            # (prong 3: "decision callers pass an explicit floor or
+            # finish_reason=length truncates mid-plan") — a low
+            # calibrated cap truncated the atomize JSON mid-object,
+            # which the lenient parser turned into [] (RR30-01's
+            # silent-skip path).
+            resp = self.resolution_engine.raw_complete(
+                prompt,
+                max_tokens=max(
+                    2048, self.resolution_engine.config.max_tokens))
             return resp.text if hasattr(resp, "text") else str(resp)
         # Re-build the ledger to get the source variants for provenance.
         from capybase.comment_reconciler import build_comment_ledger
@@ -553,7 +622,7 @@ class JuryPipelineMixin:
                     self.config.future, "enable_jury_code_reopen", False)
                 enforce_router = EnforcementRouter(enable_code_reopen=enable_reopen)
                 enforce_ctx = EnforcementContext(
-                    session_id=getattr(self.journal, "session_id", ""),
+                    session_id=self.journal.paths.session_id,
                     frozen_fingerprint=frozen_fp,
                     candidate_fingerprint=frozen_fp,  # accepted → matches frozen
                     ledger_lineage_ids={e.lineage_id for e in ledger},
@@ -591,7 +660,14 @@ class JuryPipelineMixin:
                     [e.text for e in ledger if e.lineage_id == action.lineage_id], lang,
                 )
                 atom_raw = _complete(atom_prompt)
-                claims = parse_atomized_claims(atom_raw, action.lineage_id)
+                # RR30-01: the VERBOSE parse — a lenient [] (garbage,
+                # truncation, text-less entries) is a DEGRADATION,
+                # not "the model said zero claims"; only a clean
+                # zero-claim answer may skip.
+                claims, _atom_warns = parse_atomized_claims_verbose(
+                    atom_raw, action.lineage_id,
+                    [e.text for e in ledger
+                     if e.lineage_id == action.lineage_id])
             except Exception as exc:  # noqa: BLE001
                 # RR28-01: shadow keeps the advisory skip; enforce FAILS
                 # CLOSED — the claim cannot be evaluated, so the mode's
@@ -611,6 +687,23 @@ class JuryPipelineMixin:
                     )
                 continue
             if not claims:
+                if _atom_warns:
+                    # RR30-01: warned-empty fails closed exactly like
+                    # the raise leg (enforce degrades; shadow records
+                    # the typed skip) — never acceptance-by-omission.
+                    if mode == "enforce":
+                        self._jury_enforce_degraded(
+                            path, action.lineage_id,
+                            "atomize unparseable: "
+                            + "; ".join(_atom_warns)[:160])
+                    else:
+                        self.journal.emit(
+                            "jury_shadow_skipped",
+                            {"lineage_id": action.lineage_id,
+                             "reason": "atomize unparseable: "
+                             + "; ".join(_atom_warns)[:160]},
+                            step_index=self.step, path=path,
+                        )
                 continue
             for claim in claims:
                 claims_evaluated += 1
@@ -619,6 +712,15 @@ class JuryPipelineMixin:
                     claim, frozen_code, ledger, lang=lang,
                     code_fingerprint="", unit_id=units[0].unit_id if units else "",
                 )
+                # RR30-05: the truncation handshake — the packet STATES
+                # the window cut, so the enforcement context records it
+                # as accounted (jurors adjudicated a partial view they
+                # were told about); the denylist's unaccounted leg
+                # stays armed for cuts nothing states.
+                if (packet.context_truncated
+                        and enforce_ctx is not None):
+                    enforce_ctx.context_truncated = True
+                    enforce_ctx.truncation_accounted = True
                 # SJ3+SJ4: run the jurors (independent calls).
                 try:
                     c_verdict = ContradictionJuror(_complete).judge(packet)
@@ -780,7 +882,8 @@ class JuryPipelineMixin:
             reopen_requests = [{
                 "lineage_id": o.lineage_id,
                 "trust": "high",
-                "anchor_symbol": getattr(o.chair_decision, "witness", None) or "",
+                "anchor_symbol": getattr(
+                    o, "anchor_symbol", "") or "",
                 "comment_text": o.contract_text,
                 "version": "resolved",
             } for o in reopen_outcomes]

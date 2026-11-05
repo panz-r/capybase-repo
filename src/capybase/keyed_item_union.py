@@ -319,7 +319,10 @@ def _is_file_level(other_lines: list[str], item_line_idx: int,
         masked_other = masked_lines("\n".join(other_lines), "rust")
     depth = 0
     for j in range(item_line_idx - 1, -1, -1):
-        mline = masked_other[j] if j < len(masked_other) else other_lines[j]
+        # RR30-18: the one-for-one law makes the fallback unreachable;
+        # it fails CLOSED (blank — no brace counts) instead of
+        # silently counting a raw line.
+        mline = masked_other[j] if j < len(masked_other) else ""
         depth -= mline.count("}") - mline.count("{")
         if depth > 0:
             return False  # inside an open block

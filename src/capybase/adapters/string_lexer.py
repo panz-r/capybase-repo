@@ -292,10 +292,16 @@ def _blank_strings_and_comments_scan(
                 # comment runs onto the next physical line. Inspect ``src``
                 # (not ``out`` — the backslash was already blanked to
                 # ``comment_char`` by the in-comment branch) and stay in the
-                # comment, blanking this newline too.
+                # comment. RR30-18: the NEWLINE ITSELF still emits as-is —
+                # blanking it (the old ``comment_char`` append) made the
+                # masked text carry one fewer ``\n`` than the source,
+                # breaking masked_lines' one-for-one index law for c/cpp;
+                # the splice needs the comment STATE to continue, not the
+                # line PARTITION to merge (the continued line's content
+                # blanks either way).
                 prev_src = src[i - 1] if i > 0 else ""
                 if line_continuation and prev_src == "\\":
-                    out.append(comment_char if blank_comments else ch)
+                    out.append(ch)
                     i += 1
                     continue
                 st.in_line_comment = False

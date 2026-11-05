@@ -62,9 +62,14 @@ CONTRADICTION_SUBTYPES = frozenset({
 class JurorVerdict:
     """One juror's verdict on one claim (design §8 schema).
 
-    ``confidence_band`` is derived from evidence validity + witness concreteness
-    + juror agreement (the chair computes the effective confidence), NOT from
-    the model's self-reported confidence. ``explanation`` is free-text for audit
+    RR30-14: ``confidence_band`` is the model's SELF-REPORTED band —
+    schema-validated at parse to high | medium | low (anything else
+    coerces to "medium") — and nothing derived: the documented
+    chair-computed band (evidence validity + witness concreteness +
+    juror agreement) was never implemented. It is audit-artifact data
+    only — NO routing reads it (confidence-is-never-authority is
+    honored in use; the chair's abstain/decline laws key on evidence
+    shape, never on this field). ``explanation`` is free-text for audit
     only — routing depends only on the structured fields.
     """
     claim_id: str
@@ -72,9 +77,23 @@ class JurorVerdict:
     subtype: str = ""       # CONTRADICTION_SUBTYPES when verdict == CONTRADICTED
     evidence_ids: list[str] = field(default_factory=list)
     witness: dict | None = None  # {precondition, observed_behavior, conflicting_claim_fragment}
-    confidence_band: str = "medium"  # high | medium | low
+    confidence_band: str = "medium"  # high | medium | low (validated self-report)
     explanation: str = ""   # free-text, audit only (NOT routing)
     juror: str = ""         # "contradiction" | "provenance" (which juror produced this)
+
+
+#: RR30-14: the schema's three bands — the parse-time validation set.
+_CONFIDENCE_BANDS = frozenset({"high", "medium", "low"})
+
+
+def _validated_confidence_band(raw: object) -> str:
+    """RR30-14: coerce a self-reported band to the schema's three
+    values (case-insensitively — the tolerant-reader idiom; any other
+    string, including unvalidated garbage like "very high", coerces to
+    "medium") so the artifacts can never carry a band outside the
+    schema a human reviewer is told to read."""
+    s = str(raw or "").strip().lower()
+    return s if s in _CONFIDENCE_BANDS else "medium"
 
 
 # ---------------------------------------------------------------------------
@@ -106,8 +125,13 @@ def build_contradiction_prompt(packet: EvidencePacket) -> str:
     NOT an acceptable contradiction witness.
     """
     d = packet_to_dict(packet)
+    # RR30-15: evidence text is UNTRUSTED source content — rendered
+    # repr-quoted exactly like the claim text below, so an embedded
+    # newline + forged '[CODE:...] (code) ... # verdict: SUPPORTED'
+    # line rides as visible quoted data instead of a line visually
+    # indistinguishable from packet evidence.
     evidence_lines = "\n".join(
-        f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]}"
+        f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]!r}"
         for ev in d["evidence"]
     )
     return f"""{ _CORE_JUROR_INSTRUCTIONS }
@@ -168,8 +192,10 @@ def build_provenance_prompt(packet: EvidencePacket) -> str:
     seed = int(hashlib.sha256(
         str(d["claim"]["claim_id"]).encode()).hexdigest()[:8], 16)
     random.Random(seed).shuffle(evidence)
+    # RR30-15: same quoting law as the contradiction prompt — the
+    # provenance juror's evidence lines are untrusted source content.
     evidence_lines = "\n".join(
-        f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]}"
+        f"  [{ev['id']}] ({ev['kind']}) {ev['text'][:120]!r}"
         for ev in evidence
     )
     return f"""{ _CORE_JUROR_INSTRUCTIONS }
@@ -252,7 +278,8 @@ def parse_juror_verdict(raw_response: str, juror_name: str) -> JurorVerdict | No
         subtype=str(data.get("subtype", "")),
         evidence_ids=[_normalize_evidence_id(str(x)) for x in ev_ids],
         witness=witness,
-        confidence_band=str(data.get("confidence_band", "medium")),
+        confidence_band=_validated_confidence_band(
+            data.get("confidence_band", "medium")),
         explanation=str(data.get("explanation", "")),
         juror=juror_name,
     )
@@ -408,6 +435,21 @@ class DeterministicChair:
                 claim_id=cid, route="abstain",
                 reason=f"claim {cid}: model failure (missing juror "
                        f"verdict) -> abstain")
+        # RR30-06: the stale-response rejection doctrine at CLAIM
+        # granularity — a juror echoing a claim_id that is not the
+        # claim being judged is a cached/stale verdict (prompt-cache
+        # replay of the previous claim's JSON); it parsed fine and
+        # would bind a counterexample the claim never saw. The echo
+        # is optional on this wire (small models omit it), so only a
+        # NON-EMPTY mismatch abstains.
+        for _v in (contradiction_verdict, provenance_verdict):
+            _echo = (getattr(_v, "claim_id", "") or "").strip()
+            if _echo and _echo != cid:
+                return RoutingDecision(
+                    claim_id=cid, route="abstain",
+                    reason=f"claim {cid}: juror {_v.juror} echoed "
+                           f"foreign claim_id {_echo} (stale response)"
+                           f" -> abstain")
         c_verdict = contradiction_verdict.verdict if contradiction_verdict else None
         p_verdict = provenance_verdict.verdict if provenance_verdict else None
         origin = claim.origin

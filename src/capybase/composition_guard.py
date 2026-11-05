@@ -228,6 +228,19 @@ def intent_contradiction_due(accepted, buffer, era_evidence,
     }
 
 
+def intent_consult_decided(choice) -> bool:
+    """RR30-29: the endorsement predicate — True only for the ACTUAL
+    option ids (keep_deterministic_answer /
+    take_rewrite_<side>). On this wire an abstain is the choice STRING
+    NONE_OF_THE_ABOVE (allow_none adds it to the option set and
+    _parse_answer returns it ok=True), so a bare ``is not None``
+    recorded an abstention as a DECIDED endorsement — the fork then
+    declined a reachable rescue on a non-decision."""
+    c = str(choice or "")
+    return (c == "keep_deterministic_answer"
+            or c.startswith("take_rewrite_"))
+
+
 def intent_contradiction_consult(orch, path, accepted, buffer):
     """R32-F2: run the consult at the write seat. Returns
     (replacement_buffer_or_None, event_name, payload) or None when not
@@ -406,6 +419,20 @@ def add_add_consult(orch, path, accepted, buffer):
     facts = add_add_due(sides)
     if facts is None:
         return None
+    # RR30-30: the R32-F2 template's model-seat exclusion, cloned —
+    # a model candidate (model_name == the configured model id) or a
+    # model_context_merge landing means the model seat was already
+    # consulted, and the consult's evidence-poorer wholesale take must
+    # not override the model's build-passed weave (confidence-is-
+    # never-authority: the first, evidence-richer seat stands). The
+    # template states the law at its own fire gate; this consult
+    # cloned every other leg but this one.
+    _model_id = str(getattr(orch.config.model, "model", "") or "")
+    if any(str(getattr(c, "model_name", "") or "") == _model_id
+           or str(getattr(c, "provenance", "") or "")
+           == "model_context_merge"
+           for _u, c in (accepted or [])):
+        return None
     tried = getattr(orch, "_add_add_consult_tried", None)
     if tried is None:
         tried = orch._add_add_consult_tried = set()
@@ -419,6 +446,7 @@ def add_add_consult(orch, path, accepted, buffer):
     try:
         from capybase.decisions import (
             DecisionQuestion, ask_question, build_client)
+        from capybase.decision_seats import _digest
         question = DecisionQuestion(
             text=(
                 "A rebase conflict where BOTH sides created the same "
@@ -450,6 +478,15 @@ def add_add_consult(orch, path, accepted, buffer):
                 f"the replayed construction: {facts['rep_lines']} lines",
                 "the corpus census: add/add resolutions are one-side "
                 "takes in ~92% of cases — a union is usually wrong",
+                # RR30-31: the seat judges WHICH construction governs —
+                # the packet carries bounded verbatim digests of each
+                # side (the _digest retention law: never paraphrased,
+                # only elided in the middle), not two bare line counts
+                # for a whole-file decision.
+                "the current construction (digest):\n"
+                + _digest(sides.get("current") or "", 800),
+                "the replayed construction (digest):\n"
+                + _digest(sides.get("replayed") or "", 800),
             ],
             allow_none=True,
             key="add_add_wholesale_take",
