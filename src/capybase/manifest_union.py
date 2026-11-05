@@ -33,6 +33,7 @@ from dataclasses import dataclass
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import brackets_balanced
+from capybase.union_text import file_eol
 
 
 
@@ -453,7 +454,8 @@ def _manifest_codec():
                 # terminator is the file's own eol too — the bare
                 # "\n" mixed endings into a CRLF manifest exactly at
                 # the anchor line this branch exists to terminate.
-                _eol = "\r\n" if "\r\n" in text else "\n"
+                # file_eol: RR24-41's detection, shared (§3.4's RF).
+                _eol = file_eol(text)
                 if not cand_lines[j].endswith("\n"):
                     return (pos, pos, _eol + item_stripped + _eol)
                 return (pos, pos, item_stripped + _eol)

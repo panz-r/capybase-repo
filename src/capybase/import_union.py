@@ -35,6 +35,7 @@ import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
 from capybase.brace_utils import edit_preserves_balance
+from capybase.union_text import file_eol
 
 
 # ---------------------------------------------------------------------------
@@ -910,7 +911,7 @@ def _import_codec():
                     # a;use c;" glued mid-line pre-fix).
                     _end = ln[len(ln.rstrip("\r\n")):]
                     if not _end:
-                        _end = "\r\n" if "\r\n" in text else "\n"
+                        _end = file_eol(text)
                         line_text = (_end + added[0] + _end
                                      if added else "")
                     else:

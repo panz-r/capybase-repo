@@ -28,6 +28,7 @@ import re
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import _mask_strings_and_comments
 from capybase.brace_utils import find_container_close_line
+from capybase.union_text import file_eol
 
 
 def _normalize(line: str) -> str:
@@ -304,8 +305,9 @@ def _field_codec():
                           + [_parts[-1]])
             # RR22-18: splice with the file's OWN eol — hardcoded "\n"
             # seeded bare LFs into CRLF files (mixed endings, git
-            # whitespace rejections).
-            eol = "\r\n" if "\r\n" in text else "\n"
+            # whitespace rejections). file_eol: RR24-41's detection,
+            # shared (§3.4's RF).
+            eol = file_eol(text)
             pos = min(sum(len(l) for l in cand_lines[:close_line]),
                       len(text))
             # RR16-21: Rust's trailing comma on the LAST field is

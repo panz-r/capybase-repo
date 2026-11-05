@@ -26,6 +26,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from capybase.union_text import file_eol, file_lines, join_lines
+
 #: Path-shape gate: filename says changelog + docs extension.
 _CHANGELOG_PATH = re.compile(
     r"(whats_?new|change_?log|changes|news|history|release[_-]?notes)",
@@ -66,7 +68,10 @@ def is_changelog_path(path: str) -> bool:
 
 def _looks_like_changelog(text: str) -> bool:
     """Content gate: heading/underline AND entry-list structure present."""
-    lines = text.splitlines()
+    # file_lines: the family's line axis — a form-feed page separator
+    # or U+2028 stays inside its line instead of becoming two blank
+    # "lines" (splitlines' extended axis, REPORT-21 §3.4's family RF).
+    lines = file_lines(text)
     headings = entries = 0
     for i, ln in enumerate(lines):
         if _MD_HEADING.match(ln):
@@ -121,9 +126,9 @@ def propose_docs_union(
     if not (_looks_like_changelog(current) or _looks_like_changelog(replayed)):
         return DocsUnionResult(None, "content is not changelog-shaped")
 
-    base_lines = base.splitlines()
-    cur_lines = current.splitlines()
-    rep_lines = replayed.splitlines()
+    base_lines = file_lines(base)
+    cur_lines = file_lines(current)
+    rep_lines = file_lines(replayed)
 
     base_set = {_norm(l) for l in base_lines if _norm(l)}
     cur_set = {_norm(l) for l in cur_lines if _norm(l)}
@@ -404,10 +409,11 @@ def propose_docs_union(
     # splitlines strips BOTH endings and the bare-LF join rewrote
     # every CRLF changelog whole-file (docs has no syntax gate, so
     # the churn shipped as the merge). Either side speaking CRLF
-    # sets the convention.
-    _nl = "\r\n" if ("\r\n" in current or "\r\n" in replayed) else "\n"
+    # sets the convention (union_text.file_eol — the shared form of
+    # the §3.4 RF).
+    _nl = file_eol(current, replayed)
     return DocsUnionResult(
-        _nl.join(out) + (_nl if current.endswith("\n") else ""),
+        join_lines(out, _nl) + (_nl if current.endswith("\n") else ""),
         None,
         current_entries=len(cur_adds),
         replayed_entries=inserted,

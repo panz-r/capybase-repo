@@ -32,6 +32,7 @@ import re
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import find_container_close_line
+from capybase.union_text import file_eol
 
 
 def _normalize(line: str) -> str:
@@ -244,8 +245,7 @@ def _item_codec():
             # eol — a hardcoded "\n" left a bare LF inside a CRLF
             # file (the RR33-22 law this guard's sibling states).
             if pos > 0 and not text[:pos].endswith(("\n", "\r")):
-                insertion = (
-                    ("\r\n" if "\r\n" in text else "\n") + insertion)
+                insertion = file_eol(text) + insertion
             self.edit_notes.append(
                 f"insert {item_name_str} before line {container_close_line}")
             return (pos, pos, insertion)

@@ -26,6 +26,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from capybase.union_text import file_eol, file_lines, join_lines
+
 #: Basenames (lowercased, optional .txt/.md/.alist extensions) that name
 #: a one-entry-per-line person list. README is deliberately absent —
 #: prose, not a list.
@@ -106,14 +108,19 @@ def propose_list_union(
     if not is_list_file_path(path):
         return ListUnionResult(None, "path is not a list file")
 
-    base_lines = base.splitlines()
-    cur_lines = current.splitlines()
-    rep_lines = replayed.splitlines()
+    # file_lines: the family's line axis (§3.4's RF) — a form-feed
+    # page separator or U+2028 stays inside its line; splitlines'
+    # extended axis destroyed them and the convention join shipped
+    # the rewrite as the merge.
+    base_lines = file_lines(base)
+    cur_lines = file_lines(current)
+    rep_lines = file_lines(replayed)
     # RR24-41: splitlines strips BOTH endings — the join must give
     # the sides' convention back, or one added author rewrites every
     # CRLF line of the file to LF (whole-file churn, safecrlf
-    # rejections). Either side speaking CRLF sets the convention.
-    nl = "\r\n" if ("\r\n" in current or "\r\n" in replayed) else "\n"
+    # rejections). Either side speaking CRLF sets the convention
+    # (union_text.file_eol — the shared form).
+    nl = file_eol(current, replayed)
 
     base_set = {_norm(l) for l in base_lines if _norm(l)}
     cur_set = {_norm(l) for l in cur_lines if _norm(l)}
@@ -134,8 +141,13 @@ def propose_list_union(
         # >= its key (the first run that could hold it in sorted
         # position); past every run's max, the LAST run.
         # items: a contiguous non-blank RUN (a list) or a blank
-        # separator (an empty list placeholder rendered as "").
+        # separator (an empty list placeholder). sep_raws carries each
+        # separator's OWN bytes in encounter order — whitespace-only
+        # lines are structure to the run logic but CONTENT to the file
+        # (§3.4's axis: rendered-as-"" destroyed a "\x0c" page
+        # separator; live-probed. True blanks render identically).
         items: list[list[str]] = []
+        sep_raws: list[str] = []
         for l in cur_lines:
             if l.strip():
                 if items and items[-1]:
@@ -144,6 +156,7 @@ def propose_list_union(
                     items.append([l])
             else:
                 items.append([])
+                sep_raws.append(l)
         run_maxes = [max(l.casefold() for l in it) for it in items if it]
         nonempty = [it for it in items if it]
         if not nonempty:
@@ -167,6 +180,8 @@ def propose_list_union(
         for it in items:
             if it:
                 out.extend(sorted(it, key=lambda l: l.casefold()))
+            elif sep_raws:
+                out.append(sep_raws.pop(0))
             else:
                 out.append("")
     else:
@@ -219,8 +234,8 @@ def propose_list_union(
         # replayed's entries carried one (the RR14-20/RR16-11 pins
         # keep their byte-exact no-newline renders for inputs where
         # neither side asked for one).
-        nl.join(union) + (nl if (current.endswith("\n")
-                                 or replayed.endswith("\n")) else ""),
+        join_lines(union, nl) + (nl if (current.endswith("\n")
+                                        or replayed.endswith("\n")) else ""),
         None,
         current_entries=_c_entries,
         replayed_entries=len(rep_adds),
