@@ -5299,11 +5299,33 @@ def _try_deterministic_pystring_repair(
     return [(wf_unit, wf_cand)], "repaired"
 
 
+def _unit_grain_failures(failures: list, composed_range
+                         ) -> list:
+    """R32-OBS-1: translate the composed-file flagged lines into the
+    fault unit's grain — the unit-text leg classifies resolved_text
+    (unit lines) while detail["line"] is composed-file grain; a
+    mid-file unit never coincides, so RR32-05's flagged-occurrence
+    law saw no intersection and every within-unit repair silently
+    rode the composed leg. Range is 0-based inclusive (S30-173);
+    failures outside it are dropped (not this unit's text)."""
+    _start, _end = composed_range
+    out = []
+    for f in failures:
+        _ln = (getattr(f, "detail", None) or {}).get("line")
+        if (isinstance(_ln, int)
+                and _start + 1 <= _ln <= _end + 1):
+            _d = dict(getattr(f, "detail", None) or {})
+            _d["line"] = _ln - _start     # composed line -> unit line
+            out.append(f.model_copy(update={"detail": _d}))
+    return out
+
+
 def _try_deterministic_dead_code_repair(
     failures: list,
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     fault_idx: int,
     original: str | None = None,
+    composed_range=None,
 ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
     """Attempt a deterministic dead-statement deletion before the LLM.
 
@@ -5332,7 +5354,15 @@ def _try_deterministic_dead_code_repair(
     if fault_idx >= len(accepted):
         return None
     unit, cand = accepted[fault_idx]
-    repaired = whole_file_dead_code_repair(cand.resolved_text or "", failures)
+    # R32-OBS-1: the unit-text leg classifies unit grain — translate
+    # the composed-file flagged lines into it when the caller knows
+    # the fault unit's composed range (S30-173 coordinates); without
+    # a range the failures pass through (grains coincide or decline).
+    _unit_failures = (
+        _unit_grain_failures(failures, composed_range)
+        if composed_range is not None else failures)
+    repaired = whole_file_dead_code_repair(
+        cand.resolved_text or "", _unit_failures)
     if repaired is not None:
         text, _deleted = repaired
         new_cand = cand.model_copy(update={
@@ -13258,26 +13288,21 @@ class Orchestrator(_JuryPipelineMixin):
                 extract_future_obligations,
             )
 
-            # The symbols the region PROVIDES = the union of the sides —
-            # independent of the candidate, so the obligation set is
-            # stable across retries and a dropping candidate is caught.
-            # RR-F-40: the region must be HUNK-scoped. For marker-block
-            # units the extractor pairs the WHOLE-FILE stage-1 base with
-            # per-hunk current/replayed slices — feeding the whole-file
-            # base here made _defined_symbols see every symbol in the
-            # file, and any future commit touching ANY of them minted a
-            # symbol_survival obligation this hunk could never satisfy
-            # (false "dropped required symbols" reuse declines, risk
-            # warnings, and CEGIS prompts to reproduce functions that
-            # were never in the hunk). Hunk scope: the diff3-refined
-            # 3-way when recorded; else the sides' own hunk slices
-            # WITHOUT the whole-file base (no span mapping from the
-            # worktree marker span to base coordinates exists — a base
-            # the hunk slice can't name was never the region's to
-            # provide). Whole-file units (marker_span None: the AU/UA
-            # and whole-file shapes) keep the union — their region IS
-            # the file. Split sub-units carry sliced bases already and
-            # land in the fallback branch correctly scoped.
+            # The symbols the region PROVIDES = the union of the sides
+            # — candidate-independent, so the obligation set is stable
+            # across retries and a dropping candidate is caught.
+            # RR-F-40: marker units pair the WHOLE-FILE base with
+            # per-hunk side slices — feeding the whole base made
+            # _defined_symbols see the whole file, and any future
+            # commit touching ANY symbol minted an obligation this
+            # hunk could never satisfy (false "dropped required
+            # symbols" declines and CEGIS prompts for functions never
+            # in the hunk). Hunk scope: the diff3-refined 3-way when
+            # recorded; else the sides' own hunk slices WITHOUT the
+            # whole-file base (no marker-span→base mapping exists).
+            # Whole-file units (marker_span None) keep the union —
+            # their region IS the file; split sub-units carry sliced
+            # bases already and land here correctly scoped.
             if unit.marker_span is not None:
                 _refined = unit.refined_sides
                 if _refined is not None:
@@ -26576,7 +26601,12 @@ attach_brief_advisory(
             # merges hard-fail the unreachable_code validator; the flagged
             # dead statements are deleted mechanically — zero model calls.
             _dead = _try_deterministic_dead_code_repair(
-                failures, accepted, fault_idx, original=original
+                failures, accepted, fault_idx, original=original,
+                composed_range=(
+                    _composed_ranges[fault_idx]
+                    if (_composed_ranges is not None
+                        and 0 <= fault_idx < len(_composed_ranges))
+                    else None),
             )
             if _dead is not None:
                 got = self._accept_wf_deterministic_repair(
