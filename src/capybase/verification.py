@@ -9275,10 +9275,6 @@ class VerificationEngine:
                                         "\n".join(err_lines),
                                     ):
                                         _sym = _m_l.group(1)
-                                        _cands = {_sym}
-                                        if "::" in _sym:
-                                            _cands.add(
-                                                _sym.split("::", 1)[0])
                                         if _linker_definition_evidence(
                                                 _sym,
                                                 pristine_side_texts or ()):

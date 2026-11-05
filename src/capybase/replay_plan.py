@@ -103,6 +103,15 @@ class ReplayResidual:
     evidence: tuple[str, ...] = ()
 
 
+def _framed(*fields) -> str:
+    """RF-696 (RR31-14's law, extracted): ONE framing form for every
+    identity-signature field list — chr(31) between fields, so a
+    field containing the separator (or the ':' the ad-hoc forms
+    used) can never shift a boundary and collide two distinct
+    identities on one plan_id."""
+    return chr(31).join(str(f) for f in fields)
+
+
 @dataclass
 class ReplayPlan:
     """The commit-level plan. IDENTITY: source_commit + target_tree
@@ -137,17 +146,17 @@ class ReplayPlan:
         # file "d" vs oid "b" + file "c:d"; Linux paths may legally
         # carry ':'), a shared plan_id, and the experience store's
         # dedup silently dropping the second distinct plan.
+        # RR20-54's content-hash framing and RR29-88's field framing
+        # ride the ONE helper (RF-696) — the content itself stays a
+        # sha256-of-join (the bare join collided "ab"+"c" vs
+        # "a"+"bc"; the hash is delimiter-FRAMED by the helper).
         op_signatures = [
-            "\x1f".join((
-                str(op.obligation_id), str(op.file), str(op.span[0]),
-                str(op.span[1]), str(op.via),
-                # RR20-54: the content hash is DELIMITER-FRAMED —
-                # the bare join collided ("ab"+"c" vs "a"+"bc" hash
-                # identically), so two plans differing only in how
-                # the same text splits across operations shared a
-                # plan_id and the experience store conflated them.
+            _framed(
+                op.obligation_id, op.file, op.span[0],
+                op.span[1], op.via,
                 hashlib.sha256(
-                    "\x1f".join(op.content).encode()).hexdigest()[:8]))
+                    chr(31).join(op.content).encode()
+                ).hexdigest()[:8])
             for op in sorted(self.operations,
                              key=lambda o: (o.file, o.span,
                                             o.obligation_id))]
@@ -164,11 +173,15 @@ class ReplayPlan:
         # id containing ':' or a reason beginning ':') collide two
         # distinct residual modes.
         res_signatures = [
-            f"res:{chr(31).join([r.obligation_id, r.reason])}"
+            "res:" + _framed(r.obligation_id, r.reason)
             for r in sorted(self.residuals,
                             key=lambda r: r.obligation_id)]
+        # RF-696: the oid rides framed (the old ':' join collides
+        # on ids containing ':' — plan ids and oid vocabularies grow)
         proof_signatures = [
-            f"proof:{oid}:{hashlib.sha256(chr(31).join(proof).encode()).hexdigest()[:8]}"
+            "proof:" + _framed(
+                oid, hashlib.sha256(
+                    chr(31).join(proof).encode()).hexdigest()[:8])
             for oid, proof in sorted(self.obsolete_proofs.items())]
         blob = "\x00".join(
             [self.source_commit, self.target_tree]

@@ -835,8 +835,9 @@ def classify_delta(baseline: ValidationEvidence | None,
         # "introduced nothing new".
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
         rep.note = ("the candidate failed a validator the baseline "
-                    "passed; its only parseable new diagnostics are "
-                    "derivative-role (unattributed evidence)")
+                    "passed and no NEW root-role diagnostic explains "
+                    "it; the parseable evidence is persistent or "
+                    "derivative-role (unattributed)")
     else:
         rep.conclusion = ValidationConclusion.NO_NEW_REGRESSION
         rep.note = ("the candidate introduced no diagnostic the baseline lacked"

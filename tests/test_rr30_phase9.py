@@ -296,13 +296,24 @@ def test_rr30_49_baseline_scans_with_the_wholes_tool(monkeypatch):
     duplicates as merge-introduced."""
     from capybase.verification import VerificationEngine
     dupe_text = "struct NetBuf { int s; };\nstruct NetBuf { int t; };\n"
+    calls = []
     fake = SimpleNamespace(
         is_available=lambda lang: True,
         # parser: degraded on the whole, healthy-but-blind baseline
         duplicate_dependencies=None,
         duplicate_definitions=lambda text, lang: (
-            None if "REPAIRED" in text else []),
+            calls.append(text) or
+            (None if "REPAIRED" in text else [])),
     )
+    # RR31 review: patch BOTH resolution surfaces — from-import reads
+    # the package ATTRIBUTE once a prior test imported the real
+    # submodule, and with only sys.modules patched this pin passed
+    # VACUOUSLY in full-suite runs (probe: the real module via the
+    # attribute yields the same hard == [], so the fake never had to
+    # engage and the law went unexercised).
+    import capybase.adapters as _adapters_pkg
+    monkeypatch.setattr(_adapters_pkg, "structural", fake,
+                        raising=False)
     monkeypatch.setitem(sys.modules, "capybase.adapters.structural",
                         fake)
     hard, feats = [], {}
@@ -311,6 +322,11 @@ def test_rr30_49_baseline_scans_with_the_wholes_tool(monkeypatch):
         original=dupe_text)
     assert hard == []                        # pre-existing: suppressed
     assert feats["duplicate_definition_checked"] is True
+    # the bite check: the FAKE engaged (not a vacuous pass over the
+    # real module) — it was consulted, and the whole's None (the
+    # degraded parse only the fake produces) forced the baseline's
+    # raw-union scan, the exact mechanism RR30-49 landed
+    assert calls and any("REPAIRED" in t for t in calls), calls
 
 
 # ---------------------------------------------------------------- 43

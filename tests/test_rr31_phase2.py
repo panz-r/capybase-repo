@@ -204,7 +204,12 @@ def test_rr31_14_residual_signatures_frame_both_fields():
     framed, the proof-signature form directly below."""
     from capybase.replay_plan import ReplayPlan, ReplayResidual
     src = (REPO / "src/capybase/replay_plan.py").read_text()
-    assert "chr(31).join([r.obligation_id, r.reason])" in src
+    # RF-696 extracted the form: every identity-signature builder
+    # rides the one _framed helper (no ':'-joined or inline join
+    # remains in plan_id)
+    assert 'def _framed(*fields) -> str:' in src
+    assert '"res:" + _framed(r.obligation_id, r.reason)' in src
+    assert 'f"proof:{oid}:' not in src
     # behavior: two residual sets whose ':' join collides but whose
     # (id, reason) pairs differ produce DISTINCT ids
     def _plan_with(residuals):
