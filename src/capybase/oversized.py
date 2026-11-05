@@ -245,10 +245,28 @@ def one_sided_replayed_bytes(current_text: str, replayed_text: str,
         _rep_mc = Counter(rep_matched)
         _cur_mc = Counter(cur_matched_seq)
         if all(_cur_mc[k] >= c for k, c in _rep_mc.items()):
-            # subsequence test through a consuming iterator: every
-            # replayed match must appear in current order
-            it = iter(cur_matched_seq)
-            ordered = all(want in it for want in rep_matched)
+            # RR31-07: the consuming iterator accepts ANY order-
+            # preserving embedding — a current-side duplicate in
+            # front of a swap supplied a second occurrence to embed
+            # through (cur [B,A,B] vs rep [A,B] passed while the
+            # mirror [B,A,A] declined: the same drift class decided
+            # by which side of the swap the duplicate sits). Align
+            # on FIRST occurrences — dedup both sequences keeping
+            # the first instance, then embed — so an inversion of
+            # the canonical order cannot hide behind a later
+            # duplicate.
+            def _first_occ(seq):
+                _seen: set = set()
+                _out = []
+                for _k in seq:
+                    if _k in _seen:
+                        continue
+                    _seen.add(_k)
+                    _out.append(_k)
+                return _out
+            it = iter(_first_occ(cur_matched_seq))
+            ordered = all(
+                want in it for want in _first_occ(rep_matched))
             if not ordered:
                 one_sided += sum(len(b) for _, b in rep_matched)
     return one_sided
