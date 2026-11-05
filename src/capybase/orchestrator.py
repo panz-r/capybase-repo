@@ -1376,12 +1376,29 @@ def _normalized_line_share(cand: str, side: str) -> float:
     return len(_c & _s) / len(_c)
 
 
+def _takeover_resurrection_blocks(orch, base, ours, take):
+    """R38-F1: the path-local resurrection pre-commit for wholesale
+    side takes — base blocks the CURRENT side deleted that the take
+    brings back (pure detect_resurrection over texts in hand; ours is
+    current's FINAL text, so transient delete/re-add cycles are
+    invisible by construction; the end-of-rebase scan stays the
+    authority)."""
+    _rv = getattr(orch.config, "validation", None)
+    try:
+        from capybase.merge_intent import detect_resurrection
+        return detect_resurrection(
+            base, ours, take,
+            min_block_lines=getattr(_rv, "resurrection_min_block_lines", 3),
+            min_coverage=getattr(_rv, "resurrection_min_similarity", 0.85))
+    except Exception:  # noqa: BLE001 — the veto never breaks the rung
+        return []
+
+
 def _hatch_blocks_unsafe_exclusive(blocking) -> bool:
-    """RR30-09: True when any blocking advisory warning carries an
+    """RR30-09: True when a blocking advisory warning carries an
     unsafe exclusive proof class (DELETE_MODIFY/STRUCTURAL_CODE) — the
-    hatch must decline these (the Phase-5 escalation routing survives
-    it; compile-clean is not proof for these classes). The class reads
-    from DETAIL — VerificationWarning drops check-result features."""
+    hatch declines these (Phase-5 escalation survives it; compile-clean
+    is not proof here). The class reads from DETAIL."""
     return any((getattr(w, "detail", None) or {}).get(
         "exclusive_proof_class", "") in ("DELETE_MODIFY", "STRUCTURAL_CODE")
         for w in blocking)
@@ -16297,11 +16314,10 @@ class Orchestrator(_JuryPipelineMixin):
                       (getattr(f, "message", "") or "")[:90])
                      for f in _ap_val.hard_failures[:3]]},
                 step_index=self.step, path=path)
-        # R30-F1: a pass earned by verify_file's INTERNAL coherence
-        # repair certified a repaired VARIANT, not the substrate's own
-        # bytes — returning the substrate ships the defect on a verdict
-        # the text never earned. Fall through to the rounds, whose
-        # rungs produce candidates that CARRY the repair.
+        # R30-F1: a coherence-repaired pass certified a VARIANT, not
+        # the substrate's own bytes — returning it ships the defect on
+        # a verdict the text never earned. Fall through to the rounds
+        # (their candidates carry the repair).
         _ap_own_bytes = not (
             getattr(_ap_val, "features", None) or {}
         ).get("coherence_repair_applied") if _ap_val is not None else True
@@ -16385,11 +16401,11 @@ class Orchestrator(_JuryPipelineMixin):
                     repo_root=str(self.git.repo), whole_text=_after)
             except Exception:  # noqa: BLE001 — the gate is best-effort
                 return None
+            # R30-F1: own-bytes pass only — a coherence-repaired pass
+            # certified text the beam does not carry.
             if _val.passed and not (
                     getattr(_val, "features", None) or {}
             ).get("coherence_repair_applied"):
-                # R30-F1: own-bytes pass only — a coherence-repaired
-                # pass certified repaired text the beam does not carry.
                 return beam
             _residual = list(_val.hard_failures or [])
             _lineage = (
@@ -31089,12 +31105,10 @@ attach_brief_advisory(prompt, _brief, _window)
             #
             # Originally limited to preservation_heuristic/STRUCTURAL_CODE,
             # but flight data showed the actual cycling blockers are
-            # both_sides_represented and unclassified proof_class (the hatch
-            # otherwise fired on a validator that rarely blocks). The advisory
-            # set now covers the validators the risk layer treats as retry-able
-            # soft warnings. RR30-09: advisory-by-NAME is not the whole
-            # law — an unsafe exclusive class still declines (see
-            # _hatch_blocks_unsafe_exclusive).
+            # both_sides_represented and unclassified proof_class. The
+            # advisory set now covers the validators the risk layer
+            # treats as retry-able soft warnings. RR30-09: an unsafe
+            # exclusive class still declines.
             conv_threshold = getattr(self.config.policy, "cegis_convergence_threshold", 2)
             if (conv_threshold > 0 and cand.resolved_text
                     and not validation.hard_failures
@@ -31115,8 +31129,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     w for w in validation.warnings
                     if w.validator in _ADVISORY
                 ]
-                # RR30-09: dangerous exclusive choices escalate; the
-                # hatch declines them (_hatch_blocks_unsafe_exclusive).
+                # RR30-09: dangerous exclusive classes decline.
                 _unsafe_exclusive = _hatch_blocks_unsafe_exclusive(blocking)
                 non_advisory = [
                     w for w in validation.warnings
@@ -31165,9 +31178,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     _cov_note = (f", coverage {_hatch_cov:.2f}"
                                  if _hatch_cov is not None else "")
                     if _unsafe_exclusive:
-                        # RR30-09: decline BEFORE the share bar — no
-                        # share measurement authorizes a dangerous
-                        # exclusive choice.
+                        # RR30-09: decline BEFORE the share bar.
                         self._record_resolution_attempt(
                             outcome, mechanism="convergence_escape_hatch",
                             candidate=cand, validation=validation,
@@ -33596,17 +33607,15 @@ attach_brief_advisory(prompt, _brief, _window)
         # the SA event, and escalates. A STRUCTURAL reason only —
         # the oracle is never consulted and no similarity threshold
         # runs here. CALIBRATION (0.90): the marker's clean regions
-        # carry CLEANLY-MERGED content, so a legitimate one-side
-        # take may drop the other side's clean edits — sqlite-0103's
-        # replayed take is the lowest legitimate witness (0.9458);
-        # the alien class sits at ~0.0 (10x separation). Whole-file
-        # conflicts have no scaffold to judge (None — vacuous).
+        # carry CLEANLY-MERGED content, so a legitimate one-side take
+        # may drop the other side's clean edits (sqlite-0103's replayed
+        # witness 0.9458 vs the alien class ~0.0). Whole-file conflicts
+        # have no scaffold to judge (None — vacuous).
         # R31/R30-F1: THE BOTH-SIDES-LOSSY COMPOSITION GUARD — a
-        # structural-mix buffer keeping <0.5 of BOTH sides' hunk
-        # lines is a fragmentary splice (libuv-0054: below do-nothing
-        # AND the in-hand wholesale take, every gate green); the era
-        # vote's wholesale side replaces it (model merges exempt —
-        # the law: composition_guard.composition_fallback).
+        # structural-mix buffer keeping <0.5 of BOTH sides' hunk lines
+        # is a fragmentary splice (libuv-0054); the era vote's
+        # wholesale side replaces it (model merges exempt — the law:
+        # composition_guard.composition_fallback).
         from capybase.composition_guard import (
             add_add_consult, composition_fallback,
             intent_contradiction_consult, intent_consult_decided,
@@ -33635,10 +33644,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 if _aa_buf is not None:
                     buffer = _aa_buf
                 # RR30-28: a TAKEN add/add consult is a consult DECISION
-                # riding this buffer (R33-F1's law) — without the record
-                # the fork's probe could write the OTHER side's frame
-                # over the endorsed take. Decided: wholesale_* and
-                # already_*; kept_structural (abstain) records nothing.
+                # (R33-F1's law) — without the record the fork's probe
+                # could overwrite the endorsed take. Decided: wholesale_*/
+                # already_*; abstain records nothing.
                 _aa_action = str(_aa_payload.get("action", ""))
                 if _aa_action.startswith(("wholesale_", "already_")):
                     _decided = getattr(self, "_intent_consult_decided",
@@ -33658,9 +33666,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 # rewrite) endorses this path's intent — the stall-frame
                 # take must not overwrite it (the fork declines on this
                 # record; an abstain/unavailable seat does NOT endorse).
-                # RR30-29: the predicate matches the ACTUAL option ids —
-                # an abstain is the choice STRING NONE_OF_THE_ABOVE, which
-                # the old `is not None` recorded as an endorsement.
+                # RR30-29: match the ACTUAL option ids — an abstain is
+                # the STRING NONE_OF_THE_ABOVE, which the old `is not
+                # None` recorded as an endorsement.
                 if intent_consult_decided(_ic_payload.get("choice")):
                     _decided = getattr(self, "_intent_consult_decided",
                                        None)
@@ -35448,24 +35456,16 @@ attach_brief_advisory(prompt, _brief, _window)
         verified: list[tuple[str, str, object]] = []
         import time as _probe_time
 
-        # RR29-08: the restore contract holds on EXCEPTION exits too —
-        # the old code restored only on the explicit no_side_verifies
-        # decline; a verify_file raise mid-loop (side 1 already
-        # written) propagated to the caller's rescue belt, which
-        # swallows it, leaving the stopped rebase presenting an
-        # unaccepted whole-file side as landed (silent corruption of
-        # the escalation state). Restore, then re-raise.
+        # RR29-08: the restore contract holds on EXCEPTION exits —
+        # a mid-loop raise left the stopped rebase presenting an
+        # unaccepted side as landed. Restore, then re-raise.
         try:
           for side, text in sides.items():
             _t0 = _probe_time.monotonic()
-            # F2 (s27): NO brace-balance veto on PRISTINE side texts. The
-            # counter is preprocessor-blind — select.c's braces inside #if
-            # branches make BOTH sides "unbalanced" while gcc compiles them
-            # clean, so the veto declined every probe without evidence
-            # (sqlite-0108/0111: the tier-2 ballot chose a side at 0.95
-            # confidence and could never land it — 'no_side_verifies' by
-            # fiat, not by build). A pristine corpus side is exactly the
-            # candidate worth a real compile; the build is the arbiter.
+            # F2 (s27): NO brace-balance veto on PRISTINE side texts —
+            # the preprocessor-blind counter calls both sides of
+            # sqlite-0108/0111's #if-braced select.c "unbalanced" while
+            # gcc compiles them clean; the build is the arbiter.
             self._write_worktree_only(path, text, accepted=None)
             # The probed text IS pristine — its own brace count cannot veto
             # it (F2): the compile decides.
@@ -35515,9 +35515,9 @@ attach_brief_advisory(prompt, _brief, _window)
                     continue
                 verified.append((side, text, val))
         except Exception:
-            # RR29-08: restore BEFORE re-raising — the caller's rescue
-            # belt swallows the raise; without this restore the stopped
-            # rebase presents the probed side as landed.
+            # RR29-08: restore BEFORE re-raising — the caller's belt
+            # swallows the raise; unrestored, the stopped rebase
+            # presents the probed side as landed.
             try:
                 self._write_worktree_only(path, buffer, accepted=None)
             except Exception:  # noqa: BLE001 — restore is best-effort
@@ -35607,6 +35607,18 @@ attach_brief_advisory(prompt, _brief, _window)
         for side, text, val in verified:
             if side != choice:
                 continue
+            # R38-F1: the twin's pre-commit — same law, same decline.
+            _res = _takeover_resurrection_blocks(
+                self, base_text, sides.get("current", ""), text)
+            if _res:
+                self.journal.emit(
+                    "whole_side_repair_declined",
+                    {"reason": "take_resurrects_deleted_content",
+                     "side": side, "blocks": len(_res),
+                     "lines": sum(b.result_line_count for b in _res)},
+                    step_index=self.step, path=path)
+                _restore_spliced()
+                return None
             from capybase.conflict_model import (
                 CandidateResolution as _WSR_CR,
                 ConflictSide as _WSR_CS,
@@ -35743,11 +35755,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 pass
 
         for side, text in sides.items():
-            # RR30-42: RR29-08's restore contract on EXCEPTION exits,
-            # at the twin it missed — a verify_file raise used to leave
-            # the last probed side on disk while the caller's belt
-            # swallowed it. Restore the PRE-PROBE disk text (this
-            # site's own helper), then re-raise.
+            # RR30-42: RR29-08's restore contract on EXCEPTION exits
+            # (the twin it missed) — restore the PRE-PROBE disk text,
+            # then re-raise.
             try:
                 _t0 = _probe_time.monotonic()
                 # F2 (s27): NO brace-balance veto on pristine side texts —
@@ -35827,6 +35837,20 @@ attach_brief_advisory(prompt, _brief, _window)
             choice = ok_sides[0]
             via = "single_validating_side"
         side, text, val = choice, sides[choice], outcomes[choice][1]
+        # R38-F1: the take DECLINES when it resurrects content the
+        # current side deleted (sqlite-0011: a 0.994 buffer was
+        # superseded for a 0.72 take the end-of-rebase stop refused).
+        _res = _takeover_resurrection_blocks(
+            self, base_text, sides.get("current", ""), text)
+        if _res:
+            self.journal.emit(
+                "side_takeover_rescue_declined",
+                {"reason": "take_resurrects_deleted_content",
+                 "side": side, "blocks": len(_res),
+                 "lines": sum(b.result_line_count for b in _res)},
+                step_index=self.step, path=path)
+            _restore_spliced()
+            return None
         from capybase.conflict_model import (
             CandidateResolution as _STR_CR,
             ConflictSide as _STR_CS,
@@ -38471,20 +38495,17 @@ attach_brief_advisory(prompt, _brief, _window)
                      "stability": "potentially_nondeterministic"},
                     step_index=self.step)
                 run2 = self._run_test_command(cmd, cwd=test_cwd)
-                # RR29-07: the first call's own policy is "except
-                # Exception — fail-open, always"; the confirmation
-                # re-run was bare — a transient raise (fs/git during
-                # the pristine rebuild) on EXACTLY the flaky-validator
-                # path this branch exists to de-risk terminated the
-                # whole session loop mid-rebase.
+                # RR29-07: the confirmation re-run was bare — a
+                # transient raise on exactly the flaky-validator path
+                # this branch de-risks terminated the session loop.
                 try:
                     conclusion2, delta2 = self._causal_gate_analysis(
                         label, cmd, run2, test_cwd, confirmation_run=True,
                         merged_paths=self._step_merged_paths(result))
                 except Exception as exc:  # noqa: BLE001 — fail-open
-                    # RR30-40: safe-state assignments FIRST, the emit
-                    # guarded — a broken sink's raise from the old
-                    # leading emit killed the session loop.
+                    # RR30-40: safe-state FIRST, emit guarded — a
+                    # broken sink's raise from the old leading emit
+                    # killed the loop.
                     causal_conclusion = \
                         ValidationConclusion.VALIDATION_UNKNOWN
                     conclusion2 = None
