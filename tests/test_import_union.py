@@ -199,7 +199,11 @@ class TestProposeImportUnion:
         cert = r.certificate
         assert cert["primitive"] == "rust.use_leaf_union/v1"
         assert cert["risk_tier"] == "A"
-        assert "util::BoxCloneService" in cert["closed_obligations"]
+        # RR33-23: closed_obligations speaks the claim filter's
+        # vocabulary (normalized obligation LINES, the four line-
+        # keyed siblings' channel); the leaf paths ride closed_paths.
+        assert "use util::BoxCloneService;" in cert["closed_obligations"]
+        assert "util::BoxCloneService" in cert["closed_paths"]
         assert cert["preconditions"]["binding_collision"] is False
         assert cert["before_hash"] != cert["after_hash"]
 
@@ -495,7 +499,10 @@ class TestProposeImportUnion:
         cert = r.certificate
         assert cert["primitive"] == "rust.use_leaf_union/v1"
         assert cert["risk_tier"] == "A"
-        assert cert["closed_obligations"] == ["util::C"]
+        # RR33-23: the filter's vocabulary (normalized lines); the
+        # leaf path rides the closed_paths forensic key.
+        assert cert["closed_obligations"] == ["use util::C;"]
+        assert cert["closed_paths"] == ["util::C"]
         assert cert["remaining_obligations"] == 0
         assert isinstance(cert["edits"], list) and len(cert["edits"]) >= 1
         assert set(cert["preconditions"]) == {

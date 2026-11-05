@@ -181,6 +181,12 @@ def propose_list_union(
         n = _norm(l)
         if not n:
             union.append(l)
+            # RR33-21: blank lines are structural section separators
+            # (RR22-06's own per-section reading of the file) — a
+            # name legitimately appearing under two sections is NOT
+            # a duplicate; the file-global dedup deleted current's
+            # own second occurrence from the merge.
+            seen.clear()
             continue
         if n not in seen:
             union.append(l)

@@ -630,11 +630,16 @@ def _add_separate_use_line(
         return None
     indent, vis, cfg, _body, _trailing = parsed
     lines = full_text.splitlines(keepends=True)
-    # Locate the destination line index (exact match).
+    # Locate the destination line index (exact match). RR33-17: the
+    # destination parses from splitlines() (no \r) while these lines
+    # keep their endings — on a CRLF file "use a::b;\r" != "use
+    # a::b;" and BOTH splice legs failed (the Tier-A primitive
+    # dead on Windows-authored crates). Strip both endings on both
+    # sides.
     dest_idx = None
-    dest_stripped = dest_line.rstrip("\n")
+    dest_stripped = dest_line.rstrip("\r\n")
     for i, ln in enumerate(lines):
-        if ln.rstrip("\n") == dest_stripped:
+        if ln.rstrip("\r\n") == dest_stripped:
             dest_idx = i
             break
     if dest_idx is None:
@@ -729,6 +734,12 @@ def _import_codec():
             # verifies full identity (path, alias, kind); closed_paths
             # stays the public payload's string channel untouched.
             self._closed_leaves: list = []
+            # RR33-23: the OBLIGATION LINES behind closed_paths,
+            # whitespace-normalized — the orchestrator's claim filter
+            # matches normalized obligation lines, and the leaf-PATH
+            # vocabulary never matched a single use line (applied
+            # imports were never subtracted from _remaining).
+            self.closed_lines: list[str] = []
             self.edit_strings: list[str] = []
             self.unresolved_paths: list[str] = []
             self.preconditions: dict[str, bool] = {
@@ -859,13 +870,15 @@ def _import_codec():
             new_line = _merge_into_group_line(dest_line, dest_leaves, [leaf])
             if new_line is not None:
                 lines = text.splitlines(keepends=True)
-                dest_stripped = dest_line.rstrip("\n")
+                dest_stripped = dest_line.rstrip("\r\n")   # RR33-17
                 for i, ln in enumerate(lines):
-                    if ln.rstrip("\n") == dest_stripped:
+                    if ln.rstrip("\r\n") == dest_stripped:
                         ending = "\n" if ln.endswith("\n") else ""
                         start = sum(len(l) for l in lines[:i])
                         self.edit_strings.append(new_line.strip())
                         self.closed_paths.append("::".join(leaf.path))
+                        self.closed_lines.append(
+                            " ".join(item.split()))   # RR33-23
                         self._closed_leaves.append(leaf)
                         return (start, start + len(ln),
                                 new_line.rstrip("\n") + ending)
@@ -879,14 +892,16 @@ def _import_codec():
             # Derive the insertion span: exactly one line was inserted
             # after the destination (position = end of dest line).
             lines = text.splitlines(keepends=True)
-            dest_stripped = dest_line.rstrip("\n")
+            dest_stripped = dest_line.rstrip("\r\n")   # RR33-17
             for i, ln in enumerate(lines):
-                if ln.rstrip("\n") == dest_stripped:
+                if ln.rstrip("\r\n") == dest_stripped:
                     pos = sum(len(l) for l in lines[:i + 1])
                     pos = min(pos, len(text))
                     line_text = added[0] + "\n" if added else ""
                     self.edit_strings.extend(added)
                     self.closed_paths.append("::".join(leaf.path))
+                    self.closed_lines.append(
+                        " ".join(item.split()))   # RR33-23
                     self._closed_leaves.append(leaf)
                     return (pos, pos, line_text)
             return None
@@ -939,7 +954,12 @@ def propose_import_union(
 
     def _applied_cert(r):
         return {
-            "closed_obligations": list(codec.closed_paths),
+            # RR33-23: the claim filter's vocabulary — normalized
+            # obligation LINES (every line-keyed sibling's channel);
+            # the leaf paths ride a forensic sibling key so the wire
+            # loses nothing.
+            "closed_obligations": list(codec.closed_lines),
+            "closed_paths": list(codec.closed_paths),
             "remaining_obligations": len(codec.unresolved_paths),
             "edits": list(codec.edit_strings),
             "preconditions": dict(codec.preconditions),

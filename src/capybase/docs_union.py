@@ -400,8 +400,14 @@ def propose_docs_union(
             out_norm.extend(_norm(l) for l in block)
         inserted += actual_entries
 
+    # RR33-16: RR24-41's family law, ported from list_union —
+    # splitlines strips BOTH endings and the bare-LF join rewrote
+    # every CRLF changelog whole-file (docs has no syntax gate, so
+    # the churn shipped as the merge). Either side speaking CRLF
+    # sets the convention.
+    _nl = "\r\n" if ("\r\n" in current or "\r\n" in replayed) else "\n"
     return DocsUnionResult(
-        "\n".join(out) + ("\n" if current.endswith("\n") else ""),
+        _nl.join(out) + (_nl if current.endswith("\n") else ""),
         None,
         current_entries=len(cur_adds),
         replayed_entries=inserted,

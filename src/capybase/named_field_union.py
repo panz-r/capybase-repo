@@ -236,12 +236,22 @@ def _field_codec():
             cand_masked = _mask_strings_and_comments(
                 text, language="rust").split("\n")
             header_idx = None
+            _n_headers = 0
             for i, cl in enumerate(cand_masked):
                 m = _STRUCT_HEADER_RE.match(cl.strip())
                 if m and m.group(2) == struct_name:
-                    header_idx = i
-                    break
-            if header_idx is None:
+                    _n_headers += 1
+                    if header_idx is None:
+                        header_idx = i
+            # RR33-20: a duplicate container name (struct Config at
+            # top level AND inside mod tests) spliced the field into
+            # the FIRST — the obligation-side walk knows the item's
+            # own scope, but only its NAME survived the hunt; the
+            # wrong struct takes the field, often still-compiling,
+            # silently wrong, certified APPLIED. Decline on
+            # ambiguity: the position is unknown until the scope
+            # path carries (a single match keeps today's behavior).
+            if header_idx is None or _n_headers > 1:
                 return None
             # repr/serialization attrs → order-sensitive risk flag
             # (masked: a "repr" mention inside a comment is not an

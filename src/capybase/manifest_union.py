@@ -171,7 +171,16 @@ def _manifest_codec():
                         # after the array — the strict \s*$ anchor
                         # refused the whole line and the codec
                         # declined heavily-commented manifests.
-                        rf"\s*=\s*\[(.*)\](?:\s*#.*)?$",
+                        # RR33-18: the body was GREEDY \[(.*)\] — a
+                        # ']' inside the trailing comment was
+                        # swallowed and the spliced addition landed
+                        # INSIDE the comment (valid TOML, cargo-
+                        # clean, the addition permanently lost under
+                        # an APPLIED certificate). Quoted-aware body,
+                        # closing at the first unquoted ']'.
+                        rf"\s*=\s*\["
+                        rf"((?:[^\"\[\]]|\"[^\"]*\"|'[^']*')*)"
+                        rf"\](?:\s*#.*)?$",
                         line)
                     if m_old:
                         return _parse_toml_array_items(m_old.group(1))
@@ -309,8 +318,13 @@ def _manifest_codec():
                 # values carry the addition's), the features leg's own rule.
                 occs = []
                 off = 0
+                # RR33-18: quoted-aware array body (see the codec's
+                # own site above) — never swallows a ']' that lives
+                # in the trailing comment.
                 arr_rx = (rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
-                          rf"\s*=\s*\[(.*)\](?:\s*#.*)?$")
+                          rf"\s*=\s*\["
+                          rf"((?:[^\"\[\]]|\"[^\"]*\"|'[^']*')*)"
+                          rf"\](?:\s*#.*)?$")
                 for raw_line in text.splitlines(keepends=True):
                     line = raw_line.rstrip("\r\n")
                     m_old = _re.match(arr_rx, line)
@@ -432,9 +446,13 @@ def _manifest_codec():
                           len(text))
                 # RR16-20: no trailing-newline fusion — a bare final
                 # anchor line gains its newline before the insert.
+                # RR33-22: RR22-18's family law at the transplant —
+                # hardcoded "\n" seeded bare LFs into CRLF manifests
+                # (mixed endings, git whitespace/safecrlf churn).
+                _eol = "\r\n" if "\r\n" in text else "\n"
                 if not cand_lines[j].endswith("\n"):
-                    return (pos, pos, "\n" + item_stripped + "\n")
-                return (pos, pos, item_stripped + "\n")
+                    return (pos, pos, "\n" + item_stripped + _eol)
+                return (pos, pos, item_stripped + _eol)
         return None
 
     _ManifestCodec.try_edit = _try_edit_with_transplant

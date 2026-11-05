@@ -234,6 +234,14 @@ def _item_codec():
             lines = text.splitlines(keepends=True)
             pos = sum(len(l) for l in lines[:container_close_line])
             pos = min(pos, len(text))
+            # RR33-19: the RR16-20 no-fusion guard, ported from the
+            # manifest sibling — a candidate ending without a
+            # trailing newline got 'fn a() {}fn b() {' glued
+            # mid-line at EOF, certified APPLIED by a local_validity
+            # that is literally `return True`. Prepend the newline
+            # when the insertion point doesn't follow one.
+            if pos > 0 and not text[:pos].endswith(("\n", "\r")):
+                insertion = "\n" + insertion
             self.edit_notes.append(
                 f"insert {item_name_str} before line {container_close_line}")
             return (pos, pos, insertion)
@@ -445,12 +453,19 @@ def _find_destination_container(
         return " ".join(clean.split())
 
     target_norm = _norm_head(container_header)
+    header_idx = None
+    _n_headers = 0
     for i, cl in enumerate(cand_lines):
         if cl.strip() == container_header or \
                 _norm_head(cl) == target_norm:
-            header_idx = i
-            break
-    if header_idx is None:
+            _n_headers += 1
+            if header_idx is None:
+                header_idx = i
+    # RR33-20 (the named_field twin's law): a duplicate container
+    # name homed the item in the FIRST match — the wrong container
+    # takes it, often still-compiling, certified APPLIED. Decline on
+    # ambiguity; a single match keeps today's behavior.
+    if header_idx is None or _n_headers > 1:
         return None
 
     # Find the container's closing brace.
