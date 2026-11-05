@@ -406,6 +406,12 @@ def test_rr31_25_duplicate_suppression_counts_occurrences(monkeypatch):
             [("struct", "NetBuf", [1, 2, 3])] if "REPAIRED" in text
             else [("struct", "NetBuf", [1, 2])]),
     )
+    # patch BOTH resolution surfaces — `from capybase.adapters
+    # import structural` reads the package ATTRIBUTE once any prior
+    # test imported the real submodule (sys.modules alone loses)
+    import capybase.adapters as _adapters_pkg
+    monkeypatch.setattr(_adapters_pkg, "structural", fake,
+                        raising=False)
     monkeypatch.setitem(sys.modules, "capybase.adapters.structural",
                         fake)
     hard, feats = [], {}
