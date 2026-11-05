@@ -92,7 +92,10 @@ def test_core_requires_the_detector_to_clear():
     and the detector clears."""
     merged = "def f():\n    return 'hi'\n    return 'mid'\n    return 'howdy'\n"
     repaired, _deleted = whole_file_dead_code_repair(
-        merged, [_failure(3)])
+        merged, [_failure(3), _failure(4)])  # RR32-05: the sweep is
+    # restricted to FLAGGED occurrences — in the real flow the validator
+    # (RR30-45 occurrence counting) flags BOTH new dead lines, not just
+    # the first; an unflagged stacked return is baseline and survives.
     assert "return 'mid'" not in repaired
     assert "return 'howdy'" not in repaired
     assert _py_unreachable_spans(repaired) == []

@@ -295,6 +295,9 @@ def test_rr29_29_rescued_outcome_rows_carry_what_shipped():
     result = NS(outcomes=[NS(unit=unit_a, accepted=None),
                           NS(unit=unit_b, accepted=NS(candidate_id="k"))])
     Orchestrator._stamp_rescued_outcomes(
+        # RR32-13: the stamp is a method now (self first) and clears
+        # the per-step convergence ledgers for every rescued uid.
+        NS(_step_convergence_hashes={}, _step_failure_sigs={}),
         result, [(unit_a, cand), (unit_b, NS(candidate_id="other"))])
     assert result.outcomes[0].accepted is cand
     # an existing accept is never overwritten (first-wins)

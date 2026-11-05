@@ -3753,14 +3753,14 @@ def whole_file_dead_code_repair(
             _flagged.add(_ln - 1)          # 0-based
     lines = resolved_text.split("\n")
     delete: set[int] = set()
-    _kept_spans: set[tuple[int, int]] = set()
+    _kept: list = []
     for _func, _kind, start1, end1 in spans:
         start0 = start1 - 1
         end0 = end1  # exclusive
         if start0 < 0 or end0 > len(lines):
             return None
         if _flagged and not (set(range(start0, end0)) & _flagged):
-            _kept_spans.add((start1, end1))   # baseline class: survives
+            _kept.append((_func, _kind, start1, end1))  # baseline
             continue
         delete.update(range(start0, end0))
     if not delete:
@@ -3769,15 +3769,16 @@ def whole_file_dead_code_repair(
     if not any(line.strip() for line in kept):
         return None  # the deletion would empty the file — refuse
     repaired = "\n".join(kept)
-    # adopt gate: every FLAGGED defect cleared, and nothing NEW —
-    # the remaining spans must be a subset of the baseline class
-    # that survived the sweep.
-    _rem = {(s1, e1) for _f, _k, s1, e1
-            in _py_unreachable_spans(repaired)}
-    if any(set(range(s1 - 1, e1)) & _flagged for s1, e1 in _rem):
-        return None  # a flagged defect survived the deletion
-    if not _rem <= _kept_spans:
-        return None  # the deletion itself created new dead code
+    # adopt gate: every FLAGGED defect cleared, and nothing NEW.
+    # The remaining spans match the surviving baseline class BY
+    # SIGNATURE (func, kind, length) — deletion SHIFTS line numbers,
+    # so a coordinate comparison would read the shifted survivor as
+    # new dead code and decline the exact repair the law wants.
+    _sig = lambda sp: sorted((f, k, e - s) for f, k, s, e in sp)
+    _rem = _py_unreachable_spans(repaired)
+    if _sig(_rem) != _sig(_kept):
+        return None  # something survived that should not, or the
+        # deletion itself created new dead code
     return repaired, len(delete)
 
 

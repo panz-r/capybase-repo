@@ -99,7 +99,11 @@ def test_rr31_06_region_arm_strip_is_position_verified():
     interior '404: \"Not Found\"' content line survives."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     form = "ln[len(_exp):] if ln.startswith(_exp) else ln"
-    assert src.count(form) == 2, src.count(form)  # micro-patch + region
+    # RR32-23: the region arm moved to the shared _strip_expected
+    # helper (lstrip-tolerant, cuts the consumed span) — only the
+    # micro-patch site keeps the inline form.
+    assert src.count(form) == 1, src.count(form)  # micro-patch only
+    assert "def _strip_expected(ln: str, num: int) -> str:" in src
     # the unconditional sub is gone from the region arm
     i = src.index("Dual-shape handler")
     assert '_re_wf.sub(r"^\\s*\\d+:\\s?", "", ln)' not in src[i - 800:i]
