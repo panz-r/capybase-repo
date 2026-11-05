@@ -1379,10 +1379,9 @@ def _normalized_line_share(cand: str, side: str) -> float:
 def _hatch_blocks_unsafe_exclusive(blocking) -> bool:
     """RR30-09: True when any blocking advisory warning carries an
     unsafe exclusive proof class (DELETE_MODIFY/STRUCTURAL_CODE) — the
-    hatch must decline these: the Phase-5 escalation routing survives
-    the hatch, and compile-clean is not proof for these classes.
-    VerificationWarning carries DETAIL (check-result features are
-    dropped at that boundary), so the class reads from detail."""
+    hatch must decline these (the Phase-5 escalation routing survives
+    it; compile-clean is not proof for these classes). The class reads
+    from DETAIL — VerificationWarning drops check-result features."""
     return any((getattr(w, "detail", None) or {}).get(
         "exclusive_proof_class", "") in ("DELETE_MODIFY", "STRUCTURAL_CODE")
         for w in blocking)
@@ -16298,7 +16297,15 @@ class Orchestrator(_JuryPipelineMixin):
                       (getattr(f, "message", "") or "")[:90])
                      for f in _ap_val.hard_failures[:3]]},
                 step_index=self.step, path=path)
-        if (_ap_val is not None and _ap_val.passed and _ap_syntax_only):
+        # R30-F1: a pass earned by verify_file's INTERNAL coherence
+        # repair certified a repaired VARIANT, not the substrate's own
+        # bytes — returning the substrate ships the defect on a verdict
+        # the text never earned. Fall through to the rounds, whose
+        # rungs produce candidates that CARRY the repair.
+        _ap_own_bytes = not (_ap_val.features or {}).get(
+            "coherence_repair_applied") if _ap_val is not None else True
+        if (_ap_val is not None and _ap_val.passed and _ap_syntax_only
+                and _ap_own_bytes):
             self.journal.emit(
                 "beam_assembly_pass",
                 {"path": path,
@@ -16377,7 +16384,10 @@ class Orchestrator(_JuryPipelineMixin):
                     repo_root=str(self.git.repo), whole_text=_after)
             except Exception:  # noqa: BLE001 — the gate is best-effort
                 return None
-            if _val.passed:
+            if _val.passed and not (_val.features or {}).get(
+                    "coherence_repair_applied"):
+                # R30-F1: own-bytes pass only — a coherence-repaired
+                # pass certified repaired text the beam does not carry.
                 return beam
             _residual = list(_val.hard_failures or [])
             _lineage = (
@@ -33623,12 +33633,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 if _aa_buf is not None:
                     buffer = _aa_buf
                 # RR30-28: a TAKEN add/add consult is a consult DECISION
-                # riding this buffer (R33-F1's law, never scoped to the
-                # sibling alone) — without the record the fork's
-                # exactly-one-clean probe could write the OTHER side's
-                # frame over the endorsed take (duckdb-0143's harm one
-                # seat over). Decided shapes: wholesale_* and already_*;
-                # kept_structural (abstain) records nothing.
+                # riding this buffer (R33-F1's law) — without the record
+                # the fork's probe could write the OTHER side's frame
+                # over the endorsed take. Decided: wholesale_* and
+                # already_*; kept_structural (abstain) records nothing.
                 _aa_action = str(_aa_payload.get("action", ""))
                 if _aa_action.startswith(("wholesale_", "already_")):
                     _decided = getattr(self, "_intent_consult_decided",
@@ -33649,9 +33657,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 # take must not overwrite it (the fork declines on this
                 # record; an abstain/unavailable seat does NOT endorse).
                 # RR30-29: the predicate matches the ACTUAL option ids —
-                # on this wire an abstain is the choice STRING
-                # NONE_OF_THE_ABOVE, which the old `is not None` recorded
-                # as a decided endorsement.
+                # an abstain is the choice STRING NONE_OF_THE_ABOVE, which
+                # the old `is not None` recorded as an endorsement.
                 if intent_consult_decided(_ic_payload.get("choice")):
                     _decided = getattr(self, "_intent_consult_decided",
                                        None)
@@ -35734,12 +35741,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 pass
 
         for side, text in sides.items():
-            # RR30-42: RR29-08's restore contract on EXCEPTION exits
-            # too, at the twin it missed — a verify_file raise used to
-            # exit with the last probed side on disk while the caller's
-            # belt swallowed it, staging an unaccepted pristine side as
-            # the resolution. Restore the PRE-PROBE disk text (this
-            # site's own helper, not the wsr twin's buffer), re-raise.
+            # RR30-42: RR29-08's restore contract on EXCEPTION exits,
+            # at the twin it missed — a verify_file raise used to leave
+            # the last probed side on disk while the caller's belt
+            # swallowed it. Restore the PRE-PROBE disk text (this
+            # site's own helper), then re-raise.
             try:
                 _t0 = _probe_time.monotonic()
                 # F2 (s27): NO brace-balance veto on pristine side texts —
@@ -38476,8 +38482,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 except Exception as exc:  # noqa: BLE001 — fail-open
                     # RR30-40: safe-state assignments FIRST, the emit
                     # guarded — a broken sink's raise from the old
-                    # leading emit escaped the except and killed the
-                    # session loop (the failure RR29-07 prevents).
+                    # leading emit killed the session loop.
                     causal_conclusion = \
                         ValidationConclusion.VALIDATION_UNKNOWN
                     conclusion2 = None

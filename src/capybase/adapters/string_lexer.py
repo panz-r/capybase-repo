@@ -223,6 +223,9 @@ class _LexState:
     flag is needed rather than testing ``cpp_raw_delim`` for truthiness).
     """
     in_str: str | None = None
+    # R30-F1: the 0-based line where the CURRENT string opened (the
+    # opt-in unclosed-string report rides EOF state; -1 = none).
+    str_open_line: int = -1
     hash_count: int = 0
     in_cpp_raw: bool = False
     cpp_raw_delim: str = ""
@@ -270,15 +273,23 @@ def _blank_strings_and_comments_scan(
     string_char: str = "_",
     comment_char: str = " ",
     line_continuation: bool = False,
+    unclosed_string_out: "list[tuple[int, str]] | None" = None,
 ) -> str:
     """The core char-scan. Produces blanked text, length-preserving.
 
     See :func:`blank_strings_and_comments` for the public wrapper. This internal
     takes explicit comment-style flags so it can be reused for mixed cases.
+
+    R30-F1: ``unclosed_string_out`` (opt-in, output-identical when unset)
+    receives ``(open_line, quote_kind)`` when the scan reaches EOF inside
+    an UNCLOSED string — the state the masked view hides by swallowing
+    everything below the opener (an unclosed comment at EOF is a legal
+    trailing comment and is never reported).
     """
     n = len(src)
     st = _LexState()
     out: list[str] = []
+    cur_line = 0
     i = 0
     while i < n:
         ch = src[i]
@@ -302,10 +313,12 @@ def _blank_strings_and_comments_scan(
                 prev_src = src[i - 1] if i > 0 else ""
                 if line_continuation and prev_src == "\\":
                     out.append(ch)
+                    cur_line += 1
                     i += 1
                     continue
                 st.in_line_comment = False
             out.append(ch)
+            cur_line += 1
             i += 1
             continue
 
@@ -523,6 +536,9 @@ def _blank_strings_and_comments_scan(
             continue
 
         # --- not in string/comment: detect transitions into one ---
+        # R30-F1: stamp the current line on every code char — whichever
+        # open branch fires below reads it as the string's opening line.
+        st.str_open_line = cur_line
         if slash_comments and ch == "/" and nxt == "/":
             st.in_line_comment = True
             out.append(comment_char if blank_comments else ch)
@@ -611,6 +627,9 @@ def _blank_strings_and_comments_scan(
         out.append(ch)
         i += 1
 
+    if (unclosed_string_out is not None and st.in_str is not None
+            and st.str_open_line >= 0):
+        unclosed_string_out.append((st.str_open_line, st.in_str))
     return "".join(out)
 
 
@@ -623,6 +642,7 @@ def blank_strings_and_comments(
     preserve_fstring_interpolation: bool = False,
     string_char: str = "_",
     comment_char: str = " ",
+    unclosed_string_out: "list[tuple[int, str]] | None" = None,
 ) -> str:
     """Blank string-literal and comment contents (length-preserving).
 
@@ -664,6 +684,7 @@ def blank_strings_and_comments(
         string_char=string_char,
         comment_char=comment_char,
         line_continuation=line_cont,
+        unclosed_string_out=unclosed_string_out,
     )
 
 

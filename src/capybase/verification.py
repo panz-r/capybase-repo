@@ -2306,7 +2306,10 @@ def _is_ccs_resolution_error(msg: str) -> bool:
     return bool(msg and _CCS_SEMANTIC_RE.search(msg))
 
 
-def _mask_strings_and_comments(text: str, language: str | None) -> str:
+def _mask_strings_and_comments(
+        text: str, language: str | None, *,
+        unclosed_string_out: "list[tuple[int, str]] | None" = None,
+) -> str:
     """Mask string/char literals and strip line comments, language-aware.
 
     Masks strings/chars FIRST (so a comment marker or ``{``/``}`` inside a
@@ -2325,7 +2328,9 @@ def _mask_strings_and_comments(text: str, language: str | None) -> str:
     # the default masking and let callers count braces on the result. The
     # comment-stripping (to end-of-line) the prior code did is subsumed: the
     # lexer blanks the comment content in-place, which is brace-neutral.
-    return blank_strings_and_comments(text, language)
+    # R30-F1: the opt-in unclosed-string report passes through verbatim.
+    return blank_strings_and_comments(
+        text, language, unclosed_string_out=unclosed_string_out)
 
 
 #: Extensions whose content is source code for the language-structural gates
@@ -3435,8 +3440,15 @@ def _try_repair_string_literal(
     # literals to repair anyway.
     _use_masked = (language or "").lower() in (
         LITERAL_MASK_LANGUAGES)
+    # R30-F1: the unclosed-string report rides the same mask call —
+    # an unclosed " swallows everything below the opener in the
+    # masked view (zero visible quotes anywhere), so the parity scan
+    # below structurally cannot see the STRING shape; the lexer's EOF
+    # state names the opening line.
+    _unclosed: list[tuple[int, str]] = []
     _masked_lines = (
-        _mask_strings_and_comments(text, language).split("\n")
+        _mask_strings_and_comments(
+            text, language, unclosed_string_out=_unclosed).split("\n")
         if _use_masked else text.split("\n"))
 
     def _quote_parity(line: str) -> tuple[int, int]:
@@ -3486,16 +3498,31 @@ def _try_repair_string_literal(
         s, d = _quote_parity(line)
         if s % 2 == 1 or d % 2 == 1:
             bad_lines.append((i, s, d))
-    if len(bad_lines) != 1:
-        return None  # multiple or zero — not a single-line fix
-    i, s, d = bad_lines[0]
+    # R30-F1: exactly one defect of exactly one shape repairs — a
+    # VISIBLE parity break (the char-literal class, the sqlite-0113
+    # masked law), or ONE unclosed one-line quote whose line-end
+    # closer the splice dropped (the protobuf-0034 string class: the
+    # masked view hides it whole, so the lexer's EOF state supplies
+    # the opening line; the closer belongs at that line's END — the
+    # content below the opener is intact code the swallow merely
+    # misread). Triple-quoted/raw shapes close on a LATER line and
+    # decline. BOTH signals = two defects — not a single-line fix,
+    # decline (the rung's own one-shot law).
+    q, i = "", -1
+    if len(bad_lines) == 1 and not _unclosed:
+        _bi, s, d = bad_lines[0]
+        if s % 2 == 1:
+            q, i = "'", _bi
+        elif d % 2 == 1:
+            q, i = '"', _bi
+    elif (not bad_lines and len(_unclosed) == 1
+              and _unclosed[0][1] in ('"', "'", "char")):
+        i, _kind = _unclosed[0]
+        q = "'" if _kind in ("'", "char") else '"'
+    if i < 0:
+        return None  # multiple, zero, mixed, or a multi-line closer shape
     lines = text.split("\n")
-    if s % 2 == 1:
-        lines[i] = lines[i] + "'"
-    elif d % 2 == 1:
-        lines[i] = lines[i] + '"'
-    else:
-        return None
+    lines[i] = lines[i] + q
     # verify: no remaining unbalanced lines. RR30-11: MASKED parity —
     # the detection above ran masked (an apostrophe inside a comment is
     # not a literal delimiter), so the re-verify must too: raw parity
