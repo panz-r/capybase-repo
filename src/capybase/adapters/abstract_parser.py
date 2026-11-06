@@ -3170,6 +3170,28 @@ def _match_paren_open(toks: list[str], close_idx: int) -> int:
     return -1
 
 
+def _cpp_qualified_name(tok: str) -> str | None:
+    """``ns::A<T>::f`` -> ``ns::A::f`` (template arguments dropped), each
+    component validated; the last may be a destructor (``~A``) or an
+    operator (``operator==``), and a leading ``::`` (the global qualifier)
+    is dropped. None when ``tok`` is not a qualified C++ name."""
+    prev = None
+    while prev != tok:
+        prev, tok = tok, re.sub(r"<[^<>]*>", "", tok)
+    *head, last = tok.split("::")
+    if head and head[0] == "":
+        head = head[1:]
+    ident = r"[A-Za-z_][A-Za-z0-9_]*"
+    if not head or not all(re.fullmatch(ident, p) for p in head):
+        return None
+    if last.startswith("operator"):
+        sym = last[len("operator"):]
+        ok = bool(sym) and not (sym[0].isalnum() or sym[0] == "_")
+    else:
+        ok = bool(re.fullmatch(r"~?" + ident, last))
+    return "::".join([*head, last]) if ok else None
+
+
 def _cpp_operator_name(name_part: str) -> str | None:
     """Build a distinguishable C++ operator-overload method name.
 
@@ -3427,7 +3449,20 @@ def _classify_keywordless_method(
     # Guard 3: valid identifier (or a recognized special name above). A JS
     # accessor name (``get x``) contains a space and is validated separately.
     is_accessor = " " in name_tok and name_tok.split()[0] in ("get", "set")
-    if op_name is None and not is_dtor and not is_accessor:
+    # C++ out-of-class definitions (``Ret A::f(...)``, ``A::~A()``,
+    # ``bool ns::A<T>::operator==(...)``): the QUALIFIED name is the
+    # identity — ``A::f`` and ``B::f`` must not collide. TRIAL-R39: this
+    # guard rejected every ``::`` name, so a .cpp of member definitions
+    # parsed to ZERO units and entity splitting fell through to
+    # mid-function statement cuts (clickhouse-0013's eight fragments).
+    qualified = None
+    if op_name is None and "::" in name_tok:
+        qualified = _cpp_qualified_name(name_tok)
+        if qualified is None:
+            return None
+        name_tok = qualified
+    if (op_name is None and not is_dtor and not is_accessor
+            and qualified is None):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name_tok):
             return None
     # Guard 4: not a control-flow keyword.

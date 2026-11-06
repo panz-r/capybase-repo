@@ -728,6 +728,10 @@ class CaseResult:
     # measurable (empty text, or past the monster-file guard — S28-164).
     oracle_line_presence: float | None = None
     oracle_order_score: float | None = None
+    # TRIAL-R39 (E): C/C++ definition-identity agreement with the oracle
+    # (EVAL ONLY — see _structure_match; low on a no-build PASS = the
+    # false-PASS audit population).
+    structure_match: float | None = None
     # S28-146: the runner's TEXTUAL checks (brace balance / markers /
     # python compile) are inapplicable when the ORACLE fails the same
     # check on the same file — the verdict then follows sim instead of
@@ -3756,6 +3760,63 @@ def _oracle_order_fields(content: str, oracle: str) -> tuple[float | None, float
         return None, None
 
 
+def _structure_match(content: str, oracle: str,
+                     language: str) -> float | None:
+    """TRIAL-R39 (E): the multiset Jaccard of the output's and the oracle's
+    definition identities — (container path, kind, name) — from the
+    abstract parser. EVAL ONLY, never a gate (S28-167's discipline). The
+    token-SET sim is blind to the C/C++ false-PASS class when the build
+    cannot run: clickhouse-0013's PASS-0.991 output closed a function one
+    `}` early (every later definition nested inside it) and dropped the
+    ErrorCodes declarations — structure 0.20 against the oracle's 1.0;
+    prusaslicer-0042's sim-1.000 PASS declares its class TWICE (a
+    duplicated line the set-based sim cannot count). Calibration (1,537
+    C/C++ sessions): PASS median 1.0, but parser misnesting on
+    preprocessor-heavy files scores real-build passes as low as 0.15 —
+    hence recorded, with the gating bar a user decision. None = not
+    measurable (no parse, or an empty side)."""
+    if not content or not oracle:
+        return None
+    try:
+        from collections import Counter
+        from capybase.adapters import abstract_parser as _ap
+
+        def _keys(text: str) -> "Counter | None":
+            ir = _ap.parse_file(text, language=language)
+            if ir is None or ir.parse_confidence == 0.0:
+                return None
+            out: Counter = Counter()
+            stack = [((), u) for u in ir.units]
+            while stack:
+                path, u = stack.pop()
+                out[(path, u.kind, u.name)] += 1
+                stack.extend((path + (u.name or "?",), ch)
+                             for ch in (getattr(u, "children", None) or []))
+            return out
+
+        a, b = _keys(content), _keys(oracle)
+        if a is None or b is None:
+            return None
+        union = sum((a | b).values())
+        return round(sum((a & b).values()) / union, 4) if union else None
+    except Exception:  # noqa: BLE001 — advisory, never breaks scoring
+        return None
+
+
+_STRUCTURE_SUSPECT_BAR = 0.5
+
+
+def _structure_suspects(results: list) -> list[str]:
+    """PASS rows whose PASS rests on no real build (brace balance or a
+    degraded build) and whose definition structure disagrees grossly
+    with the oracle — the false-PASS audit list. Never a verdict."""
+    return [r.id for r in results
+            if r.verdict == "PASS"
+            and getattr(r, "compiles_scope", "") != "c_build"
+            and (getattr(r, "structure_match", None) is not None)
+            and r.structure_match < _STRUCTURE_SUSPECT_BAR]
+
+
 def _oracle_check_inapplicable(
         *, expected: str, language: str,
         marker_free: bool | None, compiles: bool | None,
@@ -5197,6 +5258,9 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     # presence field as the oracle-equivalence doctrine's basis.
     res.oracle_line_presence, res.oracle_order_score = _oracle_order_fields(
         content, case.expected_resolved)
+    if case.language in ("c", "cpp", "c++"):
+        res.structure_match = _structure_match(
+            content, case.expected_resolved, case.language)
     # S28-146: calibrate the runner's textual checks against the oracle.
     # REVIEW (2026-09-23): guarded on non-empty content — an EMPTY
     # resolution fails both checks vacuously, and marking the check
@@ -5987,6 +6051,12 @@ def main():
     if _unstable:
         print(f"  unstable verdicts: {_unstable} repeated rows disagreed across "
               f"runs (S28-170 — cold-start flips and model variance)")
+    _struct_suspect = _structure_suspects(results)
+    if _struct_suspect:
+        print(f"  structure-suspect PASS: {len(_struct_suspect)} C/C++ PASS rows "
+              f"with no real build and definition structure < "
+              f"{_STRUCTURE_SUSPECT_BAR} vs the oracle (TRIAL-R39, eval-only): "
+              + ", ".join(_struct_suspect))
     # Sprint-20 S20.11 (eval-only): idiomatic-rewrite candidates —
     # non-clean verdicts with content whose token jaccard to the oracle
     # is low but whose control-flow skeleton is largely preserved.

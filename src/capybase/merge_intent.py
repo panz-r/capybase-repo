@@ -398,6 +398,171 @@ def find_block_run(result: str, block: str) -> tuple[int, int] | None:
     return None
 
 
+def _norm_key(ln: str) -> str:
+    return "".join(ln.split())
+
+
+def _brace_deltas(lines: list[str], language: str | None) -> list[int]:
+    from capybase.verification import _mask_strings_and_comments
+
+    masked = _mask_strings_and_comments("\n".join(lines), language)
+    return [m.count("{") - m.count("}") for m in masked.split("\n")]
+
+
+def prunable_block(base: str, finding: "ResurrectedBlock",
+                   language: str | None = None) -> str | None:
+    """The finding's block as it must be REMOVED, or None when unsafe.
+
+    Two boundary artifacts make a deletion block's raw text wrong to cut:
+
+    - the DIFF SLIDER: a deletion bounded by identical lines is ambiguous
+      by one line, and the diff may pick the shifted placement —
+      clickhouse-0013's 63-line block began with the PREVIOUS function's
+      ``}`` and omitted ``transform``'s own closing ``}`` (base lines
+      365/433, the same text). While the block's first and the following
+      line are identical, sliding one line down is the same deletion; the
+      slide is taken only when it turns an unbalanced block balanced
+      (never past a balanced one);
+    - SHARED boundary braces: a pure brace line whose partner survives
+      outside the block (the same case's ``[codes..., }]``, the ``}``
+      closing ``namespace ErrorCodes`` and the replayed side's new
+      ``BAD_ARGUMENTS``) is trimmed while it closes below the block's own
+      depth (leading) or leaves the block unbalanced (trailing, or a
+      leading opener).
+
+    A block still unbalanced after both — a non-brace line carrying a
+    foreign partner — cannot be cut without breaking live code: None.
+    ``language=None`` (a non-brace file) cuts the finding's text as-is.
+    """
+    if language is None:
+        return finding.text if finding.text.strip() else None
+    bl = base.splitlines()
+    s, e = finding.base_span
+    lines = finding.text.split("\n")
+    if 0 <= s < e <= len(bl):
+        lines = bl[s:e]
+        if not _balanced(_brace_deltas(lines, language)):
+            for step in (1, -1):
+                a, b = s, e
+                for _ in range(8):
+                    if step == 1 and not (b < len(bl) and _norm_key(bl[a])
+                                          == _norm_key(bl[b])):
+                        break
+                    if step == -1 and not (a > 0 and _norm_key(bl[a - 1])
+                                           == _norm_key(bl[b - 1])):
+                        break
+                    a, b = a + step, b + step
+                    if _balanced(_brace_deltas(bl[a:b], language)):
+                        lines = bl[a:b]
+                        break
+                else:
+                    continue
+                break
+    return _trim_boundary_braces(lines, language)
+
+
+def _balanced(deltas: list[int]) -> bool:
+    depth = 0
+    for d in deltas:
+        depth += d
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _trim_boundary_braces(lines: list[str],
+                          language: str | None) -> str | None:
+    rows = [(r, d, _norm_key(r))
+            for r, d in zip(lines, _brace_deltas(lines, language))]
+
+    def _brace_only(key: str) -> bool:
+        return bool(key) and not key.strip("{}();,")
+
+    while rows and not rows[0][2]:
+        rows.pop(0)
+    while rows and not rows[-1][2]:
+        rows.pop()
+    while rows and rows[0][1] < 0 and _brace_only(rows[0][2]):
+        rows.pop(0)
+    total = sum(d for _r, d, _k in rows)
+    while rows and total < 0 and rows[-1][1] < 0 and _brace_only(rows[-1][2]):
+        total -= rows.pop()[1]
+    while rows and total > 0 and rows[-1][1] > 0 and _brace_only(rows[-1][2]):
+        total -= rows.pop()[1]
+    while rows and total > 0 and rows[0][1] > 0 and _brace_only(rows[0][2]):
+        total -= rows.pop(0)[1]
+    if not _balanced([d for _r, d, _k in rows]) or not any(
+            k for _r, _d, k in rows):
+        return None
+    return "\n".join(r for r, _d, _k in rows)
+
+
+def place_block_lines(result_lines: list[str], block: str) -> list[int] | None:
+    """Indexes of ``result_lines`` holding ``block``'s lines, by POSITION.
+
+    The block may be split by the other side's insertions (the replayed
+    rewrite added new methods INSIDE the span the current side deleted),
+    so it is not one contiguous run. Lines unique in the result anchor at
+    their one occurrence (order-free: a reordered distinctive line is
+    still unambiguous); every other line attaches only CONTIGUOUSLY to an
+    already-placed neighbor in block order (blank lines skipped). A
+    generic line (``{``, ``}``, ``else``) is therefore removed beside the
+    code it belongs to — never at its first occurrence in the file, the
+    position-blind form that deleted 25 braces at clickhouse-0013's file
+    top and was rejected by the brace gate. Block lines absent from the
+    result are a partial resurrection (tolerated); a line present but
+    unplaceable is ambiguous and declines the whole block (None).
+    """
+    from collections import Counter
+
+    keys = [k for k in (_norm_key(l) for l in block.splitlines()) if k]
+    nb = [i for i, l in enumerate(result_lines) if _norm_key(l)]
+    rkeys = [_norm_key(result_lines[i]) for i in nb]
+    if not keys or not rkeys:
+        return None
+    rcount, bcount = Counter(rkeys), Counter(keys)
+    first_at: dict[str, int] = {}
+    for j, k in enumerate(rkeys):
+        first_at.setdefault(k, j)
+    placed: dict[int, int] = {}
+    for i, k in enumerate(keys):
+        if rcount[k] == 1 and bcount[k] == 1:
+            placed[i] = first_at[k]
+    if not placed:
+        return None
+    taken = set(placed.values())
+    # PRECEDING-neighbor attachment runs to a fixed point first: a closing
+    # brace belongs to the body before it, and the other side's insertion
+    # (ending in its own `}`) can sit between the block's `}` and the next
+    # anchor — growing backward from that anchor first stole the inserted
+    # method's `}` (clickhouse-0013: readJSON lost its close while
+    # replaceChildren's survived, balanced yet wrong).
+    changed = True
+    while changed:
+        changed = False
+        for step in (1, -1):
+            grown = True
+            while grown:
+                grown = False
+                for i in sorted(placed):
+                    ni, nj = i + step, placed[i] + step
+                    if (0 <= ni < len(keys) and ni not in placed
+                            and 0 <= nj < len(rkeys) and nj not in taken
+                            and rkeys[nj] == keys[ni]):
+                        placed[ni] = nj
+                        taken.add(nj)
+                        grown = changed = True
+    if any(i not in placed and rcount[k] for i, k in enumerate(keys)):
+        return None
+    sel = sorted(taken)
+    out: set[int] = set()
+    for j in sel:
+        out.add(nb[j])
+        if j + 1 in taken:  # interior blanks of a contiguous piece go too
+            out.update(range(nb[j] + 1, nb[j + 1]))
+    return sorted(out)
+
+
 # ---------------------------------------------------------------------------
 # Deletion stability (bounded history-walk verification)
 # ---------------------------------------------------------------------------

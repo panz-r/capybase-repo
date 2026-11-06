@@ -1481,6 +1481,24 @@ def _split_unit_at_entities(
         base_kept = _fragment_base(
             unit.base.text or "", lang, n_subs, cur_pts, rep_pts,
             cur_has_struct, rep_has_struct)
+    # TRIAL-R39 (D): a lopsided split whose other side is EMPTY keys every
+    # fragment add/add (empty base) — true for NEW entities, but in the
+    # delete-vs-rewrite shape (clickhouse-0013: current deleted
+    # replaceChildren/transform; replayed kept them and added the JSON
+    # methods) the dead code read as new to the model and to the free
+    # one-sided rule. Same-named base entities give those fragments their
+    # true base (delete_side then honors the deletion); new entities keep
+    # "". Gated on the empty side: a non-empty unstructured side is
+    # broadcast into fragment 0, and slicing the base would mint false
+    # deletions in every later fragment.
+    if (not any(b.strip() for b in base_kept) and _base_txt.strip()
+            and cur_has_struct != rep_has_struct
+            and not (rep_kept if cur_has_struct else cur_kept)[0].strip()
+            and not (rep_text if cur_has_struct else cur_text).strip()):
+        _named = _name_aligned_base(
+            _base_txt, lang, cur_kept if cur_has_struct else rep_kept)
+        if _named is not None:
+            base_kept = _named
 
     # Parent-aware deletion context: compute the parent's deletion map once,
     # then stamp it on every sub-unit. This lets downstream rules (insertion_
@@ -1608,6 +1626,41 @@ def _statement_split_points_side(
     if len(points) < min_splits:
         return []
     return points
+
+
+def _name_aligned_base(base_text: str, language: str,
+                       frags: list[str]) -> list[str] | None:
+    """Each fragment's base slice: the base's SAME-NAMED entities, in base
+    order, framed by the fragment's own leading/trailing blank lines (the
+    3-way classification compares exact lines). A name the base lacks — or
+    carries more than once (no honest pick) — contributes nothing; None
+    when no fragment matched (the empty-base default stands)."""
+    try:
+        from capybase.adapters import abstract_parser
+    except Exception:  # noqa: BLE001
+        return None
+    ir = abstract_parser.parse_file(base_text, language=language)
+    if ir is None or ir.parse_confidence == 0.0:
+        return None
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for u in abstract_parser.all_units_flat(ir):
+        if u.name:
+            spans.setdefault(u.name, []).append(u.span)
+    base_lines = base_text.split("\n")
+    out: list[str] = []
+    for frag in frags:
+        fir = abstract_parser.parse_file(frag, language=language)
+        hits = sorted({spans[u.name][0] for u in (fir.units if fir else [])
+                       if u.name and len(spans.get(u.name, ())) == 1})
+        if not hits:
+            out.append("")
+            continue
+        body = "\n".join("\n".join(base_lines[a:b + 1]) for a, b in hits)
+        fl = frag.split("\n")
+        lead = next((i for i, l in enumerate(fl) if l.strip()), 0)
+        tail = next((i for i, l in enumerate(reversed(fl)) if l.strip()), 0)
+        out.append("\n" * lead + body + "\n" * tail)
+    return out if any(out) else None
 
 
 def _fragment_base(

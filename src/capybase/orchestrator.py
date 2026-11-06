@@ -15610,21 +15610,24 @@ class Orchestrator(_JuryPipelineMixin):
             resurrections=findings,
             resume_hint=f"git rebase --continue  # after reviewing {backup_ref}",
         )
-        # Provenance-aware resurrection filtering (the session-level
-        # downgrades). RR-F-32: the OLD third arm compared every
-        # flagged block against the FULL replayed blob — but replayed
-        # forked BEFORE onto's cleanup, so coverage read ~1.0 for
-        # every genuine resurrection and the guard was disabled for
-        # exactly its class. The correct rule (the block was
-        # EXPLICITLY ADDED by replayed vs the merge base) is already
-        # enforced upstream by the scan's convergent-add filter
-        # (100% non-blank membership in _added_lines(base,
-        # replayed)); a handler-side re-implementation could never
-        # fire true on a surviving finding — the arm is REMOVED, not
-        # re-metricized. The two SESSION-provenance downgrades below
-        # (resolved-file, takeover) are the legitimate classes.
+        # Session-provenance downgrades. RR-F-32 REMOVED the old third
+        # arm (full-replayed-blob coverage read ~1.0 for EVERY genuine
+        # resurrection — replayed forked before onto's cleanup); the
+        # replayed-ADDED rule lives upstream in the scan's convergent-add
+        # filter. Resolved-file and takeover are the legitimate classes.
         _effective_policy = cfg.resurrection_policy
-        if _effective_policy == "stop" and findings:
+        # TRIAL-R39: no provenance waives the session's OWN detector — a
+        # path whose deletion-respect prune declined its cut is a KNOWN
+        # unrepaired resurrection; this scan is the arm's promised
+        # backstop (clickhouse-0013's waiver hid the 67 named lines).
+        _dr = getattr(self, "_dr_declined", None) or {}
+        _dr_hit = sorted({f.path for f in findings if f.path in _dr})
+        if _effective_policy == "stop" and _dr_hit:
+            self.journal.emit(
+                "resurrection_downgrade_refused",
+                {"paths": _dr_hit, "prune_declined": [_dr[p] for p in _dr_hit]},
+                step_index=self.step)
+        if _effective_policy == "stop" and findings and not _dr_hit:
             _downgrade_reason: str | None = None
             # P5 v2 (sprint-22): resolved-file provenance — every flagged
             # path this session EXPLICITLY resolved and passed the full
@@ -34566,6 +34569,8 @@ attach_brief_advisory(prompt, _brief, _window)
         in_rep = len(buf_set & rep_set) / len(buf_set)
 
         def _decline(why: str, **extra) -> None:
+            if why != "woven_merge":  # not its shape: the arm claims nothing
+                self.__dict__.setdefault("_dr_declined", {})[path] = why
             self.journal.emit(
                 "deletion_respect_prune",
                 {"declined": why, "buffer_in_replayed": round(in_rep, 4), **extra},
@@ -34575,57 +34580,42 @@ attach_brief_advisory(prompt, _brief, _window)
         if in_rep < 0.90:
             _decline("woven_merge")
             return None  # a woven merge, not the replayed side's shape
-        from capybase.merge_intent import find_block_run
-
-        # Prune each resurrected block: prefer removing the block's contiguous
-        # run (find_block_run — blanks inside the run go too); when the rewrite
-        # interleaved the block's lines with new content, fall back to MULTISET
-        # line removal — delete each non-blank block line once, wherever it
-        # occurs. That is exactly the deletion-respecting formula the oracle
-        # follows (replayed minus current's deletions); the compile gate below
-        # rejects any pruned buffer that stops parsing.
+        from capybase.merge_intent import (
+            find_block_run, place_block_lines, prunable_block)
+        # TRIAL-R39 (clickhouse-0013, this arm's namesake): every cut is
+        # POSITIONAL. prunable_block repairs the block's boundaries (the
+        # diff slider; shared braces whose partner survives), then the
+        # block goes as its contiguous run or line-by-line BESIDE its own
+        # code (place_block_lines). The multiset form ("each line once,
+        # wherever it occurs" — RR29-63's law against pop(0)'s unrelated
+        # duplicate) deleted 25 braces at the file top and the brace gate
+        # returned None SILENTLY; a reordered block still prunes (unique
+        # lines anchor order-free). RR24-52: every index is an ORIGINAL-
+        # buffer coordinate, collected before any removal.
         lines = buffer.splitlines()
+        drop: set[int] = set()
         pruned_by_span = pruned_by_line = 0
-        # RR24-52: spans are ORIGINAL-buffer coordinates — deleting
-        # in findings order shifted every later span's target (the
-        # second block's span cut INNOCENT lines after the first
-        # deletion while the block itself survived). Collect ALL
-        # spans first (same coordinate system), delete HIGHEST
-        # first so removals never shift what remains; the multiset
-        # fallback then runs content-based over the pruned lines
-        # (coordinate-free by construction).
-        span_findings = []
-        rest_findings = []
+        _bl = language if (language and structural_gate_applies(path)) else None
         for f in findings:
-            span = find_block_run(buffer, f.text)
+            block = prunable_block(base_text, f, _bl)
+            if block is None:
+                _decline("unsafe_block_boundary")
+                return None
+            span = find_block_run(buffer, block)
             if span is not None:
-                span_findings.append((span[0], span[1], f))
+                idx = list(range(*span))
+                pruned_by_span += 1
             else:
-                rest_findings.append(f)
-        for start, end, _f in sorted(span_findings, reverse=True):
-            del lines[start:end]
-            pruned_by_span += 1
-        for f in rest_findings:
-            # RR29-63: multiset semantics, as documented ("delete each
-            # non-blank block line once, WHEREVER it occurs") — the
-            # in-order pop(0) subsequence match pruned an unrelated
-            # earlier duplicate when a rewrite REORDERED the deleted
-            # block's lines (the block line itself survived: deleted
-            # content resurrected while live content dropped).
-            from collections import Counter as _C_prune
-            remaining = _C_prune(
-                "".join(l.split()) for l in f.text.splitlines()
-                if l.strip())
-            out_lines: list[str] = []
-            for ln in lines:
-                _key = "".join(ln.split())
-                if remaining.get(_key, 0) > 0:
-                    remaining[_key] -= 1  # one occurrence per count
-                    pruned_by_line += 1
-                else:
-                    out_lines.append(ln)
-            lines = out_lines
-        pruned = "\n".join(lines)
+                idx = place_block_lines(lines, block)
+                if idx is None:
+                    _decline("ambiguous_block_placement")
+                    return None
+                pruned_by_line += sum(1 for i in idx if lines[i].strip())
+            if drop.intersection(idx):
+                _decline("overlapping_blocks")
+                return None
+            drop.update(idx)
+        pruned = "\n".join(l for i, l in enumerate(lines) if i not in drop)
         if not pruned.strip():
             return None
         self.journal.emit(
@@ -34640,6 +34630,7 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             if (language and structural_gate_applies(path)
                     and not _braces_balanced(pruned, language)):
+                _decline("unbalanced")
                 return None
         except Exception:  # noqa: BLE001
             return None
@@ -34648,6 +34639,7 @@ attach_brief_advisory(prompt, _brief, _window)
             path, language, units[0].original_worktree_text or base_text, [],
             repo_root=str(self.git.repo), whole_text=pruned)
         if not val.passed:
+            _decline("verify_failed")
             return None
         _rt = getattr(val, "resolved_text", None)
         if _rt is not None:

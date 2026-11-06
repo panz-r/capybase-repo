@@ -166,10 +166,23 @@ def test_rr29_62_enrichment_cites_the_outside_definition():
 
 
 def test_rr29_63_prune_is_multiset():
+    """MOVED LAW (TRIAL-R39): the multiset form ("each line once,
+    wherever it occurs") was itself the clickhouse-0013 defect — it
+    deleted generic braces at the file top. RR29-63's law is carried to
+    the positional placement: a REORDERED block still prunes, and an
+    unrelated earlier duplicate of a block line survives (pop(0)'s bug)."""
+    from capybase.merge_intent import place_block_lines
+
     src = ORCH.read_text()
     assert "remaining.pop(0)" not in src
-    i = src.index("RR29-63")
-    assert "_C_prune" in src[i:i + 1200]
+    block = "def dead_a():\n    return 1\ndef dead_b():\n    return 2"
+    result = ("x = 1\n    return 2\nkeep()\n"          # unrelated duplicate
+              "def dead_b():\n    return 2\n"           # block, REORDERED
+              "def dead_a():\n    return 1\ntail()").splitlines()
+    idx = place_block_lines(result, block)
+    assert idx is not None
+    kept = [l for i, l in enumerate(result) if i not in set(idx)]
+    assert kept == ["x = 1", "    return 2", "keep()", "tail()"], kept
 
 
 def test_rr29_64_decider_is_the_fragmented_side():
