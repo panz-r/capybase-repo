@@ -2738,10 +2738,19 @@ def symbol_injection_point(buffer: str, language: str | None) -> int:
     blanks — NEVER line 0, which displaced shebangs, landed before
     ``#![no_std]`` (E0753) and outside C include guards). The
     ``language`` parameter is retained for API stability and ignored
-    — the law is language-shaped by the lines themselves."""
-    lines = (buffer or "").splitlines()
+    — the law is language-shaped by the lines themselves.
+    R34 REVIEW PASS: the walk rides the ``\\r\\n``/``\\n`` axis
+    (union_text.file_lines) — the old ``splitlines()`` counted a
+    form-feed/U+2028 as a line terminator while RR34-01b moved the
+    CONSUMER (``inject_symbol_declaration``) to ``split("\\n")``
+    cells, so any exotic break above the anchor overshot the insert
+    (live-probed: ``'# hdr\\x0c\\n#include <a.h>\\nint f...'`` put
+    the declaration BELOW the function, inside the code body). The
+    anchor and the cells now count the same lines — the anchor law's
+    own seat, one grid end-to-end."""
     from capybase.families import import_insert_at
-    return import_insert_at(lines)
+    from capybase.union_text import file_lines
+    return import_insert_at(file_lines(buffer or ""))
 
 def inject_symbol_declaration(
     buffer: str, decl_line: str, language: str | None,
@@ -2755,18 +2764,20 @@ def inject_symbol_declaration(
     # RR34-01b (found while fixing the relocation grid): the
     # reassembly rode splitlines() + a bare-LF join — a CRLF buffer
     # came back whole-file LF (live-probed; the RR24-41 family law
-    # at this chain's emit). split("\n") cells keep their own \r and
-    # map 1:1 to splitlines indexes; the inserted line rides the
-    # buffer's own convention; the join is byte-exact either way
-    # (a trailing terminator is the phantom "" cell, no suffix).
-    lines = (buffer or "").split("\n")
+    # at this chain's emit). RF-701: union_text.line_cells — cells
+    # keep their own \r and map 1:1 to splitlines indexes; the
+    # inserted line rides the buffer's own convention; the join is
+    # byte-exact either way (a trailing terminator is the phantom
+    # "" cell, no suffix).
+    from capybase.union_text import join_cells, line_cells
+    lines = line_cells(buffer or "")
     norm = s.replace(" ", "")
     for ln in lines:
         if ln.strip().replace(" ", "") == norm:
             return None  # already imported/declared
     at = symbol_injection_point(buffer, language)
     lines.insert(at, s + ("\r" if "\r\n" in (buffer or "") else ""))
-    return "\n".join(lines)
+    return join_cells(lines)
 
 
 def inject_local_declaration(
@@ -2792,7 +2803,15 @@ def inject_local_declaration(
     s = (decl_line or "").strip()
     if not s or "\n" in s:
         return None
-    lines = (buffer or "").splitlines()
+    # R34 REVIEW PASS: RR34-01b's law at the SIBLING — the walk and
+    # the reassembly ride ONE grid (RF-701: union_text.line_cells —
+    # cells keep their own \r; the trailing terminator is the
+    # phantom "" cell). The old splitlines() + bare-LF join returned
+    # a pure-CRLF buffer as whole-file LF — the family's most-pinned
+    # corruption shape one function below the one the round fixed.
+    # The inserted line rides the buffer's own convention.
+    from capybase.union_text import join_cells, line_cells
+    lines = line_cells(buffer or "")
     norm = s.replace(" ", "")
     pat = re.compile(rf"\b{re.escape(symbol)}\b")
     use_idx = None
@@ -2812,8 +2831,8 @@ def inject_local_declaration(
         if ln.strip().replace(" ", "") == norm and _same_function(
                 lines, i, use_idx):
             return None  # already declared in this scope
-    lines.insert(use_idx, s)
-    return "\n".join(lines) + ("\n" if (buffer or "").endswith("\n") else "")
+    lines.insert(use_idx, s + ("\r" if "\r\n" in (buffer or "") else ""))
+    return join_cells(lines)
 
 
 # v3.4: the \b before {sym} is load-bearing — without it the type token

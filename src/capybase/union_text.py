@@ -56,3 +56,23 @@ def file_eol(*texts: str) -> str:
 def join_lines(lines: list[str], eol: str) -> str:
     """Rejoin content lines on the file's own convention."""
     return eol.join(lines)
+
+
+def line_cells(text: str) -> list[str]:
+    """The splice/reassembly coordinate space (RF-701): plain
+    ``split("\\n")`` cells under the family's line law — each cell
+    keeps its OWN ``\\r`` (a CRLF line's cell ends ``\\r``; a
+    mixed-ending buffer survives per-cell), and a trailing
+    terminator is the phantom final ``""`` cell (the rejoin needs
+    no suffix). The repair chain's pop/insert/rejoin sites — the
+    relocation (RR34-01) and both declaration injectors (RR34-01b,
+    R34RP-3) — ride this grid so a producer and its consumer can
+    never count different lines. Companion of ``file_lines`` (the
+    anchor/count space: endings stripped, phantom popped) — the two
+    agree on COUNT for every terminator-terminated line."""
+    return text.split("\n")
+
+
+def join_cells(cells: list[str]) -> str:
+    """The cells grid's exact inverse."""
+    return "\n".join(cells)

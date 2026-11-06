@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+from capybase.outcome_latch import OutcomeLatch
+
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -290,7 +292,9 @@ def test_rr32_28_abstained_add_add_no_longer_blocks_the_consult():
         _step_file_era={"f.py": {"vote": "current"}},
         _add_add_consult_tried={"f.py"},    # TRIED (abstained) —
         _intent_consult_decided=set(),      # never DECIDED
-        _intent_consult_tried=set(),
+        # MOVED-LAW PIN (RF-702): the consult's latch attribute is
+        # the OutcomeLatch now; the ask-happened observable unchanged.
+        _intent_consult_tried=OutcomeLatch(),
         _step_file_sides={})
     unit = NS(original_worktree_text="l\n" * 50)
     accepted = [(unit, NS(model_name="other", provenance="x"))]

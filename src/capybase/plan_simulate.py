@@ -103,6 +103,30 @@ def _brace_validator(path: str, text: str) -> list[str]:
     return []
 
 
+def texts_from_text(source, paths):
+    """RF-706 (RR20-50/RR24-51/RR34-10): the ONE line space every
+    plan judge and the landing ride — ``split("\\n")`` + conditional
+    phantom pop (a POSIX-terminated blob's trailing "" cell inflated
+    span arithmetic and appended spurious blanks on tail edits; a
+    NOEOL blob must not gain a newline it never had). A path whose
+    read is None (absent from the source, or a failed read) stays
+    ABSENT from the result — the created-file law: an absent file is
+    never ``[""]``. Returns ``(eol, texts)``: ``eol[path]`` is the
+    write-back mirror's re-append bit (``endswith("\\n")``; the
+    landing's True default for files the plan creates)."""
+    eol, texts = {}, {}
+    for f in paths:
+        t = source(f)
+        if t is None:
+            continue
+        eol[f] = t.endswith("\n")
+        ls = t.split("\n")
+        if eol[f]:
+            ls.pop()          # the phantom after the final \n
+        texts[f] = ls
+    return eol, texts
+
+
 def _apply_operations(texts, operations):
     """Apply every operation to a copy of the texts; the
     application IS the structural check — span fit and pairwise
@@ -262,26 +286,17 @@ def simulate_plan(plan: ReplayPlan, git: GitBackend, *,
                "the scratch materialized the target tree")
 
         # -- structural: apply + re-check (never trust the plan) --
-        texts = {}
-        # RR20-50: the file's trailing-newline convention round-trips
-        # explicitly — split("\n") on a POSIX "\n"-terminated blob
-        # left a PHANTOM trailing "" that inflated _n_lines by one
-        # (out-of-bounds end-of-file ops validated) and appended a
-        # spurious blank line on tail edits (simulated tree hashes
-        # mismatching the oracle's). The blueprint's bare
-        # splitlines()+ "\n" would instead corrupt NOEOL blobs by
-        # adding a newline they never had.
-        eol = {}
-        for f in touched:
+        # RR20-50/RF-706: the shared line space — split + conditional
+        # phantom pop (the phantom inflated _n_lines by one and
+        # appended a spurious blank line on tail edits; a NOEOL blob
+        # must not gain a newline). A file the scratch cannot show
+        # stays absent (the created-file law rides the helper).
+        def _read(f):
             rb = scratch_git._run(
                 ["show", f":{f}"], what="simulate: read a file")
-            if rb.ok:
-                ends_nl = rb.stdout.endswith("\n")
-                eol[f] = ends_nl
-                lines = rb.stdout.split("\n")
-                if ends_nl:
-                    lines.pop()          # the phantom after the final \n
-                texts[f] = lines
+            return rb.stdout if rb.ok else None
+
+        eol, texts = texts_from_text(_read, touched)
         new_texts, structural = _apply_operations(
             texts, plan.operations)
         if structural:

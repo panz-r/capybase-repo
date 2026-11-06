@@ -100,9 +100,18 @@ def parse_cargo(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
     # phrase and ``test result: FAILED.``; the old always-first
     # return reported the completed failure as transient (retries
     # burned, the real regression never named). The lock verdict
-    # stands only when NO completion signal exists.
+    # stands only when NO completion signal exists. R34 REVIEW
+    # PASS: a COMPILE failure is a completed verdict too — it never
+    # prints ``test result:``, so the round's ``test result:``-only
+    # completion set still mislabeled a lock-waited run that then
+    # failed to compile as transient (live-probed: lock phrase +
+    # ``error[E0432]`` -> lock_contention); the compile signals
+    # join the set and the downstream compile classification names
+    # the real verdict.
     if _CARGO_LOCK_RE.search(combined) \
-            and not _CARGO_TEST_RESULT_RE.search(combined):
+            and not _CARGO_TEST_RESULT_RE.search(combined) \
+            and not _CARGO_COMPILE_ERROR_RE.search(combined) \
+            and not _CARGO_COULD_NOT_COMPILE_RE.search(combined):
         diags.append("build directory is locked by another cargo process")
         return TestVerdict(
             kind="lock_contention", tool="cargo", diagnostics=diags,

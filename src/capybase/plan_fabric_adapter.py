@@ -88,6 +88,17 @@ def plan_claim_keys(plan, candidate_ref) -> list[tuple]:
                 plan.obligation_states.items())]
 
 
+def record_id(kind: str, pass_id: str, oid: str) -> str:
+    """RF-708 (RR34-32): the evidence-identity law, one constructor —
+    every replay-plan record id carries the PASS identity
+    (``{stopped_oid}:{candidate stable_id}``) inside the kind
+    namespace: the same stopped commit rescued under two candidates
+    is TWO witnesses, never one (Fabric's observe is first-wins on
+    id — an id without the candidate axis dropped step 2's records
+    and merged the two passes into one independence group)."""
+    return f"{kind}:{pass_id}:{oid}"
+
+
 def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                       upstream_verdicts=(), verify_reasons=(),
                       provider: str = "", recorder=None) -> Fabric:
@@ -132,7 +143,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
     for oid, state in sorted(plan.obligation_states.items()):
         key = plan_claim_key(oid, state, cand)
         fab.observe(EvidenceRecord(
-            id=f"plan:{_pass}:{oid}",
+            id=record_id("plan", _pass, oid),
             producer="replay-plan/build_replay_plan",
             producer_version="rp2",
             subjects=(EntityRef("plan_obligation", oid),),
@@ -150,7 +161,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
         for oid, state in sorted(plan.obligation_states.items()):
             key = plan_claim_key(oid, state, cand)
             fab.observe(EvidenceRecord(
-                id=f"verify:{_pass}:{oid}",
+                id=record_id("verify", _pass, oid),
                 producer="replay-plan/verify_replay_plan",
                 producer_version="rp2",
                 subjects=(EntityRef("plan_obligation", oid),),
@@ -170,7 +181,8 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                              ReplayObligationState.
                              ALREADY_SATISFIED, cand)
         fab.observe(EvidenceRecord(
-            id=f"upstream:{_pass}:{v.obligation_id}",
+            id=record_id(
+                    "upstream", _pass, v.obligation_id),
             producer="upstream-check/check_commit_upstream",
             producer_version="rp6",
             subjects=(EntityRef("plan_obligation",

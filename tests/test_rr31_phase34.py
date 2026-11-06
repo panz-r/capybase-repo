@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+from capybase.outcome_latch import OutcomeLatch
+
 REPO = Path(__file__).resolve().parent.parent
 
 
@@ -288,7 +290,8 @@ def test_rr31_35_add_add_asked_path_declines_the_intent_seat():
         # permanently blocked the still-due consult under the old
         # keying)
         _intent_consult_decided={"f.py"},
-        _intent_consult_tried=set(),
+        # MOVED-LAW PIN (RF-702): OutcomeLatch now
+        _intent_consult_tried=OutcomeLatch(),
         _step_file_sides={})
     unit = NS(original_worktree_text="l\n" * 50)
     accepted = [(unit, NS(model_name="other", provenance="x"))]
@@ -313,7 +316,8 @@ def test_rr31_35_add_add_asked_path_declines_the_intent_seat():
         _step_file_era=orch._step_file_era,
         _add_add_consult_tried={"f.py"},   # RR32-28: a TRIED-but-
         _intent_consult_decided=set(),     # abstained add/add no
-        _intent_consult_tried=set(),       # longer blocks the ask
+        # MOVED-LAW PIN (RF-702): OutcomeLatch now
+        _intent_consult_tried=OutcomeLatch(),       # longer blocks the ask
         _step_file_sides={})
     cg.intent_contradiction_due = (
         lambda *a, **k: {"high_side": "replayed", "low_side": "current",

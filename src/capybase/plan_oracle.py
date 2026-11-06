@@ -44,7 +44,7 @@ from capybase.candidate_ref import (
     _create_session_odb, _delete_anchors, discard_session_scratch,
 )
 from capybase.git_backend import GitBackend
-from capybase.plan_simulate import _apply_operations
+from capybase.plan_simulate import _apply_operations, texts_from_text
 from capybase.replay_plan import ReplayPlan
 from capybase.session import new_session_id
 
@@ -257,24 +257,17 @@ def run_differential_oracle(plan: ReplayPlan, git: GitBackend, *,
                                    "the target: "
                                    + r2.stderr.strip()[:120]])
         touched = sorted({op.file for op in plan.operations})
-        texts = {}
-        # RR24-51: plan_simulate's RR20-50 law, ported — the oracle
-        # was the lone reader still splitting raw: the phantom
+        # RR24-51/RF-706: plan_simulate's shared line space — the
+        # oracle was the lone reader still splitting raw: the phantom
         # trailing "" inflated the oracle's _n_lines by one against
-        # the simulate's (span acceptance disagreeing between the
-        # two), and the join-back stripped POSIX trailing newlines
-        # (write-tree hashing a NOEOL blob against git's — false
-        # MISMATCH verdicts with zero content difference).
-        eol = {}
-        for f in touched:
+        # the simulate's, and the join-back stripped POSIX trailing
+        # newlines (write-tree hashing a NOEOL blob against git's —
+        # false MISMATCH verdicts, zero content difference).
+        def _read(f):
             rb = _run("show", f":{f}")
-            if rb.ok:
-                ends_nl = rb.stdout.endswith("\n")
-                eol[f] = ends_nl
-                lines = rb.stdout.split("\n")
-                if ends_nl:
-                    lines.pop()       # the phantom after the final \n
-                texts[f] = lines
+            return rb.stdout if rb.ok else None
+
+        eol, texts = texts_from_text(_read, touched)
         new_texts, structural = _apply_operations(
             texts, plan.operations)
         if structural:

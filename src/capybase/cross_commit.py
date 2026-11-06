@@ -108,10 +108,11 @@ class CommitSymbols:
     # definer's own module. {path: {(kind, name)}}.
     defines_by_path: Mapping[str, frozenset[tuple[str, str]]] = \
         field(default_factory=dict)
-    # name → (kind, body_fingerprint) for each defined entity. Used by the audit
-    # to recognize a CONSISTENT rename: a symbol gone by name but whose body
-    # survives under a different name (and whose call sites were updated) is not
-    # a missing definition.
+    # (path, name) → (kind, body_fingerprint) for each defined entity
+    # (RR34-26: pair-keyed — the defines_by_path RR17-10 law). Used by
+    # the audit to recognize a CONSISTENT rename: a symbol gone by
+    # name but whose body survives under a different name (and whose
+    # call sites were updated) is not a missing definition.
     defines_body: Mapping[tuple[str, str], tuple[str, str]] = \
         field(default_factory=dict)
 
@@ -193,7 +194,8 @@ def build_commit_symbols(
     from capybase.adapters import structural
 
     defines: set[tuple[str, str]] = set()
-    defines_body: dict[str, tuple[str, str]] = {}
+    # RR34-26: pair-keyed, matching the dataclass field above
+    defines_body: dict[tuple[str, str], tuple[str, str]] = {}
     defines_by_path: dict[str, set[tuple[str, str]]] = {}
     for path, text in files.items():
         lang = _language_for_path(path)

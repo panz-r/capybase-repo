@@ -66,7 +66,12 @@ def test_rr34_16_wire_error_releases_the_consult_latch():
                                  "cur_churn": 100.0,
                                  "rep_churn": 900.0}},
         _intent_consult_decided=set(),
-        _intent_consult_tried=set(),
+        # MOVED-LAW PIN (RF-702): the consult's no-repeat attribute
+        # is the OutcomeLatch now (register/release at the door) —
+        # the RR34-16 law unchanged, its carrier the shared latch.
+        _intent_consult_tried=__import__(
+            "capybase.outcome_latch", fromlist=["OutcomeLatch"]
+        ).OutcomeLatch(),
         _step_file_sides={})
     unit = NS(original_worktree_text="l\n" * 50)
     accepted = [(unit, NS(model_name="other", provenance="x"))]
@@ -134,7 +139,10 @@ def test_rr34_32_record_ids_carry_candidate_identity():
     import inspect
     src = inspect.getsource(adapt_replay_plan)
     assert '_pass = f"{stopped_oid}:{cand.stable_id}"' in src
-    assert "id=f\"plan:{_pass}:{oid}\"" in src
+    # MOVED-LAW PIN (RF-708): the three id seats ride the
+    # record_id() constructor now — the pass-identity law unchanged,
+    # its carrier shared (adding a seat means using the constructor).
+    assert 'record_id("plan", _pass, oid)' in src
 
     # behavioral: observing the same logical record under two
     # candidates keeps BOTH (first-wins drops one pre-fix)

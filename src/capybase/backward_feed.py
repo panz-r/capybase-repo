@@ -404,12 +404,19 @@ def admission_over_trajectory(counterexample, touched_files,
             # fail-OPEN. Bare identifiers KEEP RR16-06's own
             # fail-closed text law (a definition is CODE — 'main' in
             # main.go still admits); comment and string mentions do
-            # not count.
+            # not count. R34 REVIEW PASS: the mask rides the BOTH-
+            # comment-styles dialect ("php" — the masker's own
+            # docstring: the right choice for a language-agnostic
+            # scanner). The default dialect masks '#' but NOT '//'
+            # or '/* */' — a '// calls verify_token' comment in a
+            # touched rust/c/go file survived the round's mask and
+            # the fail-open hole stayed open for c-family comments
+            # (live-probed both shapes).
             from capybase.brace_utils import (
                 _mask_strings_and_comments as _msk)
             pat = _re.compile(rf"\b{_re.escape(path_part)}\b")
             maintains[entity] = any(
-                pat.search(_msk(t)) for t in texts.values())
+                pat.search(_msk(t, "php")) for t in texts.values())
         # texts None + symbol entity: absent from the map — the
         # fail-closed default in violated_constraints
     violations = violated_constraints(constraints, maintains)

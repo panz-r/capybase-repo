@@ -14386,24 +14386,16 @@ class Orchestrator(_JuryPipelineMixin):
         # the draft's whole-commit SKIP: restored-to-T pick is empty,
         # continue drops it (probe-verified), journaled with the
         # draft's phrase so the funnel reads the skip.
-        from capybase.plan_simulate import _apply_operations
+        from capybase.plan_simulate import (
+            _apply_operations, texts_from_text)
         touched = sorted({op.file for op in plan.operations})
-        # RR34-10: the landing rides the SAME line space the
-        # simulation judged — phantom popped, and a file ABSENT from
-        # the target stays absent (the created-file law live where
-        # the plan ships; the old unpoppled feed admitted a phantom-
-        # span replace the simulator declines and made every new
-        # file a [""] 1-liner).
-        _eol, texts = {}, {}
-        for f in touched:
-            _t = target_texts.get(f)
-            if _t is None:
-                continue
-            _eol[f] = _t.endswith("\n")
-            _ls = _t.split("\n")
-            if _eol[f]:
-                _ls.pop()
-            texts[f] = _ls
+        # RR34-10/RF-706: the landing rides the SAME line space the
+        # simulation judged — texts_from_text (phantom popped; a file
+        # absent from the target stays absent — the created-file law
+        # live where the plan ships; the old feed admitted a phantom-
+        # span replace the simulator declines and made every new file
+        # a [""] 1-liner).
+        _eol, texts = texts_from_text(target_texts.get, touched)
         new_texts, structural = _apply_operations(
             texts, plan.operations)
         if structural:

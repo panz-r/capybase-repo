@@ -355,29 +355,49 @@ def build_repair_prompt(cluster: RepairCluster, diagnostic,
 # The response
 # ---------------------------------------------------------------------------
 
+def _valid_scope_lines(v) -> bool:
+    """A scope-lines list: ints only (bools are ints to isinstance —
+    refused explicitly), each 1-based positive."""
+    return isinstance(v, list) and all(
+        isinstance(n, int) and not isinstance(n, bool) and n > 0
+        for n in v)
+
+
+def _valid_occurrence(v) -> bool:
+    """An occurrence index: int (bools refused), zero-or-positive."""
+    return (not isinstance(v, bool) and isinstance(v, int)
+            and v >= 0)
+
+
+#: RF-703: the declarative strictness table — every model-proposal
+#: field's malformed-value law in ONE place, consumed by the shared
+#: validator. Each entry is (absent_default, validator): absent/null
+#: takes the declared default; a PRESENT value that fails the
+#: validator DECLINES the whole response. RR34-03's law is the
+#: table's reason for existing — `lines` and `occurrence` are two
+#: operands of ONE proposal, and chosen independently they took
+#: opposite laws ([3.0] coerced to [] == UNSCOPED file-wide rewrite
+#: while garbage occurrence declined citing replace-ALL). Adding a
+#: field means choosing its law HERE, from the same table.
+_FIELD_LAWS: dict = {
+    "lines": ([], _valid_scope_lines),
+    "occurrence": (0, _valid_occurrence),
+}
+
+
 def _parse_transform_object(d, kinds) -> TypedTransform | None:
     """One validated operation object -> TypedTransform, or None. The
     field validation both parse paths share."""
     if not isinstance(d, dict) or d.get("kind") not in kinds:
         return None
-    # RR34-03: a malformed `lines` DECLINES the response — the
-    # occurrence law four lines below, mirrored: [3.0]/["3"] coercing
-    # to [] would mean UNSCOPED (the file-wide rewrite the escape
-    # hatch exists to prevent) from a garbage value. Bools are ints
-    # to isinstance; rejected explicitly.
-    lines = d.get("lines")
-    if lines is None:
-        lines = []
-    if not isinstance(lines, list) or \
-            not all(isinstance(n, int) and not isinstance(n, bool)
-                    and n > 0 for n in lines):
-        return None
-    # a malformed occurrence DECLINES the whole response — a garbage
-    # value silently becoming 0 would mean replace-ALL
-    occurrence = d.get("occurrence") or 0
-    if isinstance(occurrence, bool) or \
-            not isinstance(occurrence, int) or occurrence < 0:
-        return None
+    parsed = {}
+    for _f, (_absent, _valid) in _FIELD_LAWS.items():
+        v = d.get(_f)
+        if v is None:
+            v = _absent
+        elif not _valid(v):
+            return None
+        parsed[_f] = v
     return TypedTransform(
         kind=d["kind"],
         file=str(d.get("file") or ""),
@@ -385,12 +405,12 @@ def _parse_transform_object(d, kinds) -> TypedTransform | None:
         replacement=str(d.get("replacement") or ""),
         old_call=str(d.get("old_call") or ""),
         new_call=str(d.get("new_call") or ""),
-        lines=tuple(lines),
+        lines=tuple(parsed["lines"]),
         code=str(d.get("code") or ""),
         rationale=str(d.get("rationale") or "")[:200],
         old_text=str(d.get("old_text") or ""),
         new_text=str(d.get("new_text") or ""),
-        occurrence=occurrence)
+        occurrence=parsed["occurrence"])
 
 
 def _first_json_object(text: str):

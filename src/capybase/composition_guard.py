@@ -275,8 +275,9 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
                  "reason": "consult_decided_for_path", "path": path})
     tried = getattr(orch, "_intent_consult_tried", None)
     if tried is None:
-        tried = orch._intent_consult_tried = set()
-    if path in tried:
+        from capybase.outcome_latch import OutcomeLatch
+        tried = orch._intent_consult_tried = OutcomeLatch()
+    if not tried.register(path):
         return None
     # RR34-16: an arm-on-outcome latch — the old add fired BEFORE the
     # ask, so the ask's WIRE-ERROR arm (an error is not an answer)
@@ -284,8 +285,8 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
     # DECIDED gate passed, `path in tried` blocked the still-due
     # consult with a bare None, journaled nowhere. The latch is
     # released on the wire-error return; only outcomes (decided takes
-    # and answered consults) consume it.
-    tried.add(path)
+    # and answered consults) consume it. RF-702: register/release is
+    # the OutcomeLatch's own consult idiom.
     rewrite = f"take_rewrite_{facts['high_side']}"
     keep = "keep_deterministic_answer"
     state = [
@@ -350,7 +351,7 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
         payload.update({"asked": False, "error": str(exc)[:200]})
         # RR34-16: the consult is still due — release the latch (an
         # error is not an answer; the next step may ask again).
-        tried.discard(path)
+        tried.release(path)
         return (None, "intent_contradiction_declined", payload)
     if payload.get("choice") == rewrite:
         # R33-CERT (the 0143 live runs): the landed units may be a
@@ -458,10 +459,10 @@ def add_add_consult(orch, path, accepted, buffer):
         return None
     tried = getattr(orch, "_add_add_consult_tried", None)
     if tried is None:
-        tried = orch._add_add_consult_tried = set()
-    if path in tried:
+        from capybase.outcome_latch import OutcomeLatch
+        tried = orch._add_add_consult_tried = OutcomeLatch()
+    if not tried.register(path):
         return None
-    tried.add(path)
     take_cur = "take_current_file"
     take_rep = "take_replayed_file"
     payload = {"check": "add_add", **facts,
@@ -529,6 +530,12 @@ def add_add_consult(orch, path, accepted, buffer):
             payload["choice"] = None
     except Exception as exc:  # noqa: BLE001 — fail-open, never the write
         payload.update({"asked": False, "error": str(exc)[:200]})
+        # FU-702: RR34-16's law at THIS consult — the wire-error arm
+        # never released the door-armed latch, so a raising ask
+        # blocked the still-due consult forever with a bare None
+        # journaled nowhere (live-probed; the second call never
+        # asked). An error is not an answer: the key is given back.
+        tried.release(path)
         return (None, "add_add_consult_declined", payload)
     side = {"current": take_cur, "replayed": take_rep}
     for s, opt in side.items():

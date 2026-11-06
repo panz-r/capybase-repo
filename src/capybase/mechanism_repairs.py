@@ -30,9 +30,11 @@ class StorageClassRelocationMechanism:
     def __init__(self, *, tried_sigs: set[str] | None = None):
         # RR26-03: COPIED — a caller's set is the caller's; the
         # mechanism's no-repeat guard must never mutate (or alias)
-        # external state
-        self._tried = set(tried_sigs) if tried_sigs is not None \
-            else set()
+        # external state. RF-702: the guard is the OutcomeLatch —
+        # consume only on OUTCOME (RR34-02's arm-on-outcome law as
+        # the only expressible shape).
+        from capybase.outcome_latch import OutcomeLatch
+        self._tried = OutcomeLatch(tried_sigs)
         self.enabled = True
 
     @property
@@ -71,7 +73,7 @@ class StorageClassRelocationMechanism:
         # macro shape) left the second file unrepaired: file A's
         # signature aborted file B's attempt at the door
         tried_key = f"{ctx.path}:{decl_sig}"
-        if tried_key in self._tried:
+        if not self._tried.due(tried_key):
             return None
         # RR34-01: ONE grid — the finder indexes split("\n") space;
         # popping on split(nl) SHIFTED the index on mixed-ending
@@ -79,15 +81,17 @@ class StorageClassRelocationMechanism:
         # live-probed: int w(void); popped for int q's index,
         # re-injected at file scope, and SHIPPED) while the bounds
         # check caught only the out-of-range subcase. Pop and rejoin
-        # on the finder's own grid — cells keep their own \r, the
-        # join is byte-exact for LF, CRLF, and mixed (RR26-03's
-        # convention-survival intent, now true end-to-end).
-        lines = spliced.split("\n")
+        # on the finder's own grid (RF-701: union_text.line_cells —
+        # cells keep their own \r, the join is byte-exact for LF,
+        # CRLF, and mixed; RR26-03's convention-survival intent,
+        # now true end-to-end).
+        from capybase.union_text import join_cells, line_cells
+        lines = line_cells(spliced)
         if not 0 <= mis[0] < len(lines):
             return None
         decl = lines.pop(mis[0])
         relocated = inject_symbol_declaration(
-            "\n".join(lines), decl, ctx.language)
+            join_cells(lines), decl, ctx.language)
         if relocated is None:
             return None
         # RR34-02: arm on OUTCOME — the latch used to fire before the
@@ -95,8 +99,9 @@ class StorageClassRelocationMechanism:
         # (bounds decline, dedup/malformed None) permanently consumed
         # the one-shot mechanism; a later round with an evolved
         # buffer and a genuinely relocatable declaration declined at
-        # the door forever.
-        self._tried.add(tried_key)
+        # the door forever. RF-702: consume() is the latch's own
+        # outcome-arming shape.
+        self._tried.consume(tried_key)
         # RR19-68: RepairContext carries path/language/step_index —
         # not a unit. The unit reference (for the whole-file metadata)
         # is OPTIONAL: a caller that stashes the unit on the context
