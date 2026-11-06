@@ -109,8 +109,19 @@ def propose_block_insertion(
             )
 
         # --- Check if any candidate lines are already present (idempotency). ---
-        resolved_norms = {_normalize(l) for l in resolved_text.splitlines() if l.strip()}
-        fresh_lines = [l for l in candidate_lines if _normalize(l) not in resolved_norms]
+        # RR34-18: membership binds on the MASKED lines (the family
+        # law, RR31-20/RR32-21/22) — a candidate line shadowed by a
+        # doc comment or string ('/// let secret = 42;') classified
+        # already-present and the transplant abstained over
+        # comment-interior evidence, certifying misreported presence.
+        from capybase.brace_utils import _mask_strings_and_comments
+        _masked_resolved = _mask_strings_and_comments(
+            resolved_text, language=language or None)
+        resolved_norms = {_normalize(l) for l in
+                          _masked_resolved.splitlines()
+                          if l.strip()}
+        fresh_lines = [l for l in candidate_lines
+                       if _normalize(l) not in resolved_norms]
         if not fresh_lines:
             return ImportUnionResult(
                 status=STATUS_NOT_APPLICABLE, text=resolved_text,

@@ -234,7 +234,17 @@ class HypothesisGraph:
                 if cv.verdict == VERDICT_CONTRADICTED:
                     continue
                 k = _claim_key(cv.claim)
-                groups.setdefault(k, {})[cv.claim.obj.symbol] = (
+                # RR34-21: the FILE-QUALIFIED object key
+                # (split_competing's own law, four seats below) —
+                # the bare symbol collapsed two live claims for the
+                # same helper in different files, len(objs) > 1
+                # never fired, and no competing_objects difference
+                # was emitted while the splitter split the identical
+                # pair: the discriminating-evidence acquisition was
+                # never told a competition exists.
+                groups.setdefault(k, {})[
+                    f"{cv.claim.obj.repo_path}:"
+                    f"{cv.claim.obj.symbol}"] = (
                     cv.claim.obj.repo_path)
                 subj = (cv.claim.subject.repo_path,
                         cv.claim.subject.symbol)

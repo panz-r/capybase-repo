@@ -323,7 +323,7 @@ def _try_union_one_attribute(
         _DERIVE_OPEN_RE = re.compile(r"^(\s*)#(\!?)\[derive\s*\($")
 
         def _derive_site(cl):
-            _c = cl.rstrip("\n")
+            _c = cl.rstrip("\r\n")
             return (_is_derive_attr(_c) and bool(_derive_trait_set(_c))) \
                 or _DERIVE_OPEN_RE.match(_c) is not None
 
@@ -332,7 +332,7 @@ def _try_union_one_attribute(
             opener_match) — single-line (closer == idx) or a
             multiline block (opener at idx, ')]' at closer_idx);
             None when neither shape holds."""
-            _c = lines[idx].rstrip("\n")
+            _c = lines[idx].rstrip("\r\n")
             m = _DERIVE_OUTER_RE.match(_c)
             if m is not None:
                 return (_split_meta_items(m.group(3)), idx, m)
@@ -342,7 +342,7 @@ def _try_union_one_attribute(
             j = idx + 1
             traits: list = []
             while j < len(lines):
-                lj = lines[j].rstrip("\n").strip()
+                lj = lines[j].rstrip("\r\n").strip()
                 if lj.startswith(")]"):
                     return (traits, j, mo)
                 for t in _split_meta_items(lj.rstrip(",")):
@@ -381,7 +381,7 @@ def _try_union_one_attribute(
         else:
             return None  # every anchored site already complete
         # Build merged list: candidate order + new appended.
-        _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
+        _dm = _DERIVE_OUTER_RE.match(cl.rstrip("\r\n"))
         if _dm is None and _closer > i:
             # RR20-48: the multiline block — append the missing traits
             # as block LINES before the closer, preserving the rustfmt
@@ -396,7 +396,15 @@ def _try_union_one_attribute(
             m_miss0 = _DERIVE_OUTER_RE.match(missing_line.strip())
             if m_miss0 is None:
                 return None
-            add = [f"{trait_indent}{raw.strip()},\n"
+            # RR34-17: the inserted trait lines ride the file's OWN
+            # eol (union_text.file_eol over the joined lines) —
+            # hardcoded "\n" seeded bare LFs between CRLF content
+            # (the RR24-42 pin's mixed-endings shape; the
+            # single-line rewrite was accidentally CRLF-safe, this
+            # block branch was not).
+            from capybase.union_text import file_eol as _feol
+            _nl = _feol("".join(lines))
+            add = [f"{trait_indent}{raw.strip()},{_nl}"
                    for raw in _split_meta_items(m_miss0.group(3))
                    if raw.strip() in new_traits]
             lines[_closer:_closer] = add
@@ -431,11 +439,17 @@ def _try_union_one_attribute(
             if raw.strip() in new_traits:
                 merged.append(raw.strip())
         # Reconstruct the line.
-        m = _DERIVE_OUTER_RE.match(cl.rstrip("\n"))
+        m = _DERIVE_OUTER_RE.match(cl.rstrip("\r\n"))
         indent = m.group(1)
         trailing = m.group(4) or ""
         inner = ", ".join(merged)
-        ending = "\n" if cl.endswith("\n") else ""
+        # RR34-17 (R33RP-2's law at this emit): the replacement
+        # keeps the line's OWN ending — "\n" if it ends \n else ""
+        # re-terminated a CRLF line as bare LF (the only LF line in
+        # the file). An unterminated line gains the file's own eol.
+        ending = cl[len(cl.rstrip("\r\n")):]
+        if not ending:
+            ending = ("\r\n" if "\r\n" in "".join(lines) else "\n")
         _bang = m.group(2)   # RR10-46: the inner bang survives
         lines[i] = (f"{indent}#{_bang}[derive({inner})]"
                     f"{trailing}{ending}")
@@ -457,7 +471,7 @@ def _try_union_one_attribute(
             return None
 
         def _lint_site(cl):
-            cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
+            cm = _LINT_ATTR_RE.match(cl.rstrip("\r\n"))
             return (bool(cm) and cm.group(3) == missing_level
                     and cm.group(2) == missing_bang)
 
@@ -466,7 +480,7 @@ def _try_union_one_attribute(
         tried: set[int] = set()
         while i is not None:
             cl = lines[i]
-            cm = _LINT_ATTR_RE.match(cl.rstrip("\n"))
+            cm = _LINT_ATTR_RE.match(cl.rstrip("\r\n"))
             cand_items = set(_split_meta_items(cm.group(4)))
             new_items = missing_items - cand_items
             if new_items:
