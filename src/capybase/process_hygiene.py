@@ -37,6 +37,13 @@ _BUILD_TOOLS = frozenset({
 })
 
 WORKTREE_PREFIX = "capy-rw-"
+#: RR36-13: the era classifier's per-case tree (S28-360, --classify-only)
+CLASSIFIER_PREFIX = "capy-cl-"
+#: EVERY scratch-tree prefix the harness creates. The startup dir sweep,
+#: this module's cwd arm, and its argv marker all iterate this tuple, and
+#: creation seats import their own constant — a new scratch kind is swept
+#: by construction (the one-root law once landed one prefix short).
+SCRATCH_PREFIXES = (WORKTREE_PREFIX, CLASSIFIER_PREFIX)
 
 
 def worktree_root() -> str:
@@ -81,8 +88,8 @@ def kill_stale_build_processes() -> int:
             open("/proc/uptime").read().split()[0])
     except (OSError, ValueError):
         system_uptime_s = 0.0
-    cwd_prefixes = tuple(os.path.join(r, WORKTREE_PREFIX)
-                         for r in worktree_roots())
+    cwd_prefixes = tuple(os.path.join(r, p) for r in worktree_roots()
+                         for p in SCRATCH_PREFIXES)
     for pid_dir in pid_dirs:
         if not pid_dir.isdigit():
             continue
@@ -117,7 +124,8 @@ def kill_stale_build_processes() -> int:
         # grep/log command) matched the substring form and was SIGKILLed.
         tokens = [t.decode("utf-8", errors="replace") for t in argv if t]
         marker_hit = any(
-            "capybase-ccache-shim" in t or "capy-rw-" in t
+            "capybase-ccache-shim" in t
+            or any(p in t for p in SCRATCH_PREFIXES)
             or "ccache-tmp/cpp_stdout" in t
             for t in tokens)
         cwd_hit = cwd.startswith(cwd_prefixes)

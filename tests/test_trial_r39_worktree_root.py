@@ -131,5 +131,66 @@ def test_a_fresh_relocated_root_is_created_not_crashed(monkeypatch, tmp_path):
     td = tempfile.mkdtemp(prefix="capy-rw-", dir=h._worktree_dir())
     assert Path(td).is_dir() and Path(td).parent == fresh
     src = _HARNESS.read_text()
-    assert src.count("dir=_worktree_dir())") == 2
+    # MOVED LAW (RR36-13): THREE creation seats — the two per-case
+    # worktrees and the era classifier's tree (the seat 6e5995cf missed)
+    assert src.count("dir=_worktree_dir())") == 3
     assert "dir=worktree_root())" not in src
+
+
+def test_rr36_13_classifier_trees_follow_the_one_root(monkeypatch, tmp_path):
+    """RR36-13: the era classifier created its whole-tree scratch under a
+    hardcoded /tmp/capy-cl-* — no sweep globbed it, no reaper arm matched
+    it, and the classify-only branch exited BEFORE the signal handlers
+    existed (a `timeout` kill leaked one tree per kill, permanently; a
+    big-tree classify sweep ignored the relocation and hit ENOSPC on the
+    tmpfs as false setup_failed rows). One prefix tuple, every seat."""
+    import os
+
+    from capybase.process_hygiene import (
+        CLASSIFIER_PREFIX, SCRATCH_PREFIXES, WORKTREE_PREFIX)
+
+    h = _harness()
+    assert SCRATCH_PREFIXES == (WORKTREE_PREFIX, CLASSIFIER_PREFIX)
+    monkeypatch.setenv("CAPYBASE_WORKTREE_DIR", str(tmp_path))
+    planted = tmp_path / (CLASSIFIER_PREFIX + "killed")
+    planted.mkdir()
+    assert str(planted) in h._stale_worktree_dirs()
+    src = _HARNESS.read_text()
+    seat = src.split("def _classify_case(", 1)[1].split("\ndef ", 1)[0]
+    assert "dir=_worktree_dir()" in seat and 'dir="/tmp"' not in seat
+    assert "prefix=CLASSIFIER_PREFIX" in seat
+    branch = src.split("if args.classify_only:", 1)[1].split("return 0", 1)[0]
+    assert "_classify_signal_cleanup" in branch and "SIGTERM" in branch
+    hyg = (Path(__file__).resolve().parent.parent / "src" / "capybase"
+           / "process_hygiene.py").read_text()
+    assert "for p in SCRATCH_PREFIXES" in hyg
+    assert "any(p in t for p in SCRATCH_PREFIXES)" in hyg
+
+
+def test_rr36_13_orphan_in_a_deleted_classifier_tree_is_reaped(
+        monkeypatch, tmp_path):
+    """The cwd arm covers the classifier prefix: a gcc-argv0 orphan whose
+    cwd was a deleted capy-cl-* tree under the configured root is reaped
+    (pre-fix: the arm matched <root>/capy-rw- only)."""
+    from capybase.process_hygiene import CLASSIFIER_PREFIX
+
+    relocated = tmp_path / "relocated"
+    root = relocated / (CLASSIFIER_PREFIX + "pin")
+    root.mkdir(parents=True)
+    monkeypatch.setenv("CAPYBASE_WORKTREE_DIR", str(relocated))
+    gcc = subprocess.Popen(
+        ["bash", "-c", f"cd {root} && exec -a gcc tail -f /dev/null"],
+        stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(0.4)
+        shutil.rmtree(root)
+        time.sleep(0.3)
+        deadline = time.monotonic() + 15
+        while gcc.poll() is None and time.monotonic() < deadline:
+            kill_stale_build_processes()
+            time.sleep(0.2)
+        assert gcc.poll() is not None, "the classifier-tree orphan survived"
+    finally:
+        if gcc.poll() is None:
+            gcc.kill()
+            gcc.wait()

@@ -83,6 +83,8 @@ from capybase.adapters.llm_openai import OpenAICompatibleClient  # noqa: E402
 from capybase.config import Config  # noqa: E402
 from capybase.orchestrator import Orchestrator  # noqa: E402
 from capybase.process_hygiene import (  # noqa: E402
+    CLASSIFIER_PREFIX,
+    SCRATCH_PREFIXES,
     WORKTREE_PREFIX,
     worktree_root,
     worktree_roots,
@@ -2751,7 +2753,10 @@ def _classify_case(case: "Case") -> dict:
         rec["memo_hit"] = True
         rec["probe_s"] = 0.0
         return rec
-    td = tempfile.mkdtemp(prefix="capy-cl-", dir="/tmp")
+    # RR36-13: the classifier's tree honors the one root (big-tree corpora
+    # must not land on the tmpfs) and its sweep-known prefix
+    td = tempfile.mkdtemp(prefix=CLASSIFIER_PREFIX, dir=_worktree_dir())
+    _CLASSIFY_LIVE.add(td)
     _prev_net = os.environ.get("CARGO_NET_OFFLINE")
     _prev_rustflags = os.environ.get("RUSTFLAGS")
     try:
@@ -2869,6 +2874,7 @@ def _classify_case(case: "Case") -> dict:
         else:
             os.environ["RUSTFLAGS"] = _prev_rustflags
         _shutil.rmtree(td, ignore_errors=True)
+        _CLASSIFY_LIVE.discard(td)
 
 
 def _cargo_dep_source_errors(output: str) -> bool:
@@ -4594,6 +4600,11 @@ def _touch_gate_failed_sources(repo: Path, session_events) -> int:
 _ORACLE_CALIBRATE = False
 # S28-162: the relaxed floor band A/B (default off; --relaxed-floor).
 _RELAXED_FLOOR = False
+# RR36-13: the classifier's live tree(s) — the classify-only branch exits
+# before the resolution loop's SIGTERM/SIGINT handlers exist, so a
+# `timeout`-killed classify sweep skipped _classify_case's finally and
+# leaked the tree; its own handler drains this set.
+_CLASSIFY_LIVE: set = set()
 
 
 def _setup_failure_reason(exc: Exception) -> str:
@@ -5432,12 +5443,13 @@ def _worktree_dir() -> str:
 
 
 def _stale_worktree_dirs() -> list[str]:
-    """Every capy-rw-* dir under every worktree root — the startup
-    sweep's target list (process_hygiene.worktree_roots: the configured
+    """Every scratch-prefixed dir (process_hygiene.SCRATCH_PREFIXES:
+    the per-case worktrees AND the classifier's trees) under every
+    worktree root — the startup sweep's target list (the configured
     root included, so a killed RELOCATED run's trees are found)."""
     import glob
-    return [d for root in worktree_roots()
-            for d in glob.glob(os.path.join(root, WORKTREE_PREFIX + "*"))]
+    return [d for root in worktree_roots() for p in SCRATCH_PREFIXES
+            for d in glob.glob(os.path.join(root, p + "*"))]
 
 
 def main():
@@ -5647,6 +5659,14 @@ def main():
         # setup — classification makes zero model calls.
         out_path = str(Path(args.out).with_suffix("")) + ".classifications.json"
         rows: list = []
+        import signal as _sig_cl
+
+        def _classify_signal_cleanup(signum, frame):
+            for _d in list(_CLASSIFY_LIVE):
+                shutil.rmtree(_d, ignore_errors=True)
+            raise SystemExit(128 + signum)
+        for _s in (_sig_cl.SIGTERM, _sig_cl.SIGINT):
+            _sig_cl.signal(_s, _classify_signal_cleanup)
         print(f"classify-only: {len(cases)} cases -> {out_path}")
         for i, case in enumerate(cases, 1):
             print(f"[classify {i}/{len(cases)}] {case.id} "
