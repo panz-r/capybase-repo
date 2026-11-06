@@ -812,13 +812,15 @@ def build_repair_plan(operations, *, origin: str, scope,
     # origin/effect/file/mechanism/changed_lines only, so two plans
     # differing only in new_text journaled ONE plan_id (the journal
     # could not distinguish two shipped repairs; accounting
-    # ambiguity).
+    # ambiguity). surrogatepass: a lone surrogate in smuggled
+    # content must hash, not crash (the adversarial suite's shape).
     _content = hashlib.sha256("\x00".join(
-        o.new_text for o in ops).encode()).hexdigest()[:12]
+        o.new_text for o in ops).encode(
+            "utf-8", "surrogatepass")).hexdigest()[:12]
     sig = hashlib.sha256("\x00".join(
         [origin, expected_effect, _content]
         + [f"{o.file}:{o.mechanism}:{o.changed_lines}" for o in ops]
-    ).encode()).hexdigest()[:12]
+    ).encode("utf-8", "surrogatepass")).hexdigest()[:12]
     return RepairPlan(
         plan_id=f"{origin}-{sig}", origin=origin, operations=ops,
         evidence=tuple(evidence), scope=tuple(scope),

@@ -78,9 +78,13 @@ def test_unresolved_differences_name_the_competing_objects():
     d = diffs[0]
     assert d["kind"] == "competing_objects"
     assert d["subject"] == "src/old/a.cpp:Foo::bar"
+    # MOVED-LAW PIN (RR34-21): the candidates are FILE-QUALIFIED
+    # (split_competing's own obj_key law, carried up to the ledger —
+    # the bare symbol collapsed two files' same-named objects and
+    # the discriminating-evidence acquisition was never told).
     assert dict(d["candidates"]) == {
-        "Baz::bar": "src/new/baz.cpp",
-        "Wrapper::bar": "src/new/wrap.cpp"}
+        "src/new/baz.cpp:Baz::bar": "src/new/baz.cpp",
+        "src/new/wrap.cpp:Wrapper::bar": "src/new/wrap.cpp"}
 
 
 def test_observations_target_only_live_differences():

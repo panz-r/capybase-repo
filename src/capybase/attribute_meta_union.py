@@ -449,7 +449,8 @@ def _try_union_one_attribute(
         # the file). An unterminated line gains the file's own eol.
         ending = cl[len(cl.rstrip("\r\n")):]
         if not ending:
-            ending = ("\r\n" if "\r\n" in "".join(lines) else "\n")
+            from capybase.union_text import file_eol as _fe2
+            ending = _fe2("".join(lines))
         _bang = m.group(2)   # RR10-46: the inner bang survives
         lines[i] = (f"{indent}#{_bang}[derive({inner})]"
                     f"{trailing}{ending}")
