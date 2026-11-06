@@ -65,6 +65,25 @@ _CPP_CLASS_KEYWORDS = frozenset({"class", "struct", "union"})
 _OPERATOR_PUNCT = frozenset("+-*/%=<>!&|^~,.()[]")
 
 
+def _operator_name_before_paren(tokens: list, paren: int) -> tuple[bool, str]:
+    """The operator overload whose parameter list opens at ``paren``.
+
+    RR21-42's law, in ONE seat (RR36-11): the operator SYMBOL sits between
+    the ``operator`` keyword and ``(`` — ``tokens[paren - 1]`` is the
+    symbol, never the keyword — so scan back (within the operator-symbol
+    span) for the ``operator`` ident and classify from there. Both the
+    member and the top-level classifier call this; the top-level one kept
+    the condemned ``_is_operator_name(buf_tokens, j - 1)`` and every
+    free/out-of-line overload vanished, a phantom global ``operator`` in
+    its place."""
+    for k in range(max(0, paren - 4), paren):
+        if tokens[k].kind == "ident" and tokens[k].text == "operator":
+            is_op, name = _is_operator_name(tokens, k)
+            if is_op:
+                return True, name
+    return False, ""
+
+
 def _is_operator_name(tokens: list, start: int) -> tuple[bool, str]:
     """Check if tokens[start:] is an ``operator<symbol>`` and return the name.
 
@@ -224,15 +243,7 @@ def _classify_member(
                 # operator==, operator[] erased from the skeleton).
                 # Scan back for the 'operator' ident (within the
                 # operator-symbol span) and classify from there.
-                is_op = False
-                op_name = ""
-                for op_k in range(max(0, j - 4), j):
-                    if (buf_tokens[op_k].kind == "ident"
-                            and buf_tokens[op_k].text == "operator"):
-                        is_op, op_name = _is_operator_name(
-                            buf_tokens, op_k)
-                        if is_op:
-                            break
+                is_op, op_name = _operator_name_before_paren(buf_tokens, j)
                 if is_op:
                     method_name = op_name
                 elif name_tok.kind == "ident":
@@ -599,8 +610,8 @@ def _classify_cpp_buffer(
         if tok.kind == "punct" and tok.text == "(":
             if p_depth == 0 and j > 0:
                 name_tok = buf_tokens[j - 1]
-                # Check for operator overload.
-                is_op, op_name = _is_operator_name(buf_tokens, j - 1)
+                # Check for operator overload (RR36-11: the shared seat).
+                is_op, op_name = _operator_name_before_paren(buf_tokens, j)
                 if is_op:
                     _, paren_raw_idx = buf[j] if isinstance(buf[j], tuple) else (None, 0)
                     params = _extract_params(all_tokens, paren_raw_idx) if paren_raw_idx else ""

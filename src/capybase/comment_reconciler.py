@@ -1197,11 +1197,10 @@ def render_reconciliation_report(
 
 
 def _as_float(value) -> float:
-    """Tolerant float: model JSON sometimes carries "" or junk."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
+    """Tolerant float: model JSON sometimes carries "" or junk — and
+    "nan"/"inf"/bools, which read 0.0 too (RF-723's finite reader)."""
+    from capybase.numeric import finite_float
+    return finite_float(value, 0.0)
 
 
 def parse_comment_plan(raw_response: str) -> CommentPlan | None:

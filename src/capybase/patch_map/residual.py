@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from capybase.patch_map.eligibility import EligibilityReason
 from capybase.patch_map.transport import TransportPlan
+from capybase.union_text import file_lines
 
 #: The residual-precursor reasons: the target diverged from both the
 #: preimage and the postimage, or an insertion's mapped slot holds
@@ -105,7 +106,7 @@ def extract_residuals(
                 continue
             if text is None:
                 continue  # unknown target text: not a triple
-            lines = text.splitlines()
+            lines = file_lines(text)
             # RR25-30: the SAME guarded formula the byte gate used
             # (eligibility/transport) — without max(0, ...) a
             # start=0 span sliced lines[-1:hi], Python read the -1

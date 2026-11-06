@@ -102,10 +102,15 @@ class GitBackend:
         # hatch (``0 or None`` is None at the run arms).
         if timeout_seconds is None:
             import os as _os
-            try:
-                timeout_seconds = float(
-                    _os.environ.get("CAPYBASE_GIT_WALL", "300"))
-            except ValueError:
+
+            from capybase.numeric import finite_float
+            # RR36-02's sweep (RR33-30's clamp form): "nan"/"inf" crashed
+            # EVERY git call (ValueError/OverflowError from the run
+            # timeout) and an env "0" silently removed the wall — the
+            # explicit timeout_seconds=0 above stays the escape hatch
+            timeout_seconds = finite_float(
+                _os.environ.get("CAPYBASE_GIT_WALL", "300"), 300.0)
+            if timeout_seconds <= 0:
                 timeout_seconds = 300.0
         self.timeout_seconds = timeout_seconds
         # RR20-37: the canonical empty-tree OID, per REPOSITORY object

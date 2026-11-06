@@ -973,11 +973,14 @@ def _body_is_substantial(body_fp: str) -> bool:
     return len(body_fp) >= _RENAME_SUBSTANTIAL_BODY_MIN
 
 
-def _split_header_body(entity: Entity) -> tuple[str, str]:
+def _split_header_body(entity: Entity,
+                       language: str | None = None) -> tuple[str, str]:
     """Split an entity's body into (header, rest), comment-preserving.
 
     Delegates the structural skeleton (multi-line vs one-liner, scope-opener
-    split) to the canonical :func:`abstract_parser._raw_header_body_split`, then
+    split, and RR36-10's declaration-line skip — decorators/attributes ride
+    REST, so a decorated rename is a header change here too) to the canonical
+    :func:`abstract_parser._raw_header_body_split`, then
     applies a comment-PRESERVING whitespace collapse (``_norm``). This is the
     intentional divergence from rename detection's
     :func:`abstract_parser.split_header_body` (which strips comments): body-CHANGE
@@ -985,7 +988,7 @@ def _split_header_body(entity: Entity) -> tuple[str, str]:
     while rename detection is comment-stable (a rename doesn't touch the body).
     """
     from capybase.adapters.abstract_parser import _raw_header_body_split
-    header, rest = _raw_header_body_split(entity.body or "")
+    header, rest = _raw_header_body_split(entity.body or "", lang=language)
     return _norm(header), _norm(rest)
 
 
@@ -1012,8 +1015,7 @@ def entity_body_fingerprint(entity: Entity, language: str) -> str | None:
     "structural parser unavailable" sentinel at a higher level (an entity already
     enumerated has a parseable body, so "" indicates an empty body, not failure).
     """
-    _ = language  # entity.body is exact source; language not needed to split it
-    _, rest = _split_header_body(entity)
+    _, rest = _split_header_body(entity, language)
     return rest
 
 
@@ -1026,18 +1028,18 @@ def entity_sig_fingerprint(entity: Entity, language: str) -> str:
     line; the name is included explicitly so a rename (same body, different
     header) is detectable as a header change even when the rest is identical.
     """
-    header, _ = _split_header_body(entity)
+    header, _ = _split_header_body(entity, language)
     return f"{entity.kind}|{entity.name}|{header}"
 
 
-def _header_sans_name(entity: Entity) -> str:
+def _header_sans_name(entity: Entity, language: str | None = None) -> str:
     """The signature header with the entity's own name removed.
 
     Two methods with the same body and parameters but DIFFERENT names produce the
     same header-sans-name → strong evidence of a rename rather than an add. Used
     alongside body-fingerprint equality to confirm a rename.
     """
-    header, _ = _split_header_body(entity)
+    header, _ = _split_header_body(entity, language)
     if entity.name and entity.name in header:
         # Remove the bare name token (word-boundary safe) to neutralize the rename.
         import re
@@ -1149,8 +1151,8 @@ def semantic_diff(
             else:
                 # Signature differs: distinguish a param/signature change from a
                 # body-only change via the header with the name neutralized.
-                old_hdr = _header_sans_name(old)
-                new_hdr = _header_sans_name(e)
+                old_hdr = _header_sans_name(old, language)
+                new_hdr = _header_sans_name(e, language)
                 if _norm(old_hdr) != _norm(new_hdr):
                     changes.append(EntityChange(
                         kind=e.kind, name=e.name, change_type="signature_changed",

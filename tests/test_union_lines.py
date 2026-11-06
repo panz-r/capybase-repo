@@ -122,6 +122,15 @@ def test_family_line_axis_gate():
         "named_field_union.py": 1,
         "attribute_meta_union.py": 2,
         "deletion_union.py": 1,
+        # RR36-04 (RF-724): the patch_map chain shares ONE axis — the
+        # plan grid, materialize, residual triples, the partial
+        # construction AND its accounting gate (a verifier on the
+        # writer's axis certifies the writer's destruction)
+        "patch_map/parser.py": 0,
+        "patch_map/mapper.py": 0,
+        "patch_map/transport.py": 0,
+        "patch_map/residual.py": 0,
+        "patch_map/partial.py": 0,
     }
     for name, allowed in family.items():
         src = (REPO / "src" / "capybase" / name).read_text()

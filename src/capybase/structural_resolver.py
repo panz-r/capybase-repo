@@ -595,7 +595,7 @@ def _resolve_structurally_core(
         # the renamer's header with the modifier's body preserves BOTH intents.
         # Declines the moment any overlapping pair isn't a clean partition (both
         # modified the body, both renamed differently, a signature change, …).
-        merged = _try_refactoring_aware_merge(unit)
+        merged = _try_refactoring_aware_merge(unit, declines=declines)
         if merged is not None:
             return StructuralResolution(rule="refactoring_aware_merge", text=merged)
 
@@ -4312,7 +4312,10 @@ def _strip_decl_header(body: str, lang: str | None = None) -> str:
     body so string values in the body portion are preserved.
     """
     if "\n" in body:
-        return body.split("\n", 1)[1]
+        # RR36-10: through the DECLARATION line (decorators/attributes above
+        # it stay as content — the canonical raw split, string-preserving)
+        from capybase.adapters.abstract_parser import _raw_header_body_split
+        return _raw_header_body_split(body, lang=lang)[1]
     # Find the header boundary on a string-blanked copy (so ':'/'{' inside a
     # string in the header doesn't trigger a false split). Uses the canonical
     # lexer so EVERY string form is handled (Rust raw, C++ raw, triple-quote);
@@ -4565,6 +4568,47 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     )
 
 
+def _agreed_deletions(ctx: "_EntityMergeCtx") -> set:
+    """RF-729: the corroborated both-sides deletion set — ONE law for both
+    entity walks (RR36-12: the copies drifted; RR31-04 reached only one).
+
+    RR29-42: a base id is deleted by a side when it is absent from that
+    side's canonical coverage (renames canonicalize INTO coverage — a rename
+    is presence). RR31-04: enumeration ABSENCE is not deletion evidence on
+    its own (a recovery quirk recurring on both sides drops a LIVE entity
+    from both maps) — each agreed deletion is corroborated against the RAW
+    side texts: the entity's DECLARATION line (RR36-12: never its first
+    line — a decorated deletion resurrected whenever its decorator
+    recurred) must be gone from BOTH. Uncorroborated → the conservative
+    keep (fail-visible dead code, never fail-invisible code loss)."""
+    base_ids = {e.identity for e in ctx.base_ents}
+    cur_cov = {ctx.cur_renames.get(e.identity, e.identity)
+               for e in ctx.cur_ents}
+    rep_cov = {ctx.rep_renames.get(e.identity, e.identity)
+               for e in ctx.rep_ents}
+    out: set = set()
+    for ident in (base_ids - cur_cov) & (base_ids - rep_cov):
+        hdr = _entity_header_line(ctx.base_by_id[ident].body, ctx.lang)
+        if hdr and hdr not in ctx.cur_text and hdr not in ctx.rep_text:
+            out.add(ident)
+    return out
+
+
+def _deletion_census(declines: "list | None", deleted: set,
+                     rule: str) -> None:
+    """R31-F1's census, SUCCESS-ONLY (RF-729): called by a strategy at the
+    moment it returns a merge, with the deletions THAT merge performed —
+    the channel promises what was DONE (it once journaled the pre-
+    corroboration set, before the overlap decline, under the wrong rule)."""
+    if declines is None:
+        return
+    for ident in sorted(deleted, key=repr):
+        declines.append((
+            "both_sides_deleted",
+            {"identity": list(ident) if isinstance(ident, tuple) else ident,
+             "rule": rule}))
+
+
 def _try_entity_disjoint(unit: ConflictUnit,
                           declines: "list | None" = None) -> str | None:
     """Resolve when both sides add/modify DISTINCT entities in one container.
@@ -4658,51 +4702,8 @@ def _try_entity_disjoint(unit: ConflictUnit,
     # have handled it. Decline to avoid duplicate logic — but guard anyway.
     if not cur_touched or not rep_touched:
         return None
-    # RR29-42: per-side DELETED base ids. detect_renames_2way's
-    # ``removed`` is rename-only by contract ("disappeared because
-    # they were renamed away") — entity DELETIONS were tracked
-    # nowhere, so the walk's else branch re-emitted every deleted
-    # base entity verbatim: a both-sides-agreed deletion resurrected
-    # as dead code in a shipped, compiling candidate. A base id is
-    # deleted by a side when it is absent from that side's canon
-    # coverage (renames canonicalize INTO coverage, so a rename is
-    # presence, not deletion).
-    _base_ids = {e.identity for e in base_ents}
-    cur_by_canon_pre = {_canon(e.identity, cur_renames): e
-                        for e in cur_ents}
-    rep_by_canon_pre = {_canon(e.identity, rep_renames): e
-                        for e in rep_ents}
-    cur_deleted = _base_ids - set(cur_by_canon_pre)
-    rep_deleted = _base_ids - set(rep_by_canon_pre)
-    deleted_by_both = cur_deleted & rep_deleted
-    # RR31-04: enumeration ABSENCE is not deletion evidence on its
-    # own — the maps come from tree-sitter runs over the refined
-    # slices, and a recovery quirk recurring on BOTH sides (the same
-    # broken shape) drops a LIVE entity from both maps → reads as
-    # deleted_by_both → the walk's `continue` silently omits it from
-    # the shipped merge (fail-invisible code loss). Corroborate each
-    # agreed deletion against the RAW side texts: the entity's
-    # stripped header line must be gone from BOTH. Still present in
-    # either → parse gap, not deletion → the conservative KEEP (the
-    # entity re-emits verbatim: fail-visible dead code, the
-    # pre-RR29-42 behavior) instead of the drop.
-    _corroborated: set = set()
-    for _ident in deleted_by_both:
-        _hdr = _entity_header_line(base_by_id[_ident].body)
-        if _hdr and _hdr not in ctx.cur_text and _hdr not in ctx.rep_text:
-            _corroborated.add(_ident)
-    # R31-F1 (R31-OBS-2): the per-identity census — every CORROBORATED
-    # agreed deletion names itself on the declines channel (the seat
-    # journals it); a deterministic merge that DROPS base entities is
-    # census-visible, never silent.
-    if declines is not None:
-        for _ident in sorted(deleted_by_both, key=repr):
-            declines.append((
-                "both_sides_deleted",
-                {"identity": (list(_ident)
-                              if isinstance(_ident, tuple) else _ident),
-                 "rule": "entity_disjoint"}))
-    deleted_by_both = _corroborated
+    # RR29-42 + RR31-04 (RF-729: the one helper both walks share).
+    deleted_by_both = _agreed_deletions(ctx)
     # CALIBRATED against the established replace contract (the RR-N-22
     # pins): a ONE-side deletion means the OTHER side still carries the
     # entity — the walk's conservative keep stands (nothing is lost).
@@ -4796,26 +4797,38 @@ def _try_entity_disjoint(unit: ConflictUnit,
     # truth for its non-entity framing (class header, impl braces, indentation).
     # We splice the merged entity bodies back into that framing — the framing
     # itself only when it sat in the REPLACED region (RR-N-22).
-    return _rebuild_container(
+    merged = _rebuild_container(
         enc_text, [e.body for e in merged_ids], lang,
         emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer)
+    if merged is not None:
+        _deletion_census(declines, deleted_by_both, "entity_disjoint")
+    return merged
 
 
-def _entity_header_line(body: str) -> str:
-    """The first (header/signature) line of an entity body, stripped.
+def _entity_header_line(body: str, lang: str | None = None) -> str:
+    """The DECLARATION line of an entity body, stripped.
 
     A rename changes this line (``def foo`` → ``def bar``); a body-only modify
     leaves it identical to base. So the header line is the discriminator between
     a rename and a body modification. Stripped so incidental indentation doesn't
-    mask a match.
+    mask a match. RR36-10/RR36-12: found by SHAPE (the canonical
+    :func:`abstract_parser.declaration_line_index`), never as the first
+    non-blank line — a decorated body's first line is ``@property``, shared by
+    every property (the agreed-deletion corroboration then failed whenever the
+    decorator recurred, and the composition swapped decorators, not names).
     """
-    for line in (body or "").splitlines():
+    from capybase.adapters.abstract_parser import declaration_line_index
+    lines = (body or "").splitlines()
+    d = declaration_line_index(lines, lang)
+    if d < len(lines) and lines[d].strip():
+        return lines[d].strip()
+    for line in lines:
         if line.strip():
             return line.strip()
     return ""
 
 
-def _compose_entity(renamer, modifier) -> "Entity":
+def _compose_entity(renamer, modifier, lang: str | None = None) -> "Entity":
     """Build a composed entity: ``renamer``'s header line + ``modifier``'s body.
 
     The result has the NEW name (from the renamer's header) and the MODIFIED body
@@ -4824,23 +4837,23 @@ def _compose_entity(renamer, modifier) -> "Entity":
     verbatim. Returns a new Entity with the composed body and the renamer's
     identity. ``span`` is carried from the modifier (the body's position).
     """
+    from capybase.adapters.abstract_parser import declaration_line_index
     from capybase.adapters.structural import Entity
 
-    ren_header = _entity_header_line(renamer.body)
+    ren_header = _entity_header_line(renamer.body, lang)
     mod_lines = (modifier.body or "").split("\n")
-    # Replace the modifier's header line (the first non-blank line) with the
-    # renamer's, preserving the modifier's indentation on that line.
-    composed: list[str] = []
-    replaced = False
-    indent = ""
-    for ln in mod_lines:
-        if not replaced and ln.strip():
-            indent = ln[: len(ln) - len(ln.lstrip(" \t"))]
-            composed.append(indent + ren_header if ren_header else ln)
-            replaced = True
-        else:
-            composed.append(ln)
-    if not replaced:
+    # Replace the modifier's DECLARATION line (RR36-10: never its first
+    # non-blank line — on a decorated body that is the decorator, and the
+    # swap shipped the edit under the OLD name) with the renamer's,
+    # preserving the modifier's indentation on that line.
+    d = declaration_line_index(mod_lines, lang)
+    if d < len(mod_lines) and mod_lines[d].strip():
+        ln = mod_lines[d]
+        indent = ln[: len(ln) - len(ln.lstrip(" \t"))]
+        composed = list(mod_lines)
+        if ren_header:
+            composed[d] = indent + ren_header
+    else:
         composed = [ren_header]
     new_body = "\n".join(composed)
     return Entity(
@@ -4849,7 +4862,8 @@ def _compose_entity(renamer, modifier) -> "Entity":
     )
 
 
-def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
+def _try_refactoring_aware_merge(unit: ConflictUnit,
+                                 declines: "list | None" = None) -> str | None:
     """Compose a rename + body-modify that both touch the SAME entity (§3.2 RefMerge).
 
     ``_try_entity_disjoint`` resolves when the two sides touch DIFFERENT entities.
@@ -4917,7 +4931,8 @@ def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
         base_e = base_by_id.get(ent.identity)
         if base_e is None:
             return False  # not a base entity → it's an addition, not a modify
-        if _entity_header_line(ent.body) != _entity_header_line(base_e.body):
+        if (_entity_header_line(ent.body, lang)
+                != _entity_header_line(base_e.body, lang)):
             return False  # header changed → signature change, not body-only
         return _body_content(ent.body, lang) != _body_content(base_e.body, lang)
 
@@ -4953,9 +4968,9 @@ def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
         rep_modify = _is_body_modify(rep_e)
         # Need exactly one rename and one body-modify.
         if cur_rename and rep_modify and not rep_rename and not cur_modify:
-            compositions[base_id] = _compose_entity(cur_e, rep_e)
+            compositions[base_id] = _compose_entity(cur_e, rep_e, lang)
         elif rep_rename and cur_modify and not cur_rename and not rep_modify:
-            compositions[base_id] = _compose_entity(rep_e, cur_e)
+            compositions[base_id] = _compose_entity(rep_e, cur_e, lang)
         else:
             # Both modified body, both renamed, a signature change, an addition,
             # or an unclassifiable touch → genuine conflict, decline.
@@ -4967,20 +4982,12 @@ def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
     # touched entities and additions flow through unchanged from entity_disjoint's
     # logic (we re-derive the walk here for clarity, since this path only fires on
     # the overlap tail).
-    # RR29-42 (the mirror): the same deletion law the main walk now
-    # enforces — this walk had NO all_removed/deletion handling at
-    # all, so a both-sides-agreed deletion resurrected verbatim.
-    # One-side deletions keep the conservative keep (the RR-N-22
-    # replace contract).
-    def _m_canon(ident, renames):
-        # the mirror's local twin of entity_disjoint's _canon: a
-        # renamed identity maps back to its base id
-        return renames.get(ident, ident)
-    _m_base_ids = {e.identity for e in base_ents}
-    _m_cur_cov = {_m_canon(e.identity, cur_renames) for e in cur_ents}
-    _m_rep_cov = {_m_canon(e.identity, rep_renames) for e in rep_ents}
-    _m_deleted_both = (_m_base_ids - _m_cur_cov) \
-        & (_m_base_ids - _m_rep_cov)
+    # RR29-42 + RR31-04 at the mirror (RF-729/RR36-12): the SAME helper as
+    # the main walk — this walk once kept a private enumeration-only copy
+    # that never got RR31-04's corroboration (a parse gap on both sides
+    # silently dropped a live entity). One-side deletions keep the
+    # conservative keep (the RR-N-22 replace contract).
+    _m_deleted_both = _agreed_deletions(ctx)
     seen: set = set()
     merged_ids: list = []
     # Walk base entities in order; substitute composed/touched versions.
@@ -5020,9 +5027,12 @@ def _try_refactoring_aware_merge(unit: ConflictUnit) -> str | None:
 
     # RR-N-22: the framing only when it sat in the REPLACED region
     # (the same emission law as entity_disjoint — shared ctx flags).
-    return _rebuild_container(
+    merged = _rebuild_container(
         enc_text, [e.body for e in merged_ids], lang,
         emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer)
+    if merged is not None:
+        _deletion_census(declines, _m_deleted_both, "refactoring_aware_merge")
+    return merged
 
 
 def _inner_anchor(enclosing_text: str) -> tuple[int, int] | None:

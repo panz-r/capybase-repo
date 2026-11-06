@@ -17,6 +17,7 @@ runs (S29-176/C5).
 from __future__ import annotations
 
 from capybase.git_backend import GitBackend
+from capybase.union_text import file_lines
 from capybase.patch_map.classifier import classify_group
 from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines, \
     map_lines_tolerant
@@ -39,7 +40,11 @@ def _read_lines(git: GitBackend, tree: str, path: str) -> list[str] | None:
     blob = git.read_blob(tree, path)
     if blob is None:
         return None
-    return blob.decode("utf-8", errors="replace").splitlines()
+    # RR36-04 (RF-724): the \r\n|\n axis only — splitlines' extended
+    # axis (\x0c, U+2028, ...) split content lines here and in every grid
+    # downstream, and the "\n" rejoin DESTROYED the byte while the
+    # preimage gate (sharing the same axis) passed self-consistently
+    return file_lines(blob.decode("utf-8", errors="replace"))
 
 
 def _file_mapping(

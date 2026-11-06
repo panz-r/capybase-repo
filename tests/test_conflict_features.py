@@ -72,8 +72,13 @@ def test_imbalance_ratio_reflects_dominant_side():
 
 
 def test_imbalance_ratio_inf_when_a_side_empty():
+    """MOVED LAW (RR36-05): the empty side reads the documented FINITE
+    sentinel (the comment always promised it; inf rode the calibration
+    vector) — still above every threshold consumer's bar."""
+    from capybase.conflict_extractor import IMBALANCE_EMPTY_SIDE
     u = _unit("x", "a\n", "")
-    assert math.isinf(conflict_features(u)["imbalance_ratio"])
+    r = conflict_features(u)["imbalance_ratio"]
+    assert math.isfinite(r) and r == IMBALANCE_EMPTY_SIDE > 3.0
 
 
 def test_touches_definition_from_enclosing_symbol():

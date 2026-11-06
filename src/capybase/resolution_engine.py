@@ -78,7 +78,8 @@ from capybase.config import ModelConfig
 
 _log = logging.getLogger("capybase.resolution")
 from capybase.consensus import ConsensusReport, rank_by_consensus
-from capybase.langs import has_structural_tooling, is_c_family
+from capybase.langs import canonical_language, has_structural_tooling, is_c_family
+from capybase.numeric import finite_float
 
 PROMPT_RESOLVE = "resolve_text_block.v6"
 PROMPT_RETRY = "cegis_retry.v6"
@@ -1571,7 +1572,9 @@ def _fit_to_budget(
             _skeleton_block = cached_skeleton
         else:
             try:
-                if unit.language == "c":
+                # RR36-09 (RF-727 amended): canonical, like is_c_family
+                # above — a raw "C" routed a C file to the C++ scanner
+                if canonical_language(unit.language) == "c":
                     from capybase.adapters.c_skeleton import extract_skeleton
                 else:
                     from capybase.adapters.cpp_skeleton import extract_skeleton
@@ -5612,7 +5615,11 @@ class ResolutionEngine:
             assumptions=list(data.get("assumptions", [])),
             needs_human=needs_human,
             suspected_validator_error=bool(data.get("suspected_validator_error", False)),
-            self_reported_confidence=float(data.get("self_reported_confidence", 0.0)),
+            # RR36-03 (RF-723): finite-walled — a NaN rode into the consensus
+            # rank key, where NaN tuple comparisons degrade the documented
+            # highest-confidence order to enumeration order
+            self_reported_confidence=finite_float(
+                data.get("self_reported_confidence", 0.0), 0.0),
             # TECP: surface the API's per-token logprob signal onto the candidate
             # so the calibration seam can learn from model-side uncertainty.
             mean_token_entropy=resp.mean_token_entropy,

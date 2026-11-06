@@ -1570,10 +1570,13 @@ class VerifierModelValidator:
             )
         preserves_current = bool(data.get("preserves_current", True))
         preserves_replayed = bool(data.get("preserves_replayed", True))
-        try:
-            confidence = float(data.get("confidence", 0.0))
-        except (TypeError, ValueError):
-            confidence = 0.0
+        # RR36-02 (RF-723): the finite wall — a "nan" string (past any
+        # strict-decoder wall upstream) or a bare NaN token read NaN, and
+        # risk's `NaN >= threshold` is False: a budget-exhausted critic
+        # flag fell to accept instead of escalating. 0.0 keeps the
+        # documented low-confidence semantics honestly.
+        from capybase.numeric import finite_float
+        confidence = finite_float(data.get("confidence", 0.0), 0.0)
         preserves_both = preserves_current and preserves_replayed
         dropped = []
         if not preserves_current:

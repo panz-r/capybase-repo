@@ -23,6 +23,7 @@ the result -> all SATISFIED, bytes unchanged), determinism.
 from __future__ import annotations
 
 import hashlib
+from capybase.union_text import file_lines
 from dataclasses import dataclass
 from enum import Enum
 
@@ -121,8 +122,8 @@ def plan_transport(
                 blocking = Eligibility(
                     EligibilityKind.UNSUPPORTED,
                     EligibilityReason.FILE_MAPPING_UNSUPPORTED)
-        target_lines = (target_texts.get(group.new_path or src_path)
-                        or "").splitlines()
+        target_lines = file_lines(target_texts.get(group.new_path or src_path)
+                                  or "")
         # THE GROUP-LEVEL UNSUPPORTED CLASSES block BEFORE the change
         # loop: a binary-only (or mode-only, or empty-created) commit
         # has NO line changes, so the per-change gates would never fire
@@ -272,7 +273,12 @@ def materialize(
             return None
         if "\r" in target_text:
             return None  # non-uniform/CRLF endings: v0 refuses
-        target_lines = target_text.splitlines()
+        target_lines = file_lines(target_text)
+        # RR36-04's tripwire: the grid must round-trip the target byte-
+        # exactly, or the rejoin below would rewrite bytes no edit touched
+        if ("\n".join(target_lines)
+                + ("\n" if target_text.endswith("\n") else "")) != target_text:
+            return None
         changes = [ch for ch in fp.changes
                    if ch.eligibility.kind is EligibilityKind.APPLY]
         if not changes:

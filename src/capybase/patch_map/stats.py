@@ -181,6 +181,31 @@ def _add(target: dict[str, int], counts: dict[str, int]) -> None:
         target[kind] = target.get(kind, 0) + n
 
 
+def _counts(value) -> "dict[str, int] | None":
+    """RR36-08: a nested counts map — the RR23-24 guard checked only the
+    event and payload, and `or {}` handles FALSY wrong values only: a
+    truthy string/list (version skew, a torn write splicing two lines
+    into one valid object) crashed `.items()`/the sum and killed the
+    sweep for every session in the tree. Absent/falsy is legal ({});
+    a truthy non-dict is a TORN event (None: the caller counts one error
+    and skips, never inflating a denominator); non-int counts drop."""
+    if not value:
+        return {}
+    if not isinstance(value, dict):
+        return None
+    return {str(k): v for k, v in value.items()
+            if isinstance(v, int) and not isinstance(v, bool)}
+
+
+def _count(value) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) \
+        else 0
+
+
+def _label(value, default: str) -> str:
+    return str(value or default)[:40]
+
+
 def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
     """Fold one retained session dir (a `session/` dir holding
     journal.jsonl, optionally patch_map/ reports)."""
@@ -229,9 +254,18 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             stats.errors += 1
             continue
         if et == "patch_map":
+            kinds = _counts(payload.get("counts"))
+            if kinds is None:
+                stats.errors += 1
+                continue
             stats.series_commits += 1
-            _add(stats.series_kinds, payload.get("counts") or {})
+            _add(stats.series_kinds, kinds)
         elif et == "patch_map_conflict":
+            counts = _counts(payload.get("counts"))
+            elig = _counts(payload.get("eligibility_counts"))
+            if counts is None or elig is None:
+                stats.errors += 1
+                continue
             commit = str(payload.get("commit") or "")
             if commit in session_seen_conflicts:
                 continue  # the rescue's attempt + the shadow pass, and
@@ -239,11 +273,9 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
             session_seen_conflicts.add(commit)
             stats.seen_conflict_commits.add(commit)
             stats.conflicts += 1
-            counts = payload.get("counts") or {}
             _add(stats.conflict_kinds, counts)
             if _counts_all_unambiguous(counts):
                 stats.conflicts_unambiguous += 1
-            elig = payload.get("eligibility_counts") or {}
             _add(stats.conflicts_eligibility_kinds, elig)
             if elig and not elig.get("unsupported"):
                 stats.conflicts_supported += 1
@@ -252,13 +284,19 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
         elif et == "patch_map_rescued":
             stats.rescues += 1
         elif et == "patch_map_partial":
+            obligations = payload.get("obligations") or []
+            if not isinstance(obligations, list):
+                stats.errors += 1
+                continue
             commit = str(payload.get("commit") or "")
             if commit in session_seen_partials:
                 continue
             session_seen_partials.add(commit)
             stats.seen_partial_commits.add(commit)
             stats.partials += 1
-            for o in payload.get("obligations") or []:
+            for o in obligations:
+                if not isinstance(o, dict):
+                    continue
                 st = str(o.get("state") or "?")
                 stats.obligation_states[st] = \
                     stats.obligation_states.get(st, 0) + 1
@@ -266,24 +304,23 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
                 if via:
                     stats.obligation_via[str(via)] = \
                         stats.obligation_via.get(str(via), 0) + 1
-            total = ((payload.get("applies") or 0)
-                     + (payload.get("satisfied") or 0)
-                     + (payload.get("residuals") or 0))
+            residuals = _count(payload.get("residuals"))
+            total = (_count(payload.get("applies"))
+                     + _count(payload.get("satisfied")) + residuals)
             if total:
-                stats.residual_reductions.append(
-                    1.0 - (payload.get("residuals") or 0) / total)
+                stats.residual_reductions.append(1.0 - residuals / total)
         elif et == "patch_map_partial_declined":
-            reason = (payload.get("reason") or "unknown")[:40]
+            reason = _label(payload.get("reason"), "unknown")
             stats.partial_declines[reason] = \
                 stats.partial_declines.get(reason, 0) + 1
         elif et == "patch_map_residual":
-            v = str(payload.get("compose_verdict") or "?")
+            v = _label(payload.get("compose_verdict"), "?")
             stats.compose_verdicts[v] = \
                 stats.compose_verdicts.get(v, 0) + 1
         elif et == "candidate_generated":
             stats.model_calls += 1
         elif et == "patch_map_transport_skipped":
-            reason = (payload.get("reason") or "unknown")[:40]
+            reason = _label(payload.get("reason"), "unknown")
             stats.skip_reasons[reason] = \
                 stats.skip_reasons.get(reason, 0) + 1
         elif et == "patch_map_error":

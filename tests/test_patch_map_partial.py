@@ -99,7 +99,7 @@ def test_construct_partial_the_mixed_shape(tmp_path):
                   for ch in fp.changes
                   if ch.eligibility.kind.value == "blocked")
     results = construct_partial(
-        plan, tt, {res_id: ("y = 42",)})
+        plan, tt, {("f.py", res_id): ("y = 42",)})
     assert results is not None
     assert results["f.py"] == "h1\nX = 10\nmid\ny = 42\ntail\n"
 
@@ -116,7 +116,7 @@ def test_construct_declines_unknown_target_text(tmp_path):
     res_id = next(ch.change_id for fp in plan.files
                   for ch in fp.changes
                   if ch.eligibility.kind.value == "blocked")
-    assert construct_partial(plan, {}, {res_id: ("y = 42",)}) is None
+    assert construct_partial(plan, {}, {("f.py", res_id): ("y = 42",)}) is None
 
 
 def test_match_residual_units_exact_and_mismatch():
@@ -131,7 +131,7 @@ def test_match_residual_units_exact_and_mismatch():
     m = match_residual_units(
         ev, [unit("u0", "x = 1\n", "X = 10\n"),
              unit("u1", "y = 99\n", "Y = 20\n")])
-    assert m == {"f.py:replace:1": "u1"}
+    assert m == {(None, "f.py:replace:1"): "u1"}  # RR36-07 keys
     # granularity mismatch: no unit matches exactly -> decline
     assert match_residual_units(
         ev, [unit("u0", "y = 99\nextra\n", "Y = 20\n")]) is None
@@ -190,7 +190,7 @@ def test_rr_n66_same_file_match_still_works():
     assert match_residual_units(
         ev, [unit("u_b", "b.py", "y = 99\n", "Y = 20\n"),
              unit("u_a", "a.py", "y = 99\n", "Y = 20\n")]) == {
-        "a.py:replace:1": "u_a"}
+        ("a.py", "a.py:replace:1"): "u_a"}
 
 
 def test_rr_n66_whole_file_units_never_match():
@@ -407,8 +407,8 @@ def _ledger_of(tmp_path, resolution=("y = 42",)):
         construct_partial,
         obligations_from_plan,
     )
-    ledger = obligations_from_plan(plan, {res_id: resolution}, mpp)
-    results = construct_partial(plan, tt, {res_id: resolution})
+    ledger = obligations_from_plan(plan, {("f.py", res_id): resolution}, mpp)
+    results = construct_partial(plan, tt, {("f.py", res_id): resolution})
     return ledger, results, tt
 
 
@@ -683,10 +683,12 @@ def test_rr14_02_refined_sides_match_residual_triples():
     # victim: markers carry common flanks; the triple is the refined view
     assert match_residual_units(ev, [unit(
         "u1", "ctx\ny = 99\nctx2\n", "ctx\nY = 20\nctx2\n",
-        refined=("y = 99\n", "", "Y = 20\n"))]) == {"f.py:replace:1": "u1"}
+        refined=("y = 99\n", "", "Y = 20\n"))]) == {
+            ("f.py", "f.py:replace:1"): "u1"}
     # control: the raw exact match (no refinement) is unchanged
     assert match_residual_units(
-        ev, [unit("u1", "y = 99\n", "Y = 20\n")]) == {"f.py:replace:1": "u1"}
+        ev, [unit("u1", "y = 99\n", "Y = 20\n")]) == {
+            ("f.py", "f.py:replace:1"): "u1"}
     # control: a triple matching NEITHER raw nor refined still declines
     assert match_residual_units(ev, [unit(
         "u1", "other\n", "OTHER\n", refined=("y = 99\n", "", "nope\n"))
@@ -984,7 +986,7 @@ def test_rr17_21_a_multiline_rep_declines_fail_closed(tmp_path):
                   for ch in fp.changes
                   if ch.eligibility.kind.value == "blocked")
     results = construct_partial(
-        plan, tt, {res_id: ("y = 1\nz = 2",)})
+        plan, tt, {("f.py", res_id): ("y = 1\nz = 2",)})
     assert results is None
 
 

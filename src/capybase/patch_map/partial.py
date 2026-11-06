@@ -29,6 +29,7 @@ from capybase.patch_map.eligibility import (
     EligibilityReason,
 )
 from capybase.patch_map.residual import RESIDUAL_REASONS
+from capybase.union_text import file_lines
 from capybase.patch_map.transport import TransportPlan
 
 #: The change kinds that keep the whole-commit path: UNSUPPORTED, and
@@ -85,12 +86,12 @@ def account(plan: TransportPlan) -> PartialAccounting:
 def construct_partial(
     plan: TransportPlan,
     target_texts: dict[str, str],
-    residual_lines: dict[str, tuple[str, ...]],
+    residual_lines: dict[tuple, tuple[str, ...]],
 ) -> dict[str, str] | None:
     """The whole-commit reconstruction from pristine T.
 
-    ``residual_lines`` maps each residual change_id to its resolver-
-    provided resolution lines. Returns ``{path: new_text}`` or None on
+    ``residual_lines`` maps each residual ``(path, change_id)`` to its
+    resolver-provided resolution lines (RR36-07: never a bare id). Returns ``{path: new_text}`` or None on
     ANY violation: an unknown target text, a residual without a
     resolution, colliding spans (two participating regions overlapping,
     or two insertions at one boundary), or a failed re-verification.
@@ -109,7 +110,7 @@ def construct_partial(
             elif k is EligibilityKind.SATISFIED:
                 continue
             elif ch.eligibility.reason in RESIDUAL_REASONS:
-                rep = residual_lines.get(ch.change_id)
+                rep = residual_lines.get((fp.path, ch.change_id))
                 if rep is None:
                     return None  # a residual without a resolution
                 edits.append((ch.target_span.start, ch.target_span.end,
@@ -123,7 +124,9 @@ def construct_partial(
             return None
         if "\r" in text:
             return None  # CRLF: v0 refuses (the materializer's rule)
-        t_lines = text.splitlines()
+        t_lines = file_lines(text)  # RR36-04: the transport's axis
+        if "\n".join(t_lines) + ("\n" if text.endswith("\n") else "") != text:
+            return None  # the grid must round-trip byte-exactly
         # RR25-11: a span outside the file is corrupt, not EOF-
         # clamped — Python slicing silently clamps t_lines[0:98] on
         # a 2-line file, both the walk and _verify reproduce the
@@ -184,7 +187,7 @@ def construct_partial(
         out.extend(t_lines[pos - 1:])
         # the independent re-verification (never trust the walk)
         new_text = "\n".join(out) + ("\n" if text.endswith("\n") else "")
-        n_lines = new_text.splitlines()
+        n_lines = file_lines(new_text)
         if not _verify(t_lines, n_lines, edits):
             return None
         results[fp.path] = new_text
@@ -214,7 +217,8 @@ def _verify(
     return expected == n_lines
 
 
-def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
+def match_residual_units(evidence: list[dict],
+                         units) -> dict[tuple, str] | None:
     """Correspondence between residual triples and git-derived units
     (P17b's wiring helper): a triple matches a unit of ITS OWN FILE —
     path agreement first (RR-N-66: the old content-only matching let a
@@ -227,8 +231,16 @@ def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
     triple has no unique match — the granularity escape hatch (a unit
     covering two changes, a change spanning part of a unit): the
     caller declines to the resolver's own file, which is always
-    correct."""
-    by_unit: dict[str, list[str]] = {}
+    correct.
+
+    RR36-07 (RF-726): keyed ``(path, change_id)`` — RR28-13/RR25-30's
+    law at the join itself. change_ids embed the SOURCE path, so two
+    groups sharing one (a rename away + a re-creation at the old path)
+    mint the same id for different TARGET files; the flat inversion
+    kept the last writer, the other file's unit read unmatched, and the
+    only thing between that and a cross-file splice was the caller's
+    completeness check, which states a different law."""
+    by_unit: dict[str, list[tuple]] = {}
     for e in evidence:
         epath = e.get("path")
         matched = None
@@ -238,8 +250,8 @@ def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
                            # localized span cannot hold it
             if epath is not None and getattr(u, "path", None) != epath:
                 continue  # never cross-match across files
-            cur = tuple((u.current.text or "").splitlines())
-            rep = tuple((u.replayed.text or "").splitlines())
+            cur = tuple(file_lines(u.current.text or ""))
+            rep = tuple(file_lines(u.replayed.text or ""))
             if cur == tuple(e["current"]) and rep == tuple(e["replayed"]):
                 matched = u.unit_id
                 break
@@ -250,18 +262,18 @@ def match_residual_units(evidence: list[dict], units) -> dict[str, str] | None:
             # the raw marker text. Order is (current, base, replayed).
             refined = getattr(u, "refined_sides", None)
             if refined is not None:
-                cur_ref = tuple((refined[0] or "").splitlines())
-                rep_ref = tuple((refined[2] or "").splitlines())
+                cur_ref = tuple(file_lines(refined[0] or ""))
+                rep_ref = tuple(file_lines(refined[2] or ""))
                 if cur_ref == tuple(e["current"]) and \
                         rep_ref == tuple(e["replayed"]):
                     matched = u.unit_id
                     break
         if matched is None:
             return None
-        by_unit.setdefault(matched, []).append(e["change_id"])
+        by_unit.setdefault(matched, []).append((epath, e["change_id"]))
     if any(len(ids) > 1 for ids in by_unit.values()):
         return None  # one unit, two regions: granularity mismatch
-    return {cid: uid for uid, cids in by_unit.items() for cid in cids}
+    return {key: uid for uid, keys in by_unit.items() for key in keys}
 
 
 # ---------------------------------------------------------------------------
@@ -299,7 +311,7 @@ class PatchObligation:
 
 def obligations_from_plan(
     plan: TransportPlan,
-    residual_lines: dict[str, tuple[str, ...]],
+    residual_lines: dict[tuple, tuple[str, ...]],
     mapped_by_path: dict[str, list] | None = None,
 ):
     """The ledger for one plan, or None when any change is blocking
@@ -325,7 +337,7 @@ def obligations_from_plan(
                 state = ObligationState.SATISFIED
                 rep = ch.postimage
             elif ch.eligibility.reason in RESIDUAL_REASONS:
-                rep = residual_lines.get(ch.change_id)
+                rep = residual_lines.get((fp.path, ch.change_id))
                 if rep is None:
                     return None
                 state = ObligationState.RESOLVED_RESIDUAL
@@ -381,7 +393,7 @@ def verify_accounting(
         return False
     if "\r" in t_text:
         return False
-    t_lines = t_text.splitlines()
+    t_lines = file_lines(t_text)
     # RR25-11: span bounds against the real file (see the twin law
     # in construct_partial) and the SATISFIED pre-state — a
     # SATISFIED obligation's claim is that T ALREADY held its
@@ -452,12 +464,12 @@ def verify_accounting(
         expected.extend(rep)
         pos = hi + 1
     expected.extend(t_lines[pos - 1:])
-    if expected != final_text.splitlines():
+    if expected != file_lines(final_text):
         return False
     if t_text.endswith("\n") != final_text.endswith("\n"):
         return False
     # belt: each obligation's replacement is present in the final text
-    final_lines = final_text.splitlines()
+    final_lines = file_lines(final_text)
     for o in obligations:
         if o.replacement and not _contains_block(final_lines, o.replacement):
             return False

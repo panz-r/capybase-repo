@@ -1906,6 +1906,13 @@ def compute_severity(unit: "ConflictUnit") -> str:
     return "medium"
 
 
+#: The finite stand-in for "one side is empty" in ``imbalance_ratio`` —
+#: larger than any real ratio (sides are line counts), so every threshold
+#: consumer (``> 3.0`` rewrite-vs-edit, ``<= 2.0`` stable-token) keeps
+#: inf's verdicts while serializers and statistics stay finite.
+IMBALANCE_EMPTY_SIDE = 1e9
+
+
 def conflict_features(unit: ConflictUnit) -> dict[str, float | int | str | bool]:
     """Flatten a conflict's characteristics into a stable feature vector.
 
@@ -1937,10 +1944,12 @@ def conflict_features(unit: ConflictUnit) -> dict[str, float | int | str | bool]
     rep_n = sum(1 for ln in rep if ln.strip())
     bal = float(_balance(unit))
     # imbalance_ratio: how many times larger the bigger side is (>=1.0). 1.0 =
-    # balanced; large = one side dominates (the §4.2 LLM-favored regime). Inf
-    # when one side is empty, clamped to a finite sentinel for feature hygiene.
+    # balanced; large = one side dominates (the §4.2 LLM-favored regime). One
+    # side empty reads IMBALANCE_EMPTY_SIDE — a finite sentinel for feature
+    # hygiene (RR36-05: the comment promised the clamp the code never did;
+    # raw inf reached the calibration vector, safe only by comparison luck).
     if min(cur_n, rep_n) == 0:
-        imbalance = float("inf")
+        imbalance = IMBALANCE_EMPTY_SIDE
     else:
         imbalance = max(cur_n, rep_n) / min(cur_n, rep_n)
 

@@ -292,7 +292,7 @@ def unit_body_fingerprint(body: str, *, lang: str | None = None) -> str:
     # (def foo(): return 1\n) correctly yields the inline body content as
     # ``rest``, not an empty string. This keeps the fingerprint consistent with
     # entity_body_content (which uses the same split).
-    _, rest = _raw_header_body_split(body)
+    _, rest = _raw_header_body_split(body, lang=lang)
     norm = normalize_body(rest, lang=lang)
     # Count MEANINGFUL lines (non-blank, non-comment) so adding a comment line
     # doesn't perturb the digest — the fingerprint is stable under comment
@@ -585,6 +585,20 @@ def _update_triple_quote_state(raw: str, open_triple: str | None) -> str | None:
         # If a string is open, look for its closer; everything until then is string content.
         if state is not None:
             idx = raw.find(state, i)
+            # RR36-06: the closer is escape-aware — `\"""` inside the string
+            # is an escaped quote plus two quotes, not a closer (an ODD
+            # backslash run before the marker; the raw-string rule
+            # _advance_string_comment models for Family A). The escape-blind
+            # find false-closed there, the REAL closer then opened a phantom
+            # string, and the rest of the file was swallowed (silent tail
+            # loss — parse_file never raises).
+            while idx > 0:
+                k = idx
+                while k > 0 and raw[k - 1] == "\\":
+                    k -= 1
+                if (idx - k) % 2 == 0:
+                    break
+                idx = raw.find(state, idx + 1)
             if idx < 0:
                 # Closer not on this line — string continues.
                 return state
@@ -3995,7 +4009,14 @@ def parse_file(
     family = detect_family(language, path)
     if family is None:
         return None
-    lang = language_for_family_member(language, path) or language
+    # RR36-09 (RF-727): ONE canonicalization at the entry — the catalog
+    # ships aliases INSIDE the family map, so language_for_family_member
+    # returned "golang"/"py" verbatim and every raw gate downstream
+    # (eleven `== "go"`, the Family-B comment skip) silently failed:
+    # interface methods vanished, comments became scope boundaries
+    from capybase.langs import canonical_language
+    lang = (canonical_language(language_for_family_member(language, path)
+                               or language) or language)
     try:
         if family == FAMILY_B:
             return parse_family_b(source, lang)
@@ -4228,26 +4249,99 @@ def _scope_opener_colon(line: str) -> int:
     return -1
 
 
-def _raw_header_body_split(body: str) -> tuple[str, str]:
-    """Split body text into raw (header, rest) — no normalization applied.
+_NOISE_STR_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+_NOISE_ANNOT_RE = re.compile(r"@[\w.\[\]:]+\s*")
 
-    The structural skeleton shared by every header/body split: multi-line
-    bodies split at the first line; one-liner bodies split at the scope opener
-    (``{`` for Family A, ``:`` at depth 0 for Family B) so an inline body isn't
-    folded into the header. Callers normalize the two halves their own way
-    (rename detection strips comments; change detection preserves them).
-    """
-    body = body or ""
-    if not body:
-        return "", ""
-    lines = body.split("\n")
-    # A one-liner body with a trailing newline splits into [line, ""] — treat
-    # it as a single-line body (split at the scope opener) so the inline body
-    # content isn't lost. Only genuinely multi-line bodies (>1 non-empty line)
-    # take the multi-line path.
-    if len(lines) > 1 and any(ln.strip() for ln in lines[1:]):
-        return lines[0], "\n".join(lines[1:])
-    line = lines[0]
+
+def _bracket_delta(line: str) -> int:
+    t = _NOISE_STR_RE.sub("", line)
+    return (sum(t.count(c) for c in "([{")
+            - sum(t.count(c) for c in ")]}"))
+
+
+def _noise_group(s: str, opener: str) -> bool:
+    """True when ``s`` (stripped) is an annotation-shaped line: ``opener``
+    then a name, then optionally ONE bracket group that is either unclosed
+    (it continues on later lines) or closed with nothing after it. Text
+    after the group means the declaration shares the line (``[Obsolete]
+    public int Foo()``, ObjC ``@property (nonatomic) int x;``) — not noise."""
+    if opener == "@":
+        m = _NOISE_ANNOT_RE.match(s)
+        if not m:
+            return False
+        rest = s[m.end():]
+    else:
+        rest = s
+    if not rest or rest.startswith(("#", "//")):
+        return True
+    if rest[0] not in "([":
+        return False
+    depth = 0
+    t = _NOISE_STR_RE.sub(lambda mm: "_" * len(mm.group(0)), rest)
+    for i, ch in enumerate(t):
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+            if depth == 0:
+                tail = rest[i + 1:].strip()
+                return not tail or tail.startswith(("#", "//"))
+    return True  # unclosed: the group continues on the next line(s)
+
+
+def declaration_line_index(lines: list[str], lang: str | None = None) -> int:
+    """The index of the DECLARATION line in a unit body's lines.
+
+    RR36-10 (RF-728 leg 1): bodies deliberately start ABOVE the declaration
+    — Family B at the decorator (``start = pending_decorator_start``),
+    Family A at its attribute/annotation rows — so "the header is
+    ``lines[0]``" put ``@property`` in the header and ``def foo`` (the name)
+    in the "body", and every decorated rename went invisible to all three
+    rename cores. The position is re-derived from the element's own SHAPE:
+    leading decorators/annotations (with bracket-balanced continuation),
+    Rust/PHP ``#[...]`` attributes, C# ``[...]`` attribute lines, comment
+    lines and blank lines are skipped. 0 when nothing is skipped — and when
+    everything would be (no declaration found: today's first-line read)."""
+    from capybase.langs import canonical_language
+
+    lg = canonical_language(lang) or "python"
+    hash_comments = lg in ("python", "ruby")
+    i, n = 0, len(lines)
+    while i < n:
+        s = lines[i].strip()
+        if not s:
+            i += 1
+            continue
+        if s.startswith(("#[", "#![")):
+            opener = "#["
+        elif s.startswith("@"):
+            opener = "@"
+        elif s.startswith("[") and lg == "csharp":
+            opener = "["
+        elif hash_comments and s.startswith("#"):
+            i += 1
+            continue
+        elif not hash_comments and s.startswith("//"):
+            i += 1
+            continue
+        elif not hash_comments and s.startswith("/*"):
+            while i < n and "*/" not in lines[i]:
+                i += 1
+            i += 1
+            continue
+        else:
+            break
+        if not _noise_group(s if opener != "#[" else s[s.index("["):], opener):
+            break
+        depth = _bracket_delta(s)
+        i += 1
+        while depth > 0 and i < n:
+            depth += _bracket_delta(lines[i])
+            i += 1
+    return i if i < n else 0
+
+
+def _split_decl_one_liner(line: str) -> tuple[str, str]:
     brace = _scope_opener_brace(line)
     if brace >= 0:
         header = line[: brace + 1]
@@ -4266,6 +4360,41 @@ def _raw_header_body_split(body: str) -> tuple[str, str]:
     return line, ""
 
 
+def _raw_header_body_split(body: str, *,
+                           lang: str | None = None) -> tuple[str, str]:
+    """Split body text into raw (header, rest) — no normalization applied.
+
+    The structural skeleton shared by every header/body split: the header
+    is the DECLARATION line (:func:`declaration_line_index` — decorators,
+    attributes and comment lines above it stay in ``rest``, so a decorator
+    edit is a body change and a decorated rename is a header change);
+    multi-line declarations split there; one-liner declarations split at the
+    scope opener (``{`` for Family A, ``:`` at depth 0 for Family B) so an
+    inline body isn't folded into the header. A body that begins AT its
+    declaration splits exactly as before (nothing is skipped). Callers
+    normalize the two halves their own way (rename detection strips
+    comments; change detection preserves them).
+    """
+    body = body or ""
+    if not body:
+        return "", ""
+    lines = body.split("\n")
+    d = declaration_line_index(lines, lang)
+    if d:
+        noise, after = lines[:d], lines[d + 1:]
+        if any(ln.strip() for ln in after):
+            return lines[d], "\n".join(noise + after)
+        header, inline = _split_decl_one_liner(lines[d])
+        return header, "\n".join(noise + [inline])
+    # A one-liner body with a trailing newline splits into [line, ""] — treat
+    # it as a single-line body (split at the scope opener) so the inline body
+    # content isn't lost. Only genuinely multi-line bodies (>1 non-empty line)
+    # take the multi-line path.
+    if len(lines) > 1 and any(ln.strip() for ln in lines[1:]):
+        return lines[0], "\n".join(lines[1:])
+    return _split_decl_one_liner(lines[0])
+
+
 def split_header_body(body: str, *, lang: str | None = None) -> tuple[str, str]:
     """Split a unit's body text into (header, rest), comment-stripped.
 
@@ -4280,7 +4409,7 @@ def split_header_body(body: str, *, lang: str | None = None) -> tuple[str, str]:
     ``lang`` selects the comment marker (``//`` for Family-A, ``#`` for
     Python/Ruby); defaults to Python.
     """
-    header, rest = _raw_header_body_split(body)
+    header, rest = _raw_header_body_split(body, lang=lang)
     return _normalize_header(header), normalize_body(rest, lang=lang)
 
 
@@ -4419,17 +4548,30 @@ def detect_renames_2way(
     renames: dict = {}
     removed: set = set()
     consumed_base_ids: set = set()
+
+    def _record(e, base_match) -> None:
+        renames[e.identity] = base_match.identity
+        removed.add(base_match.identity)
+        consumed_base_ids.add(base_match.identity)
+
+    # RF-728 leg 2: TWO passes, order-independent. The exact body-content
+    # match is the primary, high-precision signal, so EVERY side entity's
+    # exact match is taken before the fuzzy leg may consume a base — the old
+    # single greedy pass let a near-copy listed earlier take the base a later
+    # entity matched EXACTLY (the reported rename flipped with declaration
+    # order). The fuzzy leg then ranks the whole remaining candidate grid
+    # best-Jaccard-first (ties: side order, then base order).
+    candidates = []  # side entities eligible for pairing, with content
     for e in side_units:
         # An unchanged/modified side entity (identity-matches a base) is never a
         # rename candidate. Skipping it here means its body can't be mis-paired
         # to a DIFFERENT base that shares the same body content.
         if e.identity in side_identities_matched:
             continue
-        content = entity_body_content(e.body, lang=lang)
+        candidates.append((e, entity_body_content(e.body, lang=lang)))
+    for e, content in candidates:
         # 1) Exact body-content match (the primary, high-precision signal).
-        key = (e.kind, content)
-        base_match = None
-        for cand in base_by_content.get(key, []):
+        for cand in base_by_content.get((e.kind, content), []):
             if cand.identity in consumed_base_ids:
                 continue
             if cand.identity == e.identity:
@@ -4440,52 +4582,44 @@ def detect_renames_2way(
                 continue
             # Substantial-body guard: empty/comment-only bodies normalize to
             # trivially-short content (e.g. ``}``), so two unrelated stub
-            # functions would falsely pair. Require either a name similarity
-            # above the threshold or a body long enough to be meaningful.
+            # functions would falsely pair.
             if not _confirms_rename(cand, e, content):
                 continue
-            base_match = cand
+            _record(e, cand)
             break
-        if base_match is None:
-            base_match = None
-        # 2) Jaccard fallback: a rename that also edited the body. Only when no
-        # exact match fired and fuzzy matching is enabled.
-        if base_match is None and fuzzy_body_threshold is not None and content:
-            tk = frozenset(content.split())
-            best: tuple[float, object] | None = None
-            for bkey, oks_list in base_body_tokens.items():
-                if bkey[0] != e.kind:
+    if fuzzy_body_threshold is None:
+        return renames, removed
+    # 2) Jaccard fallback: a rename that also edited the body — only for
+    # side entities with no exact match, over still-unconsumed bases.
+    grid = []
+    for si, (e, content) in enumerate(candidates):
+        if e.identity in renames or not content \
+                or len(content) < _RENAME_SUBSTANTIAL_BODY_MIN:
+            continue
+        tk = frozenset(content.split())
+        bi = 0
+        for bkey, oks_list in base_body_tokens.items():
+            if bkey[0] != e.kind:
+                continue
+            # oks_list is a list of token-sets (one per dup-bodied base).
+            for oks, b_unit in zip(oks_list, base_by_content.get(bkey, [])):
+                bi += 1
+                # Old name must be gone from this side (renamed away, not copied).
+                if b_unit.name in side_names_by_kind.get(e.kind, set()):
                     continue
-                # oks_list is now a list of token-sets (one per dup-bodied base).
-                base_cands = base_by_content.get(bkey, [])
-                for oks, b_unit in zip(oks_list, base_cands):
-                    if b_unit.identity in consumed_base_ids:
-                        continue
-                    # Old name must be gone from this side (renamed away, not copied).
-                    if b_unit.name in side_names_by_kind.get(e.kind, set()):
-                        continue
-                    inter = len(tk & oks)
-                    union = len(tk | oks)
-                    if union == 0:
-                        continue
-                    j = inter / union
-                    if (
-                        j >= fuzzy_body_threshold
-                        and len(content) >= _RENAME_SUBSTANTIAL_BODY_MIN
-                        and (best is None or j > best[0])
-                    ):
-                        best = (j, b_unit)
-            if best is not None:
-                base_match = best[1]
-        if base_match is None:
+                union = len(tk | oks)
+                if union == 0:
+                    continue
+                j = len(tk & oks) / union
+                if j >= fuzzy_body_threshold:
+                    grid.append((-j, si, bi, e, b_unit, content))
+    for _negj, _si, _bi, e, b_unit, content in sorted(
+            grid, key=lambda g: (g[0], g[1], g[2])):
+        if e.identity in renames or b_unit.identity in consumed_base_ids:
             continue
-        if base_match.identity in consumed_base_ids:
+        if not _confirms_rename(b_unit, e, content):
             continue
-        if not _confirms_rename(base_match, e, content):
-            continue
-        renames[e.identity] = base_match.identity
-        removed.add(base_match.identity)
-        consumed_base_ids.add(base_match.identity)
+        _record(e, b_unit)
     return renames, removed
 
 

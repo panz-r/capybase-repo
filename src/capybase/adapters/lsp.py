@@ -424,6 +424,8 @@ def runner_for(language: str | None, *, config: "LspConfig | None" = None) -> Ls
     config flags). Returning a runner does not guarantee the tool is installed
     — the runner reports ``checked=False`` if the binary is missing at run time.
     """
+    from capybase.langs import canonical_language
+    language = canonical_language(language)  # RR36-09: "py"/"rs" aliases
     if language == "python":
         path = (config.pyright_path if config else "pyright")
         return PyrightRunner(path)

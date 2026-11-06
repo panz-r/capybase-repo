@@ -3521,11 +3521,12 @@ def _safe_conf(value) -> float:
 
     The 4B intermittently returns an empty string (axum-0021: one repeat
     died on float(''), flipping a sim-1.0 case to majority-ESCALATE).
-    Unparseable confidence is a low-confidence answer, never a crash."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
+    Unparseable confidence is a low-confidence answer, never a crash.
+    RR36-02's sweep (RF-723): NaN/inf/bool are unparseable too — a "nan"
+    passed every `conf < 0.70` decline gate (NaN compares False) and the
+    adjudication ACTED as confident."""
+    from capybase.numeric import finite_float
+    return finite_float(value, 0.0)
 
 
 def _json_decision_footer(schema: str) -> str:
@@ -15131,9 +15132,10 @@ class Orchestrator(_JuryPipelineMixin):
                                    "reason": "unmatched_unit"},
                                   self.step)
                 return
-            residual_lines = {
-                cid: tuple(cand_by_unit[uid].resolved_text.splitlines())
-                for cid, uid in match.items()}
+            from capybase.union_text import file_lines as _fl
+            residual_lines = {  # RR36-07 keys; RR36-04's axis
+                key: tuple(_fl(cand_by_unit[uid].resolved_text))
+                for key, uid in match.items()}
             results = construct_partial(
                 plan, cache["target_texts"], residual_lines)
             if results is None:
@@ -15203,7 +15205,8 @@ class Orchestrator(_JuryPipelineMixin):
             def _ob_row(o):
                 row = {"id": o.obligation_id, "state": o.state.value}
                 if o.state.value == "resolved_residual":
-                    cand = cand_by_unit.get(match.get(o.obligation_id))
+                    cand = cand_by_unit.get(
+                        match.get((o.path, o.obligation_id)))
                     if cand is not None and getattr(cand,
                                                     "provenance", ""):
                         row["via"] = cand.provenance
@@ -28258,7 +28261,7 @@ attach_brief_advisory(prompt, _brief, _window)
              "rep_bytes": len(rep), "base_bytes": len(base)},
             step_index=self.step, path=unit.path,
             unit_id=unit.unit_id)
-        if adj is None or float(adj.get("confidence", 0.0)) < 0.70:
+        if adj is None or _safe_conf(adj.get("confidence", 0.0)) < 0.70:
             return None
         from capybase.conflict_model import CandidateResolution
         choice = str(adj.get("choice", "")).strip().lower()
@@ -34770,7 +34773,7 @@ attach_brief_advisory(prompt, _brief, _window)
             side_failures=side_failures,
             composed_failures=composed_failures)
         outcome = "kept"
-        if adj is None or float(adj.get("confidence", 0.0)) < 0.70:
+        if adj is None or _safe_conf(adj.get("confidence", 0.0)) < 0.70:
             outcome = "kept"  # unadjudicable / low confidence
         elif adj["choice"] == taken:
             outcome = "endorsed"
@@ -35189,7 +35192,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     path, language, base_text, sides)
                 if (_ws_adj is not None
                         and _ws_adj.get("choice") == "neither"
-                        and float(_ws_adj.get("confidence", 0.0))
+                        and _safe_conf(_ws_adj.get("confidence", 0.0))
                         >= ADJUDICATION_CONFIDENCE_FLOOR):
                     self.journal.emit(
                         "midband_subsumption_neither",
@@ -35695,7 +35698,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 path, language, base_text, sides, ok_side)
             adj_info = adj
             if (adj is not None and adj.get("verdict") == "superseded"
-                    and float(adj.get("confidence", 0.0)) >= 0.70):
+                    and _safe_conf(adj.get("confidence", 0.0)) >= 0.70):
                 choice, via = ok_side, "subsumption_adjudication"
             self.journal.emit(
                 "whole_side_repair_adjudication",

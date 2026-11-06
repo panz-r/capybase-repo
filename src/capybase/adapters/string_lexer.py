@@ -848,6 +848,9 @@ def _walk_string_comment_states(
     comments, f-string interpolation braces, raw-string hash counts, C++
     raw delimiters, lifetimes vs char literals.
     """
+    if lang:  # RR36-09: the nested-block gate below compares canonical
+        from capybase.langs import canonical_language
+        lang = canonical_language(lang)
     n = len(text)
     slash = _lang_uses_slash_comments(lang)
     hash_c = not slash

@@ -19,6 +19,7 @@ from __future__ import annotations
 import re
 
 from capybase.patch_map.types import ChangeGroup, ChangeOp, HunkChange, Span
+from capybase.union_text import file_lines
 
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
@@ -86,6 +87,13 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
     i_start: int | None = None
     i_lines: list[str] = []
     src_line = tgt_line = 0
+    # RR36-01 (RF-725): file-header spellings are headers ONLY before the
+    # group's first @@. Inside a hunk a deleted `-- x` reads "--- x" and an
+    # added `++ y` reads "+++ y" — the header arms overwrote old_path /
+    # new_path, dropped the line, and skipped the counter, shifting every
+    # later span in the hunk (the first of this file's prefix surprises —
+    # RR16-25/RR21-19/RR22-26/RR18-47 — that corrupts instead of raising).
+    seen_hunk = False
 
     def end_group() -> None:
         nonlocal group, hunk_changes
@@ -110,10 +118,11 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             hunk_changes.append(ch)
         d_start, d_lines, i_start, i_lines = None, [], None, []
 
-    for raw_line in raw.splitlines():
+    for raw_line in file_lines(raw):
         line = raw_line.rstrip("\n")
         if line.startswith("diff --git "):
             end_group()
+            seen_hunk = False
             group = {"old_path": None, "new_path": None, "binary": False,
                      "created": False, "deleted": False}
             # fallback paths from the header — BINARY diffs never emit
@@ -152,6 +161,7 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             continue  # preamble (the commit oid line diff-tree prints)
         if line.startswith("@@ "):
             _end_hunk()
+            seen_hunk = True
             m = _HUNK.match(line)
             if not m:
                 raise ValueError(f"malformed hunk header: {line!r}")
@@ -171,17 +181,19 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             if m.group(4) == "0":
                 tgt_line += 1
             continue
-        if line.startswith("--- "):
+        if seen_hunk:
+            pass  # body lines below — no header arm may claim them
+        elif line.startswith("--- "):
             p = line[4:].strip()
             group["old_path"] = None if p == "/dev/null" else _strip_prefix(p)
             continue
-        if line.startswith("+++ "):
+        elif line.startswith("+++ "):
             p = line[4:].strip()
             group["new_path"] = None if p == "/dev/null" else _strip_prefix(p)
             group["created"] = group["old_path"] is None
             group["deleted"] = group["new_path"] is None
             continue
-        if line.startswith("new file mode "):
+        elif line.startswith("new file mode "):
             group["created"] = True
             # RR22-26: a ZERO-BYTE creation emits no ---/+++ lines at
             # all, so the header-derived old_path stayed populated and
@@ -190,7 +202,7 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
             # existed in the old tree.
             group["old_path"] = None
             continue
-        if line.startswith("deleted file mode "):
+        elif line.startswith("deleted file mode "):
             group["deleted"] = True
             group["new_path"] = None   # RR22-26: the symmetric leg
             continue
@@ -198,12 +210,12 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
         # commit's 'new mode 100755' fell through every check to the
         # ValueError, crashing patch parsing (and the whole rebase
         # step) on any permission-change commit.
-        if line.startswith(("old mode ", "new mode ", "similarity index ",
+        elif line.startswith(("old mode ", "new mode ", "similarity index ",
                             "dissimilarity index ", "rename from ",
                             "rename to ", "copy from ", "copy to ",
                             "index ")):
             continue
-        if line.startswith("Binary files") or line == "GIT binary patch":
+        elif line.startswith("Binary files") or line == "GIT binary patch":
             group["binary"] = True
             continue
         if line.startswith("\\ No newline at end of file"):
