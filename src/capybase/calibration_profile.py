@@ -166,9 +166,12 @@ class PromptProfileSection:
     global, not a config field). Independent from capability/quality/retrieval
     so re-running ``calibrate`` never disturbs the embedding floor, etc.
 
-    A bad value degrades to the default (the prompt profile's ``from_dict``
-    ignores unknown values), so there are no load-bearing knobs that can break
-    resolution — ``problems()`` is always empty, matching the retrieval section.
+    RR34-28 (doc-truth): the STRICT contract — ``PromptProfile.from_dict``
+    RAISES on unknown axes, and a missing/invalid prompt section fails the
+    whole ``ModelProfile.from_dict`` load (fatal-at-load, not
+    degrade-to-default; the old docstring asserted the opposite failure
+    mode). ``problems()`` staying empty guards the remaining axes — the
+    prompt section's correctness is enforced by the loader itself.
     """
 
     profile: PromptProfile = field(default_factory=lambda: DEFAULT_PROFILE)

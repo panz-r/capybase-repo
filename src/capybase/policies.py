@@ -95,6 +95,14 @@ class RepairPolicy(DomainPolicy):
 
     def decide_keys(self, fabric, keys, *,
                     current: dict | None = None) -> Decision:
+        # RR34-40: the vacuous face its two siblings carry
+        # (ObligationPolicy's NO_OBLIGATIONS, CausalPolicy's
+        # NO_ASSERTIONS — RR16-40's law) — a zero-claim replay face
+        # read UNVERIFIED/"unknown-or-contested"; unknown never
+        # authorizes either way (fail-closed), but the label lied.
+        if not keys:
+            return self._decision("NO_CLAIMS", keys, (),
+                                  "v1:no-claims")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
         if any(s == "REFUTED" for _k, s in states):
@@ -288,6 +296,11 @@ class PlannerPolicy(DomainPolicy):
             PREDICATE_FOR_PLAN_STATE[
                 ReplayObligationState.UNSUPPORTED],
         }
+        # RR34-40: the vacuous face (the siblings' law) — a
+        # zero-claim face read DEFERRED/"unknown-or-mixed".
+        if not keys:
+            return self._decision("NO_OBLIGATIONS", keys, (),
+                                  "v1:no-obligations")
         states = [(k, fabric.claim_state(k, current=current))
                   for k in keys]
         if any(s == "REFUTED" for _k, s in states):
@@ -331,6 +344,16 @@ class PlannerStrictPolicy(PlannerPolicy):
         from capybase.evidence_fabric import (
             ESTABLISHING_CLASSES, FRESH, POLARITY_SUPPORT, freshness,
         )
+        # RR34-39: the REFUTED arm FIRST — super()'s ladder names it
+        # RESCUE_DECLINED; the proof loop used to run before it, so
+        # an ALREADY_SATISFIED obligation whose claim was REFUTED
+        # and carried no upstream proof returned
+        # DEFERRED_TO_RESOLVER — the rule_path named a signal that
+        # did not decide (both outcomes deny rescue; the journal
+        # misattributed).
+        if any(fabric.claim_state(k, current=current) == "REFUTED"
+               for k in keys):
+            return super().decide_keys(fabric, keys, current=current)
         for k in satisfied_keys:
             # RR18-15: the proof test gates on ALL THREE semantic
             # axes — POLARITY (a contradicting upstream-check record

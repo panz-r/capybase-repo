@@ -1488,9 +1488,13 @@ class CentralInvestigator:
         self.client = client
         self.journal = journal
         self.graph = HypothesisGraph()
-        #: seed symbol -> chosen Correspondence (the registry; the
-        #: never-restart law's index)
-        self.registry: dict[str, Correspondence] = {}
+        #: (subject path, seed symbol) -> chosen Correspondence (the
+        #: registry; the never-restart law's index). RR34-24: keyed
+        #: by the PAIR — the bare-symbol key served unit B (net.cpp)
+        #: unit A's (io.cpp) accumulated answer for the same-named
+        #: seed and composed B's subject with A's chosen object
+        #: without re-investigation.
+        self.registry: dict[tuple[str, str], Correspondence] = {}
         self.unit_states: dict[str, SeatState] = {}
         self._file_briefs: dict[str, str] = {}
         #: C2: recent counterexample signals per path — the next
@@ -1707,7 +1711,7 @@ class CentralInvestigator:
             return ""
         uncertainty = uncertainty_phrase(seed, symbol)
         cached_branch = False
-        chosen = self.registry.get(symbol)
+        chosen = self.registry.get((subject_path, symbol))
         if chosen is not None:
             cached_branch = True
             # NEVER RESTART: the registry serves the accumulated
@@ -1800,7 +1804,7 @@ class CentralInvestigator:
                 if c.chosen_by == DECISION:
                     # (a CONTRADICTED choice carries DECISION_CONTRADICTED,
                     # which fails this equality — no registry entry)
-                    self.registry[symbol] = c
+                    self.registry[(subject_path, symbol)] = c
                 # every correspondence composes into the SHARED graph
                 self._compose(subject_path, symbol, c)
         strategy = None
@@ -2038,7 +2042,13 @@ class CentralInvestigator:
         # that way would UN-REFUTE itself in the shared graph. Drop
         # every registry entry whose subject re-enters successor search.
         for reentry in revision.successor_reentry:
-            self.registry.pop(reentry.get("subject"), None)
+            # RR34-24: pair-keyed — drop EVERY path's entry for the
+            # re-entered symbol (the sweep names the symbol; the
+            # refutation law is symbol-wide).
+            _subj = reentry.get("subject")
+            for _key in [k for k in self.registry
+                         if k[1] == _subj]:
+                self.registry.pop(_key, None)
         state.strategy = revise_strategy(
             state.strategy, revision, graph=self.graph,
             symbol=getattr(state, "symbol", None))

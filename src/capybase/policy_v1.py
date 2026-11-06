@@ -23,6 +23,7 @@ import json
 from pathlib import Path
 
 import json
+import math as _math
 import statistics
 
 ALPHA = 1.0     # the Beta prior's pseudo-successes
@@ -76,7 +77,19 @@ def learn(rows: list) -> dict:
         uniq = 1 if r.get("contribution") == \
             "unique_contribution" else 0
         wall = r.get("wall_ms")
-        wall = wall if isinstance(wall, (int, float)) else 0
+        # RR34-37: a row with a non-finite (or bool) wall is DROPPED
+        # before the fold (the report's blueprint) — the replay twin
+        # refuses a poisoned snapshot at cost weight and records
+        # train_snapshot as its residual; the producer now never
+        # poisons the artifact. Dropping the ROW (not just the wall)
+        # keeps every stat coherent: a mechanism whose every wall is
+        # poisoned has NO entry (rank falls to its honest backoff),
+        # never a fake-zero p90. The count is named in the audit.
+        _wall_ok = (isinstance(wall, (int, float))
+                    and not isinstance(wall, bool)
+                    and _math.isfinite(wall))
+        if not _wall_ok:
+            continue
         for k, store in ((_key(mech, ctx), buckets),
                          (mech, mech_totals), ("", None)):
             if store is None:
@@ -235,10 +248,21 @@ def train_snapshot(roots) -> "tuple[dict, dict]":
     # fold's explicit no-attribution placeholder, not a label.
     # The audit counts REAL labels only.
     from capybase.contribution_labels import UNKNOWN as _UNK
+
+    def _bad_wall(w):
+        return not (isinstance(w, (int, float))
+                    and not isinstance(w, bool)
+                    and _math.isfinite(w))
+
     return learn(merged), {
         "rows": len(merged),
         "labeled": sum(1 for r in merged
                        if r.get("contribution") not in (None, _UNK)),
+        # RR34-37: the walls learn() EXCLUDED (the replay twin's
+        # trained_nonfinite_costs, produced now — the shipped
+        # artifact can no longer be born poisoned).
+        "trained_nonfinite_costs": sum(
+            1 for r in merged if _bad_wall(r.get("wall_ms"))),
         "sessions": ds["sessions"],
         # NAMED, never summed: both folds scan the SAME
         # journals and each counts unreadable LINES — a sum

@@ -426,19 +426,30 @@ def test_journal_nan_wall_degrades_to_unknown(tmp_path):
                 "model_calls": 0, "validation_calls": 1}},
         ])
     rep = replay_policy([tmp_path])  # trained, weight 0
-    d = next(d for d in rep["disagreements"]
-             if d["running_choice"] == "docs_union")
-    assert d["replay_v1_choice"] == "list_union"
-    assert d["cost_delta_median_ms"] is None
-    assert rep["trained_snapshot"]["nonfinite_costs"] >= 1
+    # MOVED-LAW PIN (RR34-37, the residual closed at the source):
+    # learn() DROPS the poisoned row before the fold — the snapshot
+    # is born CLEAN (docs_union, whose only row carried the NaN
+    # wall, has no entry: rank falls to its honest backoff, never a
+    # poisoned median, never a fake-zero p90), the count is the
+    # PRODUCER'S audit number, and the render is strict-clean. The
+    # old pin asserted the replay-side mitigation (delta degraded to
+    # None + the cost-weight refusal) — superseded by the producer's
+    # fix, exactly as the recorded residual intended.
+    ts = rep["trained_snapshot"]
+    assert ts["nonfinite_costs"] >= 1
+    # the born-clean artifact: train_snapshot directly (the report
+    # nests the audit only) — docs_union (its only row carried the
+    # NaN wall) has no entry; the healthy mechanism's p90 is honest
+    from capybase.policy_v1 import train_snapshot as _ts
+    snap, _audit = _ts([tmp_path])
+    assert "docs_union" not in snap["mechanisms"]
+    assert snap["mechanisms"]["list_union"]["p90_wall_ms"] == 7
+    assert _audit["trained_nonfinite_costs"] >= 1
     rendered = render_report(rep)
     assert "NaN" not in rendered and "Infinity" not in rendered
     json.loads(rendered, parse_constant=lambda s: (_ for _ in
                                                    ()).throw(
         ValueError(s)))  # strict-parse clean
-    # a cost preference cannot rank on the poisoned costs
-    with pytest.raises(ValueError, match="non-finite"):
-        replay_policy([tmp_path], cost_weight=0.5)
 
 
 def test_render_is_the_verifier(tmp_path):

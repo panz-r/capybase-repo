@@ -269,14 +269,15 @@ def replay_policy(roots, *, snapshot=None,
         # the tie-break arbitrariness is the named price of
         # not reimplementing train_snapshot (one source of
         # truth).
-        trained_nonfinite_costs = _nonfinite_cost_count(snapshot)
-        if trained_nonfinite_costs and cost_weight > 0:
-            raise ValueError(
-                f"the trained snapshot carries "
-                f"{trained_nonfinite_costs} non-finite cost "
-                f"fields (tampered journal walls?) — a cost "
-                f"preference cannot rank on them; rerun with "
-                f"--cost-weight 0 or a provided snapshot")
+        # RR34-37 (the residual CLOSED at the source): learn() drops
+        # non-finite-wall rows before the fold, so the snapshot can
+        # no longer be born poisoned — the count is the PRODUCER'S
+        # audit number (the excluded rows), still named here for the
+        # report; the trained-side REFUSAL arm is retired (the
+        # snapshot ranking on is clean by construction — the
+        # mitigation the producer's fix supersedes).
+        trained_nonfinite_costs = trained_audit.get(
+            "trained_nonfinite_costs", 0)
     else:
         _validate_snapshot(snapshot)
         snapshot_source = "provided"

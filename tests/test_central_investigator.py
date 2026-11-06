@@ -222,11 +222,12 @@ def test_refutation_invalidates_the_registry(repo):
     inv = CentralInvestigator(str(repo), _client(transport),
                               journal=journal)
     inv.brief_for(_unit("u1"))
-    assert inv.investigations == 1 and "Transform" in inv.registry
+    _key = ("src/old/factory.cpp", "Transform")   # RR34-24: the pair
+    assert inv.investigations == 1 and _key in inv.registry
     rev = inv.revise(
         _unit("u1"), ["error: 'OptimizerPass::Transform' undeclared here"])
     assert rev is not None and rev.refuted_any
-    assert "Transform" not in inv.registry   # the dead entry is GONE
+    assert _key not in inv.registry   # the dead entry is GONE
     # a new unit with the same seed re-investigates honestly
     inv.brief_for(_unit("u3"))
     assert inv.investigations == 2
@@ -521,7 +522,7 @@ def test_c5_confirmation_gates_all_three_verdicts(repo):
         u = _U(id="u1", path="src/old/factory.cpp",
                replayed=_S("void OptimizerPass::Transform(Token &t, int depth) {\n}\n"))
         brief = inv.brief_for(u)
-        reg = inv.registry.get("Transform")
+        reg = inv.registry.get(("src/old/factory.cpp", "Transform"))
         cv = [c for h in inv.unit_states["u1"].graph.hypotheses
               for c in h.claims if c.claim.predicate == "MOVED_TO"][0]
         return t.n, reg, cv, brief
@@ -764,7 +765,8 @@ def test_identity_gate_stays_open_when_a_candidate_is_new(repo):
     brief = inv.brief_for(u)
     assert t.questions                            # the screen asked
     assert "OBJECTIVE:" in brief                  # the move composes
-    assert inv.registry.get("Transform") is not None
+    assert inv.registry.get(
+        ("src/old/factory.cpp", "Transform")) is not None
 
 
 def test_actionability_gate_declines_unanchored_tokens(repo):

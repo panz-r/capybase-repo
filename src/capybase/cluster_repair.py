@@ -808,8 +808,15 @@ def build_repair_plan(operations, *, origin: str, scope,
         return None
     import hashlib
 
+    # RR34-07: CONTENT in the signature — the id hashed
+    # origin/effect/file/mechanism/changed_lines only, so two plans
+    # differing only in new_text journaled ONE plan_id (the journal
+    # could not distinguish two shipped repairs; accounting
+    # ambiguity).
+    _content = hashlib.sha256("\x00".join(
+        o.new_text for o in ops).encode()).hexdigest()[:12]
     sig = hashlib.sha256("\x00".join(
-        [origin, expected_effect]
+        [origin, expected_effect, _content]
         + [f"{o.file}:{o.mechanism}:{o.changed_lines}" for o in ops]
     ).encode()).hexdigest()[:12]
     return RepairPlan(

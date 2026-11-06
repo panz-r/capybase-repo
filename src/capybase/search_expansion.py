@@ -121,7 +121,12 @@ class SearchExpander:
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for lineno, line in enumerate(text.splitlines(), start=1):
+            # RR34-23: the "\n" axis — anchors are consumed in
+            # split("\n") space by the evidence windows (±3/±12);
+            # splitlines() also breaks on \x0c/\x85/\u2028, so a form
+            # feed above a definition shifted EVERY anchor line and
+            # the windows read the wrong region.
+            for lineno, line in enumerate(text.split("\n"), start=1):
                 if rx.search(line):
                     out.append((p, lineno, line.strip()))
         return out
@@ -149,8 +154,14 @@ class SearchExpander:
         exclude = exclude_paths or set()
         fn = getattr(self, f"_expand_{strategy}")
         res = fn(symbol)
+        # RR34-30: SITE-level removal (the docstring's contract) — a
+        # (repo_path, line) tuple removes exactly the screened site;
+        # a bare path keeps the whole-file reading (no production
+        # caller passes the parameter today — the latent seam, now
+        # honest for the day it gains one).
         res.hits = [h for h in res.hits
-                    if h.anchor.repo_path not in exclude]
+                    if (h.anchor.repo_path, h.anchor.line) not in exclude
+                    and h.anchor.repo_path not in exclude]
         return res
 
     # strategy: the symbol is DEFINED somewhere else (any owner) —

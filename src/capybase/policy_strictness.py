@@ -125,8 +125,23 @@ class StrictnessPolicy:
         _sc = safety_class_for(getattr(candidate, "provenance", None))
         if _sc is not None and _sc.value in ("exact", "structural"):
             return True, ""  # D0/D1: exactness, not opinion, admits it
-        conf = float(getattr(candidate, "self_reported_confidence", 0.0) or 0.0)
-        if conf < self.min_confidence:
+        # RR34-35: NaN is truthy — the `or 0.0` never replaced it,
+        # and `NaN < floor` is False, so the floor gate, the
+        # deterministic override, and the refusal message were ALL
+        # skipped and the candidate accepted at the tail. A
+        # non-finite self-report reads 0.0 (which always fails the
+        # floor -> decline); the configured floor is clamped the
+        # same way (a NaN min_confidence in capybase.toml disabled
+        # the floor for every candidate in every strict mode).
+        import math as _math
+        _raw = getattr(candidate, "self_reported_confidence", 0.0)
+        conf = float(_raw) if (isinstance(_raw, (int, float))
+                               and _math.isfinite(_raw)) else 0.0
+        _floor = (float(self.min_confidence)
+                  if (isinstance(self.min_confidence, (int, float))
+                      and _math.isfinite(self.min_confidence))
+                  else 0.6)
+        if conf < _floor:
             # Deterministic confidence override: when the model's self-reported
             # confidence is low, check if deterministic signals (compiles,
             # intent coverage, line count) are strong enough to accept anyway.
@@ -141,7 +156,7 @@ class StrictnessPolicy:
             if det_conf >= 0.8 - 1e-9:
                 return True, ""  # accept despite low self-reported confidence
             label = "unattended" if self.unattended else "ci"
-            return False, f"{label} mode: confidence {conf:.2f} < floor {self.min_confidence:.2f} (det={det_conf:.2f})"
+            return False, f"{label} mode: confidence {conf:.2f} < floor {_floor:.2f} (det={det_conf:.2f})"
         return True, ""
 
     # ------------------------------------------------------------------ shared

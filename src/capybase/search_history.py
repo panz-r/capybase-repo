@@ -213,7 +213,18 @@ def run_speculative_search(candidates, history: SeriesSearchHistory,
             return SearchOutcome(
                 outcome=ORIGINAL_ESCALATION, attempts=attempts,
                 stopped_by="exhausted")
-        outcome = runner()
+        # RR34-29: the bounded loop bounds everything except its own
+        # runner — a raising branch propagated out (no SearchOutcome
+        # at all, the spent budget unaccounted, every prior attempt's
+        # audit discarded). The module law: terminate with the
+        # ORIGINAL ESCALATION and the audit of what was attempted.
+        try:
+            outcome = runner()
+        except Exception as exc:  # noqa: BLE001 — never lose the audit
+            attempts.append((key, type(exc).__name__))
+            return SearchOutcome(
+                outcome=ORIGINAL_ESCALATION, attempts=attempts,
+                stopped_by="runner_error")
         attempts.append((key, outcome))
         # RR20-40: a runner may have recorded ITS OWN attempt (the
         # public observe_failure seat exists for exactly that) — the

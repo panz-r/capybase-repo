@@ -193,10 +193,22 @@ class CalibrationModel:
                 f"Unsupported CalibrationModel type: "
                 f"{d.get('type')!r}")
         keys = tuple(d.get("feature_keys", _FEATURE_KEYS))
+        # RR34-20: the RR26-19 non-finite law at the loaders — the
+        # family's own _float_value RAISES on bools/NaN/inf, so a
+        # corrupt model (json.loads accepts bare NaN/Infinity, and
+        # float("nan") converts the string) dies in load's existing
+        # except -> None -> the honest rules passthrough, instead of
+        # a NaN threshold making the logistic gate accept everything
+        # while appearing active.
+        from capybase.calibration_profile import _float_value
         return cls(
-            coefficients=list(d.get("coefficients", [])),
-            intercept=float(d.get("intercept", 0.0)),
-            threshold=float(d.get("threshold", 0.7)),
+            coefficients=[_float_value("model", f"c{i}", w)
+                          for i, w in enumerate(
+                              d.get("coefficients", []))],
+            intercept=_float_value(
+                "model", "intercept", d.get("intercept", 0.0)),
+            threshold=_float_value(
+                "model", "threshold", d.get("threshold", 0.7)),
             feature_keys=keys,
         )
 
@@ -320,16 +332,26 @@ class ConformalRiskModel:
         falls below alpha (logistic outlier), or — when a TECP entropy threshold
         was fit — the candidate's ``mean_token_entropy`` exceeds it (token-level
         uncertainty outlier). Either signal alone is sufficient to escalate."""
+        return self.escalation_signal(features) is not None
+
+    def escalation_signal(self, features: dict[str, Any]):
+        """RR34-22: WHICH signal fired (report-counts-what-happened —
+        the seam's reason must name the deciding signal) —
+        ("conformal", detail) / ("tecp", detail) / None."""
         if self.predict_proba(features) < self.alpha:
-            return True
+            return ("conformal",
+                    f"conformal p-value {self.predict_proba(features):.2f}"
+                    f" < alpha {self.alpha:.2f}")
         if self.tecp_entropy_threshold is not None:
             mte = features.get("mean_token_entropy")
             try:
                 if mte is not None and float(mte) > self.tecp_entropy_threshold:
-                    return True
+                    return ("tecp",
+                            f"TECP entropy {float(mte):.3f} > threshold "
+                            f"{self.tecp_entropy_threshold:.3f}")
             except (TypeError, ValueError):
                 pass
-        return False
+        return None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -346,14 +368,28 @@ class ConformalRiskModel:
     def from_dict(cls, d: dict[str, Any]) -> "ConformalRiskModel":
         keys = tuple(d.get("feature_keys", _FEATURE_KEYS))
         threshold = d.get("tecp_entropy_threshold")
+        # RR34-20: the non-finite law here too — a NaN alpha makes
+        # both should_escalate arms always-False (the entire
+        # conformal guardrail dead); NaN calibration scores bias the
+        # p-values. Corrupt models die in load -> None.
+        from capybase.calibration_profile import _float_value
         return cls(
-            coefficients=list(d.get("coefficients", [])),
-            intercept=float(d.get("intercept", 0.0)),
-            alpha=float(d.get("alpha", 0.1)),
-            calibration_scores=list(d.get("calibration_scores", [])),
+            coefficients=[_float_value("conformal", f"c{i}", w)
+                          for i, w in enumerate(
+                              d.get("coefficients", []))],
+            intercept=_float_value(
+                "conformal", "intercept", d.get("intercept", 0.0)),
+            alpha=_float_value(
+                "conformal", "alpha", d.get("alpha", 0.1)),
+            calibration_scores=[
+                _float_value("conformal", f"s{i}", s)
+                for i, s in enumerate(
+                    d.get("calibration_scores", []))],
             feature_keys=keys,
             tecp_entropy_threshold=(
-                float(threshold) if threshold is not None else None
+                _float_value("conformal", "tecp_entropy_threshold",
+                             threshold)
+                if threshold is not None else None
             ),
         )
 
@@ -392,7 +428,18 @@ class CalibrationDataset:
     def from_store(cls, store: ExperienceStore) -> "CalibrationDataset":
         rows: list[tuple[list[float], float]] = []
         for exp in store:
-            label = 0.0 if exp.outcome == "accepted" else 1.0
+            # RR34-25: the exact outcome vocabulary — every foreign
+            # or typo'd value ("accepetd", "aborted", "safe_skipped")
+            # silently counted as FAILURE under the bare else, biasing
+            # the fitted threshold (the derive_priors discipline:
+            # count only exact-normalized matches; unknowns are
+            # skipped, never labeled).
+            if exp.outcome == "accepted":
+                label = 0.0
+            elif exp.outcome in ("rejected", "escalated"):
+                label = 1.0
+            else:
+                continue
             vec = features_to_vector(exp.validator_features)
             rows.append((vec, label))
         return cls(rows)
@@ -515,14 +562,19 @@ class CalibratedRiskEngine:
             # p-value here (HIGH = safe), so the logistic ``proba >= threshold``
             # comparison below does NOT apply to it.
             if isinstance(self.model, ConformalRiskModel):
-                if self.model.should_escalate(result.features):
+                # RR34-22: the reason names the signal that FIRED
+                # (the old string asserted "p-value < alpha"
+                # unconditionally — false on a TECP-only escalation)
+                # and risk_score carries the candidate NONCONFORMITY
+                # (1 - p-value), not the p-value — risk.py's
+                # convention is HIGH = risky; a conformal p-value is
+                # HIGH = safe (opposite polarity per model type).
+                _sig = self.model.escalation_signal(result.features)
+                if _sig is not None:
                     return RiskDecision(
                         action="escalate",
-                        reasons=decision.reasons + [
-                            f"conformal p-value {proba:.2f} < alpha "
-                            f"{self.model.alpha:.2f} or TECP entropy nonconforming"
-                        ],
-                        risk_score=proba,
+                        reasons=decision.reasons + [_sig[1]],
+                        risk_score=1.0 - proba,
                         required_followups=[
                             "calibrated escalation: nonconforming with accepted outcomes"
                         ],
@@ -530,7 +582,7 @@ class CalibratedRiskEngine:
                 return RiskDecision(
                     action=decision.action,
                     reasons=decision.reasons,
-                    risk_score=proba,
+                    risk_score=1.0 - proba,
                     required_followups=decision.required_followups,
                 )
             # Logistic model: escalate when predicted failure proba crosses the

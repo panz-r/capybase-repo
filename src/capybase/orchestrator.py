@@ -29339,22 +29339,18 @@ attach_brief_advisory(prompt, _brief, _window)
     def _v1_snapshot_ok(snap) -> bool:
         """M10-12: the load shape check — the snapshot must carry
         exactly what rank() touches (solve_rate and p90_wall_ms on
-        global and on EVERY mechanism entry), and they must BE
-        numbers (TYPE, not float() coercibility — the review's
-        live probe: a string "0.75" coerced clean at load, then
-        rank's mixed str/float sort died in the shadow's blanket
-        except and EVERY event silently vanished while the
-        journal said loaded). A snapshot that loads but crashes
-        rank disappears silently — the check makes the
-        degradation happen ONCE, at load, where it is journaled.
-        bool is an int subclass and is refused (the house law).
-        FINITE TOO (S29-374, the S29-372b-noted gap, probed
-        live: a NaN solve_rate passed the type check, loaded,
-        and ranked garbage inside the shadow — the S29-370b lie
-        class, nothing crashes and everything lies; NaN/inf
-        now degrade at load like any other wrong shape — and
-        this closes the recorded tie-break residual, since a
-        poisoned snapshot can no longer reach rank at all)."""
+        global and on EVERY mechanism entry — TYPE, not
+        float() coercibility: a string "0.75" coerced clean at
+        load, then rank's mixed sort died in the shadow's blanket
+        except and every event silently vanished; bool refused, the
+        house law; FINITE TOO (S29-374: a NaN solve_rate ranked
+        garbage inside the shadow — nothing crashes, everything
+        lies). RR34-36: the CONTEXT tier joins the loop — rank()
+        reads ctx_info["solve_rate"]; a NaN context rate passed
+        and ordered arbitrarily, a STRING rate crashed rank into
+        the silent vanish this check exists to prevent. A
+        snapshot that loads but crashes rank disappears — the check makes the degradation
+        happen ONCE, at load, where it is journaled."""
         import math as _math
 
         def _num(v) -> bool:
@@ -29374,6 +29370,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 if not _num(e["solve_rate"]) \
                         or not _num(e["p90_wall_ms"]):
                     return False
+                for cx in (e.get("contexts") or {}).values():
+                    if not isinstance(cx, dict) \
+                            or not _num(cx.get("solve_rate")):
+                        return False
             return True
         except (KeyError, TypeError, ValueError):
             return False

@@ -72,8 +72,24 @@ def derive_priors(records: list[dict]) -> dict[str, dict]:
 
 
 def save_priors(priors: dict, path: str | Path) -> None:
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(priors, indent=2), encoding="utf-8")
+    """RR34-27: ATOMIC (tmp + PID + os.replace) — the family's
+    ModelProfile.save law, carried to its one remaining writer; a
+    torn write left truncated JSON, the only reader returns None,
+    and the priors are silently disabled for every later run."""
+    import os as _os
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + f".tmp.{_os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(priors, indent=2),
+                       encoding="utf-8")
+        _os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
 
 def load_priors(path: str | Path) -> dict | None:

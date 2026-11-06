@@ -89,8 +89,10 @@ def test_train_snapshot_over_the_committed_fixture():
     from capybase.policy_v1 import train_snapshot
     roots = [Path(__file__).parent / "fixtures" / "routing"]
     snap, audit = train_snapshot(roots)
+    # RR34-37: the audit names the walls learn() excluded (0 here)
     assert audit == {"rows": 3, "labeled": 3,
                      "sessions": 1,
+                     "trained_nonfinite_costs": 0,
                      "dataset_unreadable": 0,
                      "labels_unreadable": 0}
     assert set(snap["mechanisms"]) == {

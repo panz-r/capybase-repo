@@ -31,6 +31,7 @@ abstention without re-deriving the comparison.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 #: the preference vocabulary (closed)
@@ -102,6 +103,15 @@ def _runk_key(candidate: ResolutionCandidate, name: str,
     v = getattr(candidate, name)
     if v is None:
         return (1, 0)              # UNKNOWN: after every known value
+    # RR34-38: non-finite normalizes to the WORST end (RR25-32's
+    # law at this cousin) — NaN keys compare unequal to everything
+    # (the "deterministic and stable" order silently degrades to
+    # input order) and two distinct NaN objects hash differently,
+    # so the `separating` set counted garbage as separation ->
+    # preference=ESTABLISHED on evidence the docstring calls
+    # unprovable (fail-UNSAFE: garbage reordered candidates).
+    if isinstance(v, float) and not math.isfinite(v):
+        return (2, 0)              # NON-FINITE: worse than UNKNOWN
     # RR18-56: a BOOLEAN rung's False is DEMONSTRABLY BAD
     # (next_replay_clean=False is a simulated conflict on the next
     # commit — a guarantee, not a score); ranking it above UNKNOWN

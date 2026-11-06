@@ -112,7 +112,8 @@ class CommitSymbols:
     # to recognize a CONSISTENT rename: a symbol gone by name but whose body
     # survives under a different name (and whose call sites were updated) is not
     # a missing definition.
-    defines_body: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    defines_body: Mapping[tuple[str, str], tuple[str, str]] = \
+        field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -211,7 +212,13 @@ def build_commit_symbols(
                     (e.kind, e.name))
                 bf = structural.entity_body_fingerprint(e, "") or ""
                 if bf:
-                    defines_body.setdefault(e.name, (e.kind, bf))
+                    # RR34-26: keyed by (path, name) — the bare name
+                    # made a second file's same-named definition
+                    # lose/overwrite the first (rename recognition
+                    # compared the wrong twin's body); the
+                    # defines_by_path RR17-10 law, two fields up.
+                    defines_body.setdefault((path, e.name),
+                                            (e.kind, bf))
     # When added_text is provided, USES is computed from the commit's actual
     # contribution (its + lines), and "locally defined" for the subtraction is
     # the names the commit DEFINES in that added content — NOT the full post-image
@@ -284,11 +291,16 @@ def build_dependency_graph(
         for _kind, name in syms.defines:
             if name not in first_definer:
                 first_definer[name] = oid
-                first_definer_body[name] = syms.defines_body.get(name)
-                definer_name_paths[name] = frozenset(
+                _paths = sorted(
                     path for path, pairs
                     in syms.defines_by_path.items()
                     if any(n == name for _k, n in pairs))
+                definer_name_paths[name] = frozenset(_paths)
+                # RR34-26: the body from the FIRST path defining the
+                # name (deterministic under the pair key)
+                first_definer_body[name] = (
+                    syms.defines_body.get((_paths[0], name))
+                    if _paths else None)
     edges: list[DependencyEdge] = []
     for user in commit_order:
         syms = commit_symbols.get(user)
