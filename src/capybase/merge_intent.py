@@ -402,6 +402,76 @@ def _norm_key(ln: str) -> str:
     return "".join(ln.split())
 
 
+_GROUPING_HEADER = None
+
+
+def deletion_respecting_union(base: str, survivor: str,
+                              language: str | None) -> str | None | bool:
+    """The surviving side with the deleting side's deletion honored and its
+    ADDITIONS kept — ``_accept_deletion``'s law at the empty-side seat
+    (never drop what the keeper added). clickhouse-0013's region 1: the
+    current side deleted ``namespace ErrorCodes { 3 dead codes }``, the
+    replayed side kept it and ADDED ``BAD_ARGUMENTS`` the kept code uses;
+    honoring the deletion wholesale lost the declaration.
+
+    Additions are the survivor's INSERTED lines (a ``replace`` is an edit
+    of the deleted content — contingent, the deletion wins: zenodo-0027's
+    old_style->new_style). Returns None when the survivor added nothing
+    (the plain deletion stands), the union text when every addition sits
+    at top level or inside a GROUPING container (namespace / class /
+    struct / union / enum / extern — kept around its new members), and
+    False when an addition lives in a non-grouping body (a modify/delete:
+    the model judges) or no balanced cut exists."""
+    global _GROUPING_HEADER
+    import re
+
+    from capybase.verification import _braces_balanced
+
+    b_keys = [_norm_key(l) for l in base.splitlines()]
+    lines = survivor.split("\n")
+    s_keys = [_norm_key(l) for l in lines]
+    added = [False] * len(lines)
+    for tag, _i1, _i2, j1, j2 in line_matcher(
+            [k for k in b_keys if k],
+            [k for k in s_keys if k]).get_opcodes():
+        if tag == "insert":
+            nb = [i for i, k in enumerate(s_keys) if k]
+            for j in range(j1, j2):
+                added[nb[j]] = True
+    if not any(added) or language is None:
+        return None  # non-brace files: no container model (unchanged)
+    if _GROUPING_HEADER is None:
+        _GROUPING_HEADER = re.compile(
+            r"^\s*(?:template\s*<.*>\s*)?(?:namespace|class|struct|union"
+            r"|enum|extern)\b")
+    keep = list(added)
+    stack: list[list] = []
+    deltas = _brace_deltas(lines, language)
+    for i, d in enumerate(deltas):
+        if added[i]:
+            for fr in stack:
+                fr[2] = True
+        for _ in range(max(d, 0)):
+            hdr = i
+            if not s_keys[i].strip("{"):
+                hdr = next((h for h in range(i - 1, -1, -1) if s_keys[h]), i)
+            stack.append([i, hdr, added[i]])
+        for _ in range(max(-d, 0)):
+            if not stack:
+                return False
+            opn, hdr, needed = stack.pop()
+            if needed and not added[opn]:
+                if not _GROUPING_HEADER.match(lines[hdr]):
+                    return False
+                keep[opn] = keep[hdr] = keep[i] = True
+            elif needed:
+                keep[i] = True
+    out = [l for i, l in enumerate(lines) if keep[i]
+           or (not s_keys[i] and any(keep[:i]) and any(keep[i + 1:]))]
+    text = "\n".join(out)
+    return text if text.strip() and _braces_balanced(text, language) else False
+
+
 def _brace_deltas(lines: list[str], language: str | None) -> list[int]:
     from capybase.verification import _mask_strings_and_comments
 

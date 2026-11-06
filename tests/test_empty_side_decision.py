@@ -99,6 +99,9 @@ class _FakeOrch:
     _FORK_KEEP = Orchestrator._FORK_KEEP
     step = 1
     _subject_note = staticmethod(Orchestrator._subject_note)
+    # TRIAL-R39 (G): the honor arm consults the deletion-respecting union
+    # (the minimum self grew by one method — the real one, unbound)
+    _dr_union = Orchestrator._dr_union
 
     def __init__(self, *, flag: bool = True, era=None,
                  subject: str = "") -> None:

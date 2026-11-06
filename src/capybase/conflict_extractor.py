@@ -1394,8 +1394,25 @@ def _split_unit_at_entities(
     _eff_min_sub = (min_sub_lines if _side_lines < 200
                     else max(4, _side_lines // 12))
     _decider = _frag_side if _broadcasted else "both"
+    # TRIAL-R39 (D, the live verification run): in the empty-side shape a
+    # fragment the base names (a deletion candidate) and one it lacks (an
+    # addition) resolve OPPOSITELY — the merge floor glued the 13-line
+    # dead replaceChildren to the tiny new writeJSON methods, and the
+    # model's whole-block keep/drop could only resurrect or lose code.
+    # Absorption never crosses that line.
+    _barrier = None
+    _base_txt = unit.base.text or ""
+    if (_base_txt.strip() and bool(cur_pts) != bool(rep_pts)
+            and not (rep_text if cur_pts else cur_text).strip()):
+        _kinds = _name_aligned_base(
+            _base_txt, lang, cur_frags if cur_pts else rep_frags)
+        if _kinds is not None:
+            _barrier = [i > 0 and bool(_kinds[i].strip())
+                        != bool(_kinds[i - 1].strip())
+                        for i in range(len(_kinds))]
     keep = _merge_tiny_fragments(
-        cur_frags, rep_frags, _eff_min_sub, decider=_decider)
+        cur_frags, rep_frags, _eff_min_sub, decider=_decider,
+        barrier=_barrier)
     _packed = False
     if sum(keep) < 2 or len(cur_frags) > 3 * max(
             2, _side_lines // max(1, _eff_min_sub)):
@@ -1481,6 +1498,7 @@ def _split_unit_at_entities(
         base_kept = _fragment_base(
             unit.base.text or "", lang, n_subs, cur_pts, rep_pts,
             cur_has_struct, rep_has_struct)
+    parent_meta_extra: dict = {}
     # TRIAL-R39 (D): a lopsided split whose other side is EMPTY keys every
     # fragment add/add (empty base) — true for NEW entities, but in the
     # delete-vs-rewrite shape (clickhouse-0013: current deleted
@@ -1499,6 +1517,7 @@ def _split_unit_at_entities(
             _base_txt, lang, cur_kept if cur_has_struct else rep_kept)
         if _named is not None:
             base_kept = _named
+            parent_meta_extra = {"base_named": True}
 
     # Parent-aware deletion context: compute the parent's deletion map once,
     # then stamp it on every sub-unit. This lets downstream rules (insertion_
@@ -1508,6 +1527,8 @@ def _split_unit_at_entities(
     # had one side deleting 100+ base lines (a refactor). Without this context,
     # insertion_union/source_portfolio produce Frankenstein merges.
     parent_meta = _compute_parent_deletion_meta(unit)
+    if parent_meta_extra:
+        parent_meta = {**(parent_meta or {}), **parent_meta_extra}
 
     sub_units: list[ConflictUnit] = []
     for k in range(n_subs):
@@ -1738,7 +1759,7 @@ def _broadcast_fragment(text: str, n: int) -> list[str]:
 
 def _merge_tiny_fragments(
     cur_frags: list[str], rep_frags: list[str], min_sub_lines: int,
-    *, decider: str = "both",
+    *, decider: str = "both", barrier: list[bool] | None = None,
 ) -> list[bool]:
     """Return a keep-mask merging tiny fragments into their predecessors.
 
@@ -1760,7 +1781,7 @@ def _merge_tiny_fragments(
         _rep_tiny = _nblank(rep_frags[i]) < min_sub_lines
         tiny = ((_cur_tiny and _rep_tiny) if decider == "both"
                 else (_cur_tiny if decider == "cur" else _rep_tiny))
-        if tiny:
+        if tiny and not (barrier and barrier[i]):
             keep[i] = False  # absorb into predecessor
     return keep
 

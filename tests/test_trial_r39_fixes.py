@@ -301,6 +301,14 @@ def test_lopsided_fragments_carry_their_same_named_base():
     assert res.rule == "delete_side" and not res.text.strip()
     added = [su for su in subs if not su.base.text.strip()]
     assert added and all("JSON" in su.replayed.text for su in added)
+    # the merge floor never glues a deletion candidate to an addition (the
+    # live verification run: the 13-line dead replaceChildren absorbed the
+    # tiny new writeJSON methods, and the model's whole-block keep/drop
+    # could only resurrect it or lose them)
+    rc = by_head["ASTColumnsReplaceTransformer::replaceChildren"]
+    assert "JSON" not in rc.replayed.text
+    res = resolve_structurally(rc)
+    assert res.rule == "delete_side" and not res.text.strip()
 
 
 def test_name_aligned_base_never_slices_a_broadcast_side():
@@ -370,3 +378,87 @@ def test_structure_match_separates_the_false_pass(monkeypatch):
             NS(id="d", verdict="PASS", compiles_scope="brace",
                structure_match=None)]
     assert h._structure_suspects(rows) == ["a"]
+
+
+def _case_repo(tmp_path: Path, case: dict):
+    from tests.conftest import git
+    from tests.multistep_builder import CommitEdit, build_multistep_rebase
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    build_multistep_rebase(
+        repo, base_files={PATH: case["base"]},
+        feat_commits=[CommitEdit("feat", {PATH: case["replayed"]})],
+        main_commits=[CommitEdit("main", {PATH: case["current"]})],
+        stop_early=True)
+    orch = _orch(repo)
+    units, _ = orch.extractor.extract_all(
+        1, "s", supported_types={"UU", "AA", "AU", "UA", "DU", "UD"})
+    return orch, units[PATH]
+
+
+@pytest.mark.skipif(not CASE.exists(), reason="corpus case not present")
+def test_empty_side_honor_keeps_the_keepers_additions(tmp_path):
+    """G: the empty-side rule honored current's deletion of `namespace
+    ErrorCodes { 3 dead codes }` WHOLESALE and lost the replayed side's
+    new BAD_ARGUMENTS declaration the kept code uses (_accept_deletion's
+    own law: never drop what the keeper added). Through the real
+    extractor + the real seat on the case as a stopped rebase, region 1
+    resolves to exactly the human oracle's region."""
+    from capybase.merge_intent import deletion_respecting_union as dru
+
+    case = json.loads(CASE.read_text())
+    orch, units = _case_repo(tmp_path, case)
+    u0 = units[0]
+    assert not (u0.current.text or "").strip()
+    out = orch._try_empty_side_fragment(u0)
+    assert out is not None
+    got = _nonblank(out.accepted.resolved_text)
+    # Four lines, each the oracle's own for this block: the kept namespace
+    # header, its braces, and the one declaration the kept code needs.
+    assert len(got) == 4
+    assert got == _oracle_region(u0, case["expected_resolved"])
+    # the law's edges: an EDIT of deleted content stays contingent (the
+    # deletion wins — zenodo-0027's shape); an addition inside a FUNCTION
+    # body is a modify/delete the model judges; non-brace files unchanged
+    assert dru("x = old_style(a)\ny = 1", "x = new_style(a)\ny = 1", "cpp") is None
+    assert dru("void f()\n{\n    a();\n}", "void f()\n{\n    a();\n    b();\n}",
+               "cpp") is False
+    assert dru("a = 1", "a = 1\nb = 2", None) is None
+
+
+@pytest.mark.skipif(not CASE.exists(), reason="corpus case not present")
+def test_side_collapse_never_fires_on_an_honored_pure_deletion():
+    """F: the collapse detector measured the dropped side by the share of
+    its NEW lines kept — a pure-deletion side has none (0/0 read 0.0), so
+    it fired on clickhouse-0013's ORACLE itself and the adjudicator
+    escalated the right merge twice (verification runs). A deletion
+    side's work is its deletions: honored -> no collapse. Control: the
+    replayed side verbatim (deletions resurrected) still collapses."""
+    from capybase.orchestrator import _detect_side_collapse
+
+    case = json.loads(CASE.read_text())
+    b, cur, rep = case["base"], case["current"], case["replayed"]
+    assert _detect_side_collapse(b, cur, rep, case["expected_resolved"]) is None
+    det = _detect_side_collapse(b, cur, rep, rep)
+    assert det is not None and det["collapsed_to"] == "replayed"
+
+
+@pytest.mark.skipif(not CASE.exists(), reason="corpus case not present")
+def test_name_aligned_sub_units_skip_the_asymmetry_union_ban(tmp_path):
+    """I: parent_has_asymmetry bans the union rules for split sub-units
+    because a fragment can LOOK like a pure insertion while the parent
+    deleted lots (nlohmann-0020). A name-aligned sub-unit's base is
+    truthful (D), so the ban's premise is gone — but it still routed the
+    victim's genuine JSON additions to the model, which re-emitted the
+    dead replaceChildren from its raw-worktree context (live). The
+    extractor stamps base_named; the orchestrator's ban skips it."""
+    case = json.loads(CASE.read_text())
+    _orch_, units = _case_repo(tmp_path, case)
+    subs = [u for u in units if "#s" in u.unit_id]
+    assert subs and all(u.structural_metadata.get("base_named") for u in subs)
+    assert all(u.structural_metadata.get("parent_has_deletions") for u in subs)
+    src = (REPO / "src/capybase/orchestrator.py").read_text()
+    i = src.index('unit.structural_metadata["parent_has_asymmetry"] = True')
+    assert 'not unit.structural_metadata.get("base_named")' in src[i - 300:i]

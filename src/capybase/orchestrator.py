@@ -5993,6 +5993,11 @@ def _detect_side_collapse(
         collapsed = "replayed"
     if collapsed is None:
         return None
+    # TRIAL-R39: a PURE-DELETION loser (no new lines) is dropped only if
+    # its deletions are; kept=0/0 fired on clickhouse-0013's oracle itself
+    _lost = cs if collapsed == "replayed" else rs
+    if not (_lost - bs) and len((bs - _lost) - buf) >= 0.9 * len(bs - _lost):
+        return None
     return {
         "collapsed_to": collapsed,
         "buffer_in_current": round(in_cur, 4),
@@ -10199,17 +10204,11 @@ class Orchestrator(_JuryPipelineMixin):
                 best_j = j
                 best_blk_base = blk.base_text or ""
                 best_blk_other = blk_other or ""
-        # Absorbed-side check (s27-59, duckdb-0013): the non-empty
-        # side's text may ALREADY exist verbatim in the pristine
-        # region outside the marker block — resolving to that side
-        # would DUPLICATE it; the correct answer is the empty side.
-        # Runs before the jaccard gate (the rewrite heuristic measures
-        # the diff3 BASE, irrelevant when the pristine FILE already
-        # has the content). s27-66: check the region OUTSIDE the block
-        # in the RAW original — the blanked baseline keeps comment
-        # ghosts a one-line addition substring-matches. s27-71: exclude
-        # SIBLING units' unresolved blocks too (sibling_units
-        # metadata; absent, only this unit's own span is excluded).
+        # Absorbed side (s27-59, duckdb-0013): the non-empty side already
+        # verbatim OUTSIDE the block would DUPLICATE — the empty side wins.
+        # Before the jaccard gate; s27-66: the RAW original (the blanked
+        # baseline keeps comment ghosts); s27-71: sibling units' unresolved
+        # blocks excluded too.
         _span = unit.marker_span
         _orig_lines = (unit.original_worktree_text or "").split("\n")
         _excl = {_span}
@@ -10226,15 +10225,10 @@ class Orchestrator(_JuryPipelineMixin):
         else:
             _outside = unit.original_worktree_text or ""
         _other_stripped = (other_block or "").strip()
-        # s27-67 review (D4): require a >=2-line block (a one-line addition
-        # trivially substring-matches unrelated code) and compare on
-        # whitespace-normalized text (line endings/indent drift must not
-        # void the match).
-        # s27-71 hardening: the match must be LINE-ANCHORED — the other
-        # side's normalized LINES appear as a CONTIGUOUS run of the
-        # outside's normalized lines. The old flattened substring match
-        # let a 2-line idiom block (`return -1` + `}`) match fragments of
-        # two adjacent unrelated outside lines.
+        # s27-67 (D4): a >=2-line block, whitespace-normalized; s27-71:
+        # LINE-ANCHORED — a CONTIGUOUS run of the outside's lines (the
+        # flattened substring let `return -1` + `}` match two unrelated
+        # adjacent lines).
         def _norm_lines(text: str) -> list[str]:
             return [" ".join(l.split()) for l in text.split("\n") if l.strip()]
 
@@ -10275,6 +10269,11 @@ class Orchestrator(_JuryPipelineMixin):
         kind = classify_side(base_text, deleting_file)
         if kind == "deleted":
             winner, why = "", "coherent deletion honored (empty side)"
+            _u = self._dr_union(unit, best_blk_base, other_block)
+            if _u is False:
+                return None
+            if _u:
+                winner, why = _u, "deletion honored; the keeper's additions kept"
         elif kind in ("unchanged", "added"):
             winner = other_block or ""
             why = "insertion conflict (empty side incidental); other side wins"
@@ -10920,8 +10919,11 @@ class Orchestrator(_JuryPipelineMixin):
                  "obligations": len(ev["obligated"]),
                  "commit_subject": ev["subject"]},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+            _u = self._dr_union(unit, region_base, other_block)
+            if _u is False:
+                return None
             return self._accept_empty_side_winner(
-                unit, "", "regional deletion honored (decision fork)",
+                unit, _u or "", "regional deletion honored (decision fork)",
                 deleting_is_current)
         if chosen == keep:
             self.journal.emit(
@@ -10956,6 +10958,16 @@ class Orchestrator(_JuryPipelineMixin):
              "commit_subject": ev["subject"]},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id)
         return None
+
+    def _dr_union(self, unit, region_base, other_block):
+        """TRIAL-R39: honoring an empty side's deletion never drops the
+        keeper's ADDITIONS (_accept_deletion's law; merge_intent.
+        deletion_respecting_union — None: plain deletion, str: the union,
+        False: decline to the model)."""
+        from capybase.merge_intent import deletion_respecting_union
+        lang = unit.language if structural_gate_applies(unit.path) else None
+        return deletion_respecting_union(region_base or "", other_block or "",
+                                         lang)
 
     def _accept_empty_side_winner(
         self, unit: ConflictUnit, winner: str, why: str,
@@ -19939,7 +19951,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # check: a fragment can look balanced even when the parent had
                 # 102 lines deleted by one side. (Catches nlohmann-0020 where
                 # entity splitting hid replayed's refactor deletions.)
-                if unit.structural_metadata.get("parent_has_deletions"):
+                # TRIAL-R39: a name-aligned sub-unit's base is truthful (D)
+                if (unit.structural_metadata.get("parent_has_deletions")
+                        and not unit.structural_metadata.get("base_named")):
                     unit.structural_metadata["parent_has_asymmetry"] = True
                 if _parent and _parent in _sibling_resolved:
                     unit.structural_metadata["sibling_resolutions"] = list(
@@ -34882,46 +34896,28 @@ attach_brief_advisory(prompt, _brief, _window)
         Returns True when the step should escalate (reason set, bundle
         written); False to continue staging.
         """
-        # EXTEND-95: a deletion-respect PRUNE buffer is one-sided BY
-        # CONSTRUCTION and honors the dropped side exactly (its deletions
-        # were pruned, verified whole-file) — the guard's premise (a SILENT
-        # drop) doesn't apply. Verified on clickhouse-0013: the pruned
-        # buffer reproduces the human oracle at 0.998 token-Jaccard while
-        # the adjudicator's 2-1 split (confidence 0.64 < 0.70) would veto
-        # exactly the oracle.
+        # EXTEND-95: a PRUNE buffer honors the dropped side by construction
+        # (deletions pruned, verified whole-file) — no SILENT drop; the
+        # adjudicator's 2-1 split vetoed clickhouse-0013's oracle (0.998).
         if any(getattr(c, "model_name", "") == "deletion_respect_prune"
                for _u, c in (accepted or [])):
             return False
-        # S28-163: a buffer that is one side verbatim BY DESIGNED TAKE is
-        # the source portfolio working, not a silent drop — flask-0006's
-        # current side IS the oracle byte-for-byte and the guard escalated
-        # the system's own validated answer at sim 1.000. Mirrors the
-        # prune's exemption: provenance separates a designed take
-        # (deterministic source-only candidates, each per-unit-validated)
-        # from the suspicious case the guard owns (model candidates
-        # concatenating into one side — sea-orm-0027/0010). Zero model
-        # requests: the adjudication below is never billed for designed
-        # takes.
+        # S28-163: one side verbatim BY DESIGNED TAKE (deterministic
+        # source-only candidates, each per-unit-validated) is the portfolio
+        # working, not a silent drop (flask-0006: the oracle byte-for-byte,
+        # escalated at 1.000); the guard owns MODEL candidates concatenating
+        # into one side (sea-orm-0027/0010). Never billed.
         _acc = accepted or []
         if _acc and all(
                 str(getattr(c, "provenance", "") or "")
                 .startswith("deterministic_source")
                 for _u, c in _acc):
-            # S30-42(a): THE BOTH-REWRITE ADJUDICATION GATE — a
-            # designed one-side take landing on a BOTH-REWRITE shape
-            # (churn_ratio below the asymmetry bar, both sides with
-            # real churn — where a one-side take drops real work)
-            # gets ONE whole-side adjudication (the shared prompt:
-            # accept / flip / neither at >= 0.70 confidence). The
-            # inert-side shapes keep the exemption untouched (the
-            # 79-case woven band's protection — the asymmetry signal
-            # already separates them). The deterministic wrong-take
-            # class (S30-41: per-unit compile validation cannot see
-            # intent; 0012/0046 reproduced their s29 wrong sims to
-            # four decimals) is exactly this shape.
-            # the latch: ONE adjudication per path per session —
-            # repair-loop re-entry must not re-bill a verdict the
-            # unchanged sides cannot change (S30-42b).
+            # S30-42(a): a designed take on a BOTH-REWRITE shape (churn
+            # below the asymmetry bar, both sides really churned) gets ONE
+            # whole-side adjudication (accept / flip / neither, >= 0.70) —
+            # the S30-41 deterministic wrong-take class (0012/0046);
+            # inert-side shapes keep the exemption (the 79-case woven
+            # band). Latched once per path per session (S30-42b).
             _latched = getattr(self, "_side_choice_adjudicated", None)
             if _latched is None:
                 _latched = set()
