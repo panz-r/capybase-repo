@@ -1074,6 +1074,7 @@ def _run_check(
     *,
     provider: str | None = None,
     profile: str | None = None,
+    config_dir: "str | None" = None,
     out=sys.stdout,
     client_factory: Callable[[ModelConfig], object] | None = None,
 ) -> int:
@@ -1110,7 +1111,13 @@ def _run_check(
     # chain names the file or names the refusal.
     try:
         from capybase.provider_config import resolve_provider
-        _rp = resolve_provider(provider=provider, profile=profile)
+        _rp = resolve_provider(
+            provider=provider, profile=profile,
+            # R35FU/RR35-34: --config DIR honored at the check's own
+            # chain (the run path's derivation, threaded as a param —
+            # the first draft read `args` here and the NameError fell
+            # into the never-blocks blanket; RR33-02's pin caught it)
+            config_dir=config_dir)
     except Exception as _pexc:  # noqa: BLE001 — check never blocks here
         lines.append(
             f"profile       : (no calibration resolves — `run` will "
@@ -1425,7 +1432,9 @@ def _run_provider(args) -> int:
 
     assert args.provider_cmd == "show"
     try:
-        resolved = resolve_provider(provider=args.name)
+        resolved = resolve_provider(
+            provider=args.name,
+            config_dir=getattr(args, "config", None))   # R35FU/RR35-34
     except ProviderError as exc:
         print(f"capybase: error: {exc}", file=sys.stderr)
         return 2
@@ -1710,7 +1719,8 @@ def main(argv: list[str] | None = None) -> int:
                 return _run_check(
                     config, repo=args.repo,
                     provider=getattr(args, "provider", None),
-                    profile=getattr(args, "profile", None))
+                    profile=getattr(args, "profile", None),
+                    config_dir=getattr(args, "config", None))
             if args.command == "status":
                 return _run_status(config, repo=args.repo,
                                    session_id=args.session)
@@ -1804,6 +1814,23 @@ def main(argv: list[str] | None = None) -> int:
             kwargs["min_shadowed"] = args.min_shadowed
         if args.rate_bar is not None:
             kwargs["rate_bar"] = args.rate_bar
+        # RR35-39 (RF-722, the review pass's sibling seat): the
+        # named refusal BEFORE any work — `rate <= nan` is False, so
+        # a garbage --rate-bar fell through BOTH gates to the
+        # ENFORCE branch (the flip gate opened on a mis-typed flag);
+        # a negative --min-shadowed made the corpus bar vacuous.
+        import math as _math2
+        _rb = kwargs.get("rate_bar")
+        if _rb is not None and not (_math2.isfinite(_rb) and _rb > 0):
+            print(f"semantic-enforcement: --rate-bar must be a "
+                  f"positive finite number (got {_rb!r}) — the "
+                  f"flip gate refuses to run vacuous")
+            return 2
+        _msx = kwargs.get("min_shadowed")
+        if _msx is not None and _msx <= 0:
+            print(f"semantic-enforcement: --min-shadowed must be a "
+                  f"positive integer (got {_msx!r})")
+            return 2
         decision = consider_from_roots(args.paths, **kwargs)
         if args.record:
             record_enforcement_decision(decision, _Path(args.record))
@@ -1983,7 +2010,16 @@ def main(argv: list[str] | None = None) -> int:
             # resolution saw only the provider file's calibration and
             # a user's explicit selection was silently ignored (the
             # precedence statute: flag → env → file, per field).
-            profile=getattr(args, "profile", None))
+            profile=getattr(args, "profile", None),
+            # R35 FOLLOW-UPS (RR35-34's residue): --config DIR is the
+            # GLOBAL override for the shared config dir (the flag's
+            # own help) — the calibrate seat's resolver honors it;
+            # the run path resolved providers AND profiles from the
+            # DEFAULT dir, so `--config D calibrate --profile n` +
+            # `--config D run --profile n` still hard-refused on the
+            # profile the user just wrote (the divergence RR35-34's
+            # one-resolver fix left at the config-dir axis).
+            config_dir=getattr(args, "config", None))
         config, _knobs, _report = apply_to_config(config, _resolved)
         # RR23-10: quiet is a CONTRACT (porcelain hooks capture stderr
         # and treat any byte as failure) — the calibration banner is

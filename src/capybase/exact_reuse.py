@@ -223,15 +223,32 @@ def find_exact_reuse(
         if exp.language != language:
             near_misses.append(f"{exp.example.summary}: wrong language ({exp.language})")
             continue
-        # Condition 3: same region kind (the structural coordinate).
-        if region_kind and exp.region_kind and exp.region_kind != region_kind:
+        # Condition 3: same region kind — the structural coordinate.
+        # RR35-28 (the review pass's completion): this gate and the
+        # path gate below kept the truthy-skip shape the language
+        # gate shed — a record with an empty region_kind (or a query
+        # without one) bypassed the gate entirely. The docstring's
+        # contract is strict: ALL conditions required, both sides
+        # present; absence is a near-miss with its own reason.
+        if region_kind is None or not exp.region_kind:
+            near_misses.append(f"{exp.example.summary}: region kind "
+                               f"unknown on a side (query "
+                               f"{region_kind!r}, record "
+                               f"{exp.region_kind!r}) — strict gate")
+            continue
+        if exp.region_kind != region_kind:
             near_misses.append(f"{exp.example.summary}: wrong region kind ({exp.region_kind})")
             continue
         # Condition 4: same file path. The shape hash is content-independent, so
         # two different files with the same edit structure collide here — the path
         # check prevents a resolution from one file leaking into another.
         exp_path = (exp.path or "").replace("\\", "/").strip()
-        if target_path and exp_path and exp_path != target_path:
+        if not target_path or not exp_path:
+            near_misses.append(f"{exp.example.summary}: path unknown "
+                               f"on a side (query {target_path!r}, "
+                               f"record {exp_path!r}) — strict gate")
+            continue
+        if exp_path != target_path:
             near_misses.append(f"{exp.example.summary}: wrong path ({exp.path})")
             continue
         # Condition 4: prior outcome accepted (store.accepted() already

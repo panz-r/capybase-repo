@@ -87,6 +87,7 @@ class EnforcementDecision:
 
     @classmethod
     def from_dict(cls, d: dict) -> "EnforcementDecision | None":
+        from capybase.numeric import finite_float   # RR35-39
         if not isinstance(d, dict) or d.get("decision") not in (
                 ENFORCE, SHADOW_ONLY, NOT_NOW):
             return None
@@ -94,6 +95,9 @@ class EnforcementDecision:
             levels = tuple(int(x) for x in
                            (d.get("enforcement_levels") or ()))
             shadowed = int(d.get("shadowed") or 0)
+            _ms = int(d.get("min_shadowed") or MIN_SHADOWED)
+            if _ms <= 0:
+                _ms = MIN_SHADOWED
             # the record's load-bearing consistency: an ENFORCE
             # names the rungs it earned, and ONLY an enforce does
             if d["decision"] == ENFORCE and not levels:
@@ -111,11 +115,12 @@ class EnforcementDecision:
                 would_reject=int(d.get("would_reject") or 0),
                 swm_rate=(None if rate is None else float(rate)),
                 unreadable=int(d.get("unreadable") or 0),
-                min_shadowed=int(
-                    d.get("min_shadowed") or MIN_SHADOWED),
-                rate_bar=float(d.get("rate_bar") if
-                               d.get("rate_bar") is not None
-                               else RATE_BAR),
+                # RR35-39: the round-trip wall (computed above —
+                # NaN is truthy, a non-positive bar equally vacuous;
+                # both map to the documented default)
+                min_shadowed=_ms,
+                rate_bar=finite_float(
+                    d.get("rate_bar"), RATE_BAR),
                 enforcement_levels=levels,
                 rationale=tuple(str(x) for x in
                                 (d.get("rationale") or ())),
@@ -131,7 +136,22 @@ def consider_enforcement(rows, *, min_shadowed: int = MIN_SHADOWED,
     branch names itself — NOT NOW is the honest default, and the
     corpus is deduped by the SAME fold the summary uses (the
     journal-copies lesson: one row per (subject, witness set,
-    normal decision))."""
+    normal decision)).
+
+    RR35-39 (RF-722, the review pass's sibling seat): the bar
+    intake wall — `rate <= nan` and `n < -3` are both False, so a
+    garbage bar fell THROUGH both gates to the ENFORCE branch: the
+    FLIP gate opened on a mis-typed flag (tier-a's sibling command
+    shares the unvalidated float intake; the polarity here is the
+    dangerous direction). Garbage bars become the documented
+    defaults; the CLI names the refusal for flag values."""
+    from capybase.numeric import finite_float
+    rate_bar = finite_float(rate_bar, RATE_BAR)
+    if rate_bar <= 0:
+        rate_bar = RATE_BAR
+    if not isinstance(min_shadowed, int) or isinstance(min_shadowed, bool) \
+            or min_shadowed <= 0:
+        min_shadowed = MIN_SHADOWED
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     deduped = dedup_verdicts(rows)
     n = len(deduped)
