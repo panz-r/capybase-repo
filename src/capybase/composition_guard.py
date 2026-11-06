@@ -278,6 +278,13 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
         tried = orch._intent_consult_tried = set()
     if path in tried:
         return None
+    # RR34-16: an arm-on-outcome latch — the old add fired BEFORE the
+    # ask, so the ask's WIRE-ERROR arm (an error is not an answer)
+    # left the path latched with decided still empty: the next step's
+    # DECIDED gate passed, `path in tried` blocked the still-due
+    # consult with a bare None, journaled nowhere. The latch is
+    # released on the wire-error return; only outcomes (decided takes
+    # and answered consults) consume it.
     tried.add(path)
     rewrite = f"take_rewrite_{facts['high_side']}"
     keep = "keep_deterministic_answer"
@@ -341,6 +348,9 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
             payload["choice"] = None
     except Exception as exc:  # noqa: BLE001 — fail-open, never the write
         payload.update({"asked": False, "error": str(exc)[:200]})
+        # RR34-16: the consult is still due — release the latch (an
+        # error is not an answer; the next step may ask again).
+        tried.discard(path)
         return (None, "intent_contradiction_declined", payload)
     if payload.get("choice") == rewrite:
         # R33-CERT (the 0143 live runs): the landed units may be a

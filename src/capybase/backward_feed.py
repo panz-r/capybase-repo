@@ -397,9 +397,19 @@ def admission_over_trajectory(counterexample, touched_files,
             maintains[entity] = any(
                 n in touched for n in _identities(path_part))
         elif texts:
+            # RR34-34: the bare branch searches MASKED CODE — the
+            # old any-file RAW search let a comment in an unrelated
+            # touched file ('# calls verify_token') maintain a
+            # constraint whose definition the trajectory deleted:
+            # fail-OPEN. Bare identifiers KEEP RR16-06's own
+            # fail-closed text law (a definition is CODE — 'main' in
+            # main.go still admits); comment and string mentions do
+            # not count.
+            from capybase.brace_utils import (
+                _mask_strings_and_comments as _msk)
             pat = _re.compile(rf"\b{_re.escape(path_part)}\b")
             maintains[entity] = any(
-                pat.search(t) for t in texts.values())
+                pat.search(_msk(t)) for t in texts.values())
         # texts None + symbol entity: absent from the map — the
         # fail-closed default in violated_constraints
     violations = violated_constraints(constraints, maintains)

@@ -87,7 +87,11 @@ def test_adapter_two_independence_groups_and_the_provider_axis():
     assert keys[0][0] == "DIRECTLY_TRANSPORTED_BY"
     assert fab.claim_state(keys[0]) == "ESTABLISHED"
     groups = {r.independence_group for r in fab.evidence_for(keys[0])}
-    assert groups == {"plan:c0", "verify:c0"}
+    # MOVED-LAW PIN (RR34-32): the groups carry the pass identity
+    # (stopped oid + candidate stable_id) — the same stopped commit
+    # rescued at two steps must never merge into one witness group.
+    _sid = _cand().stable_id
+    assert groups == {f"plan:c0:{_sid}", f"verify:c0:{_sid}"}
     classes = {r.evidence_class for r in fab.evidence_for(keys[0])}
     assert classes == {"DIRECT_OBSERVATION", "PROOF"}
     # the PROVIDER axis rides every record
@@ -119,7 +123,9 @@ def test_upstream_proofs_attach_to_satisfied_claims():
     producers = {r.producer for r in fab.evidence_for(key)}
     assert "upstream-check/check_commit_upstream" in producers
     groups = {r.independence_group for r in fab.evidence_for(key)}
-    assert groups == {"plan:c0", "verify:c0", "upstream:c0"}
+    _sid = _cand().stable_id
+    assert groups == {f"plan:c0:{_sid}", f"verify:c0:{_sid}",
+                      f"upstream:c0:{_sid}"}
 
 
 def test_planner_policy_verdicts():

@@ -122,10 +122,17 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                 PREDICATE_FOR_PLAN_STATE[
                     ReplayObligationState.ALREADY_SATISFIED],
                 EntityRef("plan_obligation", v.obligation_id), cand)
+    # RR34-32: the pass identity — the record ids and independence
+    # groups carry CANDIDATE identity (the causal adapter's
+    # cmd_fp:{cand.stable_id} law): the same stopped commit rescued
+    # at two steps dropped step 2's records under Fabric's
+    # first-wins observe and attached step 2's claims to step 1's
+    # evidence.
+    _pass = f"{stopped_oid}:{cand.stable_id}"
     for oid, state in sorted(plan.obligation_states.items()):
         key = plan_claim_key(oid, state, cand)
         fab.observe(EvidenceRecord(
-            id=f"plan:{stopped_oid}:{oid}",
+            id=f"plan:{_pass}:{oid}",
             producer="replay-plan/build_replay_plan",
             producer_version="rp2",
             subjects=(EntityRef("plan_obligation", oid),),
@@ -135,7 +142,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                           if oid in reasons else "")),
             polarity=POLARITY_SUPPORT,
             evidence_class=CLASS_DIRECT_OBSERVATION,
-            independence_group=f"plan:{stopped_oid}",
+            independence_group=f"plan:{_pass}",
             scope=(stop_ref,), source_fingerprint=stopped_oid,
             raw_details={"state": state.value,
                          "provider": provider}), claims=[key])
@@ -143,7 +150,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
         for oid, state in sorted(plan.obligation_states.items()):
             key = plan_claim_key(oid, state, cand)
             fab.observe(EvidenceRecord(
-                id=f"verify:{stopped_oid}:{oid}",
+                id=f"verify:{_pass}:{oid}",
                 producer="replay-plan/verify_replay_plan",
                 producer_version="rp2",
                 subjects=(EntityRef("plan_obligation", oid),),
@@ -152,7 +159,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                            "evidence bar, and span non-overlap"),
                 polarity=POLARITY_SUPPORT,
                 evidence_class=CLASS_PROOF,
-                independence_group=f"verify:{stopped_oid}",
+                independence_group=f"verify:{_pass}",
                 scope=(stop_ref,), source_fingerprint=stopped_oid,
                 raw_details={"state": state.value,
                              "provider": provider}), claims=[key])
@@ -163,7 +170,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                              ReplayObligationState.
                              ALREADY_SATISFIED, cand)
         fab.observe(EvidenceRecord(
-            id=f"upstream:{stopped_oid}:{v.obligation_id}",
+            id=f"upstream:{_pass}:{v.obligation_id}",
             producer="upstream-check/check_commit_upstream",
             producer_version="rp6",
             subjects=(EntityRef("plan_obligation",
@@ -172,7 +179,7 @@ def adapt_replay_plan(plan, *, stopped_oid: str, candidate_ref,
                 f"level {v.level.value if v.level else '?'}"),
             polarity=POLARITY_SUPPORT,
             evidence_class=CLASS_PROOF,
-            independence_group=f"upstream:{stopped_oid}",
+            independence_group=f"upstream:{_pass}",
             scope=(stop_ref,), source_fingerprint=stopped_oid,
             raw_details={
                 "level": v.level.value if v.level else "",

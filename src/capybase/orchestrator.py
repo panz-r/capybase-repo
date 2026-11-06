@@ -35372,113 +35372,120 @@ attach_brief_advisory(prompt, _brief, _window)
             # content; RR31-24 wrapped the raise exit only.
             _restore_pre_probe()
             return None
-        if asym_winner is not None:
-            choice, via = asym_winner, "gate_determined"
-        elif len(verified) == 2:
-            choice, via = self._adjudicate_whole_side(
-                path, language, base_text, sides)
-        else:
-            choice, via = verified[0][0], "single_compiling_side"
-        # No separate _run_raw_test here: it only ran when a build command
-        # was configured — exactly when verify_file above already ran that
-        # same build (with sibling-error classification). Re-running it
-        # doubled/tripled the build count and blew the case wall clock on
-        # large-file cases (protobuf-0073's enabled run timed out on ~5
-        # sequential per-file builds). The post-swap Phase 2 iteration
-        # re-validates the final buffer anyway.
-        for side, text, val in [(c, sides[c], v) for c, _, v in verified if c == choice]:
-            # Fail-fast build for the pre-cascade triggers (redis-0010
-            # regression): when the swapped-in winner fails the per-file
-            # build for merge-relevant reasons, declining here lets the
-            # per-unit cascade run in its place — the correct recovery.
-            # The alternative flow (accept the swap, let Phase 2's build
-            # check fail it, repair) is doomed: whole-file repair prompts
-            # on a true_side_stage unit are oversized by construction
-            # (the "unit" is the entire file), so the case escalates
-            # despite oracle-equal content. Environmental failures
-            # (sibling-file errors, missing build targets) proceed —
-            # consistent with Phase 2's environmental accept semantics.
-            if trigger in ("phase1_fast_path", "midband_subsumption"):
-                _fb_cmd = self._resolve_per_file_build(path)
-                if _fb_cmd:
-                    from capybase.verification import (
-                        _is_missing_build_system as _imbs_p1,
-                    )
-                    self._write_worktree_only(path, text, accepted=None)
-                    _fb_ok, _fb_out = self._run_raw_test(_fb_cmd)
-                    # S28-152: an inapplicable gate (no configured build
-                    # dir) neither declines the swap nor counts as a pass
-                    # signal — proceed, journaled for the census.
-                    if _fb_ok and _fb_out and _imbs_p1(_fb_out):
-                        self.journal.emit(
-                            "build_probe_inapplicable",
-                            {"command": _fb_cmd,
-                             "site": "phase1_fast_path_fail_fast",
-                             "output_tail": (_fb_out or "")[-200:]},
-                            step_index=self.step, path=path,
+        # RR34-19: the post-loop seats (adjudication, fail-fast
+        # build probe, unit construction, takeover land) run with
+        # the last PROBED side on disk — a raise escaped to the
+        # caller's belt and the end-of-step sweep staged the probed
+        # side (RR32-20 covered the in-loop exits only): restore,
+        # re-raise — the in-loop raise's own shape.
+        try:
+            if asym_winner is not None:
+                choice, via = asym_winner, "gate_determined"
+            elif len(verified) == 2:
+                choice, via = self._adjudicate_whole_side(
+                    path, language, base_text, sides)
+            else:
+                choice, via = verified[0][0], "single_compiling_side"
+            # No separate _run_raw_test here: it only ran when a build command
+            # was configured — exactly when verify_file above already ran that
+            # same build (with sibling-error classification). Re-running it
+            # doubled/tripled the build count and blew the case wall clock on
+            # large-file cases (protobuf-0073's enabled run timed out on ~5
+            # sequential per-file builds). The post-swap Phase 2 iteration
+            # re-validates the final buffer anyway.
+            for side, text, val in [(c, sides[c], v) for c, _, v in verified if c == choice]:
+                # Fail-fast build for the pre-cascade triggers
+                # (redis-0010 regression): a merge-relevant build
+                # failure of the swapped-in winner declines here so
+                # the per-unit cascade runs instead — the accept-
+                # and-repair flow is doomed (whole-file repair
+                # prompts on a true_side_stage unit are oversized by
+                # construction; escalation despite oracle-equal
+                # content). Environmental failures (sibling errors,
+                # missing targets) proceed — Phase 2's semantics.
+                if trigger in ("phase1_fast_path", "midband_subsumption"):
+                    _fb_cmd = self._resolve_per_file_build(path)
+                    if _fb_cmd:
+                        from capybase.verification import (
+                            _is_missing_build_system as _imbs_p1,
                         )
-                    if not _fb_ok:
-                        _fb_errors = [
-                            ln for ln in (_fb_out or "").splitlines()
-                            if "error" in ln.lower()
-                        ][:5]
-                        _fb_merge, _fb_env = _classify_build_error_lines(
-                            _fb_errors, path)
-                        if _fb_merge:
+                        self._write_worktree_only(path, text, accepted=None)
+                        _fb_ok, _fb_out = self._run_raw_test(_fb_cmd)
+                        # S28-152: an inapplicable gate (no configured build
+                        # dir) neither declines the swap nor counts as a pass
+                        # signal — proceed, journaled for the census.
+                        if _fb_ok and _fb_out and _imbs_p1(_fb_out):
                             self.journal.emit(
-                                "phase1_fast_path_declined",
-                                {"reason": "build", "cmd": _fb_cmd,
-                                 "errors": _fb_merge[:3]},
+                                "build_probe_inapplicable",
+                                {"command": _fb_cmd,
+                                 "site": "phase1_fast_path_fail_fast",
+                                 "output_tail": (_fb_out or "")[-200:]},
                                 step_index=self.step, path=path,
                             )
-                            _restore_pre_probe()   # RR32-20
-                            return None
-            from capybase.conflict_model import (
-                CandidateResolution as _TS_CR,
-                ConflictSide as _TS_CS,
-            )
-            unit = ConflictUnit(
-                session_id=units[0].session_id,
-                step_index=units[0].step_index,
-                path=path,
-                language=units[0].language,
-                unit_id=f"{path}:true_side_stage",
-                unit_kind="whole_file",
-                base=_TS_CS(label="BASE", text=base_text),
-                current=_TS_CS(
-                    label="CURRENT_UPSTREAM_SIDE",
-                    text=sides.get("current", "")),
-                replayed=_TS_CS(
-                    label="REPLAYED_COMMIT_SIDE",
-                    text=sides.get("replayed", "")),
-                original_worktree_text=original,
-                marker_span=None,
-            )
-            cand = _TS_CR(
-                candidate_id=f"{unit.unit_id}:{side}",
-                unit_id=unit.unit_id,
-                model_name="true_side_portfolio",
-                resolved_text=text,
-                provenance=f"deterministic_source_{side}_only_stage",
-                prompt_version="true_side_portfolio.v1",
-            )
-            # RR32-10: the portfolio's take runs the resurrection
-            # law and records its landing — the end-of-rebase stop
-            # refusing to ship still left the take STAGED while the
-            # escalation carried the superseded near-answer (the
-            # sqlite-0011 ordering, byte for byte).
-            if not _takeover_land(self, path, side, text, sides,
-                                  base_text, "true_side_portfolio"):
-                _restore_pre_probe()
-                return None
-            self.journal.emit(
-                "true_side_portfolio",
-                {"side": side, "via": via, "trigger": trigger,
-                 "n_units": len(units), "dup_definitions": len(dupes)},
-                step_index=self.step, path=path,
-            )
-            return [(unit, cand)], text, val
-        return None
+                        if not _fb_ok:
+                            _fb_errors = [
+                                ln for ln in (_fb_out or "").splitlines()
+                                if "error" in ln.lower()
+                            ][:5]
+                            _fb_merge, _fb_env = _classify_build_error_lines(
+                                _fb_errors, path)
+                            if _fb_merge:
+                                self.journal.emit(
+                                    "phase1_fast_path_declined",
+                                    {"reason": "build", "cmd": _fb_cmd,
+                                     "errors": _fb_merge[:3]},
+                                    step_index=self.step, path=path,
+                                )
+                                _restore_pre_probe()   # RR32-20
+                                return None
+                from capybase.conflict_model import (
+                    CandidateResolution as _TS_CR,
+                    ConflictSide as _TS_CS,
+                )
+                unit = ConflictUnit(
+                    session_id=units[0].session_id,
+                    step_index=units[0].step_index,
+                    path=path,
+                    language=units[0].language,
+                    unit_id=f"{path}:true_side_stage",
+                    unit_kind="whole_file",
+                    base=_TS_CS(label="BASE", text=base_text),
+                    current=_TS_CS(
+                        label="CURRENT_UPSTREAM_SIDE",
+                        text=sides.get("current", "")),
+                    replayed=_TS_CS(
+                        label="REPLAYED_COMMIT_SIDE",
+                        text=sides.get("replayed", "")),
+                    original_worktree_text=original,
+                    marker_span=None,
+                )
+                cand = _TS_CR(
+                    candidate_id=f"{unit.unit_id}:{side}",
+                    unit_id=unit.unit_id,
+                    model_name="true_side_portfolio",
+                    resolved_text=text,
+                    provenance=f"deterministic_source_{side}_only_stage",
+                    prompt_version="true_side_portfolio.v1",
+                )
+                # RR32-10: the take runs the resurrection law and
+                # records its landing — a stop refusing to ship must
+                # not leave the take staged while the escalation
+                # carries the superseded near-answer (sqlite-0011).
+                if not _takeover_land(self, path, side, text, sides,
+                                      base_text, "true_side_portfolio"):
+                    _restore_pre_probe()
+                    return None
+                self.journal.emit(
+                    "true_side_portfolio",
+                    {"side": side, "via": via, "trigger": trigger,
+                     "n_units": len(units), "dup_definitions": len(dupes)},
+                    step_index=self.step, path=path,
+                )
+                return [(unit, cand)], text, val
+            return None
+        except Exception:
+            _restore_pre_probe()
+            raise
 
     def _adjudicate_whole_side_pick(
         self, path: str, language: str | None,

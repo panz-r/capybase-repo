@@ -212,8 +212,14 @@ def capture_stopped_state(repo) -> "StoppedState | None":
     rm_dir = _rebase_merge_dir(repo, gm.stdout)
     picks = []
     try:
-        todo = open(os.path.join(rm_dir,
-                                 "git-rebase-todo")).read()
+        # RR34-09: git writes pick lines carrying the subject's RAW
+        # bytes — a Latin-1 é in an older project's subject raised
+        # UnicodeDecodeError (a ValueError, not OSError) out of
+        # capture_stopped_state, whose contract is "the fingerprint,
+        # or None". The module's own _git_bytes posture: read bytes,
+        # decode with errors="replace".
+        todo = open(os.path.join(rm_dir, "git-rebase-todo"), "rb") \
+            .read().decode("utf-8", "replace")
     except OSError:
         return None
     for ln in todo.splitlines():

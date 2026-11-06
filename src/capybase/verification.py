@@ -2887,11 +2887,25 @@ def _linker_definition_evidence(sym: str, side_texts) -> bool:
         for c in cands:
             if "::" in c and re.search(rf"\b{re.escape(c)}\b", heads):
                 return True
+        # RR34-15: the bare-tail leg reads the MASKED text and
+        # demands SCOPE evidence — the raw search minted evidence
+        # from '// struct bar {' comment ghosts and from an
+        # unrelated bare `struct bar` in a DIFFERENT namespace (the
+        # blame direction the arm was calibrated to avoid). The
+        # enclosing chain's first member must be defined/opened in
+        # the same text (namespace/class/struct/enum ns for
+        # ns::Foo::bar); a genuinely bare symbol has no scope to
+        # demand and keeps today's def-head evidence.
+        _mtxt = _mask_strings_and_comments(txt or "", "cpp")
+        _scope = parts[0] if len(parts) > 1 else None
         for bare in (c for c in cands if "::" not in c):
             if re.search(
                     rf"\b(?:class|struct|enum)\s+"
                     rf"{re.escape(bare)}\b[^;]*\{{",
-                    txt or ""):
+                    _mtxt) and (
+                    _scope is None or re.search(
+                        rf"\b(?:namespace|class|struct|enum)\s+"
+                        rf"{re.escape(_scope)}\b", _mtxt)):
                 return True
     return False
 
