@@ -40,8 +40,15 @@ def atomic_write_json(path: "Path | str", payload,
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
     try:
-        tmp.write_text(json.dumps(payload, **dumps_kw) +
-                       ("\n" if newline else ""), encoding="utf-8")
+        # The content fsync rides the replace (the vector_index family
+        # law): a namespace-atomic replace without it can graduate an
+        # unflushed page-cache state — a power loss lands an empty or
+        # garbage artifact under the new name.
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, **dumps_kw) +
+                     ("\n" if newline else ""))
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, p)
     finally:
         if tmp.exists():

@@ -169,11 +169,19 @@ def _iter_changed_with_doc_mask(diff, base_lines, other_lines):
     base_doc = _docstring_mask(base_lines)
     other_doc = _docstring_mask(other_lines)
     b_pos = o_pos = 0
+    seen_hunk = False
     for line in diff:
-        if line.startswith(("+++", "---")):
+        # `--- `/`+++ ` are file headers ONLY before the file's first
+        # @@ — hunk-body content that spells the header (a removed
+        # `-- sanity check` line, the SQL/Lua comment shape) must fall
+        # through to its +/- arm, or the line is lost AND the hunk's
+        # position counters stall (every following line reads the
+        # previous index's mask). RF-725's law at this walk.
+        if not seen_hunk and line.startswith(("+++", "---")):
             continue
         m = _HUNK_RE.match(line)
         if m:
+            seen_hunk = True
             b_pos, o_pos = int(m.group(1)) - 1, int(m.group(2)) - 1
             continue
         if line.startswith("+"):
@@ -844,21 +852,16 @@ def _derive_missing_for_genuine_merge(
         side_lines = (side_text or "").splitlines()
         diff = list(difflib.unified_diff(
             base_lines, side_lines, lineterm="", n=0))
-        # RR20-27: docstring spans classify WHOLE here too (the
-        # single-branch path's own walk) — mask over the added lines.
-        _added_seq = [line[1:] for line in diff if line.startswith("+")
-                      and not line.startswith("+++")]
-        _doc_mask = _docstring_mask(_added_seq)
-        _doc_i = 0
-        for line in diff:
-            if line.startswith("+++") or line.startswith("---"):
+        # RR20-27: docstring spans classify WHOLE here too — RR35-06's
+        # law at this THIRD seat (the same iterator as the single-
+        # branch walk): the mask rides the REAL text indices (the
+        # n=0 sequence cannot see an opener that never changed), and
+        # the --- / +++ skips consult hunk state (content that spells
+        # a header is a +/- line).
+        for op, changed, in_doc in _iter_changed_with_doc_mask(
+                diff, base_lines, side_lines):
+            if op != "added":
                 continue
-            if not line.startswith("+"):
-                continue
-            changed = line[1:]
-            in_doc = (_doc_mask[_doc_i]
-                      if _doc_i < len(_doc_mask) else False)
-            _doc_i += 1
             channel = "comment" if in_doc else classify_channel(changed)
             if channel in ("comment", "formatting"):
                 continue
