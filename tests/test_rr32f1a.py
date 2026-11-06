@@ -40,11 +40,17 @@ def test_rr32_07_menu_prints_the_bundles_truth(tmp_path):
     assert res.escalated                      # the bail path returns
     assert "review bundle NOT written" in out[0]
     assert "review-bundle.md" not in out[0].split("NOT written")[0]
-    # the bundle exists → the path prints (the menu's premise holds)
+    # the bundle exists → the path prints (the menu's premise
+    # holds). MOVED-LAW PIN (RR35-36): the exists-fallback NAMES its
+    # premise (an earlier step's write; this step's result not
+    # captured) — a step-2 failed write over step-1's bundle no
+    # longer prints the path as if current.
     (final / "review-bundle.md").write_text("x", encoding="utf-8")
     out.clear()
     orch.interactive_resolve(result)
-    assert f"review bundle: {final / 'review-bundle.md'}" in out[0]
+    assert f"review bundle exists: {final / 'review-bundle.md'}" \
+        in out[0]
+    assert "earlier step's write" in out[0]
     assert "NOT written" not in out[0]
 
 
@@ -65,6 +71,7 @@ def test_rr32_07_the_helper_faces_and_the_wiring():
     assert "review bundle:" in Orchestrator._bundle_note(
         orch, final / "review-bundle.md")
     src = (REPO / "src/capybase/orchestrator.py").read_text()
-    # three call sites (menu, abort summary, resurrection stop)
-    assert src.count("self._bundle_note(") == 3
+    # four call sites (menu, abort summary, resurrection stop, +
+    # RR35-23's warn arm — the fourth dangling pointer, now fixed)
+    assert src.count("self._bundle_note(") == 4
     assert "review bundle: {self.paths" not in src

@@ -69,7 +69,12 @@ def test_rr33_09_state_writes_are_atomic(tmp_path):
     assert not list(tmp_path.rglob("*.tmp"))     # no residue
     src = (REPO / "src/capybase/candidate_ref.py").read_text()
     i = src.index("def _write_state")
-    assert "os.replace(tmp, path)" in src[i:i + 800]   # the atomic form
+    # MOVED-LAW PIN (RR35-38/RF-721): the atomic form rides the ONE
+    # shared helper (atomic_write_json — pid-tagged tmp + os.replace
+    # + finally-cleanup + allow_nan=False); the inline spelling is
+    # gone, the law unchanged.
+    assert "atomic_write_json(path, state, indent=2)" \
+        in src[i:i + 800]
 
 
 def test_rr33_14_the_sorts_tolerate_a_vanished_candidate():

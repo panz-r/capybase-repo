@@ -703,20 +703,44 @@ def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
     # and a successful save leaves no .tmp siblings behind
     good = ModelProfile.from_dict(dict(base))
     p = tmp_path / "profile.json"
-    real_write = type(p).write_text
+    # MOVED-LAW PIN (dbb59bd7/R36): the write rides the shared
+    # helper's open-handle seam (flush + fsync — Path.write_text is
+    # no longer the injection point); the law unchanged — a failed
+    # tmp write raises OUT of save, the partial is cleaned, no
+    # artifact lands.
+    import builtins
+    import capybase.atomic_io as aio
+    real_open = builtins.open
 
-    def failing_write(self, data, encoding=None, errors=None):
-        if f".tmp.{os.getpid()}" in self.name:
-            real_write(self, '{"partial": ', encoding=encoding)
+    class _BoomHandle:
+        def __init__(self, fh):
+            self._fh = fh
+
+        def write(self, data):
+            self._fh.write('{"partial": ')
             raise OSError("ENOSPC: disk full mid-write")
-        return real_write(self, data, encoding=encoding)
 
-    monkeypatch.setattr(type(p), "write_text", failing_write)
+        def __getattr__(self, name):
+            return getattr(self._fh, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return self._fh.__exit__(*a)
+
+    def failing_open(file, mode="r", *a, **k):
+        fh = real_open(file, mode, *a, **k)
+        if "w" in mode and f".tmp.{os.getpid()}" in str(file):
+            return _BoomHandle(fh)
+        return fh
+
+    monkeypatch.setattr(aio, "open", failing_open, raising=False)
     with _pytest.raises(OSError):
         good.save(p)
     assert not p.exists()
     assert list(tmp_path.glob("*.tmp*")) == []
-    monkeypatch.setattr(type(p), "write_text", real_write)
+    monkeypatch.undo()          # the healthy-save legs run unpatched
     good.save(p)
     assert list(tmp_path.glob("*.tmp*")) == []
     assert ModelProfile.load(p) is not None
