@@ -811,7 +811,13 @@ def _iter_fenced_blocks(raw: str):
                 # Only a SAME-char fence can close; tilde ≠ backtick.
                 if ln_stripped.startswith(fence_char * 3):
                     close_run = len(ln_stripped) - len(ln_stripped.lstrip(fence_char))
-                    if close_run >= open_run:
+                    # RR37-58: CommonMark §4.5, the docstring's own rule —
+                    # a closing fence may be followed only by spaces/tabs;
+                    # a run carrying an info string (` ```js ` INSIDE the
+                    # block) is CONTENT, and accepting it truncated the
+                    # merged document to the head fragment, silently
+                    rest = ln_stripped[close_run:]
+                    if close_run >= open_run and not rest.strip():
                         closed = True
                         break
                 buf.append(lines[j])

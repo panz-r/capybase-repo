@@ -274,9 +274,13 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
             BehaviorVector(exit_code=-1000, stderr=why), env_f)
     workdir = Path(scratch_repo) / cwd_rel \
         if cwd_rel else Path(scratch_repo)
-    env = dict(os.environ)
-    env.pop("GIT_DIR", None)
-    env.pop("GIT_WORK_TREE", None)
+    # RR37-41: the probe env from the ONE scrub — the hand-rolled
+    # 2-pop block left GIT_INDEX_FILE (and six more) reachable, and a
+    # planted index flipped the semantic oracle from UNKNOWN (no
+    # authority) to an affirmative PRESERVED verdict with a clean
+    # environment fingerprint
+    from capybase.lookahead import plumbing_env
+    env = plumbing_env()
     # the cross-version cache hazard (found live in the first
     # four-version run): version A's run writes __pycache__, and
     # version B's same-size same-mtime-second file validates that

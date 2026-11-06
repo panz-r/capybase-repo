@@ -44,9 +44,26 @@ UNKNOWN = "UNKNOWN"
 
 
 def _git(repo, *args):
-    return subprocess.run(
+    """RR37-25: the git_backend laws at the module-local twin.
+
+    stdin is consumed (s27-85): `hash-object -t tree --stdin` runs
+    UNCONDITIONALLY on every build_series_plan call and HUNG forever on
+    a fed stdin — a block is not an exception, so the never-blocks
+    wrapper that journals series_recovery_error could not contain it.
+    Output is BYTES, decoded errors="replace" at this one seat: strict
+    text=True raised UnicodeDecodeError out of the whole build on one
+    non-UTF-8 byte in a commit subject, diff path or file content,
+    where the design degrades per commit (extraction = UNKNOWN). And
+    the invocation runs under plumbing_env() like every git in the
+    codebase (RR22-33)."""
+    from capybase.lookahead import plumbing_env
+    r = subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True,
-        text=True, check=False)
+        stdin=subprocess.DEVNULL, check=False, env=plumbing_env())
+    return subprocess.CompletedProcess(
+        r.args, r.returncode,
+        stdout=r.stdout.decode("utf-8", "replace"),
+        stderr=r.stderr.decode("utf-8", "replace"))
 
 
 @dataclass

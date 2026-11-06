@@ -19,7 +19,8 @@ from capybase.import_union import (
     STATUS_NOT_APPLICABLE,
 )
 from capybase.keyed_collection import merge_keyed_collection, shadow_compare
-from capybase.manifest_union import propose_manifest_union
+from capybase.manifest_union import (
+    _manifest_codec, propose_manifest_union)
 from capybase.manifest_union import (
     _FEATURES_IN_TABLE_RE,
     _TOML_ARRAY_RE,
@@ -105,11 +106,17 @@ class ManifestArrayCodec:
                 seen[norm] = raw
         return [seen[n] for n in sorted(seen)]
 
-    def already_present(self, text, item):
-        """Idempotency: the item's CONTENT is already in the text."""
+    def already_present(self, text, item, context=""):
+        """Idempotency: the item's CONTENT is already in the text — in
+        the TABLE the addition targets (RR37-16: the same scoped law the
+        primitive's codec now applies; the old first-match read a
+        prod-table feature as satisfying a dev-dependencies addition)."""
         item_vals, kind = self._item_vals(item)
         if kind is None:
             return item.strip() in text
+        if kind == "features":
+            m = _manifest_codec().already_present(text, item, context)
+            return m
         text_vals = self._text_array_vals(text, self._item_key(item), kind)
         if text_vals is None:
             return False

@@ -71,7 +71,13 @@ def deduplicate_imports(
         return text, 0
 
     try:
-        lines = text.splitlines(keepends=True)
+        # keepends semantics on the PHYSICAL axis (RR37-32): each line
+        # keeps its own "\n"/"\r\n" (the rebuild's terminator law,
+        # RR37-44) while splitting ONLY at "\n" — the same axis as the
+        # masked list below
+        _parts = text.split("\n")
+        lines = [ln + "\n" for ln in _parts[:-1]] + (
+            [_parts[-1]] if _parts[-1] else [])
         # RR11-48: only TOP-LEVEL (brace depth 0) imports not preceded
         # by an attribute line deduplicate — a use inside mod/fn scope
         # does not share scope with the file's earlier imports (deleting
@@ -83,8 +89,20 @@ def deduplicate_imports(
         # string/comment mask; the attribute check walks to the nearest
         # non-blank line above.
         from capybase.adapters.string_lexer import blank_strings_and_comments
+        # RR37-32: ONE splitter on BOTH sides — the raw list came from
+        # splitlines() and the masked list from the whole-text mask +
+        # splitlines(), so an exotic separator inside a string split
+        # one and not the other, every depth sample past it read the
+        # WRONG line's braces, and the nested use the RR11-48 guard
+        # exists to keep was DELETED. CALIBRATED: per-line masking was
+        # tried and REJECTED — a multi-line construct's INTERIOR lines
+        # carry no quotes, so their braces read as code and the depth
+        # corrupted the same way; the whole-text mask handles multi-
+        # line strings/comments, and the shared split("\n") keeps the
+        # two lists equal BY CONSTRUCTION (the mask is length-
+        # preserving); `lines` above is the same axis with endings.
         masked_lines = blank_strings_and_comments(
-            "".join(lines), "rust").splitlines(keepends=True)
+            text, "rust").split("\n")
         import_indices: list[int] = []
         depth = 0
         for i, ln in enumerate(lines):
@@ -266,7 +284,11 @@ def _rebuild_import_line(
     Returns the edited line (with original line ending), or None if the
     rebuild fails.
     """
-    ending = "\n" if original_line.endswith("\n") else ""
+    # RR37-44: the line's OWN terminator — endswith("\n") is true of
+    # "\r\n" too, and rstrip() below had already eaten the \r, so the
+    # rebuilt line was the file's only LF line
+    ending = ("\r\n" if original_line.endswith("\r\n")
+              else "\n" if original_line.endswith("\n") else "")
     line = original_line.rstrip()
 
     # Parse the original to get indent + visibility + cfg + path prefix.

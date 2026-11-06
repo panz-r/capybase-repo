@@ -183,6 +183,12 @@ def load_provider_file(path: str | Path) -> ProviderConfig:
         )
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
+    except OSError as exc:
+        # RR37-47 (RR18-54): name the path — a permission-denied or
+        # swept config presented as a raw traceback where the CLI's
+        # ProviderError handling promises a clear refusal
+        raise ProviderError(
+            f"provider config {p} could not be read: {exc}") from exc
     except json.JSONDecodeError as exc:
         raise ProviderError(f"provider config {p} is not valid JSON: {exc}") from exc
     if not isinstance(data, dict):

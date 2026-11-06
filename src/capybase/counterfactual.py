@@ -186,7 +186,7 @@ def shadow_rows(unit, *, via: str, accepted_text: "str | None",
         if outcome in (WOULD_HAVE_SOLVED, NO_CHANGE) \
                 and proposed != (
                         accepted_text if outcome ==
-                        WOULD_HAVE_SOLVED else base_text):
+                        WOULD_HAVE_SOLVED else base):
             # equality held only across the one-newline
             # normalization — named, never silent
             row["normalized_newline"] = True

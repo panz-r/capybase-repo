@@ -96,15 +96,16 @@ def fold_routing_dataset(roots) -> dict:
             if _text is None:
                 unreadable += 1
                 continue
-            for line in _text.splitlines():
-                try:
-                    ev = json.loads(line)
-                    if isinstance(ev, dict):
-                        events.append(ev)
-                        continue
-                except json.JSONDecodeError:
-                    pass
-                unreadable += 1
+            # RR37-27 (RF-742): the canonical iterator's projection —
+            # this loop's own json.loads/isinstance tolerance had
+            # drifted from every evidence consumer's (and splitlines()
+            # cut at U+2028 in payloads, RR37-24); ONE reader decides
+            # what a journal line is
+            from capybase.journal import iter_journal_events
+            _rows, _bad = iter_journal_events(
+                journal, with_seq=True, count_unreadable=True)
+            unreadable += _bad
+            events = [raw for _sid, _seq, _et, _p, raw in _rows]
             final = _final_result(events)
             # RR18-59: session identity comes from EVERY event's
             # envelope (JournalEvent carries session_id on all lines),

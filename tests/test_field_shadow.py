@@ -57,7 +57,7 @@ class StructFieldCodec:
             out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         """Scope-qualified (claim-3 fix): the field name must exist in
         the DESTINATION struct, not anywhere in the file."""
         field_name = item.strip().split(":")[0].strip()

@@ -650,6 +650,11 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
     """
     new_text = new_text.strip()
     stripped_orig = orig.lstrip()
+    # RR37-43: the file's own ending for every multi-line join —
+    # the bare "\n" joins made a rewritten CRLF comment the file's
+    # only LF lines (mixed endings under an accepted merge)
+    _eol = "\r\n" if "\r\n" in orig else "\n"
+
 
     def _strip_line_prefixes(text: str, prefixes: tuple) -> str:
         out = []
@@ -694,10 +699,12 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
         lines = body.split("\n")
         if len(lines) == 1:
             return f"/** {body} */"
-        return "/**\n" + "\n".join(f" * {ln}" for ln in lines) + "\n */"
+        return ("/**\n" + "\n".join(f" * {ln}" for ln in lines)
+                + "\n */").replace("\n", _eol)
     # Block comment: /* ... */
     if stripped_orig.startswith("/*"):
-        return "/* " + _strip_enclosing(new_text, "/*", "*/") + " */"
+        return ("/* " + _strip_enclosing(new_text, "/*", "*/")
+                + " */").replace("\n", _eol)   # RR37-43
     # Python docstring: """ or '''
     if stripped_orig.startswith('"""') or stripped_orig.startswith("'''"):
         quote = stripped_orig[:3]
@@ -706,20 +713,20 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
     # a doc comment is a semantic #[doc] attribute — downgrading it to
     # a plain // comment strips it from rustdoc extraction, RR-N-29).
     if stripped_orig.startswith("///"):
-        return "/// " + _strip_line_prefixes(
-            new_text, ("///", "//")).replace("\n", "\n/// ")
+        return ("/// " + _strip_line_prefixes(
+            new_text, ("///", "//")).replace("\n", _eol + "/// "))
     # Rust inner doc comment: //! (same law — check before //).
     if stripped_orig.startswith("//!"):
-        return "//! " + _strip_line_prefixes(
-            new_text, ("//!", "//")).replace("\n", "\n//! ")
+        return ("//! " + _strip_line_prefixes(
+            new_text, ("//!", "//")).replace("\n", _eol + "//! "))
     # Line comment: // (check before # — some adapters use both)
     if stripped_orig.startswith("//"):
-        return "// " + _strip_line_prefixes(
-            new_text, ("//",)).replace("\n", "\n// ")
+        return ("// " + _strip_line_prefixes(
+            new_text, ("//",)).replace("\n", _eol + "// "))
     # Line comment: #
     if stripped_orig.startswith("#"):
-        return "# " + _strip_line_prefixes(
-            new_text, ("#",)).replace("\n", "\n# ")
+        return ("# " + _strip_line_prefixes(
+            new_text, ("#",)).replace("\n", _eol + "# "))
     # Fallback: bare replacement (rare — the invariant will catch any damage).
     return new_text
 
@@ -846,6 +853,12 @@ def apply_comment_plan(
                 continue
             orig = entry.text
             new_full = _format_comment(new_text, orig, lang)
+            # RR37-43: the span's OWN terminator — the replaced text's
+            # tail \r was swallowed by the formatted comment
+            _tail = ("\r\n" if orig.endswith("\r\n")
+                     else "\n" if orig.endswith("\n") else "")
+            if _tail and not new_full.endswith(_tail):
+                new_full = new_full.rstrip("\r\n") + _tail
             edits.append((entry.start, entry.end, new_full))
 
     if not edits:

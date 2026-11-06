@@ -239,9 +239,22 @@ class RepairGraph:
         self.expanded_tier: int = TIER_SYMBOLS
         self._tier2_pending: tuple[set[str], dict[str, str],
                                    dict[str, str] | None] | None = None
-        # (file, symbol) -> 0-based inclusive entity span, for cluster
-        # snippet selection; candidate side wins, target side fills gaps
-        self._entity_spans: dict[tuple[str, str], tuple[int, int]] = {}
+        # RR37-36: a LIST per (file, name) — same-named entities of
+        # different classes are distinct; a single-valued map (under any
+        # key) collapsed them onto the first in file order and the
+        # cluster showed the model the WRONG body. [(kind, span)], the
+        # candidate side first, target filling gaps.
+        self._entity_spans: dict[
+            tuple[str, str], list[tuple[str, tuple[int, int]]]] = {}
+
+    def _span_for(self, path: str, sym: str) -> "tuple[int, int] | None":
+        """RR37-36: the FIRST span of a possibly-multi entity."""
+        lst = self._entity_spans.get((path, sym)) or []
+        return lst[0][1] if lst else None
+
+    def _spans_for(self, path: str, sym: str) -> list[tuple[int, int]]:
+        """RR37-36: EVERY same-named entity's span."""
+        return [sp for _k, sp in self._entity_spans.get((path, sym)) or []]
 
     # -- construction -----------------------------------------------------
 
@@ -513,7 +526,12 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
         for ent in (_entities(text, lang) or []):
             g._defined[f].add(ent.name)
             g._defined_c[f].add(ent.name)
-            g._entity_spans.setdefault((f, ent.name), ent.span)
+            # RR37-36: the entity's IDENTITY keys the span — (file,
+            # name) collapsed same-named methods of different classes
+            # onto the first, and the cluster showed the model the WRONG
+            # body
+            g._entity_spans.setdefault(
+                (f, ent.name), []).append((ent.kind, ent.span))
             g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                        g.add_node(NODE_SYMBOL, ent.name),
                        provenance=f"{ent.kind} {ent.name} @{ent.span}",
@@ -528,7 +546,8 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
                 if ent.name in g._defined[f]:
                     continue
                 g._defined[f].add(ent.name)
-                g._entity_spans.setdefault((f, ent.name), ent.span)
+                g._entity_spans.setdefault(
+                    (f, ent.name), []).append((ent.kind, ent.span))
                 g.add_edge(EDGE_DEFINES, g.nodes[(NODE_FILE, f)],
                            g.add_node(NODE_SYMBOL, ent.name),
                            provenance=f"target-only: {ent.kind} {ent.name} "
@@ -760,10 +779,10 @@ def extract_repair_cluster(
     files: list[ClusterFile] = []
     for path in order:
         text = candidate_texts.get(path) or ""
-        lines = text.splitlines()
+        lines = text.split("\n")   # RR37-34: the ladder's line space
         spans = []
         for sym in mentioned:
-            sp = g._entity_spans.get((path, sym))
+            sp = g._span_for(path, sym)
             if sp is not None:
                 spans.append(sp)
         for e in ranked_edits:

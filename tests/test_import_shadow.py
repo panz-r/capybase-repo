@@ -61,7 +61,7 @@ class ImportCodec:
             out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         to_add = parse_use_leaves(item)
         if not to_add:
             return True

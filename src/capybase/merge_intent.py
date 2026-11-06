@@ -31,6 +31,7 @@ uses histogram diff (:mod:`capybase.diff`, no new dependencies), the same approa
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -402,7 +403,39 @@ def _norm_key(ln: str) -> str:
     return "".join(ln.split())
 
 
-_GROUPING_HEADER = None
+_GROUPING_HEADER = re.compile(
+    r"^\s*(?:template\s*<.*>\s*)?(?:namespace|class|struct|union"
+    r"|enum|extern)\b")
+#: attribute forms a container declaration may carry between its keyword
+#: and its name (their parens/brackets are not a declarator's)
+_ATTR_CALL = re.compile(
+    r"\b(?:__attribute__|__attribute|__declspec|alignas)\s*\(")
+#: an access-specifier line — part of its container's SHAPE, never content
+_ACCESS_SPEC = re.compile(
+    r"^\s*(?:(?:public|private|protected)(?:\s+(?:slots|Q_SLOTS))?"
+    r"|signals|slots|Q_SIGNALS|Q_SLOTS)\s*:(?!:)(.*)$")
+
+
+def _container_header(line: str) -> bool:
+    """A GROUPING container's DECLARATION — not merely a line that starts
+    with the keyword (RR37-31): ``struct option longopts[] = {`` is an
+    initialized DATA table and ``struct buffer *buffer_new(size_t n) {`` a
+    function returning a struct; both read as containers and every
+    non-added interior line was dropped (a getopt table lost its zero
+    sentinel; a function kept only its added statement). A declarator,
+    initializer or parameter list leaves ``( ) [ ] = ;`` after the keyword
+    once attributes are stripped; a container header never does."""
+    m = _GROUPING_HEADER.match(line)
+    if not m:
+        return False
+    tail = re.sub(r"\[\[.*?\]\]", " ", line[m.end():].split("{", 1)[0])
+    while (a := _ATTR_CALL.search(tail)) is not None:
+        depth, j = 1, a.end()
+        while j < len(tail) and depth:
+            depth += {"(": 1, ")": -1}.get(tail[j], 0)
+            j += 1
+        tail = tail[:a.start()] + " " + tail[j:]
+    return not any(c in tail for c in "()[]=;")
 
 
 def deletion_respecting_union(base: str, survivor: str,
@@ -422,9 +455,6 @@ def deletion_respecting_union(base: str, survivor: str,
     struct / union / enum / extern — kept around its new members), and
     False when an addition lives in a non-grouping body (a modify/delete:
     the model judges) or no balanced cut exists."""
-    global _GROUPING_HEADER
-    import re
-
     from capybase.verification import _braces_balanced
 
     b_keys = [_norm_key(l) for l in base.splitlines()]
@@ -440,14 +470,12 @@ def deletion_respecting_union(base: str, survivor: str,
                 added[nb[j]] = True
     if not any(added) or language is None:
         return None  # non-brace files: no container model (unchanged)
-    if _GROUPING_HEADER is None:
-        _GROUPING_HEADER = re.compile(
-            r"^\s*(?:template\s*<.*>\s*)?(?:namespace|class|struct|union"
-            r"|enum|extern)\b")
     keep = list(added)
     stack: list[list] = []
+    depth_at: list[int] = []
     deltas = _brace_deltas(lines, language)
     for i, d in enumerate(deltas):
+        depth_at.append(len(stack))
         if added[i]:
             for fr in stack:
                 fr[2] = True
@@ -461,9 +489,21 @@ def deletion_respecting_union(base: str, survivor: str,
                 return False
             opn, hdr, needed = stack.pop()
             if needed and not added[opn]:
-                if not _GROUPING_HEADER.match(lines[hdr]):
+                if not _container_header(lines[hdr]):
                     return False
                 keep[opn] = keep[hdr] = keep[i] = True
+                # RR37-31: the container's own access specifiers are its
+                # shape — dropping `public:` silently re-locked a kept
+                # member to private. One sharing its line with a member
+                # cannot keep without that (deleted) member: decline.
+                for j in range(opn + 1, i):
+                    am = (_ACCESS_SPEC.match(lines[j])
+                          if depth_at[j] == len(stack) + 1 else None)
+                    if am is not None:
+                        rest = am.group(1).strip()
+                        if rest and not rest.startswith(("//", "/*")):
+                            return False
+                        keep[j] = True
             elif needed:
                 keep[i] = True
     out = [l for i, l in enumerate(lines) if keep[i]

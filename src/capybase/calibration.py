@@ -129,7 +129,13 @@ def features_to_vector(
         if isinstance(val, bool):
             out.append(1.0 if val else 0.0)
         elif isinstance(val, (int, float)):
-            out.append(float(val))
+            # RR37-37 (RR34-20's wall, the runtime half): a NaN feature
+            # rode into predict_proba (sigmoid(NaN)=NaN; the gate's
+            # NaN >= threshold is False and accepts everything it
+            # cannot rank) and collapsed the conformal p-value to the
+            # formula floor
+            import math as _math
+            out.append(float(val) if _math.isfinite(val) else 0.0)
         else:
             out.append(0.0)
     return out

@@ -19661,6 +19661,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         _sa_kept = getattr(self, "_semantic_scratch_git", None)
         _sa_keep = (Path(_sa_kept.repo.parent)
                     if _sa_kept is not None else None)
+        import shutil
         for _sa_dir in list(getattr(self, "_sa_scratch_dirs", ())):
             if _sa_keep is not None and _sa_dir == _sa_keep:
                 continue
@@ -26547,9 +26548,10 @@ attach_brief_advisory(
                     # s27-71 (fifth-pass A5): this rung referenced unit /
                     # _old_cand without a binding anywhere in
                     # _whole_file_repair's scope — NameError on every
-                    # firing, swallowed by the rung's own except (dead
-                    # since written; the redis-0013-class repair never
-                    # landed). Bind from the fault-attributed pair.
+                    # firing, swallowed by the rung's own except (the
+                    # redis-0013-class repair never landed); RR37-13's
+                    # sweep found its RR29-65 stash's `symbol` unbound
+                    # the same way. Bind from the fault-attributed pair.
                     if not (0 <= fault_idx < len(accepted)):
                         fault_idx = 0
                     unit, _old_cand = accepted[fault_idx]
@@ -26588,7 +26590,7 @@ attach_brief_advisory(
                                         resolved_text=_relocated,
                                         prompt_version=(
                                             "deterministic_storage_class_relocation"),
-                                        provenance="deterministic_symbol_injection",
+                                        provenance="deterministic_storage_class_relocation",
                                         self_reported_confidence=0.0,
                                         explanation=(
                                             f"storage-class relocation: moved "
@@ -26602,7 +26604,10 @@ attach_brief_advisory(
                                          "declaration": _decl[:120], "path": path},
                                         step_index=self.step, path=path,
                                         unit_id=unit.unit_id)
-                                    self._stash_inject_outcome(path, unit.unit_id, symbol)
+                                    _sm = re.search(
+                                        r"function ['‘']([A-Za-z_]\w*)",
+                                        _sc_msgs)
+                                    self._stash_inject_outcome(path, unit.unit_id, _sm and _sm.group(1))
                                     self._journal_tree_absent_starvation(
                                         failures, _decl[:40], path)
                                     _tried.add(f"storclass:{_sig}")

@@ -323,7 +323,9 @@ def test_rr24_26_entry_counts_count_entries():
     replayed entries for 2 real bullets (probe pre-fix verbatim),
     skewing the audit telemetry's per-branch proportions. Both
     metrics now count entry lines (the entry_norms the block
-    placement itself keys on)."""
+    placement itself keys on). RR37-19 MOVED-LAW CARRY: the metric's
+    own definition applied to the CURRENT side too — the fixture's
+    cur-added heading no longer counts (2 -> 1, entry-honest)."""
     base = "# Changelog\n\n## 1.0.0\n- Initial release\n"
     current = ("# Changelog\n\n## 1.1.0\n- Fix bug A\n\n"
                "## 1.0.0\n- Initial release\n")
@@ -331,7 +333,7 @@ def test_rr24_26_entry_counts_count_entries():
                 "- Add feat C\n\n## 1.0.0\n- Initial release\n")
     res = propose_docs_union("CHANGELOG.md", base, current, replayed)
     assert res.text is not None
-    assert res.current_entries == 2
+    assert res.current_entries == 1   # the heading is not an entry
     assert res.replayed_entries == 2     # pre-fix: 4
     # the merged text itself rides unchanged (both bullets present)
     assert "- Add feat B" in res.text and "- Add feat C" in res.text

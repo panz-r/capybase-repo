@@ -190,11 +190,15 @@ def build_hypotheses(graph, candidate_texts, target_texts, *,
             old_syms.append(r.old)
 
     def _span_lines(path, sym, texts_map):
-        span = graph._entity_spans.get((path, sym))
+        span = graph._span_for(path, sym)   # RR37-36: identity-keyed
         if not span:
             return None
         lo, hi = span
-        lines = (texts_map.get(path) or "").splitlines()
+        # RR37-34: the ladder's ONE line space — entity spans and the
+        # occurrence walks speak split("\n"); splitlines() also breaks
+        # at \f/\v/U+2028, so a \f-bearing file sliced one line off
+        # and the window mislabeled the snippet
+        lines = (texts_map.get(path) or "").split("\n")
         chunk = lines[lo:hi + 1][:max_decl_lines]
         if not chunk:
             return None

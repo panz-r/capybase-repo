@@ -214,10 +214,23 @@ def aggregate_session(session_dir: Path,
     journal = session_dir / "journal.jsonl"
     if not journal.is_file():
         return
+    # RR37-06: RR18-54's discovery-to-read race tolerance — `capybase
+    # clean` sweeps session trees, and the unlink can land between
+    # is_file() and read_text(); the consideration folds the session as
+    # absent, never a traceback. RR37-24's axis rides along: the journal
+    # is one PHYSICAL line per event (splitlines() also cut at U+2028
+    # inside payload strings, double-counting one torn event as two
+    # errors).
+    try:
+        text = journal.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
     stats.sessions_scanned += 1
     step_started_ts: "float | None" = None
-    for line in journal.read_text(encoding="utf-8",
-                                  errors="replace").splitlines():
+    for line in text.split("\n"):
+        if not line.strip():
+            continue        # blank physical lines (the trailing "") are
+            # not torn events — splitlines() hid them, split("\n") shows
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
@@ -413,9 +426,12 @@ def aggregate_roots(roots: list) -> PlanFunnelStats:
         if (root / "journal.jsonl").is_file():
             candidates = [root]
         else:
+            # RR37-06's notes leg: safe_mtime (the routing_dataset
+            # sibling policy_replay already sorts by) — an unguarded
+            # p.stat() raised on a journal swept between glob and sort
+            from capybase.routing_dataset import safe_mtime
             candidates = sorted(root.glob("**/journal.jsonl"),
-                                key=lambda p: p.stat().st_mtime,
-                                reverse=True)
+                                key=safe_mtime, reverse=True)
         for j in candidates:
             session_dir = j.parent
             if session_dir in seen:

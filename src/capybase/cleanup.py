@@ -50,6 +50,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -77,9 +78,57 @@ def _dir_size(path: Path) -> int:
 #: and the checked-out branch. A crash can delete any ONE (partial
 #: escalation cleanup removes the branch; a reboot wipes the temp dir;
 #: the admin entry always survives) — matching on ANY signal is what
-#: makes crashed-run cleanup safe and complete.
+#: makes crashed-run cleanup safe and complete. A NAME signal (admin
+#: entry or path) counts only together with capybase's PLACEMENT
+#: (:func:`_under_capybase_root`, RR37-01).
 OWNED_ADMIN_PREFIXES = ("capybase-candidate-", "capybase-dryrun-",
                         "capybase-futureprobe-")
+
+
+def _git_common_dir(repo: Path) -> Path | None:
+    """The COMMON git dir via ``rev-parse --git-common-dir``, resolved;
+    None when git cannot say (callers fall back to ``repo/.git``).
+
+    RR18-35's law: in a LINKED worktree ``.git`` is a pointer FILE and
+    the hand-rolled parse of it is the path the house already rejected
+    — RR37-01 leg (b): the parse never resolved, so a RELATIVE gitdir
+    pointer (``worktree.useRelativePaths``) named a main root relative
+    to the process cwd and the admin scan saw nothing.
+    """
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
+            capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    rel = r.stdout.strip() if r.returncode == 0 else ""
+    if not rel:
+        return None
+    gd = Path(rel) if Path(rel).is_absolute() else repo / rel
+    return gd.resolve() if gd.is_dir() else None
+
+
+def _under_capybase_root(wt_path: str, main: Path, repo: Path) -> bool:
+    """True when ``wt_path`` lies where capybase PLACES worktrees.
+
+    Three roots: the main tree's state dir and the invoking tree's
+    (the futureprobe and speculation roots live under
+    ``<repo_root>/.rebase-agent`` — a linked-worktree run's trees hang
+    off that tree, not main; a crash leftover is swept with the
+    session) and the tempdir (the PRE-S29-200 placement, and direct
+    probe callers without a root). Segment-exact and symlink-resolved
+    (``Path.is_relative_to``): a ``/tmpfoo`` sibling of ``/tmp`` is
+    not under it.
+    """
+    try:
+        p = Path(wt_path).resolve()
+        tmp = Path(tempfile.gettempdir()).resolve()
+    except (OSError, RuntimeError):
+        return False
+    return (p.is_relative_to(main / STATE_DIR)
+            or p.is_relative_to(repo / STATE_DIR)
+            or p.is_relative_to(tmp))
 
 
 @dataclass
@@ -156,41 +205,28 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
     # <main>/.git/worktrees/<name>"), not a directory — repo/.git/
     # worktrees does not exist there and the admin scan (and the
     # main-worktree identity both signals lean on) silently saw
-    # nothing. Resolve the COMMON git dir: three parents up from the
-    # gitdir pointer lands on the main repo root. The INVOKING
-    # worktree keeps main's old immunity — cleanup never removes the
-    # tree it is running from.
-    main = repo
-    git_entry = repo / ".git"
-    if git_entry.is_file():
-        try:
-            content = git_entry.read_text(encoding="utf-8").strip()
-            if content.startswith("gitdir:"):
-                gd = Path(content.split(":", 1)[1].strip())
-                main = gd.parent.parent.parent
-        except OSError:
-            pass
+    # nothing. Resolve the COMMON git dir (RR37-01: via rev-parse, the
+    # file's other seats' law — not a hand parse of the pointer). The
+    # INVOKING worktree keeps main's old immunity in BOTH signals —
+    # cleanup never removes the tree it is running from.
+    common = _git_common_dir(repo)
+    main = common.parent if common is not None else repo
+    admins_dir = (common or repo / ".git") / "worktrees"
     owned: set[str] = set()
 
     def _is_owned(wt_path: str, branch: str, admin_name: str) -> bool:
         if branch.startswith("refs/heads/capybase/"):
             return True
-        # s27-86: the prefix signal now ALSO requires the worktree to live
-        # in the tempdir — capybase's PRE-S29-200 placement created
-        # candidate/dryrun/futureprobe worktrees under tempfile.gettempdir()
-        # (the current machinery places them in-session), so this signal
-        # matches legacy leftovers; a user checkout merely NAMED
-        # capybase-candidate-experiment in their home directory must
-        # not be force-removed by the name match alone.
-        if admin_name.startswith(OWNED_ADMIN_PREFIXES):
-            import tempfile as _tf
-            if str(wt_path).startswith(_tf.gettempdir()):
-                return True
-        # s27-85: prefix at a PATH-SEGMENT boundary — the substring check
-        # force-removed a user worktree at e.g.
-        # /home/x/capybase-candidate-experiment.
+        # s27-86 + RR37-01: a capybase-shaped NAME — the admin entry, or
+        # a path segment (s27-85: at a segment boundary) — owns a tree
+        # only where capybase PLACES trees. The name alone force-removed
+        # a user checkout at /home/x/capybase-candidate-experiment, the
+        # very path both laws name as protected, and the old tempdir
+        # test was a string prefix (/tmpfoo passed).
         normalized = wt_path.replace("\\", "/") + "/"
-        return any(f"/{p}" in normalized for p in OWNED_ADMIN_PREFIXES)
+        named = (admin_name.startswith(OWNED_ADMIN_PREFIXES)
+                 or any(f"/{p}" in normalized for p in OWNED_ADMIN_PREFIXES))
+        return named and _under_capybase_root(wt_path, main, repo)
 
     # Signal 1: live branches via worktree list.
     out = git._run_ok(["worktree", "list", "--porcelain"],
@@ -215,7 +251,6 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
 
     # Signal 2: admin entries (survive branch deletion and reboots; the
     # gitdir file names the worktree path even when list shows nothing).
-    admins_dir = main / ".git" / "worktrees"
     if admins_dir.is_dir():
         for admin in admins_dir.iterdir():
             if not admin.is_dir():
@@ -227,9 +262,11 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
                 continue
             if not wt_path:
                 continue
-            # gitdir holds the worktree's .git FILE path — strip it.
-            wt = str(Path(wt_path).parent.resolve())
-            if wt == str(main) or Path(wt) == main:
+            # gitdir holds the worktree's .git FILE path — strip it. A
+            # RELATIVE one (worktree.useRelativePaths) is relative to the
+            # admin entry, never to the process cwd (RR37-01 leg b).
+            wt = str((admin / wt_path).parent.resolve())
+            if Path(wt) in (main, repo):
                 continue
             if _is_owned(wt, "", admin.name):
                 owned.add(wt)
@@ -258,15 +295,24 @@ def _unfinished_capybase_session(repo: Path) -> tuple[str, float] | None:
         if not j.is_file():
             continue
         try:
-            lines = j.read_text(encoding="utf-8", errors="replace").splitlines()
+            # RR37-24: the PHYSICAL axis — a payload string carrying
+            # U+2028 is legal JSON and splitlines() tore the event's
+            # line into fragments whose last misread as the journal's
+            # last event
+            lines = [ln for ln in j.read_text(
+                encoding="utf-8", errors="replace").split("\n") if ln.strip()]
         except OSError:
             continue
         if not lines:
             continue
         try:
-            last = json.loads(lines[-1]).get("event_type", "")
+            rec = json.loads(lines[-1])
         except json.JSONDecodeError:
-            last = ""
+            rec = None
+        # RR37-01 leg (c): a valid-JSON NON-object last line (null, 42)
+        # is no terminal event — not an AttributeError out of clean
+        # (RR24-02's non-dict skip at memory/store.py is the sibling)
+        last = rec.get("event_type", "") if isinstance(rec, dict) else ""
         if last in _TERMINAL_SESSION_EVENTS:
             continue
         mtime = j.stat().st_mtime
@@ -401,21 +447,9 @@ def clean_capybase_state(
     # worktree repo/.git is a pointer FILE, so _dir_size read 0 and the
     # reflog path below never existed (session reflogs leaked in the
     # common store). RR18-35's law: the hand-rolled .git-file parse is
-    # the path the house already rejected.
-    git_dir = repo / ".git"
-    try:
-        r = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, timeout=30)
-        rel = r.stdout.strip() if r.returncode == 0 else ""
-        if rel:
-            gd = Path(rel) if Path(rel).is_absolute() else repo / rel
-            if gd.is_dir():
-                git_dir = gd
-    except (OSError, subprocess.TimeoutExpired):
-        # a hung or missing git falls back to repo/.git (today's
-        # behavior) — resolution is best-effort, never fatal here
-        pass
+    # the path the house already rejected. A hung or missing git falls
+    # back to repo/.git — resolution is best-effort, never fatal here.
+    git_dir = _git_common_dir(repo) or repo / ".git"
     report.git_size_before = _dir_size(git_dir)
 
     # Inventory: the WHOLE capybase branch namespace (candidate, dryrun,

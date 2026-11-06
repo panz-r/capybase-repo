@@ -70,7 +70,7 @@ class GoImportCodec:
             out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         path = _import_path(item)
         if path is None:
             return True

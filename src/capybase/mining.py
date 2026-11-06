@@ -386,7 +386,10 @@ class RuleRegistry:
             # the honest read of a file that is no longer there
             # (the experience store's RR22-38 precedent)
             return []
-        for line in text.splitlines():
+        # RR37-42: the PHYSICAL axis — ensure_ascii=False emits raw
+        # U+2028/U+2029 inside strings, splitlines() tore the
+        # record mid-JSON and the tolerant skip hid it
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue

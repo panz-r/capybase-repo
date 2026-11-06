@@ -184,8 +184,20 @@ _GOOGLE_SECTION_RE = re.compile(r"^(\s*)(Args|Arguments|Parameters|Returns|Yield
 #: NumPy section header + underline (e.g. ``Parameters\n----------``).
 _NUMPY_SECTION_RE = re.compile(r"^(\s*)(\w[\w ]*)\s*\n\1([-=]{2,})\s*$", re.MULTILINE)
 
+#: Section/description keywords that are NEVER parameter names — an
+#: indented `Note:` / `Returns:` line is idiomatic description prose in
+#: both styles (RR37-11; the closed-set form of the NumPy Raises
+#: consumer's own indent discrimination). Two-word headers ("See Also:")
+#: never matched the single-word name grammar to begin with.
+_NON_PARAM_KEYWORDS = (
+    "Note|Notes|Default|Defaults|Return|Returns|Raise|Raises|Yield|"
+    "Yields|Warning|Warnings|Important|Deprecated|Todo|Example|Examples|"
+    "Usage|Caveat|Caveats|See|Also|Args|Arguments|Parameters|Attributes")
+
 #: A documented param name in Google-style (``name``, ``name (type)``, ``name:``).
-_GOOGLE_PARAM_RE = re.compile(r"^\s+(\*{0,2}\w+)\s*(?:\([^)]*\))?\s*:")
+_GOOGLE_PARAM_RE = re.compile(
+    r"^\s+(?!(?:" + _NON_PARAM_KEYWORDS + r")\s*:)"
+    r"(\*{0,2}\w+)\s*(?:\([^)]*\))?\s*:")
 
 #: A documented param name in NumPy-style (``name : type``). The leading
 #: whitespace is optional — NumPy params can be at the section's base indent.
@@ -193,7 +205,9 @@ _GOOGLE_PARAM_RE = re.compile(r"^\s+(\*{0,2}\w+)\s*(?:\([^)]*\))?\s*:")
 #: is a documented param. The COLON stays required: within a Parameters
 #: section a bare single word is ambiguous between a param name and a
 #: description fragment, and the parser's law is no false positives.
-_NUMPY_PARAM_RE = re.compile(r"^\s*(\*{0,2}\w+)\s*:\s*(?:\S.*)?$")
+_NUMPY_PARAM_RE = re.compile(
+    r"^\s*(?!(?:" + _NON_PARAM_KEYWORDS + r")\s*:)"
+    r"(\*{0,2}\w+)\s*:\s*(?:\S.*)?$")
 
 
 def parse_docstring_params(

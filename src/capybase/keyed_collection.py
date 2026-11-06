@@ -47,9 +47,13 @@ class CollectionCodec(Protocol):
         ...
 
     def already_present(
-        self, candidate_text: str, item: str,
+        self, candidate_text: str, item: str, context: str = "",
     ) -> bool:
-        """Idempotency: is this item already in the text?"""
+        """Idempotency: is this item already in the text?
+
+        ``context`` (RR37-16): the dropped side's text — presence is
+        decided in the table the ADDITION targets (RR18-49's scoping at
+        the gate); codecs without tables ignore it."""
         ...
 
     def try_edit(
@@ -193,7 +197,8 @@ def merge_keyed_collection(
                 certificate={**base_cert, "reason": "no applicable items"})
 
         # Idempotency: drop items already present.
-        fresh = [i for i in items if not codec.already_present(resolved_text, i)]
+        fresh = [i for i in items if not codec.already_present(
+            resolved_text, i, context=other_side_text)]
         if not fresh:
             return PrimitiveResult(
                 PrimitiveStatus.NOT_APPLICABLE, OutcomeKind.NOT_APPLICABLE,

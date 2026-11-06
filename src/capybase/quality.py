@@ -78,8 +78,19 @@ def _is_correct(candidate_text: str, expected: str) -> bool:
     # with a few surrounding lines is the licensed shape; a hallucinated
     # wall of code that happens to contain the snippet is not (the old
     # unconstrained containment certified any superset).
-    return (norm_exp in norm_cand
-            and len(norm_cand) <= len(norm_exp) * 1.25 + 50)
+    # RR37-53: token-bounded at the expected block's WORD edges — the
+    # plain substring matched the block glued INSIDE a longer identifier
+    # (`return 1` inside `xreturn 1`). The guards apply only where the
+    # block's own edge char is a word char: normalization strips
+    # whitespace, so a block with punctuation edges (`["core",...]`)
+    # sits legitimately flush against surrounding words.
+    import re as _re
+    _pre = r"(?<![\w])" if _re.match(r"\w", norm_exp) else ""
+    _post = r"(?![\w])" if _re.search(r"\w$", norm_exp) else ""
+    if not _re.search(
+            _pre + _re.escape(norm_exp) + _post, norm_cand):
+        return False
+    return len(norm_cand) <= len(norm_exp) * 1.25 + 50
 
 
 # ---------------------------------------------------------------------------

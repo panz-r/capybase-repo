@@ -214,17 +214,31 @@ def _manifest_codec():
                     seen[norm] = raw
             return [seen[n] for n in sorted(seen)]
 
-        def already_present(self, text, item):
+        def already_present(self, text, item, context=None):
+            # RR37-16 (RR18-49's scoping at the GATE): presence is
+            # decided in the table the ADDITION targets — the context
+            # (the dropped side's manifest) names it, exactly as
+            # try_edit's _scoped_features_match does. The old key-scoped
+            # check read the FIRST matching table: a prod-table feature
+            # satisfied a dev-dependencies addition and the engine
+            # certified "all items already present (idempotent)" for an
+            # edit try_edit would have made.
             item_vals, kind = self._item_vals(item)
             if kind is None:
                 return item.strip() in text
-            # Scoped presence: the item's additive values must be in THIS
-            # key's array. The old whole-text substring check keyed on any
-            # quoted string anywhere — the version (present by definition)
-            # and features of OTHER dependencies read as "present".
-            text_vals = self._text_array_vals(text, self._item_key(item), kind)
+            if kind == "features":
+                m = self._scoped_features_match(
+                    text, self._item_key(item), item_vals, context)
+                if m is None:
+                    return False
+                have = {_toml_array_item_norm(v)
+                        for v in _parse_toml_array_items(m.group(1))}
+                return all(_toml_array_item_norm(v) in have
+                           for v in item_vals)
+            text_vals = self._text_array_vals(
+                text, self._item_key(item), kind)
             if text_vals is None:
-                return False  # no target array — the transplant path decides
+                return False
             have = {_toml_array_item_norm(v) for v in text_vals}
             return all(_toml_array_item_norm(v) in have for v in item_vals)
 

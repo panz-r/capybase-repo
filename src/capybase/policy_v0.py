@@ -47,8 +47,22 @@ SEMANTIC_REPAIR = "semantic_repair"
 CAUSAL_REPAIR = "causal_repair"
 API_EVOLUTION_REPAIR = "api_evolution_repair"
 
-_CHANGELOG_NAMES = ("changelog", "history", "news", "changes")
-_LIST_NAMES = ("authors", "contributors", "mailmap", "maintainers")
+# RR37-03: the MECHANISMS' own path gates — v0's bare basename
+# substrings matched `history.py`, `changes.rs`, `news_feed.py` and
+# `authorship.go` (the mechanisms decline those), so the authoritative
+# dispatch journaled a false reason and spent the dispatch on a
+# guaranteed decline. The gate functions are imported lazily (module
+# import order: policy_v0 is imported very early).
+
+
+def _is_changelog_path(path: str) -> bool:
+    from capybase.docs_union import is_changelog_path
+    return is_changelog_path(path)
+
+
+def _is_list_path(path: str) -> bool:
+    from capybase.list_union import is_list_file_path
+    return is_list_file_path(path)
 
 
 def routing_features(unit, *, causal_regressions=(),
@@ -59,7 +73,6 @@ def routing_features(unit, *, causal_regressions=(),
     callers that have it pass it (today: none at the cascade
     seam; M10-6's re-route points do)."""
     path = (getattr(unit, "path", "") or "").lower()
-    name = path.rsplit("/", 1)[-1]
     # THE HUNK-LEVEL SIDES (the M10-5 debug loop's find): a
     # marker unit's base.text is the WHOLE FILE — the
     # addition-only and empty-side rules read the diff3-
@@ -81,8 +94,8 @@ def routing_features(unit, *, causal_regressions=(),
         "causal_regressions": tuple(causal_regressions),
         "evolution_relations": tuple(evolution_relations),
         "empty_side": (cur.strip() == "") != (rep.strip() == ""),
-        "changelog_path": any(n in name for n in _CHANGELOG_NAMES),
-        "list_path": any(n in name for n in _LIST_NAMES),
+        "changelog_path": _is_changelog_path(path),
+        "list_path": _is_list_path(path),
         "addition_only": base.strip() == ""
                           and cur.strip() != "" and rep.strip() != "",
         "sides_digest": sides_digest(unit),

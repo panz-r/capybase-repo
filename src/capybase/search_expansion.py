@@ -29,6 +29,13 @@ from pathlib import Path
 
 from capybase.decisions import SourceAnchor
 
+#: RR37-40 — words that are never declaring TYPES in a receiver_decl
+#: match (keywords the capture group would otherwise promote).
+_NON_TYPE_WORDS = (
+    "return|if|else|for|while|switch|case|break|continue|const|static|"
+    "auto|new|delete|throw|try|catch|do|sizeof|let|fn|pub|use|import|"
+    "from|not|and|or|in|is|as|elif|except|finally|raise|yield|with")
+
 #: The bounded strategy vocabulary (SystemOne chooses among THESE in
 #: the M15-3c loop; nothing else is an expansion strategy).
 STRATEGY_MOVED_TO_OBJECT = "moved_to_object"
@@ -113,7 +120,7 @@ class SearchExpander:
                     and not (set(p.parts) & _SKIP_DIRS)):
                 yield p
 
-    def _scan(self, pattern: str) -> list[tuple[Path, int, str]]:
+    def _scan(self, pattern: str) -> list[tuple[Path, int, str, str]]:
         rx = re.compile(pattern)
         out = []
         for p in self._iter_files():
@@ -128,7 +135,12 @@ class SearchExpander:
             # the windows read the wrong region.
             for lineno, line in enumerate(text.split("\n"), start=1):
                 if rx.search(line):
-                    out.append((p, lineno, line.strip()))
+                    # RR37-33: the RAW line rides out — the third
+                    # exclusion clause is documented column-0 and was
+                    # fed the STRIPPED text, so `^` anchored at the
+                    # first non-blank char and every indented bare call
+                    # vanished from the evidence
+                    out.append((p, lineno, line.strip(), line))
         return out
 
     def _hit(self, path: Path, line: int, line_text: str, kind: str,
@@ -192,7 +204,7 @@ class SearchExpander:
               rf"|^\s*(?!return\b|throw\b|yield\b|await\b|case\b"
               rf"|goto\b|else\b)"
               rf"(?:{_RET_TYPE_CHUNK}){re.escape(symbol)}\s*[=;]")
-        for path, line, text in self._scan(rx):
+        for path, line, text, _raw in self._scan(rx):
             res.hits.append(self._hit(path, line, text, "definition", symbol))
         res.evidence["scan_pattern"] = rx
         return res
@@ -213,7 +225,7 @@ class SearchExpander:
               # colon; no type-before-name exists)
               rf"|^\s*(?:pub\s+)?{re.escape(symbol)}\s*:\s*"
               rf"[A-Za-z_<]")
-        for path, line, text in self._scan(rx):
+        for path, line, text, _raw in self._scan(rx):
             res.hits.append(self._hit(path, line, text,
                                       "member_declaration", symbol))
         res.evidence["scan_pattern"] = rx
@@ -224,7 +236,7 @@ class SearchExpander:
     def _expand_wrapper(self, symbol: str) -> ExpansionResult:
         res = ExpansionResult(strategy=STRATEGY_WRAPPER, symbol=symbol)
         call_rx = rf"\b{re.escape(symbol)}\s*\("
-        for path, line, text in self._scan(call_rx):
+        for path, line, text, _raw in self._scan(call_rx):
             # RR14-36: the definition-exclusion must know the keyword
             # and return-type forms — `def foo(`, `fn foo(`, `void
             # foo(` never matched the bare foo(-headed pattern, and
@@ -246,7 +258,7 @@ class SearchExpander:
                         rf"{re.escape(symbol)}\s*\(", _s)
                     or re.match(
                         rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
-                        text)):
+                        _raw)):   # RR37-33: column-0 on the RAW line
                 continue  # the definition itself, not a wrapping call
             res.hits.append(self._hit(path, line, text, "call_in_body", symbol))
         res.evidence["scan_pattern"] = call_rx
@@ -258,15 +270,24 @@ class SearchExpander:
         res = ExpansionResult(strategy=STRATEGY_DISTRIBUTED, symbol=symbol)
         call_rx = rf"(\w+)(?:\.|->){re.escape(symbol)}\s*\("
         receivers: set[str] = set()
-        for _path, _line, text in self._scan(call_rx):
+        for _path, _line, text, _raw in self._scan(call_rx):
             m = re.search(call_rx, text)
             if m:
                 receivers.add(m.group(1))
         if receivers:
             res.evidence["receivers_seen"] = sorted(receivers)
-            type_rx = "(" + "|".join(
-                re.escape(r) for r in receivers) + r")\s*[\.\-&>*]"
-            for path, line, text in self._scan(type_rx):
+            # RR37-40: identifier-bounded BOTH sides — the unbounded
+            # alternation matched any identifier ENDING in the receiver
+            # (`web.render()` for receiver `b`, `return b - 1;` via the
+            # arithmetic operator) and flooded the correspondence
+            # evidence for short receivers
+            # CALIBRATED past the blueprint's own regex: the char
+            # class still matched the ARITHMETIC minus (`b - 1`) — the
+            # receiver relation is member access (`.` or `->`)
+            type_rx = (r"\b(?:" + "|".join(
+                re.escape(r) for r in receivers)
+                + r")\b\s*(?:->|\.)")
+            for path, line, text, _raw in self._scan(type_rx):
                 res.hits.append(self._hit(path, line, text, "same_data_use"))
         return res
 
@@ -283,7 +304,7 @@ class SearchExpander:
             "note": ("absence is evidence for the DELETED claim, never "
                      "proof by itself (absence-of-examples != falsity)"),
         }
-        for path, line, text in seen:
+        for path, line, text, _raw in seen:
             res.hits.append(self._hit(path, line, text, "occurrence", symbol))
         return res
 
@@ -295,14 +316,19 @@ class SearchExpander:
                               symbol=symbol)
         call_rx = rf"(\w+)(?:\.|->){re.escape(symbol)}\s*\("
         receiver_names: set[str] = set()
-        for _p, _l, text in self._scan(call_rx):
+        for _p, _l, text, _raw in self._scan(call_rx):
             m = re.search(call_rx, text)
             if m:
                 receiver_names.add(m.group(1))
         res.evidence["receiver_names"] = sorted(receiver_names)
         for name in sorted(receiver_names):
-            decl_rx = rf"\b([A-Za-z_]\w*(?:<[^>]*>)?)\s+\*?&?{re.escape(name)}\b"
-            for path, line, text in self._scan(decl_rx):
+            # RR37-40: the declaring TYPE may not be a keyword — the
+            # group captured ANY preceding word (`return` in
+            # `return b - 1;`)
+            decl_rx = (rf"\b(?!(?:{_NON_TYPE_WORDS})\b)"
+                       rf"([A-Za-z_]\w*(?:<[^>]*>)?)"
+                       rf"\s+\*?&?{re.escape(name)}\b")
+            for path, line, text, _raw in self._scan(decl_rx):
                 res.hits.append(self._hit(path, line, text, "receiver_decl"))
         return res
 
@@ -312,7 +338,7 @@ class SearchExpander:
         res = ExpansionResult(strategy=STRATEGY_ORIGINAL_CALLERS,
                               symbol=symbol)
         call_rx = rf"\b{re.escape(symbol)}\s*\("
-        for path, line, text in self._scan(call_rx):
+        for path, line, text, _raw in self._scan(call_rx):
             # RR19-63 = RR14-36's law, which this site missed: the
             # keyword and return-type definition forms never matched
             # the bare symbol-head pattern, so `def compute(`, `fn
@@ -330,7 +356,7 @@ class SearchExpander:
                         rf"{re.escape(symbol)}\s*\(", _s)
                     or re.match(
                         rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
-                        text)):
+                        _raw)):   # RR37-33: column-0 on the RAW line
                 continue  # definition heads are not callers (a trailing
                           # ';' marks a call STATEMENT, even qualified)
             res.hits.append(self._hit(path, line, text, "call_site", symbol))
@@ -364,7 +390,7 @@ class SearchExpander:
         # starving downstream signature parsing of every parameter.
         defs_by_name: dict[str, list[tuple[str, int, str]]] = {}
         arities_by_name: dict[str, set[int]] = {}
-        for path, line, text in self._scan(def_rx):
+        for path, line, text, _raw in self._scan(def_rx):
             m = re.match(def_rx, text)
             if not m:
                 continue

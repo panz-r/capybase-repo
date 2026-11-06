@@ -45,6 +45,18 @@ def _int_value(section: str, key: str, value: Any) -> int:
     return int(value)
 
 
+def _bool_value(section: str, key: str, value: Any) -> bool:
+    """RR37-48 (RR25-07's law, the boolean half): bool() coerces any
+    truthy — a hand-edited `"json_mode": "false"` loaded as True with
+    problems() empty, silently inverting the exact knobs the strict
+    loader exists to pin."""
+    if not isinstance(value, bool):
+        raise ValueError(
+            f"{section}.{key} must be a boolean, got "
+            f"{type(value).__name__}")
+    return value
+
+
 def _float_value(section: str, key: str, value: Any) -> float:
     """RR25-07: refuse booleans and non-finite floats at intake
     — ``"nan"`` parses to a NaN that every ``<``/``>=`` range
@@ -481,22 +493,22 @@ class ModelProfile:
 
         cap = CapabilityProfile(
             max_tokens=_int_value("capability", "max_tokens", _sec("capability", "max_tokens", 0)),
-            json_mode=bool(_sec("capability", "json_mode", True)),
-            capture_token_entropy=bool(_sec("capability", "capture_token_entropy", False)),
+            json_mode=_bool_value("capability", "json_mode", _sec("capability", "json_mode", True)),
+            capture_token_entropy=_bool_value("capability", "capture_token_entropy", _sec("capability", "capture_token_entropy", False)),
             generation_timeout_seconds=_int_value(
                 "capability", "generation_timeout_seconds",
                 _sec("capability", "generation_timeout_seconds", 60)),
             context_window=_int_value("capability", "context_window", _sec("capability", "context_window", 0)),
             avg_latency_ms=_float_value("capability", "avg_latency_ms", _sec("capability", "avg_latency_ms", 0.0)),
-            enable_embedding_rag=bool(_sec("capability", "enable_embedding_rag", False)),
+            enable_embedding_rag=_bool_value("capability", "enable_embedding_rag", _sec("capability", "enable_embedding_rag", False)),
         )
         qual = QualityProfile(
             samples=_int_value("quality", "samples", _sec("quality", "samples", 1)),
-            two_pass=bool(_sec("quality", "two_pass", False)),
-            plan_search=bool(_sec("quality", "plan_search", False)),
-            prompt_variants=bool(_sec("quality", "prompt_variants", False)),
-            diverse_sampling=bool(_sec("quality", "diverse_sampling", False)),
-            enable_self_consistency=bool(_sec("quality", "enable_self_consistency", False)),
+            two_pass=_bool_value("quality", "two_pass", _sec("quality", "two_pass", False)),
+            plan_search=_bool_value("quality", "plan_search", _sec("quality", "plan_search", False)),
+            prompt_variants=_bool_value("quality", "prompt_variants", _sec("quality", "prompt_variants", False)),
+            diverse_sampling=_bool_value("quality", "diverse_sampling", _sec("quality", "diverse_sampling", False)),
+            enable_self_consistency=_bool_value("quality", "enable_self_consistency", _sec("quality", "enable_self_consistency", False)),
         )
         ret = RetrievalProfile(
             embedding_min_similarity=_float_value(
@@ -576,6 +588,11 @@ class ModelProfile:
             return None
         try:
             profile = cls.from_dict(json.loads(p.read_text(encoding="utf-8")))
+        except OSError as exc:
+            # RR37-47 (RR18-54): the is_file→read race and the
+            # permission arm — "only an ABSENT file returns None" was
+            # the docstring's promise, an unreadable one raised raw
+            return None
         except json.JSONDecodeError as exc:
             raise ValueError(
                 f"calibration profile {p} is not valid JSON: {exc}") from exc

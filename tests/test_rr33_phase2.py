@@ -18,10 +18,14 @@ def _obligations_outcome():
     o.superseded = False
     o.accepted = Mock(provenance="deterministic_exact",
                       suspected_validator_error=False)
+    # RR37-55 moved the formula to producer identity + features (the
+    # prose shape below was acceptance's OWN stop reason, not a
+    # validator's message — no real producer emits it on a warning)
     o.validation = Mock(
-        features={"syntax_passed": True, "markers_remaining": False},
-        warnings=[Mock(message="required obligation(s) dropped "
-                               "on unit(s): u1")])
+        features={"syntax_passed": True, "markers_remaining": False,
+                  "dropped_obligation": True},
+        warnings=[Mock(validator="obligation",
+                       message="resolved text drops a side obligation")])
     o.unit = Mock(unit_id="u1")
     return o
 

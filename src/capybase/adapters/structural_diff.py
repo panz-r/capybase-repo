@@ -21,6 +21,7 @@ from capybase.adapters.abstract_parser import (
     KIND_UNKNOWN,
     StructuralUnit,
     _fingerprint_has_content,
+    body_is_substantial,
     _has_code_content,
     all_units_flat,
     has_duplicate_identities,
@@ -500,6 +501,11 @@ def _detect_renames(
         if side_unit.identity in identity_matched_side_ids:
             return
         if not _fingerprint_has_content(side_unit.fingerprint):
+            return
+        # RR37-20: the mirror contract's own threshold — "any digest"
+        # accepted stub bodies the 2-way core rejects, converting a
+        # modify/delete into RENAMED at the boundary
+        if not body_is_substantial(side_unit.body, lang):
             return
         base_match = base_by_fp.get(side_unit.fingerprint)
         if not base_match:

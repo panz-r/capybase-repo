@@ -255,7 +255,7 @@ def test_rr34_23_anchors_ride_the_newline_axis(tmp_path):
     (root / "a.py").write_text(body, encoding="utf-8")
     exp = SearchExpander(tmp_path)
     # the REAL scan (the producer of anchor lines)
-    out = [ln for _p, ln, _t in exp._scan(r"target_sym")]
+    out = [ln for _p, ln, _t, _r in exp._scan(r"target_sym")]
     # the "\n"-axis line number (the consumers' grid): the form
     # feed does NOT end a line there
     assert out == [2] and body.split("\n").index(

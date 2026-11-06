@@ -210,7 +210,12 @@ def inject_declaration(
     lands inside the usage's block, not at column 0.
     """
     pat = _decl_pattern(identifier)
-    lines = buffer.splitlines()
+    # RR37-26: the cluster_repair form — keepends preserves each line's
+    # OWN ending (splitlines() stripped the \r and split on \f/\v/
+    # \u2028, so every injection in a CRLF working tree rebuilt the file
+    # whole-file LF under an accepted repair, and legal C whitespace
+    # shifted the 1-based reported_line aim)
+    lines = buffer.splitlines(keepends=True)
     target: int | None = None
     if reported_line is not None and 1 <= reported_line <= len(lines):
         idx = reported_line - 1
@@ -254,8 +259,9 @@ def inject_declaration(
 
     usage = lines[target]
     indent = usage[: len(usage) - len(usage.lstrip())]  # verbatim whitespace
-    lines.insert(target, indent + decl_line.lstrip())
-    return "\n".join(lines) + ("\n" if buffer.endswith("\n") else "")
+    _eol = "\r\n" if usage.endswith("\r\n") else "\n"
+    lines.insert(target, indent + decl_line.lstrip() + _eol)
+    return "".join(lines)
 
 
 def undeclared_progress(history: list[int]) -> bool:

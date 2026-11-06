@@ -104,6 +104,25 @@ def _libuv_units():
             i = k + 1
         else:
             i += 1
+    # RR37-57 fixture repair: the spans above index the MERGE OUTPUT
+    # (whose --diff3 base sections inflate every later block); the
+    # units splice into d["marker_original"], whose own blocks sit
+    # elsewhere ((170,225) cannot exist in a 220-line file). The old
+    # wholesale loop's silent slice-clamping hid the mismatch — the
+    # canonical splice's range check exposed it. Re-anchor in order
+    # against the file the spans apply to.
+    mo2 = d["marker_original"].split("\n")
+    file_spans, i = [], 0
+    while i < len(mo2):
+        if mo2[i].startswith("<<<<<<<"):
+            lo = i
+            while not mo2[i].startswith(">>>>>>>"):
+                i += 1
+            file_spans.append((lo, i))
+        i += 1
+    assert len(file_spans) == len(units), (file_spans, len(units))
+    units = [u.model_copy(update={"marker_span": file_spans[n]})
+             for n, u in enumerate(units)]
     return d, units
 
 

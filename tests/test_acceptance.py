@@ -20,14 +20,15 @@ def test_rr27_07_failing_tests_stop_and_dropped_obligations_block_a():
     from capybase.acceptance import decide, evidence_envelope
     from capybase.langs import safety_class_for
 
-    def mk(prov="deterministic_exact", warnings=None, unit="u1"):
+    def mk(prov="deterministic_exact", warnings=None, unit="u1",
+           feats=None):
         o = Mock()
         o.superseded = False
         o.accepted = Mock(provenance=prov,
                           suspected_validator_error=False)
         o.validation = Mock(
-            features={"syntax_passed": True,
-                      "markers_remaining": False},
+            features=feats or {"syntax_passed": True,
+                               "markers_remaining": False},
             warnings=warnings or [])
         o.unit = Mock(unit_id=unit)
         return o
@@ -47,7 +48,14 @@ def test_rr27_07_failing_tests_stop_and_dropped_obligations_block_a():
     # obligations_dropped PROOF-CONTRADICT since RR24-23 while this
     # policy held B — two contradictory decision events in one
     # journal; one verdict per evidence kind, the defect axiom stops.
-    d2 = decide([mk(warnings=[Mock(message="unmet obligation: x")])],
+    # RR37-55 moved the formula to producer identity + features (the
+    # prose-only Mock shape below modeled the old substring)
+    d2 = decide([mk(warnings=[Mock(validator="obligation",
+                                   message="resolved text drops a side "
+                                           "obligation")],
+                    feats={"syntax_passed": True,
+                           "markers_remaining": False,
+                           "dropped_obligation": True})],
                 tests_passed=True)
     assert d2.tier == "C" and d2.decision == "STOP"
     # clean warnings do not block (control)

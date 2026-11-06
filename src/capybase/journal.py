@@ -126,11 +126,26 @@ class Journal:
         tmp = target.with_name(
             f".{target.name}.{_os.getpid()}."
             f"{_time.monotonic_ns()}.tmp")
-        if isinstance(data, str):
-            tmp.write_text(data, encoding="utf-8")
-        else:
-            tmp.write_bytes(data)
-        _os.replace(tmp, target)
+        # RR37-28: atomic_io's fsync leg — a namespace-atomic replace
+        # without the content flush can graduate an unflushed page-cache
+        # state, and a power loss in the write window lands an empty or
+        # garbage buffer under the final name (atomic_write_json's own
+        # words) — on the crash-forensics artifact the crash itself
+        # writes. The tmp is cleaned in finally (ENOSPC must not litter
+        # a rival's next write).
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(data if isinstance(data, bytes)
+                         else data.encode("utf-8"))
+                fh.flush()
+                _os.fsync(fh.fileno())
+            _os.replace(tmp, target)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass   # a rival's replace already took it
         return target
 
     def store_prompt(self, unit_id: str, attempt: int, text: str) -> Path:
@@ -254,7 +269,17 @@ class Journal:
         except OSError:
             return []
         text = raw.decode("utf-8", errors="replace")  # torn multi-byte tail
-        for line in text.splitlines():
+        # RR37-24: the PHYSICAL axis — one event per "\n"-terminated line.
+        # splitlines() also cuts at U+2028/U+2029/U+0085, which pydantic
+        # emits verbatim inside payload strings (not C0 controls, so no
+        # escape), so one such character tore the line into fragments that
+        # all failed to parse and the event became INVISIBLE to every
+        # consumer — and the resume seed in __init__ read _seq back
+        # beneath the file's max, re-using (session_id, seq) identities
+        # (RR18-01's disease re-entering through this reader). The
+        # torn-tail skip (s27-74) already covers a crash mid-line, the
+        # case splitlines was presumably chosen for.
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue
@@ -274,34 +299,59 @@ def _safe(name: str) -> str:
     return name.replace("/", "__").replace(":", "-")
 
 
-def iter_journal_events(path) -> "list[tuple[str, str, dict]]":
+def iter_journal_events(path, *, with_seq=False, count_unreadable=False):
     """EF-M (S29-255): THE canonical tolerant journal reader —
     yields (session_id, event_type, payload) for every well-formed
     line; corrupt lines and wrong shapes skip, never a crash (the
     partial-states doctrine). EVERY journal consumer projects from
     this one iterator — a second tolerant parser is a defect (the
-    five-iterator drift the retirement round consolidated)."""
+    five-iterator drift the retirement round consolidated).
+
+    RR37-24: the line axis is PHYSICAL ("\\n") — splitlines() also cut
+    at U+2028/U+2029/U+0085, and a payload string carrying one tore
+    its event into unparseable fragments every consumer then skipped.
+    RR37-27: ``with_seq`` yields ``(session_id, seq, event_type,
+    payload, raw)`` with ``seq`` the event's INT seq or None
+    (unkeyable) and ``raw`` the whole event dict (the envelope fields
+    — step_index, path, timestamps — some projections need) — the
+    journal-copies dedup and the routing rows need dimensions the
+    original iterator dropped. ``count_unreadable``: the return
+    becomes ``(rows, unreadable)`` — the non-blank physical lines
+    that parsed to nothing (torn tails, non-JSON, wrong shapes), the
+    number the crash-forensics and census consumers need; blank lines
+    never count."""
     p = Path(path)
+    empty = ([], 0) if count_unreadable else []
     if not p.is_file():
-        return []
+        return empty
     try:
         text = p.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return []
-    out: list[tuple[str, str, dict]] = []
-    for line in text.splitlines():
+        return empty
+    out: list[tuple] = []
+    unreadable = 0
+    for line in text.split("\n"):
         line = line.strip()
         if not line:
             continue
         try:
             d = json.loads(line)
         except Exception:  # noqa: BLE001 — wrong json skips, the
-            continue       # tolerance doctrine covers syntax
+            unreadable += 1  # tolerance doctrine covers syntax
+            continue
         if not isinstance(d, dict) or not d.get("event_type"):
+            unreadable += 1
             continue
         payload = d.get("payload")
         if not isinstance(payload, dict):
-            continue   # and structure: a wrong-shaped payload skips
-        out.append((str(d.get("session_id") or ""),
-                    str(d["event_type"]), payload))
-    return out
+            unreadable += 1  # and structure: a wrong-shaped payload skips
+            continue
+        row = (str(d.get("session_id") or ""),
+               str(d["event_type"]), payload)
+        if with_seq:
+            seq = d.get("seq")
+            row = (row[0],
+                   None if isinstance(seq, bool) or not isinstance(seq, int)
+                   else seq) + row[1:] + (d,)
+        out.append(row)
+    return (out, unreadable) if count_unreadable else out

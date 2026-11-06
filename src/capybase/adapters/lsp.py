@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -391,14 +392,17 @@ def _parse_rust_analyzer_output(stdout: str, tmp_path: str) -> list[Diagnostic]:
         except (ValueError, IndexError):
             ln, col = 0, 0
         msg_part = rest[3].strip()
+        # RR37-05: severity is POSITIONAL (the docstring's own grammar:
+        # ``<file>:<line>:<col> <severity>: <message>``) — the old
+        # substring find promoted a warning saying "error-prone" to an
+        # error and truncated its text at the match.
         severity = "warning"
         message = msg_part
-        for sev in ("error", "warning"):
-            idx = msg_part.lower().find(sev)
-            if idx != -1:
-                severity = sev
-                message = msg_part[idx + len(sev) :].lstrip(": ").strip()
-                break
+        m = re.match(r"(error|warning)\b:?\s*(.*)", msg_part,
+                     re.IGNORECASE | re.DOTALL)
+        if m:
+            severity = m.group(1).lower()
+            message = m.group(2).strip()
         diags.append(
             Diagnostic(
                 severity=severity,
@@ -559,7 +563,10 @@ def _run_clippy_at(cargo: str, cwd: str, *, deny_warnings: bool,
         proc = subprocess.run(
             argv, capture_output=True, text=True, timeout=timeout, cwd=cwd,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
+        # RR37-05: the three sibling runners' tuple — text=True
+        # strict-decodes and raises UnicodeDecodeError from inside the
+        # call; the docstring's "never raises" leg now holds here too.
         return Diagnostics(checked=False, tool="clippy")
     # Clippy always produces JSON regardless of exit code; parse the messages.
     diags = _parse_cargo_messages(proc.stdout, "")

@@ -264,9 +264,13 @@ def test_rr24_23_dropped_obligations_stop_the_fabric_too():
         validation = NS(
             features={"syntax_outcome": "pass",
                       "syntax_passed": True,
-                      "markers_remaining": False},
-            warnings=[NS(message="required obligation(s) dropped "
-                                 "on unit(s): u1")],
+                      "markers_remaining": False,
+                      "dropped_obligation": True},
+            # RR37-55: producer identity + features (the prose shape
+            # below modeled the old substring formula)
+            warnings=[NS(validator="obligation",
+                        message="resolved text drops a side "
+                                "obligation")],
         )
 
     fab, uev = adapt_acceptance([Outcome()], step=1,

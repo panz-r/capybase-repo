@@ -97,11 +97,24 @@ def load_priors(path: str | Path) -> dict | None:
         # RR26-01: a non-dict root (a placeholder [], a scalar) or a
         # non-dict entry is a malformed table — priors disable,
         # never crash the acceptance loop at prior_for's .items()
-        if not isinstance(data, dict) or any(
-                not isinstance(v, dict)
-                for v in data.values()):
+        if not isinstance(data, dict):
             return None
-        return data
+        # RR37-46: validate what the READERS read — a string "n" or a
+        # JSON-null pass_rate loaded and detonated in prior_for/
+        # prior_reason (TypeError), and the caller's advisory blanket
+        # turned "disable priors" into "disable the whole accept
+        # report"
+        clean = {}
+        for k, v in data.items():
+            if not isinstance(v, dict):
+                return None
+            n, pr = v.get("n"), v.get("pass_rate", 0.0)
+            if isinstance(n, bool) or not isinstance(n, int) \
+                    or isinstance(pr, bool) \
+                    or not isinstance(pr, (int, float)):
+                continue          # this entry is malformed: skip it
+            clean[k] = v       # byte-faithful (the save round-trip)
+        return clean or None
     except Exception:  # noqa: BLE001 — a malformed table disables priors
         return None
 

@@ -62,7 +62,7 @@ class AttributeCodec:
             out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         m_new = _ATTR_RE.search(item)
         if not m_new:
             return True

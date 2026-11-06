@@ -288,7 +288,10 @@ def test_rr20_06_required_obligations_survive_the_cap():
     # the required obligation rides the prompt block too
     assert "start_health_server" in obls.render_block()
     # advisory keys fill the REMAINING slots (9 keys, cap 8, one required)
-    assert len(obls.obligations) == 8
+    # RR37-08 MOVED-LAW CARRY: the cap moved to RENDER time only — the
+    # collection holds every obligation (the validator's input, the
+    # obligations.py law) and the rendered block caps at eight
+    assert len(obls.obligations) == 10
     assert obls.obligations[0].required is True
 
 

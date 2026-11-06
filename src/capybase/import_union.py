@@ -772,7 +772,7 @@ def _import_codec():
                     out.append(_render_leaf_line(leaf))
             return out
 
-        def already_present(self, text, item):
+        def already_present(self, text, item, context=None):
             to_add = parse_use_leaves(item)
             if not to_add:
                 return True

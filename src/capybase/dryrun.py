@@ -216,7 +216,21 @@ def _summarize_journal(journal_path: Path, report: RehearsalReport) -> None:
         return
     import json
 
-    for line in journal_path.read_text(encoding="utf-8").splitlines():
+    # RR37-30: RR18-54's race tolerance — `capybase clean` force-removes
+    # every owned worktree, a live dry-run's included, and the unlink can
+    # land between exists() and read_text(); the rehearsal returns a
+    # report without the journal's steps, never a traceback (the module's
+    # own contract raises GitError ONLY on a blocking preflight failure).
+    # The decode leg joins it (errors="replace", matching every journal
+    # reader): a strict read raised UnicodeDecodeError, which the OSError
+    # tolerance does not catch. RR37-24: the line axis is PHYSICAL —
+    # splitlines() also cut at U+2028/U+2029 inside payload strings,
+    # miscounting the fold.
+    try:
+        text = journal_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return
+    for line in text.split("\n"):
         line = line.strip()
         if not line:
             continue

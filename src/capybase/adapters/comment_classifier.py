@@ -98,7 +98,12 @@ _MACHINE_COMMENT_PATTERNS = [
 # ---------------------------------------------------------------------------
 
 _LEGAL_PATTERNS = [
-    re.compile(r"\b(?:copyright|©|\(c\))\b", re.IGNORECASE),
+    # RR37-10: \b around the non-word alternatives was a DEAD branch — a
+    # word boundary needs a word char on one side, so `©` and `(` could
+    # only match INFIX; the canonical `# © 2024 ACME` / `/* (c) 2024 */`
+    # headers classified DEFERRED and were rewritten/moved (LEGAL's whole
+    # job is never-rewritten).
+    re.compile(r"(?:\bcopyright\b|©|\(c\))", re.IGNORECASE),
     re.compile(r"SPDX-License-Identifier:", re.IGNORECASE),
     re.compile(r"\blicensed under\b", re.IGNORECASE),
     re.compile(r"\bApache License\b", re.IGNORECASE),

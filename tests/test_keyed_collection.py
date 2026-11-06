@@ -37,7 +37,7 @@ class LineAppendCodec:
                 out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         return item.strip() in text
 
     def try_edit(self, text, item, context):

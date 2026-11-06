@@ -59,7 +59,7 @@ class RustItemCodec:
             out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         m = self._ITEM_NAME.match(item)
         if not m:
             return True  # can't extract a name — treat as present (safe)

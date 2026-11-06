@@ -79,7 +79,7 @@ class PythonImportCodec:
             out.append(line)
         return out
 
-    def already_present(self, text, item):
+    def already_present(self, text, item, context=""):
         item_id = _import_identity(item)
         if item_id is None:
             return True

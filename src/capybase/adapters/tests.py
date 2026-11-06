@@ -103,6 +103,11 @@ class TestRunner:
         try:
             proc = subprocess.Popen(
                 argv,
+                # RR37-50 (s27-85 at the spawn): an interactive test
+                # command (pytest --pdb, a suite calling input())
+                # inherited the orchestrator's terminal and degraded a
+                # real verdict to a timeout
+                stdin=subprocess.DEVNULL,
                 cwd=cwd or str(self.git.repo),
                 # R35: BINARY pipes — the capture is the shared capped
                 # reader below (R34-F1/F1b's law: unbounded communicate()

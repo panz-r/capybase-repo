@@ -246,6 +246,16 @@ def _classify_member(
                 is_op, op_name = _operator_name_before_paren(buf_tokens, j)
                 if is_op:
                     method_name = op_name
+                elif (name_tok.kind == "ident"
+                      and j >= 2
+                      and buf_tokens[j - 2].kind == "punct"
+                      and buf_tokens[j - 2].text == "~"):
+                    # RR37-14: fold the destructor's `~` into the name —
+                    # the module's own comment promises
+                    # ClassName::~ClassName(params), and the plain ident
+                    # name collapsed the destructor into the constructor
+                    # (the dedup then kept only one).
+                    method_name = "~" + name_tok.text
                 elif name_tok.kind == "ident":
                     method_name = name_tok.text
                 else:
@@ -291,6 +301,9 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
     # classifying the real declaration beneath.
     in_template_prefix = False
     template_angle_depth = 0
+    # RR37-14: pending typedef (typedef struct Foo { ... } Bar;) — the
+    # alias arrives at the depth-0 `;` AFTER the body closes.
+    pending_typedef = False
     # Declaration buffer.
     buf: list = []
 
@@ -390,6 +403,17 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                     continue
 
             if brace_depth == 0 and paren_depth == 0 and bracket_depth == 0:
+                # RR37-14 (the C twin's pending-typedef law, ported):
+                # `typedef struct Foo { ... } Bar;` splits at the { —
+                # the pre-{ buffer records the TAG, and the post-}
+                # buffer (} Bar ;) used to classify the ALIAS as a
+                # global variable. Remember the typedef so the next
+                # depth-0 `;` extracts the alias.
+                buf_idents = [t[0] if isinstance(t, tuple) else t
+                              for t in buf]
+                buf_idents = [t for t in buf_idents if t.kind == "ident"]
+                pending_typedef = bool(
+                    buf_idents and buf_idents[0].text == "typedef")
                 # Check for class/struct/union Name { — descend into body.
                 class_name = _extract_class_name(buf)
                 if class_name is not None:
@@ -460,11 +484,27 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
         if tok.text == ";":
             if brace_depth == 0 and paren_depth == 0 and bracket_depth == 0:
                 buf.append((tok, i))
-                _classify_cpp_buffer(
-                    buf, tokens, ";",
-                    functions, structs, typedefs, globals_, usings,
-                )
-                buf = []
+                # RR37-14: the pending typedef's alias — the C twin's
+                # extraction, verbatim (last non-type ident of the
+                # post-} buffer).
+                if pending_typedef:
+                    buf_idents = [
+                        t[0] if isinstance(t, tuple) else t for t in buf]
+                    buf_idents = [t for t in buf_idents
+                                  if t.kind == "ident"
+                                  and t.text not in _CPP_TYPE_KEYWORDS]
+                    if buf_idents:
+                        alias = buf_idents[-1].text
+                        if alias not in typedefs:
+                            typedefs.append(alias)
+                    pending_typedef = False
+                    buf = []
+                else:
+                    _classify_cpp_buffer(
+                        buf, tokens, ";",
+                        functions, structs, typedefs, globals_, usings,
+                    )
+                    buf = []
             i += 1
             continue
 
@@ -587,27 +627,63 @@ def _classify_cpp_buffer(
             if fp_name not in typedefs:
                 typedefs.append(fp_name)
             return
-        # Simple typedef: last non-keyword identifier.
-        name = idents[-1].text if idents[-1].text not in _CPP_TYPE_KEYWORDS else None
-        if name:
-            typedefs.append(name)
+        # Simple typedef: last non-keyword identifier. RR37-14 (RR24-79,
+        # ported): with terminator == "{" (typedef struct Foo {) the
+        # buffer's last identifier is the struct TAG, not the alias —
+        # the pending-typedef handler appends the real alias after '}'
+        # closes; appending here polluted typedefs with the tag.
+        if terminator != "{":
+            name = idents[-1].text if idents[-1].text not in _CPP_TYPE_KEYWORDS else None
+            if name:
+                typedefs.append(name)
+        # Also record the struct/union/enum/class tag if present — the
+        # tag and the alias are both context for the model; the pending
+        # handler captures the alias separately (the C twin's own law).
+        for j, t in enumerate(idents):
+            if t.text in ("struct", "union", "enum", "class"):
+                if j + 1 < len(idents) and idents[j + 1].text not in _CPP_TYPE_KEYWORDS:
+                    tag = idents[j + 1].text
+                    if tag not in structs:
+                        structs.append(tag)
+                break
         return
 
     # Check for struct/union/enum/class definition (forward decl or with body).
     for j, t in enumerate(idents):
         if t.text in ("struct", "union", "enum", "class") and j + 1 < len(idents):
             next_ident = idents[j + 1].text
-            if next_ident not in _CPP_TYPE_KEYWORDS and next_ident not in _CPP_CONTROL_KEYWORDS:
+            # RR37-13: the C twin's control set — the _CPP_CONTROL_KEYWORDS
+            # this line named was defined nowhere; the NameError emptied the
+            # WHOLE skeleton for any forward decl, struct-typed global or
+            # named enum (the "never raises" envelope swallowed it)
+            if next_ident not in _CPP_TYPE_KEYWORDS and next_ident not in _C_CONTROL_KEYWORDS:
                 if terminator == "{":
                     if next_ident not in structs:
                         structs.append(next_ident)
                     return
+                # Forward declaration (class Foo;) — RR14-30's law, ported
+                # from the C twin: RETURN when the tag is the LAST identifier
+                # (falling through cataloged the type tag as a global); a
+                # struct-typed global (struct Foo bar;) falls through.
+                if j + 2 >= len(idents):
+                    return
 
     # Function pattern: ident followed by ( at depth 0.
     p_depth = 0
+    seen_assign = False
     for j in range(len(buf_tokens)):
         tok = buf_tokens[j]
+        if tok.kind == "punct" and tok.text == "=" and p_depth == 0:
+            # RR37-14 (RR24-79's law, ported): everything after '=' is
+            # an INITIALIZER — a '(' there is a call in the initializer
+            # (auto cfg = load_config(42);), not a declarator's
+            # parameter list. The old scan recorded load_config as a
+            # phantom function and never named cfg at all.
+            seen_assign = True
         if tok.kind == "punct" and tok.text == "(":
+            if seen_assign:
+                p_depth += 1
+                continue
             if p_depth == 0 and j > 0:
                 name_tok = buf_tokens[j - 1]
                 # Check for operator overload (RR36-11: the shared seat).
@@ -634,8 +710,21 @@ def _classify_cpp_buffer(
             p_depth = max(0, p_depth - 1)
 
     # Global variable: last non-keyword identifier.
-    for t in reversed(idents):
-        if t.text not in _CPP_TYPE_KEYWORDS and t.text not in _C_CONTROL_KEYWORDS and t.text not in _CPP_ACCESS_KEYWORDS:
+    # RR37-14 (RR24-79's law, ported): with an initializer, the DECLARED
+    # name is the last ident BEFORE the '=' (int g_val = init(42); names
+    # g_val, never the initializer's callee).
+    cand = idents
+    if seen_assign:
+        assign_idx2 = next(
+            (j2 for j2, tk in enumerate(buf_tokens)
+             if tk.kind == "punct" and tk.text == "="), None)
+        if assign_idx2 is not None:
+            cand = [tk for tk in buf_tokens[:assign_idx2]
+                    if tk.kind == "ident"]
+    for t in reversed(cand):
+        if (t.text not in _CPP_TYPE_KEYWORDS
+                and t.text not in _C_CONTROL_KEYWORDS
+                and t.text not in _CPP_ACCESS_KEYWORDS):
             globals_.append(t.text)
             return
 

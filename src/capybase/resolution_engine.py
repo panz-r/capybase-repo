@@ -315,11 +315,22 @@ def _unproject_separators(
     """
     if not projected_prompt or not text:
         return None
+    from capybase.adapters.separator_projection import _SEPARATORS
     raw_lines: set[str] = set()
+    max_k = max_len = 0
     for side in raw_side_texts:
         for ln in (side or "").split("\n"):
             if ln.strip():
                 raw_lines.add(ln)
+                # the projection strips each line's CR (RR22-24): its
+                # echo can only ever equal the CR-free form
+                raw_lines.add(ln.rstrip("\r"))
+                # RR37-07 (note): the projection splits each line into at
+                # most 2*separators+1 pieces — that, not a fixed 8, bounds
+                # a faithful run (a 9-piece `for (...; ...; ...) {` header
+                # could never rejoin under the old cap)
+                max_k = max(max_k, 2 * sum(c in _SEPARATORS for c in ln) + 1)
+                max_len = max(max_len, len(ln))
     if not raw_lines:
         return None
     out: list[str] = []
@@ -328,20 +339,28 @@ def _unproject_separators(
     changed = False
     while i < len(lines):
         # longest-first: prefer the maximal faithful rejoin
-        joined = None
-        for k in range(min(8, len(lines) - i), 1, -1):
-            # every piece must be non-blank — the projection filters
-            # empty intermediates, so a trailing/interior blank line
-            # is content, never a projected split piece
-            if not all(ln.strip() for ln in lines[i:i + k]):
-                continue
-            cand_join = "".join(lines[i:i + k])
-            if cand_join in raw_lines:
-                joined = cand_join
+        best_k = 0
+        acc = lines[i]
+        for k in range(2, min(max_k, len(lines) - i) + 1 if acc else 0):
+            piece = lines[i + k - 1]
+            # RR37-07: a piece may be WHITESPACE-only — the projection
+            # emits the space in `) {` and the indentation before `}` as
+            # their own pieces, and the old non-blank guard left exactly
+            # those headers exploded — but never EMPTY (a genuine blank
+            # line, RR24-38), and every boundary must touch a separator:
+            # the projection splits nowhere else, so `foo` / ` bar` is
+            # two lines however they concatenate
+            if not piece or not (acc[-1] in _SEPARATORS
+                                 or piece[0] in _SEPARATORS):
                 break
-        if joined is not None:
-            out.append(joined)
-            i += k
+            acc += piece
+            if len(acc) > max_len:
+                break
+            if acc in raw_lines:
+                best_k = k
+        if best_k:
+            out.append("".join(lines[i:i + best_k]))
+            i += best_k
             changed = True
         else:
             out.append(lines[i])

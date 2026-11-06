@@ -415,6 +415,11 @@ def propose_docs_union(
     return DocsUnionResult(
         join_lines(out, _nl) + (_nl if current.endswith("\n") else ""),
         None,
-        current_entries=len(cur_adds),
+        # RR37-19: the METRIC counts added non-base ENTRY lines —
+        # the RR24-26 comment's own definition, which len(cur_adds)
+        # contradicted (a cur-added heading or separator swelled it);
+        # the union ALGEBRA keeps the unfiltered cur_adds
+        current_entries=sum(
+            1 for l in cur_adds if _ENTRY_LINE.match(l)),
         replayed_entries=inserted,
     )

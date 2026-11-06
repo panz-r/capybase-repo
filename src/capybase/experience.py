@@ -238,7 +238,10 @@ class ExperienceStore:
                                           errors="replace")
         except OSError:
             return []
-        for line in content.splitlines():
+        # RR37-42: the PHYSICAL axis — ensure_ascii=False emits raw
+        # U+2028/U+2029 inside strings, splitlines() tore the
+        # record mid-JSON and the tolerant skip hid it
+        for line in content.split("\n"):
             line = line.strip()
             if not line:
                 continue

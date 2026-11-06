@@ -173,7 +173,15 @@ def _descent_guards(node: ast.stmt) -> list[ast.AST]:
             elif isinstance(cur, (ast.For, ast.AsyncFor)):
                 guards.append(cur.iter)  # type: ignore[attr-defined]
             elif isinstance(cur, (ast.With, ast.AsyncWith)):
-                guards.append(tuple(cur.items))  # type: ignore[attr-defined]
+                # RR37-29: a stable structural key, never a live
+                # container — the tuple reached ast.unparse, which
+                # refuses non-nodes (AttributeError), so EVERY
+                # with-guarded conflict declined the classification the
+                # comparison exists to admit. The key is the WITH-ITEMS
+                # (the context managers): dumping the whole node baked
+                # the differing body value into the guard itself.
+                guards.append(", ".join(  # type: ignore[arg-type]
+                    ast.dump(i) for i in cur.items))
             elif isinstance(cur, (ast.Try, ast.ExceptHandler)):
                 guards.append(cur)  # the node itself as a structural guard
         body = getattr(cur, "body", None)
@@ -251,11 +259,10 @@ def _classify_python(base: str, cur: str, rep: str) -> ValueResolution | None:
         return None
     for gb_i, gc_i, gr_i in zip(gb, gc, gr):
         try:
-            sb, sc, sr = (
-                ast.unparse(gb_i),
-                ast.unparse(gc_i),
-                ast.unparse(gr_i),
-            )
+            def _key(g):  # RR37-29: the With arm's ast.dump STRING
+                # key passes through; nodes unparse as before
+                return g if isinstance(g, str) else ast.unparse(g)
+            sb, sc, sr = (_key(gb_i), _key(gc_i), _key(gr_i))
         except Exception:  # noqa: BLE001 - unparse can fail on exotic nodes
             return None
         if not (sb == sc == sr):

@@ -89,6 +89,8 @@ def _signal_names(signal: str, symbol: str) -> bool:
     # RR16-19: both qualifier families — '::' (Rust/C++) and '.'
     # (Python/Go/TS) — app.models.User's bare segment is User.
     bare = symbol.replace("::", ".").split(".")[-1]
+    if not bare:   # RR37-52: a trailing-separator symbol ('std::')
+        bare = symbol   # yields '' — and ''.find matches EVERYWHERE
     for tok, is_bare in ((symbol, False), (bare, True)):
         idx = signal.find(tok)
         while idx != -1:

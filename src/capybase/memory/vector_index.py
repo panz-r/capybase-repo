@@ -328,9 +328,15 @@ class SqliteVecCache(VectorCache):
             self.conn.commit()
 
     def load(self) -> tuple[list[list[float]], list[str]]:
-        if not self.db_path.is_file() or not self._table_exists():
-            return [], []
+        # RR37-22: the whole body inside the envelope — _table_exists
+        # lazily OPENS the connection (connect + sqlite_vec.load + WAL),
+        # so a corrupt db file (DatabaseError) or a held lock raised out
+        # of load() BEFORE the never-raises contract's try existed; one
+        # garbage file then silently converted the cache path to a
+        # full re-embed every run (the numpy twin's shape).
         try:
+            if not self.db_path.is_file() or not self._table_exists():
+                return [], []
             rows = self.conn.execute(
                 "SELECT embedding, content_key FROM vec_examples ORDER BY rowid"
             ).fetchall()

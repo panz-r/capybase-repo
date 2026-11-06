@@ -136,7 +136,7 @@ def _field_codec():
                 out.append(line)
             return out
 
-        def already_present(self, text, item):
+        def already_present(self, text, item, context=None):
             return False
 
         def try_edit(self, text, item, context):

@@ -81,6 +81,15 @@ class PolicyDecision:
         return self.decision != AUTO_APPLY
 
 
+def _int_feature(feats: dict, key: str) -> int:
+    """An int feature read by evidence, never a crash on a wrong-typed
+    value (the tolerant-evidence doctrine; a string or None reads 0)."""
+    val = feats.get(key, 0)
+    if isinstance(val, bool) or not isinstance(val, int):
+        return 0
+    return val
+
+
 def _unit_evidence(outcome) -> UnitEvidence:
     """Derive one unit's evidence from a resolution-outcome object."""
     val = getattr(outcome, "validation", None)
@@ -123,8 +132,20 @@ def _unit_evidence(outcome) -> UnitEvidence:
             or feats.get("whole_file_markers_remaining")),
         verifier_disagreement=bool(
             getattr(cand, "suspected_validator_error", False)),
-        obligations_dropped=any(
-            "obligation" in str(getattr(w, "message", "")) for w in warnings),
+        obligations_dropped=(
+            # RR37-55 (RF-756): producer identity and the features spine,
+            # never message prose — the future-obligation family's drop
+            # message ("resolution drops symbol(s) a later commit needs")
+            # carries no "obligation" token, so a deterministic unit that
+            # DELETED a symbol a later commit needs stamped Tier A /
+            # AUTO_APPLY with the warning sitting unread in the same
+            # validation object; the substring matched exactly the wrong
+            # family half. The gauntlet appends only FAILED checks, so a
+            # warning FROM these validators is a drop.
+            bool(feats.get("dropped_obligation"))
+            or _int_feature(feats, "future_obligation_dropped_count") > 0
+            or any(getattr(w, "validator", "") in
+                   ("obligation", "future_obligation") for w in warnings)),
     )
 
 

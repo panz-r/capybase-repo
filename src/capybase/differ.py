@@ -49,6 +49,7 @@ from capybase.counterexample import (
 )
 from capybase.semantic_assurance import (
     BehaviorClass,
+    BehaviorClassification,
     BehaviorVersion,
     behavioral_obligation_from,
     classify_behavior,

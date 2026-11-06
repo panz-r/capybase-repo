@@ -350,9 +350,19 @@ def fold_costs(roots) -> dict:
             if session_dir in seen:
                 continue
             seen.add(session_dir)
-            for line in journal.read_text(
-                    encoding="utf-8",
-                    errors="replace").splitlines():
+            # RR37-38: RR18-54's race/permission tolerance (a chmod-000
+            # journal crashed `capybase costs` out of the CLI) and the
+            # PHYSICAL axis — one U+2028 in a charge's mechanism string
+            # tore the record mid-JSON and both halves read unreadable
+            try:
+                _text = journal.read_text(
+                    encoding="utf-8", errors="replace")
+            except OSError:
+                unreadable += 1
+                continue
+            for line in _text.split("\n"):
+                if not line.strip():
+                    continue
                 try:
                     ev = json.loads(line)
                 except json.JSONDecodeError:

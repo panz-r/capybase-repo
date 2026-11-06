@@ -120,7 +120,13 @@ def parse_cargo(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
 
     # Compile errors. Collect the distinctive error lines (capped) for the report.
     compile_errs = _CARGO_COMPILE_ERROR_RE.findall(combined)
-    if compile_errs or _CARGO_COULD_NOT_COMPILE_RE.search(combined):
+    # RR37-35: the completion-signal veto the lock branch already
+    # carries (RR34-33's law) — cargo prints a failing test's captured
+    # stdout at column 0, and one `error:` line there (clap usage
+    # errors) won the precedence: a behavioral regression read as
+    # compile_error and the continuity diff was suppressed
+    if (compile_errs or _CARGO_COULD_NOT_COMPILE_RE.search(combined)) \
+            and not _CARGO_TEST_RESULT_RE.search(combined):
         # Extract up to 5 actual error lines for the journal/bundle.
         for line in combined.splitlines():
             if _CARGO_COMPILE_ERROR_RE.match(line):
@@ -253,6 +259,14 @@ def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
                     f"{passed} test(s) had passed when it stopped",
         )
 
+    if passed == 0 and returncode == 0 and not failed:
+        # RR37-51: rc==0 with ZERO tests parsed (the all-skipped run —
+        # pytest exits 0) is no_tests, never passed; the old disjunct
+        # was dead (rc!=0 returned above) and certified green
+        return TestVerdict(
+            kind="no_tests", tool="pytest",
+            summary="pytest: no tests executed (all skipped or none "
+                   "collected)")
     if passed > 0 or returncode == 0:
         return TestVerdict(
             kind="passed", tool="pytest",

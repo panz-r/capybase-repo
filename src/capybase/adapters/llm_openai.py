@@ -487,6 +487,7 @@ class OpenAICompatibleClient:
                 token_nlls: list[float] = []
                 prompt_tokens: int | None = None
                 completion_tokens: int | None = None
+                dropped_chunks = 0
                 for line in resp:
                     if time.monotonic() > deadline:
                         raise RuntimeError(
@@ -494,14 +495,38 @@ class OpenAICompatibleClient:
                             f"({self.config.generation_timeout_seconds}s) without finishing"
                         )
                     line = line.decode("utf-8", errors="replace").strip()
-                    if not line or not line.startswith("data:"):
+                    if not line:
                         continue
-                    payload = line[len("data:") :].strip()
-                    if payload == "[DONE]":
-                        break
+                    if line.startswith("data:"):
+                        payload = line[len("data:") :].strip()
+                        if payload == "[DONE]":
+                            break
+                    else:
+                        # RR37-09: a bare JSON object line is an NDJSON
+                        # chunk — the content-type whitelist ROUTES
+                        # application/x-ndjson into this reader, and the
+                        # data:-only gate skipped every line, so a healthy
+                        # NDJSON answer read as a silent EMPTY success
+                        # (text='', finish_reason=None, no warning, no
+                        # retry) — downstream parse failure and a
+                        # misdiagnosis as model refusal.
+                        payload = line
                     try:
                         chunk = json.loads(payload)
                     except json.JSONDecodeError:
+                        # The notes' companion (RR37-09's seat): a corrupt
+                        # chunk mid-stream is COUNTED, never silently
+                        # dropped — "HEL" + <corrupt> + "O" assembled a
+                        # parseable WRONG answer with zero signals; the
+                        # count rides _accumulated so the response says
+                        # what happened.
+                        dropped_chunks += 1
+                        continue
+                    if not isinstance(chunk, dict):
+                        # Extension VI's note: "ok" / [1] parse but are
+                        # not chunks — chunk.get raised AttributeError
+                        # out of a loop the outer except cannot catch.
+                        dropped_chunks += 1
                         continue
                     choices = chunk.get("choices") or []
                     if choices:
@@ -558,7 +583,8 @@ class OpenAICompatibleClient:
                 f"{self.config.request_timeout_seconds}s"
             ) from exc
         text = "".join(content_parts)
-        meta = {"finish_reason": finish_reason, "early_terminated": early_stop}
+        meta = {"finish_reason": finish_reason, "early_terminated": early_stop,
+                "dropped_chunks": dropped_chunks}
         raw_meta.setdefault("_accumulated", meta)
         raw_meta.setdefault(
             "_latency_ms", (time.monotonic() - _t0) * 1000.0)

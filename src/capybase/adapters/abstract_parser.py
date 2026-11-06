@@ -34,8 +34,10 @@ to fall back to LSP. Conflict-marker lines (``<<<<<<<`` / ``=======`` /
 from __future__ import annotations
 
 from capybase.adapters.string_lexer import (
+    blank_strings_and_comments,
     match_string_prefix,
     match_cpp_raw_prefix,
+    multiline_string_line_mask,
 )
 
 import hashlib
@@ -304,6 +306,20 @@ def unit_body_fingerprint(body: str, *, lang: str | None = None) -> str:
     return f"l{meaningful}:{digest}"
 
 
+def body_is_substantial(body: "str | None", lang: str | None) -> bool:
+    """THE substantial-body definition for BOTH rename cores (RR37-20).
+
+    The 3-way core's gate read "fingerprint carries any digest" while the
+    2-way core demands >= ``_RENAME_SUBSTANTIAL_BODY_MIN`` normalized
+    chars — the mirror contract's own clause ("A fix to one MUST be
+    ported to the other") was violated by the guards themselves; a stub
+    ``return`` body (6 chars) paired under one and was rejected by the
+    other. ``_fingerprint_has_content`` stays as the cheap pre-filter.
+    """
+    content = entity_body_content(body or "", lang=lang)
+    return bool(content) and len(content) >= _RENAME_SUBSTANTIAL_BODY_MIN
+
+
 def _fingerprint_has_content(fingerprint: str) -> bool:
     """True when a body fingerprint carries a content digest (not just a count).
 
@@ -513,28 +529,17 @@ _OPEN_BRACKETS = "("
 _CLOSE_BRACKETS = ")"
 
 
-def _line_bracket_delta(raw: str) -> int:
-    """Net parenthesis change on a line (string- and comment-aware).
+def _code_paren_delta(code_line: str) -> int:
+    """Net parenthesis change on a line the canonical lexer already blanked.
 
-    ``opens - closes`` for ``()`` only, ignoring parens inside string literals
-    (blanked first) and inside inline comments (stripped first — a comment
-    like ``# see func(`` would otherwise corrupt the continuation depth). Used by
-    Family B to track whether a line continues a multi-line signature (``delta``
-    doesn't return to zero until the final closing ``)``).
+    ``opens - closes`` for ``()`` only, over a line of
+    :func:`blank_strings_and_comments` output — every string and comment
+    character is blanked there, a multi-line docstring's opener, interior
+    and closer lines included. Used by Family B to track whether a line
+    continues a multi-line signature (``delta`` doesn't return to zero
+    until the final closing ``)``).
     """
-    # Strip inline comments first: a ``# ...`` / ``// ...`` comment may
-    # contain unbalanced brackets that must not count.
-    stripped = _strip_inline_comment(raw)
-    stripped = _CPP_RAW_STRING_RE.sub("'_'", stripped)
-    stripped = _RAW_STRING_RE.sub("'_'", stripped)
-    blanked = _STRING_LIT_RE.sub("'_'", stripped)
-    delta = 0
-    for ch in blanked:
-        if ch in _OPEN_BRACKETS:
-            delta += 1
-        elif ch in _CLOSE_BRACKETS:
-            delta -= 1
-    return delta
+    return code_line.count(_OPEN_BRACKETS) - code_line.count(_CLOSE_BRACKETS)
 
 
 def _ends_with_backslash_continuation(raw: str) -> bool:
@@ -559,68 +564,6 @@ def _ends_with_backslash_continuation(raw: str) -> bool:
         n += 1
         k -= 1
     return n % 2 == 1
-
-
-_TRIPLE_QUOTES = ('"""', "'''")
-
-
-def _update_triple_quote_state(raw: str, open_triple: str | None) -> str | None:
-    """Advance the multi-line triple-quote state across one line.
-
-    ``open_triple`` is the currently-open triple-quote marker (three double or
-    three single quotes) carried from a previous line, or ``None`` when no
-    multi-line string is open. Returns the new state: ``None`` when the string
-    closed on this line (or no string was open and none opened), else the
-    still-open marker. A line is "inside a triple-quote string" when the
-    returned state is non-None OR the line itself opened a string that didn't
-    close.
-
-    Single-line triple-quotes (opening and closing on one line) open AND close
-    on the same line → net no state change.
-    """
-    i = 0
-    n = len(raw)
-    state = open_triple
-    while i < n:
-        # If a string is open, look for its closer; everything until then is string content.
-        if state is not None:
-            idx = raw.find(state, i)
-            # RR36-06: the closer is escape-aware — `\"""` inside the string
-            # is an escaped quote plus two quotes, not a closer (an ODD
-            # backslash run before the marker; the raw-string rule
-            # _advance_string_comment models for Family A). The escape-blind
-            # find false-closed there, the REAL closer then opened a phantom
-            # string, and the rest of the file was swallowed (silent tail
-            # loss — parse_file never raises).
-            while idx > 0:
-                k = idx
-                while k > 0 and raw[k - 1] == "\\":
-                    k -= 1
-                if (idx - k) % 2 == 0:
-                    break
-                idx = raw.find(state, idx + 1)
-            if idx < 0:
-                # Closer not on this line — string continues.
-                return state
-            # Closer found: string ends here, resume normal scanning after it.
-            i = idx + len(state)
-            state = None
-            continue
-        # No string open: scan for a triple-quote opener.
-        # Find the earliest of the two markers at/after i.
-        earliest = -1
-        opened = None
-        for mq in _TRIPLE_QUOTES:
-            j = raw.find(mq, i)
-            if j >= 0 and (earliest < 0 or j < earliest):
-                earliest = j
-                opened = mq
-        if earliest < 0:
-            return None  # nothing more on this line
-        i = earliest + len(opened)
-        state = opened
-        # Loop continues: the opener may be closed later on the same line.
-    return state
 
 
 def _indent_width(line: str) -> int:
@@ -796,6 +739,16 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
     """
     lines = source.split("\n")
     n = len(lines)
+    # RR37-54 (RF-755): the scan's two string decisions — is this line
+    # INSIDE a multi-line string, and how many CODE parens does it carry —
+    # come from ONE authority, the canonical lexer over the whole source
+    # (both outputs align 1:1 with ``lines``). The old raw per-line scan
+    # opened a phantom string at a quoted ``'"""'`` (or a comment citing
+    # one) that swallowed the file's tail, and counted a docstring
+    # opener's interior ``(`` as an open signature; together 30.7% of
+    # this repo's own top-level defs were invisible to the parser.
+    code_lines = blank_strings_and_comments(source, language).split("\n")
+    in_string = multiline_string_line_mask(source, language)
     units: list[StructuralUnit] = []
     stack: list[_OpenUnit] = []
     # Tracks, for each open unit, the END row it should currently claim (updated
@@ -810,9 +763,11 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
     # ``) -> bool:`` of a wrapped signature sits at indent 0 but belongs to the
     # signature, and a ``class Fake:`` inside a docstring is string content.
     cont_depth = 0  # net unclosed ``()`` carried from prior lines (signature wrap)
-    open_triple: str | None = None  # open multi-line triple-quote marker, if any
     pending_backslash = False  # prior line ended with a ``\`` continuation
     join_buffer = ""  # accumulated text of a ``\``-continued line
+    join_start = 0  # first physical row of the current logical line
+    join_delta = 0  # code-paren delta of the buffered physical rows
+    last_before_join = -1  # last meaningful row before the logical line
 
     def close_units_at_or_below(indent: int, end_row: int) -> None:
         # Close any open unit whose opening indent is >= indent (scope ended).
@@ -837,11 +792,16 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
             pending_backslash = False
         else:
             join_buffer = ""
+            join_start = i
+            join_delta = 0
+            last_before_join = last_line_row
+        delta = join_delta + _code_paren_delta(code_lines[i])
         # If this line itself ends with a continuation, buffer it and move on —
         # the NEXT line will be the joined detection target.
         if _ends_with_backslash_continuation(raw):
             join_buffer = raw[:-1]  # drop the trailing backslash
             pending_backslash = True
+            join_delta = delta
             # Still advance last_line_row so a prior open unit's span covers it.
             last_line_row = i
             continue
@@ -853,25 +813,17 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
         # content, not a real conflict marker. Closing it here would truncate the
         # enclosing unit's span/body (a docstring containing a diff example or a
         # markdown table is the plausible trigger).
-        if open_triple is not None:
-            closed = open_triple
-            open_triple = _update_triple_quote_state(raw, open_triple)
+        if in_string[join_start]:
             # Advance last_line_row so the absorbed string-content line extends
             # the enclosing unit's reach. Without this, a multi-line docstring's
             # content (and especially its closing line) was dropped from the
             # unit's span/body → corrupted fingerprint → missed renames.
             last_line_row = i
-            # If the triple-quote CLOSES on this line, the text AFTER the closer
-            # is real code again — e.g. the ``)`` that closes a decorator's
-            # parenthesized arg list (``string""")``). Apply this line's bracket
-            # delta so cont_depth returns to 0 and the following ``def`` isn't
-            # absorbed as a continuation. (Only the post-closer tail carries
-            # code, but applying the whole-line delta is safe: the string
-            # interior has no unbalanced brackets that matter — they're inside
-            # the now-closed string.)
-            if open_triple is None and closed is not None:
-                delta = _line_bracket_delta(raw)
-                cont_depth = max(0, cont_depth + delta)
+            # The text AFTER a closer is real code again — e.g. the ``)``
+            # that closes a decorator's parenthesized arg list
+            # (``string""")``) — so the line's CODE delta applies (zero for
+            # a line wholly inside the string; never the interior's parens).
+            cont_depth = max(0, cont_depth + delta)
             continue
 
         if _is_conflict_marker_line(raw):
@@ -883,15 +835,17 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
             last_line_row = i - 1
             # Reset continuation state — a conflict marker is a hard boundary.
             cont_depth = 0
-            open_triple = None
             continue
         if _is_blank_or_comment(raw, language):
             continue
 
         indent = _indent_width(raw)
-        # Snapshot the last meaningful row BEFORE this line — it's the end row
-        # for any unit this line's dedent closes (this line opens a new scope).
-        prev_line_row = last_line_row
+        # Snapshot the last meaningful row BEFORE this logical line — it's the
+        # end row for any unit this line's dedent closes (this line opens a new
+        # scope). A ``\``-joined line starts at join_start: the buffered rows
+        # advanced last_line_row, and a dedent closing at them handed the
+        # previous unit the next declaration's ``def ... \`` line.
+        prev_line_row = last_before_join
         last_line_row = i
 
         if _B_DECORATOR_RE.match(raw):
@@ -904,7 +858,7 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
             last_line_row = prev_line_row  # this line is not a body line
             if pending_decorator_indent is None:
                 pending_decorator_indent = indent
-                pending_decorator_start = i
+                pending_decorator_start = join_start
             # A multi-line decorator (``@route(\n    "/api",\n)``) opens brackets
             # and/or a multi-line triple-quote string that continue onto the
             # following lines. Compute the continuation state HERE (the generic
@@ -912,14 +866,9 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
             # continuation lines are absorbed on subsequent iterations instead
             # of falling through — without this, the orphan-decorator reset
             # cleared ``pending_decorator_start`` and the decorator lines were
-            # lost from the following decl's span/body. Also record a triple-
-            # quote opener so a decorator with a multi-line string arg doesn't
-            # swallow the ``def`` line as string content.
-            delta = _line_bracket_delta(raw)
+            # lost from the following decl's span/body. (A multi-line string
+            # argument is the lexer mask's to carry: its lines read in_string.)
             cont_depth = max(0, cont_depth + delta)
-            new_open_triple = _update_triple_quote_state(raw, None)
-            if new_open_triple is not None:
-                open_triple = new_open_triple
             continue
 
         # Bracket continuation: a line is a continuation when brackets
@@ -927,19 +876,15 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
         # opener ``def f(`` itself is processed normally (it opens the unit) and
         # leaves ``cont_depth > 0``; subsequent lines — including the closing
         # ``) -> bool:`` at indent 0 — are absorbed until brackets close.
-        delta = _line_bracket_delta(raw)
         was_continuing = cont_depth > 0
         cont_depth = max(0, cont_depth + delta)
         # A line is a continuation (not a scope boundary) when brackets were
         # already open coming in. The opener line (which leaves cont_depth > 0
         # after its own delta) is NOT a continuation — it must be classified.
+        # A multi-line string OPENING here needs no state: its following
+        # lines read in_string, and the opener line itself is still processed
+        # (e.g. a ``x = \"\"\"`` assignment).
         is_continuation = was_continuing
-        # If a multi-line triple-quote OPENS on this line (and doesn't close),
-        # every following line is a continuation until the closer. The opener
-        # line itself is still processed (e.g. a ``x = \"\"\"`` assignment).
-        new_open_triple = _update_triple_quote_state(raw, None)
-        if new_open_triple is not None:
-            open_triple = new_open_triple
 
         if is_continuation:
             # Absorb into the enclosing unit; do not close or open scopes. The
@@ -957,7 +902,7 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
         # Imports.
         if _B_IMPORT_RE.match(raw):
             name = _extract_import_name(raw)
-            start = pending_decorator_start if pending_decorator_start is not None else i
+            start = pending_decorator_start if pending_decorator_start is not None else join_start
             body = _slice_body(source, lines, start, i)
             units.append(
                 StructuralUnit(
@@ -980,7 +925,7 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
                 (u for u in reversed(stack) if u.kind == KIND_CLASS), None
             )
             kind = KIND_METHOD if parent_class is not None else KIND_FUNCTION
-            start = pending_decorator_start if pending_decorator_start is not None else i
+            start = pending_decorator_start if pending_decorator_start is not None else join_start
             stack.append(
                 _OpenUnit(
                     kind=kind,
@@ -998,7 +943,7 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
         m = _B_CLASS_RE.match(raw)
         if m:
             name = m.group(1)
-            start = pending_decorator_start if pending_decorator_start is not None else i
+            start = pending_decorator_start if pending_decorator_start is not None else join_start
             stack.append(
                 _OpenUnit(
                     kind=KIND_CLASS,

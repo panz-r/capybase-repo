@@ -290,12 +290,18 @@ def find_exact_reuse(
         # history reuse to an LLM re-synthesis. The guard's purpose —
         # refusing a record FAR beyond the region — is untouched: a
         # whole-file record still exceeds 3x base + 10.
+        # RR37-23: the PHYSICAL axis at all four counts — splitlines()
+        # also breaks at \x0b \x0c \x1c-\x1e \x85 \u2028 \u2029, so a
+        # resolution carrying one over-counted into a false near-miss
+        # and dropped exact reuse to a re-synthesis (the in-file twin
+        # _normalize_preimage's splitter; the trailing element the
+        # split exposes is irrelevant under a max(..., 1) + ratio guard)
         _side_max = max(
-            len(base.splitlines()),
-            len(current.splitlines()), len(replayed.splitlines()), 1)
-        if len(resolved.splitlines()) > 3 * _side_max + 10:
+            len(base.split("\n")),
+            len(current.split("\n")), len(replayed.split("\n")), 1)
+        if len(resolved.split("\n")) > 3 * _side_max + 10:
             near_misses.append(
-                f"{exp.example.summary}: resolved {len(resolved.splitlines())}L "
+                f"{exp.example.summary}: resolved {len(resolved.split(chr(10)))}L "
                 f">> region (~{_side_max}L) — whole-file-on-region record")
             continue
         # Full match — record the conditions that matched (#idea 8 auditability).

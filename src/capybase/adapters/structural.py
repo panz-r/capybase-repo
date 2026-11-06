@@ -337,7 +337,9 @@ def duplicate_definitions(
             # declaration+definition pattern (and Rust, whose items
             # all carry braces).
             body_stripped = (u.body or "").strip()
-            if language in ("python", "py"):
+            # RR37-21: the canonical gate, not a raw tuple
+            from capybase.langs import canonical_language as _can
+            if _can(language) == "python":
                 is_def = True
             else:
                 is_def = "{" in body_stripped
@@ -1590,7 +1592,12 @@ def _reserved_keywords(language: str) -> frozenset[str]:
     which was the prior bug (Go ``func``/Rust ``crate`` leaked because Python's
     ``keyword.iskeyword`` doesn't know them).
     """
-    lang = (language or "").strip().lower()
+    # RR37-21 (RR26-09's law, this module's member): resolve through
+    # the canonical map — the raw lookup returned ZERO keywords for the
+    # alias spellings file-derived inputs carry (py/rs/golang/cc),
+    # admitting `import`/`def`/`func` into every reference set
+    from capybase.langs import canonical_language
+    lang = canonical_language(language)
     return _RESERVED_KEYWORDS.get(lang, frozenset())
 
 

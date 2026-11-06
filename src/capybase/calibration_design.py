@@ -140,6 +140,12 @@ def _sign_matrix(k: int) -> list[tuple[int, ...]]:
     # generator[i] = the tuple of BASE-factor indices whose product gives factor i.
     # Standard Res-IV relations (verified): no generator is a single factor or
     # a product that aliases a main effect with a two-factor interaction.
+    if k > 8:
+        # RR37-49: the documented refusal, by name — the dict boundary
+        # raised a bare KeyError wearing the same bytecode
+        raise ValueError(
+            f"fractional_factorial_2k supports at most 8 factors, "
+            f"got {k}")
     generators = {
         5: {4: (0, 1, 2)},                              # E = ABC        (Res-IV)
         # s27-82: k=6/8 were Res-III (defining words of length 3: ABE/ACF,

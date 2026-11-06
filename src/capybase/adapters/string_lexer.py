@@ -273,12 +273,15 @@ def _blank_strings_and_comments_scan(
     string_char: str = "_",
     comment_char: str = " ",
     line_continuation: bool = False,
+    nested_block_comments: bool = False,
     unclosed_string_out: "list[tuple[int, str]] | None" = None,
 ) -> str:
     """The core char-scan. Produces blanked text, length-preserving.
 
     See :func:`blank_strings_and_comments` for the public wrapper. This internal
     takes explicit comment-style flags so it can be reused for mixed cases.
+    ``nested_block_comments`` (RF-757): rust's nested-block-comment law,
+    the walk's own — pass True only for rust.
 
     R30-F1: ``unclosed_string_out`` (opt-in, output-identical when unset)
     receives ``(open_line, quote_kind)`` when the scan reaches EOF inside
@@ -290,6 +293,7 @@ def _blank_strings_and_comments_scan(
     st = _LexState()
     out: list[str] = []
     cur_line = 0
+    block_depth = 0  # rust nested-block-comment depth (RF-757)
     i = 0
     while i < n:
         ch = src[i]
@@ -330,8 +334,25 @@ def _blank_strings_and_comments_scan(
 
         # --- inside a block comment: blank until ``*/`` ---
         if st.in_block_comment:
+            if nested_block_comments and ch == "/" and nxt == "*":
+                # RF-757 (RR37-56): the walk's rust nested-block law —
+                # /* /* */ */ is ONE comment. The blanker closed at the
+                # inner */ and emitted `trailing } */` as CODE, and
+                # _braces_balanced false-failed legal rustdoc.
+                block_depth += 1
+                out.append(comment_char if blank_comments else ch)
+                out.append(comment_char if blank_comments else "*")
+                i += 2
+                continue
             if ch == "*" and nxt == "/":
+                if nested_block_comments and block_depth > 1:
+                    block_depth -= 1
+                    out.append(comment_char if blank_comments else ch)
+                    out.append(comment_char if blank_comments else "/")
+                    i += 2
+                    continue
                 st.in_block_comment = False
+                block_depth = 0
                 out.append(comment_char if blank_comments else ch)
                 out.append(comment_char if blank_comments else "/")
                 i += 2
@@ -555,6 +576,7 @@ def _blank_strings_and_comments_scan(
             continue
         if slash_comments and ch == "/" and nxt == "*":
             st.in_block_comment = True
+            block_depth = 1  # nested-block depth (rust `/* /* */ */`)
             out.append(comment_char if blank_comments else ch)
             out.append(comment_char if blank_comments else "*")
             i += 2
@@ -616,7 +638,13 @@ def _blank_strings_and_comments_scan(
                 i += 1
                 continue
             # C++14 digit separator (1'000'000): hex ' hex, no closing '.
-            if prev in _HEXDIGITS and nxt1 in _HEXDIGITS and nxt2 != "'":
+            # Family-A only, like the lifetime gate above: in Python the
+            # one identifier text that can precede a ' is a string prefix
+            # and two are hex digits — b'abc' / f'deadbeef' read as a
+            # separator, the literal's CLOSER opened a string, and the
+            # rest of the file desynced.
+            if (slash_comments and prev in _HEXDIGITS
+                    and nxt1 in _HEXDIGITS and nxt2 != "'"):
                 out.append(ch)
                 i += 1
                 continue
@@ -691,6 +719,8 @@ def blank_strings_and_comments(
     # exactly one style (Family A → ``//``, Family B → ``#``).
     hash_c = (not slash) or (lang or "").strip().lower() == "php"
     line_cont = _lang_splices_line_continuation(lang)
+    from capybase.langs import canonical_language
+    nested = canonical_language(lang) == "rust"
     return _blank_strings_and_comments_scan(
         text,
         slash_comments=slash,
@@ -701,6 +731,7 @@ def blank_strings_and_comments(
         string_char=string_char,
         comment_char=comment_char,
         line_continuation=line_cont,
+        nested_block_comments=nested,
         unclosed_string_out=unclosed_string_out,
     )
 
@@ -951,7 +982,13 @@ def _walk_string_comment_states(
                 st.in_str = None
                 i += 1
                 continue
-            if st.in_str == '"':
+            # Only fires when ch == '"' (the blanking scan's own guard):
+            # without it every plain "..." string closed at its FIRST
+            # character — "a # b" spanned a phantom comment, a ''' or ` in
+            # "..." opened a phantom spanning string, and "http://x" / "a/*b"
+            # carved phantom Family-A comments the default-on prompt mask
+            # blanked out of the model's view (to EOF for the /* case).
+            if st.in_str == '"' and ch == '"':
                 if st.in_cpp_raw:
                     delim = st.cpp_raw_delim
                     need = ")" + delim
@@ -1056,7 +1093,8 @@ def _walk_string_comment_states(
             ):
                 i += 1
                 continue
-            if prev in _HEXDIGITS and nxt1 in _HEXDIGITS and nxt2 != "'":
+            if (slash and prev in _HEXDIGITS
+                    and nxt1 in _HEXDIGITS and nxt2 != "'"):
                 i += 1
                 continue
             st.in_str = "char"

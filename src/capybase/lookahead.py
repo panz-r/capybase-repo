@@ -194,13 +194,18 @@ class _Scratch:
             if r.returncode != 0:
                 raise OSError(
                     f"git init failed in the scratch: {r.stderr!r}")
+            # RR37-04: the alternates write rides the SAME cleanup law
+            # as the init — it sat one statement past the except, so an
+            # ENOSPC/EACCES here leaked a scratch repository per call
+            # (the constructor never returned; _simulate's finally
+            # never saw it to remove).
+            info = os.path.join(self.path, ".git", "objects", "info")
+            os.makedirs(info, exist_ok=True)
+            with open(os.path.join(info, "alternates"), "w") as fh:
+                fh.write(objects + "\n")
         except BaseException:
             shutil.rmtree(self.path, ignore_errors=True)
             raise
-        info = os.path.join(self.path, ".git", "objects", "info")
-        os.makedirs(info, exist_ok=True)
-        with open(os.path.join(info, "alternates"), "w") as fh:
-            fh.write(objects + "\n")
 
     def git(self, *args, budget: "Budget | None" = None,
             input_bytes: bytes | None = None):

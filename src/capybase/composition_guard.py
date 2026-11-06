@@ -115,30 +115,34 @@ def _wholesale_side_buffer(accepted, side: str) -> str | None:
     """The era side's whole-file construction: the conflicted original
     with every accepted unit's marker block replaced by that side's
     text. A whole-file unit's side text IS the file. None when the
-    units carry no original text to build from."""
+    units carry no original text to build from.
+
+    RR37-57 (RF-758): the builder IS a splice — the parsers family's
+    offset-correct, single-pass form (the transport chain's own law).
+    The old hand-rolled splitlines()/join spliced on a DIFFERENT line
+    axis than marker_span's ``split("\\n")`` coordinates: a form feed
+    before the block shifted every index, DELETING a real line and
+    shipping the block's own ``>>>>>>>`` marker as content, and a CRLF
+    file came back wholesale LF-normalized even when nothing desynced.
+    An out-of-range/overlapping span declines (None), never mis-splices."""
     whole = next((u for u, _c in accepted
                   if getattr(u, "marker_span", None) is None), None)
     if whole is not None:
         return getattr(getattr(whole, side, None), "text", None)
-    spans = sorted(
-        (u.marker_span[0], u.marker_span[1],
-         getattr(getattr(u, side, None), "text", "") or "")
-        for u, _c in accepted
-        if getattr(u, "marker_span", None) is not None)
-    if not spans:
-        return None
+    from capybase.adapters.parsers import splice_all_resolutions
     original = accepted[0][0].original_worktree_text
     if original is None:
         return None
-    out: list[str] = []
-    lines = original.splitlines()
-    prev = 0
-    for lo, hi, text in spans:
-        out.extend(lines[prev:max(prev, lo)])
-        out.extend(text.splitlines())
-        prev = max(prev, hi + 1)
-    out.extend(lines[prev:])
-    return "\n".join(out) + ("\n" if original.endswith("\n") else "")
+    spans = [
+        (u.marker_span, getattr(getattr(u, side, None), "text", "") or "")
+        for u, _c in accepted
+        if getattr(u, "marker_span", None) is not None]
+    if not spans:
+        return None
+    try:
+        return splice_all_resolutions(original, spans)
+    except ValueError:
+        return None
 
 
 def composition_fallback(
@@ -210,13 +214,16 @@ def intent_contradiction_due(accepted, buffer, era_evidence,
     high_churn, low_churn = max(cur, rep), min(cur, rep)
     if vote != low:
         return None
-    base_lines = len(
-        (accepted[0][0].original_worktree_text or "").splitlines())
+    # RR37-57: the same PHYSICAL line axis the splice family speaks —
+    # splitlines() counts a U+2028/\x0c-bearing line as two, skewing the
+    # dominance denominator the consult fires on
+    base_text = accepted[0][0].original_worktree_text or ""
+    base_lines = len(base_text.split("\n")) - (
+        1 if base_text.endswith("\n") else 0)
     if high_churn < _DOMINANCE_FRACTION * max(base_lines, 1):
         return None
     from capybase.merge_intent import conflict_union_presence
-    original = accepted[0][0].original_worktree_text or ""
-    share = conflict_union_presence(original, buffer)
+    share = conflict_union_presence(base_text, buffer)
     if share is None or share >= _LOSSY_BAR:
         return None
     return {

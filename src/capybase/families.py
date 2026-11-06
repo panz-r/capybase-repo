@@ -177,7 +177,12 @@ def import_insert_at(lines: list[str]) -> int:
             # TERMINAL — insert right after the closer (the
             # masked-blank meta lines below would otherwise walk
             # the region past it into the trailing blanks).
-            q = '"""' if '"""' in s else "'''"
+            # RR37-60: the delimiter comes from the OPENER the branch
+            # already tested — choosing by the docstring's CONTENT let a
+            # '''-docstring mentioning """ walk the anchor past its own
+            # closer and bind to a later raw line, landing the injection
+            # INSIDE a string literal
+            q = '"""' if s.startswith('"""') else "'''"
             if s.count(q) >= 2:
                 insert_at = i + 1   # one-line docstring
             else:
@@ -611,17 +616,22 @@ def apply_family(text: str, family: TransformationFamily) \
         changed: list[int] = []
         for i, ln in enumerate(lines, 1):
             if ln.strip() == family.old:
-                out.append(family.new
-                           if family.new.endswith("\n")
-                           else family.new + "\n")
+                # RR37-59 (RR24-44's law, member_lookup's form): the
+                # replacement speaks the FILE's convention — the stored
+                # sides are stripped, and a bare "+ \"\\n\"" re-terminated
+                # the replaced CRLF line (and its \r) as the file's only
+                # LF line; the matched line's OWN ending is strictly
+                # better on mixed files
+                _eol = "\r\n" if ln.endswith("\r\n") else "\n"
+                out.append(family.new.rstrip("\r\n") + _eol)
                 changed.append(i)
             else:
                 out.append(ln)
         if not changed:
+            _eol = "\r\n" if "\r\n" in text else "\n"
             insert_at = import_insert_at(out)
-            out.insert(insert_at, family.new
-                       if family.new.endswith("\n")
-                       else family.new + "\n")
+            out.insert(insert_at,
+                       family.new.rstrip("\r\n") + _eol)
             changed = [insert_at + 1]
         return "".join(out), tuple(changed), ""
     # the boundary guard: the shape must not match INSIDE an

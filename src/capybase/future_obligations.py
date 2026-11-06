@@ -503,8 +503,12 @@ def extract_future_obligations(
     # Required first (encounter order stable within each class).
     _req = [o for o in obligations if o.required]
     _adv = [o for o in obligations if not o.required]
-    return FutureObligations(
-        obligations=(_req + _adv)[:_MAX_OBLIGATIONS])
+    # RR37-08: the cap lives at RENDER time ONLY — the collection stays
+    # whole so obligations_satisfied checks every obligation (the
+    # obligations.py law: "The VALIDATOR still checks every obligation;
+    # only the prompt listing is capped"); required-first ordering keeps
+    # the rendered head the load-bearing ones.
+    return FutureObligations(obligations=_req + _adv)
 
 
 def obligations_satisfied(

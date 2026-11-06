@@ -419,10 +419,20 @@ class EmbeddingRetriever:
                 keys = [
                     _example_key_str(e.example) for e in accepted
                 ]
-                vecs, _ = build_cached_vectors(self.cache, self.client, sigs, keys)  # type: ignore[arg-type]
-                # Partial embed failure → keep the subset that resolved (aligned).
-                self._accepted = [a for a, v in zip(accepted, vecs) if v]
-                self._vectors = [v for v in vecs if v]
+                vecs, keys2 = build_cached_vectors(self.cache, self.client, sigs, keys)  # type: ignore[arg-type]
+                # RR37-17: align on the RETURNED keys — the short-return
+                # (a partial embed failure) filters BOTH lists to what
+                # resolved, and discarding the keys made the positional
+                # zip pair each experience with a DIFFERENT experience's
+                # vector (the contract's own words: "the returned keys
+                # exist precisely so callers can align").
+                by_key = dict(zip(keys2, vecs))
+                self._accepted = [
+                    a for a in accepted
+                    if _example_key_str(a.example) in by_key]
+                self._vectors = [
+                    by_key[_example_key_str(a.example)]
+                    for a in self._accepted]
                 return
             except Exception:  # noqa: BLE001 - cache failure → fall through to full embed
                 pass
@@ -515,10 +525,14 @@ class EmbeddingRetriever:
         if self._accepted is None:
             self._build()
         assert self._accepted is not None
-        by_summary = {e.example.summary: e for e in self._accepted}
+        # RR37-18: RR17-15's identity law at this surviving twin — the
+        # summary ({path}:{unit_id}) collides by construction on the
+        # recurring conflict the store exists to serve; last-wins let
+        # one example's metadata be attributed to another
+        by_key = {_identity_key(e.example): e for e in self._accepted}
         out: list[tuple[RetrievalExplanation, HistoricalExample]] = []
         for score, ex in scored:
-            exp = by_summary.get(ex.summary)
+            exp = by_key.get(_identity_key(ex))
             expl = RetrievalExplanation(
                 score=score,
                 same_path=bool(path and exp and exp.path == path),
@@ -548,6 +562,16 @@ class EmbeddingRetriever:
 # RRF constant. The literature default (k=60) smooths the rank contribution so a
 # single retriever's rank-1 doesn't dominate; it's scale-robust across models.
 _RRF_K = 60
+
+
+def _identity_key(ex: HistoricalExample) -> tuple[str, ...]:
+    """RR37-18 (RF-739): the identity key RR17-15 standardized — summary
+    plus all four sides — for ATTRIBUTION and per-example gating. Not
+    :func:`_example_key` (the four-side fusion key): fusion deliberately
+    merges same-content examples, while attribution must not — the
+    summary ({path}:{unit_id}) collides by construction on the
+    recurring conflict the store exists to serve."""
+    return (ex.summary, ex.base, ex.current, ex.replayed, ex.resolved)
 
 
 def _example_key(ex: HistoricalExample) -> tuple[str, ...]:
@@ -818,16 +842,19 @@ class QualityFilteredRetriever:
         self.max_retries = int(max_retries)
         self.min_score = float(min_score)
 
-    def _retry_count_by_summary(self) -> dict[str, int]:
+    def _retry_count_by_key(self) -> dict[tuple, int]:
         """Map ``example.summary`` → ``retry_count`` for quality filtering.
 
         ``summary`` (``{path}:{unit_id}``) is the stable per-example key used
         across the memory layer; it disambiguates experiences when the same
         content appears in multiple sessions.
         """
-        out: dict[str, int] = {}
+        # RR37-18: keyed by the full identity (the layer's one key
+        # helper) — first-wins on the summary let a session-2 example
+        # pass the max_retries gate on session 1's count
+        out: dict[tuple, int] = {}
         for exp in self.store.accepted():
-            out.setdefault(exp.example.summary, exp.retry_count)
+            out.setdefault(_identity_key(exp.example), exp.retry_count)
         return out
 
     def _filtered(
@@ -835,13 +862,13 @@ class QualityFilteredRetriever:
     ) -> list[tuple[float, HistoricalExample]]:
         if not scored:
             return []
-        rc = self._retry_count_by_summary() if self.max_retries >= 0 else {}
+        rc = self._retry_count_by_key() if self.max_retries >= 0 else {}
         out: list[tuple[float, HistoricalExample]] = []
         for score, ex in scored:
             if score < self.min_score:
                 continue
             if self.max_retries >= 0:
-                if rc.get(ex.summary, 1 << 30) > self.max_retries:
+                if rc.get(_identity_key(ex), 1 << 30) > self.max_retries:
                     continue
             out.append((score, ex))
             if len(out) >= k:
@@ -877,12 +904,13 @@ class QualityFilteredRetriever:
             return [(RetrievalExplanation(score=s, prior_outcome=""), ex) for s, ex in scored]
         if not got:
             return []
-        rc = self._retry_count_by_summary() if self.max_retries >= 0 else {}
+        rc = self._retry_count_by_key() if self.max_retries >= 0 else {}
         out: list[tuple[RetrievalExplanation, HistoricalExample]] = []
         for expl, ex in got:
             if expl.score < self.min_score:
                 continue
-            if self.max_retries >= 0 and rc.get(ex.summary, 1 << 30) > self.max_retries:
+            if self.max_retries >= 0 and rc.get(
+                    _identity_key(ex), 1 << 30) > self.max_retries:
                 continue
             out.append((expl, ex))
             if len(out) >= k:

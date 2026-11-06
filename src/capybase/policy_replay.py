@@ -180,7 +180,15 @@ def _scan_events(roots) -> "tuple[list, int]":
     """Tolerant scan (the routing_dataset pattern): each root
     is a journal file or a directory searched recursively;
     events dedup on (session_id, seq) — the journal-copies
-    law; garbled lines are counted, never fatal."""
+    law; garbled lines are counted, never fatal.
+
+    RR37-27 (RF-742): a PROJECTION of the canonical iterator, never
+    a second parser — the local loop's tolerance set had drifted
+    from what every evidence consumer sees over the same file. An
+    event without an INT seq is unkeyable: counted unreadable,
+    never silently deduped away (S29-367b)."""
+    from capybase.journal import iter_journal_events
+
     events: list = []
     unreadable = 0
     seen_dirs: set = set()
@@ -206,36 +214,32 @@ def _scan_events(roots) -> "tuple[list, int]":
             # RR23-14: refused/vanished reads count unreadable,
             # never crash the replay's scan.
             from capybase.routing_dataset import read_journal_text
-            _text = read_journal_text(journal)
-            if _text is None:
+            if read_journal_text(journal) is None:
                 unreadable += 1
                 continue
-            for line in _text.splitlines():
-                try:
-                    ev = json.loads(line)
-                    if isinstance(ev, dict):
-                        seq = ev.get("seq")
-                        if isinstance(seq, bool) \
-                                or not isinstance(seq, int):
-                            # THE SEQ GATE (the review's probe:
-                            # a seq-less event keyed (sid, None)
-                            # and every later one silently
-                            # VANISHED — the S29-367b shape, an
-                            # event class disappearing while
-                            # the reader said nothing). A row
-                            # that cannot be keyed cannot be
-                            # lawfully deduped: name it, skip it
-                            unreadable += 1
-                            continue
-                        key = (str(ev.get("session_id") or ""),
-                               seq)
-                        if key not in seen_keys:
-                            seen_keys.add(key)
-                            events.append(ev)
-                        continue
-                except json.JSONDecodeError:
-                    pass
-                unreadable += 1
+            # RR37-24 rides along: the canonical reader's PHYSICAL
+            # line axis (a U+2028 in a payload tore events apart
+            # under the local splitlines())
+            rows, bad = iter_journal_events(
+                journal, with_seq=True, count_unreadable=True)
+            unreadable += bad
+            for sid, seq, etype, payload, raw in rows:
+                if seq is None:
+                    # THE SEQ GATE (the review's probe: a seq-less
+                    # event keyed (sid, None) and every later one
+                    # silently VANISHED — the S29-367b shape, an
+                    # event class disappearing while the reader
+                    # said nothing). A row that cannot be keyed
+                    # cannot be lawfully deduped: name it, skip it
+                    unreadable += 1
+                    continue
+                key = (sid, seq)
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    # the RAW dict (envelope fields included — the fold
+                    # reads path/step_index): the canonical reader's
+                    # own projection, nothing rebuilt
+                    events.append(raw)
     return events, unreadable
 
 

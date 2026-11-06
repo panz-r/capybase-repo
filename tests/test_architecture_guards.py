@@ -308,7 +308,7 @@ def test_rr_f34_out_of_order_edits_record_true_spans():
         def applicable_obligations(self, obligations):
             return [getattr(o, "line", "") or str(o) for o in obligations]
 
-        def already_present(self, text, item):
+        def already_present(self, text, item, context=""):
             return f"<{item.strip()}>" in text
 
         def try_edit(self, text, item, other_side_text):

@@ -546,8 +546,14 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
             from capybase.families import import_insert_at
             insert_at = import_insert_at([l.rstrip("\n") for l in lines])
             decl = decls[0]
-            if not decl.endswith("\n"):
-                decl += "\n"
+            # RR37-59 (RR24-44's law at this twin — and the python
+            # import leg that rides the same seat): the inserted
+            # declaration speaks the FILE's convention; a bare "+\n"
+            # put one LF line inside an otherwise-CRLF file under an
+            # accepted repair
+            _eol = "\r\n" if any(
+                l.endswith("\r\n") for l in lines) else "\n"
+            decl = decl.rstrip("\r\n") + _eol
             new_text = "".join(lines[:insert_at]) + decl + \
                 "".join(lines[insert_at:])
             apps.append(RepairApplication(

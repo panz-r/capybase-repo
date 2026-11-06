@@ -63,6 +63,67 @@ class Diff3Block:
     theirs: str
 
 
+def _run_merge_file(
+    base_text: str, ours_text: str, theirs_text: str, algorithm: str,
+) -> tuple[int, str] | None:
+    """RR37-02: ONE runner for both merge-file twins — the temp files,
+    RR17-46's surrogateescape both ways, RR22-33's plumbing_env, and the
+    exit-code validation in a single seat (the skeleton twin had missed
+    the env law and the clean-merge verdict). ``(rc, stdout_text)``, or
+    None on any failure the callers treat as git-unavailable."""
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            base_p = tdp / "base"
+            ours_p = tdp / "ours"
+            theirs_p = tdp / "theirs"
+            # RR17-46: the house convention decodes git content with
+            # surrogateescape; writing it back must ESCAPE THE SAME
+            # WAY or non-UTF-8 bytes crash write_text (strict) with
+            # UnicodeEncodeError — a ValueError the belt below never
+            # caught. surrogateescape round-trips the original bytes.
+            base_p.write_text(base_text, encoding="utf-8",
+                              errors="surrogateescape")
+            ours_p.write_text(ours_text, encoding="utf-8",
+                              errors="surrogateescape")
+            theirs_p.write_text(theirs_text, encoding="utf-8",
+                                errors="surrogateescape")
+            # -p prints to stdout; --diff3 includes the base section; -q
+            # suppresses the "CONFLICT" stderr message. Exit 0 = no
+            # conflict, 1 = conflict, >1 = error. ``-c diff.algorithm=``
+            # selects the xdiff backend used for the base↔ours/base↔theirs
+            # alignment. Note ``-c`` and its value are separate argv
+            # elements (no shell) — combining them into one arg makes git
+            # reject it as an "unknown option".
+            proc = subprocess.run(
+                [
+                    "git",
+                    "-c", f"diff.algorithm={algorithm}",
+                    "merge-file", "--diff3", "-p", "-q",
+                    str(ours_p), str(base_p), str(theirs_p),
+                ],
+                capture_output=True, timeout=30,
+                # RR22-33: the house law — every git invocation in this
+                # codebase runs under plumbing_env() (GIT_DIR and friends
+                # scrubbed). CALIBRATED: merge-file is repo-independent —
+                # this is env hygiene, not a reachable-crash fix.
+                env=plumbing_env(),
+            )
+            stdout_text = proc.stdout.decode("utf-8", "surrogateescape")
+            # git merge-file exit codes: 0 = clean merge, 1-127 = number
+            # of conflicts found, negative = signal death, 255 = error.
+            # Only 0-127 are valid conflict counts; anything else is an
+            # error → None so callers fall back to raw sides instead of
+            # treating error output as a clean merge (empty stdout → []
+            # → "clean merge" false positive).
+            if proc.returncode < 0 or proc.returncode > 127:
+                return None
+            return proc.returncode, stdout_text
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
+            UnicodeError):
+        return None
+
+
 def merge_file_diff3(
     base_text: str,
     ours_text: str,
@@ -85,70 +146,16 @@ def merge_file_diff3(
     config-driven selection behaves. An unknown value silently falls back to
     histogram — refinement is advisory and must never hard-fail the merge.
     """
-    algorithm = _validated_algorithm(diff_algorithm)
-    try:
-        with tempfile.TemporaryDirectory() as td:
-            tdp = Path(td)
-            base_p = tdp / "base"
-            ours_p = tdp / "ours"
-            theirs_p = tdp / "theirs"
-            # RR17-46: the house convention decodes git content with
-            # surrogateescape; writing it back must ESCAPE THE SAME
-            # WAY or non-UTF-8 bytes crash write_text (strict) with
-            # UnicodeEncodeError — a ValueError the belt below never
-            # caught. surrogateescape round-trips the original bytes.
-            base_p.write_text(base_text, encoding="utf-8",
-                              errors="surrogateescape")
-            ours_p.write_text(ours_text, encoding="utf-8",
-                              errors="surrogateescape")
-            theirs_p.write_text(theirs_text, encoding="utf-8",
-                                errors="surrogateescape")
-            # -p prints to stdout; --diff3 includes the base section; -q suppresses
-            # the "CONFLICT" stderr message. Exit 0 = no conflict, 1 = conflict,
-            # >1 = error. ``-c diff.algorithm=<alg>`` selects the xdiff backend
-            # used for the base↔ours/base↔theirs alignment. Note ``-c`` and its
-            # value are separate argv elements (no shell) — combining them into
-            # one arg makes git reject it as an "unknown option".
-            proc = subprocess.run(
-                [
-                    "git",
-                    "-c", f"diff.algorithm={algorithm}",
-                    "merge-file", "--diff3", "-p", "-q",
-                    str(ours_p), str(base_p), str(theirs_p),
-                ],
-                capture_output=True,
-                timeout=30,
-                # RR22-33: the house law — every git invocation in this
-                # codebase runs under plumbing_env() (GIT_DIR and
-                # friends scrubbed); this was the sole exception.
-                # CALIBRATED: merge-file is repo-independent and
-                # tolerated ambient GIT_DIR=.git at cwd=/tmp in the
-                # live probe (rc 1, a normal conflict) — the report's
-                # 'fatal: not a git repository' did not reproduce;
-                # this is env hygiene, not a reachable-crash fix.
-                env=plumbing_env(),
-            )
-            # RR17-46: text=True strict-decodes git's stdout — the
-            # echoed non-UTF-8 file bytes crash subprocess.run with
-            # UnicodeDecodeError (uncatched); decode with the house
-            # surrogateescape instead
-            stdout_text = proc.stdout.decode(
-                "utf-8", "surrogateescape")
-            # git merge-file exit codes: 0 = clean merge, 1-127 = number of
-            # conflicts found, negative = signal death, 255 = error (e.g.
-            # permission denied, I/O failure). Only 0-127 are valid conflict
-            # counts; anything else is an error → return None so callers fall
-            # back to raw sides instead of treating error output as a clean
-            # merge (empty stdout → [] → "clean merge" false positive).
-            if proc.returncode < 0 or proc.returncode > 127:
-                return None
-            if proc.returncode == 0:
-                # No conflict — the sides merge cleanly.
-                return []
-            return _parse_diff3(stdout_text)
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
-            UnicodeError):
+    run = _run_merge_file(
+        base_text, ours_text, theirs_text,
+        _validated_algorithm(diff_algorithm))
+    if run is None:
         return None
+    rc, stdout_text = run
+    if rc == 0:
+        # No conflict — the sides merge cleanly.
+        return []
+    return _parse_diff3(stdout_text)
 
 
 def merge_file_diff3_with_skeleton(
@@ -168,49 +175,26 @@ def merge_file_diff3_with_skeleton(
     failure; ``([], merged)`` when the sides merge cleanly.
     """
     algorithm = _validated_algorithm(diff_algorithm)
-    try:
-        with tempfile.TemporaryDirectory() as td:
-            tdp = Path(td)
-            base_p = tdp / "base"
-            ours_p = tdp / "ours"
-            theirs_p = tdp / "theirs"
-            # RR17-46: the house convention decodes git content with
-            # surrogateescape; writing it back must ESCAPE THE SAME
-            # WAY or non-UTF-8 bytes crash write_text (strict) with
-            # UnicodeEncodeError — a ValueError the belt below never
-            # caught. surrogateescape round-trips the original bytes.
-            base_p.write_text(base_text, encoding="utf-8",
-                              errors="surrogateescape")
-            ours_p.write_text(ours_text, encoding="utf-8",
-                              errors="surrogateescape")
-            theirs_p.write_text(theirs_text, encoding="utf-8",
-                                errors="surrogateescape")
-            proc = subprocess.run(
-                [
-                    "git",
-                    "-c", f"diff.algorithm={algorithm}",
-                    "merge-file", "--diff3", "-p", "-q",
-                    str(ours_p), str(base_p), str(theirs_p),
-                ],
-                capture_output=True, timeout=30,
-            )
-            stdout_text = proc.stdout.decode(
-                "utf-8", "surrogateescape")
-            if proc.returncode < 0 or proc.returncode > 127:
-                return None
-            # RR24-11: a truncated stream parses to None — the
-            # contract is None-for-failure, never (None, text): the
-            # SBCR consumer's `if result is None` guard missed the
-            # 2-tuple, `not blocks` on the None read CLEAN, and the
-            # CORRUPT skeleton (unclosed markers) shipped as a 1.0
-            # -fitness clean merge into the working tree.
-            parsed = _parse_diff3(stdout_text)
-            if parsed is None:
-                return None
-            return parsed, stdout_text
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
-            UnicodeError):
+    run = _run_merge_file(base_text, ours_text, theirs_text, algorithm)
+    if run is None:
         return None
+    rc, stdout_text = run
+    if rc == 0:
+        # RR37-02: git's OWN clean-merge verdict stands — a merge whose
+        # CONTENT happens to carry a literal marker block is still clean;
+        # re-parsing the clean output read the example as a phantom
+        # add/add conflict and combination search shipped the merge with
+        # the example's marker lines DELETED.
+        return [], stdout_text
+    # RR24-11: a truncated stream parses to None — the contract is
+    # None-for-failure, never (None, text): the SBCR consumer's
+    # `if result is None` guard missed the 2-tuple, `not blocks` on the
+    # None read CLEAN, and the CORRUPT skeleton (unclosed markers)
+    # shipped as a 1.0-fitness clean merge into the working tree.
+    parsed = _parse_diff3(stdout_text)
+    if parsed is None:
+        return None
+    return parsed, stdout_text
 
 
 def _parse_diff3(merged: str) -> list[Diff3Block]:
@@ -287,7 +271,8 @@ def is_available() -> bool:
     """True if the ``git`` binary is runnable (``merge-file`` ships with it)."""
     try:
         proc = subprocess.run(
-            ["git", "--version"], capture_output=True, text=True, timeout=5
+            ["git", "--version"], capture_output=True, text=True,
+            timeout=5, env=plumbing_env(),
         )
         return proc.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired):

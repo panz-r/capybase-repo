@@ -256,7 +256,7 @@ def test_rr15_14_polyglot_extensions_scanned(tmp_path):
     for name in ("a.tsx", "b.jsx", "c.mts", "d.cts", "e.mjs",
                  "f.cjs", "g.hxx", "h.inl", "i.tpp"):
         (tmp_path / name).write_text("target()\n")
-    hits = sorted(p.name for p, _l, _t in
+    hits = sorted(p.name for p, _l, _t, _r in
                   SearchExpander(str(tmp_path))._scan(r"target"))
     assert hits == ["a.tsx", "b.jsx", "c.mts", "d.cts", "e.mjs",
                     "f.cjs", "g.hxx", "h.inl", "i.tpp"]

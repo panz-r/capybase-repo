@@ -100,7 +100,7 @@ def _attribute_codec():
                 out.append(line)
             return out
 
-        def already_present(self, text, item):
+        def already_present(self, text, item, context=None):
             # RR18-50: whole-file line membership was the
             # idempotency gate — but identical attributes on
             # SIBLING containers (two structs both carrying
@@ -500,7 +500,13 @@ def _try_union_one_attribute(
         indent = cm.group(1)
         trailing = cm.group(5) or ""
         inner = ", ".join(merged)
-        ending = "\n" if cl.endswith("\n") else ""
+        # RR37-15 (RR34-17's law, the derive leg's own form ~50 lines
+        # up): the line's OWN ending — endswith("\n") is True for a
+        # \r\n line too, re-terminating the merged CRLF line bare-LF
+        ending = cl[len(cl.rstrip("\r\n")):]
+        if not ending:
+            from capybase.union_text import file_eol as _fe3
+            ending = _fe3("".join(lines))
         # RR10-46: reproduce the BANG — an inner #![allow(...)] site
         # reconstructed as an outer attribute (syntax error at
         # crate root: "an inner attribute is wanted here").

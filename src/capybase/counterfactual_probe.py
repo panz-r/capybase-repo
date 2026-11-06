@@ -47,12 +47,21 @@ UNCHANGED = "unchanged"
 
 
 def _git(worktree, *args):
-    return subprocess.run(
+    """RR37-39: s27-85's stdin law and the replace-decode law, carried
+    by the git_backend runner this twin never had — a rebase reading
+    stdin hung a non-interactive run, and one non-UTF-8 byte in a
+    replayed commit's subject strict-decoded into a crash that killed
+    the whole counterfactual attribution."""
+    r = subprocess.run(
         ["git", "-C", str(worktree), "-c", "rerere.enabled=false",
          "-c", "user.email=spec@capybase",
          "-c", "user.name=capybase-spec", *args],
-        capture_output=True, text=True, check=False,
+        capture_output=True, stdin=subprocess.DEVNULL, check=False,
         env=plumbing_env())
+    return subprocess.CompletedProcess(
+        r.args, r.returncode,
+        stdout=r.stdout.decode("utf-8", "replace"),
+        stderr=r.stderr.decode("utf-8", "replace"))
 
 
 @dataclass
