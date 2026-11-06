@@ -1,0 +1,51 @@
+"""RF-721 (REPORT-23 §4): the atomic JSON write, ONE spelling.
+
+RR25-07's law (stated at calibration_profile.py's seat; runlock.py,
+journal.py, and memory/vector_index.py already carry correct
+variants): an artifact write is tmp + os.replace, the tmp name
+carries the PID (two processes saving the same artifact no longer
+collide on one fixed ``.tmp`` — the winner's os.replace unlinks it
+under the loser), a failed write cleans its partial tmp in
+``finally`` (ENOSPC must not litter for the next run to trip on),
+and the serializer refuses non-finite output (``allow_nan=False`` —
+a bare ``NaN``/``Infinity`` token in the load-bearing JSON is a
+file any strict consumer rejects whole).
+
+RR35-38's adjudication law-scope, stated for the next twin sweep:
+pid-tag where two processes saving the same artifact is NORMAL
+operation; deterministic tmp where the writer is unique by
+construction; finally-cleanup where a partial tmp would outlive the
+failure. This helper carries all three legs — with finally-cleanup
+the pid tag leaves no litter (RR22-01's original objection), so the
+strict form is the default for every adopter.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+
+def atomic_write_json(path: "Path | str", payload,
+                      *, newline: bool = False, **dumps_kw) -> None:
+    """Atomically write ``payload`` as JSON: pid-tagged tmp +
+    os.replace, ``finally``-cleanup of a partial tmp, and
+    ``allow_nan=False`` at the serialization seat (non-finite output
+    is a save-time error, never a bare token in the artifact).
+    ``newline`` appends a trailing ``"\\n"`` (the artifact formats
+    that carry it)."""
+    dumps_kw.setdefault("allow_nan", False)
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps(payload, **dumps_kw) +
+                       ("\n" if newline else ""), encoding="utf-8")
+        os.replace(tmp, p)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass   # a rival's replace already took it; nothing ours

@@ -221,20 +221,36 @@ def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
                           []).extend([(old, new, r) for r in recs])
     out: list[CandidateRule] = []
     for (mech, _ho, _hn), units in shaped.items():
-        if len(units) < min_support:
+        # RR35-18 (RF-716): support counts RECORDS, not sites — three
+        # DISTINCT same-head pairs of ONE record (the multi-site
+        # migration plan: m0.old->m0.new, m1.old->m1.new, ...) dedup-
+        # survive the pair-key seat above and landed as three units,
+        # so a single session cleared DEFAULT_MIN_SUPPORT alone and
+        # promote() wrote RegistryEntry(support=3) into the DURABLE
+        # registry that then autonomously rewrote future conflicts —
+        # the store's CX2 law (RR29-14's own words, above) violated
+        # at the shaping seat. The unit carries its record; support
+        # is the distinct-record count, and a record AGREES with the
+        # rule only when the rule reproduces every pair it
+        # contributed (the record is the evidence unit, whole).
+        by_rec: dict[int, list[tuple[str, str]]] = {}
+        for o, n, r in units:
+            by_rec.setdefault(id(r), []).append((o, n))
+        if len(by_rec) < min_support:
             continue
         pattern = normalize_group([(o, n) for o, n, _r in units])
         if pattern is None:
             continue
         rule = CandidateRule(
             pattern_old=pattern[0], pattern_new=pattern[1],
-            mechanism=mech, support=len(units),
+            mechanism=mech, support=len(by_rec),
             example_keys=tuple(sorted(
                 {k for _o, _n, r in units
                  for k in r.problem_keys})))
-        matched = sum(1 for o, n, _r in units
-                      if rule.matches(o, n))
-        rule.consistency = matched / len(units)
+        matched = sum(
+            1 for pairs in by_rec.values()
+            if all(rule.matches(o, n) for o, n in pairs))
+        rule.consistency = matched / len(by_rec)
         out.append(rule)
     return sorted(out, key=lambda r: (-r.support, r.mechanism,
                                       r.pattern_old))

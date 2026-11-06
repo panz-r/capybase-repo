@@ -422,9 +422,16 @@ def parse_atomized_claims_verbose(
             kind=kind,
             modality=modality,
         ))
-    if not out and _shaped:
-        # every claim dict lacked text (a truncation shape)
-        return out, [f"{_shaped} claim entries carried no text"]
+    # RR35-05: EVERY dropped entry is a degradation — the old warn
+    # fired only on TOTAL loss, so the PARTIAL shape (the likeliest
+    # truncation geometry: one over-long entry clipped) shipped the
+    # surviving subset as the full proposition set with zero
+    # telemetry, and the jury enforced against a subset — possibly
+    # dropping exactly the invariant claims (RR30-01's threat in its
+    # fourth shape). The consumer already routes on warns.
+    if len(out) != _shaped:
+        return out, [f"{_shaped - len(out)} of {_shaped} claim "
+                     f"entries carried no text"]
     return out, []
 
 

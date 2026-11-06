@@ -131,7 +131,32 @@ _BASE_COMMENTS: list[tuple[str, str, list[str], str]] = [
         ["Reads from the cache."],
         "rust",
     ),
+    # RR35-27: the corpus repair — six of ten WORD_MUTATIONS (may,
+    # some, before, does not, milliseconds, linear time) matched NO
+    # base comment, so the benchmark was blind to exactly those
+    # regression axes while reporting green. This base carries them.
+    (
+        "May copy some entries before the flush; the copy does not "
+        "block and completes in milliseconds — linear time, not "
+        "constant time.",
+        "fn backup(src: &Store) -> Vec<Entry> {\n    "
+        "src.iter().map(|e| e.clone()).collect()\n}\n",
+        ["Copies entries before the flush."],
+        "rust",
+    ),
 ]
+
+# RR35-27: every mutation must FIRE on at least one base comment —
+# the builder silently skipped non-firing patterns, and a mutation
+# that produces no case grades nothing (the charter: "catches
+# regressions when the prompts change" — an ungraded axis is false
+# assurance). Fails fast at import.
+for _pat, _repl, _e, _desc in WORD_MUTATIONS:
+    assert any(
+        re.sub(_pat, _repl, _c[0], flags=re.IGNORECASE) != _c[0]
+        for _c in _BASE_COMMENTS), (
+        f"jury_benchmark: mutation {_desc!r} fires on no base "
+        f"comment — the axis it grades is invisible")
 
 
 def _build_mutation_cases() -> list[MutationCase]:
@@ -221,8 +246,14 @@ def evaluate_jury(
                         start=0, end=len(src), anchor_symbol="function:f")
             for i, src in enumerate(case.source_variants)
         ]
-        packet = build_evidence_packet(claim, case.code, ledger, lang=case.lang)
+        # RR35-31: the per-case try covers EVERY fallible step —
+        # the packet build and the chair call used to sit outside it,
+        # so one raising chair aborted the whole benchmark and
+        # destroyed every prior case's graded verdict (no partial
+        # report, no per-case error record).
         try:
+            packet = build_evidence_packet(claim, case.code, ledger,
+                                           lang=case.lang)
             c_verdict = contradiction_juror.judge(packet)
             p_verdict = provenance_juror.judge(packet)
         except Exception as exc:  # noqa: BLE001
@@ -231,7 +262,14 @@ def evaluate_jury(
                 actual="error", correct=False, detail=str(exc)[:100],
             ))
             continue
-        decision = chair.route(claim, c_verdict, p_verdict, packet)
+        try:
+            decision = chair.route(claim, c_verdict, p_verdict, packet)
+        except Exception as exc:  # noqa: BLE001
+            results.append(MutationResult(
+                case_id=case.id, expected=case.expected_verdict,
+                actual="error", correct=False, detail=str(exc)[:100],
+            ))
+            continue
         # Extract the effective verdict from the decision's reason (shadow mode
         # wraps it). Map routes to verdict-equivalents for comparison.
         actual = _route_to_verdict(decision.route, c_verdict, p_verdict)

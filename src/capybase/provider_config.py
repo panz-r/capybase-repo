@@ -365,6 +365,27 @@ def resolve_provider(
     )
 
 
+def calibration_applied_payload(report: dict, *,
+                                provider: "str | None" = None) -> dict:
+    """RF-719 (RR35-24): the ONE payload spelling for the
+    ``calibration_applied`` audit fact. apply_to_config's own law:
+    "live runs must still record WHICH calibration was in force" —
+    but the fact landed at ONE entry point (the main CLI
+    orchestrator) while the candidate flow and the dry-run
+    rehearsal construct their OWN orchestrators whose session
+    journals — the artifacts a harvest or human reads — recorded
+    nothing. Every entry point journals the same shape from this
+    builder: an audit fact that depends on which door you entered by
+    is not an audit fact."""
+    return {
+        "provider": provider,
+        "model": report.get("profile_model"),
+        "path": str(report.get("profile_path")),
+        "sections": list(report.get("sections") or []),
+        "prompt_layout": report.get("prompt_layout"),
+    }
+
+
 def apply_to_config(
     cfg: Config, resolved: ResolvedProvider, *, force_profile: bool = True
 ) -> tuple[Config, list[str], dict]:

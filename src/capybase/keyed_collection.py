@@ -308,12 +308,24 @@ def shadow_compare(
     after the divergence set is understood (the proposal's rule).
     """
     divergences: list[ShadowDivergence] = []
-    old_status = str(getattr(old_result, "status", "?"))
+    # RR35-22 (RF-718): both statuses cross ONE normalizer before any
+    # comparison — the legacy wire status is the UPPERCASE constant
+    # ("APPLIED", import_union.py) while the engine enum's .value is
+    # lowercase ("applied", deterministic_model); compared verbatim,
+    # every AGREEING case recorded a spurious (status) divergence and
+    # the text leg below (both == "applied") was unreachable with
+    # real wire inputs — the shadow gate recorded constant noise and
+    # was blind to the one divergence class (both applied, different
+    # texts — a wrong splice) it exists to catch. RR27-01 fixed the
+    # AttributeError leg only; .lower() on each side is the minimal
+    # same-normalizer form (case is not a semantic axis).
+    old_status = str(getattr(old_result, "status", "?")).lower()
     # RR27-01: a string-status new_result (deserialized/hand-built)
     # has no .value — normalize instead of AttributeError
     raw_new = new_result.status
     new_status = (raw_new.value if hasattr(raw_new, "value")
                   else str(raw_new))
+    new_status = str(new_status).lower()
     if old_status != new_status:
         divergences.append(ShadowDivergence(
             mechanism, "(status)", old_status, new_status))

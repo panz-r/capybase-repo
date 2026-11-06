@@ -189,8 +189,15 @@ def main_effects(
                 highs.append(score)
             elif point.levels.get(factor.name) == factor.low:
                 lows.append(score)
-        mean_hi = statistics.fmean(highs) if highs else 0.0
-        mean_lo = statistics.fmean(lows) if lows else 0.0
+        # RR35-07 (RF-714): an EMPTY group is NO EVIDENCE — the old
+        # 0.0 placeholder manufactured mean_hi - 0.0 = the group mean
+        # as a real effect for a factor that never varied (or a
+        # design that never sampled the level).
+        if not highs or not lows:
+            out[factor.name] = None
+            continue
+        mean_hi = statistics.fmean(highs)
+        mean_lo = statistics.fmean(lows)
         out[factor.name] = mean_hi - mean_lo
     return out
 
@@ -216,8 +223,13 @@ def effect_tstats(
                 highs.append(score)
             elif point.levels.get(factor.name) == factor.low:
                 lows.append(score)
-        mean_hi = statistics.fmean(highs) if highs else 0.0
-        mean_lo = statistics.fmean(lows) if lows else 0.0
+        # RR35-07: no evidence is None, never the group mean (the
+        # <2 fallback below must not fire on an EMPTY group).
+        if not highs or not lows:
+            out[factor.name] = None
+            continue
+        mean_hi = statistics.fmean(highs)
+        mean_lo = statistics.fmean(lows)
         effect = mean_hi - mean_lo
         # Pooled SE: sqrt of the average within-group variance, / sqrt(n_per_group).
         # Uses sample stdev (n-1); with <2 points the spread is undefined.
@@ -281,8 +293,11 @@ def rank_factors(
     tstats = effect_tstats(scores, design, factors)
     rankings = []
     for factor in factors:
-        e = effects[factor.name]
-        t = tstats[factor.name]
+        # RR35-07: a no-evidence factor (an empty group — None from
+        # the analysis) ranks last with zero weights: honest zeros
+        # for the RANKING, never the group-mean fabrication.
+        e = effects[factor.name] or 0.0
+        t = tstats[factor.name] or 0.0
         eps = 1e-9
         direction = "high" if e > eps else ("low" if e < -eps else "≈")
         rankings.append(FactorRanking(factor.name, e, t, direction))

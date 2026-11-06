@@ -360,9 +360,16 @@ def _check_style_violation(plan, frontier_by_id,
             # `#` (not before digits, not word-prefixed) is leakage.
             import re as _re3
             mid_nc = _re3.sub(r"[a-zA-Z][a-zA-Z0-9+.\-]*://", "", mid)
+            # RR35-04 (RF-712): BOTH hunts consume the ONE normalized
+            # text — the hash hunt rode the RAW `mid`, so a URL
+            # fragment (`https://example.com/#faq` — the # preceded
+            # by /, followed by a letter, both escapes missed) was
+            # condemned as comment-syntax leakage the model cannot
+            # remove without breaking the link: an unfulfillable
+            # verifier, CEGIS retry burn.
             slash_hit = hunt_slash and "//" in mid_nc
             hash_hit = hunt_hash and _re3.search(
-                r"(?<!\w)#(?!\d)", mid)
+                r"(?<!\w)#(?!\d)", mid_nc)
             if slash_hit or hash_hit:
                 issues.append(
                     f"rewrite contains comment-syntax (// or #) mid-line: "

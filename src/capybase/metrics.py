@@ -203,6 +203,14 @@ def compute_metrics(store: "ExperienceStore | None") -> MetricsReport:
                 cur = _bump(cur, "escalated")
             by_mech[prov] = cur
         return MetricsReport(by_mechanism=by_mech, legacy_count=legacy)
+    except ValueError:
+        # RR35-26: _bump's DELIBERATELY-loud programming error (a
+        # counter name that is not a MechanismStats field — RR26-35)
+        # re-raises AHEAD of the advisory blanket: the blanket used
+        # to catch it and wipe the whole report to empty — the exact
+        # zero-signal failure RR26-35's comment names as the disease
+        # the loudness exists to prevent.
+        raise
     except Exception:  # noqa: BLE001 - metrics are advisory
         return MetricsReport()
 

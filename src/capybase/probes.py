@@ -209,18 +209,23 @@ def _read_window_from_entry(entry: dict) -> tuple[int, str] | None:
     llama.cpp's nested ``meta.n_ctx`` (newer builds put the window there when
     the top-level fields are absent).
     """
+    # RR35-03 (RF-711): the positive_int reader — the raw fold
+    # admitted JSON Infinity (int(inf) raises OverflowError OUTSIDE
+    # the probe's try: the "never raises" law's inf-shaped hole) and
+    # true (the 1-token window).
+    from capybase.numeric import positive_int
     for field in ("context_length", "max_context_length", "context_window"):
-        val = entry.get(field)
-        if isinstance(val, (int, float)) and val > 0:
-            return int(val), field
+        val = positive_int(entry.get(field))
+        if val is not None:
+            return val, field
     # llama.cpp newer builds: the window lives in meta.n_ctx, not a top-level
     # field. The top-level aliases are absent on these builds, so without this
     # fallback a perfectly-capable server reports context_window=0 (disabled).
     meta = entry.get("meta")
     if isinstance(meta, dict):
-        n_ctx = meta.get("n_ctx")
-        if isinstance(n_ctx, (int, float)) and n_ctx > 0:
-            return int(n_ctx), "meta.n_ctx"
+        n_ctx = positive_int(meta.get("n_ctx"))
+        if n_ctx is not None:
+            return n_ctx, "meta.n_ctx"
     return None
 
 
@@ -237,6 +242,8 @@ def _read_window_from_props(model_cfg: ModelConfig) -> int:
     """
     import json
     import urllib.request
+
+    from capybase.numeric import positive_int   # RR35-03/RF-711
 
     # /props is a sibling of /v1 — strip the trailing /v1 (or /v1/) from base_url.
     base = model_cfg.base_url.rstrip("/")
@@ -270,16 +277,16 @@ def _read_window_from_props(model_cfg: ModelConfig) -> int:
     # only a real params dict with a positive n_ctx is a usable window.
     params = settings.get("params")
     if isinstance(params, dict):
-        n_ctx = params.get("n_ctx")
-        if isinstance(n_ctx, (int, float)) and n_ctx > 0:
-            return int(n_ctx)
+        n_ctx = positive_int(params.get("n_ctx"))
+        if n_ctx is not None:
+            return n_ctx
     # s27-93: this desktop's single-model build reports the window at
     # default_generation_settings.n_ctx (8192 on the gemma slot) with
     # params null — the old read returned 0 here, disabling prompt
     # trimming for every profile calibrated against it.
-    n_ctx = settings.get("n_ctx")
-    if isinstance(n_ctx, (int, float)) and n_ctx > 0:
-        return int(n_ctx)
+    n_ctx = positive_int(settings.get("n_ctx"))
+    if n_ctx is not None:
+        return n_ctx
     return 0
 
 
@@ -1004,7 +1011,18 @@ def _two_phase_factors(
         "rule_emphasis", "conflict_summary_mode", "side_ordering",
         "parse_repair_mode", "retry_schedule",
     ]
-    return [all_factors[name] for name in order if name in selected]
+    # RR35-07 (RF-714): a DEGENERATE factor (low == high) is refused
+    # at the builder — the samples axis pinned Factor(s, s) whenever
+    # the configured samples >= 3 (both max() clamps land on the same
+    # value); the grouping checks == high FIRST, so every point fell
+    # into highs, lows sat empty, mean_lo = 0.0, and the <2 fallback
+    # shipped effect = mean(all scores) and |t| = mean as REAL
+    # evidence for a factor that never varied — Phase-2 budget
+    # misrouting and a fabricated decisions-string verdict.
+    out_factors = [all_factors[name] for name in order
+                   if name in selected
+                   and all_factors[name].low != all_factors[name].high]
+    return out_factors
 
 
 def _apply_design_point(
@@ -1269,9 +1287,17 @@ def probe_two_phase(
     _task_corpus = conflicts_with_context()
     if len(_task_corpus) < _MIN_CORPUS_FOR_MECHANISM_SELECTION:
         n = len(_task_corpus)
+        # RR35-02: the text names what was ACTUALLY kept — the old
+        # unconditional "keeping existing config" was false in both
+        # directions when no producer fed the seam (defaults shipped
+        # under a preservation claim).
+        if existing_choices is not None or existing_profile is not None:
+            kept = "keeping existing config"
+        else:
+            kept = "no stored config to keep — defaults recorded"
         decisions.append(
             f"corpus too small for two-phase selection ({n} < "
-            f"{_MIN_CORPUS_FOR_MECHANISM_SELECTION} min); keeping existing config"
+            f"{_MIN_CORPUS_FOR_MECHANISM_SELECTION} min); {kept}"
         )
         # s27-90: the guard PRESERVES the stored mechanism config (never a
         # fresh samples=1 decision — that would silently downgrade).
@@ -1641,8 +1667,12 @@ def _gen_timeout_from_latency(
 @dataclass
 class CalibrationReport:
     """Full output of :func:`run_calibration`: the profile plus per-probe detail
-    for the CLI's report. ``ok`` reflects whether reachability succeeded; probes
-    that couldn't be tuned are reported but never abort the run."""
+    for the CLI's report. ``ok`` reflects whether the max_tokens
+    probe succeeded — the deciding signal (RR35-11: the docstring
+    said "reachability", and a reachable server whose model answers
+    unparseably printed "endpoint unreachable", sending the operator
+    to debug connectivity instead of the JSON contract); probes that
+    couldn't be tuned are reported but never abort the run."""
 
     profile: ModelProfile
     results: list[ProbeResult]
@@ -1816,6 +1846,13 @@ def run_calibration(
         tp_result, choices, prompt_winner = probe_two_phase(
             client, mech_cfg,
             existing_choices=existing_choices,
+            # RR35-02: the guard's preserve branch covers the PROMPT
+            # too — the seam existed but the forwarding leg did not.
+            existing_profile=(
+                existing_profile.prompt
+                if existing_profile is not None and model_cfg is not None
+                and existing_profile.model == model_cfg.model
+                else None),
             n_reps=n_reps, run_phase2=run_phase2,
             capabilities=capabilities, force_factors=force_factors,
         )
@@ -1867,7 +1904,18 @@ def run_calibration(
     if not e2e_result.ok:
         notes.append(f"end-to-end check failed: {e2e_result.detail}")
     if not mech_result.ok:
-        notes.append("no mechanism beat the single-sample baseline; all left off")
+        # RR35-10: the note must report what HAPPENED — the same
+        # ok=False fires for a real run-and-lose, the early-exit
+        # (near-perfect model, DOE skipped), and the --dry-run
+        # elision; the old unconditional text asserted a baseline
+        # comparison that never ran.
+        if "skipped" in (mech_result.detail or ""):
+            notes.append(
+                "mechanisms skipped (%s); defaults recorded"
+                % mech_result.detail.split("(")[-1].split(")")[0])
+        else:
+            notes.append("no mechanism beat the single-sample "
+                         "baseline; all left off")
 
     avg_ms = sum(latencies) / len(latencies) if latencies else 0.0
     from capybase.calibration_profile import PromptProfileSection

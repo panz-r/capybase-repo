@@ -137,11 +137,20 @@ class ConflictUnit(BaseModel):
         refined = (self.structural_metadata or {}).get("diff3_refined")
         if not refined:
             return None
+        # RR35-14: a refinement dict MISSING side keys is NOT three
+        # empty refined sides — the old .get(""...) defaults read a
+        # placement-only dict (prefix/suffix without the sides) as
+        # "the refined truth is empty", and consumers spliced from
+        # empties (the redis-0049 dropped-line class). Unjudgeable
+        # falls back to the raw truth (None), per the doctrine.
         try:
+            if not all(k in refined for k in
+                       ("current", "base", "replayed")):
+                return None
             return (
-                refined.get("current", ""),
-                refined.get("base", ""),
-                refined.get("replayed", ""),
+                refined["current"],
+                refined["base"],
+                refined["replayed"],
             )
         except (AttributeError, TypeError):
             return None
@@ -186,9 +195,18 @@ class TokenBudget(BaseModel):
     @classmethod
     def from_config(cls, model_cfg: Any) -> "TokenBudget":
         """Build a budget from a ``ModelConfig``'s window/reserve fields."""
+        # RR35-13: a NEGATIVE completion_reserve is nonsense-but-
+        # unvalidated TOML — the `or` replaced only falsy values, so
+        # -500 survived and `available = window - (-500)` EXCEEDED
+        # the window: every trim gate under-trimmed into server-side
+        # truncation, the exact failure the field exists to prevent.
+        # Clamped to 0 (the whole window for prompts — honest, never
+        # over-admitting).
+        _reserve = int(getattr(model_cfg, "completion_reserve", 1024)
+                       or 1024)
         return cls(
             total=int(getattr(model_cfg, "context_window", 0) or 0),
-            reserved_for_completion=int(getattr(model_cfg, "completion_reserve", 1024) or 1024),
+            reserved_for_completion=max(0, _reserve),
         )
 
 

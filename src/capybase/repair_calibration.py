@@ -52,10 +52,13 @@ class RepairProfile:
             "template_fill": self.strict_json >= floor,
             "typed_plan": self.typed_plan >= floor,
             "replace_region": self.exact_span >= floor,
-            # RR25-18: the FIFTH probed subtask was unrouted —
-            # probed, scored, serialized, and consulted by
-            # nothing
-            "multi_edit_atomic": self.multi_edit_atomic >= floor,
+            # RR35-16: the multi_edit_atomic key is DELETED — the
+            # RR25-18 comment above documented the gap it claimed to
+            # have closed ("probed, scored, serialized, and consulted
+            # by nothing"); a routing verdict with no consumer is a
+            # contract that exists only in comments (the §3.1 law).
+            # The probe still runs and scores (repair telemetry);
+            # the key returns the day a rung guard consumes it.
             "freeform": True,
         }
 

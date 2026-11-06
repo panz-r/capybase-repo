@@ -171,11 +171,11 @@ def _write_state(path: Path, state: dict) -> None:
     by a crash/SIGTERM leaves a session_state.json that EXISTS, so
     the interrupt-salvage guard's exists() checks skip the fallback
     write exactly as RR16-24 built them to prevent; promote then
-    refuses as unreadable. tmp + os.replace is all-or-nothing."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    refuses as unreadable. tmp + os.replace is all-or-nothing.
+    RR35-38 (RF-721): the ONE shared spelling (pid-tagged tmp +
+    finally-cleanup + allow_nan=False)."""
+    from capybase.atomic_io import atomic_write_json
+    atomic_write_json(path, state, indent=2)
 
 
 def _mtime(p: Path) -> float:
@@ -411,6 +411,7 @@ def run_candidate_rebase(
     reuse: bool = True,
     abort_on_escalation: bool = True,
     interactive: bool = True,
+    calibration_report: "dict | None" = None,
 ) -> CandidateReport:
     """Run the entire rebase on a candidate branch; never touch the source.
 
@@ -580,6 +581,16 @@ def run_candidate_rebase(
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
         report.session_id = orch.session_id
+        if calibration_report is not None:
+            # RR35-24 (RF-719): THIS session's journal is the
+            # artifact a harvest or human reads — the umbrella
+            # session's calibration_applied event (RR33-06) never
+            # reaches it. The same payload, the same builder.
+            from capybase.provider_config import (
+                calibration_applied_payload)
+            orch.journal.emit(
+                "calibration_applied",
+                calibration_applied_payload(calibration_report))
         # s27-84: honor the CLI flags — the default candidate mode
         # silently ignored --no-interactive / --no-abort-on-escalation.
         result = orch.rebase(orch_target, autostash=autostash,

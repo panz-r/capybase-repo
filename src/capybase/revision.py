@@ -181,7 +181,11 @@ def revise(graph: HypothesisGraph,
                     f"did the strategy {counterexample.strategy_kind} fail "
                     f"on execution or on the {cv.claim.predicate} claim "
                     f"about {obj!r}? (attempt {counterexample.attempt_no})")
-    if not res.changes and implicated:
+    # RR35-32: an EMPTY implicated set is the STRONGEST missing-fact
+    # shape (the strategy's evidence matched no live claim) — the old
+    # `and implicated` guard isolated exactly nothing for it, and the
+    # failure vanished from the revision audit.
+    if not res.changes:
         res.missing_facts.append(
             f"failure of {counterexample.strategy_kind} attributed to no "
             f"live claim (attempt {counterexample.attempt_no})")

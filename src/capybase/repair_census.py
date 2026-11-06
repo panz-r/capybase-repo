@@ -185,6 +185,16 @@ def census(paths: Iterable[Path | str]) -> dict:
         elif et == "causal_repair_model_declined":
             funnel["declines"]["model_declined"] += 1
             funnel["model"]["declines"] += 1
+            # RR35-15: S29-302 added prompt_chars to BOTH emits "so
+            # the census can correlate endpoint rejections with ask
+            # sizes" — the census consumed the error feed only, so a
+            # declined-only oversized-prompt session rendered
+            # 'prompt chars max: 0' and the analysis concluded
+            # prompts were small (the exact misdiagnosis the
+            # telemetry was built to prevent).
+            pc = _safe_int(p.get("prompt_chars"))
+            funnel["model"]["prompt_chars_max"] = max(
+                funnel["model"]["prompt_chars_max"], pc)
         elif et == "repair_rung_error":
             funnel["declines"]["rung_error"] += 1
         elif et == "causal_repair_rolled_back":
@@ -255,6 +265,7 @@ def census(paths: Iterable[Path | str]) -> dict:
             pc = _safe_int(p.get("prompt_chars"))
             funnel["model"]["prompt_chars_max"] = max(
                 funnel["model"]["prompt_chars_max"], pc)
+
 
     # RR25-19: the denominator is every session with ANY repair
     # event — a partial journal (or an authority repair) that

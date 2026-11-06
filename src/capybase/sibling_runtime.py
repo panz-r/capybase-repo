@@ -62,6 +62,7 @@ C_MINED = "mined"
 C_MERGE_SHAPED = "merge_shaped"
 C_LISTING_FAILED = "listing_failed"
 C_ROOT_COMMIT = "root_commit"
+C_ERROR = "error"   # RR35-29: an unresolvable sha — an error, never a root
 
 #: the path statuses (closed)
 P_MINED = "mined"
@@ -204,10 +205,26 @@ def mine_commit(repo, sha: str,
     # add-from-empty (2N processes for N paths). A root commit is an
     # IMPORT, not an edit — the merge refusal's boundary sibling: named
     # and skipped with ONE probe.
+    # RR35-29: a sha that resolves to NOTHING fails BOTH probes and
+    # used to land in C_ROOT_COMMIT — an ERROR laundered into a
+    # positive census claim ("N root commits", a structural fact
+    # about the series) under the module's own EVERY-OUTCOME-COUNTED
+    # law. Disambiguate with one cheap probe: the sha itself must
+    # resolve; only sha-resolves-while-parent-fails is a root.
+    sha_probe = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "-q", "--verify",
+         f"{sha}"], capture_output=True, check=False,
+        env=plumbing_env())
     root_probe = subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "-q", "--verify",
          f"{sha}^"], capture_output=True, check=False,
         env=plumbing_env())
+    if sha_probe.returncode != 0:
+        m.status = C_ERROR
+        m.note = ("the sha resolves to nothing (pruned, "
+                  "abbreviated, or wrong-repo) — counted as an "
+                  "error, never a root")
+        return m
     if root_probe.returncode != 0:
         m.status = C_ROOT_COMMIT
         m.note = "a root commit has no parent to diff against"

@@ -338,6 +338,7 @@ def rehearse_rebase(
     *,
     autostash: bool = False,
     resolution_engine=None,
+    calibration_report: "dict | None" = None,
 ) -> RehearsalReport:
     """Rehearse a full rebase in an isolated session-ODB scratch; return a report.
 
@@ -429,6 +430,15 @@ def rehearse_rebase(
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
         report.session_id = orch.session_id
+        if calibration_report is not None:
+            # RR35-24 (RF-719): the rehearsal's own session journal
+            # carries the calibration fact (the same builder as the
+            # main entry's RR33-06 emit).
+            from capybase.provider_config import (
+                calibration_applied_payload)
+            orch.journal.emit(
+                "calibration_applied",
+                calibration_applied_payload(calibration_report))
 
         # 5. Drive the real rebase path against the scratch worktree. Refs
         #    do not cross the alternates boundary — rebase onto the

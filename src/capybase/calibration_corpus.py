@@ -214,7 +214,10 @@ CALIBRATION_CONFLICTS: list[CalibrationConflict] = [
     ),
     # 11. Semantically-incompatible same-line edit: both sides change the SAME
     #     line to different values. There is no clean union; the correct merge
-    #     takes ONE canonical value (here the upstream/higher value). This is
+    #     takes ONE canonical value — the HIGHER one (RR35-17: the old
+    #     "upstream/higher" fused two notions and mislabeled the winner; the
+    #     same-line families share ONE rule — config-update-value picks the
+    #     higher value too, whichever side carries it). This is
     #     the shape where a model that "compromises" (e.g. emits both values)
     #     is WRONG — it must pick.
     _conflict(

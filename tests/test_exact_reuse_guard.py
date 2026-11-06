@@ -47,4 +47,11 @@ def test_exact_reuse_rejects_whole_file_on_region(tmp_path):
         path="CHANGELOG.md")
     # either no candidate or a skip sentinel — never the 500-line replay
     assert got is None or not got.resolved_text, got
-    assert got is not None and ">> region" in " ".join(got.near_misses)
+    # MOVED-LAW PIN (RR35-28): the strict language gate precedes the
+    # region near-miss now — a query with language=None is a
+    # near-miss with its own reason (the old truthy-skip bypassed
+    # the gate entirely), so this fixture (language=None) names the
+    # language-unknown reason; the region rejection still governs
+    # when the language is known.
+    assert got is not None and "language unknown on a side" in \
+        " ".join(got.near_misses)

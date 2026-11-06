@@ -147,6 +147,47 @@ def _docstring_mask(lines: "list[str]") -> "list[bool]":
     return mask
 
 
+_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def _iter_changed_with_doc_mask(diff, base_lines, other_lines):
+    """RR35-06: walk a unified diff yielding ``(op, changed, in_doc)``
+    with the docstring mask computed on the REAL texts, not the diff
+    sequence. The old mask walked the +/- lines themselves — but
+    ``unified_diff(..., n=0)`` emits ZERO context, so a docstring
+    BODY edit whose opener is unchanged on both sides never
+    presented the opener to the sequence walk: RR20-27's mask never
+    opened, the body line classified EXECUTABLE (a phantom code
+    obligation rejecting valid candidates) and the deferred-comment
+    ledger never received the edit either — the harm reappearing in
+    the one geometry the sequence mask cannot reach. The hunk
+    headers translate each changed line to its own side's index:
+    ``+`` lines read the other-side mask (their true position in
+    ``other_lines``), ``-`` lines the base-side mask. Strictly more
+    correct than the sequence walk, too — a span whose CLOSER sits
+    outside the diff no longer masks code lines forever."""
+    base_doc = _docstring_mask(base_lines)
+    other_doc = _docstring_mask(other_lines)
+    b_pos = o_pos = 0
+    for line in diff:
+        if line.startswith(("+++", "---")):
+            continue
+        m = _HUNK_RE.match(line)
+        if m:
+            b_pos, o_pos = int(m.group(1)) - 1, int(m.group(2)) - 1
+            continue
+        if line.startswith("+"):
+            in_doc = (other_doc[o_pos]
+                      if 0 <= o_pos < len(other_doc) else False)
+            o_pos += 1
+            yield ("added", line[1:], in_doc)
+        elif line.startswith("-"):
+            in_doc = (base_doc[b_pos]
+                      if 0 <= b_pos < len(base_doc) else False)
+            b_pos += 1
+            yield ("removed", line[1:], in_doc)
+
+
 def classify_channel(line: str) -> str:
     """Classify a single line into a change channel.
 
@@ -208,19 +249,46 @@ _ANCHOR_TYPE_TOKENS = frozenset({
 #: after the keyword held no identifier — ``let (a, b) = t;`` destructuring):
 #: the keyword itself must not become the anchor (the one-family-per-keyword
 #: disease surviving in pattern shapes).
+#:
+#: RR35-01 (RF-709): the ONE declaration-keyword table, both anchor seats
+#: consuming it — the frozenset here AND _ANCHOR_RE's keyword group (BUILT
+#: from this table below, so the two seats cannot diverge). The original
+#: set was a Python/Rust vocabulary; the machine's supported languages
+#: include js/ts/go/java/csharp/kotlin, whose declaration spellings
+#: (``function``/``func``/``fun``/``export``/``interface``/``type``/access
+#: modifiers/``package``/``sub``/``namespace``) leaked as the ANCHOR itself:
+#: two different top-level functions in a .go/.js file both anchored
+#: ``func``/``function`` and collided into one "exclusive family" — a
+#: one-side copy that dropped the other branch's entire addition laundered
+#: into GENERIC_EXCLUSIVE and PASSED (the keyword-never-an-anchor law, line
+#: ~248, violated for every non-Python/Rust spelling). Adding a language
+#: means adding rows HERE, never a second spelling at the regex.
 _DECL_KEYWORDS = frozenset({
+    # the RR-N-49 python/rust/c set
     "let", "mut", "const", "static", "var", "val",
     "fn", "def", "class", "struct", "enum", "impl",
     "trait",   # RR22-03 observation, closed: traits anchor on their NAME
+    # RR35-01: the multi-language declaration spellings —
+    # js/ts (function, export), go (func, type, interface, package),
+    # java/c#/kotlin (fun + the access modifiers), perl (sub),
+    # c++ (namespace)
+    "function", "func", "fun", "export", "interface", "type",
+    "public", "private", "protected", "internal", "package",
+    "sub", "namespace",
 })
+
+#: RF-709: the anchor regex's keyword group, BUILT from the table — one
+#: spelling, both seats. REPEATED (``export const x`` / ``public static
+#: void f`` / ``let mut n`` consume every leading keyword before the
+#: captured identifier), subsuming the old hand-cased
+#: ``let\\s+(?:mut\\s+)?`` / ``static\\s+(?:mut\\s+)?`` forms.
+_KEYWORD_GROUP = r"(?:(?:%s)\s+)*" % "|".join(
+    map(re.escape, sorted(_DECL_KEYWORDS)))
 
 _ANCHOR_RE = re.compile(
     r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?"  # RR22-03: pub + scoped visibility
     r"(?:async\s+)?(?:unsafe\s+)?(?:extern\s+)?"                 # modifiers
-    r"(?:fn\s+|def\s+|class\s+|struct\s+|enum\s+|impl\s+|"       # keyword (optional)
-    r"trait\s+|"   # RR22-03 observation, closed: the trait's NAME anchors
-    r"let\s+(?:mut\s+)?|const\s+|static\s+(?:mut\s+)?"          # RR-N-49: decls
-    r"|var\s+|val\s+)?"                                         # (static mut too)
+    + _KEYWORD_GROUP +                                          # keyword (optional)
     r"([A-Za-z_]\w*)"                                           # the identifier
 )
 
@@ -263,7 +331,14 @@ def _anchor_of(line: str) -> str:
         # RR22-03: a malformed qualifier leaking as the anchor — every
         # pub-scoped item must NOT collapse onto one exclusive family
         return ""
-    if ident in _CONTROL_FLOW_KEYWORDS or ident in _DECL_KEYWORDS:
+    if ident in _CONTROL_FLOW_KEYWORDS:
+        return ""
+    # RR35-01: the keyword suppression — UNLESS the identifier is
+    # immediately followed by ':' (``type: String,`` — a struct/object
+    # FIELD genuinely named after the keyword, always field-shape in
+    # every supported language; the backtrack shapes ``let (a, b)`` /
+    # a bare ``type`` are never colon-followed).
+    if ident in _DECL_KEYWORDS and line[m.end():m.end() + 1] != ":":
         return ""
     # C/C++ typed declarators: skip type tokens to the declared name
     # (multi-token types — ``unsigned int x`` — skip repeatedly).
@@ -529,26 +604,12 @@ def derive_missing_obligations(
     seen_norm: set[str] = set()  # dedupe by normalized content (a line modified
     #                                 in multiple contexts shouldn't appear twice)
     # RR20-27: docstring spans classify WHOLE (opener+body+closer ride
-    # the comment channel) - the mask walks the changed lines in order.
+    # the comment channel). RR35-06: the mask rides the REAL text
+    # indices (see _iter_changed_with_doc_mask) — the n=0 diff's
+    # +/- sequence cannot see an opener that never changed.
     diff = list(diff)   # unified_diff is a generator; two walks need a list
-    _changed_seq = [line[1:] for line in diff
-                    if line.startswith(("+", "-"))
-                    and not line.startswith(("+++", "---"))]
-    _doc_mask = _docstring_mask(_changed_seq)
-    _doc_i = 0
-    for line in diff:
-        if line.startswith("+++") or line.startswith("---"):
-            continue
-        if line.startswith("+"):
-            changed = line[1:]
-            op = "added"
-        elif line.startswith("-"):
-            changed = line[1:]
-            op = "removed"
-        else:
-            continue
-        in_doc = _doc_mask[_doc_i] if _doc_i < len(_doc_mask) else False
-        _doc_i += 1
+    for op, changed, in_doc in _iter_changed_with_doc_mask(
+            diff, base_lines, other_lines):
         channel = "comment" if in_doc else classify_channel(changed)
         # Deferred / ignored channels never produce a code-phase obligation.
         if channel in ("comment", "formatting"):
@@ -903,26 +964,15 @@ def derive_deferred_comments(
     deferred: list[BranchObligation] = []
     # RR20-27: docstring spans ride the deferred ledger WHOLE (body
     # lines are comment-channel here too - a stateless check dropped
-    # them from the comment reconciliation pass entirely).
+    # them from the comment reconciliation pass entirely). RR35-06:
+    # the mask rides the REAL text indices (the same iterator as the
+    # obligation walk — a body edit with an unchanged opener reaches
+    # THIS ledger now).
     diff = list(diff)   # unified_diff is a generator; two walks need a list
-    _changed_seq = [line[1:] for line in diff
-                    if line.startswith(("+", "-"))
-                    and not line.startswith(("+++", "---"))]
-    _doc_mask = _docstring_mask(_changed_seq)
-    _doc_i = 0
-    for line in diff:
-        if line.startswith("+++") or line.startswith("---"):
-            continue
-        if line.startswith("+"):
-            changed = line[1:]
-            op = "added"
-        elif line.startswith("-"):
-            _doc_i += 1      # keep the mask aligned over both ops
+    for op, changed, in_doc in _iter_changed_with_doc_mask(
+            diff, base_lines, other_lines):
+        if op != "added":
             continue  # removed comments aren't obligations
-        else:
-            continue
-        in_doc = _doc_mask[_doc_i] if _doc_i < len(_doc_mask) else False
-        _doc_i += 1
         if not in_doc and classify_channel(changed) != "comment":
             continue
         if _norm(changed) not in res_norm:

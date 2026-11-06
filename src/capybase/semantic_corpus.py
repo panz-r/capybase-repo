@@ -115,12 +115,19 @@ def snapshot_tree(git, oid: str) -> dict:
                 f"the blob {oid[:12]}:{path} is binary — the "
                 f"corpus stores text trees; a binary fixture "
                 f"cannot replay byte-for-byte")
-        try:
-            text.encode("utf-8")
-        except UnicodeEncodeError:
+        # RR35-08: the OLD encode guard here was provably dead —
+        # the text arrives replace-decoded (git_backend's stdout
+        # decode), so .encode("utf-8") can never fail and a Latin-1
+        # smart quote (no NUL, invalid UTF-8) passed BOTH checks and
+        # was stored as U+FFFD: the fixture silently failed to
+        # round-trip the behavior it claims to preserve. The honest
+        # signal at the decoded seat: a REPLACEMENT CHARACTER means
+        # the decode replaced something — refuse with the path named.
+        if "\ufffd" in text:
             raise ValueError(
                 f"the blob {oid[:12]}:{path} did not decode as "
-                f"text — the corpus stores text trees")
+                f"text (non-UTF-8 bytes became U+FFFD) — the "
+                f"corpus stores text trees")
         tree[path] = text
     return tree
 
@@ -286,14 +293,34 @@ class SemanticCorpus:
                 f"case {case_id!r}'s meta carries garbled notes"
                 f" ({type(notes).__name__}) — the fixture is "
                 f"refused")
+        # RR35-09: the read side mirrors the writer's tree contract
+        # (_safe_tree: a fixture tree is a NON-EMPTY {path: text}
+        # dict) — _read_tree returns {} for a missing directory, so a
+        # tmp-cleaner that removed the tree files while keeping
+        # meta.json materialized EMPTY commits and the replay
+        # "rediscovered" against an empty repository: corrupted input
+        # laundered into an affirmative benchmark result, under the
+        # "the store is not a bypass" law's own banner.
+        trees = {
+            "s": self._read_tree(directory / "s"),
+            "r": self._read_tree(directory / "r"),
+            "t": self._read_tree(directory / "t"),
+            "bad_c": self._read_tree(directory / "bad_c"),
+            "resolution": self._read_tree(
+                directory / "resolution"),
+        }
+        for _leg, _tree in trees.items():
+            if not _tree:
+                raise ValueError(
+                    f"case {case_id!r}'s {_leg} tree is empty or "
+                    f"missing — the fixture is garbled")
         return CaseFixture(
             case_id=meta.get("case_id", case_id),
-            s_tree=self._read_tree(directory / "s"),
-            r_tree=self._read_tree(directory / "r"),
-            t_tree=self._read_tree(directory / "t"),
-            bad_c_tree=self._read_tree(directory / "bad_c"),
-            resolution_tree=self._read_tree(
-                directory / "resolution"),
+            s_tree=trees["s"],
+            r_tree=trees["r"],
+            t_tree=trees["t"],
+            bad_c_tree=trees["bad_c"],
+            resolution_tree=trees["resolution"],
             counterexample=counterexample,
             notes=notes)
 

@@ -207,8 +207,20 @@ def find_exact_reuse(
             continue
         # This prior matches the SHAPE — a candidate for near-miss recording.
         # Conditions 2-7 narrow it; each failure is a near-miss with a reason.
-        # Condition 2: same language.
-        if language is not None and exp.language and exp.language != language:
+        # Condition 2: same language — STRICT means BOTH sides
+        # present (RR35-28): the old truthy-skip let a record with an
+        # empty language (pre-stamping) or a query with None (the
+        # live caller passes undetected languages as None) bypass the
+        # gate entirely — a python resolution matching a rust unit on
+        # the same conflict text. Absence on EITHER side is a
+        # near-miss with its own reason, never a match.
+        if language is None or not exp.language:
+            near_misses.append(f"{exp.example.summary}: language "
+                               f"unknown on a side (query "
+                               f"{language!r}, record "
+                               f"{exp.language!r}) — strict gate")
+            continue
+        if exp.language != language:
             near_misses.append(f"{exp.example.summary}: wrong language ({exp.language})")
             continue
         # Condition 3: same region kind (the structural coordinate).

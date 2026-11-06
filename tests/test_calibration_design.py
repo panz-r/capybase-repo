@@ -261,7 +261,11 @@ def test_rr24_57_single_sample_groups_fall_back_to_raw_effect():
               DesignPoint("2", {"F1": 1, "F2": 0})]
     tstats = effect_tstats([0.4, 0.6], design, factors)
     assert tstats["F1"] == 0.6 - 0.4          # raw effect, not inf
-    assert not math.isinf(tstats["F2"])
+    # MOVED-LAW PIN (RR35-07): F2's shape in this fixture is the
+    # EMPTY group (F2 never varied — both points at level 0): no
+    # evidence reads as None now, never the group mean; the not-inf
+    # law holds trivially.
+    assert tstats["F2"] is None
 
     # genuine separation at 2+ samples per group keeps the inf law
     design2 = [DesignPoint("a", {"F": 0}), DesignPoint("b", {"F": 0}),

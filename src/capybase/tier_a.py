@@ -65,14 +65,23 @@ class TierADecision:
                 READY, NOT_NOW):
             return None
         try:
+            from capybase.numeric import finite_float
+            # RR35-39: the round-trip wall — NaN is truthy, so
+            # `nan or RATE_BAR` KEPT it and from_dict loaded the bare
+            # token back; a non-positive bar is equally vacuous.
+            # Both map to the documented default.
+            _mj = int(d.get("min_judged") or MIN_JUDGED)
+            if _mj <= 0:
+                _mj = MIN_JUDGED
             return cls(
                 decision=str(d["decision"]),
                 correctness_rate=(None if d.get(
                     "correctness_rate") is None
-                    else float(d["correctness_rate"])),
+                    else finite_float(d["correctness_rate"], None)),
                 judged=int(d.get("judged") or 0),
-                rate_bar=float(d.get("rate_bar") or RATE_BAR),
-                min_judged=int(d.get("min_judged") or MIN_JUDGED),
+                rate_bar=finite_float(
+                    d.get("rate_bar") or RATE_BAR, RATE_BAR),
+                min_judged=_mj,
                 rationale=tuple(str(x) for x in
                                 (d.get("rationale") or ())),
                 decided_at=str(d.get("decided_at") or ""))
@@ -85,7 +94,22 @@ def consider_tier_a(correctness_rate, judged: int, *,
                     min_judged: int = MIN_JUDGED) -> TierADecision:
     """The gated consideration over the measured inputs. Every
     branch names itself — NOT NOW is the honest default, and a
-    READY verdict requires BOTH bars."""
+    READY verdict requires BOTH bars.
+
+    RR35-39 (RF-722): the bar intake wall — ``x < nan`` and
+    ``judged < -3`` are both False, so a non-finite or non-positive
+    bar made the two-bars gate VACUOUS (READY required nothing) and
+    the record round-tripped the NaN it printed. A garbage bar
+    becomes the documented default here (the verdict stays gated,
+    never vacuous); the CLI names the refusal for flag-supplied
+    values before any work runs."""
+    from capybase.numeric import finite_float
+    rate_bar = finite_float(rate_bar, RATE_BAR)
+    if rate_bar <= 0:
+        rate_bar = RATE_BAR
+    if not isinstance(min_judged, int) or isinstance(min_judged, bool) \
+            or min_judged <= 0:
+        min_judged = MIN_JUDGED
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     if correctness_rate is None:
         return TierADecision(
@@ -137,12 +161,12 @@ def record_tier_a(decision: TierADecision, path) -> None:
     # RR22-01: atomic (tmp + rename), the s27-85/RR21-54 artifact
     # law — a kill mid-write left a TORN record that load_tier_a's
     # tolerance then read as None, silently erasing an approved,
-    # calibrated READY decision.
-    import os as _os
-    tmp = p.with_suffix(p.suffix + ".tmp")
-    tmp.write_text(json.dumps(decision.to_dict(), indent=2) + "\n",
-                   encoding="utf-8")
-    _os.replace(tmp, p)
+    # calibrated READY decision. RR35-38 (RF-721): the ONE shared
+    # spelling — pid-tagged tmp (a concurrent --record no longer
+    # collides), finally-cleanup of a partial tmp, allow_nan=False
+    # at the seat (a NaN bar can no longer persist as a bare token).
+    from capybase.atomic_io import atomic_write_json
+    atomic_write_json(p, decision.to_dict(), indent=2, newline=True)
 
 
 def load_tier_a(path) -> "TierADecision | None":

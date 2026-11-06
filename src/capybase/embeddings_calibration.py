@@ -212,28 +212,42 @@ class EmbeddingCalibration:
         # RR25-17: ok is a BOOLEAN — bool("false") is True
         raw_ok = d.get("ok", False)
         notes_raw = d.get("notes", [])
+        # RR35-19 (RF-717): the finite wall at EVERY envelope seat —
+        # RR25-17 walled the isotonic points only; the eleven bare
+        # float() seats admitted NaN (json.loads parses the bare
+        # token) and the string "nan": a NaN red_threshold — the
+        # RUNTIME RETRIEVAL FLOOR — loaded ok=True and `s >= NaN` is
+        # False for every candidate, so semantic retrieval returned
+        # [] forever while staying selected (the BM25 fallback needs
+        # an exception; nothing raised). Non-finite input becomes the
+        # documented default.
+        from capybase.numeric import finite_float
         return cls(
             model=str(d.get("model", "")),
-            min_similarity=float(d.get("min_similarity", DEFAULT_MIN_SIMILARITY)),
-            quantile_gap=float(estimates.get("quantile_gap", DEFAULT_MIN_SIMILARITY)),
-            related_p10=float(estimates.get("related_p10", DEFAULT_MIN_SIMILARITY)),
-            unrelated_p90=float(estimates.get("unrelated_p90", DEFAULT_MIN_SIMILARITY)),
+            min_similarity=finite_float(
+                d.get("min_similarity"), DEFAULT_MIN_SIMILARITY),
+            quantile_gap=finite_float(
+                estimates.get("quantile_gap"), DEFAULT_MIN_SIMILARITY),
+            related_p10=finite_float(
+                estimates.get("related_p10"), DEFAULT_MIN_SIMILARITY),
+            unrelated_p90=finite_float(
+                estimates.get("unrelated_p90"), DEFAULT_MIN_SIMILARITY),
             related=related,
             unrelated=unrelated,
             ok=raw_ok is True,
             probed_at=str(d.get("probed_at", "")),
             notes=list(notes_raw) if isinstance(notes_raw, (list, tuple)) else [],
             isotonic_points=iso_pts,
-            green_threshold=float(zones.get("green", 0.0)),
-            amber_threshold=float(zones.get("amber", 0.0)),
-            red_threshold=float(zones.get("red", 0.0)),
-            ks_separation=float(d.get("ks_separation", 0.0)),
+            green_threshold=finite_float(zones.get("green"), 0.0),
+            amber_threshold=finite_float(zones.get("amber"), 0.0),
+            red_threshold=finite_float(zones.get("red"), 0.0),
+            ks_separation=finite_float(d.get("ks_separation"), 0.0),
             fit_loss=str(d.get("fit_loss", "l2") or "l2"),
             zone_method=str(d.get("zone_method", "mad") or "mad"),
-            related_mad=float(d.get("related_mad", 0.0) or
-                              related.mad or 0.0),
-            unrelated_mad=float(d.get("unrelated_mad", 0.0) or
-                                unrelated.mad or 0.0),
+            related_mad=finite_float(
+                d.get("related_mad", 0.0) or related.mad or 0.0, 0.0),
+            unrelated_mad=finite_float(
+                d.get("unrelated_mad", 0.0) or unrelated.mad or 0.0, 0.0),
         )
 
     @property
@@ -426,6 +440,19 @@ def calibrate_thresholds(
             "related/unrelated distributions overlap; using unrelated_p90 as a "
             "conservative floor (this model may be too weak for reliable RAG)"
         )
+        # RR35-20: when the fallback ALSO lands <= 0.0 (degenerate
+        # all-zero scores), the floor becomes "admit everything with
+        # a non-negative cosine" — the most PERMISSIVE value in the
+        # domain, persisted ok=True — strictly worse than the 0.35
+        # default the documented contract says a failed calibration
+        # keeps. Refuse: the caller keeps the default floor.
+        if applied <= 0.0:
+            notes.append(
+                "degenerate overlap: the conservative fallback floor is "
+                "<= 0.0 — refusing to persist a permissive floor; the "
+                "default min_similarity is kept"
+            )
+            return _failed(embeddings_model, notes)
 
     # Score calibration: fit an isotonic transform mapping raw
     # cosines onto a model-agnostic [0,1] scale, then derive three-zone
@@ -610,8 +637,16 @@ class DriftReport:
             "reasons": list(self.reasons),
             "related_median_shift": round(self.related_median_shift, 4),
             "unrelated_median_shift": round(self.unrelated_median_shift, 4),
-            "related_mad_ratio": round(self.related_mad_ratio, 4),
-            "unrelated_mad_ratio": round(self.unrelated_mad_ratio, 4),
+            # RR35-25: a non-finite ratio (baseline MAD 0, current
+            # nonzero — _mad_ratio's anticipated inf) serializes as
+            # None, never a bare Infinity token the strict consumer
+            # rejects the whole file for.
+            "related_mad_ratio": (
+                round(self.related_mad_ratio, 4)
+                if math.isfinite(self.related_mad_ratio) else None),
+            "unrelated_mad_ratio": (
+                round(self.unrelated_mad_ratio, 4)
+                if math.isfinite(self.unrelated_mad_ratio) else None),
             "ks_separation_delta": round(self.ks_separation_delta, 4),
         }
 

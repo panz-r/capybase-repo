@@ -702,16 +702,14 @@ class Fabric:
         return fab
 
     def save(self, path: Path | str) -> None:
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
         # RR21-54: atomic (tmp + rename), the s27-85 artifact law — a
         # crash mid-write left a TORN fabric that load's tolerance then
         # silently emptied (every record gone, zero visibility).
-        import os as _os
-        tmp = p.with_suffix(p.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False,
-                                  indent=1), encoding="utf-8")
-        _os.replace(tmp, p)
+        # RR35-38 (RF-721): the ONE shared spelling (pid-tagged tmp +
+        # finally-cleanup + allow_nan=False at the seat).
+        from capybase.atomic_io import atomic_write_json
+        atomic_write_json(path, self.to_dict(),
+                          ensure_ascii=False, indent=1)
 
     @classmethod
     def load(cls, path: Path | str) -> "Fabric":

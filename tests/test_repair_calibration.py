@@ -550,8 +550,11 @@ def test_rr25_18_content_aware_probes_and_trials_intake():
         with pytest.raises(ValueError, match="positive integer"):
             probe_repair_profile(Echo(lambda c: "{}"), "m",
                                  trials=bad)
-    # the fifth subtask is routed
+    # the fifth subtask is PROBED and SCORED (the telemetry surface);
+    # MOVED-LAW PIN (RR35-16): its routing KEY is deleted — the
+    # RR25-18 comment had documented "consulted by nothing" for two
+    # rounds; a routing verdict with no consumer is not a contract.
+    # The key returns the day a rung guard consumes it.
     prof = probe_repair_profile(ok, "m")
     assert prof.multi_edit_atomic == 1.0
-    assert "multi_edit_atomic" in prof.routing()
-    assert prof.routing()["multi_edit_atomic"] is True
+    assert "multi_edit_atomic" not in prof.routing()

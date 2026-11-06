@@ -175,16 +175,33 @@ class RepairExperience:
             if d.get("provenance") not in PROVENANCES or \
                     not plan.get("plan_id"):
                 return None
+            # RR35-21: LOCKSTEP at the reader — RR25-09 made the
+            # WRITER pair-aligned, but a pre-fix or corrupt record in
+            # the append-only store (census-length mechanisms WITH
+            # per-pair rewrites) loaded cleanly and the miner's zip
+            # then truncated the tail or attached pairs to the WRONG
+            # mechanism, misattributing evidence into the promotion
+            # pipeline every session. The writer's own law (see
+            # from_replay_plan): mechanisms align PER PAIR when
+            # rewrites exist, and a zero-rewrite record legitimately
+            # carries the per-operation census — the invariant is
+            # rewrites-empty OR lengths equal. A mismatch is refused.
+            _mechs = tuple(plan.get("mechanisms") or ())
+            _rw = tuple(tuple(pair) for pair in
+                        (plan.get("rewrites") or ()))
+            if _rw and len(_mechs) != len(_rw):
+                raise ValueError(
+                    f"mechanisms/rewrites lockstep violated "
+                    f"({len(_mechs)} vs {len(_rw)})")
             return cls(
                 provenance=d["provenance"],
                 problem_keys=tuple(problem.get("keys") or ()),
                 problem_evidence=tuple(problem.get("evidence") or ()),
                 plan_id=str(plan.get("plan_id") or ""),
                 plan_origin=str(plan.get("origin") or ""),
-                mechanisms=tuple(plan.get("mechanisms") or ()),
+                mechanisms=_mechs,
                 files=tuple(plan.get("files") or ()),
-                rewrites=tuple(tuple(pair) for pair in
-                               (plan.get("rewrites") or ())),
+                rewrites=_rw,
                 rounds=int(outcome.get("rounds") or 0),
                 candidate_fingerprint=str(
                     outcome.get("candidate_fingerprint") or ""),

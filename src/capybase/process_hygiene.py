@@ -151,6 +151,20 @@ def kill_stale_build_processes() -> int:
                     continue
             except (OSError, ValueError, IndexError):
                 continue
+        # RR35-35: re-read the identity IMMEDIATELY before the kill
+        # — the pid can be freed and REUSED between the last read and
+        # the signal (the sweep runs at every CLI start, table-wide,
+        # on exactly the loaded boxes its charter cites); the kernel
+        # gives the number to an innocent process and the SIGKILL
+        # hits it. A mismatch (or a vanished /proc entry) skips: the
+        # file's own gate pattern, one last time.
+        try:
+            with open(f"/proc/{pid_dir}/cmdline", "rb") as f:
+                _now_argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if _now_argv != argv:
+            continue
         try:
             os.kill(pid, signal.SIGKILL)
             killed += 1

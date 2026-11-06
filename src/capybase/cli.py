@@ -763,6 +763,19 @@ def _run_calibrate(
     # --calibrate-reps N makes each design point noise-robust (majority vote).
     # --calibrate-phase1-only runs the screening without Phase-2 refinement.
     _resolved_profile = resolve_profile_path(repo, profile_path)
+    # RR35-02: the too-small-corpus guard's preserve contract needs a
+    # LIVE producer — the sole caller never passed existing_profile,
+    # so every --task config_merge calibrate (corpus 2 < 15) silently
+    # returned DEFAULTS with the decision text claiming "keeping
+    # existing config", wrote an all-off profile, and printed the
+    # activation hint pointing at the downgrade. The s27-84 tolerant
+    # load (below, for the embeddings carry-over) moves UP: one load
+    # feeds the guard AND the carry-over.
+    _prior = None
+    try:
+        _prior = ModelProfile.load(_resolved_profile)
+    except Exception:  # noqa: BLE001 — a corrupt stored profile yields
+        pass           # no carry-over; the fresh sweep data stands alone
     report = run_calibration(
         client,
         config.model,
@@ -773,6 +786,7 @@ def _run_calibrate(
         force_factors=tuple(enable_factors),
         task=task,
         embeddings_model=config.memory.embeddings_model,
+        existing_profile=_prior,
     )
 
     resolved = resolve_profile_path(repo, profile_path)
@@ -789,11 +803,7 @@ def _run_calibrate(
         # calibrated floor was fit for the old model and would be wrong now).
         # s27-84/90: tolerant load — a strict load here crashed AFTER the
         # multi-hour sweep on a corrupt/legacy profile, saving nothing.
-        prior = None
-        try:
-            prior = ModelProfile.load(resolved)
-        except Exception:  # noqa: BLE001 — a corrupt stored profile yields
-            pass           # no carry-over; the fresh sweep data stands alone
+        prior = _prior    # RR35-02: the one tolerant load, reused
         if prior is not None and prior.model == report.profile.model:
             report.profile.embedding_min_similarity = prior.embedding_min_similarity
             report.profile.embedding_calibration = prior.embedding_calibration
@@ -837,7 +847,12 @@ def _run_calibrate(
         if dry_run:
             text += "\n(dry-run: profile not written)"
         elif not report.ok:
-            text += "\nendpoint unreachable — profile NOT written"
+            # RR35-11: name the DECIDING signal — ok is the
+            # max_tokens probe, not reachability; the old
+            # text sent the operator to debug connectivity.
+            text += ("\nmax_tokens probe failed — profile NOT "
+                     "written (reachability may be fine; check "
+                     "the model's answers/JSON contract)")
         print(text, file=out)
     return 0 if report.ok else 1
 
@@ -1512,7 +1527,7 @@ def _run_metrics(config: Config, repo: str, *, out=sys.stdout) -> int:
     return 0
 
 
-def _dispatch_rebase(args, config, orch):
+def _dispatch_rebase(args, config, orch, calibration_report=None):
     """The rebase command's mode dispatch (candidate default,
     --dry-run rehearsal, --in-place legacy)."""
     # P2 default flip: the candidate mode is the default (the design's
@@ -1538,6 +1553,9 @@ def _dispatch_rebase(args, config, orch):
             reuse=not getattr(args, "fresh", False),
             abort_on_escalation=getattr(args, "abort_on_escalation", True),
             interactive=getattr(args, "interactive", True),
+            # RR35-24: the candidate session's journal carries the
+            # calibration fact (the report a harvest reads).
+            calibration_report=calibration_report,
         )
         print(report.summary())
         return 0 if report.would_succeed else 1
@@ -1548,6 +1566,7 @@ def _dispatch_rebase(args, config, orch):
         from capybase.dryrun import rehearse_rebase
         report = rehearse_rebase(
             config, repo=args.repo, target=args.target, autostash=args.autostash,
+            calibration_report=calibration_report,   # RR35-24
         )
         # History-aware report (#9 step 10) when a plan was active; else the
         # terse summary (summary_history falls back to summary itself).
@@ -1629,7 +1648,16 @@ def main(argv: list[str] | None = None) -> int:
     # ambient default); resolution commands never reach this block (they
     # resolve the provider path instead).
     if args.profile:
-        profile_path = args.profile
+        # RR35-34: ONE resolver for both seats — the run path maps a
+        # bare --profile name to <config_dir>/model_profile.<name>.json
+        # (provider_config.profile_path_for) while calibrate wrote the
+        # LITERAL value repo-relatively: `calibrate --profile markdown`
+        # + `run --profile markdown` hard-refused on the profile the
+        # user just wrote ('Shared by all commands' — one value, two
+        # interpretations). Path-like values are used as-is, as before.
+        from capybase.provider_config import profile_path_for
+        _dir = Path(args.config) if args.config else None
+        profile_path = str(profile_path_for(args.profile, _dir))
     elif args.command in ("calibrate", "calibrate-embeddings"):
         from capybase.config import default_config_dir
         _cfg_dir = Path(args.config) if args.config else default_config_dir()
@@ -1637,7 +1665,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         profile_path = config.calibration.model_profile_path
     if args.profile:
-        config.calibration.model_profile_path = args.profile
+        # RR35-34: the same resolver (a bare name is a NAME here too)
+        config.calibration.model_profile_path = profile_path
 
     # calibrate doesn't need an orchestrator or a git repo session.
     if args.command == "calibrate":
@@ -1727,6 +1756,24 @@ def main(argv: list[str] | None = None) -> int:
             kwargs["min_judged"] = args.min_judged
         if args.rate_bar is not None:
             kwargs["rate_bar"] = args.rate_bar
+        # RR35-39 (RF-722): the bar intake wall at the CLI — a
+        # non-finite/non-positive rate bar or a non-positive
+        # min_judged made the two-bars gate VACUOUS (``x < nan`` is
+        # False: READY required nothing, then the record round-
+        # tripped the NaN). The gate's own doctrine: name the bar,
+        # never pass vacuously.
+        import math as _math
+        _rb = kwargs.get("rate_bar")
+        if _rb is not None and not (_math.isfinite(_rb) and _rb > 0):
+            print(f"tier-a: --rate-bar must be a positive finite "
+                  f"number (got {_rb!r}) — the two-bars gate refuses "
+                  f"to run vacuous")
+            return 2
+        _mj = kwargs.get("min_judged")
+        if _mj is not None and _mj <= 0:
+            print(f"tier-a: --min-judged must be a positive integer "
+                  f"(got {_mj!r})")
+            return 2
         decision = consider_from_roots(args.paths, **kwargs)
         if args.record:
             record_tier_a(decision, _Path(args.record))
@@ -1979,13 +2026,11 @@ def main(argv: list[str] | None = None) -> int:
     # a stderr banner — quiet is a CONTRACT (RR23-10) and muted the
     # only record; the old model_profile_applied event died with the
     # ambient path. Emit at the entry, before any session work.
+    from capybase.provider_config import calibration_applied_payload
     orch.journal.emit(
         "calibration_applied",
-        {"provider": getattr(args, "provider", None),
-         "model": _report.get("profile_model"),
-         "path": str(_report.get("profile_path")),
-         "sections": list(_report.get("sections") or []),
-         "prompt_layout": _report.get("prompt_layout")})
+        calibration_applied_payload(
+            _report, provider=getattr(args, "provider", None)))
 
     if args.command == "inspect":
         result = orch.inspect()
@@ -2014,7 +2059,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.command == "run":
                 result = orch.run()
                 return 1 if result.escalated else 0
-            return _dispatch_rebase(args, config, orch)
+            return _dispatch_rebase(args, config, orch,
+                                   calibration_report=_report)
         finally:
             _lock_ctx.__exit__(None, None, None)
     parser.error(f"unknown command: {args.command}")

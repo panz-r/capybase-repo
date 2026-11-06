@@ -101,6 +101,15 @@ def configure_logging(
     # own INFO level filters the file independently.
     log.setLevel(logging.DEBUG)
     log.propagate = False  # don't double-log through the root logger
+    # RR35-33: the stdlib's emit-failure protocol — with
+    # raiseExceptions=True (the default), a runtime handler failure
+    # (ENOSPC, a read-only remount mid-run) prints '--- Logging
+    # error ---' plus a traceback TO STDERR: under --quiet the
+    # porcelain contract (RR23-10) treats any byte as failure, and a
+    # possibly-successful rebase reported failure. Best-effort
+    # logging, silent on emit failure.
+    if quiet:
+        logging.raiseExceptions = False
     # RR23-05: a read-only home skipped the file handler and a
     # non-verbose run has no console handler — an EMPTY handler list
     # with propagate=False lets logging.lastResort dump RAW warning

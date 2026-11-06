@@ -606,20 +606,13 @@ class ModelProfile:
         the same profile collided on ONE fixed ``.tmp`` sibling — the
         winner's os.replace unlinked it under the loser) and a failed
         write cleans its partial tmp in ``finally`` (ENOSPC used to
-        leave the partial file behind for the next run to trip on)."""
-        import os as _os
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(p.suffix + f".tmp.{_os.getpid()}")
-        try:
-            tmp.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
-            _os.replace(tmp, p)
-        finally:
-            if tmp.exists():
-                try:
-                    tmp.unlink()
-                except OSError:
-                    pass  # a rival's replace already took it; nothing ours
+        leave the partial file behind for the next run to trip on).
+        RR35-25 (RF-721): the ONE shared spelling — allow_nan=False at
+        the serializer seat (a bare NaN/Infinity token in the
+        load-bearing profile JSON is a file any strict consumer
+        rejects whole; non-finite output is a save-time error)."""
+        from capybase.atomic_io import atomic_write_json
+        atomic_write_json(path, self.to_dict(), indent=2)
 
 
 def _coerce_calibration(value: Any) -> dict[str, Any]:

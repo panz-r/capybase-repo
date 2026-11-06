@@ -8620,15 +8620,22 @@ class Orchestrator(_JuryPipelineMixin):
     # ==================================================================
 
     def _bundle_note(self, bundle=_BUNDLE_UNSET) -> str:
-        """RR32-07 (RR29-83's contract at the last three sites): the
-        human-facing prints state the artifact's truth — ``bundle``
-        is the adjacent write's return when there is one (a captured
-        None stays the failure note even with a stale bundle on
-        disk), else the file's existence is the premise."""
+        """RR32-07: the prints state the artifact's truth —
+        ``bundle`` is the adjacent write's return when there is one;
+        a captured None stays the failure note even with a stale
+        bundle on disk. RR35-36: the exists() fallback (no captured
+        return — a DIFFERENT step's write) proves only that A bundle
+        exists, never that it is THIS step's; the fallback says
+        exactly that (a step-2 failed write over step-1's on-disk
+        bundle no longer prints the path as if current)."""
         _bp = self.paths.final / "review-bundle.md"
-        _ok = (_bp.exists() if bundle is _BUNDLE_UNSET
-               else bundle is not None)
-        return (f"  review bundle: {_bp}\n" if _ok
+        if bundle is _BUNDLE_UNSET:
+            if _bp.exists():
+                return (f"  review bundle exists: {_bp}\n"
+                        "  (an earlier step's write; this step's "
+                        "result not captured)\n")
+            return "  review bundle NOT written\n"
+        return (f"  review bundle: {_bp}\n" if bundle is not None
                 else "  review bundle NOT written (disk or "
                      "serialization failure)\n")
 
@@ -15686,10 +15693,14 @@ class Orchestrator(_JuryPipelineMixin):
             "resurrection detection warned (continuing): session=%s paths=%d lines=%d",
             self.session_id, n_paths, n_lines,
         )
+        # RR35-23: the warn arm reads the CAPTURED write return (a
+        # hardcoded pointer named an artifact a failed write never
+        # produced — RR32-07's shape, fourth seat).
         self.out(
             f"  warning: suspected silent resurrection — {n_paths} path(s) "
-            f"brought back {n_lines} line(s) the target branch deleted "
-            f"(see review bundle). Continuing per resurrection_policy = \"warn\"."
+            f"brought back {n_lines} line(s) the target branch deleted"
+            + self._bundle_note(_rb_bundle)
+            + f". Continuing per resurrection_policy = \"warn\"."
         )
         return StepResult(step_index=self.step, escalated=False, continued=True)
 
@@ -37051,8 +37062,8 @@ attach_brief_advisory(prompt, _brief, _window)
                          "agrees": _agrees,
                          "discrepancies": _disc[:4]},
                         step_index=self.step)
-                except Exception as exc:  # noqa: BLE001 — fail-open,
-                    self.journal.emit(    # but OBSERVABLE
+                except Exception as exc:  # noqa: fail-open+visible
+                    self.journal.emit(
                         "causal_repair_error",
                         {"stage": "fabric_adapter",
                          "error": str(exc)[:200]},
@@ -37077,27 +37088,24 @@ attach_brief_advisory(prompt, _brief, _window)
                         step_index=self.step)
                     _restore_initial_if_applied()
                     return False
-                # P66: the repair's own rewrites name the lineage's
-                # family — a revealed root using those old names is
-                # downstream, not unrelated
+                # P66: the rewrites name the lineage's family — a
+                # revealed root using those old names is downstream
                 for a in applications:
                     lineage.note_rewrite_family(a.rewrites)
                 scope = {a.file for a in applications}
                 scope_growth = max(0, len(scope) - len(prev_scope))
                 cum_scope |= scope
                 # P54: the transactional boundary — snapshot before
-                # the first byte changes; every give-up path below
-                # restores exactly (success KEEPS the repaired state:
-                # the continue commits it).
+                # the first byte changes; every give-up path restores
+                # exactly (success keeps the repaired state).
                 snapshot = self._snapshot_candidate_state(
                     [a.file for a in plan.operations])
-                self._last_causal_snapshot = snapshot   # the outer
-                # except-handler restores from this if apply explodes
+                self._last_causal_snapshot = snapshot   # the
+                # outer except-handler restores from this on explosion
                 # RR-F-28: first-touch capture into the INVOCATION
-                # snapshot — a path outside the initial set gets its
-                # pre-first-mutation (== pre-invocation) bytes recorded
-                # before this round mutates it, so the decline restore
-                # restores-or-deletes correctly.
+                # snapshot — a path outside the initial set records
+                # its pre-first-mutation bytes here, so the decline
+                # restore restores-or-deletes correctly.
                 for _op_file in (a.file for a in plan.operations):
                     if _op_file not in _initial_snapshot["files"]:
                         try:
@@ -37105,7 +37113,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 Path(self.git.repo) / _op_file).read_bytes()
                         except OSError:
                             _initial_snapshot["files"][_op_file] = None
-                # apply + stage + re-gate the SAME command
+                # apply + stage + re-gate the same command
                 for a in plan.operations:
                     self.git.write_worktree_file(
                         a.file, a.new_text.encode("utf-8"))
@@ -37131,10 +37139,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 ok = bool(self._run_tests("pre_continue", result,
                                           causal_decides=True))
                 new_delta = getattr(self, "_last_causal_delta", None)
-                # RR5-25: an UNMEASURED key must never claim progress.
-                # On a FAILED re-gate with no delta (fail-open, causal
-                # disabled, nothing parseable) the perfect lineage key
-                # (history compressed)
+                # RR5-25: an UNMEASURED key never claims progress
+                # (a failed re-gate with no delta)
                 obl_preserved = obl_regressed = 0
                 try:
                     for e in edits:
@@ -37144,12 +37150,18 @@ attach_brief_advisory(prompt, _brief, _window)
                         for op in plan.operations:
                             if op.file != e.file:
                                 continue
-                            # RF-23: the projection law, ONE place
+                            # RF-23: ONE place. RR35-40: language
+                            # threaded — this projection was the one
+                            # bare caller (rust lifetimes judged by
+                            # the non-rust mask; obl_regressed
+                            # miscounted into the progress key)
                             from capybase.cluster_repair import (
+                                language_for,
                                 project_expected_after_rewrites)
                             _expected = \
                                 project_expected_after_rewrites(
-                                    _expected, op.rewrites)
+                                    _expected, op.rewrites,
+                                    language=language_for(op.file))
                         # same-file semantics (repair_erases_edits'
                         # contract): the edit's after-content belongs
                         # in ITS file, not anywhere in the tree
@@ -37286,12 +37298,10 @@ attach_brief_advisory(prompt, _brief, _window)
                          "unrelated": new_key[1]},
                         step_index=self.step)
                 if verdict2 != CONTINUE:
-                    # RR-F-28: the INVOCATION restore replaces the old
-                    # per-round restore — the round's own snapshot post-
-                    # dates every earlier CONTINUE round's banked
-                    # mutation, so restoring it alone still handed the
-                    # caller a partially-mutated tree; the initial
-                    # snapshot predates every apply.
+                    # RR-F-28: the INVOCATION restore (not the old
+                    # per-round one — the round's snapshot post-dates
+                    # banked CONTINUE mutations; only the initial
+                    # snapshot predates every apply)
                     _restore_initial_if_applied()
                     payload = {"round": state.rounds,
                                "verdict": verdict2,
@@ -37299,9 +37309,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                             list(new_key)]}
                     if state.rounds >= state.max_rounds and \
                             lineage is not None:
-                        # P67: WHY the third round was denied — the
-                        # census distinguishes a condition-denial from
-                        # a plain cap exhaustion
+                        # P67: why denied — condition vs cap
                         payload["third_round_denied"] = \
                             state.third_round_denial_reasons(
                                 new_key, prev_key, lineage,
@@ -37316,12 +37324,12 @@ attach_brief_advisory(prompt, _brief, _window)
                     lineage.advance(roots)   # RR12-53: the frontier moves
                 prev_key = new_key
                 prev_scope = scope
-            # RR-F-28: round exhaustion after a CONTINUE verdict — the
-            # last round's banked mutation never got a clean gate; hand
+            # RR-F-28: round exhaustion after a CONTINUE — the last
+            # round's banked mutation never got a clean gate; hand
             # the caller the pre-seam tree.
             _restore_initial_if_applied()
             return False
-        except Exception as exc:  # noqa: BLE001 — fail-open, always
+        except Exception as exc:  # noqa — fail-open, always
             snap = getattr(self, "_last_causal_snapshot", None)
             if snap:
                 try:
@@ -37331,8 +37339,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     pass
             try:
                 # RR-F-28: the mid-air restore only undoes the LATEST
-                # round; the invocation restore closes the loop's own
-                # banked mutations too.
+                # round; the invocation restore closes banked rounds
                 _restore_initial_if_applied()
             except Exception:  # noqa: BLE001 — restore is best-effort
                 pass
@@ -37344,12 +37351,11 @@ attach_brief_advisory(prompt, _brief, _window)
     def _repair_calibration(self):
         """P71: the endpoint's per-subtask capability profile — probed
         ONCE per run (cached), OPT-IN via CAPYBASE_REPAIR_CALIBRATION=1
-        (probes spend model calls; the default-off keeps scripted
-        clients' budgets intact). M10-15: the env may instead carry a
-        JSON profile dict (the injection seam — synthetic profiles,
-        zero probe calls; a garbled value declines OBSERVABLY and the
-        legacy ladder order runs). Returns (profile, routing) or
-        (None, None) when disabled; never raises."""
+        (probes spend model calls; default-off keeps scripted clients'
+        budgets intact). M10-15: the env may instead carry a JSON
+        profile dict (synthetic profiles, zero probe calls; garbled
+        declines OBSERVABLY). Returns (profile, routing) or (None,
+        None) when disabled; never raises."""
         cached = getattr(self, "_repair_calibration_cache", None)
         if cached is not None:
             return cached
@@ -37359,9 +37365,8 @@ attach_brief_advisory(prompt, _brief, _window)
             if not _raw:
                 return None, None
             # M10-15's injection seam: the env carrying a JSON
-            # profile (the evaluation posture — synthetic
-            # profiles, zero probe calls). Garbled -> the
-            # journaled decline (never a silent fail-open)
+            # profile (synthetic, zero probe calls); garbled -> the
+            # journaled decline, never a silent fail-open
             from capybase.repair_calibration import (
                 profile_from_json)
             injected = profile_from_json(_raw)

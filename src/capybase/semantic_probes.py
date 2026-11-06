@@ -196,6 +196,14 @@ class GeneratedInput:
             raise ValueError(
                 f"probe input must be a dict, got "
                 f"{type(d).__name__}")
+        # RR35-12: the twin seat's own law (ProbeSpec.from_dict,
+        # below): the value axis is REQUIRED — a truncated store dict
+        # must not silently fabricate a null input under a borrowed
+        # class label (the SA6 lesson).
+        if "value" not in d:
+            raise ValueError(
+                "a truncated entry is garbled, not defaulted: "
+                "probe input carries no 'value'")
         return cls(
             value=_jsonable(d.get("value"), "input value"),
             input_class=_require_str(d.get("input_class", ""),

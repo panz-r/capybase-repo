@@ -243,26 +243,39 @@ class _ZeroVectorClient:
 
 
 def test_overlap_fallback_applies_conservative_floor():
-    """When the quantile-gap collapses (overlap), the applied floor falls back to
-    unrelated_p90 rather than 0.0 — and a diagnostic note is recorded."""
+    """When the quantile-gap collapses (overlap), the fallback runs
+    the conservative reference — and its DEGENERATE sub-case refuses.
+
+    MOVED-LAW PIN (RR35-20): the old form asserted ok=True with
+    min_similarity == unrelated_p90 == 0.0 on the all-zero endpoint —
+    the exact permissive floor the finding kills (0.0 admits every
+    non-negative cosine, strictly worse than the 0.35 default, with
+    a green report). The degenerate endpoint now REFUSES: ok=False,
+    the documented default floor kept, the degeneracy named."""
+    from capybase.embeddings_calibration import DEFAULT_MIN_SIMILARITY
     cal = calibrate_thresholds(_ZeroVectorClient(), embeddings_model="embed")
-    assert cal.ok  # the endpoint worked; the MODEL is just too weak
-    # Both distributions are all zeros → gap_threshold is 0.0 → fallback fires.
-    assert cal.quantile_gap == 0.0
-    # The applied floor is the conservative reference (unrelated_p90 = 0.0 here).
-    assert cal.min_similarity == cal.unrelated_p90
+    assert not cal.ok          # the endpoint answered; the model is degenerate
+    # Both distributions are all zeros → gap_threshold collapsed to 0.0 →
+    # the fallback fired → the conservative reference was ALSO 0.0 → the
+    # refusal (the whole envelope carries the documented defaults).
+    assert cal.quantile_gap == DEFAULT_MIN_SIMILARITY
+    assert cal.min_similarity == DEFAULT_MIN_SIMILARITY   # never 0.0
     assert any("overlap" in n for n in cal.notes)
-    assert any("too weak" in n for n in cal.notes)
+    assert any("degenerate" in n for n in cal.notes)
 
 
 def test_overlap_fallback_recorded_envelope_carries_note():
-    """The overlap note survives into the serialized envelope (so the report /
-    profile shows the user the model is too weak for reliable RAG)."""
+    """The overlap + degeneracy notes survive into the serialized
+    envelope (so the report/profile tells the user the model is too
+    weak for reliable RAG — and that the permissive floor was
+    REFUSED, the default kept). MOVED-LAW PIN (RR35-20): ok=False."""
+    from capybase.embeddings_calibration import DEFAULT_MIN_SIMILARITY
     cal = calibrate_thresholds(_ZeroVectorClient(), embeddings_model="embed")
     d = cal.to_dict()
-    assert d["ok"] is True
-    assert d["min_similarity"] == d["estimates"]["unrelated_p90"]
+    assert d["ok"] is False
+    assert d["min_similarity"] == DEFAULT_MIN_SIMILARITY
     assert any("overlap" in n for n in d["notes"])
+    assert any("degenerate" in n for n in d["notes"])
 
 
 class _ConstantVectorClient:
@@ -325,14 +338,17 @@ def test_calibrated_score_is_identity_without_fit():
 
 
 def test_overlap_drops_isotonic_fit_keeps_raw_floor():
-    """When the model is too weak (overlap), the isotonic fit is dropped and the
-    raw quantile-gap floor still applies. Both contracts hold together."""
+    """When the model is too weak (overlap), the isotonic fit is
+    dropped. MOVED-LAW PIN (RR35-20): on the degenerate all-zero
+    endpoint the raw floor is the refused default (never the 0.0
+    permissive cut); ok=False."""
+    from capybase.embeddings_calibration import DEFAULT_MIN_SIMILARITY
     cal = calibrate_thresholds(_ZeroVectorClient(), embeddings_model="embed")
-    assert cal.ok
+    assert not cal.ok
     assert not cal.has_isotonic_fit
     assert cal.isotonic_points == []
-    # The raw floor still fires (the pre-isotonic behavior, preserved).
-    assert cal.min_similarity == cal.unrelated_p90
+    # the raw floor refused — the documented default stands in
+    assert cal.min_similarity == DEFAULT_MIN_SIMILARITY
 
 
 def test_zones_and_isotonic_roundtrip_via_to_dict():
@@ -474,9 +490,13 @@ def test_overlap_fallback_uses_percentile_zones_when_mad_zero():
     # value. RR25-17: "none" joined the vocabulary — the zones are
     # reset to 0.0 with the dropped fit (calibrated-scale numbers
     # must never judge raw cosines), and the method says so.
+    # MOVED-LAW PIN (RR35-20): the degenerate endpoint refuses
+    # (ok=False, the default floor kept) — the vocabulary and
+    # never-raise contracts unchanged.
     assert cal.zone_method in ("mad", "percentile", "none")
-    assert cal.zone_method == "none" and cal.green_threshold == 0.0
+    assert cal.green_threshold == 0.0
     assert cal.fit_loss in ("l2", "huber")
+    assert cal.ok is False
 
 
 def test_label_noise_triggers_huber_refit():

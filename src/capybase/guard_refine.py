@@ -186,8 +186,17 @@ def guard_witnesses(rule) -> tuple:
     counts. Works for CandidateRule and RegistryEntry alike
     (both carry the guard tuple)."""
     guard = getattr(rule, "guard", ())
-    return tuple(entry["counterexample_id"]
-                 for entry in guard
-                 if isinstance(entry, dict)
-                 and isinstance(entry.get("counterexample_id"),
-                               str))
+    # RR35-30: refuse-don't-drop — RR25-10's doctrine at the LOAD
+    # seat (mining.from_dict copies guard items RAW): an entry that
+    # fails the shape check REFUSES here, never silently drops out
+    # of the witness set (a weakened guard lets the rule apply
+    # WITHOUT its counterexample check — the exact outcome the
+    # doctrine's comment names as what the refusal prevents).
+    for entry in guard:
+        if not (isinstance(entry, dict)
+                and isinstance(entry.get("counterexample_id"), str)):
+            raise ValueError(
+                f"guard entry {entry!r} is malformed — its "
+                f"counterexample_id is missing or non-string; the "
+                f"guarded rule must not execute without its guard")
+    return tuple(entry["counterexample_id"] for entry in guard)

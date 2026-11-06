@@ -43,8 +43,10 @@ class DriftReport:
 
     ``mechanism`` is the coarse resolution class of the step's accepted
     outcomes: ``"deterministic"`` (verbatim/structural replay — drift
-    impossible by construction), ``"llm"`` (model-produced), or ``"mixed"``
-    (some of each).
+    impossible by construction), ``"llm"`` (model-produced), ``"mixed"``
+    (some of each), or ``"none"`` (no accepted outcomes — an escalated
+    observation; RR33-31's fourth value, advisory-gated with
+    deterministic and never in ``pre_existing``).
 
     ``regressed_tests`` are the test node-IDs that passed on the pre-rebase
     baseline but fail after this step's merge — the 0%-FPR behavioral signal.
