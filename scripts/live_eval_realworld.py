@@ -4646,7 +4646,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # under /var/tmp). Env-overridable.
         td = tempfile.mkdtemp(
             prefix="capy-rw-",
-            dir=worktree_root())
+            dir=_worktree_dir())
     # Sprint-27: offline + lint-capped env scoped to THIS case when its
     # deps vendored (the 2019 rustdoc drift needs --cap-lints; the vendor
     # needs offline). Previously set process-wide on the first vendored
@@ -5421,6 +5421,16 @@ def _kill_stale_build_processes():
         pass
 
 
+def _worktree_dir() -> str:
+    """The worktree root, created on demand: mkdtemp does not create its
+    parent, so a FRESH relocation dir (the documented CAPYBASE_WORKTREE_DIR
+    lever) crashed the first case with a FileNotFoundError traceback —
+    found by the TRIAL-R39 forensic-fix verification run."""
+    root = worktree_root()
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
 def _stale_worktree_dirs() -> list[str]:
     """Every capy-rw-* dir under every worktree root — the startup
     sweep's target list (process_hygiene.worktree_roots: the configured
@@ -5747,7 +5757,7 @@ def main():
             # abandoned, the main thread cleans up here (no leaked temp trees).
             _td = tempfile.mkdtemp(
                 prefix="capy-rw-",
-                dir=worktree_root())
+                dir=_worktree_dir())
             # Resolve the crate source clone for full-tree materialization.
             # Maps dataset name → external-datasets clone dir. Enables cargo check.
             # S28-360: single-sourced into _crate_source_for (shared with the

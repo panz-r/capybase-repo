@@ -115,3 +115,21 @@ def test_startup_reaps_after_the_dir_sweep():
     sweep_at = body.index("_stale_worktree_dirs()")
     reap_after = body.find("_kill_stale_build_processes()", sweep_at)
     assert reap_after != -1 and reap_after - sweep_at < 800
+
+
+def test_a_fresh_relocated_root_is_created_not_crashed(monkeypatch, tmp_path):
+    """mkdtemp never creates its parent: a FRESH CAPYBASE_WORKTREE_DIR (the
+    documented relocation lever) crashed the first case with a
+    FileNotFoundError traceback (the TRIAL-R39 forensic-fix verification
+    run, EXIT=1 before any case ran). Both creation seats ask
+    _worktree_dir, which creates the root on demand."""
+    import tempfile
+
+    h = _harness()
+    fresh = tmp_path / "never" / "made"
+    monkeypatch.setenv("CAPYBASE_WORKTREE_DIR", str(fresh))
+    td = tempfile.mkdtemp(prefix="capy-rw-", dir=h._worktree_dir())
+    assert Path(td).is_dir() and Path(td).parent == fresh
+    src = _HARNESS.read_text()
+    assert src.count("dir=_worktree_dir())") == 2
+    assert "dir=worktree_root())" not in src
