@@ -3,8 +3,9 @@
 Timed-out or killed eval/orchestrator runs can orphan their build trees:
 ``subprocess.run(shell=True, timeout=...)`` (and any kill that only
 targets the direct child) leaves make/libtool/ccache descendants alive,
-reparented to the session reaper, compiling inside /var/tmp/capy-rw-*
-worktrees the harness has already deleted. Observed live (2026-08-19):
+reparented to the session reaper, compiling inside capy-rw-* worktrees
+(under /tmp, /var/tmp, or the CAPYBASE_WORKTREE_DIR relocation) the
+harness has already deleted. Observed live (2026-08-19):
 ~274 such processes across seven leaked generations pinning the box at
 load ~92 for hours.
 
@@ -16,7 +17,8 @@ at startup/exit, the CLI at startup).
 Matching is on BOTH cmdline markers and the process working directory:
 the leaked population is mostly bare ``make`` / ``ccache g++`` / libtool
 command lines that carry no marker string, but every one of them runs
-with its cwd inside a /var/tmp/capy-rw-* eval worktree (which outlives
+with its cwd inside a capy-rw-* eval worktree under one of
+``worktree_roots()`` (which outlives
 the worktree itself — the dir shows as deleted). Uses /proc scanning
 (not pkill, which can hang on large process tables) with a hard 5s
 budget. Best-effort — never raises, never blocks the caller.
@@ -33,6 +35,28 @@ _BUILD_TOOLS = frozenset({
     "make", "gmake", "ccache", "gcc", "g++", "cc1", "cc1plus", "ld",
     "libtool", "cargo", "rustc", "ninja",
 })
+
+WORKTREE_PREFIX = "capy-rw-"
+
+
+def worktree_root() -> str:
+    """The ONE reader of the eval's per-case worktree root (the tmpfs
+    by default; CAPYBASE_WORKTREE_DIR relocates big-tree corpora).
+    Creation, the ENOSPC diagnosis, the startup dir sweep, and this
+    module's cwd arm all ask here — the sweeps once hardcoded the
+    default roots and a relocated run's killed trees leaked forever
+    (TRIAL-R39: eleven php-src worktrees, 3.0G). An EMPTY override
+    reads as unset: tempfile.mkdtemp(dir="") plants the tree in the
+    caller's cwd, where no sweep looks."""
+    return os.environ.get("CAPYBASE_WORKTREE_DIR") or "/tmp"
+
+
+def worktree_roots() -> tuple[str, ...]:
+    """Every root a capy-rw-* worktree can live under: the tmpfs, the
+    legacy /var/tmp root, and the configured one — realpath'd, since
+    /proc/<pid>/cwd reports the resolved path."""
+    return tuple(dict.fromkeys(
+        os.path.realpath(r) for r in ("/tmp", "/var/tmp", worktree_root())))
 
 
 def kill_stale_build_processes() -> int:
@@ -57,6 +81,8 @@ def kill_stale_build_processes() -> int:
             open("/proc/uptime").read().split()[0])
     except (OSError, ValueError):
         system_uptime_s = 0.0
+    cwd_prefixes = tuple(os.path.join(r, WORKTREE_PREFIX)
+                         for r in worktree_roots())
     for pid_dir in pid_dirs:
         if not pid_dir.isdigit():
             continue
@@ -94,7 +120,7 @@ def kill_stale_build_processes() -> int:
             "capybase-ccache-shim" in t or "capy-rw-" in t
             or "ccache-tmp/cpp_stdout" in t
             for t in tokens)
-        cwd_hit = str(cwd).startswith(("/tmp/capy-rw-", "/var/tmp/capy-rw-"))
+        cwd_hit = cwd.startswith(cwd_prefixes)
         if not (marker_hit or cwd_hit):
             continue
         # s27-89: the cwd rule requires the directory to be DELETED — that

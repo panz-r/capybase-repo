@@ -82,6 +82,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from capybase.adapters.llm_openai import OpenAICompatibleClient  # noqa: E402
 from capybase.config import Config  # noqa: E402
 from capybase.orchestrator import Orchestrator  # noqa: E402
+from capybase.process_hygiene import (  # noqa: E402
+    WORKTREE_PREFIX,
+    worktree_root,
+    worktree_roots,
+)
 from capybase.provider_config import (  # noqa: E402
     ProviderError,
     ResolvedProvider,
@@ -2043,6 +2048,13 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # and friends remain the final per-run env overrides.
     resolved = _require_provider()
     cfg, _profile_knobs, _cal_report = apply_to_config(cfg, resolved)
+    # TRIAL-R39's catch (RR35-24's fourth door): stashed for the
+    # per-case Orchestrator's journal — the harness is a LIVE entry
+    # point the threading form missed (the R35 grep covered src/
+    # only); its session journals, the flights a harvest reads,
+    # carried zero facts about which calibration produced the LLM
+    # draws. Same builder, same fact.
+    globals()["_CAL_REPORT"] = _cal_report
     cfg.model.temperature = 0.2
     # A/B kill switch for the whole-file takeover mechanisms (regression
     # attribution): setting CAPYBASE_DISABLE_TAKEOVER=1 runs the pre-af41b2e
@@ -4537,7 +4549,7 @@ def _setup_failure_reason(exc: Exception) -> str:
     """
     reason = f"setup failed: {type(exc).__name__}: {str(exc)[:100]}"
     if "No space left on device" in str(exc):
-        fs = os.statvfs(os.environ.get("CAPYBASE_WORKTREE_DIR", "/tmp"))
+        fs = os.statvfs(worktree_root())
         reason += (
             f" [ENOSPC: scratch "
             f"{fs.f_bavail * fs.f_frsize // (1 << 30)}G bytes free, "
@@ -4573,7 +4585,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # under /var/tmp). Env-overridable.
         td = tempfile.mkdtemp(
             prefix="capy-rw-",
-            dir=os.environ.get("CAPYBASE_WORKTREE_DIR", "/tmp"))
+            dir=worktree_root())
     # Sprint-27: offline + lint-capped env scoped to THIS case when its
     # deps vendored (the 2019 rustdoc drift needs --cap-lints; the vendor
     # needs offline). Previously set process-wide on the first vendored
@@ -4703,6 +4715,19 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         engine = ResolutionEngine(cfg.model, client=client)
         orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
                             out=lambda *_a, **_k: None)
+        # RR35-24 at the fourth door (see _config_for's stash): the
+        # audit fact rides every session journal, never blocking.
+        _cal = globals().get("_CAL_REPORT")
+        if _cal:
+            try:
+                from capybase.provider_config import (
+                    calibration_applied_payload)
+                orch.journal.emit(
+                    "calibration_applied",
+                    calibration_applied_payload(_cal))
+            except Exception:  # noqa: BLE001
+                pass
+
         # S28-170(1): capture the session's events in memory — the
         # compile-evidence-missing guard reads them after the run.
         _session_events: list = []
@@ -5332,6 +5357,15 @@ def _kill_stale_build_processes():
         pass
 
 
+def _stale_worktree_dirs() -> list[str]:
+    """Every capy-rw-* dir under every worktree root — the startup
+    sweep's target list (process_hygiene.worktree_roots: the configured
+    root included, so a killed RELOCATED run's trees are found)."""
+    import glob
+    return [d for root in worktree_roots()
+            for d in glob.glob(os.path.join(root, WORKTREE_PREFIX + "*"))]
+
+
 def main():
     # Kill stale compiler/ccache processes from previous runs before starting.
     _kill_stale_build_processes()
@@ -5444,11 +5478,17 @@ def main():
     # were killed (SIGTERM/SIGKILL) before their atexit handler could run.
     # These leak ~50-200MB each (full crate tree) and accumulate across
     # killed eval runs. Safe because no two eval runs should coexist.
-    import glob as _glob
+    # TRIAL-R39's second catch: the sweep once globbed ONLY /tmp and
+    # /var/tmp while this run's own worktrees honor CAPYBASE_WORKTREE_DIR —
+    # the trial finished with eleven killed php-src trees (3.0G) still in
+    # the relocated root. _stale_worktree_dirs covers every root; the reap
+    # runs again AFTER the rmtree (an orphan's cwd arm needs the tree
+    # DELETED — a reap before the sweep spares every orphan still
+    # compiling inside its tree until the atexit leg, hours later).
     import shutil as _shutil_sweep
-    for _stale in (_glob.glob("/tmp/capy-rw-*")
-                   + _glob.glob("/var/tmp/capy-rw-*")):
+    for _stale in _stale_worktree_dirs():
         _shutil_sweep.rmtree(_stale, ignore_errors=True)
+    _kill_stale_build_processes()
 
     # Export the ccache wiring into the eval process itself so EVERY child
     # build inherits it — not just the paths that pass _ccache_env()
@@ -5643,7 +5683,7 @@ def main():
             # abandoned, the main thread cleans up here (no leaked temp trees).
             _td = tempfile.mkdtemp(
                 prefix="capy-rw-",
-                dir=os.environ.get("CAPYBASE_WORKTREE_DIR", "/tmp"))
+                dir=worktree_root())
             # Resolve the crate source clone for full-tree materialization.
             # Maps dataset name → external-datasets clone dir. Enables cargo check.
             # S28-360: single-sourced into _crate_source_for (shared with the
