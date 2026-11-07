@@ -2990,7 +2990,13 @@ def hoist_local_declaration(
     out-of-order pair was ever examined. The scope check now precedes
     the order check: a different function's use is never evidence
     about ours."""
-    lines = (buffer or "").splitlines()
+    # RR39-01: the walk AND the reassembly ride ONE grid — the RR34-01b
+    # grid law (union_text.line_cells) this ladder's two injectors
+    # already ride. The old splitlines() + bare-LF join returned a
+    # pure-CRLF buffer as whole-file LF (a silent ending rewrite on a
+    # pure MOVE) and split \x0c-bearing lines mid-literal.
+    from capybase.union_text import join_cells, line_cells
+    lines = line_cells(buffer or "")
     decl_idx = _declaration_line_idx(
         lines, symbol, in_scope_with=use_idx_hint)
     if decl_idx is None:
@@ -3037,7 +3043,10 @@ def hoist_local_declaration(
                     return None
             decl_line = lines.pop(decl_idx)
             lines.insert(i, decl_line)
-            return "\n".join(lines) + ("\n" if (buffer or "").endswith("\n") else "")
+            # join_cells is the cells grid's exact inverse: a trailing
+            # terminator is the phantom "" cell, so the suffix dance
+            # splitlines forced is gone — the move is byte-exact.
+            return join_cells(lines)
     return None
 
 
@@ -3056,7 +3065,13 @@ def inject_local_block(
     ``inject_local_declaration``."""
     if not block_lines or any("\n" in ln for ln in block_lines):
         return None
-    lines = (buffer or "").splitlines()
+    # RR39-01: the RR34-01b grid law at the block transplant — cells
+    # keep their own \r (the phantom "" cell carries the terminator),
+    # and the inserted block lines ride the buffer's own convention
+    # (the sibling injector's inserted-line law).
+    from capybase.union_text import join_cells, line_cells
+    _crlf = "\r\n" in (buffer or "")
+    lines = line_cells(buffer or "")
     use_pat = re.compile(rf"\b{re.escape(symbol)}\b")
     use_idx = None
     if use_idx_hint is not None and 0 <= use_idx_hint < len(lines) \
@@ -3087,8 +3102,11 @@ def inject_local_block(
         if (ln.strip().replace(" ", "") == a_norm
                 and _same_function(lines, i, use_idx)):
             return None  # already declared in this scope
-    out = lines[:use_idx] + list(block_lines) + lines[use_idx:]
-    return "\n".join(out) + ("\n" if (buffer or "").endswith("\n") else "")
+    out = (lines[:use_idx]
+           + [ln + ("\r" if _crlf and not ln.endswith("\r") else "")
+              for ln in block_lines]
+           + lines[use_idx:])
+    return join_cells(out)
 
 
 def expand_declaration_block(
@@ -3612,7 +3630,15 @@ def _try_repair_string_literal(
     if i < 0:
         return None  # multiple, zero, mixed, or a multi-line closer shape
     lines = text.split("\n")
-    lines[i] = lines[i] + q
+    # RR39-19: a CRLF cell ends with \r — the closer belongs BEFORE
+    # it, on the literal's own line. Appending after the \r minted
+    # `'a;\r'` (a two-char literal holding the CR) with the terminator
+    # at column 1 of the next line, and gcc rejected the repair's own
+    # artifact ('missing terminating ' character') — the working
+    # one-edit fix lost, retry feedback poisoned.
+    _cell = lines[i]
+    lines[i] = (_cell[:-1] + q + "\r") if _cell.endswith("\r") \
+        else (_cell + q)
     # verify: no remaining unbalanced lines. RR30-11: MASKED parity —
     # the detection above ran masked (an apostrophe inside a comment is
     # not a literal delimiter), so the re-verify must too: raw parity
@@ -3880,7 +3906,8 @@ def splice_level_delimiter_repair(
     shape = delimiter_failure_shape(messages)
     if shape is None or not resolved_text.strip() or marker_span is None:
         return None
-    from capybase.adapters.parsers import splice_resolution
+    from capybase.adapters.parsers import (
+        _resolved_splice_lines, splice_resolution)
 
     try:
         spliced = splice_resolution(
@@ -3917,7 +3944,17 @@ def splice_level_delimiter_repair(
                 _def -= 1
         if _def > 0:
             _sp = spliced.split("\n")
-            _at = marker_span[0] + len(resolved_text.splitlines())
+            # RR39-02: the closer's insertion index counts the
+            # fragment on the SAME \n grid the splice itself and the
+            # region remap below ride (_resolved_splice_lines — the
+            # file's own quoted law). The old splitlines() count split
+            # a \x0c-bearing literal, the #endif landed below the
+            # region, and the remap cut it back out: the "repaired"
+            # region returned UNCHANGED under the 'pp' success form.
+            _at = marker_span[0] + len(_resolved_splice_lines(
+                resolved_text,
+                followed=(marker_span[1] + 1) < len(
+                    original_worktree_text.split("\n"))))
             if _at <= len(_sp):
                 _cand = _sp[:_at] + ["#endif"] * _def + _sp[_at:]
                 _cand_txt = "\n".join(_cand) + ("\n" if spliced.endswith("\n") else "")
@@ -3954,7 +3991,13 @@ def splice_level_delimiter_repair(
         if imb is not None:
             _t_line, delim = imb
             sp_lines = spliced.split("\n")
-            bridge_at = marker_span[0] + len(resolved_text.splitlines())
+            # RR39-02's grid law at the state-bridge seat — the bridge
+            # delimiter lands right after the fragment's RENDERED
+            # lines (\n grid), never one line late.
+            bridge_at = marker_span[0] + len(_resolved_splice_lines(
+                resolved_text,
+                followed=(marker_span[1] + 1) < len(
+                    original_worktree_text.split("\n"))))
             if bridge_at <= len(sp_lines):
                 sp_lines.insert(bridge_at, delim)
                 candidate = "\n".join(sp_lines) + (
@@ -3990,7 +4033,6 @@ def splice_level_delimiter_repair(
     # insert before the region shifts it right (the old delete-only
     # accounting truncated inserted closers off the region's tail).
     start, end = marker_span
-    from capybase.adapters.parsers import _resolved_splice_lines
     rendered = len(_resolved_splice_lines(
         resolved_text, followed=(end + 1) < len(
             original_worktree_text.split("\n"))))
@@ -4301,8 +4343,17 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
     dupes = structural.duplicate_definitions(text, language)
     if not dupes:
         pass  # the finder found nothing — the error-driven local cut below may still fire
-    lines = text.splitlines()
-    masked = _mask_strings_and_comments(text, language).splitlines()
+    # RR39-01: the cut rides the \n grid — the Family-A finder counts
+    # rows on \n only (abstract_parser's line index), and the gcc line
+    # in the message-driven leg is physical; splitlines() here
+    # misaddressed \x0c-bearing files (a string truncated at the form
+    # feed, both duplicates kept) and the bare-LF rejoin rewrote a
+    # CRLF file's every ending. line_cells: cells keep their own \r,
+    # the phantom "" cell carries the terminator; the masker is
+    # length-preserving so the two grids agree index-for-index.
+    from capybase.union_text import join_cells, line_cells
+    lines = line_cells(text)
+    masked = line_cells(_mask_strings_and_comments(text, language))
     cuts: list[tuple[int, int]] = []
     for _kind, _name, starts in dupes:
         for ln in starts[1:]:  # keep the FIRST occurrence
@@ -4348,18 +4399,22 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
                 and f"{name}(" not in ln):
             return None
         out = lines[:i] + lines[i + 1:]
-        repaired = "\n".join(out)
+        repaired = join_cells(out)
         if repaired and not repaired.endswith("\n"):
-            repaired += "\n"
+            # the cut consumed the phantom cell: the LF is missing,
+            # and the CR rides on the last kept cell already
+            repaired += ("\n" if repaired.endswith("\r")
+                         else ("\r\n" if text.endswith("\r\n") else "\n"))
         return repaired if repaired != text else None
     out = list(lines)
     for i, j in sorted(cuts, reverse=True):
         if j + 1 < len(out) and not out[j + 1].strip():
             j += 1
         del out[i:j + 1]
-    repaired = "\n".join(out)
+    repaired = join_cells(out)
     if repaired and not repaired.endswith("\n"):
-        repaired += "\n"
+        repaired += ("\n" if repaired.endswith("\r")
+                     else ("\r\n" if text.endswith("\r\n") else "\n"))
     return repaired if repaired != text else None
 
 
@@ -7498,6 +7553,7 @@ def _cc_run_adapted(
 
 def _try_compile_commands(
     repo_root: str, path: str, source_text: str, language: str | None,
+    *, original_text: str | None = None,
 ) -> tuple[bool, str] | None:
     """Try to compile a single file using the compile_commands.json entry.
 
@@ -7530,6 +7586,26 @@ def _try_compile_commands(
         return True, "compile_commands.json: syntax OK"
     err = stderr.strip()
     if _cc_include_resolution_failure(err):
+        # RR39-04: the None hole is a verdict LAUNDERING seat when the
+        # missing include is the MERGE'S OWN. A None ("check mis-ran")
+        # unfences the standalone arm, whose out-of-context tolerance
+        # list excuses the identical "fatal error: ...: No such file"
+        # class wholesale — and with no build command configured the
+        # candidate-introduced broken include shipped
+        # passed: True / syntax_passed: True while the pre-merge text
+        # carried the header the flags resolve fine. The include's
+        # NAME is the evidence: present in the pre-merge text (either
+        # side's body carries the include line) = the adapted flags
+        # genuinely cannot resolve it (a real mis-run: None, today's
+        # behavior); ABSENT from the pre-merge text = the merge
+        # introduced the include line itself (a typo'd or renamed
+        # header) — a REAL verdict, never a mis-run.
+        _m = re.search(r"fatal error:\s*(\S+?):\s*No such file", err)
+        if (_m and original_text is not None
+                and _m.group(1) not in original_text):
+            return False, (
+                _first_error_line(err)
+                or err.split("\n")[0] or "missing include")
         # The adapted flags couldn't resolve includes — the check
         # mis-ran. Fall through to the build branch rather than
         # reporting a false syntax failure.
@@ -8836,6 +8912,12 @@ class VerificationEngine:
         # Syntax check on the real, fully-spliced file.
         syntax_checked = False
         syntax_ok = True
+        # RR39-22: initialized for EVERY language path — the s27-71
+        # setdefault below reads it, and a c-family-only binding
+        # NameError'd every other branch. The flag itself is the
+        # s27-72 UNKNOWN contract: a vanished oracle is neither a
+        # pass nor a fail.
+        _cc_syntax_unknown = False
         if language == "python":
             syntax_checked = True
             # No-worse-than-before delta (#7): compare the candidate's py_compile
@@ -9009,8 +9091,8 @@ class VerificationEngine:
                     features.pop("syntax_passed", None)
                     features["syntax_outcome"] = "unknown"
         elif is_c_family(language):
-            # UNKNOWN is not pass (P3-slice): the vanished-tool path marks it.
-            _cc_syntax_unknown = False
+            # UNKNOWN is not pass (P3-slice): the vanished-tool path marks it
+            # (the init itself moved to the dispatch head — RR39-22).
             _cc_syntax_tool = None
             _cc_syntax_ms = None
             # S30-4a: the infra-signature abstention state (None when the
@@ -9057,7 +9139,8 @@ class VerificationEngine:
             # the correct -I paths, -D defines, and -std flags without running
             # the full build (75s → 2-5s). Falls back to the build command if
             # the file isn't in compile_commands.json or the compile fails.
-            _cc_result = _try_compile_commands(repo_root, path, whole, language)
+            _cc_result = _try_compile_commands(
+                repo_root, path, whole, language, original_text=original)
             _cc_skip_build = False
             # RR-N-02: a compile_commands VERDICT (either way) fences
             # the standalone-gcc fallback below — the standalone runs
@@ -9150,6 +9233,17 @@ class VerificationEngine:
                             suffix=_suffix_fb, include_paths=_inc_fb,
                         )
                     except FileNotFoundError:
+                        # RR39-22: the s27-72 UNKNOWN contract reaches
+                        # the fallback's own vanish arm — the bare True
+                        # stamped syntax_passed=True for an oracle that
+                        # never ran (the resolve-failure twin one arm
+                        # above already declines with False). Not a
+                        # failure (the parse never rejected the text),
+                        # never a pass. When the full build then runs
+                        # and delivers its own verdict, the reset at
+                        # the verdict stamp supersedes this unknown.
+                        nonlocal _cc_syntax_unknown
+                        _cc_syntax_unknown = True  # UNKNOWN is not pass
                         return True, "fallback compiler not available"
                     if not ok_fb and _CCS_SEMANTIC_RE.search(msg_fb):
                         return True, (f"cc fallback: semantic pattern skipped "
@@ -9270,15 +9364,38 @@ class VerificationEngine:
                                     build_cmd, 0 if _ok else 1,
                                     stdout="", stderr=_out)
                             else:
-                                proc = _run_shell_tree(
-                                    build_cmd, cwd=str(repo_root),
-                                    timeout=None, env=_build_env,
-                                )
-                                if _share_key is not None:
-                                    _bs.build_publish(
-                                        _share_key, proc.returncode == 0,
-                                        (proc.stderr or "")
-                                        + (proc.stdout or ""))
+                                # RR39-05: publish on EVERY owner exit
+                                # path. The bare-after-run publish left
+                                # the entry unpublished when the owner
+                                # DIED between acquire and publish
+                                # (fd-pressure OSError from
+                                # _run_shell_tree, or the handled
+                                # vanish below) — and with wait_s=None
+                                # every waiter hung FOREVER on
+                                # Event.wait(None): the anomaly path is
+                                # a hang, not the docstring's "fails
+                                # open to ownership". A failed publish
+                                # wakes the waiters into adopting the
+                                # failure (fail-open ownership returns
+                                # (True, None) only when the entry is
+                                # GONE — the pop inside build_publish).
+                                _pub_ok, _pub_out = False, ""
+                                try:
+                                    proc = _run_shell_tree(
+                                        build_cmd, cwd=str(repo_root),
+                                        timeout=None, env=_build_env,
+                                    )
+                                    _pub_ok = proc.returncode == 0
+                                    _pub_out = ((proc.stderr or "")
+                                                + (proc.stdout or ""))
+                                except BaseException as _obe:
+                                    _pub_out = (
+                                        f"owner build raised: {_obe}")
+                                    raise
+                                finally:
+                                    if _share_key is not None:
+                                        _bs.build_publish(
+                                            _share_key, _pub_ok, _pub_out)
                         if proc is not None:
                             # ccache fallback: if ccache itself failed (corrupted
                             # cache, version mismatch, incompatible flags), retry
@@ -9310,6 +9427,10 @@ class VerificationEngine:
                                     timeout=None, env=_build_env,
                                 )
                                 build_cmd = _full_cmd  # for the journal/detail
+                            # RR39-22: a full-build verdict SUPERSEDES a
+                            # preflight unknown (the vanished preflight
+                            # compiler flagged UNKNOWN; this oracle ran)
+                            _cc_syntax_unknown = False
                             syntax_ok = proc.returncode == 0
                             if not syntax_ok:
                                 stderr = (proc.stderr or "").strip()
@@ -9647,7 +9768,8 @@ class VerificationEngine:
                         fixes."""
                         _cpp = is_cpp(language)
                         _cc_res = _try_compile_commands(
-                            repo_root, path, candidate, language)
+                            repo_root, path, candidate, language,
+                            original_text=original)
                         if _cc_res is not None:
                             return bool(_cc_res[0])
                         from capybase.adapters.lsp import (
@@ -9919,7 +10041,11 @@ class VerificationEngine:
             features.pop("syntax_passed", None)
             if "syntax_outcome" not in features:
                 features["syntax_outcome"] = "unknown"
-        else:
+        elif not _cc_syntax_unknown:
+            # RR39-22: the s27-72 pop above must be FINAL — this
+            # setdefault re-stamped syntax_passed=True over the
+            # UNKNOWN contract every vanished-oracle path had just
+            # recorded (an oracle that never ran certified the parse).
             features.setdefault("syntax_passed", syntax_ok)
 
         # S30-151a: THE REPAIR-DAMAGE REVERT — the R1 doctrine's missing
@@ -10111,9 +10237,21 @@ class VerificationEngine:
                     detail={"coherence_repair_unverified": True},
                 )
             )
+        # RR39-03: severity is a ROUTING key, not an annotation. Phase
+        # B seats mint severity="warning" failures by their own law —
+        # the duplicate-definition variable demotion ("even NEW
+        # variable duplicates won't block a correct merge") and the
+        # shadow-tests arms ("A failure is a WARNING, not a hard
+        # error") — but every one of them was appended to `hard`, and
+        # `passed = len(hard) == 0` rejected exactly the documented-
+        # legal shapes the demote comments declare must not block.
+        # Phase A's boundary already routes by severity; Phase B's
+        # boundary now does too — warnings ride for the risk engine.
+        _soft = [f for f in hard if f.severity != "error"]
+        hard = [f for f in hard if f.severity == "error"]
         passed = len(hard) == 0
         features["hard_failure_count"] = len(hard)
-        features["warning_count"] = 0
+        features["warning_count"] = len(_soft)
         # Unified no-worse-than-before rollup: the total NEW diagnostics the
         # candidate introduced across every delta-aware check (syntax/lsp/clippy).
         # Each check records its own ``<check>_new_error_count``; this is the
@@ -10128,7 +10266,12 @@ class VerificationEngine:
             unit_id=file_id,
             passed=passed,
             hard_failures=hard,
-            warnings=[],
+            warnings=[
+                VerificationWarning(
+                    validator=f.validator, message=f.message,
+                    detail=f.detail or {})
+                for f in _soft
+            ],
             features=features,
             # R1 (s22): propagate the repaired text — the caller must write
             # what was actually validated (see field docstring in
