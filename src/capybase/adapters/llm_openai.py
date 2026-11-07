@@ -26,6 +26,32 @@ _log = logging.getLogger("capybase.llm")
 
 T = TypeVar("T")
 
+# RR38-10: how long the early-stop usage drain may wait for the
+# usage/[DONE] tail after a complete answer (seconds). Short by
+# design — the drain is best-effort accounting, never a delay the
+# fast path pays for a server that stays silent after answering.
+# (Tests may override via an ``early_stop_usage_drain_seconds``
+# attribute on the config object; ModelConfig keeps the default.)
+_USAGE_DRAIN_SECONDS = 2.0
+
+
+def _typed_usage(u: Any) -> tuple[int | None, int | None]:
+    """Typed read of an OpenAI ``usage`` block: ints only, bools refused.
+
+    ``json.loads`` admits ``NaN``/``Infinity`` literals, and a
+    nonconforming server can send token counts as strings or bools —
+    any of these poisons the cost ledger's sum (a NaN total never
+    trips a budget comparison). Wrong-shaped values read as absent.
+    """
+    if not isinstance(u, dict):
+        return None, None
+    pt = u.get("prompt_tokens")
+    ct = u.get("completion_tokens")
+    return (
+        pt if isinstance(pt, int) and not isinstance(pt, bool) else None,
+        ct if isinstance(ct, int) and not isinstance(ct, bool) else None,
+    )
+
 
 def _is_retryable(exc: BaseException) -> bool:
     """Should this raised exception trigger a transport retry?
@@ -488,11 +514,41 @@ class OpenAICompatibleClient:
                 prompt_tokens: int | None = None
                 completion_tokens: int | None = None
                 dropped_chunks = 0
-                for line in resp:
-                    if time.monotonic() > deadline:
+                draining = False
+                drain_deadline = 0.0
+                _line_iter = iter(resp)
+                while True:
+                    try:
+                        line = next(_line_iter)
+                    except StopIteration:
+                        break
+                    except socket.timeout as exc:
+                        if draining:
+                            # RR38-10: the usage tail never came and the
+                            # socket idled out mid-drain — the answer is
+                            # already complete, so end quietly instead of
+                            # converting a successful early-stop into a
+                            # retryable transport failure.
+                            break
                         raise RuntimeError(
-                            "LLM generation exceeded total deadline "
-                            f"({self.config.generation_timeout_seconds}s) without finishing"
+                            f"LLM request failed: socket read timed out "
+                            f"after {self.config.request_timeout_seconds}s"
+                        ) from exc
+                    # RR38-01: the in-stream raise carries the carve-out's
+                    # own marker ("exceeded hard deadline") — this raise
+                    # reaches the caller through _attempt's "LLM request
+                    # failed: " wrap, whose phrase is exactly the
+                    # classifier's RETRYABLE arm; without the marker the
+                    # fail-fast stall was re-routed into the retry class
+                    # and the ladder relit the same stalled prompt for
+                    # another full generation window. (In drain mode the
+                    # answer is already secured and the drain cap — not
+                    # the generation deadline — governs the exit.)
+                    if not draining and time.monotonic() > deadline:
+                        raise RuntimeError(
+                            "LLM generation exceeded hard deadline "
+                            f"({self.config.generation_timeout_seconds}s) "
+                            "without finishing"
                         )
                     line = line.decode("utf-8", errors="replace").strip()
                     if not line:
@@ -528,6 +584,24 @@ class OpenAICompatibleClient:
                         # out of a loop the outer except cannot catch.
                         dropped_chunks += 1
                         continue
+                    if draining:
+                        # RR38-10's drain: usage tail only. The usage
+                        # block is the drain's exit — capture and stop,
+                        # whether or not the cap has passed; otherwise
+                        # bail at the cap. Post-answer content is babble
+                        # and never joins the answer text.
+                        _u = chunk.get("usage")
+                        if isinstance(_u, dict):
+                            _pt, _ct = _typed_usage(_u)
+                            if _pt is not None:
+                                prompt_tokens = _pt
+                            if _ct is not None:
+                                completion_tokens = _ct
+                            raw_meta = chunk
+                            break
+                        if time.monotonic() > drain_deadline:
+                            break
+                        continue
                     choices = chunk.get("choices") or []
                     if choices:
                         delta = choices[0].get("delta") or {}
@@ -556,13 +630,10 @@ class OpenAICompatibleClient:
                     # mode
                     _u = chunk.get("usage")
                     if isinstance(_u, dict):
-                        _pt = _u.get("prompt_tokens")
-                        _ct = _u.get("completion_tokens")
-                        if isinstance(_pt, int) \
-                                and not isinstance(_pt, bool):
+                        _pt, _ct = _typed_usage(_u)
+                        if _pt is not None:
                             prompt_tokens = _pt
-                        if isinstance(_ct, int) \
-                                and not isinstance(_ct, bool):
+                        if _ct is not None:
                             completion_tokens = _ct
                     # Early termination: as soon as a complete fenced JSON
                     # answer is present, stop reading. Closing the response
@@ -570,6 +641,33 @@ class OpenAICompatibleClient:
                     accumulated = "".join(content_parts)
                     if _has_complete_answer(accumulated):
                         early_stop = True
+                        if prompt_tokens is None or completion_tokens is None:
+                            # RR38-10: a usage block can only arrive AFTER
+                            # the answer's fence closes (servers emit it
+                            # once generation finishes) — the old break
+                            # exited before any usage-carrying chunk, so
+                            # every fast-path call booked zero tokens in
+                            # the cost ledger. Bounded drain: keep reading
+                            # ONLY for the usage tail; the answer text is
+                            # already complete and the fast path stays
+                            # fast.
+                            draining = True
+                            drain_deadline = time.monotonic() + getattr(
+                                self.config,
+                                "early_stop_usage_drain_seconds",
+                                _USAGE_DRAIN_SECONDS)
+                            try:
+                                # Best-effort: bound a SILENT server too —
+                                # without this the drain's reads block
+                                # until the per-read socket timeout.
+                                # The connection closes right after, so
+                                # the shortened read timeout leaks
+                                # nothing.
+                                resp.fp.raw._sock.settimeout(  # type: ignore[union-attr]
+                                    _USAGE_DRAIN_SECONDS)
+                            except Exception:
+                                pass
+                            continue
                         break
                     # s27-85: NO md-metadata early-stop. The s27-83 shape
                     # heuristic (closed json fence + explanation key) was
@@ -754,17 +852,20 @@ def _from_non_stream(raw: dict[str, Any]) -> LLMResponse:
     except (KeyError, IndexError, TypeError) as exc:
         raise RuntimeError(f"unexpected LLM response shape: {exc}") from exc
     finish = None
-    usage = raw.get("usage") or {}
     try:
         finish = raw["choices"][0].get("finish_reason")
     except (KeyError, IndexError, TypeError):
         pass
+    # §2.N companion (RR25-25's law at this intake): json.loads admits
+    # NaN/Infinity, and a nonconforming server can send token counts as
+    # strings or bools — any of these poisons the ledger's sum (a NaN
+    # total never trips a budget comparison). The streaming seat's
+    # typed wall, shared.
+    _pt, _ct = _typed_usage(raw.get("usage"))
     return LLMResponse(
         text=text, raw=raw, finish_reason=finish,
-        usage_prompt_tokens=(usage.get("prompt_tokens")
-                             if isinstance(usage, dict) else None),
-        usage_completion_tokens=(usage.get("completion_tokens")
-                                 if isinstance(usage, dict) else None),
+        usage_prompt_tokens=_pt,
+        usage_completion_tokens=_ct,
         latency_ms=_latency_ms(raw),
     )
 
