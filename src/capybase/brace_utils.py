@@ -94,6 +94,17 @@ def brackets_balanced_masked(s: str, language: str | None = None) -> bool:
     default (``#`` comments) — pass the real language when the path is
     known; language-less sites should prefer :func:`edit_preserves_balance`.
     """
+    if language is None:
+        # RR38-36: an UNDETECTED language must not inherit Family B's
+        # mask alone — a rust/c file's `// }` comment then counted as
+        # code and a comment brace REPAIRED the stack, passing a
+        # genuinely unbalancing edit on this acceptance-adjacent gate
+        # (fail-open). The BOTH-styles row of the comment table (php
+        # — slash AND hash) blanks every family's comments, so the
+        # RR18-31 converse (python `# }` falsely blocked) stays dead;
+        # comment-LIKE text in the other family's syntax errs open,
+        # this gate's availability posture.
+        return brackets_balanced(_mask_strings_and_comments(s, "php"))
     return brackets_balanced(_mask_strings_and_comments(s, language))
 
 

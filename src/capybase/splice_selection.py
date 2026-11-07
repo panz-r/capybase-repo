@@ -210,7 +210,15 @@ def parse_splice_answer(
             return None
         anchor = g.get("after")
         lines = g.get("lines")
-        if anchor not in known and anchor not in ("start", "end"):
+        # RR38-26: type-guard BEFORE the membership tests — json.loads
+        # legitimately produces list/dict/int anchors (glue BETWEEN two
+        # blocks is a natural model shape), `in set` on an unhashable
+        # raised TypeError instead of the contracted None, and the
+        # documented per-unit latch aborted the whole step's remaining
+        # units through _resolve_unit's unguarded frames.
+        if not isinstance(anchor, str) or (
+                anchor not in known
+                and anchor not in ("start", "end")):
             return None
         if (not isinstance(lines, list) or not lines
                 or len(lines) > max_glue_lines

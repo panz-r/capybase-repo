@@ -113,6 +113,11 @@ class ConflictUnit(BaseModel):
     # pre-resolution triage signal for routing/escalation/attribution. Computed
     # by ``compute_severity`` so it's a pure function of already-extracted data.
     severity: Literal["low", "medium", "high"] = "medium"
+    # RF-760/RR38-32: the marker block's OWN base interior (the diff3
+    # ||||||| section) — the exact-scope base for a marker unit whose
+    # ``base`` is the shared WHOLE stage-1 blob. Empty for merge-style
+    # markers (extraction then declines to region-scoped obligations).
+    marker_base_text: str = ""
 
     @property
     def refined_sides(self) -> tuple[str, str, str] | None:

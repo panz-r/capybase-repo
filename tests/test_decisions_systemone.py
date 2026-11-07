@@ -311,7 +311,13 @@ def test_unparseable_probabilities_keep_answer_ok_verbatim_in_raw():
     t = StubTransport(payloads=[payload])
     out = _client(t).ask(_q())
     assert out.ok and out.answer.choice == "a"
-    assert out.answer.probabilities is None
+    # MOVED-LAW (RR38-34): corrupt is NOT the unmeasured state — the
+    # sentinel corrupt-dict rides (the margin guard's isfinite wall
+    # abstains on it); None was the old collapse that let the guard's
+    # `if not probabilities` arm authorize the measurement.
+    assert out.answer.probabilities is not None
+    assert not all(isinstance(v, float) and v == v
+                   for v in out.answer.probabilities.values())  # nan
     assert out.answer.confidence is None
     assert out.answer.raw["probabilities"] == {"a": "high"}
 

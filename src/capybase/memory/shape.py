@@ -40,7 +40,13 @@ def _normalize(text: str) -> str:
     # hashed apart. Interior blank lines are still LINES (RR17-32's
     # law — splitlines keeps every line the buffer actually has;
     # only the trailing artifact collapses).
-    lines = text.splitlines()
+    # RR38-38: the PHYSICAL axis — the pipeline's views (exact_reuse,
+    # common_spans, plan_simulate) all split("\n"); splitlines
+    # manufactured phantom breaks on \x0c/\x1c/U+2028 and identical-
+    # shape siblings missed reuse/pattern hits.
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()   # RR24-01: the trailing terminator is not a line
     return "\n".join(_WS_RE.sub(" ", ln.strip()) for ln in lines)
 
 

@@ -127,10 +127,58 @@ def extract_obligations(unit: "object") -> Obligations:
         base = _text(unit, "base")
         current = _text(unit, "current")
         replayed = _text(unit, "replayed")
+        # RF-760/RR38-32: the fallback's old parenthetical ("base ==
+        # whole file is still correct for single-hunk conflicts")
+        # holds ONLY when the sides span the whole region — the
+        # extractor's marker sides are ALWAYS hunk interiors and ONE
+        # base_side is shared across every block, so an ordinary hunk
+        # in a larger file diffed whole-base-vs-hunk produced the
+        # garbage the intro paragraph itself condemns (298 false
+        # "removed", the revert-detection leg structurally inert, the
+        # human acceptance report flooded uncapped). The marker
+        # block's OWN base interior (diff3) is the exact-scope base;
+        # without one, a base far exceeding the sides' scale declines
+        # to region-scoped mode — the ADDED leg is scope-correct (a
+        # side line absent from the whole base is genuinely added)
+        # and the removed/changed legs, computable only against a
+        # same-scope base, are honestly empty rather than garbage. A
+        # base at the sides' own scale (the legitimate fully-
+        # conflicted file) keeps the whole-region diff.
+        if getattr(unit, "unit_kind", "") == "text_marker_block":
+            marker_base = getattr(unit, "marker_base_text", "")
+            if marker_base:
+                base = marker_base
+            elif _base_far_exceeds_sides(base, current, replayed):
+                return Obligations(
+                    current=_added_only(base, current),
+                    replayed=_added_only(base, replayed))
     return Obligations(
         current=_side_obligations(base, current),
         replayed=_side_obligations(base, replayed),
     )
+
+
+def _base_far_exceeds_sides(base: str, current: str,
+                            replayed: str) -> bool:
+    """RR38-32's scope test: the shared whole-file base_side against
+    hunk-interior sides is the garbage shape; a base at the sides'
+    own scale is the legitimate whole-region conflict. The 4x+8
+    constant absorbs small fully-conflicted files (calibrated on the
+    finding's own 300-line-base/3-line-hunk probe: 300 > 4·1+8)."""
+    nbase = len(base.splitlines())
+    nside = max(len((current or "").splitlines()),
+                len((replayed or "").splitlines()))
+    return nbase > 4 * nside + 8
+
+
+def _added_only(base: str, side: str) -> SideObligations:
+    """RR38-32's region-scoped decline: keep only the ADDED leg (a
+    side line absent from the whole base is genuinely added at any
+    scope); the removed/changed legs need a same-scope base."""
+    base_set = {ln.strip() for ln in base.splitlines() if ln.strip()}
+    added = [ln for ln in side.splitlines()
+             if ln.strip() and ln.strip() not in base_set]
+    return SideObligations(added=added, changed=[], removed=[])
 
 
 def _side_obligations(base: str, side: str) -> SideObligations:
@@ -201,7 +249,12 @@ def obligations_satisfied(
     # carries no obligation; the counts stay visible in the prompt block
     # (telemetry), only the satisfied-check excludes them.
     import re as _re_noise
-    _has_ident = _re_noise.compile(r"[A-Za-z0-9_]")
+    # RR38-31: the ident class is \w (Unicode-aware) — the ASCII set
+    # classified every all-non-ASCII line (CJK comments, CJK
+    # identifiers) as noise, silently unenforced by this default-on
+    # gate; punctuation/brace noise stays exempt in every language
+    # (punctuation is not \w).
+    _has_ident = _re_noise.compile(r"\w")
 
     for label, side in (("CURRENT", obligations.current), ("REPLAYED", obligations.replayed)):
         # ADDED content: a whole new line the side introduced must appear in the

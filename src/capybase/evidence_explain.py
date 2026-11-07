@@ -44,26 +44,34 @@ def _iter_journal(path):
 
     fabric_events: list[tuple[str, object]] = []
     decisions: list[Decision] = []
+    unreadable = 0
     for _sid, et, payload in iter_journal_events(path):
         if et == EVENT_DECISION_MADE:
             dec = Decision.from_dict(payload or {})
             if dec is not None:
                 decisions.append(dec)
+            else:
+                # RR38-40: a skip COUNTS (the tolerant-reader audit
+                # law — its sibling replay_decisions names the drop
+                # per its own contract; the auditor's primary tool
+                # must not hide what the secondary reveals).
+                unreadable += 1
         else:
             fabric_events.append((et, payload))
-    return fabric_events, decisions
+    return fabric_events, decisions, unreadable
 
 
 def explain_session(path, *, current: dict | None = None) -> str:
     """The full explanation of one session journal. ``current``
     optionally supplies the world's fingerprints — each claim then
     shows which of its records went stale (EF12 rendered)."""
-    fabric_events, decisions = _iter_journal(path)
+    fabric_events, decisions, _unreadable = _iter_journal(path)
     fab = Fabric.from_events(fabric_events)
     out: list[str] = ["evidence explain"]
+    _dec_tail = f" ({_unreadable} unreadable)" if _unreadable else ""
     out.append(f"  claims: {len(fab.claims)}   "
                f"records: {len(fab.records)}   "
-               f"decisions: {len(decisions)}")
+               f"decisions: {len(decisions)}{_dec_tail}")
     if not fab.claims:
         # RR23-13: a claimless journal is not a decisionless one —
         # preflight aborts and structural gates decide BEFORE any

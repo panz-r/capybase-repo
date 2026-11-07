@@ -140,6 +140,49 @@ _RS_USE_RE = re.compile(
 _RS_USE_START_RE = re.compile(r"^\s*(?:pub(?:\s*\([^)]*\))?\s+)?use\s")
 
 
+def _join_py_import_continuations(text: str) -> list[str]:
+    """RR38-23: a python from-import may wrap its names in a paren
+    body across lines (the STANDARD multi-name idiom); join each
+    unbalanced-paren import line through its close so the per-line
+    regex sees one logical line."""
+    out: list[str] = []
+    buf: str | None = None
+    for line in text.split("\n"):
+        if buf is None:
+            m = _PY_IMPORT_RE.match(line)
+            g = m.group(1) if m else ""
+            if g and g.count("(") > g.count(")"):
+                buf = line
+                continue
+            out.append(line)
+            continue
+        buf += " " + line.strip()
+        if buf.count("(") <= buf.count(")"):
+            out.append(buf)
+            buf = None
+    if buf is not None:
+        out.append(buf)
+    return out
+
+
+def _py_import_body(names_raw: str) -> str:
+    """RR38-23: strip ONE wrapping paren pair from a from-import
+    name body — the old split yielded the literal '(' or
+    '(parse_config'/'load)' and the real leaves were lost."""
+    body = names_raw.strip()
+    if body.startswith("(") and body.endswith(")"):
+        body = body[1:-1]
+    return body
+
+
+def _strip_rs_comments(s: str) -> str:
+    """RR38-24: rustfmt keeps comments INSIDE grouped uses; strip
+    them BEFORE the comma split or the fragment glues the following
+    leaf to itself and both are lost."""
+    s = re.sub(r"//[^\n]*", " ", s)
+    return re.sub(r"/\*.*?\*/", " ", s, flags=re.S)
+
+
 def _imported_leaf_names(text: str) -> set[str]:
     """Every name the text IMPORTS — python import/from-import leaves
     and rust ``use`` leaves, via the module's ONE leaf law
@@ -150,12 +193,13 @@ def _imported_leaf_names(text: str) -> set[str]:
     an import provides a symbol as surely as a definition does.
     """
     names: set[str] = set()
-    for line in text.split("\n"):
+    # RR38-23: continuation-joined so the paren form's leaves parse.
+    for line in _join_py_import_continuations(text):
         pym = _PY_IMPORT_RE.match(line)
         if not pym:
             continue
-        if pym.group(1):  # from x import a, b as c
-            for n in re.split(r"[,\s]+", pym.group(1)):
+        if pym.group(1):  # from x import a, b as c (parens: RR38-23)
+            for n in _py_import_body(pym.group(1)).split(","):
                 n = n.strip()
                 if " as " in n:
                     n = n.split(" as ")[-1].strip()
@@ -299,9 +343,13 @@ def _rs_use_statements(text: str):
         if not buf:
             if not _RS_USE_START_RE.match(mline):
                 continue
-            buf = line
+            buf = _strip_rs_comments(line)
         else:
-            buf = buf + " " + line.strip()
+            # RR38-24: comments strip PER LINE as the buffer joins —
+            # after the join collapses the newlines, a `//` fragment
+            # would swallow the rest of the group (the yield stays
+            # name-raw; comment text is no leaf's part).
+            buf = buf + " " + _strip_rs_comments(line).strip()
         depth += mline.count("{") - mline.count("}")
         if depth <= 0 and ";" in mline:
             yield buf
@@ -358,12 +406,14 @@ def _imports_from_added(added: str, defined: set[str]) -> set[str]:
     if not defined or not added:
         return set()
     imported: set[str] = set()
-    for line in added.split("\n"):
+    # RR38-23: the same continuation join + paren strip as the
+    # generator face — the two faces must never disagree.
+    for line in _join_py_import_continuations(added):
         pym = _PY_IMPORT_RE.match(line)
         if pym:
-            # ``from x import a, b`` or ``import x.y as z``.
-            names = pym.group(1) or pym.group(2) or ""
-            for n in re.split(r"[,\s]+", names):
+            names = (_py_import_body(pym.group(1))
+                     if pym.group(1) else (pym.group(2) or ""))
+            for n in names.split(","):
                 n = n.strip().split(".")[-1]
                 if n and n in defined:
                     imported.add(n)

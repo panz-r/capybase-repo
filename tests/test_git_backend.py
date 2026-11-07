@@ -89,13 +89,19 @@ def test_rr15_22_run_raw_sanitized(tmp_path, monkeypatch):
 def test_rr15_22_run_raw_sanitization_wired():
     """The wiring freeze for RR15-22: _run_raw must carry _run's
     sanitization — LC_ALL default, both pager overrides, and
-    stdin=DEVNULL (stash-verifiable leg of the contract pin)."""
+    stdin=DEVNULL (stash-verifiable leg of the contract pin).
+    MOVED-LAW (RF-752/RR38-13): the locale/pager pins moved into
+    session_git_env (shared by _run and _run_raw so they cannot
+    drift); the freeze asserts the helper's pins PLUS _run_raw's
+    adoption of it."""
     import inspect
-    from capybase.git_backend import GitBackend
+    from capybase.git_backend import GitBackend, session_git_env
     src = inspect.getsource(GitBackend._run_raw)
-    assert 'setdefault("LC_ALL", "C")' in src
-    assert '"GIT_PAGER"] = "cat"' in src
-    assert '"PAGER"] = "cat"' in src
+    assert "session_git_env()" in src
+    helper = inspect.getsource(session_git_env)
+    assert 'setdefault("LC_ALL", "C")' in helper
+    assert '"GIT_PAGER"] = "cat"' in helper
+    assert '"PAGER"] = "cat"' in helper
     assert "stdin=subprocess.DEVNULL" in src
 
 

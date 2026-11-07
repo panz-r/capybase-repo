@@ -97,24 +97,32 @@ def test_rr23_27_the_wire_never_mints_confidence():
     assert err is None and a.confidence is None   # pre-fix: 1.0
     a2, _, _ = _parse_answer(
         {"choice": "A", "probabilities": {"A": True}}, allowed)
-    assert a2.probabilities is None               # pre-fix: {'A': 1.0}
+    # MOVED-LAW (RR38-34): corrupt refuses as the
+    # sentinel corrupt-dict (never minted 1.0 — the
+    # old collapse to None let the margin guard's
+    # unmeasured arm authorize it).
+    assert a2.probabilities is not None
+    assert any(v != v for v in
+                a2.probabilities.values())  # nan
     # non-finite / out-of-range refuse their field
     a3, _, _ = _parse_answer(
         {"choice": "A", "probabilities": {"A": float("nan")}},
         allowed)
-    assert a3.probabilities is None               # pre-fix: nan dict
+    assert a3.probabilities is not None          # pre-fix: nan dict
+    #                          (RR38-34: the corrupt sentinel rides)
     a4, _, _ = _parse_answer(
         {"choice": "A", "confidence": 1.7}, allowed)
     assert a4.confidence is None                  # pre-fix: 1.7
     a5, _, _ = _parse_answer(
         {"choice": "A", "probabilities": {"A": 2.5}}, allowed)
-    assert a5.probabilities is None               # pre-fix: {'A': 2.5}
+    assert a5.probabilities is not None          # pre-fix: {'A': 2.5}
+    #                          (RR38-34: the corrupt sentinel rides)
     # one bad entry refuses the JOINT dict (the good 0.3 does not
     # survive a partially-trusted joint)
     a6, _, _ = _parse_answer(
         {"choice": "A", "probabilities": {"A": float("inf"),
                                           "B": 0.3}}, allowed)
-    assert a6.probabilities is None
+    assert a6.probabilities is not None        # RR38-34: corrupt rides
     # controls: honest values parse unchanged; the raw copy keeps
     # what the server sent either way
     a7, _, _ = _parse_answer(

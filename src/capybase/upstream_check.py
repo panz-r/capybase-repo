@@ -213,6 +213,15 @@ def _postimage_satisfies(hay, block, span, preimage=()) \
         # block keeps the anchor fuzz: an exact multi-line match near
         # the span is the same code.
         _w = _LOCAL_HIT_WINDOW if len(block) > 1 else 0
+        # RR38-29: the preimage is the discriminator on EVERY path —
+        # the fuzz premise ("an exact multi-line match near the span
+        # is the same code") is falsified exactly when the span still
+        # holds the preimage verbatim (a lookalike elsewhere then
+        # certifies nothing; the single-line branch below has required
+        # preimage-gone since RR18-26 — the two branches it never
+        # reached now carry the same law).
+        if preimage and _find_all_blocks(hay, preimage):
+            return "", None
         if hi == lo - 1:
             # a pure-insertion span: the site is BETWEEN lo-1 and lo.
             # Satisfied when the block already occupies the insert
@@ -233,6 +242,11 @@ def _postimage_satisfies(hay, block, span, preimage=()) \
                     return "local", hit
         return "", None
     if len(hits) == 1 and len(block) > 1:
+        # RR38-29: the span-less unique multi-line branch carries the
+        # same discriminator — a unique lookalike while the old form
+        # is still present verbatim elsewhere proves nothing.
+        if preimage and _find_all_blocks(hay, preimage):
+            return "", None
         return "unique", hits[0]
     # FU-PH15-5 round 3 (the whole-commit-skip regression the gate
     # caught): the satisfied replace's preimage anchor is often GONE

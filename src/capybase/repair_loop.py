@@ -150,8 +150,22 @@ class RootLineage:
                 continue
             old_ids = set(_re.findall(r"[A-Za-z_]\w*", old))
             if old_ids & self.downstream_symbols:
+                # RR38-27 (RF-757): the NEW side joins through the
+                # FAMILY discipline — only SYMBOL-POSITION identifiers
+                # extend the family (call heads and qualified-chain
+                # members, the positions a diagnostic names); the old
+                # dump added every argument and generic token, so a
+                # root merely NAMED like an argument ever seen in a
+                # rewritten expression was downstream FOREVER —
+                # masking genuine unrelated roots out of the P66
+                # progress key (the masked stall read as strict
+                # improvement, and the third-round grant fired on a
+                # false "the surfaced roots are the family's own").
                 self.downstream_symbols |= set(
-                    _re.findall(r"[A-Za-z_]\w*", new or ""))
+                    _re.findall(r"[A-Za-z_]\w*(?=\s*\()", new or ""))
+                self.downstream_symbols |= set(
+                    _re.findall(r"(?<=[.:])[A-Za-z_]\w*",
+                                new or ""))
 
 
 def _root_weight(roots) -> int:

@@ -985,6 +985,7 @@ def _run_calibrate_embeddings(
     written = False
     prev_floor = 0.35
     drift = None  # advisory drift-vs-baseline report
+    drift_skip = ""   # RR38-41: why the drift comparison was skipped
     # s27-82: the placeholder profile (used when no VALID profile exists —
     # missing, corrupt, or invalid) carries the ACTIVE config's resolution
     # knobs. The old placeholder hardcoded max_tokens=1, which passed
@@ -1021,11 +1022,34 @@ def _run_calibrate_embeddings(
             # for the same model (advisory; never blocks the write).
             prior_env = profile.embedding_calibration or {}
             if prior_env:
-                try:
-                    baseline = EmbeddingCalibration.from_dict(prior_env)
-                    drift = compare_calibration(cal, baseline)
-                except Exception:  # noqa: BLE001 - best-effort; a bad envelope is no-drift
+                # RR38-41: the envelope's identity field IS the
+                # EMBEDDINGS model (stamped at calibration) — the
+                # floor and the score distributions depend on it, and
+                # the old LLM-axis-only gate passed an embeddings swap
+                # under a constant LLM profile, feeding the comparison
+                # a baseline from a DIFFERENT embedding space (drift
+                # attributed to calibration instability instead of the
+                # swap). Skip and NAME the swap.
+                _base_embed = prior_env.get("model")
+                # a legacy envelope stamped the LLM name in this field
+                # (before it meant the embeddings axis) — those still
+                # compare (today's behavior); only a name that is
+                # NEITHER the current embeddings model NOR the legacy
+                # LLM spelling is a true swap.
+                if _base_embed and _base_embed != \
+                        config.memory.embeddings_model \
+                        and _base_embed != config.model.model:
                     drift = None
+                    drift_skip = (
+                        f"embeddings model changed ({_base_embed} -> "
+                        f"{config.memory.embeddings_model}); baseline "
+                        "from a different space")
+                else:
+                    try:
+                        baseline = EmbeddingCalibration.from_dict(prior_env)
+                        drift = compare_calibration(cal, baseline)
+                    except Exception:  # noqa: BLE001 - best-effort; a bad envelope is no-drift
+                        drift = None
         if not dry_run and not placeholder:
             profile.model = config.model.model  # keep the match key current
             profile.embedding_min_similarity = cal.min_similarity
@@ -1055,6 +1079,8 @@ def _run_calibrate_embeddings(
         payload["_ok"] = cal.ok
         if drift is not None:
             payload["drift"] = drift.to_dict()
+        if drift_skip:
+            payload["drift_skip"] = drift_skip
         print(json.dumps(payload, indent=2), file=out)
     else:
         text = _format_embeddings_report(

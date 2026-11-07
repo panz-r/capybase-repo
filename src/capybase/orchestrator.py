@@ -8192,31 +8192,29 @@ class Orchestrator(_JuryPipelineMixin):
         )
         # EF+ (the budget accounting): the session ledger rides
         # the ONE journal; the engine's client is wrapped IN
-        # PLACE (covers the default client AND a passed-in
-        # engine — one seam, every model call). v1 ACCOUNTS AND
-        # EXPOSES: no policy consumes the budget yet.
+        # PLACE (the default client AND a passed-in engine — one
+        # seam, every model call). v1 ACCOUNTS: no policy consumes
+        # the budget yet.
         from capybase.cost_ledger import (
             BudgetedClient, CostLedger, ResolutionBudget)
         self.cost_ledger = CostLedger(self.journal)
         self.resolution_budget = ResolutionBudget(
             wall_ms=config.budget.wall_ms,
             ledger=self.cost_ledger)
-        # M10-1: the per-attempt observability stashes the
-        # bracket reads (routing unchanged; observation only)
+        # M10-1: per-attempt observability stashes the bracket
+        # reads (routing unchanged; observation only)
         self._step_units_total: "int | None" = None
         self._active_step_result = None
         # M10-12: the frozen v1 snapshot, loaded TOLERANTLY —
-        # a missing or corrupt file degrades to no-v1 (v0
-        # continues; the load outcome journaled once)
+        # corrupt degrades to no-v1 (v0 continues; journaled once)
         self._v1_snapshot = None
         # M10-14: the session's shadow executions (the hard
         # cost cap's unit — the proposer call)
         self._counterfactual_rows = 0
         _v1_path = getattr(config, "policy_v1_snapshot", None)
         if _v1_path:
-            # M11-2: the EXPERIMENT OVERRIDE — a raw snapshot by path
-            # (the CAPYBASE_POLICY_V1_SNAPSHOT posture). The shipped
-            # default needs no environment; this leg is for trials.
+            # M11-2: the EXPERIMENT OVERRIDE — a raw snapshot by
+            # path (the CAPYBASE_POLICY_V1_SNAPSHOT posture); trials.
             try:
                 import json as _json
                 from pathlib import Path as _P
@@ -8247,24 +8245,31 @@ class Orchestrator(_JuryPipelineMixin):
                     pass
         else:
             # M11-2: THE SHIPPED DEFAULT — the versioned in-repo
-            # artifact, zero environment; the load event stamps its
-            # full identity (version, name, provenance, sha — the
-            # same derivation the freeze machinery uses).
+            # artifact, zero environment; the event stamps its full
+            # identity (the freeze machinery's own derivation).
             from capybase.policy_v1 import load_shipped_snapshot
-            _snap, _meta = load_shipped_snapshot()
-            if _snap is not None and self._v1_snapshot_ok(_snap):
-                self._v1_snapshot = _snap
-                self.journal.emit("policy_v1_load", _meta)
-            else:
-                self.journal.emit(
-                    "policy_v1_load",
-                    dict(_meta, loaded=False,
-                         reason=_meta.get("reason")
-                         or "not a snapshot shape"))
-        # wrap only an engine that CARRIES a client (the
-        # battery's fake engines are legitimate duck-types
-        # without one — their "model calls" are not real and
-        # charge nothing)
+            # RR38-17: the shipped leg rides the override leg's own
+            # try/journal form — a corrupt on-disk artifact degraded
+            # (v0 continues), never a startup crash out of __init__.
+            try:
+                _snap, _meta = load_shipped_snapshot()
+                if _snap is not None and self._v1_snapshot_ok(_snap):
+                    self._v1_snapshot = _snap
+                    self.journal.emit("policy_v1_load", _meta)
+                else:
+                    self.journal.emit(
+                        "policy_v1_load",
+                        dict(_meta, loaded=False,
+                             reason=_meta.get("reason")
+                             or "not a snapshot shape"))
+            except Exception as _exc:  # noqa: BLE001 — degrade
+                self.journal.emit("policy_v1_load", {
+                    "loaded": False, "source": "shipped",
+                    "reason": f"{type(_exc).__name__}: "
+                              f"{_exc}"[:120]})
+        # wrap only an engine that CARRIES a client (the battery's
+        # fake engines are duck-types without one — their "model
+        # calls" are not real and charge nothing)
         _inner_client = getattr(self.resolution_engine,
                                 "client", None)
         if _inner_client is not None:
@@ -8283,45 +8288,42 @@ class Orchestrator(_JuryPipelineMixin):
         except Exception:  # noqa: BLE001 — advisory; never break orchestrator init
             pass
         _val_cfg = ValidationConfig.from_dict(config.validation.model_dump())
-        # The critic's activation is a [features] flag; the engine mirror keeps
-        # its own enable_verifier_model copy, seeded here (schema v2).
+        # The critic's activation is a [features] flag; the engine
+        # mirror keeps its own enable_verifier_model copy (schema v2).
         _val_cfg.enable_verifier_model = config.features.llm_critic
-        # Repo root for path-aware validators: the per-unit Rust syntax gate
-        # infers the crate's declared edition from the nearest Cargo.toml
-        # (edition changes what parses; a wrong-edition gate reports errors
-        # the merge didn't cause).
+        # Repo root for path-aware validators: the Rust syntax gate
+        # infers the crate's edition from the nearest Cargo.toml
+        # (edition changes what parses; a wrong-edition gate reports
+        # errors the merge didn't cause).
         _val_cfg.repo_root = str(self.git.repo)
-        # Propagate the user-supplied build command (tests.pre_continue) for
-        # C/C++ whole-file verification. When set, verify_file's C branch runs
-        # the real build (make/cmake) in the repo dir instead of standalone gcc
-        # — the authoritative oracle that resolves sibling #include headers.
-        # The live-eval driver sets tests.pre_continue from C_BUILD_COMMANDS;
-        # production rebase runs set it via [tests] pre_continue in capybase.toml.
+        # Propagate the user-supplied build command (tests.pre_continue)
+        # for C/C++ whole-file verification: when set, verify_file's C
+        # branch runs the real build (make/cmake) in the repo dir — the
+        # authoritative oracle resolving sibling #include headers. Set
+        # from C_BUILD_COMMANDS (live driver) or [tests] pre_continue.
         _pre = getattr(config.tests, "pre_continue", None)
         if _pre and _pre.strip() not in ("", "true", "pytest"):
             _val_cfg.cc_build_command = _pre
-        # Propagate the build-target narrowing template (if configured) so
-        # verify_file compiles only the conflict file's translation unit.
+        # Build-target narrowing (if configured): verify_file compiles
+        # only the conflict file's translation unit.
         _target_tmpl = getattr(config.validation, "cc_build_target_template", "")
         if _target_tmpl:
             _val_cfg.cc_build_target_template = _target_tmpl
-        # S28-180: the side-consistent repair feedback (pilot-gated,
-        # default OFF). Feedback-only enrichment — same repair rounds,
+        # S28-180: side-consistent repair feedback — same rounds,
         # both sides' variant of a failing symbol attached; the model
         # stops guessing which API convention the file follows.
         from capybase.resolution_engine import set_side_consistent_feedback
         set_side_consistent_feedback(
             True)
-        # S28-189/S28-204: the seam-aware repair feedback (pilot-gated,
-        # default OFF) — the splice-seam context reveal (string-seam +
-        # scope-seam). Same rounds, zero new model requests.
+        # S28-189/204: seam-aware repair feedback — the splice-seam
+        # context reveal (string-seam + scope-seam). Same rounds, zero
+        # new model requests.
         from capybase.resolution_engine import set_seam_aware_feedback
         set_seam_aware_feedback(
             True)
-        # S28-247.2 (queue item 11): the anti-reroll line (pilot-gated,
-        # default OFF) — the repair prompt's change-the-approach
-        # instruction on byte-identical resubmissions. Same rounds, zero
-        # new model requests.
+        # S28-247.2 (q11): anti-reroll feedback — the repair prompt's
+        # change-the-approach line on byte-identical resubmissions.
+        # Same rounds, zero new model requests.
         from capybase.resolution_engine import set_anti_reroll_feedback
         set_anti_reroll_feedback(
             True)
@@ -11022,55 +11024,20 @@ class Orchestrator(_JuryPipelineMixin):
         return outcome
 
     def _union_hunk_base(self, unit: ConflictUnit) -> str:
-        """RR-N-36: the hunk-scoped base for the union rules — hunk-
-        width sides demand a hunk-width base. ``unit.base.text`` is
-        the WHOLE stage-1 file for marker units, so the old fallback
-        fed docs_union's removal check the whole file (every
-        unrefined changelog hunk declined as "side removes existing
-        entries") and mis-scoped list_union's additions filter (a
-        replayed name appearing anywhere in the base file, even
-        outside the hunk, filtered as already-present).
-
-        Precedence: the recorded ``diff3_refined`` base; else the
-        SEQUENCE-ALIGNMENT recovery — the whole-file region where
-        BOTH sides' LONGEST alignment agrees (their shared context
-        anchor; a duplicate line elsewhere is a shorter coincidental
-        match, not the anchor), "" when neither side shares any
-        context (a pure both-add hunk); else the whole-base text (the
-        conservative status quo). NOTE: the established
-        ``_base_hunk_via_diff3`` idiom does NOT fit here — verified
-        empirically, diff3(whole, hunk_cur, hunk_rep) returns the
-        file's OUT-of-hunk lines as the block base (both sides
-        "removed" the context identically, so it merges away), the
-        opposite region from the hunk context these unions need.
+        """RR-N-36: the hunk-scoped base for the union rules (hunk-
+        width sides demand a hunk-width base — unit.base.text is the
+        WHOLE stage-1 file for marker units). RF-758/RR38-28: the
+        tier logic lives in counterfactual.union_hunk_base now — the
+        shadow extraction shares it (its old copy implemented tiers 1
+        and 3 only, inverting the shadow's datum on unrefined units).
         """
+        from capybase.counterfactual import union_hunk_base
         region = unit.structural_metadata.get("diff3_refined")
-        base_text = (region or {}).get("base") \
-            if isinstance(region, dict) else None
-        if base_text is not None:
-            return base_text
-        base = unit.base.text or ""
-        cur = unit.current.text or ""
-        rep = unit.replayed.text or ""
-        bl, cl, rl = base.splitlines(), cur.splitlines(), rep.splitlines()
-
-        def _equal_regions(side: list) -> list:
-            import difflib
-            sm = difflib.SequenceMatcher(None, bl, side, autojunk=False)
-            return [(i1, i2) for tag, i1, i2, _j1, _j2
-                    in sm.get_opcodes() if tag == "equal"]
-
-        rc, rr = _equal_regions(cl), _equal_regions(rl)
-        if not rc and not rr:
-            return ""      # a pure both-add hunk: no base context
-        # The LONGEST equal region is the side's anchor in the file
-        # (a duplicate line elsewhere — a name repeated in another
-        # section — is a shorter coincidental match, not the anchor).
-        _lc = max(rc, key=lambda r: r[1] - r[0], default=None)
-        _lr = max(rr, key=lambda r: r[1] - r[0], default=None)
-        if _lc is not None and _lc == _lr:
-            return "\n".join(bl[_lc[0]:_lc[1]])
-        return base        # ambiguous: the conservative status quo
+        return union_hunk_base(
+            unit.base.text or "", unit.current.text or "",
+            unit.replayed.text or "",
+            (region or {}).get("base")
+            if isinstance(region, dict) else None)
 
     def _try_docs_union(self, unit: ConflictUnit) -> UnitOutcome | None:
         """Deterministic docs-union for changelog-shaped conflicts (S27-08).
@@ -29398,7 +29365,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 if not _num(e["solve_rate"]) \
                         or not _num(e["p90_wall_ms"]):
                     return False
-                for cx in (e.get("contexts") or {}).values():
+                cx_map = e.get("contexts")
+                if cx_map is not None and not isinstance(cx_map, dict):
+                    return False  # RR38-17: truthy non-dict container
+                for cx in (cx_map or {}).values():
                     if not isinstance(cx, dict) \
                             or not _num(cx.get("solve_rate")):
                         return False

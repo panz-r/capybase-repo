@@ -162,7 +162,14 @@ def plan_transport(
             planned.append(PlannedChange(
                 change_id=mc.change_id,
                 source_path=mc.source_path,
-                target_span=mc.target_span or Span(1, 0),
+                # RF-759/RR38-30: the ONE unmapped-span sentinel is
+                # (0, 0) — the checker's own span-less contract. The
+                # old fabricated (1, 0) anchor reached the checker as
+                # a USABLE head-of-file site, and unplaceable
+                # obligations were certified against the file head
+                # (one occurrence near line 1 is precisely the
+                # lookalike class the span-less law declines).
+                target_span=mc.target_span or Span(0, 0),
                 operation=hc.op,
                 eligibility=(sup if sup.kind is EligibilityKind.UNSUPPORTED
                              else elig),

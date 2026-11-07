@@ -126,10 +126,21 @@ def test_level2_multiline_keeps_anchor_fuzz():
 
 def test_level2_spanless_needs_unique_multiline():
     # no usable span: a UNIQUE multi-line block still proves presence
-    o = _ob("O1", postimage=("def f():", "    return 1"), span=(0, 0))
+    # MOVED-LAW (RR38-29): the unique branch now requires the preimage
+    # GONE (the single-line branch's own RR18-26 law, carried) — a
+    # unique lookalike while the old form survives verbatim elsewhere
+    # proves nothing. The old fixture's preimage ("x") happened to be
+    # the text's first line; the honest shape is a REPLACED old form.
+    o = _ob("O1", postimage=("def f():", "    return 1"), span=(0, 0),
+            preimage=("def g():",))
     texts = {"net.py": "x\ndef f():\n    return 1\n"}
     v = check_obligation_upstream(o, target_texts=texts)
     assert v.satisfied and "unique match" in v.evidence[0]
+    # the preimage-still-present shape declines (the lookalike class)
+    o_old = _ob("O3", postimage=("def f():", "    return 1"),
+                span=(0, 0), preimage=("x",))
+    v_old = check_obligation_upstream(o_old, target_texts=texts)
+    assert not v_old.satisfied
     # ...but a single-line block never does — the lookalike class
     # (`res = 0;`, `}`, declarations) that C idioms repeat everywhere
     o2 = _ob("O2", postimage=("res = 0;",), preimage=(),

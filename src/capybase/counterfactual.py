@@ -139,16 +139,60 @@ def classify_proposal(proposed: "str | None", *,
     return DIFFERS
 
 
+def union_hunk_base(base: str, current: str, replayed: str,
+                    refined_base: "str | None" = None) -> str:
+    """RF-758/RR38-28: the ONE hunk-base extractor, shared by the
+    shadow's unit_texts and the orchestrator's _try_* wrappers (the
+    old shadow extraction implemented tiers 1 and 3 only, so every
+    unrefined unit was judged against the WHOLE file while the
+    accepted candidate was produced against the hunk base — the
+    shadow's core datum systematically inverted in exactly the class
+    RR-N-36's tier-2 recovery exists for).
+
+    Precedence: the recorded ``diff3_refined`` base; else the
+    SEQUENCE-ALIGNMENT recovery — the whole-file region where BOTH
+    sides' LONGEST alignment agrees (their shared context anchor; a
+    duplicate line elsewhere is a shorter coincidental match, not
+    the anchor), "" when neither side shares any context (a pure
+    both-add hunk); else the whole-base text (the conservative
+    status quo). NOTE: the ``_base_hunk_via_diff3`` idiom does NOT
+    fit here — diff3(whole, hunk_cur, hunk_rep) returns the file's
+    OUT-of-hunk lines as the block base, the opposite region."""
+    if refined_base is not None:
+        return refined_base
+    bl, cl, rl = (base.splitlines(), current.splitlines(),
+                  replayed.splitlines())
+
+    def _equal_regions(side: list) -> list:
+        import difflib
+        sm = difflib.SequenceMatcher(None, bl, side, autojunk=False)
+        return [(i1, i2) for tag, i1, i2, _j1, _j2
+                in sm.get_opcodes() if tag == "equal"]
+
+    rc, rr = _equal_regions(cl), _equal_regions(rl)
+    if not rc and not rr:
+        return ""      # a pure both-add hunk: no base context
+    _lc = max(rc, key=lambda r: r[1] - r[0], default=None)
+    _lr = max(rr, key=lambda r: r[1] - r[0], default=None)
+    if _lc is not None and _lc == _lr:
+        return "\n".join(bl[_lc[0]:_lc[1]])
+    return base        # ambiguous: the conservative status quo
+
+
 def unit_texts(unit) -> "tuple[str, str, str]":
-    """The (base, current, replayed) texts, mirroring the
-    _try_* wrappers' own diff3_refined-aware extraction (the
-    hunk-level view when the pipeline refined it)."""
+    """The (base, current, replayed) texts, mirroring the _try_*
+    wrappers' own extraction — ALL THREE TIERS of it (RR38-28: the
+    hunk-level view when refined, the sequence-alignment recovery
+    when not, the whole base only as the conservative last resort)."""
     md = getattr(unit, "structural_metadata", None) or {}
     region = md.get("diff3_refined")
-    base_text = (region or {}).get("base") \
+    refined_base = (region or {}).get("base") \
         if isinstance(region, dict) else None
-    if base_text is None:
-        base_text = getattr(unit.base, "text", None) or ""
+    base_text = union_hunk_base(
+        getattr(unit.base, "text", None) or "",
+        getattr(unit.current, "text", None) or "",
+        getattr(unit.replayed, "text", None) or "",
+        refined_base)
     return (base_text,
             getattr(unit.current, "text", None) or "",
             getattr(unit.replayed, "text", None) or "")

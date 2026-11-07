@@ -335,14 +335,23 @@ def _distribution_from_dict(d: dict | None) -> ScoreDistribution:
     """
     if not d:
         return ScoreDistribution(0, 0.0, 0.0, 0.0)
+    # RR38-11: the finite wall at EVERY envelope seat — the nested
+    # distributions ARE envelope seats (written by the same to_dict);
+    # bare float() admitted NaN/Infinity and the string "nan" past
+    # the (TypeError, ValueError) net: a NaN median loaded ok=True,
+    # every median shift read NaN (abs(NaN) > k is False — the drift
+    # gate silently neutered exactly when the baseline was corrupt),
+    # and to_dict carried the bare nan into the save, which crashed
+    # after computing everything.
+    from capybase.numeric import finite_float
     try:
         return ScoreDistribution(
             count=int(d.get("count", 0)),
-            minimum=float(d.get("min", 0.0)),
-            maximum=float(d.get("max", 0.0)),
-            mean=float(d.get("mean", 0.0)),
-            median=float(d.get("median", 0.0)),
-            mad=float(d.get("mad", 0.0)),
+            minimum=finite_float(d.get("min"), 0.0),
+            maximum=finite_float(d.get("max"), 0.0),
+            mean=finite_float(d.get("mean"), 0.0),
+            median=finite_float(d.get("median"), 0.0),
+            mad=finite_float(d.get("mad"), 0.0),
         )
     except (TypeError, ValueError):
         return ScoreDistribution(0, 0.0, 0.0, 0.0)
@@ -632,11 +641,18 @@ class DriftReport:
     ks_separation_delta: float = 0.0
 
     def to_dict(self) -> dict:
+        # RR38-11: the RR35-25 isfinite->None wall extends to the
+        # three SHIFT fields — round(nan, 4) is nan and the strict
+        # save rejects the whole file for one corrupt input.
         return {
             "drifted": self.drifted,
             "reasons": list(self.reasons),
-            "related_median_shift": round(self.related_median_shift, 4),
-            "unrelated_median_shift": round(self.unrelated_median_shift, 4),
+            "related_median_shift": (
+                round(self.related_median_shift, 4)
+                if math.isfinite(self.related_median_shift) else None),
+            "unrelated_median_shift": (
+                round(self.unrelated_median_shift, 4)
+                if math.isfinite(self.unrelated_median_shift) else None),
             # RR35-25: a non-finite ratio (baseline MAD 0, current
             # nonzero — _mad_ratio's anticipated inf) serializes as
             # None, never a bare Infinity token the strict consumer
@@ -647,7 +663,9 @@ class DriftReport:
             "unrelated_mad_ratio": (
                 round(self.unrelated_mad_ratio, 4)
                 if math.isfinite(self.unrelated_mad_ratio) else None),
-            "ks_separation_delta": round(self.ks_separation_delta, 4),
+            "ks_separation_delta": (
+                round(self.ks_separation_delta, 4)
+                if math.isfinite(self.ks_separation_delta) else None),
         }
 
 

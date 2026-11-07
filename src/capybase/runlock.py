@@ -114,6 +114,12 @@ def live_lock(repo: str | Path) -> dict | None:
         record = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+    # RR38-14: a valid-JSON NON-OBJECT (`[]`, `3`, `"x"`) parses — the
+    # JSONDecodeError arm never fires — and detonated record.get at
+    # the liveness beacon every mutating command reads first; the
+    # file's own tolerance law reads it as not-live.
+    if not isinstance(record, dict):
+        return None
     pid = record.get("pid")
     if not isinstance(pid, int) or not _pid_alive(pid):
         return None

@@ -23,6 +23,34 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+#: RF-752/RR38-13: the nine git CONTEXT variables — env overrides
+#: beat `-C` discovery (GIT_DIR/GIT_WORK_TREE re-home the session,
+#: GIT_INDEX_FILE re-homes every index read, GIT_OBJECT_DIRECTORY/
+#: GIT_ALTERNATE_OBJECT_DIRECTORIES re-home the ODB), so a planted
+#: value from a wrapper or nested-worktree export redirects the
+#: ENTIRE run at another repository with green preflights. Config is
+#: KEPT — cutting GIT_CONFIG_GLOBAL would break commit identity for
+#: `rebase --continue` (the lookahead seat's plumbing_env composes
+#: its stricter config cut on top of this helper).
+_GIT_CONTEXT_VARS = frozenset((
+    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_COMMON_DIR",
+    "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+))
+
+
+def session_git_env() -> dict:
+    """The canonical runner's env: the user's environment minus the
+    git-context overrides, plus the stable-locale and no-pager pins."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in _GIT_CONTEXT_VARS}
+    env.setdefault("LC_ALL", "C")
+    env["GIT_PAGER"] = "cat"
+    env["PAGER"] = "cat"
+    return env
+
+
 class GitError(RuntimeError):
     """A git command failed or returned unexpected output."""
 
@@ -160,11 +188,9 @@ class GitBackend:
         message; ``capture=False`` inherits the console and is for
         commands whose output IS the user-facing result.
         """
-        full_env = os.environ.copy()
-        # Force a stable, parseable locale and disable any pager.
-        full_env.setdefault("LC_ALL", "C")
-        full_env["GIT_PAGER"] = "cat"
-        full_env["PAGER"] = "cat"
+        # RF-752/RR38-13: the scrubbed session env (the deliberate
+        # per-call `env` overrides still ride, applied AFTER).
+        full_env = session_git_env()
         if env:
             full_env.update(env)
         cmd = ["git", "-C", str(self.repo), *args]
@@ -726,19 +752,29 @@ class GitBackend:
         ``git checkout HEAD -- path`` collapses the index stages, and
         while the stage blobs stay in the object db they are only
         addressable again through these records."""
-        out = self._run_ok(["ls-files", "-u", "-z"], what="ls-files -u -z")
+        # RF-754/RR38-12: the capture rides BYTES and the path decodes
+        # surrogateescape — the old text pipe (errors="replace") minted
+        # U+FFFD for a legacy \xff filename, which ENCODES to
+        # \xef\xbf\xbd — a DIFFERENT path: the marker write hit a
+        # phantom file, the index replay minted a phantom entry, the
+        # real entry vanished, and the decode-symmetric verify
+        # certified all of it SUCCESS. surrogateescape round-trips the
+        # exact bytes back through Path and subprocess args.
+        out = self._run_raw(["ls-files", "-u", "-z"])
         snap: dict[str, tuple[bytes, list[str]]] = {}
-        for record in out.split("\0"):
-            if not record.strip():
+        for record_b in out.split(b"\0"):
+            if not record_b.strip():
                 continue
-            path = record.partition("\t")[2]
-            if not path:
+            path_b = record_b.partition(b"\t")[2]
+            if not path_b:
                 continue
+            path = path_b.decode("utf-8", "surrogateescape")
             try:
                 wt = Path(self.repo, path).read_bytes()
             except OSError:
                 wt = b""
-            snap.setdefault(path, (wt, []))[1].append(record)
+            snap.setdefault(path, (wt, []))[1].append(
+                record_b.decode("utf-8", "surrogateescape"))
         return snap or None
 
     def restore_unmerged(
@@ -772,15 +808,21 @@ class GitBackend:
             self._run_ok(
                 ["update-index", "-z", "--index-info"],
                 what="update-index --index-info",
-                input_bytes=payload.encode() + b"\0")
-            want: dict[str, dict[int, str]] = {}
-            for path, (_wt, recs) in snap.items():
-                for rec in recs:
-                    meta, _, _p = rec.partition("\t")
-                    _mode, oid, stage = meta.split()
-                    want.setdefault(path, {})[int(stage)] = oid
-            now = {u.path: dict(u.stages) for u in self.list_unmerged_paths()}
-            return now == want
+                input_bytes=payload.encode("utf-8",
+                                           "surrogateescape") + b"\0")
+            # RF-754: the verification compares RAW ls-files -u -z
+            # BYTES against the snapshot's records re-encoded — the
+            # old decoded-vs-decoded compare (list_unmerged_paths,
+            # errors="replace" on both sides) was blind BY
+            # CONSTRUCTION to the mangled-path round-trip it existed
+            # to catch (S30-80b: an identity comparison rides the
+            # same representation on both sides).
+            raw_now = self._run_raw(["ls-files", "-u", "-z"])
+            now_set = {r for r in raw_now.split(b"\0") if r.strip()}
+            want_set = {
+                rec.encode("utf-8", "surrogateescape")
+                for _wt, recs in snap.values() for rec in recs}
+            return now_set == want_set
         except Exception:  # noqa: BLE001 — any plumbing failure is a False
             return False
 
@@ -796,10 +838,8 @@ class GitBackend:
         # RR15-22: the same sanitization _run applies — stable locale,
         # no pager, stdin closed — or a pager/credential helper in the
         # environment could block on inherited stdin mid-blob-read.
-        full_env = os.environ.copy()
-        full_env.setdefault("LC_ALL", "C")
-        full_env["GIT_PAGER"] = "cat"
-        full_env["PAGER"] = "cat"
+        # RF-752: and the same context scrub (session_git_env).
+        full_env = session_git_env()
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, env=full_env,

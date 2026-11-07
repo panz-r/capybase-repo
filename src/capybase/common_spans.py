@@ -149,6 +149,16 @@ def factor_common_spans(
     base_lines = base.split("\n")
     cur_lines = current.split("\n")
     rep_lines = replayed.split("\n")
+    # RR38-37: the reference grammar cannot distinguish a LITERAL
+    # `@A<digits>` content line from a protocol reference — a side
+    # carrying the literal makes expansion ambiguous (the literal
+    # consumed as the reference, the span landed at the wrong
+    # position, passing the exactly-once/ascending checks). Factoring
+    # DECLINES on the shape (the cap-declines law's form); the
+    # caller keeps the unfactored prompt, byte-identical.
+    if any(_REF_RE.match(ln) for ln in
+           cur_lines + rep_lines + base_lines):
+        return None
 
     ranges = _qualifying_common_ranges(
         base_lines, cur_lines, rep_lines, min_run=min_run)

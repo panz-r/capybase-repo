@@ -33,6 +33,7 @@ from capybase.evidence_fabric import (
     Fabric,
 )
 from capybase.patch_map.partial import ObligationState
+from capybase.plan_fabric_adapter import record_id
 
 #: The ledger's three terminal states as claim predicates.
 PREDICATE_FOR_STATE = {
@@ -94,6 +95,14 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
     ledger = tuple(ledger)
     stop_ref = EntityRef("commit", stopped_oid)
     fab = Fabric(recorder=recorder)
+    # RF-755/RR38-25: the evidence-identity law, the plan adapter's
+    # own constructor — every record id and independence group
+    # carries the PASS identity (stopped commit + candidate): the
+    # same stopped commit rescued under two candidates is TWO
+    # witnesses, never one (Fabric's observe is first-wins on id;
+    # the old ids dropped step 2's records and merged the passes
+    # into one independence group).
+    _pass = f"{stopped_oid}:{cand.stable_id}"
     for o in ledger:
         fab.declare(PREDICATE_FOR_STATE[o.state],
                     EntityRef("patch_obligation",
@@ -101,7 +110,7 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
     for o in ledger:
         key = obligation_claim_key(o, cand)
         fab.observe(EvidenceRecord(
-            id=f"ledger:{stopped_oid}:{o.obligation_id}",
+            id=record_id("ledger", _pass, o.obligation_id),
             producer="patch-map/obligations_from_plan",
             producer_version="p18",
             subjects=(EntityRef("patch_obligation",
@@ -111,7 +120,7 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
                        f"{o.target_span[0]}-{o.target_span[1]}"),
             polarity=POLARITY_SUPPORT,
             evidence_class=CLASS_DIRECT_OBSERVATION,
-            independence_group=f"ledger:{stopped_oid}",
+            independence_group=f"ledger:{_pass}",
             scope=(stop_ref,), source_fingerprint=stopped_oid,
             raw_details={
                 "path": o.path, "operation": o.operation,
@@ -125,7 +134,7 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
         for o in ledger:
             key = obligation_claim_key(o, cand)
             fab.observe(EvidenceRecord(
-                id=f"verify:{stopped_oid}:{o.obligation_id}",
+                id=record_id("verify", _pass, o.obligation_id),
                 producer="patch-map/verify_accounting",
                 producer_version="p18",
                 subjects=(EntityRef("patch_obligation",
@@ -136,7 +145,7 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
                            "regions"),
                 polarity=POLARITY_SUPPORT,
                 evidence_class=CLASS_PROOF,
-                independence_group=f"verify:{stopped_oid}",
+                independence_group=f"verify:{_pass}",
                 scope=(stop_ref,), source_fingerprint=stopped_oid,
                 raw_details={"state": o.state.value}), claims=[key])
     return fab

@@ -511,12 +511,19 @@ def parse_resolution_json(
     # STRICT FIRST — never run the regex on a response that already
     # parses; the preprocessor runs only as the repair fallback.
     fenced0 = _extract_fenced(raw)
+    # RR38-20: the strict-first returns gate on DICT-ness — a
+    # valid-JSON non-object inside a fence used to hit _as_dict's
+    # terminal {} here, foreclosing every later tier (including the
+    # documented "prefer the last balanced object" scan): a model
+    # emitting an example list before its real answer was classified
+    # parse_failed and the ladder burned a round-trip for an answer
+    # the response already contained. Non-dicts defer to the scan.
     if fenced0 is not None:
         data, ok = _try_json(fenced0)
-        if ok:
+        if ok and isinstance(data, dict):
             return _as_dict(data, warnings)
     data, ok = _try_json(raw.strip())
-    if ok:
+    if ok and isinstance(data, dict):
         return _as_dict(data, warnings)
     # Fallback pre-processor: escape unescaped " inside known
     # code-content fields (small models emit bare " in code strings).
@@ -526,19 +533,21 @@ def parse_resolution_json(
     fenced = _extract_fenced(preprocessed)
     if fenced is not None:
         data, ok = _try_json(fenced)
-        if ok:
+        if ok and isinstance(data, dict):
             return _as_dict(data, warnings)
         # Tier 2: lenient repair on the fenced block (skipped under strict mode).
         if repair_mode != "strict":
             data, ok = _try_repair(fenced)
-            if ok:
+            if ok and isinstance(data, dict):
                 warnings.append("fenced block salvaged via json-repair")
                 return _as_dict(data, warnings)
         warnings.append("fenced block was not valid JSON; falling back to scan")
 
-    # 2. Direct parse of the whole response.
+    # 2. Direct parse of the whole response. (RR38-20's dict gate rides
+    # every strict/repair return: a non-object hits the terminal {} at
+    # _as_dict and forecloses the tiers below.)
     data, ok = _try_json(preprocessed.strip())
-    if ok:
+    if ok and isinstance(data, dict):
         return _as_dict(data, warnings)
     # 2b. s27-82 (B2): scan for balanced top-level objects BEFORE the
     # whole-response repair tier — json_repair accepts essentially any
@@ -552,17 +561,17 @@ def parse_resolution_json(
     # Tier 3: lenient repair on the whole response (skipped under strict mode).
     if repair_mode != "strict":
         data, ok = _try_repair(preprocessed.strip())
-        if ok:
+        if ok and isinstance(data, dict):
             warnings.append("response salvaged via json-repair")
             return _as_dict(data, warnings)
     candidates = _find_balanced_objects(preprocessed)
     for cand in reversed(candidates):
         data, ok = _try_json(cand)
-        if ok:
+        if ok and isinstance(data, dict):
             return _as_dict(data, warnings)
         if repair_mode != "strict":
             data, ok = _try_repair(cand)
-        if ok:
+        if ok and isinstance(data, dict):
             warnings.append("embedded object salvaged via json-repair")
             return _as_dict(data, warnings)
     warnings.append("no valid JSON object found in response")

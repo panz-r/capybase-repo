@@ -236,8 +236,14 @@ def _digest(text: str, limit: int) -> str:
 
 
 def _text_key(text: str) -> str:
+    # RR38-39: surrogatepass — the house decodes git content with
+    # surrogateescape, so lone surrogates are the NORMAL str form of
+    # non-UTF-8 bytes; "replace" mapped every distinct surrogate to
+    # the same U+FFFD and two materially different candidates
+    # collapsed to one with no journal trace (the fingerprints
+    # service's own convention).
     return hashlib.sha1((text or "").encode(
-        "utf-8", "replace")).hexdigest()[:16]
+        "utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def build_conflict_shape_question(

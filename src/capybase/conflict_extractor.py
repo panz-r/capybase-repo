@@ -183,6 +183,9 @@ class ConflictExtractor:
                     conflict_type=unmerged.mode if unmerged else "UU",
                     unit_id=unit_id,
                     unit_kind="text_marker_block",
+                    # RF-760: the block's OWN base interior rides the
+                    # unit (the whole-file base_side stays for context)
+                    marker_base_text=block.base_text,
                     base=base_side,
                     current=ConflictSide(
                         label="CURRENT_UPSTREAM_SIDE",

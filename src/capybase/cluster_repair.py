@@ -157,7 +157,13 @@ def _rewrite_identifier(text: str, old: str, new: str,
     the relation itself attests — an evolution relation for
     client.py:84 must not touch log_utils.py's strings or models.py's
     fields."""
-    rx = re.compile(rf"\b{re.escape(old)}\b")
+    # RR38-42: the LOOKAROUND boundary class — the evolution miner
+    # attests punctuation-tailed stale uses with (?<!\w)...(?!\w)
+    # (RR27-09's own pinned reason: a trailing \b after `operator->`
+    # demands a word char where the grammar has none and never fires);
+    # \b here made the rewriter pass over exactly the uses the
+    # relation's applicability attests.
+    rx = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)")
     lines_out: list[str] = []
     changed: list[int] = []
     for i, ln in enumerate(text.splitlines(keepends=True), start=1):

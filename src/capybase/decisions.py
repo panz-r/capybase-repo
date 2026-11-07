@@ -367,7 +367,14 @@ def _parse_answer(payload: Any,
                 probs[str(k)] = fv
             probabilities = probs
         except (TypeError, ValueError):
-            probabilities = None  # verbatim copy stays in .raw
+            # RR38-34: corrupt is NOT the unmeasured state — None
+            # passes the guard's `if not probabilities` arm and the
+            # margin authorized a measurement the seat was required
+            # to abstain from. The sentinel corrupt-dict rides the
+            # guard's OWN isfinite wall (RR23-27's twin): one
+            # non-finite value abstains, never authorizes.
+            probabilities = {"__corrupt__": float("nan")}
+            # verbatim copy stays in .raw
     confidence: float | None = None
     raw_c = payload.get("confidence")
     # RR23-27: same law on the scalar — bools are flags not scores,

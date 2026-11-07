@@ -251,9 +251,11 @@ def plumbing_env() -> dict:
     capture shares it): LC_ALL/LANG=C for deterministic parsable
     diagnostics, and the git-context variables stripped so a
     planted environment can never redirect a command at another
-    repository."""
-    env = {k: v for k, v in os.environ.items()
-           if k not in _STRIPPED_ENV}
+    repository. RF-752: the context scrub IS session_git_env (the
+    canonical runner's own — the two can never drift); this seat's
+    stricter CONFIG cut composes on top of it."""
+    from capybase.git_backend import session_git_env
+    env = session_git_env()
     env["LC_ALL"] = "C"
     env["LANG"] = "C"
     # RR18-03: pin the CONFIG sources too — the docstring's
