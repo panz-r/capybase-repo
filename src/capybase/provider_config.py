@@ -210,7 +210,11 @@ def load_provider_file(path: str | Path) -> ProviderConfig:
         profile=str(data.get("profile") or ""),
         base_url=str(llm.get("base_url") or data.get("base_url") or ""),
         model=str(llm.get("model") or data.get("model") or ""),
-        api_key=str(llm.get("api_key") or ""),
+        # RR38-92: the flat alias the docstring promises — its three
+        # siblings carry it; without it a mixed-form file (nested llm +
+        # flat api_key) dropped the literal key and every live run
+        # authenticated as the documented default until a 401 named it
+        api_key=str(llm.get("api_key") or data.get("api_key") or ""),
         api_key_env=str(llm.get("api_key_env") or data.get("api_key_env") or ""),
         embeddings_base_url=str(
             emb.get("base_url") or data.get("embeddings_base_url") or ""

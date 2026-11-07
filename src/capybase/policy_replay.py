@@ -303,13 +303,22 @@ def replay_policy(roots, *, snapshot=None,
         sid = str(ev.get("session_id") or "")
         session_ids.add(sid)
         if et == V0_EVENT:
+            # RR38-90: the agreement IS this row's fact, on a channel
+            # this function declares untrusted — bool() read the
+            # string "false" as agreement (the numeric walls refuse
+            # bools BY NAME; this seat trusted truthiness). A
+            # non-boolean agreement is unreadable, never a guess in
+            # either direction.
+            if not isinstance(p.get("agree"), bool):
+                unreadable += 1
+                continue
             v0_rows.append({
                 "session_id": sid, "seq": ev.get("seq"),
                 "state_key": str(p.get("state_key") or ""),
                 "legacy_choice": str(p.get("legacy_choice")
                                      or ""),
                 "v0_choice": p.get("v0_choice"),
-                "agree": bool(p.get("agree")),
+                "agree": p["agree"],
             })
         elif et == V1_EVENT:
             eligible = p.get("eligible")
@@ -319,7 +328,9 @@ def replay_policy(roots, *, snapshot=None,
                 "running_choice": str(p.get("running_choice")
                                       or ""),
                 "recorded_v1_choice": p.get("v1_choice"),
-                "recorded_agree": bool(p.get("agree")),
+                # RR38-90: the row's replay content stands on its own;
+                # only a real True is recorded agreement
+                "recorded_agree": p.get("agree") is True,
                 "eligible": ([str(m) for m in eligible]
                              if isinstance(eligible, list)
                              else []),

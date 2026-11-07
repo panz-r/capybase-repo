@@ -37855,9 +37855,14 @@ attach_brief_advisory(prompt, _brief, _window)
                     model=self.config.model.model, temperature=0.0,
                     max_tokens=64, json_mode=True)
             except Exception as exc:  # noqa: BLE001 — best-effort
+                # RR38-93: every rung-2 failure emit carries the ask's
+                # size — the census reads prompt_chars on exactly these
+                # arms, and a fill-only oversized session rendered
+                # 'prompt chars max: 0' (the misdiagnosis it exists for)
                 self.journal.emit(
                     "causal_repair_model_error",
-                    {"rung": 2, "error": str(exc)[:120]},
+                    {"rung": 2, "error": str(exc)[:120],
+                     "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return []
             import json as _json
@@ -37879,7 +37884,8 @@ attach_brief_advisory(prompt, _brief, _window)
             if not isinstance(fill, str) or not fill.strip():
                 self.journal.emit(
                     "causal_repair_model_declined",
-                    {"rung": 2, "reason": "no usable fill"},
+                    {"rung": 2, "reason": "no usable fill",
+                     "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return []
             pat = pattern_from_family(fam, fill=fill.strip())
@@ -37887,7 +37893,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 self.journal.emit(
                     "causal_repair_model_declined",
                     {"rung": 2, "reason": "the fill failed the "
-                                          "template's grammar"},
+                                          "template's grammar",
+                     "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return []
             text_file = cand_texts.get(diag.path or "", "")
@@ -37898,7 +37905,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     "causal_repair_model_declined",
                     {"rung": 2,
                      "reason": f"the filled template matched nothing "
-                               f"({_why[:80]})"},
+                               f"({_why[:80]})",
+                     "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return []
             self.journal.emit(

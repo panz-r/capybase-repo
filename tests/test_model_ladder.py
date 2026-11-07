@@ -600,3 +600,71 @@ def test_fillin_grounded_on_a_dreamed_preimage(tmp_path):
     assert apps[0].rewrites[0][0] == "out = connect('h')"
     modes = [p["mode"] for _e, p in seen if p.get("mode")]
     assert modes == ["used"]
+
+
+def test_rr38_93_rung2_emits_carry_prompt_chars(tmp_path):
+    """RR38-93: the rung-2 fill-in ladder's emits carry
+    prompt_chars — the census's prompt_chars_max sees the fill-in
+    asks (a session whose only oversized failures were fill-in asks
+    rendered 'prompt chars max: 0' — the exact misdiagnosis the
+    telemetry exists to block; the rung-2 emits were the only asks
+    without the field)."""
+    from capybase.causal_validation import Diagnostic as D
+    def_edit = CandidateEdit(id="lib.py:1-1", file="lib.py", span=(1, 1),
+                             before="def connect(host):",
+                             after="def connect(host, port):",
+                             provenance="resolver")
+    call_edit = CandidateEdit(id="caller1.py:1-1", file="caller1.py",
+                              span=(1, 1),
+                              before="out = connect('h')",
+                              after="out = connect('h', port)",
+                              provenance="resolver")
+    texts = {"lib.py": C_LIB, "caller.py": C_CALLER,
+             "caller1.py": "out = connect('h', port)\n"}
+    targets = {"lib.py": T_LIB, "caller.py": T_CALLER,
+               "caller1.py": "out = connect('h')\n"}
+    diag = D(tool="py", symbol="connect", path="caller.py", line=1,
+             message="connect() missing 1 required positional "
+                     "argument: 'port'")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[def_edit, call_edit],
+                           new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:caller.py:connect",
+                                     candidate_texts=texts)
+
+    class _Rec:
+        def __init__(self):
+            self.events = []
+
+        def emit(self, name, payload=None, **kw):
+            self.events.append((name, payload or {}))
+
+    # leg 1: the DECLINE arm — an unusable fill answer
+    orch = _orch(tmp_path, _RecordingClient(["not json at all"]))
+    rec = _Rec()
+    orch.journal = rec
+    orch._causal_model_repair(cluster, g, [diag], texts, targets)
+    declines = [p for n, p in rec.events
+                if n == "causal_repair_model_declined"
+                and p.get("rung") == 2]
+    assert declines, "the rung-2 decline must emit"
+    pc = declines[0].get("prompt_chars")
+    assert isinstance(pc, int) and pc > 300, \
+        "the fill ask's size must ride the decline (the census " \
+        "reads prompt_chars on exactly this arm)"
+
+    # leg 2: the ERROR arm — the endpoint itself fails
+    class _RaisingClient:
+        def complete(self, *a, **k):
+            raise RuntimeError("endpoint down")
+
+    orch2 = _orch(tmp_path, _RaisingClient())
+    rec2 = _Rec()
+    orch2.journal = rec2
+    orch2._causal_model_repair(cluster, g, [diag], texts, targets)
+    errors = [p for n, p in rec2.events
+              if n == "causal_repair_model_error"
+              and p.get("rung") == 2]
+    assert errors
+    pc2 = errors[0].get("prompt_chars")
+    assert isinstance(pc2, int) and pc2 > 300

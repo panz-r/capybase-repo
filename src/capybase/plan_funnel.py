@@ -256,6 +256,16 @@ def aggregate_session(session_dir: Path,
             stats.errors += 1
             continue
         ts = _parse_ts(ev.get("timestamp"))
+        if et in _COMMIT_ROW_EVENTS:
+            try:
+                _check_row_numbers(payload)
+            except (TypeError, ValueError, OverflowError):
+                # RR38-89: a wrong-typed row is an error count, never a
+                # crash — and it counts BEFORE any tally moves (no
+                # commit marked seen, no decline histogrammed), so a
+                # later honest event for the same commit still counts
+                stats.errors += 1
+                continue
         if et == "step_started":
             step_started_ts = ts
         elif et in ("step_continued", "session_completed",
@@ -359,6 +369,30 @@ def _first_tally(seen: set, payload: dict) -> bool:
         return False
     seen.add(key)
     return True
+
+
+#: The events whose payload carries the commit row's numbers.
+_COMMIT_ROW_EVENTS = frozenset({
+    "replay_plan_shadow", "replay_plan_rescued", "replay_plan_skip",
+    "replay_plan_rescue_declined"})
+
+
+def _check_row_numbers(payload: dict) -> None:
+    """RR38-89: the commit row's numbers parse BEFORE any tally moves.
+    The fold coerced them bare — int(["a", "b"]) raised TypeError,
+    int("many") ValueError, int(inf) OverflowError — past the header's
+    own "a corrupt line is an error count, never a crash" law, and a
+    raise mid-fold stranded partial tallies (the commit marked seen,
+    commits_examined bumped), deduping a later honest event away.
+    Mirrors the fold's own reads exactly; raises on anything it would."""
+    states = payload.get("states")
+    if states:
+        if not isinstance(states, dict):
+            raise TypeError("states must be a mapping")
+        for v in states.values():
+            int(v or 0)
+    elif payload.get("obligations"):
+        int(payload["obligations"] or 0)
 
 
 def _count_commit_once(payload: dict,

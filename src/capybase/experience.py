@@ -252,6 +252,12 @@ class ExperienceStore:
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
+        # RR38-87: the counted skip — sibling readers (policy_replay's
+        # unreadable, the funnel's errors) COUNT; this store returned
+        # survivors silently (support counts shrinking invisibly on
+        # the corrupt-record class the module's own tolerance claims
+        # to absorb). Reset by every load(); the last load's tally.
+        self.unreadable = 0
 
     def append(self, experience: RepairExperience) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -260,10 +266,12 @@ class ExperienceStore:
                                 ensure_ascii=False) + "\n")
 
     def load(self) -> list[RepairExperience]:
-        """Tolerant read: a corrupt line skips, never fails."""
+        """Tolerant read: a corrupt line skips, never fails — and
+        the skip COUNTS (self.unreadable)."""
         if not self.path.exists():
             return []
         out: list[RepairExperience] = []
+        self.unreadable = 0
         # RR22-38: the read is raced (exists() then read_text() — a
         # concurrent rotation/sweep unlinks between them; the RR18-54
         # law every tolerant reader in this codebase carries).
@@ -282,10 +290,13 @@ class ExperienceStore:
             try:
                 d = json.loads(line)
             except json.JSONDecodeError:
+                self.unreadable += 1
                 continue
             exp = RepairExperience.from_dict(d)
             if exp is not None:
                 out.append(exp)
+            else:
+                self.unreadable += 1
         return out
 
     @staticmethod
