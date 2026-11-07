@@ -212,34 +212,18 @@ class RehearsalReport:
 
 def _summarize_journal(journal_path: Path, report: RehearsalReport) -> None:
     """Fold the worktree session's journal into the report's steps/counts."""
-    if not journal_path.exists():
-        return
-    import json
-
-    # RR37-30: RR18-54's race tolerance — `capybase clean` force-removes
-    # every owned worktree, a live dry-run's included, and the unlink can
-    # land between exists() and read_text(); the rehearsal returns a
-    # report without the journal's steps, never a traceback (the module's
-    # own contract raises GitError ONLY on a blocking preflight failure).
-    # The decode leg joins it (errors="replace", matching every journal
-    # reader): a strict read raised UnicodeDecodeError, which the OSError
-    # tolerance does not catch. RR37-24: the line axis is PHYSICAL —
-    # splitlines() also cut at U+2028/U+2029 inside payload strings,
-    # miscounting the fold.
-    try:
-        text = journal_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return
-    for line in text.split("\n"):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        et = ev.get("event_type", "")
-        payload = ev.get("payload", {})
+    # RR38-95: the fold PROJECTS from the canonical reader (journal.py:
+    # "EVERY journal consumer projects from this one iterator — a second
+    # tolerant parser is a defect") — this was that second parser, and
+    # it skipped only JSONDecodeError: a valid-JSON non-object line
+    # ('42', '[1, 2]') or a null payload crashed the report path AFTER
+    # the billed rehearsal ran. The canonical reader carries every
+    # tolerance this fold had grown on its own (RR37-30's raced unlink
+    # and replace decode, RR37-24's physical axis) and skips wrong
+    # shapes; with_seq yields the raw envelope for step_index.
+    from capybase.journal import iter_journal_events
+    for _sid, _seq, et, payload, ev in iter_journal_events(
+            journal_path, with_seq=True):
         # RR18-58: step_index 0 is a REAL step (the first commit of
         # every rebase) — the old `or 0` + `and step_idx` guards
         # were falsy traps that dropped step 0's RehearsalStep and,

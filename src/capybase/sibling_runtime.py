@@ -48,6 +48,7 @@ import subprocess
 from dataclasses import dataclass, field
 
 from capybase.lookahead import plumbing_env
+from capybase.materialization import blob_in_tree as _in_tree
 from capybase.materialization import read_blob
 from capybase.sibling_evidence import (
     LADDER_GENERALIZED,
@@ -139,25 +140,6 @@ def _decode(raw: bytes) -> "tuple[str, str]":
     if b"\x00" in raw:
         return P_BINARY, ""
     return P_MINED, raw.decode("utf-8", "surrogateescape")
-
-
-def _in_tree(repo, rev: str, path: str) -> bool:
-    """True when the path HAS a BLOB entry in the rev's tree (ls-tree
-    reads the TREE only — a present-but-unreadable blob still lists).
-    The absent/failed disambiguator: a failed read of a blob the tree
-    still names is a READ FAILURE, never a fabricated empty side.
-    RR22-21: gitlinks (160000 — submodules; git show refuses them,
-    live-probed: 'fatal: bad object', rc 128) and trees (040000) are
-    NOT blobs — counting them here reported every submodule bump as a
-    phantom read failure in the census."""
-    r = subprocess.run(
-        ["git", "-C", str(repo), "ls-tree", rev, "--", path],
-        capture_output=True, check=False, env=plumbing_env())
-    if r.returncode != 0 or not r.stdout.strip():
-        return False
-    # <mode> SP <type> SP <hash> TAB <path> — the MODE names the kind
-    mode = r.stdout.split(b"\t", 1)[0].split(b" ")[0]
-    return mode in (b"100644", b"100755", b"120000")
 
 
 def _read_side(repo, rev: str, path: str) -> "tuple[str, str]":

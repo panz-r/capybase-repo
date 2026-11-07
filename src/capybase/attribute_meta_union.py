@@ -478,6 +478,24 @@ def _try_union_one_attribute(
             add = [f"{trait_indent}{raw.strip()},{_nl}"
                    for raw in _split_meta_items(m_miss0.group(3))
                    if raw.strip() in new_traits]
+            # RR38-98: the inserted lines are comma-terminated, but the
+            # block's own LAST item line need not be (rustfmt writes
+            # the trailing comma; a hand-written block may not) —
+            # appending after a bare `Clone` emitted `Clone` then
+            # `Serialize,`, an invalid meta list certified APPLIED
+            # (local_validity checks bracket balance only). The last
+            # item line gains its comma before any trailing // comment,
+            # its own line ending kept.
+            if add:
+                for _k in range(_closer - 1, i, -1):
+                    _body = lines[_k].rstrip("\r\n")
+                    _code = _body.split("//", 1)[0].rstrip()
+                    if not _code:
+                        continue          # blank or comment-only line
+                    if not _code.endswith(","):
+                        lines[_k] = (_code + "," + _body[len(_code):]
+                                     + lines[_k][len(_body):])
+                    break
             lines[_closer:_closer] = add
             return lines
         # RR15-35: the CANDIDATE leg of RR13-15's law — the loose

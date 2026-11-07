@@ -89,6 +89,27 @@ def read_blob(repo, rev, path):
     return r.stdout if r.returncode == 0 else None
 
 
+def blob_in_tree(repo, rev: str, path: str) -> bool:
+    """True when the path HAS a BLOB entry in the rev's tree (ls-tree
+    reads the TREE only — a present-but-unreadable blob still lists).
+    The absent/failed disambiguator: a failed read of a blob the tree
+    still names is a READ FAILURE, never a fabricated empty side.
+    RR22-21: gitlinks (160000 — submodules; git show refuses them,
+    live-probed: 'fatal: bad object', rc 128) and trees (040000) are
+    NOT blobs — counting them here reported every submodule bump as a
+    phantom read failure in the census. Lives beside read_blob (moved
+    from sibling_runtime for RR38-94): every caller that must tell a
+    deleted path from a failed read uses this one test."""
+    r = subprocess.run(
+        ["git", "-C", str(repo), "ls-tree", rev, "--", path],
+        capture_output=True, check=False, env=plumbing_env())
+    if r.returncode != 0 or not r.stdout.strip():
+        return False
+    # <mode> SP <type> SP <hash> TAB <path> — the MODE names the kind
+    mode = r.stdout.split(b"\t", 1)[0].split(b" ")[0]
+    return mode in (b"100644", b"100755", b"120000")
+
+
 def blob_bytes(repo, rev, path):
     """A path's blob BYTES at a commit — b'' when the read fails
     in ANY way (a deleted path IS the empty content; a show
@@ -274,7 +295,35 @@ def verify_anchor(source_repo, merge_sha: str,
     rep_b = _case_bytes(replayed_text)
     sides = {}
     for parent in parents:
-        content = blob_bytes(source_repo, parent, case_path)
+        # RR38-94: a FAILED read is not an empty side — blob_bytes
+        # folds both into b"", and a pruned parent blob then matched an
+        # empty case side and read 'verified' with a parent whose
+        # content was never read (its own docstring routes callers
+        # whose absent/failed distinction carries evidence through
+        # read_blob). An ABSENT path stays the honest empty side (the
+        # delete-vs-rewrite class); a path the tree names but the read
+        # cannot produce refuses by name.
+        content = read_blob(source_repo, parent, case_path)
+        if content is None:
+            # absence is only TRUE absence when the tree itself lists
+            # cleanly — a pruned TREE object fails ls-tree too, and
+            # read as "absent" it re-armed the same false verification
+            if _git(source_repo, "ls-tree", parent, "--",
+                    case_path).returncode != 0:
+                check.reason = (
+                    f"the anchor's parent {parent[:12]} cannot list "
+                    f"{case_path} (its tree cannot be read) — a "
+                    "missing object (shallow or partial clone), not a "
+                    "side mismatch")
+                return check
+            if blob_in_tree(source_repo, parent, case_path):
+                check.reason = (
+                    f"the anchor's parent {parent[:12]} names "
+                    f"{case_path} but its blob cannot be read — a "
+                    "missing object (shallow or partial clone), not a "
+                    "side mismatch")
+                return check
+            content = b""
         if content == cur_b:
             sides["upstream"] = parent
         elif content == rep_b:

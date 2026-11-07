@@ -1070,7 +1070,7 @@ class JuryPipelineMixin:
         """
         if budget <= 0 or not seeds:
             return None
-        for _ in range(budget):
+        for attempt in range(budget):
             outcome = self._run_comment_pass(
                 path, buffer, accepted, original, units, language,
                 seeds=seeds,
@@ -1078,6 +1078,24 @@ class JuryPipelineMixin:
             if outcome is None:
                 return None
             if outcome.succeeded:
+                # RR38-96: "succeeded" means the deterministic comment
+                # verifiers passed — the jury's semantic objection rode
+                # the prompt only, and nothing re-adjudicated it. The
+                # discharge is journaled for what it is (acknowledged,
+                # NOT verified; advisory, so the dry-run summary surfaces
+                # it) instead of passing as an objection addressed.
+                self.journal.emit(
+                    "jury_counterexample_discharged",
+                    {"advisory": True, "verified": False,
+                     "status": "acknowledged_not_verified",
+                     "lineage_ids": [getattr(s, "lineage_id", "")
+                                     for s in seeds],
+                     "attempt": attempt + 1,
+                     "reason": "the comment pass's deterministic "
+                               "verifiers passed; the jury objection "
+                               "was not re-adjudicated"},
+                    step_index=self.step, path=path,
+                )
                 return outcome.buffer
             # Did the seeds get addressed? If the new failures differ from the
             # seeds, progress was made; loop again. If they're identical, stop

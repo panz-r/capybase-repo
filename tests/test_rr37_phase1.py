@@ -656,22 +656,30 @@ def test_rr37_28_artifact_write_fsyncs_then_replaces_and_cleans(tmp_path,
     assert not list(paths.final.glob(".*.tmp"))
 
 
-def test_rr37_30_a_swept_or_undecodable_journal_folds_as_absent(tmp_path):
+def test_rr37_30_a_swept_or_undecodable_journal_folds_as_absent(
+        tmp_path, monkeypatch):
     """Red pre-fix: clean's worktree removal races exists()/read_text()
     (FileNotFoundError out of the rehearsal) and the STRICT read raised
     UnicodeDecodeError, which the OSError tolerance does not catch."""
+    from pathlib import Path
     from capybase.dryrun import RehearsalReport, _summarize_journal
     report = RehearsalReport()
     gone = tmp_path / "journal.jsonl"
     gone.write_text("{}\n", encoding="utf-8")
+    # RR38-95 MOVED SEAT: the fold projects from iter_journal_events
+    # (Path-typed), so the race is simulated on a REAL path whose read
+    # is taken away between the canonical reader's is_file() and its
+    # read_text() — the duck-typed stub this leg used fit only the old
+    # hand-rolled parser's exists()/read_text() calls.
+    _real_read = Path.read_text
 
-    class _Vanishing:
-        def exists(self):
-            return True
-
-        def read_text(self, **kw):
+    def _vanish(self, *a, **kw):
+        if self == gone:
             raise FileNotFoundError(str(gone))
-    _summarize_journal(_Vanishing(), report)      # pre-fix: raises
+        return _real_read(self, *a, **kw)
+    monkeypatch.setattr(Path, "read_text", _vanish)
+    _summarize_journal(gone, report)              # pre-fix: raises
+    monkeypatch.undo()
     assert report.steps == []
     bad = tmp_path / "bad-journal.jsonl"
     bad.write_bytes(b'{"event_type": "step_started", "step_index": 0,'

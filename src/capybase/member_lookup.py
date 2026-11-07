@@ -800,20 +800,29 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
     never before them, they must head the file), i.e. before the
     first real item line. Deduplicated (an identical use line is
     never re-added). None when nothing to insert."""
-    if not use_line or use_line in whole:
+    if not use_line:
         return None
-    # RR24-44: the inserted use speaks the FILE's convention (both
-    # insertion paths — after the block, or after the meta region).
-    crlf = "\r\n" in whole
-    use_entry = use_line + ("\r" if crlf else "")
-    lines = whole.split("\n")
     # RR17-40: braces inside strings/comments never nest — mask the
     # WHOLE text once (length-preserving, raw-string-aware) and both
     # count and DETECT on the masked lines: an unbalanced brace in a
     # literal ('let s = "{";') used to skew depth permanently and
     # suppress every later use, and a 'use' inside a string or a
     # commented-out '//' line used to count as an import item.
-    masked = _mask_strings_and_comments(whole, "rust").split("\n")
+    masked_whole = _mask_strings_and_comments(whole, "rust")
+    # RR38-99: the dedup binds on the MASKED text too (RR31-20's own
+    # law, one function up) — the raw substring test let a
+    # commented-out or quoted copy of the line suppress the genuine
+    # insert. A use line carries no string or comment, so a real
+    # occurrence survives the mask verbatim (an existing `pub use`
+    # of the same path still dedups); only the false matches blank.
+    if use_line in masked_whole:
+        return None
+    # RR24-44: the inserted use speaks the FILE's convention (both
+    # insertion paths — after the block, or after the meta region).
+    crlf = "\r\n" in whole
+    use_entry = use_line + ("\r" if crlf else "")
+    lines = whole.split("\n")
+    masked = masked_whole.split("\n")
     last_use = -1
     depth = 0
     in_use_block = False
@@ -845,11 +854,32 @@ def apply_use_line(whole: str, use_line: str) -> "str | None":
     # (the S30-114b review: inserting between #[derive(Debug)]
     # and its struct orphans the attribute — broken output)
     insert_at = 0
-    for i, ln in enumerate(lines):
-        stripped = ln.lstrip()
+    i = 0
+    while i < len(lines):
+        stripped = lines[i].lstrip()
+        if stripped.startswith("#!["):
+            # RR38-100: an inner attribute may SPAN lines
+            # (`#![allow(` ... `)]`, or a doc string carrying a
+            # newline) — the region runs through its closing ']' on
+            # the MASKED view (the last_use walk's own machinery: a
+            # bracket inside a string never counts); the line-shape
+            # scan put the insert on the line after the OPENER,
+            # inside the attribute. An attribute that never closes
+            # has no safe seat — decline.
+            depth = 0
+            j = i
+            while j < len(lines):
+                depth += masked[j].count("[") - masked[j].count("]")
+                if depth <= 0:
+                    break
+                j += 1
+            if depth > 0:
+                return None
+            insert_at = i = j + 1
+            continue
         if (stripped.startswith("//!") or stripped.startswith("//")
-                or stripped.startswith("#![") or not stripped):
-            insert_at = i + 1
+                or not stripped):
+            insert_at = i = i + 1
             continue
         break
     out = lines[:insert_at] + [use_entry] + lines[insert_at:]

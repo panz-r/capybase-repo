@@ -172,10 +172,11 @@ def attribute(path, *, producers: list | None = None) -> dict:
     # instead of letting the producer scan decide silently.
     unresolved_key_decisions: set[int] = set()
 
-    def _touched(producer: str) -> int:
-        # how many decisions' input claims this producer's records
-        # attach to — "support" implies consumption; records no
-        # decision reads are unconsumed, not redundant
+    def _touched(producer: str) -> "list[int]":
+        # WHICH decisions' input claims this producer's records attach
+        # to (indices into `decisions`) — "support" implies
+        # consumption; records no decision reads are unconsumed, not
+        # redundant
         producer_records = set()
         for et, payload in events:
             if et != EVENT_EVIDENCE_OBSERVED or not isinstance(
@@ -191,8 +192,8 @@ def attribute(path, *, producers: list | None = None) -> dict:
             if str(rec.get("producer") or "") != producer:
                 continue
             producer_records.add(rid)
-        touched = 0
-        for dec in decisions:
+        touched: "list[int]" = []
+        for di, dec in enumerate(decisions):
             # RR24-66: string-form keys ('P|S|O', legacy or
             # cross-fabric) are NOT iterables of parts — tuple(k)
             # shredded them into CHARACTERS and tuple(c) in keys
@@ -244,7 +245,7 @@ def attribute(path, *, producers: list | None = None) -> dict:
                         return False
                 if any(_matches(c)
                        for c in payload.get("claims") or ()):
-                    touched += 1
+                    touched.append(di)
                     break
         return touched
 
@@ -261,6 +262,12 @@ def attribute(path, *, producers: list | None = None) -> dict:
         # RR34-12: decisions the producer scan skipped WHOLE — their
         # keys did not parse (the shared parse_claim_keys law).
         "unresolved_key_decisions": len(unresolved_key_decisions),
+        # RR38-103: decisions the base never re-derived (an unknown
+        # policy, unparseable keys, a policy execution error) — no
+        # counterfactual verdict may rest on them, and the count is
+        # NAMED (the unresolved_key_decisions spelling).
+        "untested_decisions": sum(1 for b in base
+                                  if b["result"] is None),
         "producers": [],
     }
     flips_by_producer: dict[str, set[int]] = {}
@@ -288,7 +295,16 @@ def attribute(path, *, producers: list | None = None) -> dict:
                     "rule": d["result"][1]})
                 flips_by_producer.setdefault(
                     producer, set()).add(i)
-        touched = _touched(producer)
+        touched_idx = _touched(producer)
+        touched = len(touched_idx)
+        # RR38-103: RR19-70's law past its all-unknown corner — a
+        # consuming decision computed on neither side reads "no flip"
+        # by construction (None pairs are skipped above), so the
+        # redundancy verdict demands that EVERY consuming decision was
+        # actually re-derived; the untested ones are disclosed.
+        untested = sum(1 for i in touched_idx
+                       if base[i]["result"] is None
+                       or derived[i]["result"] is None)
         report["producers"].append({
             "producer": producer,
             # RR30-33: admission-bound count — 0 for a fabric-skipped
@@ -296,9 +312,11 @@ def attribute(path, *, producers: list | None = None) -> dict:
             "records": observed.get(producer, 0),
             "decisions_consuming": touched,
             "decisions_changed": len(flips),
+            "decisions_untested": untested,
             "flips": flips[:20],
             "redundant_support": (not flips and touched > 0
-                                  and baseline_agreed),
+                                  and baseline_agreed
+                                  and untested == 0),
             "unconsumed": touched == 0,
         })
     # uniqueness: a decision is this producer's UNIQUE contribution
@@ -327,6 +345,11 @@ def render_attribution(report: dict) -> str:
                      "record(s) skipped by the fabric replay "
                      "(undeclared claims / malformed records) — "
                      "not counted as any producer's support")
+    if report.get("untested_decisions"):
+        lines.append(f"  ! {report['untested_decisions']} decision(s) "
+                     "were never counterfactually re-derived (unknown "
+                     "policy / unresolved keys / policy error) — no "
+                     "redundancy verdict rests on them")
     if not report["baseline_agreed"]:
         lines.append("  ! the full-fabric replay diverges from the "
                      "recorded decisions —")
@@ -343,6 +366,9 @@ def render_attribution(report: dict) -> str:
                      f"   unique: {e['unique_wins']}"
                      f"   redundant support: "
                      f"{'yes' if e['redundant_support'] else 'no'}")
+        if e.get("decisions_untested"):
+            lines.append(f"    untested: {e['decisions_untested']} "
+                         "consuming decision(s) — redundancy withheld")
         for f in e["flips"][:8]:
             lines.append(f"      ~ {f['policy']}: {f['from']} -> "
                          f"{f['to']} ({f['rule']})")

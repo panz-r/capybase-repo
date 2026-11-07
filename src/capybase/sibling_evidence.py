@@ -711,8 +711,22 @@ def _call_blocks(lines: list) -> list:
     # quotes; '#' comments ride the default lexer, '//' comments
     # are the documented residual.
     from capybase.adapters.string_lexer import blank_strings_and_comments
-    masked = blank_strings_and_comments(
-        "".join(lines)).splitlines(keepends=True)
+    # RR38-97: the masked view is sliced at the RAW lines' own offsets
+    # (the mask is length-preserving) — re-splitting the masked text
+    # on its own axis lost every break a blanked in-string separator
+    # carried (U+2028, \x0c inside a literal), shifting every later
+    # index: call blocks silently erased, or an IndexError out of the
+    # miner when the masked view came up short. A mask that is not
+    # length-preserving falls back to the raw lines (no counts shift).
+    joined = "".join(lines)
+    masked_text = blank_strings_and_comments(joined)
+    if len(masked_text) == len(joined):
+        masked, pos = [], 0
+        for ln in lines:
+            masked.append(masked_text[pos:pos + len(ln)])
+            pos += len(ln)
+    else:
+        masked = list(lines)
     for idx, ln in enumerate(lines):
         if depth == 0:
             m = _CALL_BLOCK_HEAD.match(ln)
