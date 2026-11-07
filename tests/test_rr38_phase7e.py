@@ -389,3 +389,57 @@ class TestRR38_100MultilineInnerAttribute:
         assert apply_use_line(
             "#![allow(dead_code)]\n\nfn main() {}\n", _USE) == (
             "#![allow(dead_code)]\n\n" + _USE + "\nfn main() {}\n")
+
+
+class TestRR38_22NestedContainerScope:
+    """The candidate-side collision scan bound the FIRST container head
+    above the close (no depth, no mask): a nested `mod` hijacked the
+    scope — the destination's direct child went unchecked (a duplicate
+    inserted certified APPLIED) and the nested module's own interior
+    was over-flagged (valid resolves declined)."""
+
+    _OTHER = ("mod foo {\n"
+              "    fn helper() {\n"
+              "        1\n"
+              "    }\n"
+              "}\n")
+
+    def _union(self, cand):
+        from capybase.change_accounting import BranchObligation
+        from capybase.keyed_item_union import propose_keyed_item_union
+        return propose_keyed_item_union(
+            cand, [BranchObligation(
+                line="    fn helper() {", channel="code",
+                status="MISSING", side="replayed",
+                operation="added", exclusive=False)],
+            other_side_text=self._OTHER)
+
+    def test_a_direct_child_collides_despite_the_nested_mod(self):
+        r = self._union(
+            "mod foo {\n"
+            "    fn helper() {}\n"
+            "    mod bar {\n"
+            "        fn other() {}\n"
+            "    }\n"
+            "}\n")
+        assert r.status != "APPLIED"
+        assert r.text.count("fn helper") == 1
+
+    def test_a_nested_module_is_a_different_path(self):
+        """`fn helper` only inside `mod bar` — the old scan flagged the
+        inner interior and declined a valid resolve."""
+        r = self._union(
+            "mod foo {\n"
+            "    fn keep() {}\n"
+            "    mod bar {\n"
+            "        fn helper() {}\n"
+            "    }\n"
+            "}\n")
+        assert r.status == "APPLIED"
+        assert r.text.count("fn helper") == 2   # bar's own + the new one
+
+    def test_the_flat_container_still_inserts(self):
+        """Control: no helper anywhere in the destination."""
+        r = self._union("mod foo {\n    fn keep() {}\n}\n")
+        assert r.status == "APPLIED"
+        assert r.text.count("fn helper") == 1

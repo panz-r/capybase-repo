@@ -172,32 +172,58 @@ def _item_codec():
                     if _item_name(cand[k]) == item_name_str:
                         return None  # duplicate top-level definition
             else:
-                container_start = 0
-                # RR15-34: a container head is matched by
-                # _CONTAINER_HEAD_RE, not by _is_rust_item — an
-                # `impl` block declares no name, so the item regex
-                # never matched it and the backward scan fell
-                # through to line 0 for EVERY impl destination,
-                # filing scope-qualified collisions against
-                # unrelated earlier containers (Config::new vs a
-                # new() added to impl Client).
+                # RR38-22: the container whose depth BRACKETS the
+                # insertion point, on MASKED lines (the other-side
+                # twin's own machinery in _find_destination_container
+                # — RR-N-44's depth scan, RR22-14's mask). The old
+                # first-head backward scan bound the NEAREST header
+                # regardless of closures: an ordinary nested `mod`
+                # hijacked it, the destination's direct children went
+                # unchecked (a duplicate definition inserted,
+                # certified APPLIED — E0428 downstream) and the inner
+                # module's interior was over-flagged (valid resolves
+                # declined). RR15-34's head-regex law rides (an
+                # `impl` head still matches — it declares no item
+                # name); a header that never brackets the insertion
+                # point falls to the whole-range check below.
+                from capybase.adapters.string_lexer import \
+                    blank_strings_and_comments
+                _masked = blank_strings_and_comments(
+                    text, "rust").split("\n")
+
+                def _mline(k):
+                    return _masked[k] if k < len(_masked) else cand[k]
+
+                depth = 0
+                container_start = None
                 for k in range(container_close_line - 1, -1, -1):
-                    if _CONTAINER_HEAD_RE.match(cand[k].strip()):
+                    depth -= _mline(k).count("}") - _mline(k).count("{")
+                    if depth > 0 and _CONTAINER_HEAD_RE.match(
+                            cand[k].strip()):
                         container_start = k
                         break
-                for k in range(container_start, container_close_line):
-                    if _item_name(cand[k]) == item_name_str:
-                        return None  # genuine collision in the dest
-                # File-level destination (no container header found):
-                # the collision scope is the WHOLE remaining file
-                # above the insert point — a same-named top-level
-                # item anywhere is a collision.
-                if container_start == 0 and not any(
-                        _CONTAINER_HEAD_RE.match(cand[k].strip())
-                        for k in range(0, container_close_line)):
+                if container_start is None:
+                    # no header brackets the insertion point — the
+                    # conservative whole-range scope (any same-named
+                    # item above the insert is a collision)
                     for k in range(0, container_close_line):
                         if _item_name(cand[k]) == item_name_str:
                             return None
+                else:
+                    # the destination's DIRECT children only: items at
+                    # the container's own depth — a nested module's
+                    # same-named item is a DIFFERENT path
+                    # (foo::bar::helper != foo::helper), never a
+                    # collision
+                    running = (_mline(container_start).count("{")
+                               - _mline(container_start).count("}"))
+                    for k in range(container_start + 1,
+                                   container_close_line):
+                        if running == 1 and _item_name(
+                                cand[k]) == item_name_str:
+                            return None  # genuine collision in the dest
+                        running += (_mline(k).count("{")
+                                    - _mline(k).count("}"))
 
             # Extract the full item subtree from the other side.
             item_subtree = _extract_item_subtree(context, item)
