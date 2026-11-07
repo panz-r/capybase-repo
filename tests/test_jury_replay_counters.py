@@ -72,7 +72,8 @@ def test_rr24_76_the_invariant_counters_actually_count(tmp_path):
     sess2 = _rr24_76_session(tmp_path / "ok")
     fcp = _find_one("frozen_code/*.txt",
                     sess2 / "comment_artifacts")
-    fp = _compute_fingerprint(fcp, _detect_lang(fcp.read_text(), "case"))
+    # RR38-06: _detect_lang dropped its unused case_id hint
+    fp = _compute_fingerprint(fcp, _detect_lang(fcp.read_text()))
     res2 = replay_session("case", "s1",
                           _rr24_76_session(tmp_path / "ok2",
                                            enforce_fp=fp))

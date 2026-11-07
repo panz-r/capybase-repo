@@ -82,6 +82,17 @@ def _load_json(path: Path) -> Any:
         return json.load(fh)
 
 
+def _load_json_tolerant(path: Path) -> tuple[Any, bool]:
+    """RF-749/RR38-05: the ONE tolerant artifact reader (the module's
+    own corrupt-artifact doctrine — a truncated mid-write artifact, a
+    raced cleanup, a non-UTF-8 body — reads ``(None, False)`` and the
+    caller NAMES the skip, never crashes the corpus replay)."""
+    try:
+        return _load_json(path), True
+    except Exception:  # noqa: BLE001 — corrupt artifact
+        return None, False
+
+
 def _find_one(glob_pattern: str, base: Path) -> Path | None:
     """Return the first file matching ``glob_pattern`` under ``base``, or None.
 
@@ -207,16 +218,18 @@ def _compute_fingerprint(frozen_code_path: Path, lang: str = "python") -> str:
     return hashlib.sha256(tokens.encode()).hexdigest()[:16]
 
 
-def _detect_lang(code: str, case_id: str = "") -> str:
+def _detect_lang(code: str) -> str:
     """Detect the language of a frozen-code buffer for executable-tokenization.
 
     The replay harness must tokenize candidate_before/after + frozen_code with
     the CORRECT language, or the executable-token invariant check produces false
     mismatches (e.g. computing Rust tokens with the Python lexer mangles ``//``
     comments + ``fn`` keywords). The flight artifacts don't carry an explicit
-    language field, so we detect from content heuristics (+ the case_id hint,
-    which encodes the dataset but not the language). Falls back to "python"
-    only when no signal is found (the historical default).
+    language field, so we detect from content heuristics. Falls back to "python"
+    only when no signal is found (the historical default). RR38-06: detect
+    ONCE per session from the frozen code — never per buffer, whose COMMENT
+    lines a lawful pass may rewrite (the old ``case_id`` hint encoded the
+    dataset, never the language — dropped unused).
     """
     if not code:
         return "python"
@@ -272,6 +285,9 @@ class ReplayResult:
     evidence_ref_violations: int = 0
     skipped: bool = False
     skip_reason: str = ""
+    # RR38-05: corrupt verdict artifacts this session SKIPPED by name
+    # (the module's own doctrine — never silent, never fatal).
+    corrupt_artifacts: list[str] = field(default_factory=list)
     # The aggregate recorded route (from the brief golden) vs reconstructed.
     recorded_routes: dict[str, int] = field(default_factory=dict)
     reconstructed_routes: dict[str, int] = field(default_factory=dict)
@@ -434,7 +450,7 @@ def replay_session(
     # Detect the language from the frozen code so executable tokens are computed
     # with the correct lexer (a Rust corpus tokenized as Python produces false
     # fingerprint mismatches). Falls back to python when undetectable.
-    lang = _detect_lang(frozen_code, case_id)
+    lang = _detect_lang(frozen_code)
     frozen_fingerprint = ""
     if frozen_code_path:
         frozen_fingerprint = _compute_fingerprint(frozen_code_path, lang)
@@ -465,7 +481,14 @@ def replay_session(
     router = EnforcementRouter(enable_code_reopen=enable_code_reopen)
 
     for vfp in verdict_files:
-        verdict_data = _load_json(vfp)
+        # RR38-05: per-file tolerant load — one truncated artifact
+        # used to detonate the whole corpus replay (its report — the
+        # harness's reason to exist — lost to a corrupt file the
+        # module's own doctrine says to skip-and-name).
+        verdict_data, _ok = _load_json_tolerant(vfp)
+        if not _ok or not isinstance(verdict_data, dict):
+            result.corrupt_artifacts.append(vfp.name)
+            continue
         claim = _reconstruct_claim(verdict_data)
         c_verdict = _reconstruct_verdict(
             verdict_data.get("contradiction_verdict"), "contradiction")
@@ -572,7 +595,13 @@ def _replay_hashes(
         return hashes
     ledger_lineage_ids = {getattr(e, "lineage_id", "") for e in full_ledger}
     for vfp in sorted(verdict_dir.glob("*.json")):
-        verdict_data = _load_json(vfp)
+        # RR38-05: the same per-file tolerance as the main loop — a
+        # corrupt artifact skips here too (it already skated past the
+        # first pass as a named skip; the idempotency leg must not
+        # crash on the re-read of the same dir).
+        verdict_data, _ok = _load_json_tolerant(vfp)
+        if not _ok or not isinstance(verdict_data, dict):
+            continue
         claim = _reconstruct_claim(verdict_data)
         c_verdict = _reconstruct_verdict(
             verdict_data.get("contradiction_verdict"), "contradiction")
@@ -621,8 +650,11 @@ def replay_corpus(
 
     if not manifest_path.is_file():
         return report
-    manifest = _load_json(manifest_path)
-    if not isinstance(manifest, list):
+    # RR38-05 (RF-749): the manifest seat rides the tolerant reader —
+    # a truncated manifest returns the (partial) report instead of a
+    # traceback out of the CLI's exit gate.
+    manifest, _ok = _load_json_tolerant(manifest_path)
+    if not _ok or not isinstance(manifest, list):
         return report
 
     all_reconstructed: dict[str, int] = {}
@@ -734,14 +766,27 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
             # change keeps every before stream exactly once among the
             # after streams; an executable change or an added/removed
             # buffer breaks it).
+            # RR38-06: the language is detected ONCE PER SESSION,
+            # from the FROZEN code (self-consistent within a replay) —
+            # the old per-buffer detection derived it from the very
+            # lines a comment-only pass may rewrite, so one buffer's
+            # before and after classified under DIFFERENT lexers and
+            # the multiset compare false-failed the canary on a
+            # LAWFUL comment-only change (a python comment naming rust
+            # idioms — realistic in a polyglot corpus this product
+            # rebases). No frozen artifact → the historical python
+            # default.
+            _fc = _find_one("frozen_code/*.txt", ca)
+            _lang = (_detect_lang(_fc.read_text("utf-8"))
+                     if _fc is not None else "python")
+
             def _token_streams(d: Path):
                 streams = []
                 for f in d.glob("*.txt"):
                     try:
                         text = f.read_text("utf-8")
-                        lang = _detect_lang(text, case_dir.name)
                         streams.append(
-                            tuple(_executable_tokens(text, lang)))
+                            tuple(_executable_tokens(text, _lang)))
                     except Exception:  # noqa: BLE001 — advisory
                         continue
                 return sorted(streams)

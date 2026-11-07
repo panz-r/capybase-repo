@@ -273,8 +273,17 @@ def evaluate_jury(
         # Extract the effective verdict from the decision's reason (shadow mode
         # wraps it). Map routes to verdict-equivalents for comparison.
         actual = _route_to_verdict(decision.route, c_verdict, p_verdict)
-        disagreed = ((c_verdict.verdict == "SUPPORTED")
-                     != (p_verdict.verdict == "SUPPORTED"))
+        # RR38-04: the jurors' None is the DESIGNED abstain (a garbled
+        # verdict schema — the prompt-regression shape this benchmark
+        # exists to catch), returned not raised, so neither per-case
+        # try fires; the deref sat outside them and one abstaining
+        # case killed the whole run. An abstain folds into
+        # not-SUPPORTED for the disagreement flag (the same fold
+        # _route_to_verdict applies to the verdict itself).
+        disagreed = ((getattr(c_verdict, "verdict", None)
+                      == "SUPPORTED")
+                     != (getattr(p_verdict, "verdict", None)
+                         == "SUPPORTED"))
         correct = _verdict_matches(case.expected_verdict, actual)
         results.append(MutationResult(
             case_id=case.id, expected=case.expected_verdict,
