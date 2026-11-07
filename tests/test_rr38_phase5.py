@@ -698,3 +698,127 @@ def test_rr38_42_rewriter_matches_the_attestation_boundary_class():
     _n2, c2 = _rewrite_identifier(t2, "operator", "op",
                                   target_lines={1}, language="cpp")
     assert c2 == []
+
+
+# ── RR38-35 (the open leg): common-span factoring splices CODE ─────────
+
+def _rr38_35_resolve(repo, shared_line):
+    """Drive the real factoring seat (_resolve_unit) on a rust unit whose
+    prompt sides are separator-projected and deferred-masked — the
+    defaults the orchestrator passes — and return the stash plus the raw
+    current side."""
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.adapters.separator_projection import project_separators
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    common = "".join(f"    let shared_{i:03d} = {i};\n" for i in range(80))
+    common = common.replace("    let shared_020 = 20;\n",
+                            f"    {shared_line}\n")
+    cur_t = "fn f() {\n    let top = 1;\n" + common + "    let bottom = 2;\n}\n"
+    rep_t = "fn f() {\n    let top = 3;\n" + common + "    let bottom = 4;\n}\n"
+    base_t = "fn f() {\n    let top = 0;\n" + common + "    let bottom = 0;\n}\n"
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.model.samples = 1
+    cfg.model.enable_self_consistency = False
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.validation.enable_per_unit_syntax_check = False
+    cfg.features.structural_resolution = False
+    cfg.features.combination_search = False
+    cfg.future.enable_source_portfolio = False
+    cfg.future.enable_common_span_factoring = True
+
+    class _Garbage:
+        def complete(self, messages, **kw):
+            return LLMResponse(text="garbage — the parse may fail")
+
+    engine = ResolutionEngine(cfg.model, client=_Garbage())
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
+                        out=lambda *_a, **_k: None)
+    orch.step = 1
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="lib.rs", language="rust",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base_t),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur_t),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep_t),
+        original_worktree_text=cur_t,
+        marker_span=(0, cur_t.count("\n") - 1))
+    unit.structural_metadata["diff3_refined"] = {
+        "current": cur_t, "base": base_t, "replayed": rep_t}
+    unit.structural_metadata["diff3_projected"] = {
+        k: project_separators(v, "rust")
+        for k, v in (("current", cur_t), ("base", base_t),
+                     ("replayed", rep_t))}
+    orch._resolve_unit(unit, max_retries=0)
+    return unit.structural_metadata.get("_common_span_factoring"), cur_t
+
+
+def test_rr38_35_a_dense_shared_line_round_trips(repo):
+    """Red pre-fix: the spans were built from the separator-PROJECTED
+    prompt sides, so expanding a keep-current answer spliced the dense
+    shared line back as separator fragments on separate physical lines
+    (the R29-F3 style corruption of unconflicted code)."""
+    from capybase.common_spans import expand_factored_resolution
+    line = "let v = f(g(h(i, j), k), m);"
+    stash, cur_t = _rr38_35_resolve(repo, line)
+    assert stash is not None, "the unit must factor"
+    out = expand_factored_resolution(stash["rendered_cur"], stash["spans"])
+    assert out == cur_t
+    assert f"    {line}\n" in out
+
+
+def test_rr38_35_a_deferred_comment_round_trips_and_stays_hidden(repo):
+    """Red pre-fix: the deferred-comment mask was applied before
+    factoring, so the span carried the BLANKED comment into the file (a
+    line no separator rejoin can recover). The mask is a display
+    concern: the model still never sees the comment."""
+    from capybase.common_spans import expand_factored_resolution
+    line = "let retries = 3; // tuned under load during the q3 incident"
+    stash, cur_t = _rr38_35_resolve(repo, line)
+    assert stash is not None
+    assert expand_factored_resolution(
+        stash["rendered_cur"], stash["spans"]) == cur_t
+    assert any("tuned under load" in s for s in stash["spans"])
+    for side in ("rendered_cur", "rendered_base", "rendered_rep"):
+        assert "tuned under load" not in stash[side]
+
+
+def _rr38_35_candidate(prompt_version):
+    import json
+    from types import SimpleNamespace as NS
+    from capybase.resolution_engine import ResolutionEngine
+    eng = ResolutionEngine.__new__(ResolutionEngine)
+    eng.config = NS(model="m")
+    # the answer is a genuine multi-line call; the sides also carry the
+    # one-line form, so a separator rejoin would collapse it
+    cur = "x = 1\nfoo(x)\nfoo(\nx)\n"
+    unit = NS(unit_id="u", language="rust",
+              current=NS(text=cur), replayed=NS(text=cur),
+              base=NS(text=cur), structural_metadata={
+                  "diff3_projected": {"current": cur, "base": cur,
+                                      "replayed": cur},
+                  "_common_span_factoring": {"spans": ["foo(\nx)"]}})
+    text = "@A1" if "#f" in prompt_version else "foo(\nx)"
+    resp = NS(text=json.dumps({"resolved_text": text,
+                               "explanation": "e"}),
+              finish_reason="stop", raw={}, mean_token_entropy=0.0)
+    return eng._candidate_from_response(unit, prompt_version, resp)
+
+
+def test_rr38_35_a_factored_answer_is_not_rejoined():
+    """Red pre-fix: a factored prompt renders the CODE sides, so its
+    answer carries no separator echo — the rejoin could only collapse a
+    genuine multi-line construct whose pieces concatenate to a real line
+    elsewhere."""
+    assert _rr38_35_candidate("v1#f").resolved_text == "foo(\nx)"
+
+
+def test_rr38_35_an_unfactored_echo_still_rejoins():
+    """Control: R29-F3's rejoin still serves projected (unfactored)
+    prompts."""
+    assert _rr38_35_candidate("v1").resolved_text == "foo(x)"

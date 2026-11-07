@@ -30157,10 +30157,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 and "_common_span_factoring" not in unit.structural_metadata
                 and "_common_span_protocol_failed"
                 not in unit.structural_metadata):
-            from capybase.resolution_engine import _prompt_sides
-            from capybase.common_spans import factor_common_spans
-            cur_t, base_t, rep_t = _prompt_sides(unit)
-            _factored = factor_common_spans(base_t, cur_t, rep_t)
+            # RR38-35: spans from the CODE sides (expansion splices
+            # them verbatim); the display alone is masked
+            from capybase.resolution_engine import _factor_unit_sides
+            _factored = _factor_unit_sides(unit)
             if _factored is not None:
                 unit.structural_metadata["_common_span_factoring"] = {
                     "spans": _factored["spans"],

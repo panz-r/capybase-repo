@@ -370,8 +370,14 @@ def _unproject_separators(
     return "\n".join(out)
 
 
-def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
+def _prompt_sides(unit: ConflictUnit, *,
+                  code_valid: bool = False) -> tuple[str, str, str]:
     """Return the conflict sides to show in the prompt.
+
+    ``code_valid`` (RR38-35): the sides as CODE — the refined (or raw)
+    sides with neither the separator projection nor the deferred-comment
+    mask, for consumers whose output is spliced into the file (the
+    common-span factoring's spans).
 
     Prefers the diff3-minimized sides (``unit.refined_sides``) so the model
     sees the smallest possible conflict window — adjacent non-conflicting lines
@@ -400,8 +406,9 @@ def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
     # segments + @An shared-span references; capybase re-expands them
     # verbatim after the parse. The latch forces the full-sides prompt.
     factored = unit.structural_metadata.get("_common_span_factoring")
-    if factored is not None and not unit.structural_metadata.get(
-            "_common_span_protocol_failed"):
+    if not code_valid and factored is not None and \
+            not unit.structural_metadata.get(
+                "_common_span_protocol_failed"):
         return (factored["rendered_cur"], factored["rendered_base"],
                 factored["rendered_rep"])
 
@@ -411,7 +418,8 @@ def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
     # fine for the model to see but must never be spliced into the file, so they
     # are stored SEPARATELY from diff3_refined (which the structural resolver
     # uses for deterministic output).
-    projected = unit.structural_metadata.get("diff3_projected")
+    projected = None if code_valid else \
+        unit.structural_metadata.get("diff3_projected")
     if projected is not None:
         cur = projected.get("current", "")
         base = projected.get("base", "")
@@ -437,9 +445,35 @@ def _prompt_sides(unit: ConflictUnit) -> tuple[str, str, str]:
                 # or sending the whole file. This is NOT an add/add (empty base)
                 # — the base exists but couldn't be safely localized.
                 base = "(base file too large for local context; omitted — resolve from current/replayed sides)"
-    if _MASK_DEFERRED_COMMENTS:
+    if _MASK_DEFERRED_COMMENTS and not code_valid:
         cur, base, rep = _mask_sides_deferred(unit, cur, base, rep)
     return cur, base, rep
+
+
+def _factor_unit_sides(unit: ConflictUnit) -> "dict | None":
+    """RR38-35: the common-span factoring over the CODE sides.
+
+    The expansion substitutes each span into the file verbatim, so spans
+    are built from the refined/raw sides (the containment law's own
+    storage: projected fragments "are NOT valid code … stored SEPARATELY
+    for the LLM prompt builder"). Factoring the prompt sides spliced
+    separator-split fragments (a dense line came back as 13 physical
+    lines) and blanked deferred comments into unconflicted code — a line
+    the separator rejoin could never recover, since its concatenation
+    equals the masked line, never a raw one. The deferred-comment mask
+    stays a DISPLAY concern: it applies to the rendered sides only."""
+    from capybase.common_spans import factor_common_spans
+    cur, base, rep = _prompt_sides(unit, code_valid=True)
+    factored = factor_common_spans(base, cur, rep)
+    if factored is None:
+        return None
+    if _MASK_DEFERRED_COMMENTS:
+        rc, rb, rr = _mask_sides_deferred(
+            unit, factored["rendered_cur"], factored["rendered_base"],
+            factored["rendered_rep"])
+        factored = dict(factored, rendered_cur=rc, rendered_base=rb,
+                        rendered_rep=rr)
+    return factored
 
 
 def _prompt_sides_display(unit: ConflictUnit) -> tuple[str, str, str]:
@@ -5608,11 +5642,15 @@ class ResolutionEngine:
         _cur_raw = getattr(getattr(unit, "current", None), "text", "")
         _rep_raw = getattr(getattr(unit, "replayed", None), "text", "")
         _base_raw = getattr(getattr(unit, "base", None), "text", "")
+        # RR38-35: a factored ("#f") prompt renders the CODE sides,
+        # never the projection — its answer carries no separator echo
+        # to rejoin, and a rejoin there could only be a false join
         _unproj = _unproject_separators(
             resolved_text,
             (_cur_raw or "", _rep_raw or "", _base_raw or ""),
             (getattr(unit, "structural_metadata", None) or {}).get(
-                "diff3_projected") is not None)
+                "diff3_projected") is not None
+            and "#f" not in (prompt_version or ""))
         if _unproj is not None:
             resolved_text = _unproj
         cand = CandidateResolution(
