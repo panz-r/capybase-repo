@@ -93,6 +93,22 @@ def _lang_splices_line_continuation(lang: str | None) -> bool:
     return (lang or "").strip().lower() in _LINE_CONTINUATION_LANGS
 
 
+#: RF-751: ONE comment-style table. The blanker wrapper AND the walk
+#: both read this, so a new comment law lands ONCE — RR38-15 (PHP's
+#: hash comments) and RR38-16 (the C/C++ ``\\`` line-continuation) were
+#: the second and third laws the wrapper learned and the walk never
+#: did; RR36-09's canonicalization was the first. Returns
+#: ``(slash_comments, hash_comments, line_continuation)``.
+def comment_style_table(lang: str | None) -> tuple[bool, bool, bool]:
+    slash = _lang_uses_slash_comments(lang)
+    # PHP uses BOTH ``//`` and ``#`` as line comments; every other
+    # language uses exactly one style (Family A → ``//``, Family B →
+    # ``#``).
+    hash_c = (not slash) or (lang or "").strip().lower() == "php"
+    line_cont = _lang_splices_line_continuation(lang)
+    return slash, hash_c, line_cont
+
+
 # ---------------------------------------------------------------------------
 # String-prefix detection (Rust raw + C++ raw)
 # ---------------------------------------------------------------------------
@@ -714,11 +730,10 @@ def blank_strings_and_comments(
     Returns:
         The blanked text (same length as ``text``).
     """
-    slash = _lang_uses_slash_comments(lang)
-    # PHP uses BOTH ``//`` and ``#`` as line comments; every other language uses
-    # exactly one style (Family A → ``//``, Family B → ``#``).
-    hash_c = (not slash) or (lang or "").strip().lower() == "php"
-    line_cont = _lang_splices_line_continuation(lang)
+    # RF-751: the ONE comment-style table (shared with the walk —
+    # see comment_style_table; the laws must not drift between the
+    # mask view and the ledger view).
+    slash, hash_c, line_cont = comment_style_table(lang)
     from capybase.langs import canonical_language
     nested = canonical_language(lang) == "rust"
     return _blank_strings_and_comments_scan(
@@ -883,8 +898,13 @@ def _walk_string_comment_states(
         from capybase.langs import canonical_language
         lang = canonical_language(lang)
     n = len(text)
-    slash = _lang_uses_slash_comments(lang)
-    hash_c = not slash
+    # RF-751: the ONE comment-style table — RR38-15 (the walk's hash
+    # leg was bare `not slash`, so PHP's `#` comments were invisible
+    # to every collector and the `//` inside a URL in a `#` comment
+    # opened a PHANTOM span) and RR38-16 (the walk closed a line
+    # comment at EVERY newline, so a `\`-continued `//` comment was
+    # two spans in the ledger view while the mask blanked both lines).
+    slash, hash_c, line_cont = comment_style_table(lang)
     st = _LexState()
     comment_start: int | None = None  # byte offset where the current comment began
     # Rust nested block-comment depth (/* /* */ */ is ONE comment). Family A
@@ -905,11 +925,20 @@ def _walk_string_comment_states(
         # --- newline: close a line comment; notify the line-mask view ---
         if ch == "\n":
             if st.in_line_comment:
-                st.in_line_comment = False
-                if comment_start is not None:
-                    if on_comment_span is not None:
-                        on_comment_span(comment_start, i)
-                    comment_start = None
+                # RR38-16: the C/C++ preprocessor splices ``\`` +
+                # newline — a ``//`` comment ending in a backslash
+                # runs onto the next physical line, the span covers
+                # BOTH lines, and the ledger view finally agrees with
+                # the blanker's mask (the splice keeps the comment
+                # STATE open; the newline itself still notifies the
+                # line-mask view — the line PARTITION is untouched).
+                prev_src = text[i - 1] if i > 0 else ""
+                if not (line_cont and prev_src == "\\"):
+                    st.in_line_comment = False
+                    if comment_start is not None:
+                        if on_comment_span is not None:
+                            on_comment_span(comment_start, i)
+                        comment_start = None
             if on_newline is not None:
                 on_newline(i, _in_spanning())
             i += 1

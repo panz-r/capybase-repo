@@ -270,9 +270,14 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
             # did not turn into events), not a second parser.
             from capybase.journal import iter_journal_events
             from capybase.semantic_shadow import SA_SHADOW_EVENT
+            # RR38-33 (the census leg): the count rides the SAME
+            # PHYSICAL axis as the iterator below it — splitlines
+            # tore at U+2028/U+0085, so an event the iterator
+            # RECOVERED still counted as unreadable (the census
+            # double-named corruption the reader never saw).
             _nonempty = sum(
                 1 for ln in journal.read_text(
-                    encoding="utf-8", errors="replace").splitlines()
+                    encoding="utf-8", errors="replace").split("\n")
                 if ln.strip())
             _events = iter_journal_events(journal)
             unreadable += max(0, _nonempty - len(_events))

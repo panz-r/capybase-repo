@@ -118,7 +118,14 @@ def test_family_line_axis_gate():
         "list_union.py": 0,
         "import_union.py": 5,
         "manifest_union.py": 5,
-        "keyed_item_union.py": 6,
+        # RF-753 (RR38-21): ported to the family axis at allowlist
+        # ZERO — the three shapes this module carried are now named
+        # so a fourth cannot hide: (1) the keepends byte-offset walk
+        # (line_cells now), (2) the destination/header coordinate
+        # space (file_lines), (3) the subtree extractor + insertion
+        # rebuild (file_lines + file_eol — a CRLF subtree shipped
+        # all-LF certified APPLIED before the port).
+        "keyed_item_union.py": 0,
         "named_field_union.py": 1,
         "attribute_meta_union.py": 2,
         "deletion_union.py": 1,

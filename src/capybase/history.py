@@ -587,7 +587,15 @@ class HistoryQueryService:
             return False
         import re as _re
         pat = _re.compile(r"\b" + _re.escape(name) + r"\b")
-        for ln in patch.splitlines():
+        # RR38-07: the PHYSICAL axis — splitlines tears at \x0c/U+2028,
+        # and the patch is decoded errors="replace" so exotic bytes
+        # survive INTO this scan; a changed line whose symbol-bearing
+        # tail sat after a separator lost its +/- prefix and read
+        # no-touch, and the caller TRUSTS the no-touch verdict (it
+        # skips the future-apply probe — the asymmetric-miss doctrine
+        # this rescue exists under). The sibling patch reader
+        # (nonconflicting_commit_hunks) is already on this axis.
+        for ln in patch.split("\n"):
             if (ln.startswith("+") or ln.startswith("-")) \
                     and not ln.startswith(("+++", "---")):
                 if pat.search(ln):

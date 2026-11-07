@@ -182,8 +182,17 @@ def fold_routing_dataset(roots) -> dict:
                          else None),
                     "final_session_result": final,
                 })
-    rows.sort(key=lambda r: (r["session_id"],
-                             r["seq"] or 0))
+    # RR38-09: the sort key COERCES — the RR23-34 fallback
+    # deliberately keeps unkeyable rows with their RAW seq (a
+    # version-skew "3", a list, None), and `r["seq"] or 0` passed
+    # truthy non-ints through, so tuple comparison hit '<' between
+    # str and int and crashed the fold out of every consumer
+    # (train_snapshot, policy-replay, harvest freeze). Ints only,
+    # bools refused; the row's own seq value is untouched.
+    rows.sort(key=lambda r: (
+        r["session_id"],
+        r["seq"] if isinstance(r["seq"], int)
+        and not isinstance(r["seq"], bool) else 0))
     return {"rows": rows, "unreadable": unreadable,
             "sessions": len({k[0] for k in seen_keys})}
 

@@ -50,9 +50,10 @@ from pathlib import Path
 
 # RR23-14: the journal-scan volatility guards live in ONE place
 # (routing_dataset, the lowest fold module) — a second copy in
-# each scanner would drift.
+# each scanner would drift. (read_journal_text left the scan when
+# RR38-08 moved it onto iter_journal_events; safe_mtime still keys
+# the candidate ordering.)
 from capybase.routing_dataset import (
-    read_journal_text as _read_journal_text,
     safe_mtime as _safe_mtime,
 )
 
@@ -87,10 +88,23 @@ _CF_COUNTERS = {
 
 
 def _scan_events(roots) -> "tuple[list, int]":
-    """The tolerant scan (the routing_dataset pattern): roots
-    are journal files or directories; events dedup on
-    (session_id, seq) — the journal-copies law; garbled lines
-    counted, never fatal."""
+    """The tolerant scan, PROJECTED from the canonical reader (EF-M's
+    one-iterator law, RF-748's retirement list): roots are journal
+    files or directories; events dedup on (session_id, seq) — the
+    journal-copies law; garbled lines counted by the iterator's own
+    unreadable counter, never fatal.
+
+    RR38-08: the hand parser split on splitlines' EXTENDED axis —
+    the canonical writer (pydantic's model_dump_json) emits U+2028/
+    U+2028-class separators RAW inside payload strings, the line tore
+    into unparseable fragments, and the event VANISHED from the
+    honest-partition report while inflating unreadable. The iterator
+    reads the physical "\\n" axis and its tolerance covers the
+    wrong-shape classes the hand parser crashed or diverged on (the
+    RR37-27 drift: a dict event without a strict int seq is ADMITTED
+    here with seq None — the evidence layer's own semantics — where
+    the hand parser dropped it as unreadable)."""
+    from capybase.journal import iter_journal_events
     events: list = []
     unreadable = 0
     seen_dirs: set = set()
@@ -111,32 +125,28 @@ def _scan_events(roots) -> "tuple[list, int]":
             if journal.parent in seen_dirs:
                 continue
             seen_dirs.add(journal.parent)
-            # RR23-14: the read itself is guarded — a journal the
-            # OS takes away or refuses between the is_file() check
-            # and now counts unreadable (the module's own doctrine,
-            # already true line-by-line), never a crash of the
-            # whole harvest.
-            _text = _read_journal_text(journal)
-            if _text is None:
+            # RR23-14: a journal the OS takes away or REFUSES between
+            # the is_file() check and the read counts unreadable (the
+            # module's own doctrine), never a crash of the whole
+            # harvest. The iterator's OSError shape is a silent
+            # ([], 0), so the refusal is detected by a guarded probe
+            # read (offline fold; the double read is the census's
+            # price for naming what it could not consume).
+            try:
+                journal.read_text(encoding="utf-8",
+                                  errors="replace")
+            except OSError:
                 unreadable += 1
                 continue
-            for line in _text.splitlines():
-                try:
-                    ev = json.loads(line)
-                    if isinstance(ev, dict):
-                        key = (str(ev.get("session_id") or ""),
-                               ev.get("seq"))
-                        if isinstance(key[1], bool) \
-                                or not isinstance(key[1], int):
-                            unreadable += 1
-                            continue
-                        if key not in seen_keys:
-                            seen_keys.add(key)
-                            events.append(ev)
-                        continue
-                except json.JSONDecodeError:
-                    pass
-                unreadable += 1
+            rows, _unr = iter_journal_events(
+                journal, with_seq=True, count_unreadable=True)
+            unreadable += _unr
+            for sid, seq, _etype, _payload, raw in rows:
+                key = (sid, seq)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                events.append(raw)
     return events, unreadable
 
 

@@ -32,7 +32,7 @@ import re
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import find_container_close_line
-from capybase.union_text import file_eol
+from capybase.union_text import file_eol, file_lines, line_cells
 
 
 def _normalize(line: str) -> str:
@@ -158,7 +158,7 @@ def _item_codec():
             # SCOPE-QUALIFIED collision (claim-3 fix): the name must
             # not exist in THIS container — find the container header
             # by scanning backward for the first impl/mod/trait line.
-            cand = text.splitlines()
+            cand = file_lines(text)
             # RR24-15: an EOF destination (close == len) is a
             # FILE-LEVEL insertion — its collision scope is the
             # ENTIRE file. The old backward scan broke on the LAST
@@ -214,8 +214,12 @@ def _item_codec():
             # subtree's base indent (its declaration line's), then add the
             # destination's — identity when the depths coincide, correct
             # under divergence.
-            insertion = item_subtree.rstrip() + "\n"
-            sub_lines = insertion.splitlines()
+            # RF-753/RR38-21: the subtree rides the file's OWN eol —
+            # the old bare-splitlines + "\n".join rebuilt a CRLF
+            # subtree all-LF and SHIPPED the rewrite certified APPLIED.
+            _eol = file_eol(text)
+            insertion = item_subtree.rstrip() + _eol
+            sub_lines = file_lines(insertion)
             # The base indent comes from the first NON-BLANK line — the
             # subtree's attribute/blank-line collection can lead with an
             # empty line, and reading the base from it stripped nothing.
@@ -231,9 +235,13 @@ def _item_codec():
                     if base and ln.startswith(base):
                         ln = ln[len(base):]
                     out.append((indent + ln) if ln.strip() else ln)
-                insertion = "\n".join(out) + "\n"
-            lines = text.splitlines(keepends=True)
-            pos = sum(len(l) for l in lines[:container_close_line])
+                insertion = _eol.join(out) + _eol
+            # RF-753: the byte-offset walk rides the family's cell
+            # space (line_cells — each cell keeps its own \r), not
+            # splitlines(keepends) whose extended axis disagrees with
+            # every other index in this module on exotic separators.
+            _cells = line_cells(text)
+            pos = sum(len(c) + 1 for c in _cells[:container_close_line])
             pos = min(pos, len(text))
             # RR33-19: the RR16-20 no-fusion guard, ported from the
             # manifest sibling — a candidate ending without a
@@ -428,7 +436,7 @@ def _find_destination_container(
         # header scan above already computed.
         if not _is_file_level(other_lines, item_line_idx, _masked_other):
             return None
-        cand_lines = text.splitlines()
+        cand_lines = file_lines(text)
         if not cand_lines:
             return None
         indent = ""
@@ -442,7 +450,7 @@ def _find_destination_container(
         return (len(cand_lines), indent)
 
     # Find the same container header in the candidate text.
-    cand_lines = text.splitlines()
+    cand_lines = file_lines(text)
     header_idx = None
 
     # RR22-15: headers drift across branches — cargo-fmt spacing
@@ -500,7 +508,11 @@ def _extract_item_subtree(other_text: str, item_line: str) -> str | None:
     """
     if not other_text:
         return None
-    other_lines = other_text.splitlines()
+    # RF-753/RR38-21: the family's content-line axis (file_lines) —
+    # bare splitlines tore at \x0c/\u2028 and the "\n".join rejoins
+    # below shipped a CRLF subtree byte-rewritten to LF.
+    other_lines = file_lines(other_text)
+    _oeol = file_eol(other_text)
     item_name = _item_name(item_line)
     if item_name is None:
         return None
@@ -570,7 +582,7 @@ def _extract_item_subtree(other_text: str, item_line: str) -> str | None:
         # Bodyless item (trait method / associated const) — through
         # the SEMICOLON's line, preserving multi-line signatures.
         semi_line = masked[:semi_idx].count("\n")
-        return "\n".join(other_lines[collect_start:semi_line + 1])
+        return _oeol.join(other_lines[collect_start:semi_line + 1])
     if brace_idx == -1:
         return None
     from capybase.brace_utils import find_closing_brace
@@ -578,7 +590,7 @@ def _extract_item_subtree(other_text: str, item_line: str) -> str | None:
     if close_idx is None:
         return None
     end_line = masked[:close_idx].count("\n")
-    return "\n".join(other_lines[collect_start:end_line + 1])
+    return _oeol.join(other_lines[collect_start:end_line + 1])
 
 
 __all__ = ["propose_keyed_item_union"]
