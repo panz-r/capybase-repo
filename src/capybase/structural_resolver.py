@@ -843,15 +843,17 @@ def _accept_deletion(base: str, current: str, replayed: str) -> str | None:
 
 
 def _restore_trailing_newline(merged: str | None, base: str, current: str, replayed: str) -> str | None:
-    """Re-append a trailing newline lost by ``splitlines`` + ``"\\n".join``.
+    """Re-append a trailing newline lost by the terminator-cell pop.
 
-    The line-based rules (disjoint, zealous) use ``splitlines()`` which drops a
-    trailing empty element, so a result rebuilt with ``"\\n".join`` loses the
-    trailing newline present in all three sides. Restoring it (when base,
-    current, AND replayed all end with ``"\\n"`` and the merged result doesn't)
-    keeps the spliced output from joining its last line to the following
-    conflict marker. ``_try_insertion_union`` uses ``split("\\n")`` and is
-    unaffected, so it need not call this.
+    The line-based rules (disjoint, zealous) split on ``"\\n"`` and pop the
+    terminator cell before diffing (RR39-24: cells keep their own ``\\r`` — a
+    CRLF region merges CRLF, unlike the splitlines() that silently rewrote
+    every ending to LF), so a result rebuilt with ``"\\n".join`` loses the
+    trailing newline present in the sides. Restoring it (when base,
+    current, AND replayed all end with ``"\\n"`` and the merged result
+    doesn't) keeps the spliced output from joining its last line to the
+    following conflict marker. ``_try_insertion_union`` keeps its own
+    terminator cell and is unaffected, so it need not call this.
     """
     if not merged or merged.endswith("\n"):
         return merged
@@ -863,8 +865,33 @@ def _restore_trailing_newline(merged: str | None, base: str, current: str, repla
     # side's intent is ambiguous).
     if base.endswith("\n") or (current.endswith("\n")
                                and replayed.endswith("\n")):
-        return merged + "\n"
+        # RR39-24: the file's OWN terminator convention — a CRLF file
+        # re-gains CRLF, not a bare LF (mixed endings in the spliced
+        # region = diff noise on every later reader). A last cell that
+        # already carries its \r re-gains only the LF.
+        if merged.endswith("\r"):
+            return merged + "\n"
+        return merged + (
+            "\r\n" if (base.endswith("\r\n")
+                       or (current.endswith("\r\n")
+                           and replayed.endswith("\r\n")))
+            else "\n")
     return merged
+
+
+def _split_cells_pop_terminator(text: str) -> list[str]:
+    """``split("\\n")`` cells with the trailing terminator cell popped.
+
+    RR39-24: the disjoint/zealous rules' split — cells keep their own
+    ``\\r`` (a CRLF line's cell ends ``\\r``; the merged region keeps
+    its endings byte-exact), and the phantom terminator cell is popped
+    so the diff sees exactly the lines splitlines() saw (the rejoin
+    restores the terminator via ``_restore_trailing_newline``).
+    """
+    cells = text.split("\n")
+    if cells and cells[-1] == "":
+        cells.pop()
+    return cells
 
 
 def _try_disjoint_merge(base: str, current: str, replayed: str) -> str | None:
@@ -875,9 +902,9 @@ def _try_disjoint_merge(base: str, current: str, replayed: str) -> str | None:
     neither edit can clobber the other. Returns None if the edits overlap (a real
     conflict the LLM must handle) or if the reconstruction is ambiguous.
     """
-    base_lines = base.splitlines()
-    cur_lines = current.splitlines()
-    rep_lines = replayed.splitlines()
+    base_lines = _split_cells_pop_terminator(base)
+    cur_lines = _split_cells_pop_terminator(current)
+    rep_lines = _split_cells_pop_terminator(replayed)
 
     # Map each side's changes onto BASE line indices to test for overlap.
     cur_base_changed = _base_changed_lines(base_lines, cur_lines)
@@ -2065,9 +2092,16 @@ def detect_file_level_lint_transforms(units) -> list[tuple[str, str]]:
         rt = _tokenize_with_macros(replayed)
         cur_raw_ops = _raw_ops(bt, ct)
         rep_raw_ops = _raw_ops(bt, rt)
-        for t in _detect_lint_transforms_from_ops(cur_raw_ops):
+        # RR39-12: the aggregator joins RR29-72's corroboration law —
+        # the base tokens ride BOTH legs (the law's own docstring:
+        # matching the replacement alone let "a single unrelated edit
+        # (flag = 1 → flag = true) fabricate ('TRUE', 'true')" — and
+        # five such unrelated edits across a file's units promoted
+        # the fabrication to the file-level set, which then rewrote
+        # every whole-word TRUE in otherwise-untouched text).
+        for t in _detect_lint_transforms_from_ops(cur_raw_ops, bt):
             transform_counts[t] += 1
-        for t in _detect_lint_transforms_from_ops(rep_raw_ops):
+        for t in _detect_lint_transforms_from_ops(rep_raw_ops, bt):
             transform_counts[t] += 1
     # ≥5 total across the file → lint pass
     return [t for t, c in transform_counts.items() if c >= 5]
@@ -3153,7 +3187,11 @@ def _try_dict_union(base: str, current: str, replayed: str) -> str | None:
         return None
     if replayed[:rep[1]] != b_pre or replayed[rep[2]:] != b_suf:
         return None
-    return _rebuild_dict(base, merged)
+    # RR39-10: the rebuild rides the LOCATOR's masked offsets — the
+    # invariance check above already speaks them; the rebuilder's own
+    # raw re-search disagreed with its locator exactly when a string
+    # literal carried a brace (the list/brace twins' law).
+    return _rebuild_dict(base, merged, open_off=b[1], close_off=b[2])
 
 
 def _try_brace_union(base: str, current: str, replayed: str) -> str | None:
@@ -3362,6 +3400,19 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
     # a bullet at the end — the blessed corpus's text-combine shape).
     cur_lines = current.split("\n")
     rep_lines = replayed.split("\n")
+    # RR39-11: a replayed line with no match ahead in current is NOT
+    # automatically replayed's addition — when the line is a BASE line
+    # whose occurrence count current's side REDUCED, current DELETED it
+    # (the additivity gate above admits a side that deleted <= 8 lines
+    # with >= 8:1 additions), and an additive union must never
+    # resurrect a deliberate retraction. The walk consults the
+    # whole-file base (the gate's own axis); OCCURRENCE-count-aware,
+    # so a repeated anchor whose count current preserved keeps
+    # RR-N-39's honest buffer (the occurrence was consumed, not
+    # deleted).
+    from collections import Counter as _Counter
+    _base_n = _Counter(ln.strip() for ln in wf_base if ln.strip())
+    _cur_n = _Counter(ln.strip() for ln in wf_cur if ln.strip())
     out: list[str] = []
     rep_buffer: list[str] = []
     i = 0
@@ -3388,6 +3439,8 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
             rep_buffer = []
             out.append(cur_lines[match])
             i = match + 1
+        elif key and _base_n.get(key, 0) > _cur_n.get(key, 0):
+            pass  # a base line current deleted — never re-anchor it
         else:
             rep_buffer.append(rep_ln)
     tail = cur_lines[i:]
@@ -3473,41 +3526,46 @@ def _try_directive_union(unit) -> str | None:
     shared = cur_set & rep_set
     if not shared:
         return None  # no overlap → insertion_union already resolved the disjoint case
-    cur_distinct = [ln for ln in cur_flat if ln not in shared]
-    rep_distinct = [ln for ln in rep_flat if ln not in shared]
-    # The SHARED directives only, deduped and in current's first-seen order.
-    # (Previously this was ``dict.fromkeys(cur_flat)`` — ALL of current's
-    # directives, which made cur_distinct get emitted a second time.)
-    shared_ordered = [ln for ln in dict.fromkeys(cur_flat) if ln in shared]
-    # Walk base, emitting the directive block at the shared anchor(s). Since all
-    # additions are directives and they overlap, emit a single deduped block at
-    # the lowest insertion anchor (the common case: both added after the same
-    # base #include). current's distinct first, then shared (once), then
-    # replayed's distinct — matches insertion_union's current-before-replayed
-    # ordering with shared collapsed.
+    # Walk base, emitting each anchor's own directive block at the
+    # position BOTH sides agreed on. current's distinct first, then
+    # shared (once, at current's anchor), then replayed's distinct —
+    # matches insertion_union's current-before-replayed ordering with
+    # shared collapsed.
     out: list[str] = []
-    emitted = False
-    # RR29-17: the single-anchor emission is valid only for the common
-    # case it documents ("both added after the same base #include").
-    # With DIFFERING anchor sets it relocated a side's include from its
-    # anchor (after line 10, before the module's types) to the other's
-    # (line 2) — ahead of the declarations it depends on, compiling on
-    # lucky orders so validation never caught it. Decline the divergent
-    # shape; insertion_union owns the disjoint-anchor territory.
+    # RR29-17: the per-anchor emission is valid only when both sides
+    # agreed on the anchors. With DIFFERING anchor sets it relocated a
+    # side's include from its anchor (after line 10, before the
+    # module's types) to the other's (line 2) — ahead of the
+    # declarations it depends on, compiling on lucky orders so
+    # validation never caught it. Decline the divergent shape;
+    # insertion_union owns the disjoint-anchor territory.
     if set(cur_ins) != set(rep_ins):
         return None
-    min_anchor = min(min(cur_ins), min(rep_ins))
+    # RR39-23: PER-ANCHOR emission. The old single-block-at-min_anchor
+    # form hoisted every shared directive to the LOWEST anchor even
+    # when both sides agreed on several — the same relocation class
+    # RR29-17 documented: a uses_foo.h both sides anchored AFTER the
+    # #define it consumes landed BEFORE it. A single shared anchor
+    # reproduces the old emission exactly.
+    _shared_seen: set[str] = set()
+
+    def _emit_anchor(idx: int) -> None:
+        cur_run = cur_ins.get(idx, [])
+        rep_run = rep_ins.get(idx, [])
+        out.extend(ln for ln in cur_run if ln not in shared)
+        for ln in dict.fromkeys(cur_run):
+            if ln in shared and ln not in _shared_seen:
+                _shared_seen.add(ln)
+                out.append(ln)
+        out.extend(ln for ln in rep_run if ln not in shared)
+
     for i, bl in enumerate(base_lines):
-        if i == min_anchor and not emitted:
-            out.extend(cur_distinct)
-            out.extend(shared_ordered)
-            out.extend(rep_distinct)
-            emitted = True
+        if i in cur_ins or i in rep_ins:
+            _emit_anchor(i)
         out.append(bl)
-    if not emitted:  # additions were all trailing
-        out.extend(cur_distinct)
-        out.extend(shared_ordered)
-        out.extend(rep_distinct)
+    for a in sorted(set(cur_ins) | set(rep_ins)):
+        if a >= len(base_lines):
+            _emit_anchor(a)  # the trailing anchor (after the last line)
     return "\n".join(out)
 
 
@@ -3849,15 +3907,27 @@ def _appended_tail(base_items: list, side_items: list):
     return tail if tail else None  # no append → not our shape (let other rules)
 
 
-def _rebuild_dict(base: str, entries: list[str]) -> str:
-    """Rebuild ``base``'s dict literal with the given ``entries`` (comma-joined)."""
-    import re
+def _rebuild_dict(
+    base: str, entries: list[str], *,
+    open_off: int | None = None, close_off: int | None = None,
+) -> str:
+    """Rebuild ``base``'s dict literal with the given ``entries`` (comma-joined).
 
-    m = re.search(r"\{.*\}", base, re.DOTALL)
-    if m is None:
-        return base  # defensive; _find_single_dict already validated this
+    RR39-10: the span comes from the CALLER's masked locator
+    (``_find_single_dict`` — RR29-04's law: a brace pair inside a
+    string literal is content, never a dict). The old raw greedy
+    DOTALL re-search here relocated the rebuild span into a string: a
+    ``{`` in a preceding literal swallowed the dict line and the
+    merged entries spliced INSIDE the string — a merge that
+    ``exec``\\ s cleanly and ships with no model call."""
+    if open_off is None or close_off is None:
+        import re
+        m = re.search(r"\{.*\}", base, re.DOTALL)
+        if m is None:
+            return base  # defensive; _find_single_dict already validated this
+        open_off, close_off = m.start(), m.end()
     inner = ", ".join(entries)
-    return base[: m.start()] + "{" + inner + "}" + base[m.end():]
+    return base[:open_off] + "{" + inner + "}" + base[close_off:]
 
 
 def _pure_insertion_runs(
@@ -3904,9 +3974,11 @@ def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
     the rule safe by construction — it only ever emits merges where, for every
     base line touched, at most one side actually changed the content.
     """
-    base_lines = base.splitlines()
-    cur_regions, cur_has_insert = _change_regions(base_lines, current.splitlines())
-    rep_regions, rep_has_insert = _change_regions(base_lines, replayed.splitlines())
+    base_lines = _split_cells_pop_terminator(base)
+    cur_regions, cur_has_insert = _change_regions(
+        base_lines, _split_cells_pop_terminator(current))
+    rep_regions, rep_has_insert = _change_regions(
+        base_lines, _split_cells_pop_terminator(replayed))
     if cur_has_insert or rep_has_insert:
         return None  # pure insertion: ordering ambiguous → defer to LLM
     if not cur_regions or not rep_regions:
@@ -3944,8 +4016,8 @@ def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
     # when they have the SAME (shorter-than-base) count, the "deletions" are
     # typically shared context outside a conflict marker block (base is the
     # whole file, current/replayed are the block), not a real modify/delete.
-    cur_split = current.splitlines()
-    rep_split = replayed.splitlines()
+    cur_split = _split_cells_pop_terminator(current)
+    rep_split = _split_cells_pop_terminator(replayed)
     if (
         len(cur_split) != len(rep_split)
         and _has_delete_adjacent_to_other_change(base_lines, cur_split, rep_split)
