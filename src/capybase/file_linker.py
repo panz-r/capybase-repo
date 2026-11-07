@@ -236,8 +236,18 @@ def _deduplicate_cpp_includes(text: str) -> tuple[str, int]:
         removed_count = 0
         result_lines: list[str] = []
         pp_depth = 0
-        for ln in lines:
-            stripped = ln.strip()
+        # RR38-65: the conditional-depth walk reads MASKED lines — a
+        # commented-out "#endif" desynced the raw walk's depth and the
+        # WRONG include was deleted (the sibling brace walk has been
+        # masked since RR37-32; this seat missed it).
+        from capybase.adapters.string_lexer import blank_comments
+        # comments-ONLY masking: the quoted include form ("x.h") is a
+        # string literal, and string blanking would eat the directive
+        # itself — the walk needs only commented-out #if/#endif gone.
+        masked = blank_comments(text, "cpp").split("\n")
+        for idx, ln in enumerate(lines):
+            stripped = (masked[idx].strip()
+                        if idx < len(masked) else ln.strip())
             # RR11-48: an include inside a CONDITIONAL block never
             # deduplicates — identical includes in EXCLUSIVE branches
             # (#ifdef _WIN32 / #else) are alternatives, not duplicates,

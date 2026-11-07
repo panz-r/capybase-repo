@@ -668,13 +668,21 @@ def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
             with _warnings.catch_warnings():
                 _warnings.simplefilter("ignore")
                 ModelProfile.from_dict({**base, **payload})
-    # safety: unparseable degrades to defaults (the section's
-    # documented graceful absence)...
+    # safety: MOVED-LAW (RR38-75/RF-770) — a PRESENT-but-non-finite
+    # safety value is now FATAL (the wall's raise no longer lands in
+    # the swallow arm; the old pin froze the graceful classification
+    # the RR25-07 directive contradicts — the operator believed 0.95
+    # was in force while 0.8 was). Absence stays graceful; merely
+    # out-of-range values still reach problems().
+    with _pytest.raises(ValueError, match="finite"):
+        with _warnings.catch_warnings():
+            _warnings.simplefilter("ignore")
+            ModelProfile.from_dict({**base, "safety": {
+                "critic_confidence_escalate_threshold": "nan"}})
     with _warnings.catch_warnings():
         _warnings.simplefilter("ignore")
         mp = ModelProfile.from_dict({**base, "safety": {
-            "max_retries_per_unit": True,
-            "critic_confidence_escalate_threshold": "nan"}})
+            "max_retries_per_unit": True}})
     assert mp.safety.is_default
     # ...while SEMANTICALLY-bad values invalidate through problems()
     assert SafetyProfile(max_retries_per_unit=-5).problems()

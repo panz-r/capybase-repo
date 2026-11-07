@@ -55,11 +55,19 @@ def _git(repo, *args):
     non-UTF-8 byte in a commit subject, diff path or file content,
     where the design degrades per commit (extraction = UNKNOWN). And
     the invocation runs under plumbing_env() like every git in the
-    codebase (RR22-33)."""
+    codebase (RR22-33).
+    RR38-84: core.quotepath=false — default quoting wraps a non-ASCII
+    path in literal quotes + octal escapes, the row parse keys the
+    obligation under that ESCAPED LITERAL, `git show {sha}:{f}` then
+    fails on it (the tolerant skip reads "a pure add/delete") while
+    extraction stays OK, and the true region reads NO_KNOWN_DOWNSTREAM
+    with no unknown flag anywhere — quoting would LIE about the path's
+    identity (rewind_replay's own law, the S30-80b probe)."""
     from capybase.lookahead import plumbing_env
     r = subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True,
-        stdin=subprocess.DEVNULL, check=False, env=plumbing_env())
+        ["git", "-c", "core.quotepath=false", "-C", str(repo), *args],
+        capture_output=True, stdin=subprocess.DEVNULL, check=False,
+        env=plumbing_env())
     return subprocess.CompletedProcess(
         r.args, r.returncode,
         stdout=r.stdout.decode("utf-8", "replace"),
@@ -157,8 +165,12 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
         plan.replay_order_status = UNKNOWN
         return plan
     shas = []
-    for line in log.stdout.splitlines():
-        if "\x00" not in line:
+    # RR38-84's axis here too: a subject carrying a raw line separator
+    # (quotepath does not govern %s) tore the sha\x00subject line under
+    # splitlines() and the commit VANISHED from the plan — the
+    # physical axis keeps it whole.
+    for line in log.stdout.split("\n"):
+        if not line or "\x00" not in line:
             continue
         sha, subject = line.split("\x00", 1)
         shas.append(sha)
@@ -184,12 +196,34 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
                           f"{sha}^").returncode == 0
         parent_rev = f"{sha}^" if has_parent else _EMPTY_TREE
         # files + renames (rename detection on)
-        ns = _git(repo, "diff", "--name-status", "-M", parent_rev, sha)
+        # RR38-84: -z rows — NUL-terminated paths are NEVER quoted.
+        # quotepath=false alone still C-quotes paths carrying '"', '\\'
+        # or control characters (the quoted literal keyed the region,
+        # its '.py"' tail hid the language, and the read-back never
+        # ran), and newline-split rows tore raw \x0b/\x0c/U+2028 paths
+        # mid-path (probe: 'a\u2028b.py' keyed as 'a', extraction OK).
+        # The one lossy class left is a non-UTF-8 byte: the replace
+        # decode marks it with U+FFFD, and that key degrades the commit
+        # instead of minting a phantom region.
+        ns = _git(repo, "diff", "--name-status", "-z", "-M",
+                  parent_rev, sha)
         if ns.returncode != 0:
             cf.extraction = UNKNOWN
             continue
-        for row in ns.stdout.splitlines():
-            parts = row.split("\t")
+        toks = ns.stdout.split("\0")
+        if toks and toks[-1] == "":
+            toks.pop()
+        t = 0
+        while t < len(toks):
+            status = toks[t]
+            n_paths = 2 if status[:1] in ("R", "C") else 1
+            paths = toks[t + 1:t + 1 + n_paths]
+            t += 1 + n_paths
+            if len(paths) != n_paths or not all(paths) \
+                    or any("\ufffd" in x for x in paths):
+                cf.extraction = UNKNOWN
+                continue
+            parts = [status, *paths]
             if len(parts) == 2 and parts[0] in ("A", "M"):
                 cf.files.append(parts[1])
             elif len(parts) == 2 and parts[0] == "D":
@@ -626,6 +660,17 @@ def build_downstream_map(plan: SeriesPlan, i: int) -> DownstreamMap:
                     path_aliases[orig] = new
             if new in files_obl and new != old:
                 _touch(file_region(new), cj.sha, "rename", ev)
+        # RR38-101: the exclusion snapshot must reflect THIS commit's
+        # rename walk — path_aliases moved above (old->new), and the
+        # stale pre-walk snapshot let the renamed file's own body
+        # (under its CURRENT path) mint 'mention' touches on its own
+        # regions at the renaming commit itself: RR33-26's disease,
+        # re-armed for exactly that commit. The file-touch block
+        # above ran on the pre-walk map by design (a rename row's
+        # touch is the RENAME evidence below, not a file edit).
+        current_to_orig = {}
+        for orig, cur in path_aliases.items():
+            current_to_orig.setdefault(cur, []).append(orig)
         # symbol-name coupling (cross-file by design; the label names
         # BOTH files honestly — the S30-52b law)
         for f_obl in sorted(syms_obl):

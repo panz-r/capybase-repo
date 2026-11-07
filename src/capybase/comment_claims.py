@@ -252,8 +252,17 @@ def classify_claim_origin(
     # dragging Jaccard down) ever merged.
     sources_covering: set[str] = set()
     for _j, _ns, st, _src in overlaps:
-        # Does this source cover >50% of the claim's tokens?
-        if len(claim_tokens & st) >= len(claim_tokens) * 0.5:
+        # Does this source cover >50% of the claim's tokens? RR38-68:
+        # with a MINIMUM ABSOLUTE overlap of 2 — 50% of a two-token
+        # claim was ONE shared token, and two lexically unrelated
+        # sources certified a synthesized claim as merged (routing it
+        # to the WEAKER evidentiary bar; inherited origins RESTORE,
+        # invented ones take the remove path). CALIBRATED from the
+        # blueprint's 3: RR21-04's pinned canonical merge (a
+        # 4-token claim, 2 shared per source) false-declines at 3 —
+        # the one-token coincidence is the disease, not two.
+        if len(claim_tokens & st) >= max(
+                2, len(claim_tokens) * 0.5):
             sources_covering.add(_ns)
     if len(sources_covering) >= 2:
         return "merged_from_sources"

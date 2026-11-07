@@ -95,11 +95,32 @@ class Experience:
             "failure_mode": self.failure_mode,
         }
 
+    #: RF-767/RR38-50: the closed outcome vocabulary — a label
+    #: outside it is an UNREADABLE row (named, skipped), never a
+    #: fabricated default (the old str(d.get("outcome", "accepted"))
+    #: minted a POSITIVE few-shot from a drifted writer's missing
+    #: field and coerced non-string labels into neither corpus).
+    OUTCOME_VOCAB = ("accepted", "rejected", "escalated")
+
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "Experience":
+        outcome = d.get("outcome")
+        if not isinstance(outcome, str) \
+                or outcome not in cls.OUTCOME_VOCAB:
+            raise ValueError(
+                f"experience outcome must be one of "
+                f"{cls.OUTCOME_VOCAB}, got {outcome!r}")
+        for label in ("provenance", "region_kind", "conflict_shape",
+                      "layout_used", "failure_mode", "path",
+                      "session_id", "unit_id"):
+            v = d.get(label)
+            if v is not None and not isinstance(v, str):
+                raise ValueError(
+                    f"experience {label} must be a str, "
+                    f"got {type(v).__name__}")
         return cls(
             example=HistoricalExample.model_validate(d["example"]),
-            outcome=str(d.get("outcome", "accepted")),
+            outcome=outcome,
             language=d.get("language"),
             path=str(d.get("path", "")),
             session_id=str(d.get("session_id", "")),
@@ -138,8 +159,22 @@ class ExperienceStore:
         with open(self.path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(experience.to_dict(), ensure_ascii=False) + "\n")
 
-    def __iter__(self) -> Iterator[Experience]:
-        """Yield every experience in the corpus (oldest first)."""
+    def _rows(self) -> "Iterator[Experience | None]":
+        """The load barrier: yields each parsed Experience, or None
+        for an unreadable row (RR38-50: the skip is NAMED, never
+        silent — and never FABRICATED: a drifted label row can never
+        mint a default outcome into a corpus).
+
+        RR24-02: a line can be VALID JSON and still not be a record —
+        a log aggregator's array, a bare string/number/null — and
+        from_dict's d[...] / d.get raised TypeError OUTSIDE the
+        barrier (a single such line killed every retrieval); and
+        1e400 parses straight to inf, where int(inf) raises
+        OverflowError (ArithmeticError, not ValueError). A non-dict
+        skips; the barrier carries the shapes a hostile corpus
+        reaches. from_dict evaluates OUTSIDE any yield (an exception
+        AT a yield would propagate to the consumer, not the barrier).
+        """
         if not self.path.is_file():
             return
         with open(self.path, encoding="utf-8") as fh:
@@ -149,21 +184,25 @@ class ExperienceStore:
                     continue
                 try:
                     payload = json.loads(line)
-                    # RR24-02: a line can be VALID JSON and still not
-                    # be a record — a log aggregator's array, a bare
-                    # string/number/null — and from_dict's d[...] /
-                    # d.get raised TypeError OUTSIDE the barrier (a
-                    # single such line killed every retrieval); and
-                    # 1e400 parses straight to inf, where int(inf)
-                    # raises OverflowError (ArithmeticError, not
-                    # ValueError). A non-dict skips; the barrier now
-                    # carries the shapes a hostile corpus reaches.
-                    if not isinstance(payload, dict):
-                        continue
-                    yield Experience.from_dict(payload)
+                    row = (Experience.from_dict(payload)
+                           if isinstance(payload, dict) else None)
                 except (json.JSONDecodeError, KeyError, ValueError,
                         TypeError, OverflowError, AttributeError):
-                    continue  # skip corrupt lines
+                    row = None
+                yield row
+
+    def __iter__(self) -> Iterator[Experience]:
+        """Yield every experience in the corpus (oldest first)."""
+        for row in self._rows():
+            if row is not None:
+                yield row
+
+    def count_unreadable(self) -> int:
+        """RR38-50 (RF-767): rows the barrier skips — a DEDICATED
+        pass (the store is re-iterated by every corpus consumer and
+        list()'s length hint, so a shared mutable counter would
+        double-count)."""
+        return sum(1 for r in self._rows() if r is None)
 
     def __len__(self) -> int:
         return sum(1 for _ in self)

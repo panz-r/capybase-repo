@@ -551,7 +551,22 @@ class ModelProfile:
                         raw_safety.get(
                             "critic_confidence_escalate_threshold", 0.8)),
                 )
-            except (TypeError, ValueError):  # noqa: BLE001 - graceful absence
+            except ValueError as exc:
+                # RR38-75 (RF-770): a PRESENT-but-non-finite safety
+                # value must be FATAL — the old blanket swallow
+                # converted the _float_value wall's own raise into
+                # silent defaults with problems() empty and the
+                # journaled calibration_applied fact claiming the
+                # section applied while its calibrated value was
+                # discarded (the operator believes 0.95 is in force;
+                # 0.8 is). Merely out-of-range values already reach
+                # problems(); the worse corruption class got the
+                # softer outcome.
+                if "must be finite" in str(exc) \
+                        or "must be a number" in str(exc):
+                    raise
+                pass  # graceful absence (out-of-range -> problems())
+            except TypeError:  # noqa: BLE001 - graceful absence
                 pass
         profile = cls(
             model=str(d.get("model", "")),

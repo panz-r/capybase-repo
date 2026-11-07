@@ -379,8 +379,12 @@ def test_rr24_02_non_dict_and_non_finite_lines_never_kill_iteration():
         "null",                 # same
         good,                   # VALID — must survive
         '{"retry_count": 1e500, "example": {"summary": "s"}}',
-        good.replace('"accepted"', '"accepted2"'),
+            # MOVED-LAW (RR38-50/RF-767): the outcome vocab is
+            # CLOSED — the old "accepted2" row proved
+            # survival-of-neighbors but is itself a drifted
+            # label today; "rejected" serves the same proof.
+            good.replace('"accepted"', '"rejected"'),
     ]) + "\n", encoding="utf-8")
     rows = list(ExperienceStore(p))          # pre-fix: raises on line 1
-    assert [r.outcome for r in rows] == ["accepted", "accepted2"]
+    assert [r.outcome for r in rows] == ["accepted", "rejected"]
     assert len(ExperienceStore(p)) == 2      # the RR19-19 len/iter law

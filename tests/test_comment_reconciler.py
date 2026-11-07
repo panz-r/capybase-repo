@@ -1251,7 +1251,10 @@ def test_rr16_44_the_marker_hunt_knows_its_family():
     assert _run("// #pragma once note", "cpp") == []
     # the language's OWN marker nesting is still leakage
     assert _run("// outer // inner nested", "rust")
-    assert _run("# outer # inner nested", "python")
+    # MOVED-LAW (RR38-66): the hash family's marker CANNOT
+    # nest (everything after the first # IS comment) — an
+    # inner # is content, never leakage.
+    assert not _run("# outer # inner nested", "python")
     # the historical default (no language at hand): both markers
     plan = NS(actions=[NS(operation="rewrite",
                           text="// outer // inner", lineage_id="L1")])

@@ -110,7 +110,12 @@ class OpenAIEmbeddingsClient:
         # The server may return embeddings out of order; sort by the `index` field
         # (OpenAI spec) to preserve input alignment. llama-server preserves order,
         # but sorting is cheap insurance against a non-conformant server.
-        ordered = sorted(data, key=lambda d: d.get("index", 0))
+        # RR38-63: the sort key type-guards — a PRESENT-but-null
+        # index made None < None raise an undocumented TypeError
+        # BEFORE the validation below could name it.
+        ordered = sorted(data, key=lambda d: (
+            d.get("index") if isinstance(d.get("index"), int)
+            and not isinstance(d.get("index"), bool) else 0))
         vectors: list[list[float]] = []
         for d in ordered:
             if not isinstance(d.get("index"), int) \
@@ -151,8 +156,21 @@ def _looks_unsupported(payload: Any) -> bool:
         return False
     msg = (payload.get("error") or {})
     if isinstance(msg, dict):
+        # RR38-64: the EXACT-PHRASE test — `A or (B and C)`
+        # precedence stamped ANY "embedding ... not" error (a model-
+        # name TYPO in embeddings_model: "model nomic-embed-text not
+        # found") as a permanent capability verdict and retrieval
+        # silently degraded to BM25 indefinitely. A genuine 501
+        # arrives via the status code; these phrases cover the
+        # message-only spellings.
         text = str(msg.get("message", "")).lower()
-        return "not support embeddings" in text or "embedding" in text and "not" in text
+        return any(phrase in text for phrase in (
+            "not support embeddings",
+            "embeddings not supported",
+            "embedding not supported",
+            "does not support embedding",
+            "not supported for embeddings",
+        ))
     return False
 
 

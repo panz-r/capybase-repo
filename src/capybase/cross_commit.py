@@ -613,6 +613,7 @@ def build_evolution_chains(
 def audit_evolution(
     chains: "list[EvolutionChain]",
     final_tree_entities: "dict[str, list[Entity]]",
+    langs: "dict[str, str] | None" = None,
 ) -> list[EvolutionGap]:
     """Flag entities whose final merged body diverges from their last evolution.
 
@@ -643,10 +644,18 @@ def audit_evolution(
     # against server.py's body and flagged fictitious regressions.
     final_by_entity: dict[tuple[str, str, str], str] = {}
     for path, ents in final_tree_entities.items():
+        # RF-762/RR38-43: the final side fingerprints with the PATH'S
+        # OWN LANGUAGE — the chains fingerprint with it, and an
+        # identity comparison must ride the same representation on
+        # both sides (S30-80b): "" is a PYTHON-default walker
+        # (#-comments only, [ never skipped), so every C# attribute
+        # row or Family-A comment lead flagged a FICTITIOUS
+        # intent_evolution_gap on an UNCHANGED final tree.
+        _lang = (langs or {}).get(path, "")
         for e in ents:
             final_by_entity.setdefault(
                 (path, e.kind, e.name),
-                structural.entity_body_fingerprint(e, "") or ""
+                structural.entity_body_fingerprint(e, _lang) or ""
             )
 
     gaps: list[EvolutionGap] = []

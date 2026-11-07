@@ -345,10 +345,25 @@ def _consume_numpy_body(header: str, body: list[str], info: DocstringInfo) -> No
     """Parse the body lines of a NumPy section."""
     h = header.lower()
     if "parameter" in h or "arg" in h:
-        # Each entry is ``name : type`` possibly followed by indented description.
-        # Only lines that look like ``name : type`` (indented, identifier-first)
-        # are params; indented description lines are not.
+        # Each entry is ``name : type`` possibly followed by indented
+        # description. RR38-53: the params leg carries the raises leg's
+        # own continuation law (RR21-44/RR24-39) — the baseline is the
+        # section body's minimal indent and only NON-DEEPER lines are
+        # parameter candidates; the old every-line match read a
+        # `default: 30` description continuation as a phantom parameter
+        # the signature lacks, condemning the faithful rewrite.
+        base_indent: int | None = None
         for ln in body:
+            if ln.strip():
+                exp = ln.expandtabs(4)
+                ind = len(exp) - len(exp.lstrip(" "))
+                if base_indent is None or ind < base_indent:
+                    base_indent = ind
+        for ln in body:
+            exp = ln.expandtabs(4)
+            ind = len(exp) - len(exp.lstrip(" "))
+            if base_indent is not None and ind > base_indent:
+                continue  # a continuation description line
             pm = _NUMPY_PARAM_RE.match(ln)
             if pm:
                 name = pm.group(1).lstrip("*")

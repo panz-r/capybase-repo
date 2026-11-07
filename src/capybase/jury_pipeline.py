@@ -17,6 +17,45 @@ from capybase.escalation import write_review_bundle
 from capybase.langs import any_of as _lang_any_of
 
 
+def _ledger_entity_texts(base_text, current_text, replayed_text,
+                         resolved_text, lang):
+    """The four entity lists ``build_comment_ledger`` anchors with.
+
+    One table, both seats (RR38-78): the comment pass and the jury's
+    ledger REBUILD build the SAME lists — the rebuild used to skip
+    them, so every production evidence packet carried source-comment
+    evidence only (no anchor → no signature, no code blocks; the
+    code-reopen quorum structurally dead) while the benchmark graded
+    entity-bearing packets production never built. Advisory by the
+    module's own doctrine: any failure yields {}.
+    """
+    ents: "dict[str, list | None]" = {}
+    try:
+        from capybase.adapters import structural
+        if not structural.is_available(lang):
+            return ents
+        for _n, _t in (("base", base_text), ("current", current_text),
+                       ("replayed", replayed_text),
+                       ("resolved", resolved_text)):
+            _e = structural.enumerate_entities(_t, lang)
+            if _n == "resolved" and _e is not None:
+                # RR29-13: the resolved side feeds fast path 1's
+                # DELETION evidence, and the non-recursive pass
+                # skips container children (a mod/impl-wrapped
+                # buffer enumerates [] or containers-only) — the
+                # survivors read as deleted. Merge the recursive
+                # pass so the children are SEEN (scopen-shifted
+                # method anchors; the frontier's family compare
+                # does the scope translation).
+                _e = _merge_container_children(
+                    _e, structural.enumerate_entities(
+                        _t, lang, recursive=True))
+            ents[_n] = _e
+    except Exception:  # noqa: BLE001 — entities are advisory
+        ents = {}
+    return ents
+
+
 def _merge_container_children(flat, recursive):
     """RR29-13: merge a recursive enumeration into the flat one.
 
@@ -303,29 +342,8 @@ class JuryPipelineMixin:
         from capybase.orchestrator import _marker_side_text
         current_text = _marker_side_text(original, "current") or ""
         replayed_text = _marker_side_text(original, "replayed") or ""
-        _ents: dict[str, list | None] = {}
-        try:
-            from capybase.adapters import structural
-            if structural.is_available(lang):
-                for _n, _t in (("base", base_text), ("current", current_text),
-                               ("replayed", replayed_text),
-                               ("resolved", buffer)):
-                    _e = structural.enumerate_entities(_t, lang)
-                    if _n == "resolved" and _e is not None:
-                        # RR29-13: the resolved side feeds fast path 1's
-                        # DELETION evidence, and the non-recursive pass
-                        # skips container children (a mod/impl-wrapped
-                        # buffer enumerates [] or containers-only) — the
-                        # survivors read as deleted. Merge the recursive
-                        # pass so the children are SEEN (scopen-shifted
-                        # method anchors; the frontier's family compare
-                        # does the scope translation).
-                        _e = _merge_container_children(
-                            _e, structural.enumerate_entities(
-                                _t, lang, recursive=True))
-                    _ents[_n] = _e
-        except Exception:  # noqa: BLE001 — entities are advisory
-            _ents = {}
+        _ents = _ledger_entity_texts(
+            base_text, current_text, replayed_text, buffer, lang)
         ledger = build_comment_ledger(
             base_text, current_text, replayed_text, buffer, lang,
             base_entities=_ents.get("base"),
@@ -608,9 +626,20 @@ class JuryPipelineMixin:
                     2048, self.resolution_engine.config.max_tokens))
             return resp.text if hasattr(resp, "text") else str(resp)
         # Re-build the ledger to get the source variants for provenance.
+        # RR38-78: WITH the entity lists — the comment pass's own call
+        # (the RR-F-27/RR29-13 laws) is the reference; the entity-less
+        # rebuild minted anchorless entries, so every production packet
+        # carried source-comment evidence only and the code-reopen
+        # quorum was structurally dead.
         from capybase.comment_reconciler import build_comment_ledger
+        _ents = _ledger_entity_texts(
+            base_text, current_text, replayed_text, frozen_code, lang)
         ledger = build_comment_ledger(
             base_text, current_text, replayed_text, frozen_code, lang,
+            base_entities=_ents.get("base"),
+            current_entities=_ents.get("current"),
+            replayed_entities=_ents.get("replayed"),
+            resolved_entities=_ents.get("resolved"),
         )
         # The chair runs in shadow mode for shadow, non-shadow for enforce.
         # (The EnforcementRouter constructs its OWN non-shadow chair internally;
@@ -696,24 +725,32 @@ class JuryPipelineMixin:
                         step_index=self.step, path=path,
                     )
                 continue
+            # RR38-52: the warns gate routes FIRST — a PARTIAL
+            # salvage enforced its truncated claim set as the full
+            # proposition set with zero telemetry (the truncated
+            # entries — possibly exactly the invariants — got no
+            # jurors and no outcome): the exact threat RR35-05 landed
+            # the warning to expose, reopened by the consumer reading
+            # _atom_warns only inside the empty-claims gate.
+            if _atom_warns:
+                # RR30-01: warned output fails closed exactly like
+                # the raise leg (enforce degrades; shadow records
+                # the typed skip) — never acceptance-by-omission.
+                _why = ("atomize unparseable: " if not claims
+                        else "atomize partial-salvage: ") \
+                       + "; ".join(_atom_warns)[:160]
+                if mode == "enforce":
+                    self._jury_enforce_degraded(
+                        path, action.lineage_id, _why)
+                else:
+                    self.journal.emit(
+                        "jury_shadow_skipped",
+                        {"lineage_id": action.lineage_id,
+                         "reason": _why},
+                        step_index=self.step, path=path,
+                    )
+                continue
             if not claims:
-                if _atom_warns:
-                    # RR30-01: warned-empty fails closed exactly like
-                    # the raise leg (enforce degrades; shadow records
-                    # the typed skip) — never acceptance-by-omission.
-                    if mode == "enforce":
-                        self._jury_enforce_degraded(
-                            path, action.lineage_id,
-                            "atomize unparseable: "
-                            + "; ".join(_atom_warns)[:160])
-                    else:
-                        self.journal.emit(
-                            "jury_shadow_skipped",
-                            {"lineage_id": action.lineage_id,
-                             "reason": "atomize unparseable: "
-                             + "; ".join(_atom_warns)[:160]},
-                            step_index=self.step, path=path,
-                        )
                 continue
             for claim in claims:
                 claims_evaluated += 1
@@ -905,6 +942,39 @@ class JuryPipelineMixin:
             )
             if new_buffer is not None:
                 buffer = new_buffer
+            elif getattr(self.config.future,
+                         "jury_human_review_blocks", True):
+                # RR38-79: the callee's None IS an escalation (its own
+                # contract — the re-resolve failed, the outer loop
+                # stops), never "keep the jury-condemned buffer": the
+                # old fall-through staged exactly the code the quorum
+                # condemned, with the journal showing the attempt then
+                # silence. Leg 2's own latch form (RR-N-13 leg 3):
+                # bundle + blocked event + latch + return None.
+                _rr = ("code reopen re-resolve escalated; claims: "
+                       + "; ".join(
+                           f"{o.claim_id}: {o.reason[:120]}"
+                           for o in reopen_outcomes))
+                self._write_jury_review_bundle(
+                    path, outcomes, reason_override=_rr)
+                self.journal.emit(
+                    "jury_enforce_blocked",
+                    {"reason": "code reopen re-resolve escalated; merge "
+                     "blocked per jury_human_review_blocks",
+                     "outcomes": len(reopen_outcomes)},
+                    step_index=self.step, path=path,
+                )
+                if not hasattr(self, "_jury_blocked_paths"):
+                    self._jury_blocked_paths: set[str] = set()
+                self._jury_blocked_paths.add(path)
+                return None
+            else:
+                # Observe-and-flag deployment: the escalation is advisory.
+                self.journal.emit(
+                    "jury_code_reopen_escalated_advisory",
+                    {"path": path, "outcomes": len(reopen_outcomes)},
+                    step_index=self.step, path=path,
+                )
         # 2. comment_counterexample: bounded jury-driven comment CEGIS re-loop.
         if counterexamples and not has_human_review:
             budget = getattr(self.config.future, "jury_comment_cegis_budget", 2)
@@ -1106,17 +1176,64 @@ class JuryPipelineMixin:
             from capybase.conflict_model import VerificationFailure
         except ImportError:
             return None
-        # Attribute each reopen request to a unit. Best-effort: if the request
-        # carries an anchor_symbol, find the unit whose accepted candidate's
-        # resolved_text contains the anchor's entity name. Fallback: the first
-        # unit (the common single-conflict case).
+        # Attribute each reopen request to a unit. RR38-80: DEFINITION
+        # outranks MENTION, across every unit — the old first
+        # bare-substring routed the seed failure to whichever unit
+        # MENTIONED the name first (a caller's `validate(v)` before the
+        # definer) and matched inside other identifiers
+        # (`revalidate_all`), re-resolving an innocent unit while the
+        # violating one staged. Three tiers, each searched over ALL
+        # units before the next: (1) the structural parser's entities,
+        # RECURSIVE (a method inside a whole class or impl block);
+        # (2) a keyword-led definition line on the masked text (the
+        # member-split slice the parser cannot read, a language with
+        # no parser); (3) a whole-word mention (the definer sits in no
+        # unit — the contract's use site is the best evidence left).
+        # No evidence keeps the disclosed unit-0 fallback (the common
+        # single-conflict case). Attribution is advisory: any fault
+        # falls through to the next tier.
         def _unit_for_request(req: dict) -> int:
+            import re as _re
             anchor = req.get("anchor_symbol", "")
-            if ":" in anchor:
-                name = anchor.split(":", 1)[1]
-                for idx, (u, cand) in enumerate(accepted):
-                    if name in (getattr(cand, "resolved_text", "") or ""):
-                        return idx
+            if ":" not in anchor:
+                return 0
+            name = _re.split(r"::|\.", anchor.split(":", 1)[1])[-1]
+            if not name:
+                return 0
+            texts = [getattr(cand, "resolved_text", "") or ""
+                     for _u, cand in accepted]
+            try:
+                from capybase.adapters import structural
+                if structural.is_available(language):
+                    for idx, t in enumerate(texts):
+                        ents = structural.enumerate_entities(
+                            t, language, recursive=True) or []
+                        if any(getattr(e, "name", "") == name
+                               for e in ents):
+                            return idx
+            except Exception:  # noqa: BLE001 — the textual tiers stand
+                pass
+
+            def _masked(t: str) -> str:
+                try:
+                    from capybase.adapters.string_lexer import \
+                        blank_strings_and_comments
+                    return blank_strings_and_comments(t, language)
+                except Exception:  # noqa: BLE001 — raw text stands
+                    return t
+
+            masked = [_masked(t) for t in texts]
+            _defn = _re.compile(
+                r"(?<!\w)(?:def|fn|func|function|fun|sub|proc)\s+"
+                + _re.escape(name) + r"(?!\w)")
+            for idx, t in enumerate(masked):
+                if _defn.search(t):
+                    return idx
+            _word = _re.compile(
+                r"(?<!\w)" + _re.escape(name) + r"(?!\w)")
+            for idx, t in enumerate(masked):
+                if _word.search(t):
+                    return idx
             return 0
 
         any_re_resolved = False

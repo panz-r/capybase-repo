@@ -215,7 +215,18 @@ def _lines(text: str) -> list[str]:
     lines; empty/None is NO lines — a missing file fits nothing."""
     if not text:
         return []
-    return text.splitlines()
+    # RR38-56: the WRITER's axis — split("\n") with the trailing
+    # phantom popped (the digests and spans are produced in the
+    # planner's split("\n") space; splitlines tears at \f/U+2028,
+    # inflating the count and shifting every span below the
+    # separator: the digest belt mismatches for content that never
+    # moved, the entry PERMANENTLY stale, lineage_avoidances dead for
+    # that file class). Out-of-bounds spans are a FIT-CHECK concern,
+    # handled where the check runs — never by the splitter.
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
 
 
 def _brackets_entity(lines: list[str], span: tuple[int, int],

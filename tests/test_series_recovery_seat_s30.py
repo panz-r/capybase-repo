@@ -167,7 +167,13 @@ def test_the_full_read_only_posture(tmp_path):
     assert org[0]["selected"] == t1
     assert org[0]["distance"] == 1
     assert org[0]["probe"] == "within_horizon"
-    assert org[0]["on_demand"] is True
+    # RR38-57 MOVED LAW: the live seat now passes the session's
+    # retained choice points — this fixture retains an UNUSED
+    # alternative exactly at t1, so generation is not on-demand
+    # (the pre-RR38-57 True was the bug that fix names: "on_demand
+    # journaled True for every origin whose stored alternative
+    # was just used").
+    assert org[0]["on_demand"] is False
     assert org[0]["refused"] == 1         # the path-keyed point
 
 

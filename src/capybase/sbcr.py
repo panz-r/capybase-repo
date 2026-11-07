@@ -503,8 +503,11 @@ def _refined_block_search(
             # concatenation can outrank either side), so decline and let the
             # raw path's gate / the LLM handle it.
             return None
-        o = b.ours.splitlines()
-        t = b.theirs.splitlines()
+        # RR38-62: the PHYSICAL axis — splitlines tore at U+2028 and
+        # the "\n".join below rewrote the separator into a literal
+        # newline INSIDE the resolution's string content.
+        o = b.ours.split("\n")
+        t = b.theirs.split("\n")
         if not o or not t:
             return None  # deletion/mixed shape — not add/add
         best, best_fit = _search_blocks(

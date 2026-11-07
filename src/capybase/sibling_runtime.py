@@ -257,12 +257,33 @@ def mine_commit(repo, sha: str,
         # single-line ones in real sweeps (Rust especially), and
         # the single-line miner alone left them invisible; keys
         # dedup (a family found both ways counts once)
-        seen_fams = {f.key() for f in fams}
+        # RR38-85: the two miners' site sets are DISJOINT BY
+        # CONSTRUCTION (single-line takes exact 1:1 replaces,
+        # multi-line takes both-sides-multi-line blocks) — the old
+        # key-only drop discarded the ENTIRE multi-line repair
+        # material for a colliding identity (probed: 3 single-line +
+        # 3 multi-line sites kept 3). The FAMILY dedups; the SITES
+        # union under the surviving key ("EVERY OUTCOME COUNTED … a
+        # silent exclusion would be a fake zero" — the module's own
+        # law, previously violated by its own merge).
+        by_key = {f.key(): f for f in fams}
         for mf in mine_multiline_call_families(
                 path, before, after, min_repeats=min_repeats):
-            if mf.key() not in seen_fams:
+            twin = by_key.get(mf.key())
+            if twin is None:
                 fams.append(mf)
-                seen_fams.add(mf.key())
+                by_key[mf.key()] = mf
+            else:
+                twin.sites = list(twin.sites) + [
+                    s for s in mf.sites if s not in twin.sites]
+                # the ladder's DENOMINATOR recounts with the union —
+                # `independent` is distinct argument SETS over the
+                # sites, and the first form left it at the
+                # single-line count while the multi-line material
+                # joined (the census's family_independent and the
+                # support tier under-read every unioned family).
+                twin.independent = len(
+                    {s.arguments for s in twin.sites})
         m.paths.append(PathMining(path=path, status=P_MINED,
                                   site_report=report,
                                   families=fams))

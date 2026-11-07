@@ -213,6 +213,40 @@ def propose_attribute_meta_union(
         applied_cert=_applied_cert)
 
 
+def _brace_scopes(lines) -> "list[tuple[str, ...]]":
+    """RR38-82: every line's enclosing brace-block header chain (outer
+    first), in ONE pass. Braces count on the canonical masked view
+    (brace_utils.masked_lines — a '{' inside a string, char literal or
+    comment never opens a scope); a header is the masked text before
+    its brace (after the last ';'), or the previous non-blank line when
+    the brace stands alone. Items inside ``mod a { }`` and
+    ``mod b { }`` read distinct chains — the identity that neither a
+    bare declaration text nor a bare ordinal carries."""
+    from capybase.brace_utils import masked_lines
+    raw = [ln.rstrip("\r\n") for ln in lines]
+    masked = masked_lines("\n".join(raw), "rust")
+    if len(masked) != len(raw):
+        masked = raw
+    stack: "list[str]" = []
+    out: "list[tuple[str, ...]]" = []
+    prev = ""
+    for m in masked:
+        out.append(tuple(stack))
+        start = 0
+        for pos, ch in enumerate(m):
+            if ch == "{":
+                head = " ".join(m[start:pos].split()).rsplit(";", 1)[-1]
+                stack.append(head.strip() or prev)
+                start = pos + 1
+            elif ch == "}":
+                if stack:
+                    stack.pop()
+                start = pos + 1
+        if m.strip():
+            prev = " ".join(m.split())
+    return out
+
+
 def _anchor_target_index(lines, missing_line, context, is_site,
                          _skip_sites=()):
     """RR-N-48: WHICH site an attribute union may touch.
@@ -244,15 +278,27 @@ def _anchor_target_index(lines, missing_line, context, is_site,
         return site_indices[0] if len(site_indices) == 1 else None
     ctx_lines = context.splitlines()
     norm = " ".join(missing_line.split())
+    ctx_norm = [" ".join(x.split()) for x in ctx_lines]
     # RR18-50: EVERY context occurrence of the missing line anchors —
     # a SIBLING container often carries the IDENTICAL attribute line
     # (two structs with #[derive(Debug, Clone)]), and the first
     # occurrence alone anchored the sibling's already-complete site
     # while the container that actually lacked the traits went
     # unserved (the union died as "all traits already present").
-    anchor_texts: list[str] = []
+    # RR38-82: an anchor is (SCOPE CHAIN, declaration text) — the
+    # declaration text is not an identity (twin `pub struct Config`
+    # in mod a and mod b), and neither is a bare ordinal (a candidate
+    # that GAINED or reordered a twin realigned every ordinal onto the
+    # wrong container while the certificate still closed the
+    # obligation). The chain is every enclosing block header
+    # (_brace_scopes); a declaration UNIQUE in both views may move
+    # between scopes (an unambiguous relocation), and anything the
+    # chain cannot disambiguate DECLINES — fail-closed, never a lucky
+    # realignment onto the wrong sibling.
+    anchors: "list[tuple[tuple[str, ...], str]]" = []
+    ctx_scopes: "list[tuple[str, ...]] | None" = None
     for j, cxl in enumerate(ctx_lines):
-        if " ".join(cxl.split()) != norm:
+        if ctx_norm[j] != norm:
             continue
         # Walk DOWN through the attribute stack to the declaration.
         # RR14-18: doc comments and regular comments are part of
@@ -273,15 +319,40 @@ def _anchor_target_index(lines, missing_line, context, is_site,
                     ("///", "//!", "//"))):
             k += 1
         if k < len(ctx_lines) and ctx_lines[k].strip():
-            _a = " ".join(ctx_lines[k].split())
-            if _a not in anchor_texts:
-                anchor_texts.append(_a)
-    if not anchor_texts:
+            if ctx_scopes is None:
+                ctx_scopes = _brace_scopes(ctx_lines)
+            _a = (ctx_scopes[k], ctx_norm[k])
+            if _a not in anchors:
+                anchors.append(_a)
+    if not anchors or ctx_scopes is None:
         return None
-    for anchor in anchor_texts:
-        for i, cl in enumerate(lines):
-            if " ".join(cl.split()) != anchor:
+    decls = {d for _s, d in anchors}
+    cand_norm = [" ".join(cl.split()) for cl in lines]
+    cand_scopes = _brace_scopes(lines)
+    cand_at: "dict[tuple, list[int]]" = {}
+    ctx_at: "dict[tuple, list[int]]" = {}
+    for i, cn in enumerate(cand_norm):
+        if cn in decls:
+            cand_at.setdefault((cand_scopes[i], cn), []).append(i)
+    for i, cn in enumerate(ctx_norm):
+        if cn in decls:
+            ctx_at.setdefault((ctx_scopes[i], cn), []).append(i)
+
+    def _everywhere(at, decl):
+        return [i for (_s, d), idxs in at.items() if d == decl
+                for i in idxs]
+
+    for scope, decl in anchors:
+        starts = list(cand_at.get((scope, decl), ()))
+        if len(starts) > 1 or len(ctx_at.get((scope, decl), ())) > 1:
+            continue    # same-name twins in ONE scope: no order to trust
+        if not starts:
+            if len(_everywhere(ctx_at, decl)) == 1 \
+                    and len(_everywhere(cand_at, decl)) == 1:
+                starts = _everywhere(cand_at, decl)
+            else:
                 continue
+        for i in starts:
             # Walk UP through the attached stack; the first site is the
             # union target. RR14-18: interleaved comments ride the
             # stack both ways — breaking AT a /// left the derive above

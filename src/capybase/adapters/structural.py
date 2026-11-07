@@ -1952,12 +1952,17 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
             "implicit", "given", "opaque", "transparent",
         })
         decl_keywords = frozenset(p.split(" ", 1)[0] for p in pats if " " in p) | _STACK_MODIFIERS
+    # RR38-61: the string mask is WHOLE-TEXT (line-preserving), not
+    # per-line — a line INSIDE a multi-line string/comment carries no
+    # opener, so per-line blanking read its "def foo(...):" content as
+    # CODE: the interior matched as a definition and the WRONG body
+    # rode into the merge prompt (find_symbol_definitions returned the
+    # enclosing symbol's whole body under the phantom's reason).
+    from capybase.adapters.string_lexer import blank_strings
+    masked_lines = blank_strings(source).split("\n")
     for i, line in enumerate(lines):
-        stripped = line.lstrip()
-        # Blank string-literal contents so definition-pattern matching can't fire
-        # on text inside strings (e.g. ``let s = "fn foo() { not real }";``).
-        # Length-preserving blanking keeps character positions intact.
-        stripped = _blank_line_strings(stripped, language)
+        stripped = (masked_lines[i] if i < len(masked_lines)
+                    else line).lstrip()
         # Exact prefix match (the common case for Python/Rust/Go/JS), including
         # an optional leading ``async``/``await`` modifier (Python ``async def``,
         # JS ``async function``) which the patterns don't enumerate.

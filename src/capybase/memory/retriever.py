@@ -416,8 +416,14 @@ class EmbeddingRetriever:
             try:
                 from capybase.memory.vector_index import build_cached_vectors
 
+                # RR38-47: the key folds the EMBEDDER's model — the
+                # cache is per-embedding-space; a model swap re-embeds
+                # instead of serving the old space forever.
+                _embed_model = getattr(
+                    getattr(self.client, "config", None), "model", "")
                 keys = [
-                    _example_key_str(e.example) for e in accepted
+                    _example_key_str(e.example, model=_embed_model)
+                    for e in accepted
                 ]
                 vecs, keys2 = build_cached_vectors(self.cache, self.client, sigs, keys)  # type: ignore[arg-type]
                 # RR37-17: align on the RETURNED keys — the short-return
@@ -585,7 +591,7 @@ def _example_key(ex: HistoricalExample) -> tuple[str, ...]:
     return (ex.base, ex.current, ex.replayed, ex.resolved)
 
 
-def _example_key_str(ex: HistoricalExample) -> str:
+def _example_key_str(ex: HistoricalExample, *, model: str = "") -> str:
     """The string form of :func:`_example_key`, for the persisted vector cache.
 
     Must match :func:`capybase.memory.vector_index.content_key` exactly so a
@@ -597,7 +603,7 @@ def _example_key_str(ex: HistoricalExample) -> str:
     import json
 
     return json.dumps(
-        [ex.base, ex.current, ex.replayed, ex.resolved],
+        [model, ex.base, ex.current, ex.replayed, ex.resolved],
         ensure_ascii=False, separators=(",", ":"),
     )
 

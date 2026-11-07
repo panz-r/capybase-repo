@@ -283,7 +283,18 @@ def propose_docs_union(
                         cand = rep_norm[j - 1]
                     else:
                         continue
-                    if rep_norm_count.get(cand, 0) == 1:
+                    # RR38-73: unique in REP is not enough — the
+                    # re-bind runs in the OUTPUT view, where CUR may
+                    # have re-used the subheading (a new release
+                    # carrying the same '### Bug fixes': unique in
+                    # rep's single section, duplicated in out) and
+                    # out_norm.index() bound cur's NEW copy, splicing
+                    # the entry under the WRONG release. The section
+                    # must be unique in BOTH views; a re-used heading
+                    # keeps the walk climbing to the release
+                    # identity.
+                    if rep_norm_count.get(cand, 0) == 1 \
+                            and out_norm.count(cand) == 1:
                         section = cand
                         break
                 if section and section in out_norm:

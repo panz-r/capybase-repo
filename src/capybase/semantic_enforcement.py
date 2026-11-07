@@ -248,9 +248,21 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
         if (root / "journal.jsonl").is_file():
             candidates = [root / "journal.jsonl"]
         else:
+            # RF-766/RR38-49: the sort key STATS INSIDE A TRY — a
+            # vanished/dangling journal.jsonl raised FileNotFoundError
+            # in the SORT, before the loop's own vanished-file guard
+            # could skip it (the tolerant-filesystem doctrine's one
+            # seat whose contract is "a recorded decision, never a
+            # presumption", dying as a traceback on the routine
+            # scratch-cleanup race).
+            def _safe_mtime(p) -> float:
+                try:
+                    return p.stat().st_mtime
+                except OSError:
+                    return 0.0
+
             candidates = sorted(root.glob("**/journal.jsonl"),
-                                key=lambda p: p.stat().st_mtime,
-                                reverse=True)
+                                key=_safe_mtime, reverse=True)
         for journal in candidates:
             if not journal.is_file():
                 # a directory (or vanished file) named
@@ -275,10 +287,17 @@ def shadow_rows_from_roots(roots) -> "tuple[list[ShadowVerdict], int]":
             # tore at U+2028/U+0085, so an event the iterator
             # RECOVERED still counted as unreadable (the census
             # double-named corruption the reader never saw).
-            _nonempty = sum(
-                1 for ln in journal.read_text(
-                    encoding="utf-8", errors="replace").split("\n")
-                if ln.strip())
+            # RR38-49: the census read rides the same tolerance — a
+            # journal vanishing between the is_file guard and now
+            # counts unreadable, never crashes the decision command.
+            try:
+                _nonempty = sum(
+                    1 for ln in journal.read_text(
+                        encoding="utf-8", errors="replace").split("\n")
+                    if ln.strip())
+            except OSError:
+                unreadable += 1
+                continue
             _events = iter_journal_events(journal)
             unreadable += max(0, _nonempty - len(_events))
             for session, etype, payload in _events:

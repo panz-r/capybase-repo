@@ -1478,7 +1478,16 @@ def _emit_assoc_item_at_semicolon(
         # additional declarand. The first name was already emitted above.
         for extra in typed_names[1:]:
             if extra not in existing and extra != fname:
-                units.append(StructuralUnit(
+                # RR38-45 (RF-763): extras ride the OPEN FRAME's
+                # children — the first declarand's own path. The old
+                # append to the module list split `int x, y;` across
+                # scope levels (x a child of the class, y top-level
+                # with a span INSIDE the class): whole-module
+                # enumeration saw y and not x, container-scoped the
+                # inverse, a correct rewrite false-dropped at the
+                # coverage gate, and both bodies carried the FULL
+                # statement for a double splice.
+                stack[-1].children.append(StructuralUnit(
                     kind=KIND_FIELD,
                     name=extra,
                     span=(start_row, end_row),
@@ -1567,7 +1576,14 @@ def _go_buf_is_interface_body(stack: list["_OpenAUnit"], src: str) -> bool:
     top = stack[-1]
     if top.kind != KIND_CLASS:
         return False
-    return "interface" in src[top.start_byte : top.body_start_byte + 1]
+    # RR38-60: the keyword is a whole TOKEN on the header — raw
+    # substring containment minted a phantom interface method off a
+    # struct named interfaceCache (the sibling classifier's own
+    # boundary discipline, one module over).
+    import re as _re_go
+    return _re_go.search(
+        r"\binterface\b",
+        src[top.start_byte : top.body_start_byte + 1]) is not None
 
 
 def _emit_go_interface_method_from_buf(
@@ -1671,8 +1687,13 @@ def _maybe_emit_go_interface_method(
     if brace_depth != top.open_brace_depth or top.kind != KIND_CLASS:
         return False
     # Confirm the container is an interface (not a struct) by checking the
-    # source at the frame's start for the ``interface`` keyword.
-    if "interface" not in src[top.start_byte : top.body_start_byte + 1]:
+    # source at the frame's start for the ``interface`` keyword — as a
+    # whole TOKEN (RR38-60: raw substring containment minted a phantom
+    # method off a struct named interfaceCache).
+    import re as _re_go2
+    if not _re_go2.search(
+            r"\binterface\b",
+            src[top.start_byte : top.body_start_byte + 1]):
         return False
     # Decline on an unbalanced param list: the signature spans multiple lines
     # (``Read(p []byte,\n  q int) error``) and isn't complete yet. Emitting now
@@ -3026,7 +3047,7 @@ def _strip_trailing_qualifier_run(toks: list[str]) -> list[str]:
         # C++ ref-qualifier glued to the param-list close: ``foo()&`` /
         # ``foo()&&``. Strip the trailing ampersand run, keeping the ``)`` so
         # the loop can then strip a preceding ``const`` (``foo() const &``).
-        if last.endswith(")&") or last.endswith(")&"):
+        if last.endswith(")&") or last.endswith(")&&"):
             stripped = last.rstrip("&")
             if stripped and stripped[-1] == ")":
                 toks[-1] = stripped
@@ -3667,10 +3688,32 @@ def _extract_multi_declarand_names(remaining: list[str]) -> list[str]:
     # If there's no comma, this isn't a multi-declaration.
     if "," not in joined:
         return []
-    # Split on commas (naive — doesn't handle commas in generics like Map<K,V>,
-    # but those are rare in field declarations and the single-name fallback
-    # handles them conservatively by returning []).
-    declarands = joined.split(",")
+    # RR38-44 (RF-763): the BRACKET-DEPTH-AWARE split — the naive
+    # split's own disclaimer promised the [] fallback for generics
+    # and never took it: `Map<String, Integer> cache;` split INSIDE
+    # the generic, the type fragment cleaned to `Map`, passed the
+    # ident test, and a PHANTOM field rode the entity grids (type
+    # rewrites flipped phantom/real identities and false-tripped the
+    # coverage gates). Split only at depth-0 commas; interior commas
+    # mean the statement is not multi-declarand -> [] (the promised
+    # conservative fallback).
+    depth = 0
+    parts: list[str] = []
+    cur = ""
+    for ch in joined:
+        if ch in "<([{":
+            depth += 1
+        elif ch in ">)]}":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+            continue
+        cur += ch
+    parts.append(cur)
+    if len(parts) == 1:
+        return []   # every comma was interior (a generic type)
+    declarands = parts
     names: list[str] = []
     for decl in declarands:
         decl_toks = decl.split()
@@ -3747,6 +3790,23 @@ def _emit_a_expression_body_units(
                 _collect(u.children)
 
     _collect(units)
+    # RR38-59: the class-like containers the brace machine found —
+    # an expression-body member INSIDE one of their spans is a
+    # METHOD of the smallest containing class, never a top-level
+    # FUNCTION (the old append mis-scoped every Kotlin
+    # expression-body member; two same-named members minted
+    # duplicate top-level identities and has_duplicate_identities
+    # declined the entity merge outright).
+    containers: list[StructuralUnit] = []
+
+    def _collect_containers(us: list[StructuralUnit]) -> None:
+        for u in us:
+            if u.kind == KIND_CLASS and u.span[1] > u.span[0]:
+                containers.append(u)
+            if u.children:
+                _collect_containers(u.children)
+
+    _collect_containers(units)
     for row, line in enumerate(lines):
         # Skip lines inside a string/comment heuristically — a ``fun`` inside a
         # multi-line string would be a false positive. Best-effort: require the
@@ -3760,15 +3820,27 @@ def _emit_a_expression_body_units(
             if ident in existing:
                 continue  # brace machine already caught this (block body)
             body = line
-            units.append(
-                StructuralUnit(
-                    kind=kind,
-                    name=name,
-                    span=(row, row),
-                    body=body,
-                    fingerprint=unit_body_fingerprint(body, lang=language),
-                )
+            parent = None
+            for cand in containers:
+                if cand.span[0] <= row <= cand.span[1]:
+                    if parent is None or (
+                            cand.span[1] - cand.span[0]
+                            < parent.span[1] - parent.span[0]):
+                        parent = cand
+            emit_kind = (KIND_METHOD if (kind == "function"
+                                         and parent is not None)
+                         else kind)
+            unit = StructuralUnit(
+                kind=emit_kind,
+                name=name,
+                span=(row, row),
+                body=body,
+                fingerprint=unit_body_fingerprint(body, lang=language),
             )
+            if parent is not None:
+                parent.children.append(unit)
+            else:
+                units.append(unit)
             existing.add(ident)
             break  # one declaration per line
 
@@ -4066,15 +4138,22 @@ def enclosing_container(ir: FileIR, span: tuple[int, int]) -> StructuralUnit | N
     # it (i.e. a container whose span encloses ``deepest`` at a shallower level).
     parent: StructuralUnit | None = None
 
+    # RR38-46 (RF-764): the walk matches by SPAN — identity (kind,
+    # name) is NOT unique over this population (the module's own
+    # has_duplicate_identities exists for it), and two classes with
+    # same-named methods made the identity walk return the FIRST
+    # container whose child identity matched, not the one whose span
+    # holds the anchor (the resolver then merged the WRONG class's
+    # entities into the resolution).
     def search(us: list[StructuralUnit]) -> None:
         nonlocal parent
         for u in us:
-            if u.identity == deepest.identity:
+            if u.span == deepest.span:
                 return  # found at this level; parent is whoever holds this list
             if u.children:
                 # Is ``deepest`` among this unit's children? If so, this unit is
                 # the parent.
-                if any(c.identity == deepest.identity for c in u.children):
+                if any(c.span == deepest.span for c in u.children):
                     parent = u
                     return
                 search(u.children)

@@ -30,6 +30,8 @@ import re
 
 #: a duration spelling that parses (int/float digits, optional sign
 #: and decimal) — the numeric-string tolerance RR27-07's review added
+from capybase import numeric
+
 _NUMERIC_DURATION_RE = re.compile(r"^[-+]?\d+(\.\d+)?$")
 
 from dataclasses import dataclass, field
@@ -79,6 +81,17 @@ class PolicyDecision:
     @property
     def needs_review(self) -> bool:
         return self.decision != AUTO_APPLY
+
+
+def _name_units(ids: "list[str]") -> str:
+    """RR38-69: the house display law's compliant spelling — name at
+    most four and COUNT the remainder (obligations.py's own form).
+    The old bare [:4] silently under-named the permanent STOP audit
+    record's own population."""
+    shown = ", ".join(ids[:4])
+    if len(ids) > 4:
+        shown += f" …and {len(ids) - 4} more"
+    return shown
 
 
 def _int_feature(feats: dict, key: str) -> int:
@@ -188,7 +201,7 @@ def decide(
         return PolicyDecision(
             "C", STOP,
             [f"verifier disagreement on accepted unit(s): "
-             f"{', '.join(disagreement[:4])} (suspected_validator_error "
+             f"{_name_units(disagreement)} (suspected_validator_error "
              f"while accepted)"])
 
     # Hard evidence of defects on accepted units is a stop (defense in
@@ -199,7 +212,7 @@ def decide(
         return PolicyDecision(
             "C", STOP,
             ["defects on accepted unit(s) — syntax/markers: "
-             f"{', '.join(broken[:4])}"])
+             f"{_name_units(broken)}"])
     # RR33-03: obligations dropped on an ACCEPTED unit is a defect
     # face, not a tier-A demotion — the fabric adapter has observed
     # it PROOF-CONTRADICT since RR24-23 while this policy held the
@@ -213,7 +226,7 @@ def decide(
         return PolicyDecision(
             "C", STOP,
             [f"required obligation(s) dropped on accepted unit(s): "
-             f"{', '.join(dropped[:4])}"])
+             f"{_name_units(dropped)}"])
 
     # RR27-07: the step-level test gate's EXPLICIT failure is hard
     # evidence of the same class — a D0/D1 resolution that breaks the
@@ -235,7 +248,7 @@ def decide(
     if unknown:
         reasons.append(
             f"unknown oracle(s) — compile evidence missing for: "
-            f"{', '.join(unknown[:4])}")
+            f"{_name_units(unknown)}")
         return PolicyDecision("B", PROPOSE_FOR_REVIEW, reasons)
 
     # RR28-14: the s27-71 mirror for the MARKER oracle — a unit whose
@@ -245,7 +258,7 @@ def decide(
     if m_missing:
         reasons.append(
             f"marker oracle missing — no marker check ran for: "
-            f"{', '.join(m_missing[:4])}")
+            f"{_name_units(m_missing)}")
         return PolicyDecision("B", PROPOSE_FOR_REVIEW, reasons)
 
     # Tier A: D0/D1-class resolutions with complete oracles. "Deterministic"
@@ -282,10 +295,10 @@ def decide(
                    else f"no test-gate evidence (tests_passed={tests_passed!r})"))
     else:
         base = (
-            f"model-assisted unit(s): {', '.join(model_assisted[:4])}; "
+            f"model-assisted unit(s): {_name_units(model_assisted)}; "
             f"test gate passed (strong independent behavioral evidence)"
             if tests_passed is True else
-            f"model-assisted unit(s): {', '.join(model_assisted[:4])}; "
+            f"model-assisted unit(s): {_name_units(model_assisted)}; "
             f"no test-gate evidence (tests_passed={tests_passed!r})")
     reasons = [base] + ([_prior] if _prior else [])
     return PolicyDecision("B", PROPOSE_FOR_REVIEW, reasons)
@@ -349,10 +362,14 @@ def evidence_envelope(outcome) -> list[OracleEvidence]:
             # ('12') parsed under the old int(...) and must not
             # silently read 0 — numeric strings coerce; anything else
             # non-finite reads as no measurement
-            duration_ms=(lambda v: int(float(v)) if (
-                isinstance(v, (int, float)) and math.isfinite(v))
-                or (isinstance(v, str)
-                    and _NUMERIC_DURATION_RE.match(v.strip())
-                    and math.isfinite(float(v))) else 0)(
+            # RR38-70 (RF-768): numeric.py's typed intake — the
+            # hand-rolled lambda let BOOLS coerce to 1ms durations
+            # and NEGATIVES pass as real measurements. The numeric-
+            # STRING coercion law is kept (pre-coerced, then
+            # positive_int).
+            duration_ms=(lambda v: numeric.positive_int(
+                float(v) if isinstance(v, str)
+                and _NUMERIC_DURATION_RE.match(v.strip()) else v
+            ) or 0)(
                 feats.get("syntax_duration_ms") or 0)))
     return ev

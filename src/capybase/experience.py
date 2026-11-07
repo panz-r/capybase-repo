@@ -175,6 +175,43 @@ class RepairExperience:
             if d.get("provenance") not in PROVENANCES or \
                     not plan.get("plan_id"):
                 return None
+            # RR38-77: SHAPE walls (the RR35-21 refusal, applied to
+            # shapes) — a scalar string ITERATES per character
+            # (`"rewrites": ["old_sym"]` minted a 7-tuple of single
+            # characters, `problem_keys: "cache_evict"` an 11-tuple,
+            # the same scalar-iterates shape at files/mechanisms/
+            # obligations), and the fabricated structure loaded CLEAN
+            # (the lockstep compares only LENGTHS — lengths match
+            # here; the SHAPE is the lie) straight into the mining
+            # flywheel's learner: one corrupt record minting a
+            # garbage rewrite pattern with real support toward
+            # promotion. Refuse, never fabricate — the raise rides
+            # the narrow guard below (refused, like the lockstep).
+            def _strict_list(v, what):
+                if v is None or isinstance(v, (list, tuple)):
+                    return tuple(v or ())
+                raise ValueError(
+                    f"{what} must be a list, got {type(v).__name__}")
+
+            _keys = _strict_list(problem.get("keys"), "problem.keys")
+            _ev = _strict_list(problem.get("evidence"),
+                               "problem.evidence")
+            _mechs = _strict_list(plan.get("mechanisms"),
+                                  "plan.mechanisms")
+            _files = _strict_list(plan.get("files"), "plan.files")
+            _obls = _strict_list(plan.get("evidence_obligations"),
+                                 "plan.evidence_obligations")
+            _rw_raw = _strict_list(plan.get("rewrites"),
+                                   "plan.rewrites")
+            _rw = []
+            for pair in _rw_raw:
+                if not isinstance(pair, (list, tuple)) \
+                        or len(pair) != 2:
+                    raise ValueError(
+                        "plan.rewrites entries must be 2-element "
+                        "lists, got " + repr(pair)[:60])
+                _rw.append(tuple(pair))
+            _rw = tuple(_rw)
             # RR35-21: LOCKSTEP at the reader — RR25-09 made the
             # WRITER pair-aligned, but a pre-fix or corrupt record in
             # the append-only store (census-length mechanisms WITH
@@ -186,21 +223,18 @@ class RepairExperience:
             # rewrites exist, and a zero-rewrite record legitimately
             # carries the per-operation census — the invariant is
             # rewrites-empty OR lengths equal. A mismatch is refused.
-            _mechs = tuple(plan.get("mechanisms") or ())
-            _rw = tuple(tuple(pair) for pair in
-                        (plan.get("rewrites") or ()))
             if _rw and len(_mechs) != len(_rw):
                 raise ValueError(
                     f"mechanisms/rewrites lockstep violated "
                     f"({len(_mechs)} vs {len(_rw)})")
             return cls(
                 provenance=d["provenance"],
-                problem_keys=tuple(problem.get("keys") or ()),
-                problem_evidence=tuple(problem.get("evidence") or ()),
+                problem_keys=_keys,
+                problem_evidence=_ev,
                 plan_id=str(plan.get("plan_id") or ""),
                 plan_origin=str(plan.get("origin") or ""),
                 mechanisms=_mechs,
-                files=tuple(plan.get("files") or ()),
+                files=_files,
                 rewrites=_rw,
                 rounds=int(outcome.get("rounds") or 0),
                 candidate_fingerprint=str(
@@ -208,7 +242,7 @@ class RepairExperience:
                 created_at=str(d.get("created_at") or ""),
                 schema_version=int(d.get("schema_version")
                                    or SCHEMA_VERSION),
-                obligations=tuple(plan.get("evidence_obligations") or ()))
+                obligations=_obls)
         except (KeyError, TypeError, ValueError, AttributeError):
             return None
 

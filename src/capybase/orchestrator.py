@@ -15929,6 +15929,8 @@ class Orchestrator(_JuryPipelineMixin):
 
         # Enumerate the final rebased tree's entities for the touched files.
         final_tree: dict[str, list] = {}
+        # RF-762: the audit fingerprints each path with its own lang
+        self._final_tree_langs: dict[str, str] = {}
         final_tree_text: dict[str, str] = {}
         for path in all_paths:
             blob = self.git.blob_at(head_after, path)
@@ -16046,6 +16048,8 @@ class Orchestrator(_JuryPipelineMixin):
 
         # Enumerate the final rebased tree's entities for the touched files.
         final_tree: dict[str, list] = {}
+        # RF-762: the audit fingerprints each path with its own lang
+        self._final_tree_langs: dict[str, str] = {}
         for path in all_paths:
             blob = self.git.blob_at(head_after, path)
             if blob is None:
@@ -16063,7 +16067,9 @@ class Orchestrator(_JuryPipelineMixin):
             )
             if ents is not None:
                 final_tree[path] = ents
-        gaps = cross_commit.audit_evolution(chains, final_tree)
+                self._final_tree_langs[path] = lang
+        gaps = cross_commit.audit_evolution(
+            chains, final_tree, self._final_tree_langs)
         if not gaps:
             return None
 
@@ -18435,7 +18441,17 @@ class Orchestrator(_JuryPipelineMixin):
             if not records:
                 return          # the gate's reason already rode
             from capybase.backtrack import select_origin
-            sel = select_origin(plan, records, position)
+            # RR38-57: the session's RETAINED choice points ride —
+            # without them on_demand journaled True for every origin
+            # whose stored alternative was just used (the ranking's
+            # cost term read 0 for every candidate).
+            _cp_store = getattr(
+                getattr(self, "journal", None),
+                "series_choice_points", None)
+            sel = select_origin(
+                plan, records, position,
+                choice_points=_cp_store.all()
+                if _cp_store is not None else ())
             self.journal.emit(
                 "series_origin_selection",
                 {"selected": sel.selected.replay_item
@@ -29689,12 +29705,15 @@ attach_brief_advisory(prompt, _brief, _window)
         identity (the snapshots dict holds it alive; a rebuilt
         snapshot is a fresh identity -> recompute; the same
         snapshot -> a hit, and the digest runs once)."""
+        # RR38-71: the cache is GONE — its key was the snapshot
+        # object's address, which is not the content-derived freshness
+        # fingerprint freshness_cache's own law demands, and the
+        # cached VALUE is the digest itself: computing it
+        # unconditionally is both the law and cheaper than the
+        # fresh-key dance (the first cut keyed by the digest and the
+        # review's find of THAT was about the expensive key — the
+        # digest of a small obligations list is cheap either way).
         from capybase.mechanism_attempt import digest_of_strings
-        cache = getattr(self, "_digest_cache", None)
-        if cache is None:
-            from capybase.freshness_cache import FreshnessCache
-            cache = FreshnessCache("obligation_digests")
-            self._digest_cache = cache
         snapshot = self._history_snapshots.get(
             getattr(unit, "unit_id", None) or id(unit)) \
             if hasattr(self, "_history_snapshots") else None
@@ -29702,19 +29721,13 @@ attach_brief_advisory(prompt, _brief, _window)
             if snapshot is not None else None
         if obls is None:
             return "none"
-        key = f"{getattr(unit, 'unit_id', '')}:{id(obls)}"
-        hit = cache.get(key)
-        if hit is not None:
-            return hit
         try:
-            value = digest_of_strings(
+            return digest_of_strings(
                 str(o) for o in
                 (getattr(obls, "obligations", ())
                  or ()))
         except TypeError:
             return "none"
-        cache.put(key, value)
-        return value
     def _step_residual_count(self) -> int:
         """The step's unresolved-unit count at this moment (the
         cascade bracket's residual field): total units for the
@@ -38913,6 +38926,17 @@ attach_brief_advisory(prompt, _brief, _window)
                 step_index=result.step_index,
             )
         except Exception as exc:  # noqa: BLE001 - advisory report; never block the rebase
+            # RR38-55: the swallow is OBSERVABLE — debug-log-only made
+            # the step's entire acceptance audit record vanish with no
+            # journal trace (the sibling fabric arm's own spelling).
+            try:
+                self.journal.emit(
+                    "acceptance_report_degraded",
+                    {"reason": f"{type(exc).__name__}: "
+                               f"{str(exc)[:160]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001 — never block the rebase
+                pass
             self.log.debug("accept report not written: %s", exc)
 
     def _summarize(self, result: StepResult | None) -> None:

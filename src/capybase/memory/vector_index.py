@@ -41,15 +41,26 @@ class Embedder(Protocol):
     def embed(self, texts: str | list[str]) -> list[list[float]]: ...
 
 
-def content_key(base: str, current: str, replayed: str, resolved: str) -> str:
+def content_key(base: str, current: str, replayed: str, resolved: str,
+                 *, model: str = "") -> str:
     """Stable string key for an experience's content.
 
     Mirrors ``retriever._example_key`` (the tuple the HybridRetriever fuses on),
     rendered as compact JSON so it's hash-stable across processes and survives
     JSONL round-trips. Two examples with identical four sides share a key — so a
     re-embed is skipped on cache hit regardless of store ordering.
+
+    RF-765/RR38-47: the key carries the EMBEDDER's model identity —
+    a cache entry is only valid for the embedder that produced it,
+    and a content-only key served a warm cache forever across an
+    embeddings-model swap (wrong-space vectors as few-shot evidence,
+    or permanent dead retrieval when dimensions differ; the
+    dimension healing lives in ``add`` and never fires when nothing
+    is "missing").
     """
-    return json.dumps([base, current, replayed, resolved], ensure_ascii=False, separators=(",", ":"))
+    return json.dumps(
+        [model, base, current, replayed, resolved],
+        ensure_ascii=False, separators=(",", ":"))
 
 
 # ---------------------------------------------------------------------------

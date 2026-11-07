@@ -126,9 +126,18 @@ def _under_capybase_root(wt_path: str, main: Path, repo: Path) -> bool:
         tmp = Path(tempfile.gettempdir()).resolve()
     except (OSError, RuntimeError):
         return False
+    # RF-769/RR38-72: the tempdir placement leg means a DIRECT
+    # mkdtemp child (p.parent == tmp, the S29-200 shape) — the old
+    # is_relative_to(tmp) answered "anywhere under the system
+    # tempdir", so INSIDE the tempdir the NAME signal alone owned and
+    # a user worktree under /tmp with a capybase-shaped segment
+    # (e.g. /tmp/<proj>/nested/capybase-candidate-mine, dirty user
+    # work) was force-removed: the exact shape the placement law
+    # exists to close, relocated to the directory users populate
+    # with scratch work. Name alone never owns, inside or outside.
     return (p.is_relative_to(main / STATE_DIR)
             or p.is_relative_to(repo / STATE_DIR)
-            or p.is_relative_to(tmp))
+            or p.parent == tmp)
 
 
 @dataclass

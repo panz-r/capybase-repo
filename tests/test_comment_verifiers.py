@@ -393,6 +393,9 @@ def test_rr24_45_doc_comment_markers_and_headings_are_not_leakage():
     assert any("mid-line" in m for m in violations(
         "// comment with // nested marker.",
         "// A sufficiently long old comment.", "rust"))
-    assert any("mid-line" in m for m in violations(
+    # MOVED-LAW (RR38-66): the hash family CANNOT nest — everything
+    # after the first # IS comment, so an inner # is content and the
+    # hash hunt runs only for an UNKNOWN language.
+    assert not any("mid-line" in m for m in violations(
         "# comment with # nested marker.",
         "# A sufficiently long old comment.", "python"))

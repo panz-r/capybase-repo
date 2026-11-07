@@ -342,7 +342,13 @@ def _check_style_violation(plan, frontier_by_id,
             _lang_uses_slash_comments,
         )
         hunt_slash = lang is None or _lang_uses_slash_comments(lang)
-        hunt_hash = lang is None or not _lang_uses_slash_comments(lang)
+        # RR38-66: the hash hunt runs ONLY for an UNKNOWN language —
+        # in a #-comment family there is NO nesting to leak
+        # (everything after the first # IS comment), so hunting that
+        # family's own marker condemned ordinary content the module's
+        # own docs grant (#RRGGBB colors, #define mentions); in a
+        # slash family a bare # is a pragma or content, not syntax.
+        hunt_hash = lang is None
         for line in text.split("\n"):
             stripped = line.lstrip()
             # Find // or # not at the start (a nested comment marker).
@@ -391,6 +397,15 @@ def _check_style_violation(plan, frontier_by_id,
                     source_max_line = len(ln)
         for line in text.split("\n"):
             if len(line) > _STYLE_MAX_LINE and source_max_line <= _STYLE_MAX_LINE:
+                # RR38-67 (RR35-04's own law, the URL twin): a line
+                # whose length comes from an UNWRAPPABLE long token (a
+                # URL, a long identifier) cannot be shortened without
+                # breaking it — an unfulfillable verifier whose
+                # failure rejected the WHOLE plan (all-or-nothing at
+                # the gate) and burned CEGIS retries.
+                import re as _re4
+                if _re4.search(r"\S{40,}", line):
+                    continue
                 issues.append(
                     f"rewrite produces a {len(line)}-char line; no source "
                     f"variant exceeded {_STYLE_MAX_LINE} chars"

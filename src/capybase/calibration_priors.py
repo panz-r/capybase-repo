@@ -23,6 +23,7 @@ metadata the results don't carry; when they do, widen ``_class_key``).
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 
@@ -111,7 +112,13 @@ def load_priors(path: str | Path) -> dict | None:
             n, pr = v.get("n"), v.get("pass_rate", 0.0)
             if isinstance(n, bool) or not isinstance(n, int) \
                     or isinstance(pr, bool) \
-                    or not isinstance(pr, (int, float)):
+                    or not isinstance(pr, (int, float)) \
+                    or (isinstance(pr, float)
+                        and not math.isfinite(pr)):
+                # RR38-55 (the residual leg): a NaN pass_rate passes
+                # the isinstance gate and rendered 'nan% historical
+                # pass' into the acceptance reason — non-finite is
+                # malformed here exactly as at every numeric intake.
                 continue          # this entry is malformed: skip it
             clean[k] = v       # byte-faithful (the save round-trip)
         return clean or None

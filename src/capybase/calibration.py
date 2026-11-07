@@ -33,6 +33,25 @@ from capybase.risk import RiskEngine
 from capybase.stats import sigmoid
 
 
+def _ranged_float(section: str, key: str, value, lo: float, hi: float,
+                  *, upper_inclusive: bool = False) -> float:
+    """RR38-74 (RF-770): the RANGE wall at the model-loader intakes —
+    the sibling seats range-check their thresholds; a persisted
+    out-of-range scalar silently disabled or force-fired the
+    accept/escalate boundary (alpha = -1 made the gate always-False
+    while calibration.enabled said active; 5.0 escalated 100%)."""
+    from capybase.calibration_profile import _float_value
+    v = _float_value(section, key, value)
+    ok = (lo <= v <= hi if upper_inclusive else lo <= v < hi)
+    if not ok:
+        _close = "]" if upper_inclusive else ")"
+        raise ValueError(
+            f"{section}.{key} must lie in "
+            f"[{lo}, {hi}{_close}, got {value!r}")
+    return v
+
+
+
 # The canonical feature vector used for calibration. These keys come from
 # VerificationResult.features; we extract a fixed-order vector so the model's
 # coefficients are stable. Missing features default to 0.
@@ -213,8 +232,9 @@ class CalibrationModel:
                               d.get("coefficients", []))],
             intercept=_float_value(
                 "model", "intercept", d.get("intercept", 0.0)),
-            threshold=_float_value(
-                "model", "threshold", d.get("threshold", 0.7)),
+            threshold=_ranged_float(
+                "model", "threshold", d.get("threshold", 0.7),
+                0.0, 1.0, upper_inclusive=True),
             feature_keys=keys,
         )
 
@@ -385,8 +405,9 @@ class ConformalRiskModel:
                               d.get("coefficients", []))],
             intercept=_float_value(
                 "conformal", "intercept", d.get("intercept", 0.0)),
-            alpha=_float_value(
-                "conformal", "alpha", d.get("alpha", 0.1)),
+            alpha=_ranged_float(
+                "conformal", "alpha", d.get("alpha", 0.1),
+                0.0, 1.0, upper_inclusive=True),
             calibration_scores=[
                 _float_value("conformal", f"s{i}", s)
                 for i, s in enumerate(
