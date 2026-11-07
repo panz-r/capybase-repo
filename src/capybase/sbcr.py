@@ -582,8 +582,15 @@ def resolve_by_combination_search(
     trip the non-empty guard on a genuine addition conflict.
     """
     base = _effective_base(unit)
-    ours_raw = (unit.current.text or "").splitlines()
-    theirs_raw = (unit.replayed.text or "").splitlines()
+    # RR38-62's axis at the raw seat too (the finding's FIRST-named
+    # location; the refined seat above was fixed alone): splitlines()
+    # tore a side at U+2028/\x0c and the "\n".join below rewrote the
+    # separator into a literal newline inside string content.
+    # file_lines matches splitlines on ordinary text (CRLF, the
+    # trailing terminator) and keeps those characters in their line.
+    from capybase.union_text import file_lines
+    ours_raw = file_lines(unit.current.text or "")
+    theirs_raw = file_lines(unit.replayed.text or "")
     if not ours_raw and not theirs_raw:
         return CombinationResolution(
             text=None, fitness=0.0, skip_reason="both sides empty",

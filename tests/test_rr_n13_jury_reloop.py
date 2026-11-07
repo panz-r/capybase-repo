@@ -133,7 +133,20 @@ class _FakeOrch:
             seeds, budget):
         self._reloop_calls.append(
             {"buffer": buffer, "seeds": list(seeds or []), "budget": budget})
-        return self._reloop_result
+        # RR38-96 MOVED CONTRACT: the re-loop returns (buffer, final
+        # outcome) so the caller can re-adjudicate the disputed
+        # lineages; a success also carries a plan-shaped outcome.
+        if self._reloop_result is None:
+            return None, None
+        from types import SimpleNamespace
+        return self._reloop_result, SimpleNamespace(
+            succeeded=True, buffer=self._reloop_result,
+            final_plan=SimpleNamespace(actions=[]), last_feedback=[])
+
+    def _run_jury(self, *a, **kw):
+        # RR38-96's re-jury seam (the seat rides the RR30-50 wrapper
+        # since the review round 2): nothing still contradicted here
+        return []
 
     def _write_jury_review_bundle(self, path, outcomes, reason_override=None):
         self._bundles.append((path, reason_override))

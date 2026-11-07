@@ -9832,6 +9832,7 @@ class Orchestrator(_JuryPipelineMixin):
                 unit_id=f"{unit.unit_id}:core",
                 unit_kind="text_marker_block",
                 base=ConflictSide(label="BASE", text=core_base),
+                marker_base_text=core_base,  # RR38-32: scope-matched
                 current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=core_cur),
                 replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=core_rep),
                 original_worktree_text=padded_text,
@@ -10630,9 +10631,21 @@ class Orchestrator(_JuryPipelineMixin):
             # distribution) — carry the facts a census needs to tell
             # them apart; probabilities is non-empty on this path (the
             # empty/None shape passes the guard above).
+            # RR38-34's second leg (the re-review): the corrupt
+            # sentinel {'__corrupt__': nan} declines here and
+            # max(values()) is NaN — pydantic journals a bare NaN token
+            # (invalid JSON for every external reader). The telemetry
+            # serializes non-finite as None (the RR34-20 serializer
+            # law at the emit seat).
+            import math as _m
+            def _finite_or_none(v):
+                return v if isinstance(v, (int, float)) \
+                    and not isinstance(v, bool) \
+                    and _m.isfinite(v) else None
             _emit("kept_default_margin", {
-                "top_prob": max(probabilities.values()),
-                "chosen_prob": probabilities.get(chosen_key)})
+                "top_prob": _finite_or_none(max(probabilities.values())),
+                "chosen_prob": _finite_or_none(
+                    probabilities.get(chosen_key))})
             return None
         rec = (key_map or {}).get(chosen_key)
         if rec is None:
@@ -15928,8 +15941,6 @@ class Orchestrator(_JuryPipelineMixin):
 
         # Enumerate the final rebased tree's entities for the touched files.
         final_tree: dict[str, list] = {}
-        # RF-762: the audit fingerprints each path with its own lang
-        self._final_tree_langs: dict[str, str] = {}
         final_tree_text: dict[str, str] = {}
         for path in all_paths:
             blob = self.git.blob_at(head_after, path)
@@ -18449,7 +18460,7 @@ class Orchestrator(_JuryPipelineMixin):
                 "series_choice_points", None)
             sel = select_origin(
                 plan, records, position,
-                choice_points=_cp_store.all()
+                choice_points=_cp_store.points()
                 if _cp_store is not None else ())
             self.journal.emit(
                 "series_origin_selection",
@@ -29679,15 +29690,11 @@ attach_brief_advisory(prompt, _brief, _window)
         return digest_of_strings(parts)
 
     def _unit_obligations_digest(self, unit) -> str:
-        """The unit's obligations' CONTENT digest (M10-2).
-        M10-8: rides the freshness cache — THE REVIEW'S FIND:
-        the first cut keyed the cache by the digest ITSELF (the
-        expensive computation ran on every call just to build
-        the key — nothing was avoided). An in-session cache
-        needs a CHEAP fresh key: the snapshot object's
-        identity (the snapshots dict holds it alive; a rebuilt
-        snapshot is a fresh identity -> recompute; the same
-        snapshot -> a hit, and the digest runs once)."""
+        """The unit's obligations' CONTENT digest (M10-2), computed
+        unconditionally (RR38-71 retired the in-session cache the
+        first cut rode — its key was the snapshot object's ADDRESS,
+        not the content fingerprint freshness_cache's law demands,
+        and the digest of a small obligations list is cheap)."""
         # RR38-71: the cache is GONE — its key was the snapshot
         # object's address, which is not the content-derived freshness
         # fingerprint freshness_cache's own law demands, and the

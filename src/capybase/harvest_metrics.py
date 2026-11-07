@@ -141,8 +141,27 @@ def _scan_events(roots) -> "tuple[list, int]":
             rows, _unr = iter_journal_events(
                 journal, with_seq=True, count_unreadable=True)
             unreadable += _unr
+            _anon = 0   # RR23-34's counter, this projection's own
             for sid, seq, _etype, _payload, raw in rows:
-                key = (sid, seq)
+                # routing_dataset's LAYERED key (the RR23-34 law): a
+                # real int seq is the identity; else step_index (both
+                # copies of a journal share it, so the copies-dedup
+                # survives); else a per-journal counter. Keying seq-less
+                # rows as (sid, None) collapsed every later one into the
+                # first and it silently VANISHED (probe: 2 seq-less
+                # attempts + 2 bystanders -> 1 event admitted,
+                # mechanism_attempts 0 — the version-skew class the same
+                # round's RR38-09 calls in-threat-model).
+                if isinstance(seq, int) and not isinstance(seq, bool):
+                    key = (sid, seq)
+                else:
+                    step = raw.get("step_index")
+                    if isinstance(step, int) \
+                            and not isinstance(step, bool):
+                        key = (sid, "step", step)
+                    else:
+                        key = (sid, "anon", _anon)
+                        _anon += 1
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)

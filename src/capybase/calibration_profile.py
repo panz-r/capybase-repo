@@ -531,43 +531,33 @@ class ModelProfile:
         prompt_section = PromptProfileSection(
             profile=PromptProfile.from_dict(raw_prompt))
         # The safety section: retry budgets + escalation thresholds.
-        # Graceful-absence: a missing/corrupt section → defaults.
+        # ABSENCE is graceful (no section, or a missing key → the
+        # default); a PRESENT value that fails its intake wall fails
+        # the load — the capability/quality/retrieval sections' own
+        # form. RR38-75 (RF-770): the old blanket swallow turned ANY
+        # corrupt value (NaN, a JSON true, a garbage string) into
+        # whole-section defaults with problems() empty while the
+        # journaled calibration_applied claimed the section applied
+        # (the operator believes 0.95 is in force; 0.8 is). Merely
+        # out-of-range values still route through problems().
         safety_section = SafetyProfile()
         raw_safety = d.get("safety")
         if isinstance(raw_safety, dict):
-            try:
-                safety_section = SafetyProfile(
-                    max_retries_per_unit=_int_value(
-                        "safety", "max_retries_per_unit",
-                        raw_safety.get("max_retries_per_unit", 2)),
-                    max_critic_retries_per_unit=_int_value(
-                        "safety", "max_critic_retries_per_unit",
-                        raw_safety.get("max_critic_retries_per_unit", 0)),
-                    max_recovery_retries_per_unit=_int_value(
-                        "safety", "max_recovery_retries_per_unit",
-                        raw_safety.get("max_recovery_retries_per_unit", 1)),
-                    critic_confidence_escalate_threshold=_float_value(
-                        "safety", "critic_confidence_escalate_threshold",
-                        raw_safety.get(
-                            "critic_confidence_escalate_threshold", 0.8)),
-                )
-            except ValueError as exc:
-                # RR38-75 (RF-770): a PRESENT-but-non-finite safety
-                # value must be FATAL — the old blanket swallow
-                # converted the _float_value wall's own raise into
-                # silent defaults with problems() empty and the
-                # journaled calibration_applied fact claiming the
-                # section applied while its calibrated value was
-                # discarded (the operator believes 0.95 is in force;
-                # 0.8 is). Merely out-of-range values already reach
-                # problems(); the worse corruption class got the
-                # softer outcome.
-                if "must be finite" in str(exc) \
-                        or "must be a number" in str(exc):
-                    raise
-                pass  # graceful absence (out-of-range -> problems())
-            except TypeError:  # noqa: BLE001 - graceful absence
-                pass
+            safety_section = SafetyProfile(
+                max_retries_per_unit=_int_value(
+                    "safety", "max_retries_per_unit",
+                    raw_safety.get("max_retries_per_unit", 2)),
+                max_critic_retries_per_unit=_int_value(
+                    "safety", "max_critic_retries_per_unit",
+                    raw_safety.get("max_critic_retries_per_unit", 0)),
+                max_recovery_retries_per_unit=_int_value(
+                    "safety", "max_recovery_retries_per_unit",
+                    raw_safety.get("max_recovery_retries_per_unit", 1)),
+                critic_confidence_escalate_threshold=_float_value(
+                    "safety", "critic_confidence_escalate_threshold",
+                    raw_safety.get(
+                        "critic_confidence_escalate_threshold", 0.8)),
+            )
         profile = cls(
             model=str(d.get("model", "")),
             capability=cap,

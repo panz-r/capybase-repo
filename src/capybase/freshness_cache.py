@@ -23,10 +23,13 @@ from __future__ import annotations
 from collections import OrderedDict
 
 #: RR17-34: the ceiling that makes the docstring's eviction counter
-#: real. Session-scale flows (the per-unit obligation digests, the
-#: only wired consumer) sit far below it — the bound is a safety
+#: real. Session-scale flows sit far below it — the bound is a safety
 #: net against unbounded growth in long-running multi-commit
 #: sessions, not a behavioral change for realistic flows.
+#: RR38-71 note: the digest cache this module was built for was
+#: RETIRED (its key was an object address, not a content
+#: fingerprint); the module keeps the law and counters for the next
+#: consumer, and currently has none in production.
 DEFAULT_MAX_ENTRIES = 4096
 
 

@@ -287,14 +287,11 @@ class ChoicePointStore:
         point.alternatives.extend(attached)
         return attached, refused
 
-    def all(self) -> "tuple[SeriesChoicePoint, ...]":
-        """RR38-57: the retained points — the live select_origin seat
-        passes them (without them, on_demand journaled True for every
-        origin whose stored alternative was just used)."""
-        return tuple(self._points.values())
-
     def get(self, key: tuple) -> "SeriesChoicePoint | None":
         return self._points.get(key)
 
     def points(self) -> tuple:
+        """The retained points — the live select_origin seat passes
+        them (RR38-57: without them, on_demand journaled True for
+        every origin whose stored alternative was just used)."""
         return tuple(self._points.values())

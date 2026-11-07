@@ -231,7 +231,14 @@ def _deduplicate_cpp_includes(text: str) -> tuple[str, int]:
     """
     import re
     try:
-        lines = text.splitlines(keepends=True)
+        # the PHYSICAL axis (keepends on "\n" only) — the masked view
+        # below splits on "\n", and splitlines() also breaks at
+        # \x0c/U+2028/...: one such character shifted every index
+        # after it and the dedup read the WRONG masked line (probe: the
+        # real #endif deleted, the true duplicate kept)
+        _cells = text.split("\n")
+        lines = [c + "\n" for c in _cells[:-1]] + (
+            [_cells[-1]] if _cells[-1] else [])
         seen: set[str] = set()
         removed_count = 0
         result_lines: list[str] = []

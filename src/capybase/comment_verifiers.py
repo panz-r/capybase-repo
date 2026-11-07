@@ -301,10 +301,13 @@ def _check_style_violation(plan, frontier_by_id,
       family-aware (string_lexer's canonical dispatch) — a `//` inside
       a PYTHON comment is floor division or a path (`# n // chunk`),
       a `#` inside a RUST/C comment is a hex color, a markdown heading
-      or a pragma (`// # Overview`, `// bg: #ffffff`); only the
-      language's OWN marker nesting is leakage. ``lang=None`` (the
-      default) keeps the historical both-marker hunt — conservative
-      for callers with no language at hand.
+      or a pragma (`// # Overview`, `// bg: #ffffff`). RR38-66: the
+      hash hunt runs ONLY for an UNKNOWN language — a #-comment
+      family has no `#`-nesting to leak (everything after the first
+      `#` is comment), so hunting that family's own marker condemned
+      content the module's own docs grant; in a slash family a bare
+      `#` is a pragma or content. ``lang=None`` hunts BOTH markers
+      (no language at hand — conservative).
     - **Degenerate text**: the rewrite is just punctuation/whitespace or a
       single word.
     - **Line-length**: the rewrite produces a line > ``_STYLE_MAX_LINE`` chars
@@ -402,9 +405,15 @@ def _check_style_violation(plan, frontier_by_id,
                 # URL, a long identifier) cannot be shortened without
                 # breaking it — an unfulfillable verifier whose
                 # failure rejected the WHOLE plan (all-or-nothing at
-                # the gate) and burned CEGIS retries.
+                # the gate) and burned CEGIS retries. LOAD-BEARING (the
+                # review's calibration): the token must EXPLAIN the
+                # violation — without it the line fits; the first form
+                # exempted any line merely CONTAINING a long token,
+                # and a padded prose line rode one URL past the gate.
                 import re as _re4
-                if _re4.search(r"\S{40,}", line):
+                _excess = len(line) - _STYLE_MAX_LINE
+                if any(len(t) >= _excess for t in
+                       _re4.findall(r"\S{40,}", line)):
                     continue
                 issues.append(
                     f"rewrite produces a {len(line)}-char line; no source "

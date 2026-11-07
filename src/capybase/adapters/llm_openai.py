@@ -9,6 +9,7 @@ into the orchestrator, so a flaky model degrades to escalation, not a crash.
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
 import logging
@@ -304,9 +305,10 @@ class OpenAICompatibleClient:
         #
         # The whole attempt (build request → launch worker → fetch result) is
         # wrapped in _with_retry so a transient failure (connection reset,
-        # 5xx, hard-deadline stall) re-runs with a fresh request and worker
-        # thread. Each retry is a brand-new connection; a stalled daemon thread
-        # from a failed attempt is simply abandoned.
+        # 5xx) re-runs with a fresh request and worker thread. A hard-deadline
+        # stall does NOT retry (the _is_retryable carve-out above: the same
+        # prompt stalls the same way). Each retry is a brand-new connection;
+        # a stalled daemon thread from a failed attempt is simply abandoned.
         return _with_retry(
             lambda: self._attempt(req, url, self._read_stream),
             attempts=self.config.retry_attempts,
@@ -454,6 +456,7 @@ class OpenAICompatibleClient:
         usage = raw.get("usage") or {}
         choices = raw.get("choices") or []
         out: list[LLMResponse] = []
+        _batch_pt, _batch_ct = _typed_usage(usage)
         for ch in choices:
             try:
                 text = ch["message"]["content"]
@@ -467,10 +470,12 @@ class OpenAICompatibleClient:
             out.append(LLMResponse(
                 text=text or "", raw=raw, mean_token_entropy=mte,
                 finish_reason=ch.get("finish_reason"),
-                usage_prompt_tokens=(usage.get("prompt_tokens")
-                                     if isinstance(usage, dict) else None),
-                usage_completion_tokens=(usage.get("completion_tokens")
-                                         if isinstance(usage, dict) else None),
+                # §2.N's typed wall at the BATCH seat too (the fourth
+                # usage intake): a NaN or string count rode raw into the
+                # ledger's sum — a string raised TypeError inside the
+                # charge and destroyed a successful N-sample response
+                usage_prompt_tokens=_batch_pt,
+                usage_completion_tokens=_batch_ct,
                 latency_ms=_latency_ms(raw),
             ))
         return out
@@ -534,6 +539,19 @@ class OpenAICompatibleClient:
                             f"LLM request failed: socket read timed out "
                             f"after {self.config.request_timeout_seconds}s"
                         ) from exc
+                    except (http.client.IncompleteRead,
+                            ConnectionResetError, OSError) as exc:
+                        if draining:
+                            # the review pass's second leg: ANY mid-drain
+                            # transport error (the server closed after the
+                            # answer: IncompleteRead, a reset) ends the
+                            # read quietly — the same "answer already in
+                            # hand" law as the timeout above; the old form
+                            # let it discard the completed answer and
+                            # classify retryable
+                            break
+                        raise RuntimeError(
+                            f"LLM request failed: {exc}") from exc
                     # RR38-01: the in-stream raise carries the carve-out's
                     # own marker ("exceeded hard deadline") — this raise
                     # reaches the caller through _attempt's "LLM request
@@ -550,8 +568,23 @@ class OpenAICompatibleClient:
                             f"({self.config.generation_timeout_seconds}s) "
                             "without finishing"
                         )
+                    if draining and time.monotonic() > drain_deadline:
+                        # the review pass: the cap check must run on
+                        # EVERY loop line — the keepalive (`:`), corrupt
+                        # and non-dict branches below all `continue`
+                        # before the in-drain check sat, so a server
+                        # streaming protocol noise never hit the cap and
+                        # the loop ran to the generation timeout (the
+                        # answer was already complete)
+                        break
                     line = line.decode("utf-8", errors="replace").strip()
                     if not line:
+                        continue
+                    if line.startswith(":"):
+                        # an SSE comment/keepalive (`: ping`) — protocol
+                        # noise, not a chunk; the bare-JSON branch would
+                        # have counted it as a dropped (corrupt) chunk
+                        # and a healthy drain reported garbage diagnostics
                         continue
                     if line.startswith("data:"):
                         payload = line[len("data:") :].strip()
@@ -651,20 +684,24 @@ class OpenAICompatibleClient:
                             # ONLY for the usage tail; the answer text is
                             # already complete and the fast path stays
                             # fast.
-                            draining = True
-                            drain_deadline = time.monotonic() + getattr(
+                            _drain_secs = getattr(
                                 self.config,
                                 "early_stop_usage_drain_seconds",
                                 _USAGE_DRAIN_SECONDS)
+                            draining = True
+                            drain_deadline = time.monotonic() + _drain_secs
                             try:
                                 # Best-effort: bound a SILENT server too —
                                 # without this the drain's reads block
                                 # until the per-read socket timeout.
                                 # The connection closes right after, so
                                 # the shortened read timeout leaks
-                                # nothing.
+                                # nothing. The per-read timeout follows
+                                # the configured window (the review's
+                                # note: the constant cut a longer
+                                # configured drain at 2s mid-read).
                                 resp.fp.raw._sock.settimeout(  # type: ignore[union-attr]
-                                    _USAGE_DRAIN_SECONDS)
+                                    max(_USAGE_DRAIN_SECONDS, _drain_secs))
                             except Exception:
                                 pass
                             continue

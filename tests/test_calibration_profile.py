@@ -679,10 +679,16 @@ def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
             _warnings.simplefilter("ignore")
             ModelProfile.from_dict({**base, "safety": {
                 "critic_confidence_escalate_threshold": "nan"}})
-    with _warnings.catch_warnings():
-        _warnings.simplefilter("ignore")
-        mp = ModelProfile.from_dict({**base, "safety": {
-            "max_retries_per_unit": True}})
+    # MOVED AGAIN (the RR38-75 review pass): a JSON true in an INT
+    # safety field is the same present-but-corrupt class — the first
+    # RR38-75 form re-raised only _float_value's spellings and this
+    # pin froze the int field's silent whole-section reset
+    with _pytest.raises(ValueError, match="integer"):
+        with _warnings.catch_warnings():
+            _warnings.simplefilter("ignore")
+            ModelProfile.from_dict({**base, "safety": {
+                "max_retries_per_unit": True}})
+    mp = ModelProfile.from_dict(dict(base))   # absence: graceful
     assert mp.safety.is_default
     # ...while SEMANTICALLY-bad values invalidate through problems()
     assert SafetyProfile(max_retries_per_unit=-5).problems()

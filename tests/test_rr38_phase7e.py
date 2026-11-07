@@ -156,48 +156,119 @@ class _Rec:
 
 
 class TestRR38_96DischargeMarker:
-    """A jury counterexample was 'discharged' the moment the comment
-    pass's structural verifiers passed — the objection rode the prompt
-    only, nothing re-adjudicated it, and the journal showed nothing
-    (pre-fix: no event at all)."""
+    """RR38-96, the user-approved leg: after the comment re-loop's
+    structural pass succeeds, ONE bounded re-adjudication of the disputed
+    lineages over the repaired buffer (the production jury, filtered);
+    the discharge marker carries the verdict, and a still-contradicted
+    (or failed) re-jury routes the exhaustion block — never a silent
+    discharge."""
 
-    def _orch(self, outcomes):
+    def _orch(self):
+        from capybase.config import Config
         orch = SimpleNamespace(step=1, journal=_Rec())
-        it = iter(outcomes)
-        orch._run_comment_pass = lambda *a, **k: next(it)
+        orch.config = Config()
         return orch
 
-    def test_structural_pass_marks_the_discharge_unverified(self):
-        seed = SimpleNamespace(kind="comment_counterexample",
-                               lineage_id="LC7")
-        orch = self._orch([SimpleNamespace(
-            succeeded=True, buffer="NEW", last_feedback=[])])
-        out = Orchestrator._jury_driven_comment_reloop(
-            orch, "f.py", "BUF", [], [], "python", "orig", [seed], 2)
+    def _drive(self, orch, reloop_result, rejury_outcomes=None,
+               rejury_raises=False):
+        from capybase.jury_enforce import (
+            CommentCounterexample, CommentCounterexampleOutcome)
+        outcome = CommentCounterexampleOutcome(
+            route="comment_counterexample", claim_id="LC7.1",
+            lineage_id="LC7", effective_verdict="contradicted",
+            reason="disputed claim",
+            counterexample=CommentCounterexample(
+                lineage_id="LC7", claim_id="LC7.1",
+                disputed_claim="the invariant", verdict_category="CONTRADICTED",
+                disposition="remove",
+                validation_failure="the precise failure to address"))
+        orch._jury_driven_comment_reloop = \
+            lambda *a, **k: reloop_result
+        calls = []
+
+        def _rejury(path, outcome2, units, language, *texts, **kw):
+            calls.append(kw.get("only_lineages"))
+            if rejury_raises:
+                raise RuntimeError("sink down")
+            return list(rejury_outcomes or [])
+        # the seat rides _run_jury (the RR30-50 wrapper) since the
+        # review round 2 — stub THAT seam
+        orch._run_jury = _rejury
+        orch._write_jury_review_bundle = \
+            lambda path, outcomes, reason_override=None: None
+        out = Orchestrator._apply_jury_enforcement(
+            orch, "f.py", "CONDEMNED", [], [], "python", "orig",
+            [outcome], pre_comment_buffer="FROZEN")
+        return out, calls
+
+    def test_a_clean_rejury_verifies_the_discharge(self):
+        orch = self._orch()
+        plan = SimpleNamespace(actions=[])
+        out, calls = self._drive(orch, ("NEW", SimpleNamespace(
+            succeeded=True, buffer="NEW", final_plan=plan,
+            last_feedback=[])))
         assert out == "NEW"
+        assert calls == [{"LC7"}]      # filtered to the disputed lineage
         marks = [p for n, p in orch.journal.events
                  if n == "jury_counterexample_discharged"]
         assert len(marks) == 1
-        m = marks[0]
-        assert m["verified"] is False
-        assert m["status"] == "acknowledged_not_verified"
-        assert m["lineage_ids"] == ["LC7"]
-        assert m["advisory"] is True
+        assert marks[0]["verified"] is True
+        assert marks[0]["status"] == "verified_by_rejury"
+        # the review round 2: the verified marker is NOT advisory
+        assert marks[0]["advisory"] is False
+        assert not getattr(orch, "_jury_blocked_paths", set())
+
+    def test_a_still_contradicted_rejury_blocks(self):
+        from capybase.jury_enforce import (
+            CommentCounterexample, CommentCounterexampleOutcome)
+        still = CommentCounterexampleOutcome(
+            route="comment_counterexample", claim_id="LC7.1",
+            lineage_id="LC7", effective_verdict="contradicted",
+            reason="still disputed",
+            counterexample=CommentCounterexample(
+                lineage_id="LC7", claim_id="LC7.1",
+                disputed_claim="the invariant",
+                verdict_category="CONTRADICTED", disposition="remove",
+                validation_failure="still failing"))
+        orch = self._orch()
+        out, _ = self._drive(orch, ("NEW", SimpleNamespace(
+            succeeded=True, buffer="NEW",
+            final_plan=SimpleNamespace(actions=[]),
+            last_feedback=[])), rejury_outcomes=[still])
+        assert out is None
+        assert "f.py" in orch._jury_blocked_paths
+        marks = [p for n, p in orch.journal.events
+                 if n == "jury_counterexample_discharged"]
+        assert marks[0]["verified"] is False
+        assert marks[0]["status"] == "rejury_still_contradicted"
+        names = [n for n, _ in orch.journal.events]
+        assert "jury_enforce_blocked" in names
+
+    def test_a_failed_rejury_never_verifies(self):
+        """The re-adjudication itself raising is NOT a verified
+        discharge — the fail-closed doctrine (blocks, rejury_failed)."""
+        orch = self._orch()
+        out, _ = self._drive(orch, ("NEW", SimpleNamespace(
+            succeeded=True, buffer="NEW",
+            final_plan=SimpleNamespace(actions=[]),
+            last_feedback=[])), rejury_raises=True)
+        assert out is None
+        assert "f.py" in orch._jury_blocked_paths
+        marks = [p for n, p in orch.journal.events
+                 if n == "jury_counterexample_discharged"]
+        assert marks[0]["status"] == "rejury_failed"
+        assert marks[0]["verified"] is False
 
     def test_exhaustion_is_not_a_discharge(self):
         """Control: a re-loop that never passes journals its exhaustion,
-        never a discharge."""
-        seed = SimpleNamespace(kind="comment_counterexample",
-                               lineage_id="LC7")
-        fail = SimpleNamespace(succeeded=False, buffer="X",
-                               last_feedback=[seed])
-        orch = self._orch([fail, fail])
-        out = Orchestrator._jury_driven_comment_reloop(
-            orch, "f.py", "BUF", [], [], "python", "orig", [seed], 2)
+        never a discharge, and no re-jury runs."""
+        orch = self._orch()
+        out, calls = self._drive(orch, (None, None))
         assert out is None
+        assert calls == []            # no re-jury without a repair
         names = [n for n, _ in orch.journal.events]
         assert "jury_counterexample_discharged" not in names
-        assert "jury_comment_cegis_exhausted" in names
+        assert "jury_enforce_blocked" in names
 
 
 class TestRR38_103UntestedConsumers:

@@ -928,8 +928,11 @@ def _import_codec():
         def local_validity(self, text):
             # each edit string is its own insertion window (scattered
             # positions) — chunks, not their concatenation
+            # RR38-36: the codec is Rust-only (rust.use_leaf_union/v1)
+            # — the gate gets the language instead of guessing it
             ok = edit_preserves_balance(
-                "", list(self.edit_strings), text) and \
+                "", list(self.edit_strings), text,
+                language="rust") and \
                 _roundtrip_confirms(text, self._closed_leaves)
             if not ok:
                 self._blocked = True

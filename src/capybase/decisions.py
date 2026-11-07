@@ -345,6 +345,13 @@ def _parse_answer(payload: Any,
         return None, ERR_CHOICE_OUT_OF_OPTIONS, choice
     probabilities: dict[str, float] | None = None
     raw_p = payload.get("probabilities")
+    if raw_p is not None and not isinstance(raw_p, dict):
+        # RR38-34 (review pass): a PRESENT measurement of the wrong
+        # shape (a list of pairs, a string) is corruption, not the
+        # unmeasured state — None would pass the guard's `if not
+        # probabilities` arm and authorize the swap; it takes the
+        # corrupt sentinel the dict leg below already uses
+        raw_p = {"__corrupt__": float("nan")}
     if isinstance(raw_p, dict):
         try:
             # RR23-27: the wire is untrusted — a JSON `true` is

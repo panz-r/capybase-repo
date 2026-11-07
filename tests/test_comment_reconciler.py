@@ -1078,8 +1078,15 @@ def test_rr_f27_run_comment_pass_wires_whole_file_sides_and_entities():
     from capybase.orchestrator import Orchestrator
 
     src = inspect.getsource(Orchestrator._run_comment_pass)
-    assert '_marker_side_text(original, "current")' in src
-    assert '_marker_side_text(original, "replayed")' in src
+    # RR38-96 MOVED SEAT: the whole-file derivation lives in
+    # _marker_side_texts (one law, both seats — the comment pass and the
+    # re-jury); the call site and the helper are pinned together
+    assert '_marker_side_texts(' in src
+    import capybase.jury_pipeline as _jp
+    helper = inspect.getsource(_jp._marker_side_texts)
+    assert '_marker_side_text(original, "current")' in helper
+    assert 'read_stage_blob(path, 1)' in helper
+    assert '_marker_side_text(original, "replayed")' in helper
     assert "base_entities=" in src and "resolved_entities=" in src
 
 

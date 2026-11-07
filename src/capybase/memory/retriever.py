@@ -433,12 +433,15 @@ class EmbeddingRetriever:
                 # vector (the contract's own words: "the returned keys
                 # exist precisely so callers can align").
                 by_key = dict(zip(keys2, vecs))
-                self._accepted = [
-                    a for a in accepted
-                    if _example_key_str(a.example) in by_key]
-                self._vectors = [
-                    by_key[_example_key_str(a.example)]
-                    for a in self._accepted]
+                # the lookup reuses the SAME keys the build used — the
+                # first RR38-47 form recomputed them WITHOUT the model
+                # axis, so with a real embedder (config.model always
+                # set) nothing matched and retrieval returned no
+                # examples, silently (no exception, no fallback)
+                _paired = [(a, k) for a, k in zip(accepted, keys)
+                           if k in by_key]
+                self._accepted = [a for a, _k in _paired]
+                self._vectors = [by_key[k] for _a, k in _paired]
                 return
             except Exception:  # noqa: BLE001 - cache failure → fall through to full embed
                 pass

@@ -67,7 +67,7 @@ def test_rr38_02_unrefuted_claim_keeps_its_op():
                 "argument 'limit'"],
             implicated_identities=[arity.identity]))
     # the arity claim died by name; the S→E claim is FROZEN, not refuted
-    assert arity.verdict != "CONTRADICTED" or True
+    assert arity.verdict == "CONTRADICTED"
     assert s_to_e.identity in revision.frozen
 
     revised = revise_strategy(strategy, revision, graph=graph,

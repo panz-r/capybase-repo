@@ -112,6 +112,11 @@ def _cap_text(s: str, max_len: int) -> str:
     return s[: max(0, max_len - 1)] + "…"
 
 
+#: snapshot_unmerged's marker for a conflicted worktree file it could not
+#: read (RR38-12): restore leaves it untouched and reports False — a
+#: capture that never read the bytes cannot certify a byte-exact restore.
+_UNREADABLE = b"\0capybase:unreadable-capture\0"
+
 class GitBackend:
     def __init__(self, repo: str | Path = ".", *, check_git: bool = True,
                  timeout_seconds: float | None = None) -> None:
@@ -585,6 +590,11 @@ class GitBackend:
             capture_output=True,
             stdin=subprocess.DEVNULL,
             timeout=self.timeout_seconds or None,
+            # RR38-13's sibling (the re-review's D3): the raw
+            # inherited environment let a planted GIT_DIR re-home the
+            # patch-map layer's tree read — wrong blob content or a
+            # silent None into the correspondence evidence
+            env=session_git_env(),
         )
         if proc.returncode != 0:
             return None
@@ -614,7 +624,14 @@ class GitBackend:
         only the patch hunks for that file are tested. This eliminates false
         failures from unrelated files in the same multi-file future commit.
         """
-        args = ["apply", "--check"]
+        # RR38-13's config leg: the USER's whitespace policy is not this
+        # verdict's — `apply.whitespace = error` in a global config turned
+        # a trailing-space hunk into a phantom conflict for the
+        # future-apply probe (RR18-03's documented flip). The global
+        # config stays KEPT session-wide (commit identity for `rebase
+        # --continue` lives there); only this verdict pins its policy.
+        args = ["-c", "apply.whitespace=nowarn", "-c", "core.whitespace=",
+                "apply", "--check"]
         if path_filter:
             args.append(f"--include={path_filter}")
         res = self._run(
@@ -740,7 +757,8 @@ class GitBackend:
         except Exception as exc:  # pragma: no cover - defensive
             raise GitError(f"could not read stage {stage} of {path!r}: {exc}") from exc
 
-    def snapshot_unmerged(self) -> dict[str, tuple[bytes, list[str]]] | None:
+    def snapshot_unmerged(
+            self) -> "dict[str, tuple[bytes | None, list[str]]] | None":
         """S30-183: a byte-exact snapshot of the unmerged state — per
         path, the conflicted worktree text as git materialized it PLUS
         the raw ``ls-files -u`` stage records
@@ -769,16 +787,24 @@ class GitBackend:
             if not path_b:
                 continue
             path = path_b.decode("utf-8", "surrogateescape")
+            # RR38-12's unknown-is-not-content leg (the finding's own
+            # invariant bullet): a failed read is NOT empty content. An
+            # ABSENT worktree file captures None (restore keeps it
+            # absent — b"" minted a phantom empty file); an UNREADABLE
+            # one captures _UNREADABLE (restore must not zero it, and
+            # cannot claim a byte-exact round-trip).
             try:
                 wt = Path(self.repo, path).read_bytes()
+            except FileNotFoundError:
+                wt = None
             except OSError:
-                wt = b""
+                wt = _UNREADABLE
             snap.setdefault(path, (wt, []))[1].append(
                 record_b.decode("utf-8", "surrogateescape"))
         return snap or None
 
     def restore_unmerged(
-        self, snap: dict[str, tuple[bytes, list[str]]],
+        self, snap: "dict[str, tuple[bytes | None, list[str]]]",
     ) -> bool:
         """S30-183: replay a ``snapshot_unmerged`` — the marker texts
         back to the worktree, the stage records back through
@@ -786,7 +812,14 @@ class GitBackend:
         round-tripped. False on any mismatch or git error (the caller
         journals loudly and fails open)."""
         try:
+            exact = True
             for path, (wt, _records) in snap.items():
+                if wt is _UNREADABLE:
+                    exact = False        # never captured — left as-is
+                    continue
+                if wt is None:
+                    Path(self.repo, path).unlink(missing_ok=True)
+                    continue
                 Path(self.repo, path).write_bytes(wt)
             # --force-remove first: a stage-0 entry left in the index
             # coexists with the restored stages and makes every later
@@ -822,7 +855,7 @@ class GitBackend:
             want_set = {
                 rec.encode("utf-8", "surrogateescape")
                 for _wt, recs in snap.values() for rec in recs}
-            return now_set == want_set
+            return now_set == want_set and exact
         except Exception:  # noqa: BLE001 — any plumbing failure is a False
             return False
 

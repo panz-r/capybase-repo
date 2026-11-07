@@ -149,14 +149,23 @@ def _join_py_import_continuations(text: str) -> list[str]:
     buf: str | None = None
     for line in text.split("\n"):
         if buf is None:
-            m = _PY_IMPORT_RE.match(line)
+            if not _PY_IMPORT_RE.match(line):
+                out.append(line)
+                continue
+            # an import statement carries no string literal, so its
+            # comment starts at the first '#': a trailing comment glued
+            # itself to the last leaf ('b  # legacy') or hid the closing
+            # paren from this join, and the real names were lost on
+            # BOTH faces
+            code = line.split("#", 1)[0].rstrip()
+            m = _PY_IMPORT_RE.match(code)
             g = m.group(1) if m else ""
             if g and g.count("(") > g.count(")"):
-                buf = line
+                buf = code
                 continue
-            out.append(line)
+            out.append(code)
             continue
-        buf += " " + line.strip()
+        buf += " " + line.split("#", 1)[0].strip()
         if buf.count("(") <= buf.count(")"):
             out.append(buf)
             buf = None
@@ -328,8 +337,9 @@ def _rs_use_statements(text: str):
     buffer never yielded: the guardrail silently saw nothing) while a
     ``;``-bearing comment truncated the accumulation into a mangled
     statement. The opener match runs on the masked line too (a
-    commented-out ``use`` never starts a statement); the yielded text
-    stays raw (it feeds the obligation)."""
+    commented-out ``use`` never starts a statement); the yielded
+    text is comment-stripped per line (RR38-24 — comment text is no
+    leaf's part; both consumers are leaf extractors)."""
     from capybase.brace_utils import masked_lines
     masked = masked_lines(text, "rust")
     buf = ""
@@ -414,7 +424,10 @@ def _imports_from_added(added: str, defined: set[str]) -> set[str]:
             names = (_py_import_body(pym.group(1))
                      if pym.group(1) else (pym.group(2) or ""))
             for n in names.split(","):
-                n = n.strip().split(".")[-1]
+                # the IMPORTED (source) name decides — `from m import
+                # parse_config as pc` depends on parse_config; the local
+                # alias is the generator face's concern
+                n = n.strip().split(" as ")[0].strip().split(".")[-1]
                 if n and n in defined:
                     imported.add(n)
     # RR20-05: Rust statements join across lines (grouped imports)

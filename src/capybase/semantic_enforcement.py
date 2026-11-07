@@ -354,3 +354,7 @@ def load_enforcement_decision(path) \
             p.read_text(encoding="utf-8", errors="replace")))
     except json.JSONDecodeError:
         return None
+    except OSError:
+        # RR38-49's twin shape: the file vanished between is_file()
+        # and the read (a raced sweep) — an absent record, not a crash
+        return None

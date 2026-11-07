@@ -112,7 +112,7 @@ class Experience:
                 f"{cls.OUTCOME_VOCAB}, got {outcome!r}")
         for label in ("provenance", "region_kind", "conflict_shape",
                       "layout_used", "failure_mode", "path",
-                      "session_id", "unit_id"):
+                      "session_id", "unit_id", "language"):
             v = d.get(label)
             if v is not None and not isinstance(v, str):
                 raise ValueError(

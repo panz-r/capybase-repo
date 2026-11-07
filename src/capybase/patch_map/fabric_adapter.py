@@ -68,9 +68,12 @@ def adapt_partial_ledger(ledger, *, stopped_oid: str,
     Evidence, two independence groups by CONSTRUCTION:
     - the WRITER'S ACCOUNT per obligation (obligations_from_plan's
       row: spans, operation, pre/postimage) — DIRECT_OBSERVATION,
-      group ``ledger:<stopped>``: the mapping pass's own saying.
+      group ``ledger:<pass>`` (RF-755/RR38-25: the pass identity
+      ``{stopped_oid}:{candidate stable_id}`` — the same stopped
+      commit rescued under two candidates is TWO witnesses, never
+      one): the mapping pass's own saying.
     - THE INDEPENDENT VERIFIER (verify_accounting's whole-commit
-      rebuild) — PROOF, group ``verify:<stopped>``, ONE record
+      rebuild) — PROOF, group ``verify:<pass>``, ONE record
       attached to EVERY obligation's claim: one verification run is
       ONE witness no matter how many obligations it covers (the
       correlation law; the rebuild proves the construction whole,

@@ -1767,24 +1767,6 @@ def find_symbol_definitions(
     return snippets
 
 
-def _blank_line_strings(line: str, lang: str | None = None) -> str:
-    """Replace string-literal contents with spaces (length-preserving).
-
-    Used by :func:`_find_definition_span` to prevent definition-pattern matches
-    INSIDE string literals (e.g. ``let s = "fn foo() { not real }";``). Blanking
-    (not removing) preserves character positions so column-relative logic in the
-    caller is unaffected. Handles ALL string forms via the canonical lexer
-    (regular, triple-quote, Rust raw, C++ raw, char literals) — the prior
-    ``_STRING_LIT_RE``-only version leaked raw-string content, so a definition
-    pattern inside a Rust raw string could false-match.
-
-    Uses ``string_char=" "`` (spaces) so identifier underscores in CODE are NOT
-    touched (the prior .replace('_', ' ') corrupted ``real_fn`` → ``real fn``).
-    """
-    from capybase.adapters.string_lexer import blank_strings
-    return blank_strings(line, lang, string_char=" ")
-
-
 def _blank_text_strings(text: str) -> str:
     """Replace string-literal contents with spaces across multi-line text.
 
@@ -1957,9 +1939,19 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
     # opener, so per-line blanking read its "def foo(...):" content as
     # CODE: the interior matched as a definition and the WRONG body
     # rode into the merge prompt (find_symbol_definitions returned the
-    # enclosing symbol's whole body under the phantom's reason).
-    from capybase.adapters.string_lexer import blank_strings
-    masked_lines = blank_strings(source).split("\n")
+    # enclosing symbol's whole body under the phantom's reason). The
+    # LANGUAGE rides the mask (the old per-line call passed it): with
+    # none, the lexer's default family reads every ' as a char-literal
+    # opener — a Rust lifetime or an apostrophe in a // comment
+    # blanked the rest of the file and every definition below vanished.
+    # COMMENTS masked too (the re-review): a C doc-block's interior
+    # "int probe_fn(int x) {" resolved as the definition and the WRONG
+    # body rode into the merge prompt — doc-comment code examples are
+    # not code (rustdoc examples included; python docstrings were
+    # already covered as strings).
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    masked_lines = blank_strings_and_comments(
+        source, language).split("\n")
     for i, line in enumerate(lines):
         stripped = (masked_lines[i] if i < len(masked_lines)
                     else line).lstrip()

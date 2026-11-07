@@ -56,6 +56,27 @@ def _ledger_entity_texts(base_text, current_text, replayed_text,
     return ents
 
 
+def _marker_side_texts(orch, path, original, units) \
+        -> "tuple[str, str, str]":
+    """The whole-file (base, current, replayed) texts the comment
+    ledger is built from — RR-F-27's law. ONE derivation at both seats
+    (the comment pass and the RR38-96 re-jury): the stage-1 blob is the
+    authoritative base (RR-N-14 — member-split units carry a hunk
+    slice), the marker text carries the sides."""
+    base_text = (getattr(getattr(units[0], "base", None), "text", None)
+                 if units else "") or ""
+    try:
+        _base_blob = orch.git.read_stage_blob(path, 1)
+        if _base_blob:
+            base_text = _base_blob.decode("utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 — advisory; the unit text stands
+        pass
+    from capybase.orchestrator import _marker_side_text
+    current_text = _marker_side_text(original, "current") or ""
+    replayed_text = _marker_side_text(original, "replayed") or ""
+    return base_text, current_text, replayed_text
+
+
 def _merge_container_children(flat, recursive):
     """RR29-13: merge a recursive enumeration into the flat one.
 
@@ -320,28 +341,11 @@ class JuryPipelineMixin:
             return None
         if not units:
             return None
-        unit = units[0]
-        # RR-F-27: the ledger needs WHOLE-FILE texts and ENTITIES.
-        # The old call passed units[0]'s hunk-slice current/replayed
-        # beside the whole-file base: every anchor came out "" (Fast
-        # Path 1 dead by the module's own design note) and every
-        # comment outside hunk 0 lineage-differed (its current/
-        # replayed sightings live in OTHER hunks' slices) — the whole
-        # file's untouched comments flooded the LLM frontier.
-        base_text = unit.base.text or ""
-        # RR-N-14: member-split sub-units carry a hunk SLICE (or "") as
-        # unit.base.text — the ledger needs the WHOLE-FILE base (plain
-        # marker units already carry it). The stage-1 blob is the
-        # authoritative one; fail open to the unit's own text.
-        try:
-            _base_blob = self.git.read_stage_blob(path, 1)
-            if _base_blob:
-                base_text = _base_blob.decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001 — advisory; the unit text stands
-            pass
-        from capybase.orchestrator import _marker_side_text
-        current_text = _marker_side_text(original, "current") or ""
-        replayed_text = _marker_side_text(original, "replayed") or ""
+        # RR-F-27 (via _marker_side_texts): the ledger needs WHOLE-FILE
+        # texts and entities — the old hunk-slice sides killed every
+        # anchor and flooded the LLM frontier with untouched comments.
+        base_text, current_text, replayed_text = _marker_side_texts(
+            self, path, original, units)
         _ents = _ledger_entity_texts(
             base_text, current_text, replayed_text, buffer, lang)
         ledger = build_comment_ledger(
@@ -532,7 +536,7 @@ class JuryPipelineMixin:
     def _run_jury(
         self, path: str, outcome, units: list, language: str | None,
         base_text: str, current_text: str, replayed_text: str,
-        *, mode: str = "shadow",
+        *, mode: str = "shadow", only_lineages: "set[str] | None" = None,
     ) -> list:
         # RR30-50: the drain's FINALLY — the comment below claimed it
         # and the code was straight-line tail: a BaseException
@@ -547,14 +551,15 @@ class JuryPipelineMixin:
         try:
             return self._run_jury_inner(
                 path, outcome, units, language, base_text,
-                current_text, replayed_text, mode=mode)
+                current_text, replayed_text, mode=mode,
+                only_lineages=only_lineages)
         finally:
             self._pending_jury_degraded = []
 
     def _run_jury_inner(
         self, path: str, outcome, units: list, language: str | None,
         base_text: str, current_text: str, replayed_text: str,
-        *, mode: str = "shadow",
+        *, mode: str = "shadow", only_lineages: "set[str] | None" = None,
     ) -> list:
         """Run the comment jury in ``shadow`` or ``enforce`` mode.
 
@@ -690,6 +695,13 @@ class JuryPipelineMixin:
         for action in outcome.final_plan.actions:
             if action.operation not in ("rewrite", "move", "merge"):
                 continue  # only evaluate rewritten comments
+            if only_lineages is not None and \
+                    action.lineage_id not in only_lineages:
+                # RR38-96's re-jury: ONE bounded re-adjudication of the
+                # disputed lineages over the repaired buffer — the other
+                # actions were already adjudicated and acting on their
+                # outcomes again would recurse the enforcement loop
+                continue
             if not action.text.strip():
                 continue
             # SJ1: atomize the rewritten comment into claims.
@@ -986,12 +998,109 @@ class JuryPipelineMixin:
             # its own damage. After a §10 code reopen the caller passes None
             # (the post-reopen buffer carries newer code; restarting from
             # the pre-comment one would revert the code repair).
-            reloop = self._jury_driven_comment_reloop(
+            reloop, reloop_outcome = self._jury_driven_comment_reloop(
                 path, pre_comment_buffer or buffer, accepted, units,
                 language, original, seeds, budget,
             )
             if reloop is not None:
                 buffer = reloop
+                # RR38-96's re-jury (the user-approved leg): the comment
+                # pass's structural verifiers passing is NOT the jury's
+                # semantic objection being addressed. ONE bounded re-
+                # adjudication of the disputed lineages over the
+                # repaired buffer (the same production jury, filtered to
+                # the seeds' lineages; a lineage the repair REMOVED from
+                # the plan is addressed by absence). Still-contradicted
+                # rides the exhaustion route below — never a silent
+                # discharge.
+                _seed_lins = {o.lineage_id for o in counterexamples}
+                _blocking = getattr(self.config.future,
+                                    "jury_human_review_blocks", True)
+                try:
+                    _base_t, _cur_t, _rep_t = _marker_side_texts(
+                        self, path, original, units)
+                    _rejury = self._run_jury(
+                        path, reloop_outcome, units, language,
+                        _base_t, _cur_t, _rep_t, mode="enforce",
+                        only_lineages=_seed_lins)
+                except Exception as exc:  # noqa: BLE001 — advisory
+                    # a re-adjudication that could not RUN is NOT a
+                    # verified discharge (the fail-closed doctrine);
+                    # journal and route the block below
+                    _rejury = None
+                    _rejury_failed = f"re-adjudication raised " \
+                                     f"{type(exc).__name__}"
+                    self.journal.emit(
+                        "jury_counterexample_discharged",
+                        {"advisory": not _blocking, "verified": False,
+                         "status": "rejury_failed",
+                         "lineage_ids": sorted(_seed_lins),
+                         "reason": _rejury_failed},
+                        step_index=self.step, path=path)
+                else:
+                    _rejury_failed = ""
+                from capybase.jury_enforce import (
+                    CommentCounterexampleOutcome as _CCO,
+                    CodeReopenOutcome as _CRO,
+                    HumanReviewOutcome as _HRO)
+                # still-contradicted, UNDECIDABLE (a degraded re-jury
+                # outcome is a HumanReviewOutcome), or a reopen DEMAND
+                # (CodeReopenOutcome — with enable_jury_code_reopen the
+                # router emits CRO instead of HRO; counting it verified
+                # discharged the objection exactly when the feature the
+                # config enables is live; a reopen demand inside the
+                # enforcement action escalates — never recursive CEGIS
+                # inside _apply_jury_enforcement)
+                _still = [o for o in (_rejury or [])
+                          if isinstance(o, (_CCO, _CRO, _HRO))]
+                _addressed_lins = sorted(
+                    _seed_lins - {o.lineage_id for o in _still})
+                if not _rejury_failed:
+                    self.journal.emit(
+                        "jury_counterexample_discharged",
+                        # advisory: a still-contradicted discharge in an
+                        # observe-and-flag deployment (it routes no
+                        # block); a VERIFIED discharge is a clean bill,
+                        # never a degradation
+                        {"advisory": bool(_still) and not _blocking,
+                         "verified": not _still,
+                         "status": ("verified_by_rejury" if not _still
+                                    else "rejury_still_contradicted"),
+                         "lineage_ids": sorted(_seed_lins),
+                         "lineages_addressed": _addressed_lins,
+                         "lineages_still_contradicted": [
+                             o.lineage_id for o in _still],
+                         "reason": ("the re-jury found the disputed "
+                                    "lineage(s) no longer contradicted"
+                                    if not _still else
+                                    "the repaired buffer still "
+                                    "contradicts the disputed "
+                                    "claim(s)")},
+                        step_index=self.step, path=path)
+                if (_still or _rejury_failed) and _blocking:
+                    self._write_jury_review_bundle(
+                        path, outcomes,
+                        reason_override=(
+                            "jury objection survived the comment repair "
+                            + (f"({_rejury_failed}); claims: "
+                               if _rejury_failed else
+                               "(re-adjudicated still-contradicted); "
+                               "claims: ")
+                            + "; ".join(f"{o.claim_id}: {o.reason[:120]}"
+                                        for o in _still)))
+                    self.journal.emit(
+                        "jury_enforce_blocked",
+                        {"reason": "jury objection survived the comment "
+                         "repair ("
+                         + (_rejury_failed or
+                            "re-adjudicated still-contradicted")
+                         + "); merge blocked per jury_human_review_blocks",
+                         "outcomes": len(_still)},
+                        step_index=self.step, path=path)
+                    if not hasattr(self, "_jury_blocked_paths"):
+                        self._jury_blocked_paths: set[str] = set()
+                    self._jury_blocked_paths.add(path)
+                    return None
             elif getattr(self.config.future, "jury_human_review_blocks", True):
                 # RR-N-13 leg 3: exhaustion / repeated counterexample routes
                 # to human_review (this route's own contract) — mirror
@@ -1057,7 +1166,7 @@ class JuryPipelineMixin:
         self, path: str, buffer: str, accepted: list, units: list,
         language: str | None, original: str,
         seeds: list, budget: int,
-    ) -> str | None:
+    ) -> "tuple[str | None, object | None]":
         """The jury-driven comment CEGIS re-loop (enforce mode).
 
         After the jury emits comment counterexamples, re-run the comment pass
@@ -1069,34 +1178,23 @@ class JuryPipelineMixin:
         the re-loop escalates.
         """
         if budget <= 0 or not seeds:
-            return None
+            return None, None
         for attempt in range(budget):
             outcome = self._run_comment_pass(
                 path, buffer, accepted, original, units, language,
                 seeds=seeds,
             )
             if outcome is None:
-                return None
+                return None, None
             if outcome.succeeded:
                 # RR38-96: "succeeded" means the deterministic comment
                 # verifiers passed — the jury's semantic objection rode
-                # the prompt only, and nothing re-adjudicated it. The
-                # discharge is journaled for what it is (acknowledged,
-                # NOT verified; advisory, so the dry-run summary surfaces
-                # it) instead of passing as an objection addressed.
-                self.journal.emit(
-                    "jury_counterexample_discharged",
-                    {"advisory": True, "verified": False,
-                     "status": "acknowledged_not_verified",
-                     "lineage_ids": [getattr(s, "lineage_id", "")
-                                     for s in seeds],
-                     "attempt": attempt + 1,
-                     "reason": "the comment pass's deterministic "
-                               "verifiers passed; the jury objection "
-                               "was not re-adjudicated"},
-                    step_index=self.step, path=path,
-                )
-                return outcome.buffer
+                # the prompt only. The buffer AND the final outcome ride
+                # back to the caller, which RE-ADJUDICATES the disputed
+                # lineages over this buffer (the user-approved leg: the
+                # re-jury is part of the working enforcement mechanism)
+                # and journals the discharge with its verdict.
+                return outcome.buffer, outcome
             # Did the seeds get addressed? If the new failures differ from the
             # seeds, progress was made; loop again. If they're identical, stop
             # (repeated counterexample → human_review).
@@ -1112,14 +1210,14 @@ class JuryPipelineMixin:
                     {"reason": "repeated identical counterexample", "budget": budget},
                     step_index=self.step, path=path,
                 )
-                return None
+                return None, None
             buffer = outcome.buffer
         self.journal.emit(
             "jury_comment_cegis_exhausted",
             {"reason": "budget exhausted", "budget": budget},
             step_index=self.step, path=path,
         )
-        return None
+        return None, None
 
     def _write_jury_review_bundle(
         self, path: str, outcomes: list,

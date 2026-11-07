@@ -33,21 +33,22 @@ from capybase.risk import RiskEngine
 from capybase.stats import sigmoid
 
 
-def _ranged_float(section: str, key: str, value, lo: float, hi: float,
-                  *, upper_inclusive: bool = False) -> float:
+def _open_unit_float(section: str, key: str, value) -> float:
     """RR38-74 (RF-770): the RANGE wall at the model-loader intakes —
     the sibling seats range-check their thresholds; a persisted
     out-of-range scalar silently disabled or force-fired the
     accept/escalate boundary (alpha = -1 made the gate always-False
-    while calibration.enabled said active; 5.0 escalated 100%)."""
+    while calibration.enabled said active; 5.0 escalated 100%).
+    Both gates compare a probability in (0, 1) STRICTLY (conformal:
+    p < alpha; logistic: proba >= threshold), so the ENDPOINTS are
+    the same disease: alpha 0 never escalates and 1 escalates almost
+    everything; threshold 0 escalates everything and 1 never does.
+    The domain is the OPEN interval (the fitter's grid is 0.05-0.95)."""
     from capybase.calibration_profile import _float_value
     v = _float_value(section, key, value)
-    ok = (lo <= v <= hi if upper_inclusive else lo <= v < hi)
-    if not ok:
-        _close = "]" if upper_inclusive else ")"
+    if not 0.0 < v < 1.0:
         raise ValueError(
-            f"{section}.{key} must lie in "
-            f"[{lo}, {hi}{_close}, got {value!r}")
+            f"{section}.{key} must lie in (0, 1), got {value!r}")
     return v
 
 
@@ -232,9 +233,8 @@ class CalibrationModel:
                               d.get("coefficients", []))],
             intercept=_float_value(
                 "model", "intercept", d.get("intercept", 0.0)),
-            threshold=_ranged_float(
-                "model", "threshold", d.get("threshold", 0.7),
-                0.0, 1.0, upper_inclusive=True),
+            threshold=_open_unit_float(
+                "model", "threshold", d.get("threshold", 0.7)),
             feature_keys=keys,
         )
 
@@ -405,9 +405,8 @@ class ConformalRiskModel:
                               d.get("coefficients", []))],
             intercept=_float_value(
                 "conformal", "intercept", d.get("intercept", 0.0)),
-            alpha=_ranged_float(
-                "conformal", "alpha", d.get("alpha", 0.1),
-                0.0, 1.0, upper_inclusive=True),
+            alpha=_open_unit_float(
+                "conformal", "alpha", d.get("alpha", 0.1)),
             calibration_scores=[
                 _float_value("conformal", f"s{i}", s)
                 for i, s in enumerate(
@@ -543,7 +542,17 @@ class CalibratedRiskEngine:
         if model is None:
             model = CalibrationModel.load(model_path)
             if model is not None:
-                model.threshold = escalate_threshold
+                # RR38-74's OTHER intake (the re-review's find): the
+                # loaded threshold is walled at from_dict, but this
+                # config overwrite rode a plain unconstrained float —
+                # a hand-edited escalate_threshold of 0/1/5 degenerated
+                # the live logistic gate exactly as the finding named
+                # (the wall real at load, dead at the gate). Fail fast
+                # at startup: a config error is loud, never a silent
+                # inert/always-escalating guardrail.
+                model.threshold = _open_unit_float(
+                    "calibration", "escalate_threshold",
+                    escalate_threshold)
         return cls(
             max_retries_per_unit=max_retries_per_unit,
             model=model,

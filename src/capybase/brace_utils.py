@@ -83,6 +83,28 @@ def sub_word_boundary_literal(
     return "".join(out)
 
 
+def _undetected_family(text: str) -> "str | None":
+    """RR38-36: the comment family for a text whose language is NOT
+    known, read from the text itself. A line that BEGINS with ``//`` or
+    ``/*`` (outside strings — checked on the string-masked view, so a
+    docstring line cannot vote) marks the C family: ``"cpp"`` masks
+    ``//`` and ``/* */`` and leaves ``#`` as code (a Rust attribute, a
+    C directive). Anything else stays the lexer's ``#`` family (None):
+    Python never begins a line with ``//``, and masking ``//`` there
+    would blank floor division (``items[len(items) // 2]`` read
+    unbalanced — the both-styles mask's false block)."""
+    import re as _re
+    probe = _mask_strings_and_comments(text, None)
+    if _re.search(r"(?m)^[ \t]*(?://|/\*)", probe) \
+            or "/*" in probe or "//! " in probe or "//!" in probe:
+        # the re-review's residual: a rust file whose only comments are
+        # /* */ blocks or //! docs casts no line-initial vote — any
+        # /* (python cannot contain it outside strings, which the probe
+        # blanks) or rust inner doc marks the C family
+        return "cpp"
+    return None
+
+
 def brackets_balanced_masked(s: str, language: str | None = None) -> bool:
     """Whole-file bracket balance with strings/comments MASKED.
 
@@ -99,12 +121,10 @@ def brackets_balanced_masked(s: str, language: str | None = None) -> bool:
         # mask alone — a rust/c file's `// }` comment then counted as
         # code and a comment brace REPAIRED the stack, passing a
         # genuinely unbalancing edit on this acceptance-adjacent gate
-        # (fail-open). The BOTH-styles row of the comment table (php
-        # — slash AND hash) blanks every family's comments, so the
-        # RR18-31 converse (python `# }` falsely blocked) stays dead;
-        # comment-LIKE text in the other family's syntax errs open,
-        # this gate's availability posture.
-        return brackets_balanced(_mask_strings_and_comments(s, "php"))
+        # (fail-open). The family is read from the text: masking BOTH
+        # families (the first form) blanked Python's floor division
+        # and every `(a // b)` falsely blocked a valid edit.
+        language = _undetected_family(s)
     return brackets_balanced(_mask_strings_and_comments(s, language))
 
 
@@ -142,6 +162,10 @@ def edit_preserves_balance(
         added = ()
     rem_chunks = [removed] if isinstance(removed, str) else list(removed)
     add_chunks = [added] if isinstance(added, str) else list(added)
+    if language is None:
+        # the chunks and the whole-file fallback mask with ONE family
+        # (RR38-36), read from the edited file
+        language = _undetected_family(edited_text)
     # RR22-35: neutrality and per-chunk balance read MASKED chunks —
     # braces inside string literals (fmt("open {")) forced the fast
     # path off and the language=None fallback masked Family B only,

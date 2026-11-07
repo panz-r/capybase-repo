@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Protocol
@@ -151,26 +152,32 @@ def _safe_read(exc: urllib.error.HTTPError) -> Any:
         return None
 
 
+#: RR38-64: "embedding(s) [are/is] not supported", any spacing or
+#: filler between the noun and the construction — never "not found".
+_UNSUPPORTED_RE = re.compile(
+    r"embeddings?\b[^.]{0,24}?not support"
+    r"|not support(?:ed)?\b[^.]{0,24}?\bembeddings?"
+)
+
+
 def _looks_unsupported(payload: Any) -> bool:
     if not isinstance(payload, dict):
         return False
     msg = (payload.get("error") or {})
     if isinstance(msg, dict):
-        # RR38-64: the EXACT-PHRASE test — `A or (B and C)`
-        # precedence stamped ANY "embedding ... not" error (a model-
-        # name TYPO in embeddings_model: "model nomic-embed-text not
-        # found") as a permanent capability verdict and retrieval
-        # silently degraded to BM25 indefinitely. A genuine 501
-        # arrives via the status code; these phrases cover the
-        # message-only spellings.
+        # RR38-64: the WORD-VARIANT regex — the first form's five
+        # exact phrases missed "embeddings are not supported" and
+        # "embedding is not supported" (fail loud, the review found),
+        # and before that `A or (B and C)` precedence stamped ANY
+        # "embedding ... not" error (a model-name TYPO: "model
+        # nomic-embed-text not found") as a permanent capability
+        # verdict and retrieval silently degraded to BM25. The regex
+        # keys on the CONSTRUCTION ("not supported" within a few
+        # words after embedding(s)) — the typo's "not found" never
+        # matches; a genuine 501 still arrives via the status code.
+        import re as _re
         text = str(msg.get("message", "")).lower()
-        return any(phrase in text for phrase in (
-            "not support embeddings",
-            "embeddings not supported",
-            "embedding not supported",
-            "does not support embedding",
-            "not supported for embeddings",
-        ))
+        return bool(_UNSUPPORTED_RE.search(text))
     return False
 
 

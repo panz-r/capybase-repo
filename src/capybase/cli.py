@@ -1086,6 +1086,11 @@ def _run_calibrate_embeddings(
         text = _format_embeddings_report(
             cal, resolved, written=written, prev_floor=prev_floor, drift=drift
         )
+        if drift_skip:
+            # RR38-41 (review pass): the human report said NOTHING when
+            # the comparison was skipped — the operator read the drift
+            # section's absence as "no drift" instead of "not compared"
+            text += (f"\ndrift comparison skipped: {drift_skip}")
         if dry_run:
             text += "\n(dry-run: profile not written)"
         elif not cal.ok:

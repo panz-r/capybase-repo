@@ -3697,17 +3697,31 @@ def _extract_multi_declarand_names(remaining: list[str]) -> list[str]:
     # coverage gates). Split only at depth-0 commas; interior commas
     # mean the statement is not multi-declarand -> [] (the promised
     # conservative fallback).
-    depth = 0
+    # Angle brackets are GENERIC brackets only in a declarand's
+    # type/declarator part — after its top-level `=` they are
+    # operators (`1 << 31`, `x < y`), and counting them there left the
+    # depth open past the real separator, dropping every later
+    # declarand.
+    depth = 0          # ( [ { — brackets everywhere
+    angle = 0          # < > — generics, before the initializer only
+    in_init = False
     parts: list[str] = []
     cur = ""
     for ch in joined:
-        if ch in "<([{":
+        if ch in "([{":
             depth += 1
-        elif ch in ">)]}":
+        elif ch in ")]}":
             depth = max(0, depth - 1)
-        if ch == "," and depth == 0:
+        elif ch == "<" and not in_init:
+            angle += 1
+        elif ch == ">" and not in_init:
+            angle = max(0, angle - 1)
+        elif ch == "=" and depth == 0 and angle == 0:
+            in_init = True
+        if ch == "," and depth == 0 and angle == 0:
             parts.append(cur)
             cur = ""
+            in_init = False
             continue
         cur += ch
     parts.append(cur)

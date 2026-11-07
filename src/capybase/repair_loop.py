@@ -136,9 +136,12 @@ class RootLineage:
         non-rename mechanism (UPDATE_CALL, family, REPLACE_REGION), and
         the new call form's symbol read as an unrelated root. A rewrite
         whose old side MENTIONS a family name extends the family with
-        the NEW side's identifiers; the old side's unrelated tokens
-        (db, ctx) do not join — over-broadening would mask genuine
-        unrelated roots as downstream."""
+        the NEW side's SYMBOL-POSITION identifiers (RR38-27/RF-757:
+        call heads and qualified-chain members — the positions a
+        diagnostic names); unrelated tokens on EITHER side (db, ctx,
+        argument names in the new expression) do not join —
+        over-broadening would mask genuine unrelated roots as
+        downstream."""
         import re as _re
         for old, new in rewrites or ():
             if not old:
@@ -161,11 +164,41 @@ class RootLineage:
                 # progress key (the masked stall read as strict
                 # improvement, and the third-round grant fired on a
                 # false "the surfaced roots are the family's own").
-                self.downstream_symbols |= set(
-                    _re.findall(r"[A-Za-z_]\w*(?=\s*\()", new or ""))
-                self.downstream_symbols |= set(
-                    _re.findall(r"(?<=[.:])[A-Za-z_]\w*",
-                                new or ""))
+                # the call-head position — CONTROL KEYWORDS excluded:
+                # `if (`, `while (`, `catch (` are positions a diagnostic
+                # never names; the first form joined `if` and `while`
+                # into the family (noise in the unrelated-roots mask)
+                self.downstream_symbols |= {
+                    m for m in _re.findall(
+                        r"[A-Za-z_]\w*(?=\s*\()", new or "")
+                    if m not in _CALL_POSITION_KEYWORDS}
+                # the member axis splits by the accessor: a `.`-member
+                # joins only when CALLED (followed by `(` — a diagnostic
+                # names calls, never field reads: `self.db` put the
+                # object's name in the family); a `::`-member is a path
+                # segment (always a symbol). BOTH legs exclude the
+                # sibling generic set (coalesce's
+                # _GENERIC_DIAG_SYMBOLS — `result` off `store.result`
+                # masked a genuine unrelated root named `result`, the
+                # finding's own example, from the progress key)
+                from capybase.coalesce import _GENERIC_DIAG_SYMBOLS
+                self.downstream_symbols |= {
+                    m for m in _re.findall(
+                        r"(?<=[.])[A-Za-z_]\w*(?=\s*\()", new or "")
+                    if m not in _CALL_POSITION_KEYWORDS
+                    and m not in _GENERIC_DIAG_SYMBOLS}
+                self.downstream_symbols |= {
+                    m for m in _re.findall(
+                        r"(?<=[::])[A-Za-z_]\w*", new or "")
+                    if m not in _GENERIC_DIAG_SYMBOLS}
+
+
+#: RR38-27 (review pass): keyword spellings that legitimately precede
+#: `(` — a diagnostic never names them, so they never join a family.
+_CALL_POSITION_KEYWORDS = frozenset({
+    "if", "for", "while", "switch", "catch", "match", "return",
+    "sizeof", "typeof", "panic", "assert", "debug_assert",
+})
 
 
 def _root_weight(roots) -> int:

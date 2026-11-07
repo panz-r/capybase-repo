@@ -333,8 +333,10 @@ def test_rr38_67_unwrappable_long_token_exempt():
         select_comment_frontier)
     from capybase.comment_verifiers import verify_comment_plan
 
-    base = "def f():\n    # See docs\n    x = 1\n"
-    rep = "def f():\n    # See docs (updated)\n    x = 1\n"
+    long_note = "# See the design docs, section 4, for the full " \
+                "background and the migration table"
+    base = f"def f():\n    {long_note}\n    x = 1\n"
+    rep = f"def f():\n    {long_note} (updated)\n    x = 1\n"
     ledger = build_comment_ledger(base, base, rep, base, "python")
     frontier = select_comment_frontier(ledger)
     lid = next(e.lineage_id for e in frontier
@@ -355,6 +357,20 @@ def test_rr38_67_unwrappable_long_token_exempt():
     ])
     failures2 = verify_comment_plan(plan2, frontier, base, "python")
     assert any("char line" in f.message for f in failures2)
+    # RR38-67's middle case (the re-review): a long line CONTAINING a
+    # 40+ token that does NOT explain the excess still fails — the
+    # exemption is load-bearing (token >= excess), not a presence test
+    short_token_line = ("Discussion of the design with a tag "
+                        + "t" * 45 + " and then plenty of ordinary "
+                          "prose padding the line far past the limit "
+                          "so the excess has no unwrappable cause at "
+                          "all and the verifier must hold the line")
+    plan3 = CommentPlan(actions=[
+        CommentAction(lineage_id=lid, operation="rewrite",
+                      text=short_token_line),
+    ])
+    failures3 = verify_comment_plan(plan3, frontier, base, "python")
+    assert any("char line" in f.message for f in failures3), failures3
 
 
 def test_rr38_68_merge_origin_needs_absolute_overlap():
@@ -508,9 +524,11 @@ def test_rr38_57_live_seat_passes_choice_points():
     from capybase import orchestrator as orch_mod
     from capybase.choice_points import ChoicePointStore
     src = inspect.getsource(orch_mod.Orchestrator)
-    assert "choice_points=_cp_store.all()" in src   # pre-fix: absent
+    assert "choice_points=_cp_store.points()" in src   # pre-fix: absent
+    # the store's reader is BEHAVIORAL too (points(); all() was a
+    # same-body duplicate, retired in the review pass)
     store = ChoicePointStore()
-    assert store.all() == ()
+    assert store.points() == ()
 
 
 def test_rr38_61_definition_span_whole_text_mask():
@@ -640,6 +658,17 @@ def test_rr38_74_range_walls_at_load():
         CalibrationModel.from_dict(
             {"coefficients": [1.0], "intercept": 0.0,
              "threshold": 1.5})
+    # the ENDPOINTS are the same disease (both gates compare STRICTLY:
+    # alpha 0 never escalates, 1 escalates almost all; threshold 0
+    # escalates everything, 1 never) — the domain is open (0, 1)
+    for bad in (0.0, 1.0):
+        with _pytest.raises(ValueError):
+            ConformalRiskModel.from_dict(
+                {"coefficients": [1.0], "intercept": 0.0, "alpha": bad})
+        with _pytest.raises(ValueError):
+            CalibrationModel.from_dict(
+                {"coefficients": [1.0], "intercept": 0.0,
+                 "threshold": bad})
     # in-range values load (the controls)
     assert ConformalRiskModel.from_dict(
         {"coefficients": [1.0], "intercept": 0.0, "alpha": 0.1}) \
@@ -665,6 +694,17 @@ def test_rr38_75_nan_safety_is_fatal_absence_graceful(tmp_path):
     with _pytest.raises(ValueError):
         ModelProfile.from_dict({**base, "safety": {
             "critic_confidence_escalate_threshold": float("nan")}})
+    # every PRESENT corrupt value fails the load, whichever field and
+    # whichever wall raises — the first form re-raised on two message
+    # spellings and still swallowed a JSON true in an int field and a
+    # garbage string, resetting the operator's other values silently
+    for corrupt in ({"max_retries_per_unit": True},
+                    {"max_retries_per_unit": "3x"},
+                    {"critic_confidence_escalate_threshold": "high"}):
+        with _pytest.raises(ValueError):
+            ModelProfile.from_dict({**base, "safety": {
+                "critic_confidence_escalate_threshold": 0.95,
+                **corrupt}})
     # absence stays graceful (the documented contract)
     prof3 = ModelProfile.from_dict(dict(base))
     assert prof3.safety.critic_confidence_escalate_threshold == 0.8

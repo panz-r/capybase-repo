@@ -3,7 +3,7 @@
 Prior to this module, string/comment blanking was scattered across 7 sites in
 6 files (``_blank_all_strings``, ``_blank_text_strings``, ``_mask_strings_and_
 comments``, ``_strip_trailing_comment``, ``_multi_string_open_count``/``_closes``,
-``_body_below_header``, ``_blank_line_strings``) with 3 tiers of coverage that
+``_body_below_header``) with 3 tiers of coverage that
 DRIFTED: some handled Rust raw strings, others C++ raw, others neither; some
 preserved f-string interpolations, others blanked them. Every raw-string /
 f-string / C++-raw silent-wrong-output bug traced to one site using a narrower

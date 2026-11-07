@@ -445,15 +445,32 @@ def replay_session(
     # spanning base/current/replayed/resolved, so we rebuild it from
     # source_variants + frozen_code to faithfully resolve every evidence ref.
     frozen_code_path = _find_one("frozen_code/*.txt", comment_dir)
-    frozen_code = (frozen_code_path.read_text("utf-8")
-                   if frozen_code_path else "")
+    # RR38-05 (review pass): the finding's FOURTH seat — the glob can
+    # match a raced cleanup's broken symlink (target gone between the
+    # glob and the open), and a crash here took the whole corpus
+    # replay out of scripts/replay_jury.py's exit gate. The doctrine
+    # is the module's own: skip-and-name, the report survives.
+    frozen_code = ""
+    if frozen_code_path is not None:
+        try:
+            frozen_code = frozen_code_path.read_text("utf-8")
+        except OSError:
+            result.corrupt_artifacts.append(
+                f"frozen_code:{frozen_code_path.name}")
+            frozen_code_path = None
     # Detect the language from the frozen code so executable tokens are computed
     # with the correct lexer (a Rust corpus tokenized as Python produces false
     # fingerprint mismatches). Falls back to python when undetectable.
     lang = _detect_lang(frozen_code)
     frozen_fingerprint = ""
     if frozen_code_path:
-        frozen_fingerprint = _compute_fingerprint(frozen_code_path, lang)
+        try:
+            frozen_fingerprint = _compute_fingerprint(
+                frozen_code_path, lang)
+        except OSError:
+            result.corrupt_artifacts.append(
+                f"frozen_code:{frozen_code_path.name}")
+            frozen_code_path = None
 
     source_variants_path = _find_one("source_variants/*.json", comment_dir)
     full_ledger = _build_full_ledger(source_variants_path, frozen_code, lang)
@@ -777,7 +794,17 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
             # rebases). No frozen artifact → the historical python
             # default.
             _fc = _find_one("frozen_code/*.txt", ca)
-            _lang = (_detect_lang(_fc.read_text("utf-8"))
+            # RR38-06 (review pass): this read the frozen artifact with
+            # NO guard at all — a seat this fix itself introduced; the
+            # sibling buffer read three lines below tolerates every
+            # failure, and a broken symlink crashed the advisory canary
+            _fc_text = ""
+            if _fc is not None:
+                try:
+                    _fc_text = _fc.read_text("utf-8")
+                except OSError:
+                    _fc = None
+            _lang = (_detect_lang(_fc_text)
                      if _fc is not None else "python")
 
             def _token_streams(d: Path):

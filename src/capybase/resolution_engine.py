@@ -668,8 +668,6 @@ def _side_intent_block(unit: ConflictUnit) -> str:
     # "no block" (the prompt must never crash on obligations).
     try:
         from capybase.obligations import extract_obligations, render_obligation_block
-        from capybase.obligations import Obligations as _Obligations
-        from capybase.obligations import _side_obligations
 
         # RR29-68: obligations derive from the RAW/refined sides —
         # NOT the prompt's separator-projected view. The projection's
@@ -678,17 +676,15 @@ def _side_intent_block(unit: ConflictUnit) -> str:
         # obligation set the verbatim side echo could never satisfy,
         # while verification's change accounting used the raw sides
         # (prompt and grading disagreed by construction).
-        refined = unit.structural_metadata.get("diff3_refined")
-        if refined is not None:
-            cur, base, rep = refined[0], refined[1], refined[2]
-        else:
-            cur = unit.current.text or ""
-            base = unit.base.text or ""
-            rep = unit.replayed.text or ""
-        obligations = _Obligations(
-            current=_side_obligations(base, cur),
-            replayed=_side_obligations(base, rep),
-        )
+        # RR38-32 (review pass): the SAME derivation verification and
+        # the acceptance report use — extract_obligations. The
+        # hand-rolled copy here indexed the diff3_refined DICT as a
+        # sequence (refined[0] — a KeyError the except below swallowed,
+        # so every refined unit's prompt silently carried NO obligation
+        # block) and, unrefined, diffed the whole-file base against
+        # hunk sides (the false "removed" lines RR38-32 retired
+        # everywhere else).
+        obligations = extract_obligations(unit)
         parts.append(render_obligation_block(obligations).rstrip("\n"))
     except Exception:  # noqa: BLE001 - obligations are advisory, never break the prompt
         pass

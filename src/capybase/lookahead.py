@@ -235,16 +235,6 @@ class _Scratch:
         shutil.rmtree(self.path, ignore_errors=True)
 
 
-#: environment keys never passed through to capybase's git — the
-#: command's context is FULLY determined by its cwd and the -c flags
-_STRIPPED_ENV = frozenset({
-    "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE", "GIT_COMMON_DIR",
-    "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-})
-
-
 def plumbing_env() -> dict:
     """The pinned, context-scrubbed environment for capybase's git
     invocations (ONE source of truth — the escalation snapshot's

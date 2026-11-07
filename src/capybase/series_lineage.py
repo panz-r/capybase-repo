@@ -211,8 +211,11 @@ def _lines(text: str) -> list[str]:
     disease, second site): a newline-terminated N-line text counted
     N+1 lines, so the out-of-bounds span (N+1, N+1) FIT and a stale
     lineage entry certified verified; an empty text counted one
-    phantom line, fitting span (1, 1). splitlines() counts real
-    lines; empty/None is NO lines — a missing file fits nothing."""
+    phantom line, fitting span (1, 1). Empty/None is NO lines — a
+    missing file fits nothing. (The RR38-56 axis note below
+    supersedes this docstring's original splitlines() wording:
+    splitlines() TEARS at \f/U+2028 and is the disease here, not
+    the cure.)"""
     if not text:
         return []
     # RR38-56: the WRITER's axis — split("\n") with the trailing

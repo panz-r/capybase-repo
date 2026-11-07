@@ -253,7 +253,33 @@ def test_rr29_67_token_disjoint_splices_raw_edits():
 def test_rr29_68_projection_notice_and_refined_obligations():
     src = (REPO / "src/capybase/resolution_engine.py").read_text()
     assert "separator on its own line" in src
-    assert 'unit.structural_metadata.get("diff3_refined")' in src
+    # MOVED LAW (the RR38-32 review pass): this leg pinned the SPELLING
+    # `unit.structural_metadata.get("diff3_refined")` — the very line
+    # that indexed the refined DICT as a sequence (a swallowed KeyError:
+    # every refined unit's prompt carried NO obligation block). The
+    # block now derives through extract_obligations; RR29-68's actual
+    # law — obligations from the refined/raw sides, NEVER the
+    # separator-projected view — is pinned behaviorally instead.
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.resolution_engine import _side_intent_block
+    u = ConflictUnit(
+        session_id="s", step_index=1, path="a.rs", language="rust",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="f(a);\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="f(a);\ng(b);\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="f(a);\n"),
+        original_worktree_text="f(a);\ng(b);\n", marker_span=(0, 1))
+    u.structural_metadata["diff3_refined"] = {
+        "current": "f(a);\ng(b);\n", "base": "f(a);\n",
+        "replayed": "f(a);\n"}
+    u.structural_metadata["diff3_projected"] = {
+        "current": "f\n(\na\n)\n;\ng\n(\nb\n)\n;\n",
+        "base": "f\n(\na\n)\n;\n", "replayed": "f\n(\na\n)\n;\n"}
+    block = _side_intent_block(u)
+    assert "added g(b);" in block            # the refined line, whole
+    assert "added (" not in block            # no projection fragment
 
 
 def test_rr29_69_defer_model_round_is_gated():

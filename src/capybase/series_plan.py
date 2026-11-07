@@ -87,6 +87,7 @@ class CommitFacts:
     deleted: list[str] = field(default_factory=list)  # D rows (M13-3)
     texts: dict[str, str] = field(default_factory=dict)  # new-side contents
     extraction: str = "OK"  # OK | UNKNOWN (any unsupported shape)
+    row_status: dict[str, str] = field(default_factory=dict)  # A/M/D/T/R
 
 
 @dataclass
@@ -224,6 +225,13 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
                 cf.extraction = UNKNOWN
                 continue
             parts = [status, *paths]
+            # RR38-84's reverse gap: the row status travels with the
+            # path — the symbol-diff guard below distinguishes an
+            # unreadable PARENT blob on a pure add (honest additions —
+            # the parent's absence IS the add) from one on an
+            # M/T/R row (a content gap — fabricated additions)
+            for _pth in paths:
+                cf.row_status[_pth] = status
             if len(parts) == 2 and parts[0] in ("A", "M"):
                 cf.files.append(parts[1])
             elif len(parts) == 2 and parts[0] == "D":
@@ -264,6 +272,25 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
             new = _git(repo, "show", f"{sha}:{f}")
             if new.returncode != 0 and old.returncode != 0:
                 continue  # a pure add/delete — the rename/file set says it
+            if new.returncode != 0 and f not in cf.deleted:
+                # the file's NEW blob is unavailable though the row says
+                # it exists at this commit (a pruned/partial clone
+                # object) — a content gap, never a whole-file removal:
+                # diffing the readable parent side against "" recorded
+                # every parent symbol as REMOVED (fabricated removal
+                # evidence on the exact missing-objects shape the s30
+                # doctrine says stays positive evidence at the file
+                # level). A DELETED file's new side legitimately reads
+                # empty — its removals are honest and ride below.
+                continue
+            if old.returncode != 0 and cf.row_status.get(f) != "A":
+                # the re-review's reverse gap: the NEW blob reads but
+                # the PARENT's is missing on an M/T/R row — diffing ""
+                # against the new text fabricated every new symbol as
+                # ADDED (extraction stamped OK). A pure ADD's missing
+                # parent is its definition — its additions are honest
+                # and ride below.
+                continue
             added, removed = _symbol_diff(
                 old.stdout or "", new.stdout or "", lang)
             if added is None:

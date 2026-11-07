@@ -667,17 +667,44 @@ def _fallback_decision() -> dict:
             "evidence_ids": [], "rule_path": ""}
 
 
-def test_rr38_41_drift_gate_names_the_embeddings_axis():
+def test_rr38_41_drift_gate_names_the_embeddings_axis(
+        tmp_path, real_profile_loader):
     """Red pre-fix: the drift gate named the LLM axis only — an
     embeddings-model swap under a constant LLM profile fed the
     comparison a baseline from a DIFFERENT embedding space and the
-    advisory verdict attributed the drift to calibration
-    instability."""
-    import inspect
-    from capybase import cli
-    src = inspect.getsource(cli._run_calibrate_embeddings)
-    assert "drift_skip" in src                 # pre-fix: absent
-    assert "embeddings_model" in src           # the gate's new axis
+    advisory verdict attributed the drift to calibration instability.
+    CARRIED in the review pass: the pin was a source grep (green
+    whatever the gate does) and the human report said NOTHING on a
+    skip; it now drives the real command on a swapped-model baseline —
+    the drift comparison is skipped AND named for a human reader."""
+    import io
+    from tests.test_cli_calibrate_embeddings import (
+        _DomainFakeClient, _factory)
+    from capybase.cli import _run_calibrate_embeddings
+    from capybase.config import Config
+    from capybase.calibration_profile import ModelProfile
+    # a prior calibration under a DIFFERENT embeddings model (same LLM
+    # model — the swap the old gate could not see)
+    from capybase.calibration_profile import (
+        ModelProfile, PromptProfileSection)
+    from capybase.prompt_profile import OutputLayout, PromptProfile
+    prior = ModelProfile(model="vibethink", max_tokens=4096,
+                         prompt=PromptProfileSection(
+                             profile=PromptProfile(
+                                 output_layout=OutputLayout.JSON_V6)))
+    prior.embedding_calibration = {"model": "old-embed"}
+    prior.save(tmp_path / "model_profile.json")
+    cfg = Config()
+    cfg.model.model = "vibethink"
+    cfg.memory.embeddings_model = "qwen-embed"
+    buf = io.StringIO()
+    rc = _run_calibrate_embeddings(
+        cfg, repo=str(tmp_path),
+        profile_path=str(tmp_path / "model_profile.json"),
+        client_factory=_factory(_DomainFakeClient()), out=buf)
+    assert rc == 0
+    assert "drift comparison skipped" in buf.getvalue()
+    assert "old-embed" in buf.getvalue()      # names the swap
 
 
 def test_rr38_42_rewriter_matches_the_attestation_boundary_class():
