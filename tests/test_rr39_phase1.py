@@ -265,11 +265,14 @@ def test_rr39_03_function_duplicate_still_hard_fails():
                for f in r.hard_failures)
 
 
-def test_rr39_03_shadow_test_warning_does_not_block(tmp_path):
-    """The shadow-tests seats' own law ('A failure is a WARNING, not a
-    hard error'): a failing located test appends severity='warning' —
-    the routing must keep `passed` True with the advisory riding the
-    warnings list. Pre-fix the warning sat in hard and rejected."""
+def test_rr39_03_shadow_test_failure_still_blocks_control(tmp_path):
+    """Control (the RR39-03 calibration, green both sides): the shadow
+    oracle is the one acceptance consumer of its own verdict — no
+    reader of shadow_tests_passed exists — so a failing located test
+    keeps severity='error' and blocks. The report's severity-routing
+    law applies to the variable-duplicate demotion (the finding's
+    harm); disarming the shadow gate would reopen the compile-floor
+    gap the rust conflict catalog pins."""
     eng = _engine()
     eng.config.enable_shadow_tests = True
     (tmp_path / "tests").mkdir()
@@ -285,7 +288,8 @@ def test_rr39_03_shadow_test_warning_does_not_block(tmp_path):
                         repo_root=str(tmp_path), whole_text=whole)
     assert r.features.get("shadow_tests_run") is True, (
         "fixture contract: the shadow test located and ran")
-    assert r.passed, (
-        "a shadow-test failure is advisory (pre-fix: warning in hard)")
-    assert any(w.validator == "shadow_tests" for w in r.warnings)
+    assert not r.passed, (
+        "a shadow-test failure blocks — the oracle's only consumer")
+    assert any(f.validator == "shadow_tests" and f.severity == "error"
+               for f in r.hard_failures)
     assert r.features.get("shadow_tests_passed") is False

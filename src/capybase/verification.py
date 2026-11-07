@@ -10972,10 +10972,15 @@ class VerificationEngine:
           any ``#[test]`` items in that module. Falls back to a bare
           ``cargo test`` when no Cargo.toml is found or the module has no tests.
 
-        A failure is a WARNING, not a hard error — the merge may be correct
-        even if pre-existing tests fail for unrelated reasons. This records
-        ``shadow_tests_passed`` as a calibration feature. No-op when disabled,
-        when no test file/target is found, or when the toolchain is absent.
+        A failure BLOCKS (severity error — the RR39-03 calibration at
+        the rust leg): this oracle is the one acceptance consumer of
+        its own verdict (no reader of the ``shadow_tests_passed``
+        feature exists), so a non-blocking severity disarmed the only
+        gate closing the compile-floor gap — the compiling-but-wrong
+        merge the rust conflict catalog pins. It also records
+        ``shadow_tests_passed`` as a calibration feature. No-op when
+        disabled, when no test file/target is found, or when the
+        toolchain is absent.
 
         ``whole`` is the RESOLVED file (in memory at the ``verify_file`` level).
         The test must run against the RESOLVED content, not whatever happens
@@ -11010,7 +11015,18 @@ class VerificationEngine:
                 hard.append(
                     VerificationFailure(
                         validator="shadow_tests",
-                        severity="warning",
+                        # RR39-03 calibration: severity is a ROUTING
+                        # key at the Phase-B boundary (warning ⇒ the
+                        # warnings list, never blocks) — and the
+                        # shadow oracle is the ONE acceptance consumer
+                        # of its verdict (no reader of the
+                        # shadow_tests_passed feature exists), so a
+                        # warning here DISARMED the only gate closing
+                        # the compile-floor gap (the compiling-but-
+                        # wrong merge the rust catalog pins). The
+                        # stale "a failure is a WARNING" prose was the
+                        # dead aspiration; the tested law is blocking.
+                        severity="error",
                         message=f"cargo shadow tests failed: {target}",
                         detail={"test_target": target, "returncode": rc},
                     )
@@ -11039,7 +11055,7 @@ class VerificationEngine:
             hard.append(
                 VerificationFailure(
                     validator="shadow_tests",
-                    severity="warning",
+                    severity="error",  # RR39-03 calibration (the rust leg's note)
                     message=f"shadow tests failed: {tail_str}",
                     detail={"test_path": target, "returncode": proc.returncode},
                 )

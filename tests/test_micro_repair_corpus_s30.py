@@ -296,14 +296,23 @@ def test_replay_missing_material_and_unreplayable(tmp_path):
 # S30-25: the substrate snapshot + the file-scoped (beam) replay
 # ---------------------------------------------------------------------------
 
+# RR39-03 moved-law carry: the fixtures' duplicate is a FUNCTION
+# duplicate now — the whole-file gate no longer declines VARIABLE
+# duplicates (severity routes at the Phase-B boundary; the landed law
+# "even NEW variable duplicates won't block a correct merge"), and the
+# gate-decline -> S30-21b wiring -> S30-22 eradication chain these
+# tests replay needs the still-declining class.
 _DUP_ORIGINAL = ("import numpy as np\n"
-                 "transformed = np.asarray(X)\n"
+                 "def _fit(X):\n"
+                 "    return np.asarray(X)\n"
                  "\n"
                  "def predict(m):\n"
                  "    return m\n")
 _DUP_ASSEMBLY = ("import numpy as np\n"
-                 "transformed = np.asarray(X)\n"
-                 "transformed = np.asarray(X, dtype=float)\n"
+                 "def _fit(X):\n"
+                 "    return np.asarray(X)\n"
+                 "def _fit(X):\n"
+                 "    return np.asarray(X, dtype=float)\n"
                  "\n"
                  "def predict(m):\n"
                  "    return m\n")
@@ -402,7 +411,7 @@ def _beam_flight(tmp_path, *, assembly, original, recorded_rescued,
          "path": "a.py",
          "payload": {"failures": [
              ["duplicate_definition",
-              "line 3: variable 'transformed' defined more than "
+              "line 3: function '_fit' defined more than "
               "once"]]}},
         {"event_type": "seam_delimiter_declined", "path": "a.py",
          "payload": {"reason": "assembly_parses"}},
@@ -458,8 +467,9 @@ def test_beam_replay_reproduces_the_divergence_decline(tmp_path):
     beam declines no_rung_applied, both matching the record; a tampered
     final reason diverges."""
     diverged = _DUP_ORIGINAL.replace(
-        "transformed = np.asarray(X)\n",
-        "transformed = asarray(X)\ntransformed = csr_matrix(X)\n")
+        "def _fit(X):\n    return np.asarray(X)\n",
+        "def _fit(X):\n    return asarray(X)\n"
+        "def _fit(X):\n    return csr_matrix(X)\n")
     root = _beam_flight(tmp_path, assembly=diverged,
                         original=_DUP_ORIGINAL, recorded_rescued=False)
     entries = _m.build_corpus([root])
@@ -724,8 +734,9 @@ def test_beam_minimizer_shrinks_the_divergence_shape(tmp_path):
     the duplicate's lines, the replay reproduces the divergence
     decline, and the fixture replays STANDALONE."""
     diverged = _DUP_ORIGINAL.replace(
-        "transformed = np.asarray(X)\n",
-        "transformed = asarray(X)\ntransformed = csr_matrix(X)\n")
+        "def _fit(X):\n    return np.asarray(X)\n",
+        "def _fit(X):\n    return asarray(X)\n"
+        "def _fit(X):\n    return csr_matrix(X)\n")
     root = _beam_flight(tmp_path, assembly=diverged,
                         original=_DUP_ORIGINAL, recorded_rescued=False)
     sd = root / "synthetic-beam" / "s1"

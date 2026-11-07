@@ -45,6 +45,29 @@ ASSEMBLY_KEPT_BASE = (
     "def predict(m):\n"
     "    return m\n")
 
+# RR39-03 moved-law carry: the e2e's assembly is a FUNCTION duplicate
+# now — the whole-file gate no longer declines VARIABLE duplicates
+# (severity routes at the Phase-B boundary; the landed law "even NEW
+# variable duplicates won't block a correct merge"), and the
+# gate-decline -> S30-21b wiring -> S30-22 eradication chain the e2e
+# exercises needs the still-declining class.
+ORIGINAL_FUNC = (
+    "import numpy as np\n"
+    "def _fit(X):\n"
+    "    return np.asarray(X)\n"
+    "\n"
+    "def predict(m):\n"
+    "    return m\n")
+ASSEMBLY_FUNC_KEPT_BASE = (
+    "import numpy as np\n"
+    "def _fit(X):\n"
+    "    return np.asarray(X)\n"
+    "def _fit(X):\n"
+    "    return np.asarray(X, dtype=float)\n"
+    "\n"
+    "def predict(m):\n"
+    "    return m\n")
+
 
 def _unit(original=ORIGINAL):
     return ConflictUnit(
@@ -200,12 +223,12 @@ def _orch(tmp_path, name):
     return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
 
 
-def _substrate(assembly):
+def _substrate(assembly, original=ORIGINAL):
     # Realistic sides: BOTH carry the duplicate (the model's dup is in
     # the conflict region's own text), so the side-pick rung's gate
     # rejects them and the eradication runs — a side that compiled
     # clean would legitimately rescue instead (the side-pick doctrine).
-    _u = _unit().model_copy(update={
+    _u = _unit(original).model_copy(update={
         "current": ConflictSide(
             label="CURRENT_UPSTREAM_SIDE", text=assembly),
         "replayed": ConflictSide(
@@ -219,7 +242,12 @@ def test_beam_rescues_the_duplicate_assembly_end_to_end(tmp_path):
     syntax rung declines on it) but the whole-file gate rejects it on
     duplicate_definition — the S30-21b wiring feeds the live diagnostic
     to the rounds, and the S30-22 eradication drops the kept-base copy;
-    the gate passes; the beam rescues."""
+    the gate passes; the beam rescues.
+
+    RR39-03 moved-law carry: the assembly's duplicate is a FUNCTION
+    now (the variable shape the test pinned no longer declines —
+    severity routes at the Phase-B boundary, "even NEW variable
+    duplicates won't block a correct merge")."""
     orch = _orch(tmp_path, "s30-22-e2e")
     # escalated failures: stale per-unit splice diagnostics (the
     # mismatch family the assembly no longer carries)
@@ -229,9 +257,10 @@ def test_beam_rescues_the_duplicate_assembly_end_to_end(tmp_path):
                  "opening parenthesis '[' (at line 2)"),
         detail={})]
     beam = orch._terminal_beam_rescue(
-        "a.py", _substrate(ASSEMBLY_KEPT_BASE), failures)
+        "a.py", _substrate(ASSEMBLY_FUNC_KEPT_BASE, ORIGINAL_FUNC),
+        failures)
     assert beam is not None, "the dup-eradication rung must rescue"
     kinds = [e.event_type for e in orch.journal.read_events()]
     assert "beam_assembly_gate_declined" in kinds
     assert beam[0][1].provenance == "deterministic_dup_eradication"
-    assert beam[0][1].resolved_text.count("transformed =") == 1
+    assert beam[0][1].resolved_text.count("def _fit") == 1

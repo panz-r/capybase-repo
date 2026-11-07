@@ -119,11 +119,18 @@ def test_duplicate_class_caught():
     res = _verify_file(whole)
     assert not res.passed
     dup_failures = [f for f in res.hard_failures if f.validator == "duplicate_definition"]
-    # Both the class AND the bare-assignment duplicate are caught.
+    # RR39-03 moved-law carry: the CLASS duplicate stays hard; the
+    # bare-assignment (variable) duplicate rides the WARNINGS list now
+    # — severity is a routing key at the Phase-B boundary ("even NEW
+    # variable duplicates won't block a correct merge"), and this test
+    # pinned the dead demotion's shape (a warning-severity failure
+    # sitting inside hard_failures).
     names = {f.detail["name"] for f in dup_failures}
     assert "ServiceConfig" in names
-    assert "FEATURE_FLAGS" in names
-    assert len(dup_failures) == 2
+    warn_names = {w.detail.get("name") for w in res.warnings
+                  if w.validator == "duplicate_definition"}
+    assert "FEATURE_FLAGS" in warn_names
+    assert len(dup_failures) == 1
     assert res.features.get("duplicate_definition_checked") is True
     assert res.features.get("duplicate_definition_count") == 2
 
@@ -144,13 +151,17 @@ def test_duplicate_function_caught():
 def test_duplicate_assignment_caught():
     """A bare module-level assignment defined twice (tree-sitter misses these).
     Variable reassignment is LEGAL Python (config overrides, etc.) so it's
-    severity WARNING (feeds the risk engine) not ERROR (hard-reject)."""
+    severity WARNING (feeds the risk engine) not ERROR (hard-reject).
+    RR39-03 moved-law carry: the warning now actually ROUTES to the
+    warnings list — `passed` stays True (this test pinned the dead
+    demotion's shape: a warning-severity failure inside hard_failures
+    rejecting the legal shape)."""
     whole = 'MAX_RETRIES = 3\nMAX_RETRIES = 5\n'
     res = _verify_file(whole)
-    dup = [f for f in res.hard_failures if f.validator == "duplicate_definition"]
+    assert res.passed, "variable reassignment must not block the merge"
+    dup = [w for w in res.warnings if w.validator == "duplicate_definition"]
     assert len(dup) == 1
     assert dup[0].detail == {"kind": "variable", "name": "MAX_RETRIES", "lines": [1, 2]}
-    assert dup[0].severity == "warning"  # not error — variable reassignment is legal
 
 
 def test_duplicate_definition_message_has_line_for_attribution():
@@ -814,12 +825,16 @@ def test_duplicate_definition_variable_is_warning_not_error():
     """A duplicate VARIABLE (reassignment) is severity WARNING, not ERROR — it's
     legal Python. Only FUNCTION/CLASS duplicates are ERROR (the genuine 'both
     sides concatenated' merge defect). This prevents false-positive rejections
-    on real-world code with config overrides (5 live-eval cases, sim=1.00)."""
+    on real-world code with config overrides (5 live-eval cases, sim=1.00).
+    RR39-03 moved-law carry: the demotion now actually routes — the
+    finding rode hard_failures with severity="warning" while
+    `passed = len(hard) == 0` rejected the legal shape."""
     whole = "fig = plt.figure()\nfig = plt.figure()\n"
     res = _verify_file(whole)
-    dup = [f for f in res.hard_failures if f.validator == "duplicate_definition"]
+    assert res.passed, "the legal reassignment shape must not be rejected"
+    dup = [w for w in res.warnings if w.validator == "duplicate_definition"]
     assert len(dup) == 1
-    assert dup[0].severity == "warning"
+    assert res.features.get("warning_count") == 1
 
 
 def test_duplicate_definition_function_is_error():
