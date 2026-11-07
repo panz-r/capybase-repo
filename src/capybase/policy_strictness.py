@@ -52,6 +52,16 @@ class StrictnessPolicy:
     min_confidence: float = 0.6
     escalate_bands: tuple[str, ...] = ("hard",)
 
+    def __post_init__(self) -> None:
+        # RR38-18: the gate compares config spellings against the
+        # CANONICAL lowercase band ("hard") — normalize at
+        # construction, or one capitalized entry ("Hard") silently
+        # disables the unattended escalation rung for every hard
+        # conflict with no signal anywhere.
+        self.escalate_bands = tuple(
+            b.strip().lower() for b in self.escalate_bands
+            if isinstance(b, str) and b.strip())
+
     @property
     def strict(self) -> bool:
         """True iff this mode tightens acceptance (ci / unattended)."""
@@ -226,9 +236,15 @@ def _deterministic_confidence(
         # can measure).
         score += 0.15
     # 3. Line count within 20% of expected (max of both sides)
-    resolved_lines = len((candidate.resolved_text or "").splitlines())
-    cur_lines = len((unit.current.text or "").splitlines())
-    rep_lines = len((unit.replayed.text or "").splitlines())
+    # RR38-19: the counts ride the family's PHYSICAL line axis
+    # (union_text.file_lines) — splitlines tears at \x0c/\x1c/\x85/
+    # U+2028, so one form feed per line DOUBLED a side's count, the
+    # +0.2 line credit crossed the 0.8 override, and a strict-mode
+    # GATE accepted a resolution 60% off its sides' real length.
+    from capybase.union_text import file_lines
+    resolved_lines = len(file_lines(candidate.resolved_text or ""))
+    cur_lines = len(file_lines(unit.current.text or ""))
+    rep_lines = len(file_lines(unit.replayed.text or ""))
     # RR25-02: a BOTH-SIDES deletion (cur == rep == 0) whose
     # resolution is exactly empty is a PERFECT line-count match —
     # the max(..., 1) clamp graded abs(0-1)/1 = 1.0 and denied the

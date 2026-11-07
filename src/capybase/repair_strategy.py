@@ -67,6 +67,15 @@ class PlannedEdit:
     repo_path: str          # site, repo-origin (from claim evidence)
     line: int | None = None
     rationale: str = ""     # which claim drives this operation
+    #: RF-750: the claim IDENTITIES this op derives from, stamped at
+    #: synthesis where the claim is in hand. The revision tie is
+    #: membership against refuted identities — the rationale embeds
+    #: the claim's SUBJECT too ("S evolved to E — adapt its uses"), so
+    #: text-matching it against a refuted OBJECT dropped ops whose
+    #: claim was never refuted (RR38-02's combined-migration shape).
+    #: Rationale prose is the model's eyes only. Empty (hand-built or
+    #: pre-RF-750 ops) degrades to the boundary matcher at revision.
+    claim_ids: list[tuple] = field(default_factory=list)
     #: Indices (into the strategy's operations list) of edits that must
     #: land FIRST — the coordination expression. A signature update
     #: precedes the call-site adaptations that depend on its shape.
@@ -147,7 +156,8 @@ def synthesize(hypothesis: EvolutionHypothesis,
                 line=cv.claim.obj.line,
                 rationale=f"{subj} evolved to {obj} — "
                           + ("update its declaration/definition"
-                             if to_header else "adapt its uses")))
+                             if to_header else "adapt its uses"),
+                claim_ids=[cv.identity]))
         elif pred in ("ARGUMENT_ADDED", "ARGUMENT_REMOVED"):
             kinds.append(STRATEGY_PROPAGATE_SIGNATURE)
             old_site = cv.evidence.get("old_site")
@@ -155,7 +165,8 @@ def synthesize(hypothesis: EvolutionHypothesis,
                 op=_OP_UPDATE_DEFINITION, repo_path=obj_site,
                 line=cv.claim.obj.line,
                 rationale=(f"signature of {obj} changed "
-                           f"({cv.claim.statement})")))
+                           f"({cv.claim.statement})"),
+                claim_ids=[cv.identity]))
             if old_site:
                 # dependency on the update op appended JUST ABOVE (its
                 # index is len(ops)-1) — the call-site adaptation needs
@@ -165,26 +176,30 @@ def synthesize(hypothesis: EvolutionHypothesis,
                     op=_OP_ADAPT_CALLSITE, repo_path=str(old_site[0]),
                     line=old_site[1] if len(old_site) > 1 else None,
                     rationale="old-form call sites pass the wrong arity",
-                    depends_on=[update_idx]))
+                    depends_on=[update_idx],
+                    claim_ids=[cv.identity]))
         elif pred == "RECEIVER_CHANGED":
             kinds.append(STRATEGY_MIGRATE_RECEIVER)
             ops.append(PlannedEdit(
                 op=_OP_MIGRATE_RECEIVER, repo_path=obj_site,
                 line=cv.claim.obj.line,
-                rationale=f"receiver ownership moved to {obj}"))
+                rationale=f"receiver ownership moved to {obj}",
+                claim_ids=[cv.identity]))
         elif pred == "WRAPPED_BY":
             kinds.append(STRATEGY_ADD_COMPATIBILITY_ADAPTER)
             ops.append(PlannedEdit(
                 op=_OP_ADD_ADAPTER, repo_path=obj_site,
                 line=cv.claim.obj.line,
-                rationale=f"{obj} wraps the old form of {subj}"))
+                rationale=f"{obj} wraps the old form of {subj}",
+                claim_ids=[cv.identity]))
         elif pred == "DELETED":
             kinds.append(STRATEGY_PRESERVE_BRANCH_BEHAVIOR)
             ops.append(PlannedEdit(
                 op=_OP_PRESERVE_BRANCH, repo_path=cv.claim.subject.repo_path,
                 line=cv.claim.subject.line,
                 rationale=(f"{subj} was deleted — the repair must not "
-                           "resurrect it; preserve surrounding behavior")))
+                           "resurrect it; preserve surrounding behavior"),
+                claim_ids=[cv.identity]))
 
     if not kinds:
         return RepairStrategy(
@@ -355,21 +370,33 @@ def revise_strategy(strategy: RepairStrategy,
     elif refuted_objects:
         supporting = [e for e in supporting
                       if e.get("object") not in refuted_objects]
-    # v1 op->claim tie: a PlannedEdit's rationale names the object
-    # symbol it was built from, so a refuted object drops its ops.
-    # RR28-03: the tie is the LAYER'S OWN boundary matcher, never raw
-    # substring containment — the deciding layer matches symbols with
-    # word-boundary awareness (revision._signal_names, the RR16-19
-    # law), and a refuted "bar" substring-matched "baritone evolved
-    # to …", silently dropping a FROZEN (unimplicated, supported)
-    # operation and then narrating it as "refuted by build evidence"
-    # (a false statement in the next round's brief). The rationale
-    # embeds the symbol verbatim, so a boundary hit is exactly
-    # "derived from that claim".
+    # RF-750: the op→claim tie is claim IDENTITY membership, stamped
+    # at synthesis where the claim is in hand — RR28-03 fixed the
+    # matcher's boundaries and RR38-02 its input scope, but both were
+    # patches on a LOSSY channel: the rationale embeds the claim's
+    # SUBJECT too ("S evolved to E — adapt its uses"), so matching its
+    # prose against a refuted OBJECT dropped ops whose claim was never
+    # refuted (the combined-migration shape lost its half-validated
+    # direction and the brief declared a false REFUTED). Ops WITHOUT
+    # claim ids (hand-built, pre-RF-750) degrade to the boundary
+    # matcher — the compatibility leg; refuted identities come from
+    # the revision's own change records (the RR28-03 boundary law
+    # still governs that leg).
     from capybase.revision import _signal_names
+    # getattr: tests stub the revision with the successor_reentry arm
+    # alone; an absent change record means no refuted identities.
+    refuted_idents = {c["identity"]
+                      for c in (getattr(revision, "changes", None) or ())
+                      if c["after"] == VERDICT_CONTRADICTED}
+
+    def _op_refuted(o: PlannedEdit) -> bool:
+        if o.claim_ids:
+            return any(cid in refuted_idents for cid in o.claim_ids)
+        return any(_signal_names(o.rationale, obj)
+                   for obj in refuted_objects)
+
     kept = [i for i, o in enumerate(strategy.operations)
-            if not any(_signal_names(o.rationale, obj)
-                       for obj in refuted_objects)]
+            if not _op_refuted(o)]
     # The drop closes over DEPENDENCIES: an op whose depends_on edit was
     # dropped is orphaned (its precondition no longer exists) and drops
     # too — iteratively, until the surviving set is stable.
@@ -432,7 +459,17 @@ def revise_strategy(strategy: RepairStrategy,
             # verbatim into every later repair round (the kind was
             # recomputed but the narrative never was). Recompute from the
             # survivors: what proceeds, and the do-not-reintroduce set.
-            dropped = len(strategy.operations) - len(surviving_ops)
+            # RR38-02: the do-not-reintroduce set names the DROPPED
+            # OPERATIONS, never bare refuted object SYMBOLS — the
+            # object can be the SURVIVING direction's own source (the
+            # combined-migration shape refutes the arity claim whose
+            # object is S while the kept op's rationale is "S evolved
+            # to E — adapt its uses"), and "Do NOT reintroduce: S"
+            # beside that op is a false REFUTED the model obeys.
+            _kept_set = set(sorted_kept)
+            dropped_ops = [o for i, o in enumerate(strategy.operations)
+                           if i not in _kept_set]
+            dropped = len(dropped_ops)
             adaptation = (
                 "Proposed adaptation (REVISED after counterexample): "
                 f"{dropped} of {len(strategy.operations)} planned "
@@ -441,8 +478,10 @@ def revise_strategy(strategy: RepairStrategy,
                 + "; ".join(
                     f"{o.op} at {o.repo_path}:{o.line} ({o.rationale})"
                     for o in surviving_ops[:4])
-                + ". Do NOT reintroduce: "
-                + "; ".join(sorted(refuted_objects)) + ".")
+                + ". Do NOT reintroduce the dropped operation(s): "
+                + "; ".join(
+                    f"{o.op} at {o.repo_path}" for o in dropped_ops[:4])
+                + ".")
         objective = strategy.objective
     for reentry in revision.successor_reentry:
         unresolveds.append({

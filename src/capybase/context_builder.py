@@ -1146,24 +1146,32 @@ def _extract_existing_imports(text: str) -> list[str]:
         return []
     imports: list[str] = []
     seen: set[str] = set()
-    in_doc = False    # inside a python docstring (""" or ''')
     in_block = False  # inside a /* */ block comment
-    for line in text.splitlines():
+    # RR38-03: the docstring leg is the canonical STRING MASKER, not a
+    # hand state machine — ONE shared in_doc boolean was toggled by TWO
+    # independent quote states, so a ''' token inside a """ docstring
+    # (ordinary content) flipped the bit mid-docstring, the real closer
+    # flipped it back, and every import after the docstring was
+    # silently swallowed — the model lost the anti-duplicate context
+    # for the whole file. A blanked docstring contributes no openers
+    # (RR17-24's goal) and the quote states cannot conflate because
+    # they cease to exist. string_lexer.blank_strings is the masker
+    # (NOT structural._blank_text_strings, which collapses a
+    # multi-line string to ONE line of spaces — the physical axis
+    # would misalign); it is line-preserving, so the masked view and
+    # the raw view share the split("\n") axis index-for-index
+    # (splitlines tears at \x0c/U+2028 — the module's other readers
+    # state the one-axis law twice; this loop was the straggler).
+    # Comment forms are still skipped line-wise below: blank_strings
+    # does not blank comments, and '#' must stay a comment opener
+    # EXCEPT the C #include import form (RR15-32's polyglot law),
+    # which a language-blind comment masker would destroy.
+    from capybase.adapters.string_lexer import blank_strings
+    masked_lines = blank_strings(text).split("\n")
+    raw_lines = text.split("\n")
+    for idx, line in enumerate(masked_lines):
         s = line.strip()
         if not s:
-            continue
-        # RR17-24: docstrings and block comments are not import sites
-        # — the bare opener-prefix scan read EXAMPLE imports out of
-        # prose (a docstring's "from legacy import X") and could spend
-        # the 30-entry quota before the file's real header. The
-        # triple-quote toggle counts DELIMITER occurrences, so a
-        # same-line open+close (a one-line docstring) nets out.
-        if '"""' in s or "'''" in s:
-            for q in ('"""', "'''"):
-                if s.count(q) % 2:
-                    in_doc = not in_doc
-            continue
-        if in_doc:
             continue
         if in_block:
             if "*/" in s:
@@ -1179,9 +1187,17 @@ def _extract_existing_imports(text: str) -> list[str]:
         if s.startswith("#") and not s.startswith("#include"):
             continue
         if s.startswith(_IMPORT_OPENERS):
-            if s not in seen:
-                seen.add(s)
-                imports.append(s)
+            # The MASKED line only decides membership; the EMITTED
+            # text is the raw physical line — the masker blanks the
+            # quoted module name ('#include "local.h"', "from 'react'")
+            # and the model must see the real spelling. blank_strings
+            # is line-preserving, so idx aligns by construction (the
+            # fallback covers a hypothetical future divergence).
+            orig = (raw_lines[idx].strip()
+                    if idx < len(raw_lines) else s)
+            if orig not in seen:
+                seen.add(orig)
+                imports.append(orig)
         if len(imports) >= 30:
             break
     return imports

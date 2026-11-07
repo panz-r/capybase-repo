@@ -317,7 +317,15 @@ def test_rr_n17_partial_survival_recomputes_the_adaptation():
     assert "REVISED after counterexample" in revised.proposed_adaptation
     assert "DROPPED" in revised.proposed_adaptation
     assert "Do NOT reintroduce" in revised.proposed_adaptation
-    assert "Wrap::bar" in revised.proposed_adaptation
+    # MOVED-LAW (RR38-02): the do-not-reintroduce set names the DROPPED
+    # OPERATIONS, never bare refuted object symbols — the object can be
+    # the SURVIVING direction's own source symbol (the combined-
+    # migration shape), and "Do NOT reintroduce: S" beside an op whose
+    # rationale is "S evolved to E" is a false REFUTED the model obeys.
+    # This fixture's Wrap::bar was harmless (no survivor references it);
+    # the operations vocabulary is honest in both shapes.
+    assert "add_compatibility_adapter at src/wrap.cpp" \
+        in revised.proposed_adaptation
 
 
 def test_rr_n17_unchanged_op_set_keeps_the_original_adaptation():
