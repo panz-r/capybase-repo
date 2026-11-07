@@ -12537,7 +12537,6 @@ class Orchestrator(_JuryPipelineMixin):
                     )
                     return outcome
                 # warn policy: fall through to declare success.
-            self._emit_cache_stats()
             self.journal.emit(
                 "session_completed",
                 {"head_after": head_after, "clean": True},
@@ -18865,7 +18864,6 @@ class Orchestrator(_JuryPipelineMixin):
                 # guardian; advisory only (never escalates).
                 self._run_evolution_audit_on_completion()
                 head_after = self.git.head_oid()
-                self._emit_cache_stats()
                 self.journal.emit(
                     "session_completed",
                     {"head_after": head_after},
@@ -29679,21 +29677,6 @@ attach_brief_advisory(prompt, _brief, _window)
                     parts.append(f"{getattr(u, 'unit_id', '')}"
                                  f":{self._sides_digest_cached(u)}")
         return digest_of_strings(parts)
-
-    def _emit_cache_stats(self) -> None:
-        """S29-379 (the integration audit, §11/§24): the
-        freshness cache's hit/miss was COUNTER-ONLY — the
-        full-evaluation journal reconciliation could not see
-        cache telemetry. One summary event at session end
-        (never per-lookup: the digest cache fires per state-key
-        computation — per-lookup events would be noise)."""
-        cache = getattr(self, "_digest_cache", None)
-        if cache is None:
-            return
-        try:
-            self.journal.emit("cache_stats", cache.stats())
-        except Exception:  # noqa: BLE001 — telemetry, best-effort
-            pass
 
     def _unit_obligations_digest(self, unit) -> str:
         """The unit's obligations' CONTENT digest (M10-2).

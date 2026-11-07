@@ -17,7 +17,7 @@ def test_rr28_03_prefix_symbol_cannot_drop_the_frozen_neighbor():
                                      HypothesisGraph, claim_from_strings)
     from capybase.decisions import VERDICT_SUPPORTED
     from capybase.repair_strategy import synthesize, revise_strategy
-    from capybase.revision import RevisionResult
+    from capybase.revision import revise, Counterexample
 
     def _cv(subj, obj, path):
         return ClaimVerdict(
@@ -25,21 +25,26 @@ def test_rr28_03_prefix_symbol_cannot_drop_the_frozen_neighbor():
                 "src/old.cpp", subj, "MOVED_TO", path, obj),
             verdict=VERDICT_SUPPORTED)
 
-    def _revise(strat, g, refuted):
-        return revise_strategy(
-            strat,
-            RevisionResult(revised=g, successor_reentry=[
-                {"subject": "s", "refuted_object": refuted,
-                 "negative_feedback": "killed", "signals": ["x"]}]),
-            graph=g)
-
-    # the victim: refuted "bar" vs frozen "baritone"
+    # RR38-02 MOVED LAW: the op-drop channel is claim IDENTITY
+    # membership (RF-750 stamps claim_ids at synthesis; a hand-built
+    # RevisionResult without change records refutes nothing) — the
+    # revision is built the production way, implicating the Foo::bar
+    # claim's identity, and the boundary half of the original law
+    # (refuted "bar" must not catch frozen "baritone") is structural
+    # now: identity equality cannot prefix-match.
+    # the victim: refuted Foo::bar vs frozen X::baritone
     h = EvolutionHypothesis([_cv("Foo::bar", "bar", "src/n1.cpp"),
                              _cv("X::baritone", "baritone", "src/n2.cpp")])
     strat = synthesize(h)
     g = HypothesisGraph([h])
-    rev = _revise(strat, g, "bar")
-    rats = [o.rationale for o in rev.operations]
+    rev = revise(
+        g,
+        Counterexample(
+            strategy_kind="whatever",
+            failure_signals=["error: 'bar' unresolved"],
+            implicated_identities=[h.claims[0].identity]))
+    revised = revise_strategy(strat, rev, graph=g)
+    rats = [o.rationale for o in revised.operations]
     assert rats == ["X::baritone evolved to baritone — adapt its uses"], rats
     # the genuinely refuted op IS dropped (control)
     assert not any("Foo::bar evolved to bar" == r for r in rats)
@@ -50,8 +55,14 @@ def test_rr28_03_prefix_symbol_cannot_drop_the_frozen_neighbor():
                               _cv("Wrap::bar", "Wrap::bar", "src/b.cpp")])
     strat2 = synthesize(h2)
     g2 = HypothesisGraph([h2])
-    rev2 = _revise(strat2, g2, "Wrap::bar")
-    rats2 = [o.rationale for o in rev2.operations]
+    rev2 = revise(
+        g2,
+        Counterexample(
+            strategy_kind="whatever",
+            failure_signals=["error: 'Wrap::bar' unresolved"],
+            implicated_identities=[h2.claims[1].identity]))
+    revised2 = revise_strategy(strat2, rev2, graph=g2)
+    rats2 = [o.rationale for o in revised2.operations]
     assert rats2 == ["Baz::bar evolved to Baz::bar — adapt its uses"], rats2
 
 

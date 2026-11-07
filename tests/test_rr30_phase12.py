@@ -31,7 +31,14 @@ def test_rr30_01_warned_empty_is_a_degradation():
     src = (REPO / "src/capybase/jury_pipeline.py").read_text()
     assert "atomize unparseable" in src
     i = src.index("atomize unparseable")
-    assert "_jury_enforce_degraded" in src[max(0, i - 900):i]
+    # RR38-52 (d3d27360) restructured the gate: the reason is computed
+    # FIRST (the marker), then routed — so the gate's own calls FOLLOW
+    # the marker. The old before-window now only reached the except
+    # leg's call (a vacuous pass for this gate); the window is the
+    # gate's own block, both modes.
+    gate = src[i:i + 500]
+    assert "_jury_enforce_degraded" in gate      # enforce degrades
+    assert "jury_shadow_skipped" in gate         # shadow records
 
 
 def test_rr30_02_origin_falls_back_to_the_classifier():

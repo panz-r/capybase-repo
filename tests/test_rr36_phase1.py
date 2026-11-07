@@ -500,7 +500,10 @@ def test_rf723_bare_float_get_intakes_are_classified():
     pat = re.compile(r"\bfloat\(\s*[\w.\[\]\"']+\.get\(")
     classified = {
         # first-party records: the module's own to_dict/journal outputs
-        "embeddings_calibration.py": 5,   # SpaceStats.from_dict (§2.E)
+        # (embeddings_calibration's five SpaceStats seats LEFT this
+        # table in RR38-11 — they route through finite_float now, the
+        # RR35-19 loader-as-wall doctrine; the census still catches
+        # any NEW bare seat)
         "composition_guard.py": 2,        # full_file_context churn counts
         "risk.py": 1,                     # the verifier's own (walled) feature
         "orchestrator.py": 1,             # policy_v1's learned snapshot

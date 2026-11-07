@@ -797,6 +797,11 @@ def test_the_integration_slice_census(gate):
     # planner-rescued legs never touch the obligations digest
     # (no cache created, no event), consistent with the
     # dataset fold's 39 attempt-bearing sessions
-    assert totals["cache_stats"] == len(CASES) - 3, \
-        "one cache summary per cache-bearing session (S29-379)"
+    # RR38-71 MOVED LAW: the id()-keyed digest cache was retired
+    # (an object ADDRESS is not a content fingerprint) — the
+    # S29-379 summary event and its emitter retired with it; the
+    # digest computes unconditionally, so no session carries cache
+    # telemetry
+    assert totals["cache_stats"] == 0, \
+        "the retired digest cache must emit no summaries"
     assert totals["session_started"] == len(CASES)

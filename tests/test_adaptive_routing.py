@@ -504,9 +504,13 @@ def test_the_freshness_cache_avoids_work():
 
 
 def test_the_obligations_digest_rides_the_cache():
-    """The wired consumer: the same obligations digest twice
-    -> ONE computation counted (miss once, hit once); a
-    changed obligation set recomputes (the freshness key)."""
+    """The wired consumer: the same obligations digest twice is
+    IDENTICAL, and a changed obligation set recomputes (the
+    freshness key). RR38-71 MOVED LAW: the id()-keyed digest cache
+    was RETIred (an object ADDRESS is not the content-derived
+    freshness fingerprint freshness_cache's own law demands) — the
+    digest is computed unconditionally and the hit/miss telemetry
+    retired with the cache."""
     import sys
     sys.path.insert(0, "tests")
     from types import SimpleNamespace
@@ -529,16 +533,17 @@ def test_the_obligations_digest_rides_the_cache():
     d1 = orch._unit_obligations_digest(unit_with(None))
     d2 = orch._unit_obligations_digest(unit_with(None))
     assert d1 == d2                        # identical results
-    st = orch._digest_cache.stats()
-    assert st["misses"] == 1 and st["hits"] == 1
-    # a changed obligation set -> the key changes -> recompute
+    # a changed obligation set -> the digest changes (content-derived)
     snap2 = SimpleNamespace(future_obligations=SimpleNamespace(
         obligations=[SimpleNamespace(kind="import",
                                      symbol="g")]))
     orch._history_snapshots = {"u1": snap2}
     d3 = orch._unit_obligations_digest(unit_with(None))
     assert d3 != d1
-    assert orch._digest_cache.stats()["misses"] == 2
+    # RR38-71: no cache object, no hit/miss stats — the digest is
+    # computed unconditionally (the retired cache's key was
+    # id(obls), an address, not a content fingerprint)
+    assert not hasattr(orch, "_digest_cache")
 
 
 # ---------------- M10-12: Policy v1 in shadow beside v0 ----------------
@@ -1011,15 +1016,13 @@ def test_the_session_envelope_stamps_version_and_cache_stats(
         == _cb.__version__
     caches = [e["payload"] for e in evs
               if e["event_type"] == "cache_stats"]
-    assert len(caches) == 1
-    assert caches[0]["name"] == "obligation_digests"
-    # the counters are non-negative ints; a no-obligations flow
-    # honestly reports an untouched cache (the early 'none'
-    # return comes after cache creation) — the hit/miss
-    # BEHAVIOR is M10-8's own battery's proof
-    for f in ("hits", "misses", "entries"):
-        assert isinstance(caches[0][f], int) \
-            and caches[0][f] >= 0
+    # RR38-71 MOVED LAW: the digest cache was retired (its key was
+    # an object address, not a content fingerprint) — the ONE
+    # summary event and its emitter retired with it; nothing emits
+    # cache_stats
+    assert caches == []
+    # (the retired cache's counter-shape assertions left with it;
+    # the hit/miss BEHAVIOR was M10-8's own battery's proof)
 
 
 def test_the_harvest_manifest_stamp(tmp_path, monkeypatch):

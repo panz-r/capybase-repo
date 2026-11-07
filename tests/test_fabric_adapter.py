@@ -27,6 +27,11 @@ from capybase.patch_map.partial import (
 )
 
 STOP = "a1b2c3"
+# RR38-25 MOVED LAW (RF-755): every record id and independence
+# group carries the PASS identity ("{stopped_oid}:{stable_id}") —
+# the same stopped commit rescued under two candidates is TWO
+# witnesses, never one (Fabric observe is first-wins on id)
+PASS = f"{STOP}:sess-1:step2"
 CAND = EntityRef("candidate", "sess-1:step2")
 
 
@@ -75,8 +80,8 @@ def test_the_ledger_becomes_established_claims():
         assert fab.claim_state(key) == ClaimState.ESTABLISHED
         # TWO witnesses, genuinely independent (the P18 doctrine):
         # the writer's account and the verifier's rebuild
-        assert fab.witnesses(key) == (f"ledger:{STOP}",
-                                      f"verify:{STOP}")
+        assert fab.witnesses(key) == (f"ledger:{PASS}",
+                                      f"verify:{PASS}")
     # the predicates map the three terminal states
     assert PREDICATE_FOR_STATE[ObligationState.TRANSPORTED] == \
         "TRANSPORTED_BY"
@@ -97,7 +102,7 @@ def test_one_verification_run_is_one_witness():
     fab = adapt_partial_ledger(_ledger(), stopped_oid=STOP,
                                candidate_ref=CAND)
     groups = {r.independence_group for r in fab.records}
-    assert groups == {f"ledger:{STOP}", f"verify:{STOP}"}
+    assert groups == {f"ledger:{PASS}", f"verify:{PASS}"}
     proofs = [r for r in fab.records
               if r.evidence_class == CLASS_PROOF]
     assert len(proofs) == 3    # one per claim, all one group
@@ -226,4 +231,4 @@ def test_rr25_04_tolerant_claim_key_and_generator_ledgers():
     for o in _ledger():
         assert fab.witnesses(
             obligation_claim_key(o, CAND)) == (
-            f"ledger:{STOP}", f"verify:{STOP}")
+            f"ledger:{PASS}", f"verify:{PASS}")
