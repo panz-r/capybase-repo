@@ -620,12 +620,20 @@ def _code_mask(text: str, language: str | None) -> str | None:
     (RR39-53's law at cluster_repair, ported to the seats it named but
     never fixed). Matches still run on the RAW text (a shape carrying
     its own string literal must keep matching); a match whose START
-    sits inside a string or comment is not a use."""
+    sits inside a string or comment is not a use.
+    The review pass: an f-string's ``{...}`` interpolation is LIVE
+    CODE (the validator path's own law) — masking it made a rename's
+    applier SKIP the interpolation site and ship a PARTIAL rewrite
+    (`f"got {fetch_data(url)} rows"` kept the stale symbol in
+    executing code); the interpolation rides verbatim now (JS/TS
+    template literals have no preserve flag yet — the lexer blanks
+    ``${...}`` whole, a registered corner)."""
     if not language:
         return None
     from capybase.adapters.string_lexer import blank_strings_and_comments
     return blank_strings_and_comments(
-        text, language, string_char="\x00", comment_char="\x00")
+        text, language, string_char="\x00", comment_char="\x00",
+        preserve_fstring_interpolation=True)
 
 
 def _code_matches(rx, text: str, mask: str | None) -> list:
@@ -646,7 +654,12 @@ def apply_family(text: str, family: TransformationFamily,
     if not old or old == family.new:
         return None, (), "empty or identity shape"
     if family.kind == IMPORT_UPDATE:
-        lines = text.splitlines(keepends=True)
+        # RR41-08's one-grid law covers this branch too: the old
+        # splitlines(keepends=True) enumerate counted a form feed (or
+        # U+2028/U+0085) as a line boundary and reported changed_lines
+        # off by the count of those — the shape branch and
+        # apply_pattern speak split("\n")
+        lines = text.split("\n")
         stripped = [ln.strip() for ln in lines]
         if family.new.strip() in stripped:
             return None, (), "the import line already present"
@@ -655,6 +668,7 @@ def apply_family(text: str, family: TransformationFamily,
         # (M3's doctrine)
         out: list[str] = []
         changed: list[int] = []
+        n = len(lines)
         for i, ln in enumerate(lines, 1):
             if ln.strip() == family.old:
                 # RR37-59 (RR24-44's law, member_lookup's form): the
@@ -662,19 +676,31 @@ def apply_family(text: str, family: TransformationFamily,
                 # sides are stripped, and a bare "+ \"\\n\"" re-terminated
                 # the replaced CRLF line (and its \r) as the file's only
                 # LF line; the matched line's OWN ending is strictly
-                # better on mixed files
-                _eol = "\r\n" if ln.endswith("\r\n") else "\n"
-                out.append(family.new.rstrip("\r\n") + _eol)
+                # better on mixed files (the item keeps its CRLF "\r",
+                # the join supplies the "\n")
+                if i == n and not text.endswith("\n"):
+                    # the file's last line, unterminated: the replaced
+                    # import line still ends with a line ending (the
+                    # keepends form's own law)
+                    out.append(family.new.rstrip("\r\n") +
+                               ("\r\n" if ln.endswith("\r") else "\n"))
+                else:
+                    out.append(family.new.rstrip("\r\n") +
+                               ("\r" if ln.endswith("\r") else ""))
                 changed.append(i)
             else:
                 out.append(ln)
         if not changed:
             _eol = "\r\n" if "\r\n" in text else "\n"
             insert_at = import_insert_at(out)
-            out.insert(insert_at,
-                       family.new.rstrip("\r\n") + _eol)
+            if insert_at >= len(out):
+                out.append(family.new.rstrip("\r\n") + _eol)
+            else:
+                out.insert(insert_at,
+                           family.new.rstrip("\r\n") +
+                           ("\r" if _eol == "\r\n" else ""))
             changed = [insert_at + 1]
-        return "".join(out), tuple(changed), ""
+        return "\n".join(out), tuple(changed), ""
     # the boundary guard: the shape must not match INSIDE an
     # identifier or after a dot-slot — 'm.old(x)' must not rewrite
     # 'xm.old(x)' (a different receiver) and the bare 'old(x)' must

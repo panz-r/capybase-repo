@@ -96,6 +96,18 @@ def main() -> int:
             if isinstance(conf, bool) or not isinstance(conf, (int, float)):
                 skipped += 1
                 continue
+            # the review pass: NaN sails every comparison (nan <
+            # min_confidence is False) so a NaN-confidence row exports;
+            # a torn store's non-finite score is excluded (counted)
+            if conf != conf:  # NaN — math-free per the script's imports
+                skipped += 1
+                continue
+            if conf < 0 or conf > 1:
+                # the field's own documented domain (0..1, lower is
+                # safer) — an out-of-domain score mints confidence
+                # outside [0, 1] that sails any min-confidence gate
+                skipped += 1
+                continue
             # risk_score is 0..1 where lower is safer; invert for "confidence".
             confidence = 1.0 - conf
             if confidence < args.min_confidence:

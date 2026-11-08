@@ -193,16 +193,53 @@ def _extract_class_members(
                                  ).text == "(" for t in buf)
                             and _designated_initializer_global(buf)
                             is None):
-                        _nested = _extract_class_name(_nbuf)
-                        _q = (f"{class_name}::{_nested}"
-                              if _nested is not None else class_name)
-                        if _nested is not None and structs is not None \
-                                and _q not in structs:
-                            structs.append(_q)
-                        i = _extract_class_members(
-                            tokens, i + 1, end, _q, functions, structs)
-                        buf = []
-                        continue
+                        # the review pass: EXACTLY ONE plain ident may
+                        # follow the class keyword IN THE PRE-COLON
+                        # PREFIX (attribute spans skipped) — `struct
+                        # timeval tv {};` (an elaborated-type-specifier
+                        # MEMBER with a {} initializer) has TWO and
+                        # minted a phantom nested struct for a type
+                        # never defined at this scope, while
+                        # `class B : public Base {` keeps one. The
+                        # attribute-span-cleaned buffer feeds the name
+                        # extraction too (the member scan has no
+                        # bracket tracking — `deprecated` leaked as
+                        # the name)
+                        _toks = [(t[0] if isinstance(t, tuple) else t)
+                                 for t in _nbuf]
+                        _clean: list = []
+                        _prefix: list[str] = []
+                        _in_br = 0
+                        for tk in _toks:
+                            if tk.kind == "punct" and tk.text == "[":
+                                _in_br += 1
+                                continue
+                            if tk.kind == "punct" and tk.text == "]":
+                                _in_br = max(0, _in_br - 1)
+                                continue
+                            if _in_br:
+                                continue
+                            if tk.kind == "punct" and tk.text == ":":
+                                break
+                            _clean.append(tk)
+                            if tk.kind == "ident":
+                                _prefix.append(tk.text)
+                        _k = next((m for m, nm in enumerate(_prefix)
+                                   if nm in _CPP_CLASS_KEYWORDS), None)
+                        _plain = [nm for nm in _prefix[_k + 1:]
+                                  if nm not in _CPP_TYPE_KEYWORDS
+                                  and nm not in _CPP_ACCESS_KEYWORDS]
+                        if len(_plain) <= 1:
+                            _nested = _extract_class_name(_clean)
+                            _q = (f"{class_name}::{_nested}"
+                                  if _nested is not None else class_name)
+                            if _nested is not None and structs is not None \
+                                    and _q not in structs:
+                                structs.append(_q)
+                            i = _extract_class_members(
+                                tokens, i + 1, end, _q, functions, structs)
+                            buf = []
+                            continue
                     # RR19-46: an inline method definition opens its
                     # body right after the buffered signature — classify
                     # BEFORE the wipe (the body's '}' used to leave buf

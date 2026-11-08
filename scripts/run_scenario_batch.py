@@ -352,10 +352,16 @@ def preflight(provider: str, datasets: list[str],
     # 2) /tmp headroom (AGENTS.md: keep >=10G; clickhouse worktrees alone
     # need real headroom — the ENOSPC run of s27-53).
     free = tmp_free_gb()
-    if free < 0:
-        msg = "/tmp free space UNMEASURABLE (the df probe failed)"
-    elif free < TMP_MIN_FREE_GB:
-        msg = f"/tmp has {free:.0f}G free (< {TMP_MIN_FREE_GB}G rule)"
+    # RR41-22 (the review pass: the first form assigned the message and
+    # fell through — the refusal never printed, never returned, and the
+    # UNMEASURABLE probe sailed the batch exactly like the old inf):
+    # an unmeasurable probe refuses by name (overridable only by the
+    # operator's explicit --allow-low-disk, like the low-disk refusal)
+    if free < 0 or free < TMP_MIN_FREE_GB:
+        msg = ("/tmp free space UNMEASURABLE (the df probe failed)"
+               if free < 0
+               else f"/tmp has {free:.0f}G free "
+                    f"(< {TMP_MIN_FREE_GB}G rule)")
         if allow_low_disk:
             print(f"preflight: {msg} — continuing (--allow-low-disk)",
                   flush=True)

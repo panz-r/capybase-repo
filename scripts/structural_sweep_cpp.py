@@ -162,6 +162,12 @@ def _build_units(case, use_diff3=True, fail_reason=None):
     # Without diff3, the resolver gets the whole-file base and the histogram
     # diff is O(n²) — hangs on 100K+ char inputs.
     diff3_hunks = None
+    if use_diff3 and len(base_full) >= 50_000:
+        # RR41-28 (the review pass): the oversized skip is a NAMED,
+        # benign population — not a failure; the census label must not
+        # conflate it with genuine diff3 errors
+        if isinstance(fail_reason, list) and not fail_reason:
+            fail_reason.append("base oversized (diff3 skipped)")
     if use_diff3 and len(base_full) < 50_000:
         try:
             diff3_hunks = _diff3_refine(base_full, cur_text, rep_text)

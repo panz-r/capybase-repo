@@ -252,11 +252,38 @@ def _resolve_definition_line(
             continue
         if "{" in ln:
             return i
+        # the review pass: lines that can NEITHER open a body nor end
+        # the statement may sit between the signature and its Allman
+        # `{` — a ctor initializer list (`Task(int id)\n    : id_(id)\n
+        # {`), a K&R parameter declaration block, a `noexcept` on its
+        # own line. The old ONE-line lookahead declined the definition
+        # and the packet carried NO signature or code at all (a bigger
+        # loss than the wrong-region disease this resolver exists to
+        # fix). Walk forward through such lines, bounded: a `;`-bearing
+        # line ends the statement (a declaration), a `{`-bearing line
+        # opens the body.
         j = i + 1
-        while j < len(lines) and not lines[j].strip():
+        for _ in range(8):
+            if j >= len(lines):
+                break
+            nxt = lines[j].strip()
+            if not nxt:
+                j += 1
+                continue
+            if nxt.startswith("{"):
+                return i
+            if "}" in nxt:
+                break
+            if ";" in nxt:
+                # a PAREN-FREE `;` line may be a K&R parameter
+                # declaration run (`int a; int b;`) between the
+                # signature and its `{`; a `;` line WITH parens is a
+                # real declaration — the statement ends here
+                if "(" in nxt:
+                    break
+                j += 1
+                continue
             j += 1
-        if j < len(lines) and lines[j].lstrip().startswith("{"):
-            return i
     return None
 
 

@@ -238,18 +238,14 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
     # and `.get` on a list/str raised AttributeError through the
     # whole stats sweep — one malformed session journal killed
     # aggregation for every session in the tree.
-    try:
-        text = journal.read_text(encoding="utf-8",
-                                 errors="replace")
-    except OSError:
-        stats.errors += 1
-        return
     # RR41-07 (RF-844, the shared reader): the writer's terminator is
     # the record grid — splitlines() also cut at U+2028/U+0085 inside
     # payload strings (the canonical pydantic writer emits U+2028 RAW),
     # tearing one valid event into two "errors" (RR37-24's law, landed
     # at plan_funnel; this seat and the sibling disagreed on the same
-    # journal)
+    # journal). The review pass dropped the dead pre-read: the reader
+    # owns the OSError leg (one error, session skipped — identical to
+    # the old fold)
     from capybase.journal import journal_lines
     lines = journal_lines(journal)
     if lines is None:

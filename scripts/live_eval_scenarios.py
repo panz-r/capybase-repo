@@ -3,8 +3,11 @@
 
 The scenario corpus (extracted-testdata/rebase-scenarios/, mined by
 mine_rebase_scenarios.py) carries: source commits, target tip, merge base,
-per-step conflict tuples, and the human merge commit M (the oracle). This
-script drives the REAL orchestrator through the scenario:
+per-step conflict tuples, and the human merge commit M (the oracle). RR41-19: the orchestrator stage (step 2 below) is UNWIRED since
+S30-139 — conflicted scenarios return the named infra terminal
+HARNESS_UNWIRED (never a case verdict); re-wiring needs the
+construction, the seed computation, and the scoring loop restored
+from 2aa43668^ together. The docstring's original narration:
 
 1. A worktree on the scenario's clone at target_tip; branch; rebase
    --onto target base source → stops at the first conflicted commit.
@@ -25,7 +28,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -213,12 +215,14 @@ def _chain_verdict(escalated: bool, holes: bool, scored: list,
 
 
 def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
+    # flights_dir is INERT until the orchestrator stage is
+    # re-wired (the flights copy died with it); the batch runner
+    # keeps passing it
     """Drive one scenario; return the result row."""
-    from capybase.config import Config
-    from capybase.resolution_engine import ResolutionEngine
-    from capybase.adapters.parsers import contains_markers
-    import live_eval_realworld as L
-
+    # RR41-19 (the review pass, RF-868's completion): the excision
+    # left this function importing what only the dead stage used (the
+    # config, engine, marker-check, and realworld-harness imports) —
+    # removed with the stage; smoke() and main() carry their own.
     clone = _clone_for(sc["dataset"])
     if clone is not None and _is_partial(clone):
         raise RuntimeError(
@@ -229,7 +233,6 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
     row = {"id": sc["id"], "dataset": sc["dataset"],
            "steps": len(sc.get("conflict_steps", [])),
            "files": len({s["path"] for s in sc.get("conflict_steps", [])})}
-    _flights_copied = False
     wt = Path(tempfile.mkdtemp(prefix="capy-scen-"))
     branch = f"capy-scen-{uuid.uuid4().hex[:8]}"
     # Observability line (s27-61): the live journal lives INSIDE this
@@ -303,14 +306,6 @@ def _lang_of_dataset(ds: str) -> str:
             "axum": "rust", "clap": "rust", "sea-orm": "rust",
             "serde": "rust", "tokio": "rust", "pydantic": "python"}.get(
         ds.replace("-history", ""), "rust")
-
-
-def _lang_of_path(path: str) -> str:
-    sfx = Path(path).suffix
-    # .pyx is Cython, not Python — py_compile fails on its syntax (the
-    # scikit-0016 .pyx files at sim 1.0). Its own tier: no parse gate.
-    return {".rs": "rust", ".py": "python", ".pyx": "cython",
-            ".c": "c", ".h": "c", ".cpp": "cpp", ".hpp": "cpp"}.get(sfx, "unknown")
 
 
 _PROVIDER_NAME: str | None = None
@@ -491,6 +486,20 @@ def main() -> int:
               flush=True)
     Path(args.out).write_text(json.dumps(results, indent=2))
     print(f"results -> {args.out}")
+    # the review pass (RR41-20's own critique applied here): a sweep
+    # where every conflicted scenario is HARNESS_UNWIRED measured
+    # NOTHING — exiting 0 rendered total infra death as a clean run
+    _unwired = sum(1 for r in results
+                   if r.get("terminal_reason") == "HARNESS_UNWIRED")
+    _measured = sum(1 for r in results
+                    if r.get("terminal_reason") != "HARNESS_UNWIRED")
+    if _unwired and not _measured:
+        print(f"{_unwired} scenario(s) HARNESS_UNWIRED — nothing "
+              "measured, exiting 1", file=sys.stderr)
+        return 1
+    if _unwired:
+        print(f"note: {_unwired} scenario(s) HARNESS_UNWIRED (infra, "
+              "excluded from verdict denominators)")
     return 0
 
 

@@ -79,8 +79,13 @@ def _safe_int(val, default: int = 0) -> int:
         return default
     try:
         n = int(val)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        # the review pass: int(inf) raises OverflowError — a torn
+        # journal's bare Infinity (json.loads accepts it) crashed the
+        # whole sweep out of the wall that claims "never crashes"
         return default
+    if n != n:                       # NaN — int(nan) is fine but the
+        return default               # value is not a measurement
     return n if n >= 0 else default
 
 def census(paths: Iterable[Path | str]) -> dict:

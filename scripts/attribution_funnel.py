@@ -279,9 +279,11 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "seq": seq, "round": p.get("round"),
                 "plan_id": p.get("plan_id"), "origin": p.get("origin"),
                 "expected_effect": (p.get("expected_effect") or "")[:160],
+                # RR41-34 (the review pass): this fourth intake cap
+                # survived the sweep — the full list rides the row
                 "applications": [
                     {"file": a.get("file"),
-                     "mechanism": a.get("mechanism")} for a in apps[:6]]})
+                     "mechanism": a.get("mechanism")} for a in apps]})
             if apps:
                 fun["candidate_changed"] = True
         elif et == "causal_repair_progress":
