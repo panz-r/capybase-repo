@@ -327,6 +327,25 @@ class OracleEvidence:
         }
 
 
+def _syntax_duration_ms(v) -> int:
+    """RR38-70 (RF-768) / RR40-40: the syntax oracle's duration intake.
+    Numeric strings coerce ('12' and '12.9' both read — the review
+    nit's law); FINITE floats TRUNCATE (a 4.2ms measurement reads 4ms,
+    RR38-70's pinned law — positive_int's exact-integer wall belongs
+    to the CONTEXT-WINDOW reader, not this seat); bools, negatives,
+    and non-finite values wall inside numeric.positive_int."""
+    if isinstance(v, str):
+        if _NUMERIC_DURATION_RE.match(v.strip()):
+            v = float(v)
+        else:
+            return 0
+    if isinstance(v, float):
+        if not math.isfinite(v):
+            return 0
+        v = int(v)
+    return numeric.positive_int(v) or 0
+
+
 def evidence_envelope(outcome) -> list[OracleEvidence]:
     """The full oracle-evidence list for one resolution outcome.
 
@@ -355,21 +374,10 @@ def evidence_envelope(outcome) -> list[OracleEvidence]:
                   else "unknown"),
             scope=str(feats.get("syntax_scope") or "unit"),
             tool=str(feats.get("syntax_tool") or ""),
-            # RR27-07: timing telemetry can carry a non-finite float
-            # (a toolchain's NaN clock) — int(nan) raised and took the
-            # whole envelope down; a non-finite duration reads as no
-            # measurement. Review nit: a NUMERIC-STRING duration
-            # ('12') parsed under the old int(...) and must not
-            # silently read 0 — numeric strings coerce; anything else
-            # non-finite reads as no measurement
-            # RR38-70 (RF-768): numeric.py's typed intake — the
-            # hand-rolled lambda let BOOLS coerce to 1ms durations
-            # and NEGATIVES pass as real measurements. The numeric-
-            # STRING coercion law is kept (pre-coerced, then
-            # positive_int).
-            duration_ms=(lambda v: numeric.positive_int(
-                float(v) if isinstance(v, str)
-                and _NUMERIC_DURATION_RE.match(v.strip()) else v
-            ) or 0)(
+            # RR27-07 (non-finite = no measurement), RR38-70 (typed
+            # intake; finite floats truncate), RR40-40 (the wall's
+            # exact-integer law vs this seat's truncation law) — one
+            # helper, laws documented at its def
+            duration_ms=_syntax_duration_ms(
                 feats.get("syntax_duration_ms") or 0)))
     return ev
