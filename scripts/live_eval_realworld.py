@@ -81,6 +81,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from capybase.adapters.llm_openai import OpenAICompatibleClient  # noqa: E402
 from capybase.config import Config  # noqa: E402
+from capybase.numeric import finite_float  # noqa: E402
 from capybase.orchestrator import Orchestrator  # noqa: E402
 from capybase.process_hygiene import (  # noqa: E402
     CLASSIFIER_PREFIX,
@@ -822,6 +823,13 @@ class CaseResult:
     # series adoption is unarmed (the legacy behavior exactly; the
     # S30-9 harvest contract's series-context row field reads this).
     materialization: dict = None
+    # TRIAL-R41-FORENSICS fix 14: the submodule population when a
+    # FAILED prepare called for it — {trigger, rounds, populated,
+    # declined, left_alone, paths, declines, left, skipped_members,
+    # rebuilt_ok, wall_s, tripwire} (submodule_content.populate_rounds).
+    # None when nothing ran (the disarmed flag, a passing prepare, no
+    # demand, or no declared submodules).
+    submodules: dict = None
     # S29-149/T7: the gate-less marker-strip substitution count (0 when
     # the fallback did not run — no residual regions, or the flag off).
     marker_strip_regions: int = 0
@@ -1220,6 +1228,10 @@ _DEP_RELAX = os.environ.get("CAPYBASE_DEP_RELAX", "1") != "0"
 _TERMINAL_MARKER_STRIP = os.environ.get(
     "CAPYBASE_TERMINAL_MARKER_STRIP", "") == "1"
 _DEP_RELAX_DIAG: dict[str, dict] = {}
+# the per-case submodule-population diag (None when nothing ran — the
+# disarmed flag, a prepare that succeeded, or no demand in the output);
+# lifted onto the row's `submodules` field by the case loop
+_SUBMODULE_DIAG: dict[str, dict] = {}
 # C-0A2 slice 2 (S30-79): SERIES-CONTEXT MATERIALIZATION — default
 # OFF; CAPYBASE_SERIES_MATERIALIZATION=1 arms it. Anchored cases
 # (merge_sha + a local clone) materialize from the REAL ancestry
@@ -1237,6 +1249,33 @@ _SERIES_MATERIALIZATION = os.environ.get(
 # The per-case materialization outcome (mode/reason/series_length),
 # keyed by case.id — the case loop lifts it onto the row.
 _MATERIALIZATION_DIAG: dict[str, dict] = {}
+# TRIAL-R41-FORENSICS fix 14: SAFE SUBMODULE INIT. The archive/series
+# trees carry no submodule content; a build that calls for it
+# (clickhouse's "Submodules are not initialized", protobuf's era
+# third_party/utf8_range) dies before any gate exists. When the prepare
+# FAILS and its own output asks for submodules, the `git submodule
+# update --init` equivalent runs — the content at each recorded commit
+# lands from a per-URL cache of fetched objects — and the prepare
+# retries, under the local-work law (submodule_content.py's module
+# docstring): never the git porcelain, never an existing checkout
+# touched, tracked status + existing checkouts' HEAD/status tripwired,
+# empty-or-absent targets only, free-space floors, one budget. Default
+# ON (CAPYBASE_SUBMODULE_INIT=0 disarms the whole mechanism).
+_SUBMODULE_INIT = os.environ.get("CAPYBASE_SUBMODULE_INIT", "1") != "0"
+# the per-URL object cache lives with the dataset clones (persistent,
+# git-ignored there) — never inside a clone, never a working tree
+_SUBMODULE_CACHE = Path(os.environ.get(
+    "CAPYBASE_SUBMODULE_CACHE",
+    str(Path(__file__).resolve().parent.parent
+        / "external-datasets" / ".submodule-cache")))
+_SUBMODULE_MIN_FREE_GB = finite_float(
+    os.environ.get("CAPYBASE_SUBMODULE_MIN_FREE_GB"), None)
+_SUBMODULE_BUDGET_S = finite_float(
+    os.environ.get("CAPYBASE_SUBMODULE_BUDGET_S"), None)
+# a per-case anchor for the ARCHIVED commit — the tree's submodule
+# gitlinks are read from it (the archive carries .gitmodules but no
+# gitlinks); series-context trees carry theirs in the index
+_ARCHIVE_ANCHOR: dict[str, str] = {}
 # FU-RR45R-a: per-case PIPELINE PHASE attribution. The CASE_TIMEOUT
 # row used to say nothing about WHERE the wall died — php-0058 burned
 # 2300s twice with zero orchestrator artifacts, and the honest reason
@@ -1491,6 +1530,10 @@ def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = Non
     field None). Raises _NoConflictError only the way the flattened
     builder always did (the series attempt falls back instead — the
     vanishing-conflict class stays the flattened path's call)."""
+    # a fresh tree: no earlier repeat's archive anchor or submodule
+    # record may describe it
+    _ARCHIVE_ANCHOR.pop(case.id, None)
+    _SUBMODULE_DIAG.pop(case.id, None)
     if (_SERIES_MATERIALIZATION and crate_source is not None
             and getattr(case, "merge_sha", "")
             and not (_DEP_RELAX and case.language == "rust")):
@@ -1517,6 +1560,80 @@ def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = Non
                               pre_merge_baseline=True)
         return
     _materialize_conflict(case, repo, crate_source=crate_source)
+
+
+def _prepare_with_submodules(case: Case, repo: Path,
+                             crate_source: Path | None, prepare: str,
+                             proc) -> "subprocess.CompletedProcess":
+    """TRIAL-R41-FORENSICS fix 14: the FAILED prepare ``proc`` called
+    for submodules → their content at the recorded commits (the
+    `git submodule update --init` equivalent, under
+    submodule_content's local-work law) and the SAME prepare re-runs;
+    its own output names the next round's demand (the recursive shape),
+    one budget across every round. Returns the last prepare's result —
+    the original ``proc`` when nothing was called for or nothing landed.
+    Best-effort: a population fault records itself and never breaks the
+    prepare's own degradation path."""
+    from capybase import submodule_content as _sc
+
+    timed_out: list = []
+    try:
+        base_url = ""
+        if crate_source is not None:
+            r = subprocess.run(
+                ["git", "-C", str(crate_source), "config", "--get",
+                 "remote.origin.url"],
+                capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if r.returncode == 0:
+                base_url = r.stdout.strip()
+        links = _sc.read_gitlinks(
+            repo, source=crate_source,
+            treeish=_ARCHIVE_ANCHOR.get(case.id, ""), base_url=base_url)
+        if not links:
+            return proc
+
+        def _rebuild():
+            # a retry that reaches the soft wall is the loop-killed
+            # class: the rounds end (an empty output demands nothing)
+            # and the wall re-raises below for the caller's diag
+            _phase_stamp(case.id, "prepare")
+            try:
+                again = _run_shell_tree(prepare, cwd=str(repo),
+                                        timeout=_PREPARE_SOFT_WALL)
+            except subprocess.TimeoutExpired as exc:
+                timed_out.append(exc)
+                return False, "", None
+            return (again.returncode == 0,
+                    (again.stderr or "") + "\n" + (again.stdout or ""),
+                    again)
+
+        min_free = (int(max(0.0, _SUBMODULE_MIN_FREE_GB) * 1024 ** 3)
+                    if _SUBMODULE_MIN_FREE_GB is not None
+                    else _sc.DEFAULT_MIN_FREE_BYTES)
+        budget = (_SUBMODULE_BUDGET_S
+                  if _SUBMODULE_BUDGET_S is not None
+                  and _SUBMODULE_BUDGET_S > 0 else _sc.DEFAULT_BUDGET_S)
+        _phase_stamp(case.id, "submodules")
+        outcome = _sc.populate_rounds(
+            repo, (proc.stderr or "") + "\n" + (proc.stdout or ""),
+            links, _rebuild, cache_dir=_SUBMODULE_CACHE,
+            min_free_bytes=min_free, budget_s=budget)
+    except Exception as exc:  # noqa: BLE001 — best-effort, recorded
+        _SUBMODULE_DIAG[case.id] = {
+            "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+        return proc
+    if outcome.diag is not None:
+        if timed_out:
+            outcome.diag["prepare_timed_out"] = True
+        _SUBMODULE_DIAG[case.id] = outcome.diag
+        print(f"\n      [submodules: {outcome.diag['populated']} populated"
+              f" in {outcome.diag['rounds']} round(s), prepare "
+              f"{'OK' if outcome.ok else 'still failing'}"
+              + (f", TRIPWIRE: {outcome.diag['tripwire']}"
+                 if outcome.diag.get("tripwire") else "") + "]", end="")
+    if timed_out:
+        raise timed_out[0]
+    return outcome.rebuilt if outcome.rebuilt is not None else proc
 
 
 def _post_conflict_tail(case: Case, repo: Path,
@@ -1639,6 +1756,10 @@ def _post_conflict_tail(case: Case, repo: Path,
                 proc = _run_shell_tree(prepare, cwd=str(repo),
                                        timeout=_PREPARE_SOFT_WALL)
                 prepare_ok = proc.returncode == 0
+                if not prepare_ok and _SUBMODULE_INIT:
+                    proc = _prepare_with_submodules(
+                        case, repo, crate_source, prepare, proc)
+                    prepare_ok = proc.returncode == 0
                 _phase_stamp(case.id, "prepared")
                 # S30-4b: the tail rides ALWAYS, not only on failure —
                 # the autotools prepare string now emits its per-part rcs
@@ -1842,6 +1963,9 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                 # Extract the tar into the repo directory.
                 _sp.run(["tar", "-xf", "-", "-C", str(repo)],
                         input=archive.stdout, check=True)
+                # the archived commit names the tree's submodules (the
+                # archive carries .gitmodules but no gitlinks)
+                _ARCHIVE_ANCHOR[case.id] = archive_ref
                 # the topic commit's own other-file changes: the pick's
                 # non-conflict content a real replay would carry
                 for rel in topic_overlays:
@@ -2768,6 +2892,8 @@ def _classify_case(case: "Case") -> dict:
             # resolution rows' `materialization` field)
             if _MATERIALIZATION_DIAG.get(case.id):
                 rec["materialization"] = _MATERIALIZATION_DIAG[case.id]
+            if _SUBMODULE_DIAG.get(case.id):
+                rec["submodules"] = _SUBMODULE_DIAG[case.id]
             # the resolution path's env contract (S28-27): a vendored crate
             # probes OFFLINE with capped lints — without this the rust
             # probe dies on network resolution in seconds and the row
@@ -4672,6 +4798,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             _phase_stamp(case.id, "materialize")
             _materialize_case(case, repo, crate_source=crate_source)
             res.materialization = _MATERIALIZATION_DIAG.get(case.id)
+            res.submodules = _SUBMODULE_DIAG.get(case.id)
             if _DEP_RELAX_DIAG.get(case.id):
                 res.dep_relax_rounds = (
                     _DEP_RELAX_DIAG[case.id].get("rounds") or [])
