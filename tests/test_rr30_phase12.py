@@ -168,11 +168,18 @@ def test_rr30_08_python_call_sites_are_not_signatures():
             "    return url\n")
     sig = _extract_signature(code, "function:fetch", "python")
     assert sig == "def fetch(url):", sig
-    # brace languages keep the fallback (C/C++/Java need it) — the
-    # declaration-first shape resolves through name+paren
+    # brace languages keep the fallback (C/C++/Java need it). MOVED
+    # LAW (RR41-12): a buffer whose only matches are a declaration and
+    # a call holds NO definition — the declaration must not anchor
+    # (the wrong-region evidence this round's resolver refuses); the
+    # old leg asserted the declaration text itself as SIG
     ccode = "int compute(int a);\nint x = compute(a);\n"
     csig = _extract_signature(ccode, "function:compute", "c")
-    assert csig == "int compute(int a);", csig
+    assert csig == "", csig
+    # the definition-shaped match still resolves through name+paren
+    dcode = "int compute(int a) {\n    return a;\n}\n"
+    assert _extract_signature(
+        dcode, "function:compute", "c") == "int compute(int a) {"
 
 
 def test_rr30_12_16_17_19_pipeline_laws():

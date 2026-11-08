@@ -136,7 +136,11 @@ def consult_registry(operation: ReplayOperation,
                        for w in words for s in symbols):
                 continue    # a bystander match — the rule's shape
                 # is not this obligation's problem
-        new_text, _changed, _pairs, _r = apply_pattern(content, pat)
+        # RR41-02: a match starting inside a string or comment is not
+        # a site (the exact applier's law) — the replay masks too
+        from capybase.repair_graph import language_for
+        new_text, _changed, _pairs, _r = apply_pattern(
+            content, pat, language_for(operation.file))
         if new_text is None:
             continue
         out.append(ReplayOperation(

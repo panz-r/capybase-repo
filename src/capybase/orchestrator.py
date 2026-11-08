@@ -30293,6 +30293,7 @@ attach_brief_advisory(prompt, _brief, _window)
         from capybase.families import (
             ARGUMENT_ADDITION, DEFAULT_ARG_INTRODUCTION, apply_pattern,
             family_gate, mine_families, pattern_from_family)
+        from capybase.repair_graph import language_for
         families, _conflicts = mine_families(cluster.edits)
         sug = parse_suggestion(diag.message or "")
         for fam in families:
@@ -30303,7 +30304,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 continue        # no fill needed — determinism handles it
             proven, _gev = family_gate(fam, graph, cand_texts,
                                        suggestion=sug,
-                                       edits=cluster.edits)
+                                       edits=cluster.edits,
+                                       language_for_path=language_for)
             if not proven:
                 continue
             prompt = (
@@ -30364,8 +30366,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     step_index=self.step)
                 return []
             text_file = cand_texts.get(diag.path or "", "")
-            new_text, changed, pairs, _why = apply_pattern(text_file,
-                                                           pat)
+            new_text, changed, pairs, _why = apply_pattern(
+                text_file, pat, language_for(diag.path or ""))
             if new_text is None:
                 self.journal.emit(
                     "causal_repair_model_declined",

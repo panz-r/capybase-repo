@@ -161,13 +161,18 @@ def test_gate_two_consistent_sightings_prove_a_rename():
 
 def test_gate_single_sighting_with_migrated_callsite_proves():
     """One exemplar + a migrated call site (the branch already uses
-    the new shape elsewhere) = the two independent signals."""
+    the new shape elsewhere) = the two independent signals. MOVED LAW
+    (RR41-02): the scan runs masked and the ledger names WHAT it saw —
+    'migrated code use at user.py:1' (the old 'migrated call site(s)'
+    vocabulary read prose mentions as code uses)."""
+    from capybase.repair_graph import language_for
     texts = {"lib.py": "def new(x):\n    return x\n",
              "user.py": "out = m.new(x)\n"}
     g = _graph(texts, {}, [], [])
     fam = _member_family()
-    proven, ev = family_gate(fam, g, texts)
-    assert proven and "migrated call site(s) user.py:1" in " | ".join(ev)
+    proven, ev = family_gate(fam, g, texts,
+                             language_for_path=language_for)
+    assert proven and "migrated code use at user.py:1" in " | ".join(ev)
 
 
 def test_gate_single_sighting_alone_declines():

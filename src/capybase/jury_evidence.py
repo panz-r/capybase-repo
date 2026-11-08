@@ -112,12 +112,11 @@ def _extract_code_blocks(
         return []
     # Find the function body by locating the def/fn line + matching braces/indent.
     lines = frozen_code.split("\n")
-    # Locate the function start (a line containing the func name + def/fn keyword).
-    start_idx = None
-    for i, ln in enumerate(lines):
-        if _is_def_line(ln, func_name, lang):
-            start_idx = i
-            break
+    # RR41-12: the DEFINITION line, not the first line that names the
+    # symbol — the brace-language fallback anchored a forward
+    # declaration/prototype/call site, the CODE window validated the
+    # wrong region clean, and the quorum reopened on it
+    start_idx = _resolve_definition_line(frozen_code, func_name, lang)
     if start_idx is None:
         return []
     # Extract a bounded window (the function + a few lines). For brace languages,
@@ -178,10 +177,12 @@ def _extract_signature(
     func_name = anchor_symbol.split(":", 1)[-1] if ":" in anchor_symbol else anchor_symbol
     if not func_name:
         return ""
-    for ln in frozen_code.split("\n"):
-        if _is_def_line(ln, func_name, lang):
-            return ln.strip()
-    return ""
+    # RR41-12: the SAME resolver the CODE window uses (RF-851) — the
+    # two scans can never disagree on the region they anchor
+    idx = _resolve_definition_line(frozen_code, func_name, lang)
+    if idx is None:
+        return ""
+    return frozen_code.split("\n")[idx].strip()
 
 
 def _is_def_line(ln: str, func_name: str, lang: str = "") -> bool:
@@ -214,6 +215,49 @@ def _is_def_line(ln: str, func_name: str, lang: str = "") -> bool:
         # a def-keyword language: no keyword on the line means a call
         return False
     return re.search(rf"\b{re.escape(func_name)}\s*\(", ln) is not None
+
+
+_CONTROL_ANCHOR_RE = re.compile(
+    r"\b(?:if|for|while|switch|return|catch|do|else)\s*\(")
+
+
+def _resolve_definition_line(
+    frozen_code: str, func_name: str, lang: str = "",
+) -> "int | None":
+    """RR41-12 (RF-851's resolver): the index of the DEFINITION line.
+    The per-line test above stays the candidate filter; for brace
+    languages the choice among candidates refuses body-less anchors —
+    a `;` before any `{` is a declaration, a prototype, or a call, and
+    a control-flow anchor (`if (foo(x)) {`) is a use — and prefers the
+    first match that OPENS a body: a `{` on its own line, or the next
+    non-blank line's (Allman). A buffer holding no body-opening match
+    has no definition to show: None (the anchor-absent shape declines;
+    the old first-match anchor validated the WRONG region clean and
+    the quorum reopened on it — the declaration at line 4 anchored the
+    evidence while the body sat at 19). Def-keyword languages keep
+    their first def-keyword line (RR30-08's law)."""
+    from capybase.langs import any_of as _defkw_any, canonical_language
+    brace = canonical_language(lang or "") not in _defkw_any(
+        "python", "rust", "go", "javascript", "typescript", "kotlin",
+        "swift")
+    lines = frozen_code.split("\n")
+    for i, ln in enumerate(lines):
+        if not _is_def_line(ln, func_name, lang):
+            continue
+        if not brace:
+            return i
+        if _CONTROL_ANCHOR_RE.search(ln):
+            continue
+        if ";" in ln and ("{" not in ln or ln.index(";") < ln.index("{")):
+            continue
+        if "{" in ln:
+            return i
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        if j < len(lines) and lines[j].lstrip().startswith("{"):
+            return i
+    return None
 
 
 # ---------------------------------------------------------------------------

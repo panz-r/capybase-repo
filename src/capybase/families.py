@@ -497,7 +497,8 @@ def _introduced_symbol(family: TransformationFamily) -> str | None:
 
 
 def family_gate(family: TransformationFamily, graph, candidate_texts,
-                *, suggestion: str | None = None, edits=()) \
+                *, suggestion: str | None = None, edits=(),
+                language_for_path=None) \
         -> tuple[bool, list[str]]:
     """THE EVIDENCE LAW for one family: (proven, evidence_additions).
 
@@ -536,7 +537,12 @@ def family_gate(family: TransformationFamily, graph, candidate_texts,
     # (2) migrated call sites: the new shape appears C-side OUTSIDE
     # the exemplar sources — the branch already uses it. The boundary
     # regex matches the applier's: a substring inside another
-    # identifier is not a migrated site.
+    # identifier is not a migrated site. RR41-02: the scan runs on the
+    # MASKED text (RR39-53's law at cluster_repair, unfixed here — a
+    # docstring mention certified a rename family and the applier
+    # rewrote the stale shape inside string content), and the evidence
+    # entry names WHAT was seen (a code use — a prose mention matches
+    # nothing and never corroborates).
     new_text = family.new.strip()
     if new_text:
         site_rx = re.compile(r"(?<![\w.])" + re.escape(new_text))
@@ -544,12 +550,18 @@ def family_gate(family: TransformationFamily, graph, candidate_texts,
         for path in sorted(candidate_texts):
             if path in family.source_files:
                 continue
-            for i, ln in enumerate(candidate_texts[path].splitlines(), 1):
-                if site_rx.search(ln):
-                    sites.append(f"{path}:{i}")
+            _lang = (language_for_path(path)
+                     if language_for_path else None)
+            body = candidate_texts[path]
+            _seen: set[int] = set()
+            for m in _code_matches(site_rx, body, _code_mask(body, _lang)):
+                ln = body.count("\n", 0, m.start()) + 1
+                if ln not in _seen:
+                    _seen.add(ln)
+                    sites.append(f"code use at {path}:{ln}")
         if sites:
             corroborators += 1
-            ev.append(f"migrated call site(s) {', '.join(sites[:3])}"
+            ev.append(f"migrated {', '.join(sites[:3])}"
                       + (f" (+{len(sites) - 3} more)" if len(sites) > 3
                          else ""))
     # (2b) the import family's structural corroboration: the API
@@ -563,10 +575,15 @@ def family_gate(family: TransformationFamily, graph, candidate_texts,
             if path in family.source_files:
                 continue
             body = candidate_texts[path]
-            if sym_rx.search(body) and                     not any(ln.strip() == new_line
-                            for ln in body.splitlines()):
+            # RR41-02: the reference is a CODE reference (masked) —
+            # prose is not a use
+            _lang = (language_for_path(path)
+                     if language_for_path else None)
+            if _code_matches(sym_rx, body, _code_mask(body, _lang)) and \
+                    not any(ln.strip() == new_line
+                            for ln in body.split("\n")):
                 corroborators += 1
-                ev.append(f"'{family.symbol}' is referenced in "
+                ev.append(f"'{family.symbol}' is code-referenced in "
                           f"{path} without the transformed import")
                 break
     # (3) the compiler's suggestion — rename kinds only, bundled with
@@ -594,7 +611,31 @@ def family_gate(family: TransformationFamily, graph, candidate_texts,
     return True, ev
 
 
-def apply_family(text: str, family: TransformationFamily) \
+def _code_mask(text: str, language: str | None) -> str | None:
+    """The text with every string/comment character (delimiters
+    included) NULed — length- and offset-preserving — or None when no
+    language is known (the caller then keeps the raw contract).
+    RR41-02: the gate's corroborators and the appliers must agree on
+    WHAT counts as a use — a raw scan counts a docstring mention
+    (RR39-53's law at cluster_repair, ported to the seats it named but
+    never fixed). Matches still run on the RAW text (a shape carrying
+    its own string literal must keep matching); a match whose START
+    sits inside a string or comment is not a use."""
+    if not language:
+        return None
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    return blank_strings_and_comments(
+        text, language, string_char="\x00", comment_char="\x00")
+
+
+def _code_matches(rx, text: str, mask: str | None) -> list:
+    """``rx``'s matches in ``text`` that START in code."""
+    return [m for m in rx.finditer(text)
+            if mask is None or mask[m.start()] != "\x00"]
+
+
+def apply_family(text: str, family: TransformationFamily,
+                 language: str | None = None) \
         -> tuple[str | None, tuple[int, ...], str]:
     """(new_text, changed_lines, reason). EXACT-text replace-all of
     the old shape — occurrence semantics are the M1 doctrine (every
@@ -638,17 +679,32 @@ def apply_family(text: str, family: TransformationFamily) \
     # identifier or after a dot-slot — 'm.old(x)' must not rewrite
     # 'xm.old(x)' (a different receiver) and the bare 'old(x)' must
     # not rewrite 'bold(x)' or the member call 'obj.old(x)' (the
-    # family's evidence is about THIS shape, not its substrings)
+    # family's evidence is about THIS shape, not its substrings).
+    # RR41-02: the MATCH runs on the MASKED text (a string-literal or
+    # comment mention is not a use — the raw sub rewrote the stale
+    # shape inside string content) and the replacement is spliced at
+    # the masked spans, never re-substituted into raw text.
     pattern = re.compile(r"(?<![\w.])" + re.escape(old))
-    if not pattern.search(text):
-        return None, (), "the old shape is absent"
-    new_text = pattern.sub(family.new.replace("\\", "\\\\"), text)
+    matches = _code_matches(pattern, text, _code_mask(text, language))
+    if not matches:
+        return None, (), "the old shape is absent (in code)"
+    out: list[str] = []
+    last = 0
+    lines_with: list[int] = []
+    for m in matches:
+        out.append(text[last:m.start()])
+        out.append(family.new)
+        last = m.end()
+        ln = text.count("\n", 0, m.start()) + 1
+        if ln not in lines_with:
+            lines_with.append(ln)
+    out.append(text[last:])
+    new_text = "".join(out)
     if new_text == text:
         return None, (), "no-op"
-    lines_with = []
-    for i, ln in enumerate(text.splitlines(), 1):
-        if pattern.search(ln):
-            lines_with.append(i)
+    # RR41-08: the SAME split("\n") grid apply_pattern's _line_of
+    # speaks (the old splitlines() here disagreed on \x0c-bearing
+    # text)
     return new_text, tuple(lines_with), ""
 
 
@@ -855,12 +911,19 @@ def pattern_from_family(family: TransformationFamily, *,
                     for i, (ob, an_) in enumerate(zip(oa, na)):
                         if ob == an_:
                             continue
-                        w = _BARE_CALL_RE.match(an_.strip())
+                        _an = an_.strip()
+                        w = _BARE_CALL_RE.match(_an)
                         if w and _split_args(w.group("args")) == [ob]:
                             var = f"$a{i + 1}"
                             old_args = [var if j == i else a
                                         for j, a in enumerate(oa)]
-                            new_arg = an_.replace(ob, var, 1)
+                            # RR41-01: mint from the SPAN the guard
+                            # located — a first-occurrence
+                            # replace(ob, var, 1) landed inside the
+                            # wrap callee's own name when it contains
+                            # the token (exp ⊃ p: foo(ex$a1(p)))
+                            new_arg = (_an[:w.start("args")] + var
+                                       + _an[w.end("args"):])
                             new_args = [new_arg if j == i else a
                                         for j, a in enumerate(na)]
                             built = (
@@ -925,7 +988,8 @@ def _pattern_rx(pattern_text: str) -> re.Pattern:
     return re.compile("".join(out))
 
 
-def apply_pattern(text: str, pattern: TransformationPattern) \
+def apply_pattern(text: str, pattern: TransformationPattern,
+                  language: str | None = None) \
         -> tuple[str | None, tuple[int, ...],
                  tuple[tuple[str, str], ...], str]:
     """(new_text, changed_lines, concrete_pairs, reason). Deterministic
@@ -940,9 +1004,11 @@ def apply_pattern(text: str, pattern: TransformationPattern) \
         # (duplicate group names) — decline honestly, never crash
         return None, (), (), ("the pattern repeats a variable and "
                               "cannot compile")
-    matches = list(rx.finditer(text))
+    # RR41-02: a match starting inside a string or comment is not a
+    # site (the exact applier's law)
+    matches = _code_matches(rx, text, _code_mask(text, language))
     if not matches:
-        return None, (), (), "the pattern matches nothing"
+        return None, (), (), "the pattern matches nothing (in code)"
     pairs: list[tuple[str, str]] = []
     for m in matches:
         caps: dict[str, str] = {}

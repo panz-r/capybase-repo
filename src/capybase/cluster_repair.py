@@ -607,8 +607,10 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
         diag_paths = {d.path for d in diagnostics if d.path}
         hyps = []
         for fam in relevant:
-            proven, gev = family_gate(fam, graph, candidate_texts,
-                                      suggestion=sug, edits=cluster.edits)
+            proven, gev = family_gate(
+                fam, graph, candidate_texts,
+                suggestion=sug, edits=cluster.edits,
+                language_for_path=language_for)
             if not proven:
                 continue
             for cf in cluster.files:
@@ -635,7 +637,8 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     if not re.search(
                             rf"\b{re.escape(fam.symbol)}\b", _mt):
                         continue
-                new_text, changed, why = apply_family(text, fam)
+                new_text, changed, why = apply_family(
+                    text, fam, language_for(cf.path))
                 mech = f"family_{fam.kind.lower()}"
                 pairs = ((fam.old, fam.new),)
                 exact = new_text is not None
@@ -646,7 +649,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     pat = pattern_from_family(fam)
                     if pat is not None:
                         ptext, pchanged, ppairs, _pwhy = \
-                            apply_pattern(text, pat)
+                            apply_pattern(text, pat, language_for(cf.path))
                         if ptext is not None:
                             new_text, changed = ptext, pchanged
                             pairs = ppairs
@@ -706,7 +709,7 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     continue
                 text = candidate_texts.get(cf.path) or ""
                 new_text, changed, pairs, _why2 = \
-                    apply_pattern(text, pat)
+                    apply_pattern(text, pat, language_for(cf.path))
                 if new_text is None:
                     continue
                 # the registry entry IS the evidence — its provenance
