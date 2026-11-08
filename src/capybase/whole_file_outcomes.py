@@ -10,6 +10,9 @@ monkeypatch seams that resolve through orchestrator's globals).
 
 from __future__ import annotations
 
+import re
+import tempfile
+
 from capybase.unit_outcomes import UnitOutcome
 from capybase.whole_file_sides import _fragment_share
 
@@ -40,6 +43,20 @@ class _BetterBufferTracker:
             return self.best_buffer
         return None
 
+# RR40-17: tempfile's default naming ("tmp" + 8 chars of its random
+# alphabet) under the temp roots — what NamedTemporaryFile/mkdtemp
+# hand the standalone compiles. Trade-off: a STABLE path that happens
+# to have that shape (…/tmp/tmpabcd1234) normalizes too — the blanket
+# /tmp/\S+ rewrite the report suggested would have merged every
+# distinct file of a harness repo under /tmp instead.
+_TEMPFILE_NAME_RE = re.compile(
+    r"(?:" + "|".join(
+        re.escape(_r.rstrip("/")) for _r in sorted(
+            {tempfile.gettempdir(), "/tmp", "/var/tmp"},
+            key=len, reverse=True))
+    + r")/tmp[a-z0-9_]{8}(?![a-z0-9_])")
+
+
 class RepairOscillationTracker:
     """Detects deterministic repair cycles in the whole-file repair loop.
 
@@ -62,9 +79,16 @@ class RepairOscillationTracker:
     @staticmethod
     def signature(hard_failures) -> tuple[str, ...]:
         """The failure state's identity: the sorted set of hard-failure
-        messages (order-independent — validator order is not semantic)."""
+        messages (order-independent — validator order is not semantic).
+
+        RR40-17: the standalone compiles name a FRESH NamedTemporaryFile
+        per run (``/tmp/tmplhbux8qj.c:1:23: error: ...``) — the same
+        diagnostic never repeated its signature, so the cycle check was
+        blind for every syntax-path failure. The random name normalizes;
+        stable paths (a harness repo under /tmp) stay distinct."""
         return tuple(sorted(
-            str(getattr(f, "message", f)) for f in hard_failures))
+            _TEMPFILE_NAME_RE.sub("<tmpfile>", str(getattr(f, "message", f)))
+            for f in hard_failures))
 
     def is_cycle(self, signature: tuple[str, ...]) -> bool:
         """True when this exact failure state was already repaired

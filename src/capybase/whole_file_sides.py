@@ -490,7 +490,12 @@ def _marker_section_states(marker_text: str):
     from capybase.adapters.parsers import is_marker_line
     state = "shared"  # shared | current | base | replayed
     for ln in marker_text.split("\n"):
-        marker = is_marker_line(ln.strip())
+        # RR40-32: column-0 anchored (is_marker_line strips the
+        # trailing \r itself) — the .strip() let an INDented `    =======
+        # ` (a setext underline, test-fixture data, a docstring
+        # banner) flip the state mid-side and truncate one side into
+        # the other.
+        marker = is_marker_line(ln)
         if marker == "<<<<<<<":
             state = "current"
         elif marker == ">>>>>>>":

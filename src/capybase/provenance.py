@@ -268,7 +268,8 @@ PROVENANCE_LABELS: dict[str, str] = {
 #: to ``history_augmented_llm`` once history confidence is known.
 #: RR16-39: the model-side mechanisms were missing — a model_decomposed
 #: or micro_patch_repair resolution classified as deterministic in the
-#: drift-coverage seat (the set's one consumer, orchestrator 12576).
+#: drift-coverage seat (orchestrator) and, since RR40-09, the
+#: composition guard's model-merge exemption (composition_guard).
 LLM_PROVENANCES: frozenset[str] = frozenset({
     "plain_llm", "history_augmented_llm", "model_decomposed",
     "model_context_merge", "micro_patch_repair",

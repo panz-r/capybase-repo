@@ -2984,9 +2984,14 @@ def test_hatch_share_terms_coverage():
     merge = "\n".join(body[:10] + ["fn brand_new() {}"] + body[11:20])
     nov4, cov4 = _hatch_share_terms(merge, cur, rep, whole_file=False)
     assert nov4 > 0.9 and cov4 is None
-    # empty sets are safe-pass
+    # an empty CANDIDATE is safe-pass
     assert _hatch_share_terms("", cur, rep, True) == (1.0, None)
-    assert _hatch_share_terms(frag, "", "", True) == (1.0, None)
+    # MOVED LAW (RR40-38): an empty side UNION against a non-empty
+    # candidate was frozen here as the same safe-pass — (1.0, None) —
+    # which waved a full hallucination on a both-deleted block through
+    # the hatch as 100% side-sourced. 0% of the candidate comes from
+    # the sides: the hatch declines (escalation survives).
+    assert _hatch_share_terms(frag, "", "", True) == (0.0, 0.0)
 
 
 def test_hatch_coverage_synthetic_units_exempt():

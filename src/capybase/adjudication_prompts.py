@@ -308,10 +308,14 @@ def _flip_dup_eradication(language, text, failures):
     # per-failure selection (S30-50b): joining the messages would let
     # the line cut's :line: anchor come from a DIFFERENT failure than
     # the redeclaration's — cutting the wrong line. The first
-    # redeclaration-bearing message anchors; the joined string is the
-    # fallback for the validator's aggregate shapes.
+    # duplicate-diagnostic-bearing message anchors (RR40-33: the same
+    # vocabulary the eradication gate accepts — gcc/clang's
+    # 'redefinition of' was missing and the flip never anchored); the
+    # joined string is the fallback for the validator's aggregate
+    # shapes.
+    from capybase.verification import _dup_def_diagnostic
     msgs = [str(getattr(f, "message", "") or "") for f in (failures or [])]
-    anchor = next((m for m in msgs if "redeclaration of" in m), None)
+    anchor = next((m for m in msgs if _dup_def_diagnostic(m)), None)
     if anchor is None:
         anchor = "; ".join(msgs)
     return _edu(text, anchor, language)

@@ -775,8 +775,13 @@ def _try_gcc_fixit_repair(
         return None
 
     # Resolve the gcc binary path (same resolver as CcsSyntaxValidator).
+    # RR40-10: the same C++-ness question every compile seat asks — a
+    # C++ .h header classified "c" by extension compiles as C++. Sniffed
+    # on the conflicted ORIGINAL (both sides — the unit gate's rule) so
+    # the no-compiler early return still precedes the splice.
     from capybase.adapters.lsp import _resolve as _resolve_cc
-    _cpp_lang = is_cpp(lang)
+    from capybase.verification import _speaks_cpp
+    _cpp_lang = _speaks_cpp(lang, unit.path or "", original or "")
     cc = _resolve_cc("g++" if _cpp_lang else "gcc")
     if cc is None:
         return None  # no compiler → can't get fix-its
@@ -1110,13 +1115,20 @@ def _dup_eradication_regions(lines: list[str], name: str) -> list[tuple[int, int
     start regions. Returns (start, end) line-index pairs, 0-based, inclusive.
     """
     import re as _re_dr
+    from capybase.verification import _mask_strings_and_comments
 
     word = _re_dr.compile(rf"\b{_re_dr.escape(name)}\b")
     regions: list[tuple[int, int]] = []
     n = len(lines)
+    # the header scan and the brace walk read the MASKED grid (strings
+    # and every comment form blanked, length-preserving) — the old
+    # `split("//")` kept string and /* */ braces: a duplicate carrying
+    # `"}"` truncated its region and the eradication (whose gate
+    # RR40-33 widened) silently declined
+    masked = _mask_strings_and_comments("\n".join(lines), "c").split("\n")
     i = 0
     while i < n:
-        code = lines[i].split("//")[0]
+        code = masked[i]
         if not word.search(code):
             i += 1
             continue
@@ -1142,7 +1154,7 @@ def _dup_eradication_regions(lines: list[str], name: str) -> list[tuple[int, int
             opened = False
             j = i
             while j < n:
-                _c = lines[j].split("//")[0]
+                _c = masked[j]
                 depth += _c.count("{") - _c.count("}")
                 if _c.count("{"):
                     opened = True
@@ -1824,9 +1836,15 @@ def _try_side_consistency_repair(
 
     # Gather the side texts. For a whole-file unit, use the original file sides.
     # For a marker-block unit, use the unit's three sides.
-    base_lines = set((unit.base.text or "").split("\n"))
-    cur_lines = set((unit.current.text or "").split("\n"))
-    rep_lines = set((unit.replayed.text or "").split("\n"))
+    # RR40-35: membership is TERMINATOR-BLIND — stage blobs carry
+    # \r\n while a model-synthesized splice carries LF, and the raw
+    # compare read every side line as "not in any side" (the novel-
+    # line delete then removed legitimate baseline statements).
+    def _cells(s: str) -> set[str]:
+        return {ln.rstrip("\r") for ln in (s or "").split("\n")}
+    base_lines = _cells(unit.base.text or "")
+    cur_lines = _cells(unit.current.text or "")
+    rep_lines = _cells(unit.replayed.text or "")
     # S30-156a: THE FILE-LEVEL SIDES. The fragments are the conflict
     # block's three texts — on a whole-file buffer nearly every line
     # reads as "novel" and the delete action removed arbitrary
@@ -1839,9 +1857,9 @@ def _try_side_consistency_repair(
     # the fragment.
     if file_sides is not None:
         _fs, _fb = file_sides
-        _fb_lines = set((_fb or "").split("\n"))
-        _fc_lines = set((_fs.get("current") or "").split("\n"))
-        _fr_lines = set((_fs.get("replayed") or "").split("\n"))
+        _fb_lines = _cells(_fb or "")
+        _fc_lines = _cells(_fs.get("current") or "")
+        _fr_lines = _cells(_fs.get("replayed") or "")
         if len(_fb_lines | _fc_lines | _fr_lines) > \
                 len(base_lines | cur_lines | rep_lines):
             base_lines, cur_lines, rep_lines = (
@@ -1851,7 +1869,7 @@ def _try_side_consistency_repair(
     common_lines = cur_lines & rep_lines
 
     spliced_lines = spliced.split("\n")
-    spliced_set = set(spliced_lines)
+    spliced_set = {ln.rstrip("\r") for ln in spliced_lines}
 
     repaired = None
 
@@ -1859,14 +1877,28 @@ def _try_side_consistency_repair(
     # Enhanced with LCS-based context matching: for each missing common line,
     # find the optimal re-insertion point by matching 2 lines of surrounding
     # context from the base, rather than blindly inserting at the error line.
-    missing_common = [l for l in common_lines if l.strip() and l not in spliced_set]
+    missing_common = [l for l in common_lines
+                      if l.strip() and l not in spliced_set]
     if missing_common:
+        # RR40-35 (review): the restored line joins the SPLICE's own
+        # convention — the side sets are \r-blind, so the line arrives
+        # bare; a CRLF splice (majority of its terminated cells) gets the
+        # \r back. And the context match compares \r-blind cells on both
+        # grids (a CRLF base against any splice matched no context line
+        # and placement silently fell back to the error line).
+        _cells_t = spliced_lines[:-1] if spliced_lines[-1:] == [""] \
+            else spliced_lines
+        _splice_eol = "\r" if (
+            sum(1 for l in _cells_t if l.endswith("\r")) * 2
+            > len(_cells_t)) else ""
+        _splice_bare = [l.rstrip("\r") for l in spliced_lines]
         for line in missing_common[:3]:  # try up to 3 missing lines
             # Find the best insertion point using 2-line context matching.
             # Look for the line in the base to get its surrounding context.
-            base_text_lines = (unit.base.text or "").split("\n")
+            base_text_lines = [
+                l.rstrip("\r") for l in (unit.base.text or "").split("\n")]
             best_pos = _find_lcs_insertion_point(
-                spliced_lines, line, base_text_lines, error_line
+                _splice_bare, line, base_text_lines, error_line
             )
             if best_pos is not None and 0 <= best_pos <= len(spliced_lines):
                 # S30-156a: never restore a line whose twin (whitespace-
@@ -1877,7 +1909,7 @@ def _try_side_consistency_repair(
                         line, base_lines, _stripped):
                     continue
                 trial = list(spliced_lines)
-                trial.insert(best_pos, line)
+                trial.insert(best_pos, line + _splice_eol)
                 candidate_text = "\n".join(trial)
                 if _braces_balanced(candidate_text, _lang):
                     repaired = candidate_text
@@ -1889,7 +1921,7 @@ def _try_side_consistency_repair(
         window = range(max(0, target_idx - 3), min(len(spliced_lines), target_idx + 4))
         for i in window:
             line = spliced_lines[i]
-            if line.strip() and line not in all_side_lines:
+            if line.strip() and line.rstrip("\r") not in all_side_lines:
                 # This line is invented by the model. Try deleting it.
                 trial = list(spliced_lines)
                 del trial[i]
@@ -2011,6 +2043,19 @@ def _try_side_consensus_repair(
     except Exception:  # noqa: BLE001
         return None
 
+    # RR40-36: the consensus compares HUNK-level side signatures
+    # against the CANDIDATE's signature — valid only when the hunk IS
+    # the file (whole-file units). On a marker-span unit the sides are
+    # 5-line fragments while the spliced buffer is the whole file: a
+    # brace delta from anywhere else in the file (or an unmasked
+    # string brace) read as the hunk's disagreement and the repair
+    # deleted closing braces from the FILE END; the semicolon and
+    # macro windows compared fragment indices against file indices and
+    # were inoperative past the fragment's length. Marker-span units
+    # decline (the other rungs and the LLM own them).
+    if unit.marker_span is not None:
+        return None
+
     cur_sig = _structural_signature(unit.current.text or "", _lang)
     rep_sig = _structural_signature(unit.replayed.text or "", _lang)
     cand_sig = _structural_signature(spliced, _lang)
@@ -2059,7 +2104,9 @@ def _try_side_consensus_repair(
                         s_stripped = side_lines[j].rstrip()
                         # Same content except for the trailing semicolon?
                         if s_stripped.endswith(";") and s_stripped[:-1].rstrip() == c_stripped:
-                            cand_lines[i] = c_stripped + ";"
+                            # the cell keeps its own \r (RR40-35's law)
+                            cand_lines[i] = c_stripped + ";" + (
+                                "\r" if cline.endswith("\r") else "")
                             candidate_text = "\n".join(cand_lines)
                             if _braces_balanced(candidate_text, _lang):
                                 repaired = candidate_text
@@ -2085,7 +2132,8 @@ def _try_side_consensus_repair(
                     for j in range(max(0, i - 2), min(len(side_lines), i + 3)):
                         s_stripped = side_lines[j].rstrip()
                         if s_stripped.endswith("\\") and s_stripped[:-1].rstrip() == c_stripped:
-                            cand_lines[i] = c_stripped + "\\"
+                            cand_lines[i] = c_stripped + "\\" + (
+                                "\r" if cline.endswith("\r") else "")
                             candidate_text = "\n".join(cand_lines)
                             if _braces_balanced(candidate_text, _lang):
                                 repaired = candidate_text

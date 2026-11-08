@@ -684,7 +684,14 @@ def test_rr4_15_no_truncation_repair_salvages():
     raw = '{"code": "printf("hello", world);", "n": 1}'
     out = _escape_code_quotes(raw)
     assert len(out) >= len(raw)            # nothing dropped
-    assert raw[20:] in out                 # the tail is verbatim
+    # MOVED LAW (RR40-15): the old escaper closed the field at the
+    # call argument's `",` and left the tail verbatim (raw[20:] in
+    # out) for json-repair to salvage — which TRUNCATED the code on
+    # multi-line shapes (`printf("fmt %d\n", v);\n...` came back
+    # 'printf("fmt %d'). The escaper now finds the field's structural
+    # closer, so its own output decodes with the full code.
+    import json
+    assert json.loads(out)["code"] == 'printf("hello", world);'
     data, _ = parse_resolution_json(raw)
     assert data.get("code") == 'printf("hello", world);'
 

@@ -4326,17 +4326,39 @@ def _try_balance_braces(text: str, language: str | None = None) -> str | None:
     return None
 
 
+#: RR40-33: the duplicate-definition diagnostic vocabulary — the
+#: validator's aggregate ('defined more than once'), gcc's two shapes
+#: ('redeclaration of' for declarations, 'redefinition of' for
+#: conflicting BODIES — clang emits it for every body collision), and
+#: the compilers' phrasings ('already defined', 'is defined multiple
+#: times').
+_DUP_DEF_DIAG_PATTERNS = (
+    "defined more than once", "redeclaration of", "redefinition of",
+    "already defined", "is defined multiple times",
+)
+
+
+def _dup_def_diagnostic(msg: object) -> str | None:
+    """The first duplicate-definition phrase in ``msg``, or None."""
+    _m = str(msg or "")
+    for _pat in _DUP_DEF_DIAG_PATTERNS:
+        if _pat in _m:
+            return _pat
+    return None
+
+
 def _try_eradicate_duplicate_definitions(text, error_msg, language):
     """S30-43(a)/S30-50: the duplicate-definition eradication — cut
     the later duplicate blocks (keep the first), masked-brace extents.
-    Error-driven on BOTH message shapes (the validator's 'defined more
-    than once' and gcc's 'redeclaration of'); detection reuses the
-    validator's own finder (structural.duplicate_definitions — the
-    repair family's one finder). The re-verify is the rail."""
+    Error-driven on the duplicate-definition diagnostic vocabulary
+    (RR40-33: 'redefinition of' — the canonical gcc/clang shape for
+    conflicting function BODIES — was missing and the arm declined at
+    the door); detection reuses the validator's own finder
+    (structural.duplicate_definitions — the repair family's one
+    finder). The re-verify is the rail."""
     if language not in ("c", "cpp", "c++", "rust"):
         return None
-    if not ("defined more than once" in str(error_msg or "")
-            or "redeclaration of" in str(error_msg or "")):
+    if _dup_def_diagnostic(error_msg) is None:
         return None
     if not isinstance(text, str) or not text.strip():
         return None
@@ -4391,10 +4413,29 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
         # the rail.
         import re as _rl
         _msg_s = str(error_msg or "")
-        if "redeclaration of" not in _msg_s:
+        if _dup_def_diagnostic(_msg_s) is None:
             return None
-        _ln_m = _rl.search(r":(\d+):\d+", _msg_s)
-        _nm_m = _rl.search(r"redeclaration of\s+'([^']+)'", _msg_s)
+        # the diagnostic's OWN position: the LAST path:line:col before
+        # the duplicate phrase (an include-chain preface names other
+        # lines — find_misplaced_declaration's law; the FIRST match cut
+        # a legitimate line from the preface's position)
+        _phrase_at = _msg_s.find(_dup_def_diagnostic(_msg_s))
+        _ln_m = None
+        for _lm in _rl.finditer(r":(\d+):\d+", _msg_s[:_phrase_at]):
+            _ln_m = _lm
+        if _ln_m is None:
+            _ln_m = _rl.search(r":(\d+):\d+", _msg_s)
+        # RR40-33: either anchor shape names the symbol — in ASCII,
+        # gcc's typographic quotes (the UTF-8-locale era; the sibling
+        # rung's S30-156a bracket class), or rustc's backticks
+        _qo, _qc, _qb = ("['`\u2018\u201c]", "['`\u2019\u201d]",
+                         "[^'`\u2019\u201d]+")
+        _nm_m = (_rl.search(r"re(?:declaration|definition) of\s+"
+                            + _qo + "(" + _qb + ")" + _qc, _msg_s)
+                 or _rl.search(_qo + "(" + _qb + ")" + _qc
+                               + r" is already defined", _msg_s)
+                 or _rl.search(_qo + "(" + _qb + ")" + _qc
+                               + r" is defined multiple times", _msg_s))
         if not _ln_m or not _nm_m:
             return None  # no line/name anchor — decline (never guess)
         i = int(_ln_m.group(1)) - 1
@@ -5581,7 +5622,12 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
 
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
         # Stash whether this unit is C++ so _resolve_compiler picks g++/cpp_std.
-        self._lang_is_cpp = is_cpp(ctx.unit.language)
+        # RR40-10 (review): a C++ .h header classified "c" by extension
+        # compiles as C++ — sniffed on the file plus the candidate.
+        self._lang_is_cpp = _speaks_cpp(
+            ctx.unit.language, ctx.unit.path or "",
+            (ctx.unit.original_worktree_text or "") + "\n"
+            + (getattr(ctx.candidate, "resolved_text", "") or ""))
         self._unit_path = ctx.unit.path or ""
         # Source-portfolio candidates copy one side verbatim. "Undeclared
         # identifier" errors in these candidates are REAL — the side's code
@@ -6085,11 +6131,15 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess:
         # documented doctrine (see _ccs_compile_flags) that syntax
         # compiles stay unbounded because heavy inputs legitimately
         # exceed any fixed cap; the eval harness's outer case timeout
-        # is the wedge backstop.
+        # is the wedge backstop. (The rustc seat alone carries
+        # RR39-09's never-infinite ceiling — RR40-18.)
         return subprocess.run(
             ["python3", "-m", "py_compile", tmp_path],
             capture_output=True,
             text=True,
+            # RR40-18: never the parent's stdin — a wrapper or crash
+            # reporter reading it blocked on the controlling tty
+            stdin=subprocess.DEVNULL,
         )
     finally:
         Path(tmp_path).unlink(missing_ok=True)
@@ -6581,8 +6631,15 @@ def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] |
                     else getattr(d, "id", "")
                     for d in getattr(stmt, "decorator_list", [])
                 ]
-                if any(dec in ("setter", "deleter", "overload")
-                       for dec in decs):
+                # RR40-07: @register (functools.singledispatch) is
+                # the same legal repeat class — the dispatcher and
+                # every typed overload carry one name by design; and
+                # a function named '_' is the throwaway convention,
+                # not a duplicate.
+                if name == "_" or any(
+                        dec in ("setter", "deleter", "overload",
+                                "register")
+                        for dec in decs):
                     _scan_scope(getattr(stmt, "body", []),
                                 is_function_scope=inner)
                     continue
@@ -6598,6 +6655,8 @@ def _py_duplicate_definitions(source: str) -> list[tuple[str, str, list[int]]] |
             if not is_function_scope and \
                     isinstance(stmt, (ast.Assign, ast.AnnAssign)):
                 for nm in _names_assigned(stmt):
+                    if nm == "_":
+                        continue  # RR40-07: the throwaway binding
                     seen.setdefault(("variable", nm), []).append(stmt.lineno)
             # Function/class bodies are only entered via the def branches above;
             # control-flow blocks (if/for/with) introduce a new scope in Python
@@ -6762,10 +6821,15 @@ def _rustc_metadata_compile(
     # access to the output dir; a throwaway path in the same tempdir is safe).
     out_path = tmp_path + ".rmeta"
     try:
-        # RR7-38 disposition: deliberately NO timeout — S30-240's
-        # documented doctrine (see _ccs_compile_flags): heavy macro
-        # expansion legitimately exceeds any fixed cap; the eval
-        # harness's outer case timeout is the wedge backstop.
+        # RR7-38 disposition: no WORKING cap — S30-240's documented
+        # doctrine (see _ccs_compile_flags): heavy macro expansion
+        # legitimately exceeds any fixed cap. RR40-18 (review): the
+        # never-infinite ceiling RR39-09 gave the cargo seat for the
+        # same doctrine — high enough that no honest compile touches
+        # it, finite so a degenerate candidate (runaway macro
+        # recursion) cannot park the engine forever; a hit reads as
+        # undecidable (None), never a failure.
+        from capybase.adapters.lsp import _CARGO_HARD_CEILING_S
         proc = subprocess.run(
             [
                 rustc_path,
@@ -6780,12 +6844,17 @@ def _rustc_metadata_compile(
             ],
             capture_output=True,
             text=True,
+            # RR40-18: stdin isolated
+            stdin=subprocess.DEVNULL,
+            timeout=_CARGO_HARD_CEILING_S,
         )
         err_lines = (proc.stderr or "").strip().splitlines()
         return (proc.returncode == 0, err_lines)
     except FileNotFoundError:
         # rustc absent — caller treats this as "not checked", not a failure.
         raise
+    except subprocess.TimeoutExpired:
+        return None  # the ceiling: undecidable, never a failure
     finally:
         Path(tmp_path).unlink(missing_ok=True)
         Path(out_path).unlink(missing_ok=True)
@@ -6867,6 +6936,7 @@ def _ccs_syntax_compile(
             capture_output=True,
             text=True,
             timeout=timeout,
+            stdin=subprocess.DEVNULL,  # RR40-18
         )
         err_lines = (proc.stderr or "").strip().splitlines()
         return (proc.returncode == 0, err_lines)
@@ -6877,6 +6947,47 @@ def _ccs_syntax_compile(
         return None
     finally:
         Path(tmp_path).unlink(missing_ok=True)
+
+
+# RR40-10: C++ spellings that never parse as C — a ``.h`` header maps
+# to "c" by extension, but C++ projects (ClickHouse, DuckDB, LLVM)
+# use .h freely. Trade-offs (the sniff is preprocessor-blind): a C
+# header carrying C++ only under `#ifdef __cplusplus` compiles as C++,
+# and the unit gate sniffs both sides' text, so a losing side's marker
+# flips the winner's compile — both baseline-relative under the excuse
+# doctrine (the pristine region fails identically and is excused).
+_CPP_HEADER_MARKERS = re.compile(
+    r"\btemplate\s*<|\bnamespace\b|\bconstexpr\b|\bstd\s*::"
+    r"|\bclass\s+[A-Za-z_]\w*\s*(?:[:{;]|final\b)")
+
+
+def _speaks_cpp(language: str | None, path: str, text: str) -> bool:
+    """RR40-10: whether a C-family compile must run as C++ — the
+    language says so, or a ``.h``/``.H`` header (classified "c" by
+    extension) whose MASKED text speaks C++. Every standalone compile
+    seat asks this one question; a ``.c`` file is C by contract."""
+    if is_cpp(language):
+        return True
+    return bool(str(path).lower().endswith(".h")
+                and _CPP_HEADER_MARKERS.search(
+                    _mask_strings_and_comments(text or "", "c")))
+
+
+def _cc_fallback_profile(
+    language: str | None, path: str, text: str, config: object,
+) -> tuple[str, str, str]:
+    """(compiler, std, suffix) for the standalone syntax-only parse.
+
+    RR40-10: a ``.h`` header classified "c" whose text speaks C++
+    compiles as C++ — ``gcc -std=c11`` rejected ``template<...>``,
+    ``namespace``, and ``std::`` on sight, failing PASSING C++
+    candidates at the syntax gate (see :func:`_speaks_cpp`)."""
+    cpp = _speaks_cpp(language, path, text)
+    if cpp:
+        return (getattr(config, "cxx_path", "g++"),
+                getattr(config, "cpp_std", "c++17"), ".cpp")
+    return (getattr(config, "cc_path", "gcc"),
+            getattr(config, "c_std", "c11"), ".c")
 
 
 def _compile_ccs(
@@ -7597,7 +7708,10 @@ def _try_compile_commands(
     if not entry:
         return None
     cmd, directory = entry
-    suffix = ".cpp" if is_cpp(language) else ".c"
+    # the temp suffix picks the gcc driver's language (RR40-10) — an
+    # entry's own `-x <lang>` flag still overrides it (rare: headers
+    # seldom carry their own compile_commands entries)
+    suffix = ".cpp" if _speaks_cpp(language, path, source_text) else ".c"
     ran = _cc_run_adapted(cmd, directory, source_text, suffix, repo_root)
     if ran is None:
         return None
@@ -7834,7 +7948,7 @@ def _real_semantics_check(
     import hashlib as _hash_cc
     text_hash = _hash_cc.sha256(
         spliced_text.encode("utf-8")).hexdigest()[:16]
-    suffix = ".cpp" if is_cpp(language) else ".c"
+    suffix = ".cpp" if _speaks_cpp(language, path, spliced_text) else ".c"
     # Route 1: the file's own entry.
     entry = cc.get(path)
     if entry is not None:
@@ -9235,17 +9349,11 @@ class VerificationEngine:
                     introduced nothing.
                     """
                     from capybase.adapters.lsp import _resolve as _resolve_cc_fb
-                    _cc_fb = _resolve_cc_fb(
-                        getattr(self.config, "cxx_path", "g++")
-                        if is_cpp(language)
-                        else getattr(self.config, "cc_path", "gcc")
-                    )
+                    _cc_name_fb, _std_fb, _suffix_fb = _cc_fallback_profile(
+                        language, path, whole, self.config)
+                    _cc_fb = _resolve_cc_fb(_cc_name_fb)
                     if _cc_fb is None:
                         return False, f"{reason}: no fallback compiler"
-                    _std_fb = (getattr(self.config, "cpp_std", "c++17")
-                               if is_cpp(language)
-                               else getattr(self.config, "c_std", "c11"))
-                    _suffix_fb = ".cpp" if is_cpp(language) else ".c"
                     _inc_fb = [str(repo_root)]
                     _fdir = (Path(repo_root) / path).parent
                     if str(_fdir) != str(repo_root):
@@ -9789,7 +9897,7 @@ class VerificationEngine:
                         build system's real -I/-D flags parsed FALSE
                         and the ladder discarded its own correct
                         fixes."""
-                        _cpp = is_cpp(language)
+                        _cpp = _speaks_cpp(language, path, candidate)
                         _cc_res = _try_compile_commands(
                             repo_root, path, candidate, language,
                             original_text=original)
@@ -9920,7 +10028,7 @@ class VerificationEngine:
                 # syntax failures.
                 # Fallback: standalone gcc/g++ -fsyntax-only (the original path).
                 from capybase.adapters.lsp import _resolve as _resolve_cc
-                _cpp_lang = is_cpp(language)
+                _cpp_lang = _speaks_cpp(language, path, whole)
                 cc = _resolve_cc(self.config.cxx_path if _cpp_lang else self.config.cc_path)
                 if cc is not None:
                     syntax_checked = True
@@ -10131,7 +10239,8 @@ class VerificationEngine:
                     _revert_tool = "rustc"
                 elif is_c_family(language):
                     from capybase.adapters.lsp import _resolve as _resolve_cc
-                    _cpp_lang = is_cpp(language)
+                    _cpp_lang = _speaks_cpp(
+                        language, path, _pre_repair_whole)
                     _cc = _resolve_cc(
                         self.config.cxx_path if _cpp_lang
                         else self.config.cc_path)
@@ -11371,6 +11480,9 @@ def find_misplaced_declaration(
 ) -> tuple[int, str] | None:
     """(0-based line, declaration text) of a function declaration declared
     INSIDE a function body — gcc's "invalid storage class for function".
+    The text is the declaration through its ';' (a trailing comment
+    stays with the popped line) — the callers inject THIS text and pop
+    the whole line, so only a single-statement line qualifies.
 
     redis-0013's wf trace: the model's merge carried cliSwitchProto's
     prototype inside a function (storage-class error at round 0); two
@@ -11399,17 +11511,46 @@ def find_misplaced_declaration(
     masked = _mask_strings_and_comments(buffer, "c")
     mlines = masked.split("\n")
     lines = buffer.split("\n")
-    sym_pat = _re.compile(rf"\b{_re.escape(symbol)}\b")
+    # RR40-11: a DECLARATION shape — a type/storage word directly
+    # before the symbol (`int foo(`, `static void foo(`). The old
+    # `symbol ... ( ... ;` test matched any CALL statement
+    # (`foo(ctx);`), and the caller POPS the returned line: the call
+    # was deleted from its body and injected at file scope. The
+    # statement keywords that can lead a call never count as a type
+    # (`return foo(x);`).
+    decl_pat = _re.compile(rf"\b([A-Za-z_]\w*)[\s*&]+{_re.escape(symbol)}\s*\(")
+    # the diagnostic's own position (the LAST path:line:col before the
+    # message — an include-chain preamble precedes it) wins among
+    # several in-body declarations
+    diag_idx = None
+    for _lm in _re.finditer(r":(\d+):\d+:", error_text[:m.start()]):
+        diag_idx = int(_lm.group(1)) - 1
     depth = 0
+    first_hit = None
     for i, mline in enumerate(mlines):
-        s = lines[i].strip()
-        if s.startswith("#"):
+        if lines[i].strip().startswith("#"):
             continue
-        if depth > 0 and s.endswith(";") and sym_pat.search(s) and "(" in s:
-            # A declaration of the symbol at non-file scope.
-            return i, s
+        # the termination reads the MASKED line too — a trailing
+        # comment (`int f(void);  /* note */`) hid the ';' from the
+        # raw test; the returned text is the raw declaration through
+        # its ';' (the mask is length-preserving), comment-free, so
+        # the callers' injector accepts it
+        _end = len(mline.rstrip())
+        # one statement per line only: the callers pop the WHOLE line,
+        # so `int a; int helper(void);` would delete the legitimate
+        # `int a;` with it — such a line is declined (fail-safe)
+        if (depth > 0 and mline[:_end].endswith(";")
+                and mline[:_end].count(";") == 1):
+            dm = decl_pat.search(mline)
+            if dm is not None and dm.group(1) not in _NON_DECL_KEYWORDS:
+                # A declaration of the symbol at non-file scope.
+                s = lines[i][:_end].strip()
+                if i == diag_idx:
+                    return i, s
+                if first_hit is None:
+                    first_hit = (i, s)
         depth += mline.count("{") - mline.count("}")
-    return None
+    return first_hit
 
 
 # ---------------------------------------------------------------------------

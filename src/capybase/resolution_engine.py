@@ -1704,7 +1704,11 @@ def _fit_to_budget(
         structural_anchor + siblings_block + deps + few_shot
         + primary_text + history + obligations + commit_intent
         + near_miss_block)
-    _budget_total = budget.available - overhead - essential
+    # RR40-06 (review): the compaction gate shares the cascade's cap —
+    # without the skeleton deduction the finer-grained compaction was
+    # skipped in the band the skeleton occupies and the cascade dropped
+    # whole sections instead
+    _budget_total = available_for_augmentation
     if _aug_total > _budget_total:
         _before = _aug_total
         structural_anchor = _compact_context_text(
@@ -2074,8 +2078,16 @@ def _resolve_prompt_parts(
     # never rendered into data_block (born dead, b9fb65b) — it inflated the
     # never-trimmed "essential" estimate with text the model never saw.
     # Removed; re-add BEHIND the hint block's render if ever wanted.
+    # RR40-06 (review): func_ctx and src_block render into the data
+    # block untrimmed (both self-bounded: ±3 lines / ~300 tokens) but
+    # sat in NO budget term — the same unaccounted-section breach the
+    # skeleton had; so did data_block's own render glue (the context
+    # heading and its separators). Accounting only: the render order
+    # is data_block's.
     sides_text = (
+        f"{func_ctx}{src_block}"
         f"{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}{_sides}"
+        "Surrounding file context:\n\n\n"
     )
     anchor_t, siblings_t, deps_t, few_shot_t, primary_t, history_t, obls_t, intent_t, nm_t, trims, skeleton_block = _fit_to_budget(
         budget=budget,

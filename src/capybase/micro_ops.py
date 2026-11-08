@@ -47,10 +47,16 @@ def _micro_extract_brace_block(
             break
     if open_idx is None:
         return None
+    # RR40-37: the depth walk counts MASKED braces — a `// {` comment
+    # or a brace in a string literal held depth above zero past the
+    # block's own closer and the span swallowed the functions below
+    # (the delete then excised them).
+    from capybase.verification import _mask_strings_and_comments
+    _masked = _mask_strings_and_comments("\n".join(lines), "c").split("\n")
     depth = 0
     close_idx = None
     for j in range(open_idx, n):
-        depth += lines[j].count("{") - lines[j].count("}")
+        depth += _masked[j].count("{") - _masked[j].count("}")
         if depth <= 0:
             close_idx = j
             break
@@ -215,8 +221,11 @@ def _try_signature_injection(
         extract_signature_gaps, find_declaration_lines, inject_declaration,
         undeclared_progress,
     )
+    # RR40-37: a raw string failure (or a None message) crashed the
+    # pass with AttributeError — the RR40-24 coercion.
     gaps = extract_signature_gaps(
-        [f.message for f in hard_failures], target_path)
+        [str(getattr(f, "message", f) or "") for f in hard_failures],
+        target_path)
     out = buffer
     injected = 0
     applied: list[tuple[str, str]] = []

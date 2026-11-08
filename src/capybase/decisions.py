@@ -841,6 +841,11 @@ class CachedClient:
         if refusal is not None:
             return DecisionOutcome(
                 ok=False, error=refusal, question=question)
+        # RR40-08: an EXCEPTION does not release the probe — the client
+        # may have touched the wire before raising (a custom transport, a
+        # post-wire event hook), and releasing would re-admit a probe per
+        # ask (the flood). The flight's admission deadline bounds it to
+        # one cooldown. Only a returned attempts == 0 proves no wire.
         out = self.inner.ask(question)
         # RR4-23: a LOCAL refusal never reached the transport layer —
         # the inner client's guard checks (empty/bounded options,
@@ -859,6 +864,10 @@ class CachedClient:
                 transport_failed=(
                     outcome_class(out) == OUTCOME_UNINFORMED),
                 wall=out.latency_ms / 1000.0)
+        else:
+            # RR40-08: a locally refused probe proved nothing about the
+            # endpoint — the next ask probes at once
+            self.budget.release_probe()
         if out.ok:
             self._cache[key] = out
         return out
@@ -993,6 +1002,26 @@ class Budget:
         self.breaker_open = False
         self.breaker_opened_at: float | None = None
         self.wall_spent = 0.0
+        # RR40-08: the half-open probe is SINGLE-FLIGHT — without the
+        # flag every concurrent ask slipping past the elapsed check
+        # flooded the down endpoint; and a probe whose caller died
+        # before any wire tick must not wedge the circuit open
+        # forever, so the admission deadline bounds the flight.
+        self._probe_in_flight = False
+        self._probe_admitted_at: float | None = None
+        self._probe_prev_opened_at: float | None = None
+
+    def release_probe(self) -> None:
+        """RR40-08: the admitted probe never reached the wire (a local
+        refusal — the client returned attempts == 0): it proved nothing
+        about the endpoint. Restore the pre-admission cooldown clock and
+        clear the flight so the NEXT ask probes at once (without this
+        the circuit stayed shut a full cooldown). No-op outside a
+        flight."""
+        if self._probe_in_flight:
+            self._probe_in_flight = False
+            self._probe_admitted_at = None
+            self.breaker_opened_at = self._probe_prev_opened_at
 
     def _tick(self, unit_key: str, transport_failed: bool,
               wall: float) -> None:
@@ -1000,6 +1029,9 @@ class Budget:
         breaker — a rejecting endpoint is an answer-quality problem
         (calibration/REJECTED territory), not an availability problem;
         it must not trip the availability breaker."""
+        # RR40-08: any accounted wire ask settles the probe flight
+        self._probe_in_flight = False
+        self._probe_admitted_at = None
         self.session_asks += 1
         self.unit_asks[unit_key] = self.unit_asks.get(unit_key, 0) + 1
         self.wall_spent += wall
@@ -1021,13 +1053,26 @@ class Budget:
         could never heal (healing needs a success tick), so a transient
         outage would kill decisions for the whole session. After the
         cooldown, ONE ask passes as the probe — success closes the
-        breaker, failure re-arms the cooldown clock.
+        breaker, failure re-arms the cooldown clock. Single-flight under
+        the module's sequential-ask contract (one ask in flight —
+        RR19-66); a zero cooldown admits every ask by configuration.
         """
+        admit_probe = False
         if self.breaker_open:
-            elapsed = time.monotonic() - (self.breaker_opened_at or 0.0)
+            now = time.monotonic()
+            elapsed = now - (self.breaker_opened_at or 0.0)
             if elapsed < self.breaker_cooldown_seconds:
                 return "budget:circuit_open"
-            # cooldown elapsed: this ask is the half-open probe
+            if self._probe_in_flight:
+                # one probe at a time; a flight older than a cooldown
+                # is a wedged caller (died before any tick) — release
+                # the barrier and admit a fresh probe rather than
+                # holding the circuit open forever
+                if (self._probe_admitted_at is not None
+                        and now - self._probe_admitted_at
+                        < self.breaker_cooldown_seconds):
+                    return "budget:circuit_open"
+            admit_probe = True
         if self.session_asks >= self.questions_per_session:
             return "budget:session_questions_exhausted"
         # RR15-28: "session" is the GLOBAL fallback key, not a conflict
@@ -1040,6 +1085,16 @@ class Budget:
             return "budget:unit_questions_exhausted"
         if self.wall_spent >= self.ask_wall_seconds:
             return "budget:ask_wall_exhausted"
+        if admit_probe:
+            # cooldown elapsed: this ask is the half-open probe —
+            # single-flight, and the cooldown clock RE-ARMS so the next
+            # ask cannot slip in behind it. Admitted only AFTER every
+            # other gate passed: an ask refused by the question/wall
+            # budget must never hold the flight.
+            self._probe_prev_opened_at = self.breaker_opened_at
+            self._probe_in_flight = True
+            self._probe_admitted_at = now
+            self.breaker_opened_at = now
         return None
 
 

@@ -660,10 +660,185 @@ def _escape_code_quotes(raw: str) -> str:
     def _escape_inner(m: re.Match) -> str:
         inner = m.group(2)
         # Protect already-escaped quotes, escape bare ones, then restore.
+        # (Known corner, unchanged by RR40-15: a literal NUL in the code
+        # collides with the sentinel, and an escaped backslash before a
+        # bare quote — `\\"` — reads as an escaped quote.)
         inner = inner.replace('\\"', '\x00').replace('"', '\\"').replace('\x00', '\\"')
         return m.group(1) + inner + m.group(3)
 
-    return pattern.sub(_escape_inner, raw)
+    first = pattern.sub(_escape_inner, raw)
+    # RR40-15: the non-greedy body closes each field at the FIRST `",`
+    # / `"}` — the comma of an inner call argument (`printf("x", v);`)
+    # ended the field early, and json-repair then "salvaged" the
+    # TRUNCATED code as a successful parse. The first pass stands
+    # whenever its result decodes; otherwise the fields' closers are
+    # searched among STRUCTURAL candidates only — a quote followed by
+    # the outer object's next key (`, "explanation":`) or its `}` —
+    # and every assignment the bounded search reaches is verified by
+    # decoding the object that carries the code fields. Among the
+    # decodable ones the MOST decoded keys wins (a premature closer
+    # swallows real keys into a value) — less one per value drawn
+    # INSIDE a code string literal (code holding `{"a": "x", "reason":
+    # "y"}` read its fake `reason` key as real: the fragments it splits
+    # into, `...{"a": "x` and `y"}`, carry an ODD count of unescaped
+    # quotes, where genuine code — a statement or a hunk fragment alike
+    # — closes its literals) — then the longest first code field. A
+    # response no assignment decodes keeps the first pass — today's
+    # output. Depth-first over an explicit stack: a long `changes`
+    # array nests one level per field, past the interpreter's
+    # recursion limit.
+    opener = re.compile(rf'"(?:{fields})"\s*:\s*"')
+    if _code_fields_decode(first, opener) is not None:
+        return first
+    closer = re.compile(
+        r'(?<!\\)"(?=\s*(?:,\s*"[^"\\\n]{1,64}"\s*:|\}))')
+    # a closer whose `}` is followed by more JSON structure (or the end)
+    # is STRUCTURAL; one whose `}` is followed by code (`printf("}", x)`
+    # — the `}` was a string's content) is tried only after every
+    # structural candidate: in a long array of bare-quoted fields the
+    # first-found closer is wrong at EVERY field, and first-found order
+    # needed 2^fields leaves to reach the true assignment
+    strong = re.compile(r'\s*(?:,|\}\s*(?:[,\]}]|```|\Z))')
+
+    def _ordered(start: int):
+        weak = []
+        for c in closer.finditer(raw, start):
+            if strong.match(raw, c.end()):
+                yield c
+            else:
+                weak.append(c)
+        yield from weak
+
+    budget = 128
+    best: list = []  # [((keys - split_values, first_len), doc)]
+    frames: list = []
+
+    def _enter(pos: int, parts: list[str], first_len: int,
+               tails: int) -> None:
+        nonlocal budget
+        m = opener.search(raw, pos)
+        if m is None:
+            budget -= 1
+            doc = "".join(parts) + raw[pos:]
+            keys = _code_fields_decode(doc, opener)
+            if keys is not None:
+                score = (keys - tails, first_len)
+                if not best or score > best[0][0]:
+                    best[:] = [(score, doc)]
+            return
+        frames.append((pos, m.end(), parts, first_len, tails,
+                       _ordered(m.end())))
+
+    _enter(0, [], 0, 0)
+    while frames and budget > 0:
+        pos, start, parts, first_len, tails, it = frames[-1]
+        c = next(it, None)
+        if c is None:
+            frames.pop()
+            continue
+        value = raw[start:c.start()]
+        inner = value.replace('\\"', '\x00').replace(
+            '"', '\\"').replace('\x00', '\\"')
+        _enter(c.start(), parts + [raw[pos:start], inner],
+               first_len if parts else c.start() - start,
+               tails + _split_value(value))
+    return best[0][1] if best else first
+
+
+def _split_value(value: str) -> int:
+    """1 when ``value`` holds an ODD number of double quotes OUTSIDE
+    same-line single-quoted spans — a field boundary drawn inside a code
+    string literal (RR40-15's fake-key reading); 0 otherwise. The
+    single-quoted spans are char literals and single-quoted strings
+    (`'"'`, `'say "hi'`): a quote inside them is content — counted raw,
+    two adjacent edits carrying `'"'` scored as split halves and the
+    swallow parse (one field eating the next) won. An apostrophe with no
+    closer on its line (`don't`) is plain text. (The first review's form
+    — a value closing a bracket it never opened, right after a quote —
+    was string-blind and fired on correct `printf("}");`.)"""
+    n = 0
+    k = 0
+    size = len(value)
+    while k < size:
+        ch = value[k]
+        if ch == "\\":
+            k += 2
+            continue
+        if ch == '"':
+            n += 1
+            k += 1
+            # a double-quoted string: apostrophes inside are content
+            while k < size and value[k] != '"':
+                k += 2 if value[k] == "\\" else 1
+            if k < size:
+                n += 1
+                k += 1
+            continue
+        if ch == "'":
+            j = k + 1
+            while j < size and value[j] not in "'\n":
+                j += 2 if value[j] == "\\" else 1
+            if j < size and value[j] == "'":
+                k = j + 1  # a same-line single-quoted span: skip it
+                continue
+        k += 1
+    return n & 1
+
+
+def _code_fields_decode(doc: str, opener: "re.Pattern[str]") -> int | None:
+    """RR40-15's verifier: the decoded key count (every object, every
+    nesting level) when the document's top-level JSON objects decode
+    with every code field's opener inside one of them — raw control
+    characters tolerated (the escaper owns QUOTES; raw newlines are
+    the repair tier's), duplicate keys refused (a model never repeats
+    one; a premature closer mints them) — and no DANGLING closer in
+    the text between/after them: a premature field closer ends its
+    object early and leaves the object's real `}` unmatched there
+    (`;\nint n = 2;"}`), while prose, a fence, or a second object stay
+    balanced. None otherwise."""
+    positions = [m.start() for m in opener.finditer(doc)]
+    if not positions:
+        return None
+    n_keys = [0]
+
+    def _pairs(pairs: list) -> dict:
+        if len({k for k, _v in pairs}) != len(pairs):
+            raise ValueError("duplicate key")
+        n_keys[0] += len(pairs)
+        return dict(pairs)
+
+    decoder = json.JSONDecoder(strict=False, object_pairs_hook=_pairs)
+    spans: list[tuple[int, int]] = []
+    total = 0
+    i = 0
+    while True:
+        j = doc.find("{", i)
+        if j == -1:
+            break
+        n_keys[0] = 0
+        try:
+            obj, end = decoder.raw_decode(doc, j)
+        except ValueError:
+            i = j + 1
+            continue
+        if isinstance(obj, dict):
+            spans.append((j, end))
+            total += n_keys[0]
+        i = end
+    if not all(any(a <= p < b for a, b in spans) for p in positions):
+        return None
+    depth = 0
+    prev = 0
+    for a, b in spans + [(len(doc), len(doc))]:
+        for ch in doc[prev:a]:
+            if ch in "{[":
+                depth += 1
+            elif ch in "}]":
+                depth -= 1
+                if depth < 0:
+                    return None
+        prev = b
+    return total
 
 
 def _as_dict(data: object, warnings: list[str]) -> tuple[dict, list[str]]:

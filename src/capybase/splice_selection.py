@@ -281,8 +281,12 @@ def materialize(
             if prev["side"] == c["side"] and c["index"] == prev["index"] + 1:
                 # The join contributes one newline on each side of this
                 # piece, so an empty piece already yields one blank line;
-                # extra blanks go here verbatim.
-                out.append(_sep_piece(c))
+                # extra blanks go here verbatim. RR40-27: a CONTIGUOUS
+                # pair (blanks_before == 0) gets NO piece — the empty
+                # piece itself is the one-blank separator, so appending
+                # it spliced a blank line between adjacent statements.
+                if c["blanks_before"] > 0:
+                    out.append(_sep_piece(c))
         out.append("\n".join(c["lines"]))
         emitted.append(c)
 

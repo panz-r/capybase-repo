@@ -326,6 +326,16 @@ class GitBackend:
         ``refs/heads/main``); EMPTY when the spelling is not a ref
         (a peeled oid, a commit expression — RR33-35's alias gate
         distinguishes branch aliases from the up-to-date no-op)."""
+        # RR40-30: a DASHED spelling parsed as a rev-parse flag
+        # (`--all` printed every ref) — refused at the door. A short
+        # dashed spelling cannot resolve anyway (porcelain refuses
+        # `-name` branches; a plumbing-made refs/heads/-x echoes back
+        # unresolved), while its full spelling (refs/heads/-x) starts
+        # with 'r' and still resolves. NOT `--`: for rev-parse that
+        # separator starts PATHS and the ref was echoed back
+        # unresolved ('--\nmain', probed) for every spelling.
+        if str(ref).startswith("-"):
+            return ""
         res = self._run(
             ["rev-parse", "--symbolic-full-name", ref],
             what="rev-parse --symbolic-full-name")
@@ -830,7 +840,9 @@ class GitBackend:
             # (found live: the resolver staged its merge and the loop
             # still saw the path unmerged)
             for path in snap:
-                self._run_ok(["update-index", "--force-remove", path],
+                # RR40-14: '--' — a dashed path ('-v') parsed as a flag
+                # and the restore failed for exactly that path
+                self._run_ok(["update-index", "--force-remove", "--", path],
                              what="update-index --force-remove")
             # RR23-07: protocol parity — the records were CAPTURED with
             # ls-files -z (raw, un-C-quoted paths; a literal newline in
@@ -839,8 +851,15 @@ class GitBackend:
             # path across two records and update-index rejected the
             # stream (probe pre-fix: restore_unmerged -> False), and
             # the raw unquoted form is only unambiguous under -z.
+            # RR40-21: a snapshot with NO index records (worktree-only
+            # conflicts) replayed a lone NUL — update-index answers
+            # `fatal: malformed index info` (128) and the restore
+            # failed end-to-end (probed). Nothing to replay, nothing
+            # to ask of the index.
             payload = "\0".join(
                 rec for _wt, recs in snap.values() for rec in recs)
+            if not payload:
+                return exact
             self._run_ok(
                 ["update-index", "-z", "--index-info"],
                 what="update-index --index-info",

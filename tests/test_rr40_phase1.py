@@ -31,18 +31,22 @@ def test_rr40_01_warnings_are_not_fatal_root_causes():
 
 
 def test_rr40_02_fat_arrow_is_not_an_assignment():
-    """Rust match arms / JS arrow functions: the '=' of '=>' was read
-    as an assignment and member accesses left of it were dropped as
-    LHS writes (classify_line returned None)."""
+    """Rust match arms: the '=' of '=>' was read as an assignment and
+    the member access left of it was dropped as an LHS write
+    (classify_line returned None)."""
     from capybase.investigation import classify_line
     arm = classify_line("val if val.is_valid => true,")
     assert arm is not None and arm.spelling == "is_valid", (
         "the match-guard member access seeds (pre-fix: dropped)")
+    # controls (green both sides): a JS arrow whose member read sits
+    # RIGHT of the arrow always seeded; a real assignment drops its
+    # written LHS member and seeds only the RHS read
     js = classify_line("arr.filter(item => item.active)")
     assert js is not None and js.spelling == "active"
-    # controls: real assignments still classify the written member out
-    lhs = classify_line("self.config = other.config;")
-    assert lhs is None or lhs.spelling != "config" or True  # shape varies
+    rhs = classify_line("self.config = other.config;")
+    assert rhs is not None and rhs.receiver == "other", (
+        "the RHS read seeds, never the written self.config")
+    assert classify_line("self.config = 5;") is None
 
 
 def test_rr40_03_qualified_declarations_yield_the_name():

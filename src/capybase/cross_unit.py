@@ -129,6 +129,65 @@ _RUST_FN_DEF_RE = re.compile(
 
 _FREE_CALL_RE = re.compile(r"(?<![.\w:>:])([A-Za-z_]\w*)[ \t]*\(")
 
+# RR40-31: a method receiver — self in any of Rust's borrowed/mutable
+# forms (an optional lifetime rides the reference); outer attributes
+# are stripped first (_strip_outer_attrs).
+_RUST_RECEIVER_RE = re.compile(
+    r"^(?:(?:mut\s+)?self\b|&(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?self\b)")
+
+def _first_param(params: str) -> str:
+    """The first TOP-LEVEL parameter of a raw list — a comma inside an
+    attribute (`#[cfg(any(unix, windows))] self`), generics, or a string
+    belongs to its parameter (RR40-31: a raw split cut the receiver's
+    attribute in half and the method read as a free fn)."""
+    depth = 0
+    in_str = False
+    prev = ""
+    for k, ch in enumerate(params):
+        if in_str:
+            if ch == '"' and prev != "\\":
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "([{<":
+            depth += 1
+        elif ch in ")]}>":
+            depth = max(0, depth - 1)
+        elif ch == "," and depth == 0:
+            return params[:k].strip()
+        prev = ch
+    return params.strip()
+
+
+def _strip_outer_attrs(param: str) -> str:
+    """``param`` without its leading outer attributes (``#[...]``,
+    bracket-balanced and string-aware: `#[doc = "x[0]"]`)."""
+    s = param.lstrip()
+    while s.startswith("#["):
+        depth = 0
+        in_str = False
+        prev = ""
+        end = -1
+        for k, ch in enumerate(s):
+            if in_str:
+                if ch == '"' and prev != "\\":
+                    in_str = False
+            elif ch == '"':
+                in_str = True
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    end = k
+                    break
+            prev = ch
+        if end < 0:
+            return s
+        s = s[end + 1:].lstrip()
+    return s
+
+
 def _top_level_list_count(text: str, open_pos: int) -> tuple[int, int]:
     """Count the top-level elements of the ``(...)`` list opening at
     ``text[open_pos]``. Returns ``(count, close_pos)`` — count is
@@ -224,8 +283,18 @@ def _scan_fn_definitions(text: str) -> list[tuple[str, int, int]]:
         if i >= n or text[i] != "(":
             continue  # not a fn definition shape we can count
         params, _close = _top_level_list_count(text, i)
-        if params >= 0:
-            out.append((m.group(1), params, text.count("\n", 0, m.start())))
+        if params < 0:
+            continue
+        # RR40-31: a receiver-first parameter list is a METHOD — out
+        # of the free-call scope _scan_free_calls defines (a plain
+        # `name(...)` call never targets it). Recording it keyed the
+        # def map with the receiver-counted arity and a free call to a
+        # same-named free function flagged a spurious mismatch (and
+        # the reconciliation swapped a valid resolution).
+        if _RUST_RECEIVER_RE.match(
+                _strip_outer_attrs(_first_param(text[i + 1:_close]))):
+            continue
+        out.append((m.group(1), params, text.count("\n", 0, m.start())))
     return out
 
 def _scan_free_calls(text: str) -> list[tuple[str, int, int]]:

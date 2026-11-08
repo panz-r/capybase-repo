@@ -2791,10 +2791,14 @@ def _enrich_structural(
         from capybase.adapters import structural
     except Exception:  # noqa: BLE001
         return
-    # RR39-35: computed ONCE — the blanked worktree is grid-identical
-    # to the worktree marker_span indexes (markers comment out
-    # line-for-line) and parseable by construction.
-    _wt_blanked = _blank_markers(worktree_text, None)
+    # RR39-35: the blanked worktree is grid-identical to the worktree
+    # marker_span indexes (markers comment out line-for-line) and
+    # parseable by construction. RR40-19: blanked in the UNIT'S
+    # language (memoized per language) — the language=None '#'
+    # blanking was harmless to tree-sitter's recovery but its lines
+    # rode enclosing_node_text into the prompts ('# conflict-marker'
+    # is attribute syntax in Rust, a stray directive in C).
+    _wt_blanked_by_lang: dict[str, str] = {}
     for unit in units:
         lang = unit.language
         if lang is None or lang not in cfg.languages:
@@ -2803,6 +2807,10 @@ def _enrich_structural(
             continue
         if unit.marker_span is None:
             continue
+        _wt_blanked = _wt_blanked_by_lang.get(lang)
+        if _wt_blanked is None:
+            _wt_blanked = _wt_blanked_by_lang[lang] = _blank_markers(
+                worktree_text, lang)
         # RR39-35: the enclosing-node grid — marker_span indexes the
         # WORKTREE, and base_text diverges from it by the accumulated
         # width of every earlier marker block, so every unit after the
@@ -2810,12 +2818,8 @@ def _enrich_structural(
         # "same line layout outside the conflict" premise holds only
         # for the first block). Resolve on the MARKER-BLANKED
         # worktree: line-for-line identical to the grid marker_span
-        # indexes, and structurally clean for tree-sitter's error
-        # recovery (the blanker runs language=None — '#' lines — while
-        # the fingerprint half blanks with the real language; '//'
-        # comment languages absorb the '#' lines as errors, probed
-        # harmless under recovery, RR39-35)
-        # half's own substrate).
+        # indexes, and structurally clean (the unit's own comment
+        # syntax — the fingerprint half's substrate, RR40-19).
         node = structural.enclosing_node(
             _wt_blanked, unit.marker_span, lang)
         if node is not None:
@@ -2859,7 +2863,7 @@ def _enrich_structural(
         # also blanked) should match. Using BASE directly would never match
         # because BASE has no markers at all, so its node structure differs
         # from the marker-blanked worktree at every conflict position.
-        blanked_worktree = _blank_markers(worktree_text, lang)
+        blanked_worktree = _wt_blanked
         fp_outside, _ = structural.fingerprint_region(
             blanked_worktree, lang, unit.marker_span
         )

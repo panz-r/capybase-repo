@@ -168,6 +168,13 @@ def _remove_duplicate_function_blocks(
     if not text or not fn_names:
         return None
     lines = text.split("\n")
+    # RR40-34: the brace walk counts MASKED braces — a '}' inside a
+    # string literal (printf("}\n")) closed the block early and the
+    # excision amputated the function mid-body; a '{' in a comment
+    # held depth open past the closer and swallowed the functions
+    # below (the length-preserving mask keeps the line grid).
+    from capybase.verification import _mask_strings_and_comments
+    masked = _mask_strings_and_comments(text, "c").split("\n")
     removals: list[tuple[int, int]] = []  # (start, end_inclusive)
     for target in fn_names:
         # RR29-30: word-boundary signature match — the raw substring
@@ -208,7 +215,7 @@ def _remove_duplicate_function_blocks(
             found_open = False
             end = i
             for j in range(i, len(lines)):
-                for ch in lines[j]:
+                for ch in masked[j]:
                     if ch == "{":
                         depth += 1
                         found_open = True
@@ -295,6 +302,9 @@ def _remove_duplicate_type_blocks(text: str, names: set[str]) -> str | None:
     if not text or not names:
         return None
     lines = text.split("\n")
+    # RR40-34: masked braces (the function sibling's comment)
+    from capybase.verification import _mask_strings_and_comments
+    masked = _mask_strings_and_comments(text, "c").split("\n")
     out: list[str] = []
     i = 0
     removed = 0
@@ -320,8 +330,8 @@ def _remove_duplicate_type_blocks(text: str, names: set[str]) -> str | None:
             seen_open = False
             start = i
             while i < len(lines):
-                depth += lines[i].count("{") - lines[i].count("}")
-                seen_open = seen_open or "{" in lines[i]
+                depth += masked[i].count("{") - masked[i].count("}")
+                seen_open = seen_open or "{" in masked[i]
                 i += 1
                 if seen_open and depth <= 0:
                     break

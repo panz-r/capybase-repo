@@ -625,6 +625,9 @@ def _add_separate_use_line(
     Used when the destination is a separate ``use PATH::X;`` (not a brace
     group) or when merging into the group isn't possible. Returns
     (new_full_text, list_of_added_line_texts) or None on failure.
+    The production codec uses only ``added`` (it splices with its own
+    file-eol leg); ``new_full_text`` is the helper's contract for direct
+    callers (RR40-12's no-fusion and terminator laws hold for it).
     """
     parsed = _parse_visibility_and_attrs(dest_line)
     if parsed is None:
@@ -645,6 +648,17 @@ def _add_separate_use_line(
             break
     if dest_idx is None:
         return None
+    # RR40-12: the added lines ride the DESTINATION's own terminator —
+    # a hardcoded "\n" spliced bare-LF lines into a CRLF file (mixed
+    # endings shipped as the merge).
+    _dest_cell = lines[dest_idx]
+    _dest_ending = _dest_cell[len(_dest_cell.rstrip("\r\n")):]
+    # an UNTERMINATED destination (the file's last line, no trailing
+    # newline): the separator LEADS each added line in the file's own
+    # convention — appended after it, the first added line fused onto
+    # the destination (RR16-20's no-fusion law) — and the file keeps its
+    # no-trailing-newline shape
+    _lead = "" if _dest_ending else file_eol(full_text)
     added: list[str] = []
     new_lines: list[str] = []
     for leaf in to_add:
@@ -658,8 +672,8 @@ def _add_separate_use_line(
         # RR-N-65: the leaf's BINDING rides the added line — the shared
         # tail law renders ``as <alias>`` for renames (the old manual
         # construction stripped the alias and imported the WRONG symbol).
-        line_text = f"{head}use {_leaf_full_tail(leaf)};\n"
-        added.append(line_text.rstrip("\n"))
+        line_text = f"{_lead}{head}use {_leaf_full_tail(leaf)};{_dest_ending}"
+        added.append(line_text.strip("\r\n"))
         new_lines.append(line_text)
     # Insert AFTER the destination line (imports cluster together).
     out = lines[:dest_idx + 1] + new_lines + lines[dest_idx + 1:]

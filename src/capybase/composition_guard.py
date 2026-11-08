@@ -146,7 +146,7 @@ def _wholesale_side_buffer(accepted, side: str) -> str | None:
 
 
 def composition_fallback(
-    buffer: str, accepted, era_vote,
+    buffer: str, accepted, era_vote, *, model_id: str | None = None,
 ) -> tuple[str | None, str, dict] | None:
     """R30-F1: (replacement_buffer_or_None, event_name, event_payload)
     when the both-sides-lossy composition guard fires; None when it
@@ -159,6 +159,26 @@ def composition_fallback(
     if not any(str(getattr(c, "model_name", "") or "") == "structural"
                for _u, c in accepted):
         return None  # model merges and pure takes are not this class
+    # RR40-09: the structural leg asked only that SOME unit be
+    # structural, so a MIXED file (model merges plus one trivial
+    # structural resolution) fired and the wholesale side replaced
+    # EVERY unit, wiping the model's merges. Any model-produced
+    # candidate exempts the file: the configured model id (the RR30-30
+    # model seat) or an LLM provenance under the shared module law
+    # (provenance.LLM_PROVENANCES, base-decomposed — model_decomposed,
+    # micro_patch_repair and llm_whole_file_region carry mechanism
+    # model_names the id test cannot see). Takes stay in the designed
+    # class (the R31 victim composes a take with structural units).
+    from capybase.provenance import LLM_PROVENANCES, base_provenance
+
+    def _model_made(c) -> bool:
+        if model_id and str(getattr(c, "model_name", "") or "") == model_id:
+            return True
+        prov = str(getattr(c, "provenance", "") or "")
+        return prov in LLM_PROVENANCES or base_provenance(prov) in LLM_PROVENANCES
+
+    if any(_model_made(c) for _u, c in accepted):
+        return None
     keeps = _side_keep_ratios(buffer, accepted)
     if keeps is None or keeps[0] >= _LOSSY_BAR or keeps[1] >= _LOSSY_BAR:
         return None

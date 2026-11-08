@@ -266,6 +266,12 @@ def _removed_regions(base: str, ours: str) -> list[tuple[int, int, list[str]]]:
     return regions
 
 
+def _ws_norm(ln: str) -> str:
+    # token-preserving: runs collapse to ONE space (RR16-15's calibrated
+    # form) — a fused join would equate `return x` with `returnx`
+    return " ".join(ln.split())
+
+
 def _coverage_against(block_lines: list[str], result_lines: list[str]) -> float:
     """Fraction of ``block_lines`` that reappears contiguously in ``result``.
 
@@ -273,9 +279,23 @@ def _coverage_against(block_lines: list[str], result_lines: list[str]) -> float:
     deleted block survives in ``result``. A coverage near 1.0 means the block
     is back whole; near 0.0 means it stayed deleted. This is robust to the
     block appearing anywhere in ``result`` and to unrelated surrounding context.
+
+    RR40-28: lines compare WHITESPACE-NORMALIZED — a deleted block
+    resurrected RE-INDENTED (moved into a nested scope) matched zero
+    lines exactly and slipped past the scanner. ONE equality serves all
+    three legs (the result coverage, RR32-11's surviving-twin check, the
+    history-stability walk): normalizing only the result leg read a
+    re-indented MOVE on the deleting side, and a deletion whose
+    re-indented twin survives, as resurrections of correct merges
+    (probed — the review pass's split form flagged both). A deleted copy
+    resurrected while a re-indented twin survives is RR32-11's own
+    documented blind spot (the sum is position-blind: it cannot tell the
+    resurrected copy from the twin) — skipped like an exact twin.
     """
     if not block_lines:
         return 0.0
+    block_lines = [_ws_norm(ln) for ln in block_lines]
+    result_lines = [_ws_norm(ln) for ln in result_lines]
     matcher = line_matcher(block_lines, result_lines)
     # RR16-15 DISPOSITION (reverted after the gate): the SUM semantics
     # is the metric's deliberate design — WOVEN resurrection (the

@@ -55,6 +55,7 @@ dependencies.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -721,7 +722,8 @@ def _resolve_structurally_core(
             # Convergent-addition merge: when both sides independently added the
             # same content (overlapping adds), keep one copy + append unique extras.
             # Covers the both_add shape where additions overlap but aren't disjoint.
-            merged = _try_convergent_addition_merge(base, current, replayed)
+            merged = _try_convergent_addition_merge(
+                base, current, replayed, language=unit.language)
             if merged is not None:
                 return StructuralResolution(rule="convergent_addition_merge", text=merged)
             merged = _try_directive_union(unit)
@@ -3670,19 +3672,148 @@ def _extract_definition_names(lines: list[str]) -> dict[str, str]:
 
 def _additions_have_same_name_conflict(
     cur_flat: list[str], rep_flat: list[str],
+    language: str | None = None,
 ) -> bool:
     """True when both sides' additions define a function with the same name but
-    different signature text — a signature conflict, not an additive merge."""
+    different signature text — a signature conflict, not an additive merge.
+
+    RR40-16: matching signatures are not matching DEFINITIONS — both
+    sides adding ``def helper():`` with divergent bodies passed the
+    signature compare (and Python's ``def`` never reached it: the
+    C-shaped extractor needs ``{``/``;``), and the merge emitted the
+    shared header with BOTH bodies under it. Each shared function's
+    whole body is compared too — per line whitespace-normalized but
+    otherwise literal, so two sides whose same function differs only in
+    a comment or docstring line DECLINE (the report's plain-strip
+    design; the LLM owns the merge — the safe direction)."""
     cur_defs = _extract_definition_names(cur_flat)
     rep_defs = _extract_definition_names(rep_flat)
     shared_names = set(cur_defs) & set(rep_defs)
     for name in shared_names:
         if cur_defs[name] != rep_defs[name]:
             return True  # same function name, different signatures
+    cur_bodies = _function_bodies(cur_flat, language)
+    rep_bodies = _function_bodies(rep_flat, language)
+    for name in set(cur_bodies) & set(rep_bodies):
+        if cur_bodies[name] != rep_bodies[name]:
+            return True  # same function, divergent implementations
     return False
 
 
-def _try_convergent_addition_merge(base: str, current: str, replayed: str) -> str | None:
+# RR40-16: keyword-introduced FUNCTION heads (containers — class,
+# struct, impl — are deliberately absent: two sides adding members
+# to one container is the union this merge exists for).
+_FUNCTION_HEAD_RE = re.compile(
+    r"^\s*(?:(?:pub(?:\s*\([^)]*\))?|async|export|static|inline|unsafe"
+    r"|const|extern(?:\s+\"[^\"]*\")?)\s+)*"
+    r"(?:def|fn|func|function)\s+([A-Za-z_]\w*)")
+
+
+# RR40-16 (review): the heads that open a CONTAINER — a method is
+# keyed by its container so same-named methods of DIFFERENT classes
+# (two sides each adding a class with its own __init__/new) are never
+# compared as one function.
+_CONTAINER_HEAD_RE = re.compile(
+    r"^\s*(?:(?:pub(?:\s*\([^)]*\))?|export|default|abstract|final"
+    r"|public|private|protected|static|unsafe|sealed|partial)\s+)*"
+    r"(?:class|struct|impl|trait|interface|namespace|mod|enum|union)\b")
+
+
+def _container_of(flat: list[str], i: int) -> str:
+    """The stripped head of the container enclosing ``flat[i]`` by
+    indentation ('' at top level or under a non-container line)."""
+    ind = len(flat[i]) - len(flat[i].lstrip())
+    if ind == 0:
+        return ""
+    for j in range(i - 1, -1, -1):
+        ln = flat[j]
+        if len(ln) - len(ln.lstrip()) < ind:
+            return ln.strip() if _CONTAINER_HEAD_RE.match(ln) else ""
+    return ""
+
+
+def _function_bodies(flat: list[str],
+                     language: str | None = None) -> dict[str, str]:
+    """(container, name) key -> the function's whole definition,
+    whitespace-normalized per line (indentation-insensitive). Keyword
+    heads (def/fn/func/function) plus the C-shaped signatures
+    ``_extract_definition_names`` finds. A brace-bodied head (ending
+    ``{``, or Allman ``{`` next) runs to its matching close over braces
+    MASKED in the unit's own language (a ``"}"`` literal must not end
+    the body; a Python ``# don't`` comment must not open a C char
+    literal and blank every later brace — the review pass's "c"-only
+    mask did); any other head (Python, a one-line C body) runs over the
+    more-indented lines after it. Bare ``;`` declarations carry no
+    implementation and are skipped. The key carries the enclosing
+    container's head and, for a repeated (container, name) — a nested
+    def sharing a top-level def's name — its occurrence index, so no
+    body is dropped from the comparison.
+
+    Residuals (decline-safe, the LLM owns them): a method whose
+    container line is NOT among the additions (a member added into an
+    existing class, a C++ out-of-class ``Alpha::reset()``, a Go receiver
+    method) keys by its bare name, so two sides adding same-named
+    members to DIFFERENT existing types still decline; C multi-char
+    constants (``'ab'``) can desync the C lexer's char state."""
+    from capybase.adapters.abstract_parser import detect_family
+    from capybase.verification import _mask_strings_and_comments
+    # The brace walk reads MASKED braces only where a lexer mode is the
+    # file's own: a code language (catalog family A/B) masks in its own
+    # rules; an unknown unit (None) masks as C, the seat's historical
+    # default. A prose/data language (markdown, yaml, toml, json, shell)
+    # counts RAW braces: a lone apostrophe in prose (`It's simple:`)
+    # opens an unterminated literal under EVERY lexer mode and blanks
+    # every later line — the review pass's masking ran C or Family-B
+    # rules over prose and lost every brace after the first apostrophe.
+    if language is None:
+        _mask_lang: str | None = "c"
+    elif detect_family(language) in ("A", "B"):
+        _mask_lang = language
+    else:
+        _mask_lang = None
+    masked = (_mask_strings_and_comments("\n".join(flat), _mask_lang)
+              .split("\n") if _mask_lang else list(flat))
+    c_heads = {sig: name
+               for name, sig in _extract_definition_names(flat).items()}
+    out: dict[str, str] = {}
+    for i, ln in enumerate(flat):
+        m = _FUNCTION_HEAD_RE.match(ln)
+        name = m.group(1) if m else c_heads.get(ln.strip())
+        if not name:
+            continue
+        base_key = f"{_container_of(flat, i)}\x00{name}"
+        key = base_key
+        n_seen = 1
+        while key in out:
+            n_seen += 1
+            key = f"{base_key}\x00{n_seen}"
+        stripped = ln.strip()
+        if stripped.endswith(";") and "{" not in stripped:
+            continue  # a bare declaration carries no implementation
+        body = [stripped]
+        nxt = flat[i + 1].strip() if i + 1 < len(flat) else ""
+        mhead = masked[i].rstrip()
+        if mhead.endswith("{") or nxt.startswith("{"):
+            depth = mhead.count("{") - mhead.count("}")
+            opened = "{" in mhead
+            for j in range(i + 1, len(flat)):
+                if opened and depth <= 0:
+                    break
+                body.append(flat[j].strip())
+                depth += masked[j].count("{") - masked[j].count("}")
+                opened = opened or "{" in masked[j]
+        elif not stripped.endswith(";"):
+            indent = len(ln) - len(ln.lstrip())
+            for ln2 in flat[i + 1:]:
+                if len(ln2) - len(ln2.lstrip()) <= indent:
+                    break
+                body.append(ln2.strip())
+        out[key] = "\n".join(body)
+    return out
+
+
+def _try_convergent_addition_merge(base: str, current: str, replayed: str,
+                                   language: str | None = None) -> str | None:
     """Merge when both sides added the same (or nearly the same) content.
 
     When both sides independently added identical lines relative to base, the
@@ -3718,7 +3849,7 @@ def _try_convergent_addition_merge(base: str, current: str, replayed: str) -> st
     # real definitions → duplicate_definition failure. Decline so the LLM
     # picks one. (The shared doc-comment lines create enough overlap for the
     # convergence threshold to pass, but the function bodies diverge.)
-    if _additions_have_same_name_conflict(cur_flat, rep_flat):
+    if _additions_have_same_name_conflict(cur_flat, rep_flat, language):
         return None
     # Build the merge: walk base, at each anchor emit current's additions
     # first, then replayed's additions not already covered. RR-N-40 — THE

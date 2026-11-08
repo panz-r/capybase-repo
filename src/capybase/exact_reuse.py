@@ -67,6 +67,13 @@ def _normalize_preimage(text: str) -> str:
              if text else [""])
     out = []
     for ln in lines:
+        # RR40-20: a whitespace-only line has no content to indent —
+        # the greedy lead kept "    " while a bare blank kept "", and
+        # the two preimages hashed apart (an exact-reuse miss on
+        # blank-line indentation alone)
+        if not ln.strip():
+            out.append("")
+            continue
         m = _LEAD_WS_RE.match(ln)
         lead, rest = m.group(1), m.group(2)
         out.append(lead + _WS_RUN_RE.sub(" ", rest.rstrip()))

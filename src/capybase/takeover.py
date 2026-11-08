@@ -101,8 +101,10 @@ def _hatch_share_terms(cand: str, cur: str, rep: str, whole_file: bool):
     correct rewrite class is the F2b false-positive fixture, and a
     legitimate rewrite need not carry every side line.
 
-    Returns (novelty, coverage | None). Empty sets are safe-pass
-    (1.0, None) — the bar declines, it never invents evidence.
+    Returns (novelty, coverage | None). An empty CANDIDATE is a
+    safe-pass (1.0, None) — the bar declines, it never invents
+    evidence. An empty UNION against a non-empty candidate is 0%
+    side-sourced (RR40-38) — never a pass.
     """
     _hc = {" ".join(x.split()) for x in (cand or "").splitlines()
            if x.strip()}
@@ -110,8 +112,16 @@ def _hatch_share_terms(cand: str, cur: str, rep: str, whole_file: bool):
             if x.strip()}
            | {" ".join(x.split()) for x in (rep or "").splitlines()
               if x.strip()})
-    if not _hc or not _hu:
-        return 1.0, None
+    if not _hc:
+        return 1.0, None  # an empty candidate: the bar declines
+    if not _hu:
+        # RR40-38: both sides empty (a both-deleted block) with a
+        # NON-empty candidate — 100% of the candidate's lines come
+        # from nowhere; the old (1.0, None) safe-pass scored it fully
+        # side-sourced. Unit-law hardening: the hatch's one consumer
+        # computes the terms only when BOTH sides carry content (the
+        # RR32-17 unknown-is-not-pass gate declines first).
+        return 0.0, (0.0 if whole_file else None)
     _inter = len(_hc & _hu)
     return _inter / len(_hc), (
         _inter / len(_hu) if whole_file else None)

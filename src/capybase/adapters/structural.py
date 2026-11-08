@@ -136,6 +136,7 @@ def _unit_to_entity(unit) -> Entity:
 
 _DECL_KEYWORDS = (
     "async def", "def", "class", "fn", "struct", "enum", "trait", "mod",
+    "function", "func",
 )
 
 
@@ -161,7 +162,8 @@ def declaration_name(signature: str | None) -> str | None:
     # context builder's enclosing-name exclusion never fired.
     _QUAL = re.compile(
         r"^(?:pub(?:\s*\([^)]*\))?|static|inline|extern"
-        r"(?:\s*\"[^\"]*\")?|unsafe|virtual|const)\s+")
+        r"(?:\s*\"[^\"]*\")?|unsafe|virtual|const|export|default|async"
+        r"|public|private|protected|constexpr|explicit|friend)\s+")
     while True:
         s2 = _QUAL.sub("", s, count=1)
         if s2 == s:
@@ -170,10 +172,11 @@ def declaration_name(signature: str | None) -> str | None:
     # the C return type is as name-hostile as a qualifier — 'static
     # void cleanup()' must yield 'cleanup', not 'void' (the same
     # exclusion-blinding harm); strip leading primitive types while
-    # an identifier FOLLOWS (the name itself).
+    # an identifier FOLLOWS (the name itself) — through a pointer or
+    # reference declarator too ('char *make()' -> 'make').
     _RTYPE = re.compile(
         r"^(?:void|int|char|long|short|float|double|unsigned|signed"
-        r"|bool|size_t|auto)\s+(?=[A-Za-z_])")
+        r"|bool|size_t|auto)(?:\s*[*&]+\s*|\s+)(?=[A-Za-z_])")
     while True:
         s2 = _RTYPE.sub("", s, count=1)
         if s2 == s:
@@ -183,6 +186,23 @@ def declaration_name(signature: str | None) -> str | None:
         if s.startswith(kw + " "):
             s = s[len(kw) + 1 :]
             break
+    # a Go method receiver precedes the name: func (r *T) Name(
+    if s.startswith("("):
+        s = re.sub(r"^\([^)]*\)\s*", "", s)
+    # a NON-primitive return type before a function name (std::string
+    # name(), Foo *make(), and struct foo *make() past the struct
+    # keyword): the name is the identifier that opens the parameters
+    # (`::` scopes the type; a lone `:` is a LABEL — `default:`/`retry:`
+    # statements never read as declarations; neither do the statement
+    # keywords)
+    _m = re.match(
+        r"^(?!(?:return|if|while|for|switch|else|elif|case|throw|new"
+        r"|delete|sizeof|do|goto|co_return|co_yield|co_await|await|yield"
+        r"|with|except|raise|assert)\b)"
+        r"[A-Za-z_](?:\w|::|<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)*"
+        r"(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*\(", s)
+    if _m:
+        return _m.group(1)
     name = ""
     for ch in s:
         if ch.isalnum() or ch == "_":

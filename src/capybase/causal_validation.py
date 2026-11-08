@@ -1001,7 +1001,10 @@ def parse_build_output(text: str, driver_tool: str = "generic",
         # severity="error"/ROLE_ROOT made classify_delta read a
         # benign warning as a NEW fatal failure (CANDIDATE_REGRESSION
         # on a passing candidate). Warnings are derivative nonfatals.
-        _is_warning = ln.strip().split(":", 1)[0].endswith("Warning")
+        # the class token _EXC_RE itself matched (colon OR whitespace
+        # after it — 'RuntimeWarning overflow' carries no colon)
+        _is_warning = re.match(
+            r"^[A-Za-z_][\w.]*Warning\b", ln.strip()) is not None
         diags.append((li, Diagnostic(
             tool="runtime", message=msg, symbol=sym, path=path,
             line=(_file[1] if _file else None),

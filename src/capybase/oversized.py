@@ -95,14 +95,8 @@ def _regions_of(ents, side_text: str) -> dict[str, EntityRegion]:
     return out
 
 
-#: the current frame under decomposition (gap inspection only —
-#: set per decompose_unit call; the module stays single-threaded-use)
-_frame_text_cache: list[str] = [""]
-
-
 def decompose_unit(current_text: str, replayed_text: str,
                    language: str) -> list[Component]:
-    _frame_text_cache[0] = current_text
     """The interior components of one unit, def-use closed, with
     per-side regions. Deterministic; [] when not decomposable."""
     cur_ents = _dedup_longer(_entities(current_text, language))
@@ -169,8 +163,13 @@ def decompose_unit(current_text: str, replayed_text: str,
             for i in range(len(regs) - 1))
         if c.spliceable and len(regs) >= 2:
             for i in range(len(regs) - 1):
-                gap = _frame_text_cache[0][regs[i].span[1]:
-                                           regs[i + 1].span[0]]
+                # RR40-22: the frame is the call's own argument — the
+                # module-level cache was a docstring-destroying
+                # (the assignment preceded the triple-quoted string,
+                # so decompose_unit.__doc__ was None) re-entrant
+                # cross-call leak for zero benefit.
+                gap = current_text[regs[i].span[1]:
+                                   regs[i + 1].span[0]]
                 if gap.strip():
                     c.spliceable = False
                     break

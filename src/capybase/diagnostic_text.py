@@ -14,7 +14,7 @@ import re as _fixit_re_mod  # the block's own alias (moved with it)
 from capybase.context_builder import _parse_failure_line
 import re
 
-def _normalize_failure_message(message: str) -> str:
+def _normalize_failure_message(message: "str | None") -> str:
     """Normalize a hard-failure message for the no-progress signature (Fix C).
 
     Strips volatile line/column numbers so the SAME error at a shifted location
@@ -26,7 +26,12 @@ def _normalize_failure_message(message: str) -> str:
       → "line N: function 'foo' defined more than once (at lines N, N)"
     """
     import re
-    return re.sub(r"\b\d+\b", "N", message)
+    # RR40-24: a None message (a failure object with the field unset)
+    # reached re.sub as TypeError — the crash converted an ordinary
+    # validation failure into a process crash.
+    if not message:
+        return ""
+    return re.sub(r"\b\d+\b", "N", str(message))
 
 def _error_class(message: str) -> str:
     """P5 (sprint-23 batch E): extract the error class from a failure message.
@@ -38,7 +43,9 @@ def _error_class(message: str) -> str:
       syntax vs semantic vs type vs symbol vs marker vs build
     """
     import re
-    msg = (message or "").lower()
+    # RR40-24 (review): a truthy NON-str message (int/tuple/dict) crashed
+    # on .lower() — the same validation-failure-becomes-crash class
+    msg = str(message or "").lower()
     if any(k in msg for k in ("syntax", "parse", "expected", "unterminated")):
         return "syntax"
     if any(k in msg for k in ("type", "pointer", "cast", "convert")):
@@ -461,7 +468,13 @@ def _python_triple_quote_fix(text: str, detect_line_1based: int) -> str | None:
     if best is None:
         return None
     new_lines = list(lines)
-    new_lines[det - 1] = lines[det - 1] + best[2]
+    # RR40-26: the closer splices after the line's CODE, before its
+    # terminator — `lines[det-1] + '"""'` glued the closer onto the
+    # carriage return (`    return 1\r"""`) in a CRLF file.
+    _line = lines[det - 1]
+    _crlf = _line.endswith("\r")
+    new_lines[det - 1] = (
+        (_line[:-1] if _crlf else _line) + best[2] + ("\r" if _crlf else ""))
     new = "\n".join(new_lines)
     return new if new != text else None
 
@@ -621,10 +634,21 @@ def _try_boundary_glue(text: str) -> str | None:
             + lines[idx + 1:])
         if candidate != text and _compiles(candidate):
             return candidate
-    # variant B: insert a closer before the detected line
-    candidate = "\n".join(lines[:idx] + ['"""'] + lines[idx:])
-    if candidate != text and _compiles(candidate):
-        return candidate
+    # variant B: insert a closer before the detected line. RR40-25:
+    # BOTH closers (only the open literal's own closer can compile — a
+    # foreign one is just more string content), and the inserted cell
+    # rides the convention of the line it precedes (cells keep their
+    # own \r; a bare '"""' cell was an LF line inside a CRLF file).
+    # the line it precedes speaks the convention; an UNTERMINATED last
+    # line (or the phantom "" after a final newline) carries none — the
+    # previous line, then the file, decide
+    _ref = lines[idx] if lines[idx].endswith("\r") or idx == 0 \
+        or idx < len(lines) - 1 else lines[idx - 1]
+    _eol = "\r" if _ref.endswith("\r") else ""
+    for _closer in ('"""', "'''"):
+        candidate = "\n".join(lines[:idx] + [_closer + _eol] + lines[idx:])
+        if candidate != text and _compiles(candidate):
+            return candidate
     return None
 
 def _hard_failure_signature(failures) -> frozenset:
@@ -649,10 +673,14 @@ def _hard_failure_signature(failures) -> frozenset:
     round that DROPPED the coherence repair still normalized identical).
     It keeps its fail-closed semantics in `hard` (verification.py)."""
     from collections import Counter
+    # RR40-24: early-stage callers pass RAW failures (str, tuple, dict
+    # — no .message attribute): the object's own string form signs it;
+    # a None/empty message signs as "".
     return frozenset(Counter(
         (getattr(f, "validator", ""),
-         f"[{_error_class(f.message)}] {_normalize_failure_message(f.message)}")
+         f"[{_error_class(_msg)}] {_normalize_failure_message(_msg)}")
         for f in failures
+        for _msg in (str(getattr(f, "message", f) or ""),)
         if getattr(f, "validator", "") != "coherence"
     ).items())
 

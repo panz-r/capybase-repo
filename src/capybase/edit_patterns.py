@@ -600,6 +600,14 @@ def _extract_alternates(
     }
     return alternates, consensus
 
+_IDENT_TOKEN_RE = _re_pat.compile(r"\b[A-Za-z_]\w*\b")
+
+
+def _ident_set_of(text: str) -> frozenset:
+    """RR40-23: the text's identifier tokens (word-bounded)."""
+    return frozenset(_IDENT_TOKEN_RE.findall(text or ""))
+
+
 def _has_undeclared_side_local_identifier(
     candidate: str, base: str, current: str, replayed: str,
 ) -> str | None:
@@ -647,14 +655,22 @@ def _has_undeclared_side_local_identifier(
     _reserved = frozenset({
         "true", "false", "nullptr", "NULL", "0", "1", "this", "self",
     })
+    # RR40-23: the side token sets are loop-invariant — tokenized once
+    _base_ids = _ident_set_of(base)
+    _cur_ids = _ident_set_of(current)
+    _rep_ids = _ident_set_of(replayed)
     for m in _term_re.finditer(candidate):
         expr = m.group(2)
         for ident in _ident_re.findall(expr):
             if ident in _reserved or ident in declared:
                 continue
-            in_base = ident in base
-            in_cur = ident in current
-            in_rep = ident in replayed
+            # RR40-23: word-bounded token membership, not substring
+            # containment — `res` in a base holding `int result = 0;`
+            # counted as present-in-base (the guard went blind for
+            # every short identifier that prefixes a common word).
+            in_base = ident in _base_ids
+            in_cur = ident in _cur_ids
+            in_rep = ident in _rep_ids
             side_count = sum([in_base, in_cur, in_rep])
             # Only flag if it's in exactly one side and NOT in base — it's a
             # side-local variable whose declaration context was likely dropped.

@@ -89,7 +89,11 @@ class StorageClassRelocationMechanism:
         lines = line_cells(spliced)
         if not 0 <= mis[0] < len(lines):
             return None
-        decl = lines.pop(mis[0])
+        lines.pop(mis[0])
+        # RR40-11: inject the finder's declaration (through its ';') —
+        # the raw popped cell carries any trailing comment, which the
+        # injector's ';' test refuses
+        decl = mis[1]
         relocated = inject_symbol_declaration(
             join_cells(lines), decl, ctx.language)
         if relocated is None:

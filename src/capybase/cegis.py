@@ -221,7 +221,7 @@ def rerun_witness(git, cx: Counterexample, *, versions: dict,
     if _fresh_val != _cx_val:
         return WitnessCheck(
             witness_id=cx.counterexample_id, passed=False,
-            classification=fresh.classification.value,
+            classification=_fresh_val,
             note=(f"the class flipped from "
                   f"{_cx_val} to "
                   f"{_fresh_val} — S/R/T are "
@@ -231,7 +231,7 @@ def rerun_witness(git, cx: Counterexample, *, versions: dict,
     passed = fresh.candidate_preserved is True
     return WitnessCheck(
         witness_id=cx.counterexample_id, passed=passed,
-        classification=fresh.classification.value,
+        classification=_fresh_val,
         note="" if passed else
         "the candidate still violates the expectation this "
         "witness pinned")

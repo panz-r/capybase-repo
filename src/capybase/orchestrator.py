@@ -18982,10 +18982,26 @@ attach_brief_advisory(
                             _mis = find_misplaced_declaration(
                                 _spliced_sc, _sc_msgs)
                             if _mis is not None:
-                                _sc_lines = _spliced_sc.split("\n")
-                                _decl = _sc_lines.pop(_mis[0])
+                                # RR40-13: the RR34-01 cells grid the
+                                # mechanism_repairs twin rides (the
+                                # split/join round-trip was already
+                                # byte-exact — cells keep their \r and
+                                # the injector re-adds the buffer's own
+                                # convention). RR40-11: the injected
+                                # text is the finder's declaration —
+                                # the popped cell carried its raw \r
+                                # (into the explanation/journal) and
+                                # any trailing comment (refused by the
+                                # injector's ';' test).
+                                from capybase.union_text import (
+                                    join_cells as _join_cells_sc,
+                                    line_cells as _line_cells_sc,
+                                )
+                                _sc_lines = _line_cells_sc(_spliced_sc)
+                                _sc_lines.pop(_mis[0])
+                                _decl = _mis[1]
                                 _relocated = inject_symbol_declaration(
-                                    "\n".join(_sc_lines), _decl,
+                                    _join_cells_sc(_sc_lines), _decl,
                                     unit.language)
                                 if _relocated is not None:
                                     _sc_unit = unit.model_copy(
@@ -26142,7 +26158,8 @@ attach_brief_advisory(prompt, _brief, _window)
             scaffold_floor_bars)
         _fb = composition_fallback(
             buffer, accepted,
-            (getattr(self, "_step_file_era", None) or {}).get(path))
+            (getattr(self, "_step_file_era", None) or {}).get(path),
+            model_id=str(getattr(self.config.model, "model", "") or ""))
         if _fb is not None:
             _fb_buf, _fb_ev, _fb_payload = _fb
             if _fb_buf is not None:
