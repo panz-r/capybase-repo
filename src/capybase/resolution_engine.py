@@ -5576,15 +5576,27 @@ class ResolutionEngine:
                 # span) supplies its opener: walk the composite — an
                 # imbalance that VANISHES with the pre-context is the
                 # invited shape, never repaired.
-                # RR39-18 carry: the seam context rides the module's
-                # canonical helper — the whole-file repair path
-                # SPLICES INTO THE ASSEMBLED BUFFER (S28-234 gap 2),
-                # so the closer's opener may live beyond the worktree
-                # prefix; the inline re-derivation missed exactly that
-                # path and duplicated the law _seam_scan_text owns.
+                # (The review pass briefly routed this through
+                # _seam_scan_text; the second review reverted it: the
+                # assembled_buffer branch returns the PREVIOUS
+                # composition WITHOUT the candidate — a stale buffer
+                # silently disarmed the pre-repair for every unit of
+                # the file, or (a buffer minted imbalanced at a
+                # failure site) fired it on seam-legitimate
+                # candidates and deleted the legitimate closer. The
+                # candidate's own seam composition is prefix +
+                # candidate, exactly this inline form;
+                # _seam_scan_text's assembled-buffer law (S28-234
+                # gap 2) answers failure-LINE coordinates, a
+                # different question than delimiter parity.)
+                _span = getattr(unit, "marker_span", None)
+                _pre = ""
+                if _span is not None:
+                    _pre_lines = (unit.original_worktree_text
+                                  or "").split("\n")
+                    _pre = "\n".join(_pre_lines[:_span[0]]) + "\n"
                 if _delimiter_imbalance_line(
-                        _seam_scan_text(unit, cand.resolved_text),
-                        _lang) is None:
+                        _pre + cand.resolved_text, _lang) is None:
                     pass  # the seam supplies the opener — D1's shape
                 else:
                     _repaired = _try_repair_delimiter(

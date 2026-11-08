@@ -182,6 +182,19 @@ def test_rr39_85_nan_confidence_loses_the_tie_deterministically():
     assert winner is not None and winner.model_name == "m2", (
         "the 0.5-confidence candidate wins the tie (pre-fix: the NaN "
         "key kept the input order and m1 won)")
+    # the bool wall (the second review): True is an int to isinstance —
+    # a bool confidence sorts as 0.0, never as 1.0. Pydantic coerces
+    # True to 1.0 at construction, so the raw shape arrives only
+    # through unvalidated construction (model_construct — the
+    # deserialized/duck-typed class the wall's comment names).
+    true_c = CandidateResolution.model_construct(
+        candidate_id="u:m3", unit_id="u", model_name="m3",
+        resolved_text="ccc", prompt_version="v1", provenance="plain_llm",
+        explanation="", self_reported_confidence=True)
+    real = _cand("m4", 0.5, "ddd")
+    report2 = select([true_c, real], "rust")
+    assert report2.winner is not None and report2.winner.model_name == "m4", (
+        "a bool confidence walls to 0.0 (True is not confidence 1.0)")
 
 
 def test_rr39_86_punctuation_adjacent_comment_still_strips():

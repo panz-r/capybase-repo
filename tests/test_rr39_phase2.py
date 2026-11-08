@@ -24,6 +24,9 @@ retrofitted the standalone's vanish leg only).
 from __future__ import annotations
 
 import json
+import shutil
+
+import pytest
 import threading
 from types import SimpleNamespace
 
@@ -58,6 +61,8 @@ def _engine() -> VerificationEngine:
 # RR39-04 — the compile_commands None hole
 # ---------------------------------------------------------------------------
 
+@pytest.mark.skipif(shutil.which("cc") is None,
+            reason="the candidate-introduced include leg drives the real cc")
 def test_rr39_04_candidate_typo_include_does_not_launder(tmp_path):
     """A repo with build/compile_commands.json and no cc_build_command:
     the merge typoed local.h → lokal.h. The adapted-command failure

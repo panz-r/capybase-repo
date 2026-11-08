@@ -9861,6 +9861,19 @@ class Orchestrator(_JuryPipelineMixin):
                 # replace patches the FIRST textual occurrence — often a tail
                 # line, not the core. We use the offset the structural resolver
                 # recorded, which is authoritative.
+                # RR39-24 carry (the second review): cand.resolved_text
+                # is the resolver's byte-exact convention (the cells
+                # form keeps CRLF); the core answer is the
+                # sub-resolution's own text — patched in verbatim it
+                # shipped CRLF tails around an LF core (mixed endings
+                # in the spliced region = diff noise on every later
+                # reader). The answer speaks the region's terminator.
+                if (cand.resolved_text or "").find("\r\n") >= 0:
+                    if "\r\n" not in core_resolved:
+                        core_resolved = core_resolved.replace(
+                            "\n", "\r\n")
+                elif "\r\n" in core_resolved:
+                    core_resolved = core_resolved.replace("\r\n", "\n")
                 patched: str | None = None
                 if core_start_in_resolved >= 0:
                     rlines = (cand.resolved_text or "").split("\n")

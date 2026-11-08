@@ -297,3 +297,25 @@ def test_rr39_15_unknown_operation_lands_in_skipped():
         "the disposition rides the skipped channel with its own cause "
         "(pre-fix: silent no-op under a reconciled-plan verdict)")
     assert skipped[0][1] == lid and skipped[0][2] == "update"
+
+
+# ---------------------------------------------------------------------------
+# RR39-09 carry (the second review) — every candidate-facing spawn in
+# verification reads from nowhere: the shell tree, the python shadow,
+# and the rust shadow (the module law's own words).
+# ---------------------------------------------------------------------------
+
+def test_rr39_09_verification_spawns_never_inherit_stdin():
+    import inspect
+    import re
+    from capybase import verification as V
+    src = inspect.getsource(V)
+    walls = len(re.findall(r"stdin=subprocess\.DEVNULL", src))
+    assert walls >= 3, (
+        f"the candidate-facing spawns carry the stdin wall (got "
+        f"{walls}: the shell tree, the python shadow, the rust shadow)")
+    for seat in ("def _run_shell_tree", "def _run_rust_shadow_test"):
+        i = src.index(seat)
+        region = src[i:i + 3000]
+        assert "stdin=subprocess.DEVNULL" in region, (
+            f"the {seat[4:]} spawn reads from nowhere")

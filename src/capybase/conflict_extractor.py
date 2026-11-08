@@ -1825,9 +1825,11 @@ def _proportional_sub_spans(
     """Partition ``[block_start, block_end]`` into contiguous sub-spans by weight.
 
     ``weights[i]`` sizes the i-th sub-span (line count). Weights <= 0 are
-    treated as 1 so every sub-span is at least one line. The spans tile the
-    block exactly with no gaps or overlaps (any remainder from integer rounding
-    goes into the last span).
+    treated as 1 so every sub-span ASKS for at least one line. The spans tile
+    the block exactly with no gaps or overlaps (any remainder from integer
+    rounding goes into the last span). RR39-44: when the weights demand more
+    sub-spans than the region has lines, the unseat-able spans come back
+    EMPTY (lo == hi + 1) — never inverted, never outside the region.
     """
     total = block_end - block_start + 1
     n = len(weights)

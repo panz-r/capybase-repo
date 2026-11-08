@@ -757,9 +757,12 @@ def test_p66_scope_growth_penalizes_a_growing_footprint():
     assert k_grown > k_same                           # growth stalls
 
 
-def test_p66_severity_rides_as_the_tail_tiebreaker():
-    """S29-234's severity STATE split rides BEYOND the draft's vector:
-    equal root counts break ties on the counting roots' severity."""
+def test_p66_severity_rides_at_slot_4_ahead_of_the_scope_tail():
+    """S29-234's severity STATE split: equal root counts break ties on
+    the counting roots' severity. (Renamed by the second review — the
+    old 'tail tiebreaker' name dated from the pre-RR39-89 order where
+    severity sat last; it now rides slot 4, ahead of the monotone
+    cumulative-scope tail.)"""
     lineage = _lineage(_FakeRoot("a.py", "foo"))
     entry = _FakeDelta([_FakeRoot("a.py", "foo", "error")])
     after = _FakeDelta([_FakeRoot("a.py", "foo", "warning")])

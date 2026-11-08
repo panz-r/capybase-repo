@@ -138,7 +138,6 @@ def deduplicate_imports(
                 # line; bounded so a malformed region can't scan the
                 # whole file.
                 _attr_above = False
-                _walked = 0
                 for k in range(i - 1, -1, -1):
                     _pk = lines[k].strip()
                     if not _pk:
@@ -146,9 +145,15 @@ def deduplicate_imports(
                     if _pk.startswith("#[") or _pk.startswith("#!["):
                         _attr_above = True
                         break
-                    if _ITEM_START_RE.match(_pk) or _walked >= 8:
+                    if _ITEM_START_RE.match(_pk):
                         break   # item-level code: this stack is not
-                    _walked += 1  # the import's; stop the walk
+                    # the import's; stop the walk. (The second review
+                    # dropped the 8-intermediate-line bound: a 10+-line
+                    # #[cfg(all(...))] re-deleted the conditional
+                    # import past it — the exact RR39-74 victim. The
+                    # item-start break is the stop; the walk is
+                    # bounded by the nearest code line above, which in
+                    # real files is close.)
                 if (depth == 0
                         and not _attr_above
                         and brackets_balanced(ln.rstrip("\n"))):

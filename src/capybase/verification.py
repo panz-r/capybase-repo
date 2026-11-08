@@ -11354,8 +11354,9 @@ def _run_rust_shadow_test(
         proc = subprocess.run(
             argv,
             capture_output=True,
-            text=True,
-            timeout=timeout,
+            stdin=subprocess.DEVNULL,  # RR39-09 carry (the second
+            text=True,                 # review): candidate build
+            timeout=timeout,           # scripts never read stdin
             cwd=repo_root,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):

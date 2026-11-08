@@ -176,6 +176,22 @@ def _resp_for(text):
         raw={"_accumulated": {"finish_reason": "stop"}})
 
 
+def test_rr39_24_deferred_core_answer_speaks_the_terminator():
+    """The rejoin carry (the second review): cand.resolved_text is the
+    resolver's byte-exact convention (the cells form keeps CRLF) —
+    the core answer patched in verbatim shipped CRLF tails around an
+    LF core (mixed endings in the spliced region). The rejoin
+    normalizes the answer to the region's terminator. Census form:
+    the seat is the orchestrator's deferred-core splice (probed live:
+    CRLF text + LF answer patched to CRLF tails around LF cells)."""
+    import inspect
+    from capybase import orchestrator as O
+    body = inspect.getsource(O.Orchestrator._resolve_deferred_core)
+    assert 'core_resolved.replace(' in body, (
+        "the core answer normalizes to the region's terminator "
+        "(pre-fix: verbatim splice mixed the conventions)")
+
+
 def test_rr39_24_edits_wire_field_never_crashes_the_unit():
     """The review pass: `edits` rode a bare list() one screen below the
     rationale law — `"edits": 3` crashed list(3) out of the

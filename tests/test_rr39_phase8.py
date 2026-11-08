@@ -209,7 +209,12 @@ def test_rr39_65_fenced_adjudication_json_parses():
     src = inspect.getsource(O)
     region = src[src.index("def _adjudicate_raw"):]
     region = region[:region.index("def ", 10)]
-    assert "```" in region, (
+    # count fences on CODE lines only (the second review: a comment
+    # mentioning ```json satisfied the window while the strip line
+    # could regress unseen)
+    code = "\n".join(l for l in region.split("\n")
+                     if not l.lstrip().startswith("#"))
+    assert "```" in code, (
         "the adjudication strips markdown fences before json.loads "
         "(pre-fix: local backends' fenced payloads failed to None)")
 
@@ -376,6 +381,15 @@ def test_rr39_74_visibility_scopes_and_multiline_cfg():
         "use mac_only;\n#[cfg(target_os = \"macos\")]\n"
         "use mac_only;\n", "rust")
     assert n3 == 0
+    # the walk has NO intermediate-line bound (the second review: an
+    # 8-line bound re-deleted the conditional import under a 10+-line
+    # #[cfg(all(...))] — the exact victim again)
+    deep = ("use mac_only;\n#[cfg(all(\n"
+            + "".join(f'    feature = "f{i}",\n' for i in range(10))
+            + "))]\nuse mac_only;\n")
+    out4, n4 = deduplicate_imports(deep, "rust")
+    assert n4 == 0 and out4.count("use mac_only;") == 2, (
+        "a deep attribute stack still protects the conditional import")
 
 
 # ---------------------------------------------------------------------------

@@ -181,23 +181,17 @@ import re  # noqa: E402 — the helper's module
 def test_rr39_38_notes_scrub_host_shapes():
     """A probe detail naming the host (the typo'd-scheme urlopen
     error) never reaches the persisted profile's notes — the
-    pre-commit guard's own classes scrubbed to a placeholder."""
+    pre-commit guard's own classes scrubbed to a placeholder. Census
+    form: the scrubber is a closure inside run_calibration and
+    unimportable, and the second review dropped the old test-local
+    regex copy — it only ever tested itself."""
     import inspect
     from capybase import probes as P
     src = inspect.getsource(P.run_calibration)
-    assert "_host_free" in src and "<endpoint>" in src
-    # behavioral: the scrubber itself
-    import re
-    scrub = re.compile(
-        r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?"
-        r"|[\w.-]+\.local(?::\d{1,5})?"
-        r"|[a-z][a-z0-9+.-]*://[^\s,;\"')]+", re.IGNORECASE)
-    from capybase.probes import run_calibration  # noqa: F401 — the intake exists
-    note = ("context window not discovered: /v1/models unreachable: "
-            "<urlopen error unknown url type: sched-lab01.local>")
-    scrubbed = scrub.sub("<endpoint>", note)
-    assert "sched-lab01" not in scrubbed and ".local" not in scrubbed
-
+    assert "_host_free" in src and "<endpoint>" in src, (
+        "the note intake scrubs host shapes to a placeholder")
+    assert "_note(" in src, (
+        "the notes append through the scrubbing wrapper")
 
 # ---------------------------------------------------------------------------
 # RR39-39 — absent journal refuses by name

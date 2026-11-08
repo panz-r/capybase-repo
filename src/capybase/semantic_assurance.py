@@ -102,6 +102,7 @@ class BehaviorVector:
     #: the raw hash flagged valid candidates as behavior-changing.
     _VOLATILE_RE = re.compile(
         r"[\w./\\ -]+\.[A-Za-z]{1,8}:\d+(?::\d+)?"  # path:line[:col]
+        r"|(?<=\s):\d+(?::\d+)?"     # bare ":42" position ("at :42")
         r"|:\d+:\d+"                 # bare line:col pairs
         r"|0x[0-9a-fA-F]+"            # hex pointers (the 0x7f leg was
         r"|/tmp/[\w./-]+"            # tempdir paths
