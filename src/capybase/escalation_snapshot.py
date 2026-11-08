@@ -150,10 +150,23 @@ def capture_from_repo(repo, session_id: str, todo_position: int,
     import os as _os
 
     def _git(*args):
-        return subprocess.run(
+        # RR41-15 (RF-775's law, all four legs): BYTES + tolerant
+        # decode + DEVNULL + timeout — strict text=True crashed
+        # UnicodeDecodeError the moment git echoed a repo path with
+        # non-UTF-8 bytes (rev-parse --git-path answers ABSOLUTELY in
+        # a linked worktree and git does not quotePath it), and the
+        # orchestrator's blanket swallow erased the whole freeze.
+        # errors="surrogateescape": the output carries PATHS, and a
+        # replaced U+FFFD cannot round-trip back to the real bytes at
+        # the index-file open — surrogateescape round-trips through
+        # os.fsencode exactly
+        r = subprocess.run(
             ["git", "-C", str(repo), *args],
-            capture_output=True, text=True, check=False,
+            capture_output=True, check=False,
+            stdin=subprocess.DEVNULL, timeout=60,
             env=plumbing_env())
+        r.stdout = r.stdout.decode("utf-8", errors="surrogateescape")
+        return r
 
     def _resolve(spec: str) -> str:
         # --verify: prints the sha ONLY on success — a plain

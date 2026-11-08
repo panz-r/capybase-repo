@@ -324,4 +324,10 @@ def _retrieval_lines(outcome: "UnitOutcome") -> list[str]:
     out = ["- retrieved examples:"]
     for expl in explanations[:3]:  # cap for report brevity
         out.append(f"  - {expl}")
+    # RR41-16: the cap sets its flag — the audit artifact must never
+    # read complete while truncated (a configured retriever_k > 3
+    # dropped the tail with no marker)
+    if len(explanations) > 3:
+        out.append(f"  …and {len(explanations) - 3} more "
+                   "(retrieved examples truncated for report brevity)")
     return out

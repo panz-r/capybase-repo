@@ -249,11 +249,29 @@ def sibling_evidence_block(evidence) -> "tuple[str, dict]":
             if len(text) <= SIBLING_TEXT_MAX:
                 return text
             return text[:SIBLING_TEXT_MAX] + "…[truncated]"
+
+        # RR41-05 (RF-845, S30-119's label law at its first data-region
+        # composer): only a single-line, short, delimiter- and
+        # quote-free label rides verbatim — a repo-derived path
+        # carrying a newline (or wrap/quote characters, or an
+        # oversized tail) degrades to a bounded DIGEST label; the
+        # block's UNTRUSTED wrap holds either way (the END delimiter
+        # cannot be forged), but structural ambiguity inside the
+        # declared-data region never rides the path verbatim
+        def _label(text: str) -> str:
+            if text and len(text) <= 80 \
+                    and not any(c in text for c in "\n\r<\"'`"):
+                return text
+            import hashlib
+            return ("path:<"
+                    + hashlib.sha256(text.encode(
+                        "utf-8", "replace")).hexdigest()[:12] + ">")
+
         local = int(site.get("conflict_local") or 0)
         counts["included"] += 1
         counts["conflict_local"] += local
         parts.append(
-            f"[{counts['included']}] {site.get('path', '')} — "
+            f"[{counts['included']}] {_label(str(site.get('path') or ''))} — "
             f"{site.get('repeats', 0)} instance(s), "
             f"{local} conflict-rejected\n"
             f"--- before ---\n{_bound(s0)}\n"

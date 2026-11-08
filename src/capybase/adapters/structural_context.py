@@ -160,6 +160,18 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
                     rep_drops.append(old_name)
             if new_name:
                 remember(new_name)
+            # RR41-14: the KEEPER's old-name import is a survivor too —
+            # present in base and still carried (possibly modified) by
+            # a side that did NOT take the rename: remembering only the
+            # new name told the model the merge needs the old-name
+            # import DROPPED, silently losing the keeper's additions
+            # (the union contract: every import present in base, left,
+            # or right, minus those a side deliberately removed)
+            if old_name and old_name != "<import>" and old_name != new_name \
+                    and ((a.left is not None and a.left.name == old_name)
+                         or (a.right is not None
+                             and a.right.name == old_name)):
+                remember(old_name)
             continue  # already handled survivors above; skip the generic remember
         # Track survivors (union of all sides' present imports). A
         # ``deleted_both`` import (present in base, absent from BOTH

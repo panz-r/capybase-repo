@@ -299,6 +299,23 @@ def _safe(name: str) -> str:
     return name.replace("/", "__").replace(":", "-")
 
 
+def journal_lines(path) -> "list[str] | None":
+    """RF-844 (RR41-07): THE shared journal LINE reader — the writer's
+    terminator is the record grid (one PHYSICAL line per event);
+    ``str.splitlines()``'s separator superset (U+2028/U+2029/U+0085/
+    \\f/\\v/\\x1c-\\x1e) cuts INSIDE payload strings and tears one
+    valid event into two (RR37-24's law, landed at plan_funnel and
+    this iterator's own axis; the fold readers that classify lines
+    themselves ride this primitive instead of re-deriving the grid).
+    Blank physical lines skip; OSError → None (the caller folds the
+    session as absent/error, never a traceback)."""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return [ln for ln in text.split("\n") if ln.strip()]
+
+
 def iter_journal_events(path, *, with_seq=False, count_unreadable=False):
     """EF-M (S29-255): THE canonical tolerant journal reader —
     yields (session_id, event_type, payload) for every well-formed

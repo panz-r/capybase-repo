@@ -180,7 +180,13 @@ class ShadowVerdict:
             would_accept=d["would_accept"],
             would_reject=d["would_reject"],
             silent_wrong_merge=d["silent_wrong_merge"],
-            counterexample_ids=tuple(ids_raw),
+            # RR41-18 (RF-857): the READ leg speaks the factory's
+            # canonical form (RR15-30 — the dedup key treats the
+            # witness set as a SET; encounter order is run timing, not
+            # identity) — a journal written by a producer that skipped
+            # the factory replayed in a different order and
+            # double-counted the shadow rate
+            counterexample_ids=tuple(sorted(set(ids_raw))),
             levels_run=tuple(levels_raw),
             stop_reason=stop,
         )

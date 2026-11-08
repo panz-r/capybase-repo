@@ -69,13 +69,19 @@ def _safe_int(val, default: int = 0) -> int:
     """RR25-19: a corrupt payload field skips, never crashes —
     the module's own tolerance contract ('a corrupt line
     skips'). _safe_int(p.get(...)) raised ValueError/TypeError on
-    non-numeric garbage."""
+    non-numeric garbage.
+    RR41-13 (RF-848): the wall is TYPE and DOMAIN — a NEGATIVE
+    count is a torn write (no producer emits one) and reads as the
+    default, never a net-negative sum ('roots covered -5') or an
+    affirmative gate (negative in, affirmative out was the
+    disease)."""
     if isinstance(val, bool) or val is None:
         return default
     try:
-        return int(val)
+        n = int(val)
     except (TypeError, ValueError):
         return default
+    return n if n >= 0 else default
 
 def census(paths: Iterable[Path | str]) -> dict:
     """The full repair census over the journals — the funnel, the
@@ -144,7 +150,11 @@ def census(paths: Iterable[Path | str]) -> dict:
             c["files"] += _safe_int(p.get("files"))
             c["edits"] += _safe_int(p.get("edits"))
             c["symbols"] += _safe_int(p.get("symbols"))
-            if p.get("coalesced"):
+            # RR41-13: the truthiness gates route through the wall —
+            # a torn negative int is truthy in Python and counted as
+            # coalesced/granted; the fields are BOOLS in production
+            # (is True), and nothing else fires
+            if p.get("coalesced") is True:
                 c["coalesced"] += 1
         elif et == "causal_repair_round":
             r = funnel["rounds"]
@@ -208,7 +218,7 @@ def census(paths: Iterable[Path | str]) -> dict:
             if session_id:
                 succeeded_sessions.add(session_id)
         elif et == "causal_repair_third_round":
-            if p.get("granted"):
+            if p.get("granted") is True:
                 funnel["outcomes"]["third_round_granted"] += 1
         elif et == "root_lineage":
             ln = funnel["lineage"]

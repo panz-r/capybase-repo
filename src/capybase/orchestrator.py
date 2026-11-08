@@ -9500,8 +9500,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  "index": _snap.index_fingerprint[:16],
                  "verified": _snap.verify()},
                 step_index=self.step)
-        except Exception:  # noqa: BLE001 — the freeze never blocks
-            pass
+        except Exception as _exc:  # noqa: BLE001 — the freeze never blocks
+            # RR41-15: the blanket swallow erased the freeze entirely —
+            # no journal event, stage-2's recovery lookup finds nothing,
+            # a truncation the audit cannot see; the failure is
+            # journaled by name (still never blocking)
+            self.journal.emit(
+                "escalation_snapshot_freeze_failed",
+                {"error": f"{type(_exc).__name__}: {_exc}"[:200]},
+                step_index=self.step)
 
     #: S30-81: the structural stop reason -> the M13-11 disposition
     #: (closed on both sides; an unmapped reason declines by name)

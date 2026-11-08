@@ -130,7 +130,13 @@ _GENERATED_PATTERNS = [
 # DOCTEST — executable doc examples
 # ---------------------------------------------------------------------------
 
-_PYTHON_DOCTEST_PATTERN = re.compile(r"^\s*>>>?\s", re.MULTILINE)
+# RR41-17: EXACT-THREE prompt — the old `>>>?` made the third `>`
+# optional, so a `>> ` prose line (`# >> append mode keeps the file`,
+# a `>> redirect` mention) classified DOCTEST: never masked from the
+# model view, never handed to the reconciliation ledger — the stale
+# comments the reconciler exists to refresh were exactly the ones it
+# never saw (over-preservation, never loss)
+_PYTHON_DOCTEST_PATTERN = re.compile(r"^\s*>>>\s", re.MULTILINE)
 _RUST_DOCTEST_PATTERN = re.compile(r"```\s*(?:rust|no_run|ignore|should_panic)?\s*\n", re.MULTILINE)
 
 

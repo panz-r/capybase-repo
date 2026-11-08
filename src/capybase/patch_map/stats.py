@@ -188,10 +188,18 @@ def _counts(value) -> "dict[str, int] | None":
     into one valid object) crashed `.items()`/the sum and killed the
     sweep for every session in the tree. Absent/falsy is legal ({});
     a truthy non-dict is a TORN event (None: the caller counts one error
-    and skips, never inflating a denominator); non-int counts drop."""
+    and skips, never inflating a denominator); non-int counts drop.
+    RR41-06 (RF-848): the wall is TYPE and DOMAIN — a NEGATIVE count is
+    a torn write too (no producer emits one), and dropping it silently
+    kept the event in the sweep with its affirmative gates intact
+    (`{"exact": 5, "unsupported": -3}` read as uniquely locatable);
+    the whole event folds as torn, never an affirmative headline."""
     if not value:
         return {}
     if not isinstance(value, dict):
+        return None
+    if any(isinstance(v, int) and not isinstance(v, bool) and v < 0
+           for v in value.values()):
         return None
     return {str(k): v for k, v in value.items()
             if isinstance(v, int) and not isinstance(v, bool)}
@@ -236,7 +244,18 @@ def aggregate_session(session_dir: Path, stats: ShadowStats) -> None:
     except OSError:
         stats.errors += 1
         return
-    for line in text.splitlines():
+    # RR41-07 (RF-844, the shared reader): the writer's terminator is
+    # the record grid — splitlines() also cut at U+2028/U+0085 inside
+    # payload strings (the canonical pydantic writer emits U+2028 RAW),
+    # tearing one valid event into two "errors" (RR37-24's law, landed
+    # at plan_funnel; this seat and the sibling disagreed on the same
+    # journal)
+    from capybase.journal import journal_lines
+    lines = journal_lines(journal)
+    if lines is None:
+        stats.errors += 1
+        return
+    for line in lines:
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
