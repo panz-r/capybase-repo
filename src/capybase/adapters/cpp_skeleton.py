@@ -36,6 +36,7 @@ from capybase.adapters.c_skeleton import (
     _C_CONTROL_KEYWORDS,
     _C_TYPE_KEYWORDS,
     _classify_preprocessor,
+    _designated_initializer_global,
     _extract_params,
     _fnptr_typedef_name,
     _tokenize,
@@ -57,6 +58,14 @@ _CPP_ACCESS_KEYWORDS = frozenset({"public", "private", "protected"})
 # Container keywords that open a transparent scope (skip the brace so members
 # surface at depth 0). Mirrors the C scanner's extern "C" handling.
 _CPP_NAMESPACE_KEYWORDS = frozenset({"namespace"})
+
+# RR41-03: namespace-specifier idents that may LEAD the buffer before
+# the keyword — `inline namespace v2 {` failed the first-identifier
+# test, the `{` fell to the global classifier, the trailing name
+# minted a phantom global, and the whole body turned opaque (the
+# C++17 ABI/versioning idiom; plain/nested/a::b/attribute namespaces
+# all extracted correctly — `inline` was the sole miss).
+_CPP_NAMESPACE_LEADING = frozenset({"inline", "extern"})
 
 # Type-definition keywords whose body we descend into to extract methods.
 _CPP_CLASS_KEYWORDS = frozenset({"class", "struct", "union"})
@@ -129,13 +138,18 @@ def _extract_class_members(
     end: int,
     class_name: str,
     functions: list[str],
+    structs: "list[str] | None" = None,
 ) -> int:
     """Scan a class/struct body [start, end) for method declarations.
 
-    Captures method signatures as ``ClassName::MethodName(params)``. Skips
-    fields (``Type field;`` — too noisy for a skeleton), access specifiers
-    (``public:`` etc.), and nested type definitions (they're handled by the
-    outer scanner when the depth tracker sees their ``{``).
+    Captures method signatures as ``ClassName::MethodName(params)``.
+    Skips fields (``Type field;`` — too noisy for a skeleton) and
+    access specifiers (``public:`` etc.). RR41-11: a NESTED type
+    definition (``class Outer { class Inner { ... }; };``) recurses
+    with a qualified name — the old comment claimed "they're handled
+    by the outer scanner when the depth tracker sees their ``{``",
+    which never happened: the whole nested body was consumed opaquely
+    and its methods lost.
 
     Returns the index past the matching ``}`` that closes the class body.
     """
@@ -158,6 +172,37 @@ def _extract_class_members(
         if tok.kind == "punct":
             if tok.text == "{":
                 if brace_depth == 0 and paren_depth == 0 and buf:
+                    # RR41-11: a paren-free buffer leading with a
+                    # class keyword (past an optional `typedef`, and
+                    # with no '=' initializer — the shared law) is a
+                    # NESTED type definition: record the qualified
+                    # name and recurse into its body. The paren guard
+                    # keeps method declarations with struct return
+                    # types (`struct Foo make(int x) {`) on the
+                    # inline-method path below; an ANONYMOUS nested
+                    # body (`typedef struct { ... } Alias;`) recurses
+                    # under the OUTER name — its members still surface.
+                    _nbuf = [t for t in buf
+                             if (t[0] if isinstance(t, tuple) else t
+                                 ).kind != "ident"
+                             or (t[0] if isinstance(t, tuple) else t
+                                 ).text != "typedef"]
+                    if (_buf_starts_with_keyword(_nbuf, _CPP_CLASS_KEYWORDS)
+                            and not any(
+                                (t[0] if isinstance(t, tuple) else t
+                                 ).text == "(" for t in buf)
+                            and _designated_initializer_global(buf)
+                            is None):
+                        _nested = _extract_class_name(_nbuf)
+                        _q = (f"{class_name}::{_nested}"
+                              if _nested is not None else class_name)
+                        if _nested is not None and structs is not None \
+                                and _q not in structs:
+                            structs.append(_q)
+                        i = _extract_class_members(
+                            tokens, i + 1, end, _q, functions, structs)
+                        buf = []
+                        continue
                     # RR19-46: an inline method definition opens its
                     # body right after the buffered signature — classify
                     # BEFORE the wipe (the body's '}' used to leave buf
@@ -368,7 +413,9 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                 and extern_c_depth == 0
                 and paren_depth == 0
                 and bracket_depth == 0
-                and _buf_starts_with_keyword(buf, _CPP_NAMESPACE_KEYWORDS)
+                and _buf_starts_with_keyword(
+                    buf, _CPP_NAMESPACE_KEYWORDS,
+                    skip=_CPP_NAMESPACE_LEADING)
             ):
                 namespace_depth += 1
                 buf = []
@@ -414,22 +461,36 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                 buf_idents = [t for t in buf_idents if t.kind == "ident"]
                 pending_typedef = bool(
                     buf_idents and buf_idents[0].text == "typedef")
-                # Check for class/struct/union Name { — descend into body.
-                class_name = _extract_class_name(buf)
-                if class_name is not None:
-                    if class_name not in structs:
-                        structs.append(class_name)
-                    # Descend into the class body to extract methods.
-                    i = _extract_class_members(
-                        tokens, i + 1, n, class_name, functions,
-                    )
+                # RR41-09 (RR24-79's law, unported on this twin): an
+                # '=' in the buffer means the '{' opens a designated
+                # INITIALIZER (struct point origin = { 0, 0 };) — the
+                # variable is a GLOBAL, never a class definition; the
+                # C twin refused it and this twin minted a phantom
+                # struct and lost the global (RF-842's shared helper)
+                _init_g = _designated_initializer_global(buf)
+                if _init_g is not None:
+                    if _init_g:
+                        globals_.append(_init_g)
                     buf = []
-                    continue
-                # Regular brace open at depth 0 (function body, etc.).
-                _classify_cpp_buffer(
-                    buf, tokens, "{",
-                    functions, structs, typedefs, globals_, usings,
-                )
+                else:
+                    # Check for class/struct/union Name { — descend
+                    # into body.
+                    class_name = _extract_class_name(buf)
+                    if class_name is not None:
+                        if class_name not in structs:
+                            structs.append(class_name)
+                        # Descend into the class body to extract methods.
+                        i = _extract_class_members(
+                            tokens, i + 1, n, class_name, functions,
+                            structs,
+                        )
+                        buf = []
+                        continue
+                    # Regular brace open at depth 0 (function body, etc.).
+                    _classify_cpp_buffer(
+                        buf, tokens, "{",
+                        functions, structs, typedefs, globals_, usings,
+                    )
                 buf = []
             brace_depth += 1
             i += 1
@@ -534,15 +595,21 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
 # Buffer classification helpers
 # ---------------------------------------------------------------------------
 
-def _buf_starts_with_keyword(buf: list, keywords: frozenset) -> bool:
+def _buf_starts_with_keyword(buf: list, keywords: frozenset,
+                            skip: frozenset = frozenset()) -> bool:
     """True if the buffer's FIRST identifier token is in ``keywords``.
 
     Used to detect ``namespace Name {`` — the keyword leads, followed by an
     optional name. The buffer at the ``{`` is ``[namespace, Name]``.
+    RR41-03: leading namespace-specifier idents (``inline``) are
+    skipped before the test — ``[inline, namespace, v2]`` is the
+    inline-namespace idiom's buffer.
     """
     for t in buf:
         tok = t[0] if isinstance(t, tuple) else t
         if tok.kind == "ident":
+            if tok.text in skip:
+                continue
             return tok.text in keywords
     return False
 
@@ -555,22 +622,35 @@ def _extract_class_name(buf: list) -> str | None:
     : public Bar``) and attributes (``class [[deprecated]] Foo``).
     """
     idents = []
+    _next_is_colon: dict[int, bool] = {}
     for t in buf:
         tok = t[0] if isinstance(t, tuple) else t
         if tok.kind == "ident":
+            _next_is_colon[len(idents)] = False
             idents.append(tok.text)
+        elif tok.kind == "punct" and tok.text == ":" and idents:
+            # the base clause (or a '::' half) sits directly after the
+            # previous ident
+            _next_is_colon[len(idents) - 1] = True
     if not idents:
         return None
     # RR14-29: an EXPORT MACRO (CAPY_API, FOO_EXPORT — the ALL-CAPS
     # dllexport/visibility convention) sits between the class keyword
     # and the real name: `class CAPY_API QueryEngine {`. A no-lowercase
     # identifier that has a FURTHER identifier after it is the macro,
-    # never the name (a genuinely all-caps class name has nothing
-    # after it). The [[...]] attribute shape is already excluded by
-    # the lexer's bracket handling.
+    # never the name. The [[...]] attribute shape is already excluded
+    # by the lexer's bracket handling.
+    # RR41-10: the filter's "a genuinely all-caps class name has
+    # nothing after it" was FALSE with inheritance — `class CLOCK :
+    # public Base {` filtered CLOCK itself as the macro and attributed
+    # the class and its members to the BASE. The discriminator is the
+    # token IMMEDIATELY after the caps ident: a macro is followed by
+    # the real name (`FOO_EXPORT Widget : Base`), a caps NAME by the
+    # base-clause colon.
     _macs = {i for i, nm in enumerate(idents)
              if nm.isupper() and i + 1 < len(idents)
-             and any(c.isalpha() for c in nm)}
+             and any(c.isalpha() for c in nm)
+             and not _next_is_colon.get(i, False)}
     idents = [nm for i, nm in enumerate(idents) if i not in _macs]
     # Find the class/struct/union keyword, then take the next non-keyword ident.
     for j, name in enumerate(idents):

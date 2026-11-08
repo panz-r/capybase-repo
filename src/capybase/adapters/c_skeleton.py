@@ -39,7 +39,15 @@ _TOKEN_RE = re.compile(
     r"(?P<ws>\s+)"
     r"|(?P<line_comment>//[^\n]*)"
     r"|(?P<block_comment>/\*[\s\S]*?\*/)"
-    r"|(?P<string>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*')"
+    r"|(?P<string>\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'"
+    # RR41-04: the C++ raw string (R"(...)"; the u8R/uR/UR/LR
+    # prefixes) — the plain alternative pairs the first `"` with the
+    # NEXT `"`, so an ODD inner-quote count left the closing
+    # delimiter's quote opening a phantom string that swallowed every
+    # declaration after it; the delimiter's named backreference closes
+    # at the true end (abstract_parser._blank_raw_strings' prefix
+    # set, the last C++-aware tier without the form)
+    r"|(?:u8|[uUL])?R\"(?P<rdelim>[^ ()\\\n]*)\([\s\S]*?\)(?P=rdelim)\")"
     r"|(?P<pp_line>\#[^\n]*)"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
     r"|(?P<num>0[xX][0-9a-fA-F]+|\d+)"
@@ -118,6 +126,33 @@ _C_CONTROL_KEYWORDS = frozenset({
     # not functions, whatever follows the parens is the declaration
     "__attribute__", "__attribute", "__declspec",
 })
+
+
+def _designated_initializer_global(buf: list) -> "str | None":
+    """RR41-09 (RF-842, the twin-shared form of RR24-79's law): the
+    name of the GLOBAL a depth-0 buffer's ``=`` designates — an ``=``
+    before the ``{`` means the brace opens a designated INITIALIZER
+    (``struct point origin = { 0, 0 };``), the variable is a GLOBAL
+    (its name the last plain ident BEFORE the ``=``), never a type
+    definition. ``''`` when no plain ident precedes the ``=``; None
+    when no ``=`` leads the brace (not an initializer). Consulted by
+    both twins before any class-name extraction."""
+    assign_idx = None
+    for j, t in enumerate(buf):
+        tk = t[0] if isinstance(t, tuple) else t
+        if tk.kind == "punct" and tk.text == "=":
+            assign_idx = j
+            break
+    if assign_idx is None:
+        return None
+    for t in reversed(buf[:assign_idx]):
+        tk = t[0] if isinstance(t, tuple) else t
+        if (tk.kind == "ident"
+                and tk.text not in _C_TYPE_KEYWORDS
+                and tk.text not in _C_CONTROL_KEYWORDS
+                and tk.text not in ("struct", "union", "enum")):
+            return tk.text
+    return ""
 
 
 def _extract_skeleton_from_tokens(tokens: list[_Token]) -> "SkeletonResult":
@@ -444,23 +479,14 @@ def _classify_buffer(
             next_ident = idents[j + 1].text
             if next_ident not in _C_TYPE_KEYWORDS and next_ident not in _C_CONTROL_KEYWORDS:
                 if terminator == "{":
-                    # RR24-79: an '=' in the buffer means the '{' opens
-                    # a designated INITIALIZER (struct ops my_ops = {…})
-                    # — the variable is a GLOBAL (its name is the last
-                    # ident BEFORE the '='), never a struct definition.
-                    assign_idx = next(
-                        (j2 for j2, tk in enumerate(buf_tokens)
-                         if tk.kind == "punct" and tk.text == "="),
-                        None)
-                    if assign_idx is not None:
-                        for tk in reversed(buf_tokens[:assign_idx]):
-                            if (tk.kind == "ident"
-                                    and tk.text not in _C_TYPE_KEYWORDS
-                                    and tk.text not in _C_CONTROL_KEYWORDS
-                                    and tk.text not in ("struct", "union",
-                                                       "enum")):
-                                globals_.append(tk.text)
-                                return
+                    # RR24-79 (RR41-09's twin-shared helper): an '=' in
+                    # the buffer means the '{' opens a designated
+                    # INITIALIZER (struct ops my_ops = {…}) — the
+                    # variable is a GLOBAL, never a struct definition.
+                    _init_g = _designated_initializer_global(buf_tokens)
+                    if _init_g is not None:
+                        if _init_g:
+                            globals_.append(_init_g)
                         return
                     # struct Foo { ... } — definition with body.
                     if next_ident not in structs:
