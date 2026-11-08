@@ -600,6 +600,15 @@ def _try_json(text: str) -> tuple[object, bool]:
     try:
         return json.loads(text), True
     except json.JSONDecodeError:
+        pass
+    # RR40-15: the escaper tolerates raw control characters in code
+    # values (the model's `\n` decoding to a REAL newline); the escaper
+    # already verified the document, so this stays a first-class parse
+    # — json-repair mangles escaped code (`\"` kept as literal `\"`)
+    # and the candidate carried a salvage warning for nothing
+    try:
+        return json.loads(text, strict=False), True
+    except json.JSONDecodeError:
         return None, False
 
 
@@ -677,16 +686,15 @@ def _escape_code_quotes(raw: str) -> str:
     # and every assignment the bounded search reaches is verified by
     # decoding the object that carries the code fields. Among the
     # decodable ones the MOST decoded keys wins (a premature closer
-    # swallows real keys into a value) — less one per value drawn
-    # INSIDE a code string literal (code holding `{"a": "x", "reason":
-    # "y"}` read its fake `reason` key as real: the fragments it splits
-    # into, `...{"a": "x` and `y"}`, carry an ODD count of unescaped
-    # quotes, where genuine code — a statement or a hunk fragment alike
-    # — closes its literals) — then the longest first code field. A
-    # response no assignment decodes keeps the first pass — today's
-    # output. Depth-first over an explicit stack: a long `changes`
-    # array nests one level per field, past the interpreter's
-    # recursion limit.
+    # swallows real keys into a value) — less one per value that reads
+    # as the TAIL of a split code literal (code holding `{"a": "x",
+    # "reason": "y"}` read its fake `reason` key as real; _split_value)
+    # — then the FEWER such tails (the fake reading mints exactly one
+    # key and one tail, so it ties the true reading on the first term),
+    # then the longest first code field. A response no assignment
+    # decodes keeps the first pass — today's output. Depth-first over
+    # an explicit stack: a long `changes` array nests one level per
+    # field, past the interpreter's recursion limit.
     opener = re.compile(rf'"(?:{fields})"\s*:\s*"')
     if _code_fields_decode(first, opener) is not None:
         return first
@@ -699,22 +707,73 @@ def _escape_code_quotes(raw: str) -> str:
     # first-found closer is wrong at EVERY field, and first-found order
     # needed 2^fields leaves to reach the true assignment
     strong = re.compile(r'\s*(?:,|\}\s*(?:[,\]}]|```|\Z))')
+    # The search tracks the JSON STRUCTURE between fields (_glue_state):
+    # a closer whose glue — the raw text up to the next code field's key
+    # — no JSON continues through, or whose next key repeats one its
+    # object holds (a fake `reason` read twice), is PRUNED: the verifier
+    # refuses every leaf below it, and without the pruning depth-first
+    # spent the whole budget there (a value holding a few dict literals
+    # `{"a": "x", "reason": "y", "n": 1}` never reached its true
+    # reading). Untracked (prose with braces before the object, or past
+    # a first top-level object) the glue only reorders (_json_glue).
+    # A structural closer straight before another code field whose value
+    # — read to ITS first viable closer — is the tail of a split literal
+    # (_split_value) cut the code inside a string: the fake-key head. It
+    # is tried after the other structural closers.
+    nxt = re.compile(rf'"\s*,\s*"(?:{fields})"\s*:\s*"')
 
-    def _ordered(start: int):
+    def _key(m: "re.Match[str]") -> str:
+        return raw[m.start() + 1:raw.index('"', m.start() + 1)]
+
+    def _step(state, c: "re.Match[str]", m):
+        """(viable, state after m's key) for the glue from closer c."""
+        if m is None:
+            return True, state
+        glue = raw[c.end():m.start()]
+        if state is None:
+            return _json_glue(glue), None
+        nstate = _glue_state(state, glue, _key(m))
+        return nstate is not _DEAD, nstate
+
+    def _tail_follows(c: "re.Match[str]", state) -> bool:
+        m = nxt.match(raw, c.start())
+        if m is None:
+            return False
+        nm = None
+        for c2 in closer.finditer(raw, m.end()):
+            if not strong.match(raw, c2.end()):
+                continue
+            if nm is None or (nm and nm.start() < c2.start()):
+                nm = opener.search(raw, c2.start()) or False
+            if _step(state, c2, nm or None)[0]:
+                return bool(_split_value(raw[m.end():c2.start()]))
+        return False
+
+    def _ordered(start: int, state):
         weak = []
+        late = []
+        nm = None  # the first opener after the latest closer, reused
         for c in closer.finditer(raw, start):
-            if strong.match(raw, c.end()):
-                yield c
+            if nm is None or (nm and nm.start() < c.start()):
+                nm = opener.search(raw, c.start()) or False
+            ok, nstate = _step(state, c, nm or None)
+            if not ok and state is not None:
+                continue
+            if not strong.match(raw, c.end()):
+                weak.append((c, nstate))
+            elif not ok or (nm and _tail_follows(c, nstate)):
+                late.append((c, nstate))
             else:
-                weak.append(c)
+                yield c, nstate
+        yield from late
         yield from weak
 
     budget = 128
-    best: list = []  # [((keys - split_values, first_len), doc)]
+    best: list = []  # [((keys - tails, -tails, first_len), doc)]
     frames: list = []
 
     def _enter(pos: int, parts: list[str], first_len: int,
-               tails: int) -> None:
+               tails: int, state) -> None:
         nonlocal budget
         m = opener.search(raw, pos)
         if m is None:
@@ -722,42 +781,68 @@ def _escape_code_quotes(raw: str) -> str:
             doc = "".join(parts) + raw[pos:]
             keys = _code_fields_decode(doc, opener)
             if keys is not None:
-                score = (keys - tails, first_len)
+                score = (keys - tails, -tails, first_len)
                 if not best or score > best[0][0]:
                     best[:] = [(score, doc)]
             return
+        if not parts:
+            state = _initial_state(raw[:m.start()], _key(m))
         frames.append((pos, m.end(), parts, first_len, tails,
-                       _ordered(m.end())))
+                       _ordered(m.end(), state)))
 
-    _enter(0, [], 0, 0)
+    _enter(0, [], 0, 0, None)
     while frames and budget > 0:
         pos, start, parts, first_len, tails, it = frames[-1]
-        c = next(it, None)
-        if c is None:
+        nxt_c = next(it, None)
+        if nxt_c is None:
             frames.pop()
             continue
+        c, nstate = nxt_c
         value = raw[start:c.start()]
         inner = value.replace('\\"', '\x00').replace(
             '"', '\\"').replace('\x00', '\\"')
         _enter(c.start(), parts + [raw[pos:start], inner],
                first_len if parts else c.start() - start,
-               tails + _split_value(value))
+               tails + _split_value(value), nstate)
     return best[0][1] if best else first
 
 
 def _split_value(value: str) -> int:
-    """1 when ``value`` holds an ODD number of double quotes OUTSIDE
-    same-line single-quoted spans — a field boundary drawn inside a code
-    string literal (RR40-15's fake-key reading); 0 otherwise. The
-    single-quoted spans are char literals and single-quoted strings
-    (`'"'`, `'say "hi'`): a quote inside them is content — counted raw,
-    two adjacent edits carrying `'"'` scored as split halves and the
-    swallow parse (one field eating the next) won. An apostrophe with no
-    closer on its line (`don't`) is plain text. (The first review's form
-    — a value closing a bracket it never opened, right after a quote —
-    was string-blind and fired on correct `printf("}");`.)"""
-    n = 0
+    """1 when ``value`` reads as the TAIL of a field boundary drawn
+    inside a code string literal (RR40-15's fake-key reading: code
+    `d = {"a": "x", "reason": "y"}` split at the fake closer leaves the
+    tail `y"}`); 0 otherwise. A value whose double quotes — outside
+    same-line single-quoted spans (char literals and single-quoted
+    strings, `'"'`, whose quotes are content) — are ODD in number either
+    ENDS inside a literal (a hunk fragment cut mid-string, `log("recv",
+    "tcp`) or BEGAN inside one (the tail). Read as beginning inside one
+    (its first quote closes it), the tail closes a bracket it never
+    opened — the `}` of the dict whose head the previous field kept;
+    the fragment does not. An EVEN value reads from code and never
+    fires: an unbalanced closer there is a fragment starting mid-
+    structure (`    b);`). An apostrophe with no closer on its line
+    (`don't`) is plain text. (Earlier forms: a string-blind over-close
+    fired on correct `printf("}")`; plain parity fired on every odd
+    fragment and the swallow parse — one field eating the next — won.)
+    Known corner: a tail whose later code carries a char literal of a
+    quote (`y"}; c = '"';`) reads even, and the fake reading wins."""
+    if not _code_walk(value, 0)[0] & 1:
+        return 0
     k = 0
+    size = len(value)
+    while k < size and value[k] != '"':
+        k += 2 if value[k] == "\\" else 1
+    return 1 if _code_walk(value, k + 1)[1] else 0
+
+
+def _code_walk(value: str, k: int) -> tuple[int, bool]:
+    """(double quotes counted, over-closed) for ``value`` walked from
+    ``k`` in CODE: double-quoted runs walked whole (an apostrophe inside
+    is content), same-line single-quoted spans skipped, and a closing
+    bracket outside both at depth 0 is an over-close."""
+    n = 0
+    depth = 0
+    over = False
     size = len(value)
     while k < size:
         ch = value[k]
@@ -767,7 +852,6 @@ def _split_value(value: str) -> int:
         if ch == '"':
             n += 1
             k += 1
-            # a double-quoted string: apostrophes inside are content
             while k < size and value[k] != '"':
                 k += 2 if value[k] == "\\" else 1
             if k < size:
@@ -781,8 +865,164 @@ def _split_value(value: str) -> int:
             if j < size and value[j] == "'":
                 k = j + 1  # a same-line single-quoted span: skip it
                 continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth:
+                depth -= 1
+            else:
+                over = True
         k += 1
-    return n & 1
+    return n, over
+
+
+_JSON_TOKEN = re.compile(
+    r'\s*(?:"(?:[^"\\]|\\.)*"|-?(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+)?'
+    r'|Infinity)|true|false|null|NaN|[{}\[\],:])')
+_GLUE_NEXT = {
+    "value": ("comma", "colon", "close"),
+    "close": ("comma", "close"),
+    "open": ("value", "open", "close"),
+    "comma": ("value", "open"),
+    "colon": ("value", "open"),
+}
+_TOP_OPEN = re.compile(r"(?m)^[^\S\n]*\{")
+_KEY_DECODER = json.JSONDecoder(strict=False)
+_DEAD = object()
+
+
+def _json_glue(glue: str) -> bool:
+    """True when ``glue`` — the raw text between a code field's closing
+    quote and the next code field's key — can sit between those two
+    JSON tokens: JSON tokens only, each legal after the one before (no
+    value straight after a value or a closing bracket: `1}"}, {` is the
+    glue of a closer drawn inside code), ending where a key may start.
+    The UNTRACKED form (no structure known): prose between two top-level
+    objects fails it too, so the escaper only reorders on it."""
+    after = "value"
+    k = 0
+    while True:
+        m = _JSON_TOKEN.match(glue, k)
+        if m is None:
+            break
+        ch = m.group().lstrip()[0]
+        kind = ("open" if ch in "{[" else "close" if ch in "}]"
+                else "comma" if ch == "," else "colon" if ch == ":"
+                else "value")
+        if kind not in _GLUE_NEXT[after]:
+            return False
+        after = kind
+        k = m.end()
+    return not glue[k:].strip() and after in ("comma", "open")
+
+
+def _json_run(text: str, k: int, stack: tuple, expect: str):
+    """Walk the JSON tokens of ``text`` from ``k``. ``stack`` holds the
+    open containers — a frozenset of its keys per object, None per array
+    — and ``expect`` what may come next: "key" ("key0": or the close, the
+    object just opened), "colon", "value" ("value0": or the close, the
+    array just opened), "end" (a comma or the close). Returns (stack,
+    expect, k) at the end of ``text``, or right after the OUTERMOST
+    container closes (stack empty); None where no JSON continues: a token
+    out of place, non-JSON text, or a key its object already holds (json
+    refuses duplicates; a premature closer mints them). Lexically a
+    superset of json (any escape, leading zeros, any whitespace) and
+    structurally exact: it refuses only what json refuses."""
+    st = list(stack)
+    while True:
+        m = _JSON_TOKEN.match(text, k)
+        if m is None:
+            if text[k:].strip():
+                return None
+            return tuple(st), expect, len(text)
+        k = m.end()
+        tok = m.group().lstrip()
+        ch = tok[0]
+        if expect == "colon":
+            if ch != ":":
+                return None
+            expect = "value"
+            continue
+        if expect in ("key", "key0") and ch == '"':
+            try:
+                name = _KEY_DECODER.decode(tok)
+            except ValueError:
+                return None
+            if name in st[-1]:
+                return None
+            st[-1] = st[-1] | {name}
+            expect = "colon"
+            continue
+        if expect in ("value", "value0"):
+            if ch in "{[":
+                st.append(frozenset() if ch == "{" else None)
+                expect = "key0" if ch == "{" else "value0"
+                continue
+            if ch not in "}],:":
+                expect = "end"
+                continue
+        if expect == "end" and ch == ",":
+            expect = "key" if st[-1] is not None else "value"
+            continue
+        if ch == "}":
+            ok = st[-1] is not None and expect in ("end", "key0")
+        elif ch == "]":
+            ok = st[-1] is None and expect in ("end", "value0")
+        else:
+            ok = False
+        if not ok:
+            return None
+        st.pop()
+        if not st:
+            return (), "end", k
+        expect = "end"
+
+
+def _glue_state(stack: tuple, glue: str, key: str):
+    """The open containers at code field ``key`` after ``glue`` — the raw
+    text from the previous code field's closing quote — from ``stack``
+    (that field's object on top). _DEAD when no JSON reaches the key this
+    way; None (tracking stops) when the glue closes the outermost object
+    and a LATER top-level object can open in it under the verifier's
+    multi-object rule (prose leads to it, not code punctuation, and it
+    opens its own line)."""
+    res = _json_run(glue, 0, stack, "end")
+    if res is None:
+        return _DEAD
+    st, expect, k = res
+    if st:
+        if expect not in ("key", "key0") or st[-1] is None \
+                or key in st[-1]:
+            return _DEAD
+        return st[:-1] + (st[-1] | {key},)
+    lead = glue[k:].lstrip()[:1]
+    for t in _TOP_OPEN.finditer(glue, k):
+        p = t.end() - 1
+        if lead in tuple(",;)]}") and glue[k:p].strip():
+            break
+        r = _json_run(glue, p + 1, (frozenset(),), "key0")
+        if r is not None and (not r[0] or (
+                r[1] in ("key", "key0") and r[0][-1] is not None)):
+            return None
+    return _DEAD
+
+
+def _initial_state(head: str, key: str):
+    """The open containers at the FIRST code field ``key``, tracked from
+    the first `{` of ``head`` (the text before the key): a verified
+    leaf's first top-level object starts there — an earlier `{` that
+    never decodes leaves an open bracket the verifier refuses. None
+    (untracked) when JSON does not run from it to the key (prose
+    braces, an earlier complete object)."""
+    p = head.find("{")
+    if p < 0:
+        return None
+    r = _json_run(head, p + 1, (frozenset(),), "key0")
+    if r is None or not r[0] or r[1] not in ("key", "key0") \
+            or r[0][-1] is None:
+        return None
+    st = r[0]
+    return st[:-1] + (st[-1] | {key},)
 
 
 def _code_fields_decode(doc: str, opener: "re.Pattern[str]") -> int | None:
@@ -810,6 +1050,7 @@ def _code_fields_decode(doc: str, opener: "re.Pattern[str]") -> int | None:
     decoder = json.JSONDecoder(strict=False, object_pairs_hook=_pairs)
     spans: list[tuple[int, int]] = []
     total = 0
+    prev = 0
     i = 0
     while True:
         j = doc.find("{", i)
@@ -821,24 +1062,49 @@ def _code_fields_decode(doc: str, opener: "re.Pattern[str]") -> int | None:
         except ValueError:
             i = j + 1
             continue
-        if isinstance(obj, dict):
-            spans.append((j, end))
-            total += n_keys[0]
-        i = end
-    if not all(any(a <= p < b for a, b in spans) for p in positions):
+        if not isinstance(obj, dict):
+            i = end
+            continue
+        if _bracket_depth(doc, prev, j) != 0:
+            # the span sits inside a bracket that never decoded (the
+            # TOP-LEVEL object failed and its inner objects decoded one
+            # by one — `{"changes": [` left open: not a top-level
+            # object), or a closer dangles before it
+            return None
+        if spans and (doc[prev:j].strip()[:1] in tuple(",;)]}")
+                      or doc[doc.rfind("\n", 0, j) + 1:j].strip()):
+            # a LATER top-level object is a second answer: prose leads
+            # to it and it opens its own line. Code's dict literals are
+            # glued by code instead (`1}; d1 = {`, `},\n    {`) — a
+            # premature closer read them as objects with the code
+            # between as "prose", their fake keys summed as real ones
+            return None
+        spans.append((j, end))
+        total += n_keys[0]
+        prev = i = end
+    if _bracket_depth(doc, prev, len(doc)) is None:
         return None
-    depth = 0
-    prev = 0
-    for a, b in spans + [(len(doc), len(doc))]:
-        for ch in doc[prev:a]:
-            if ch in "{[":
-                depth += 1
-            elif ch in "}]":
-                depth -= 1
-                if depth < 0:
-                    return None
-        prev = b
+    k = 0
+    for p in positions:
+        while k < len(spans) and spans[k][1] <= p:
+            k += 1
+        if k == len(spans) or p < spans[k][0]:
+            return None
     return total
+
+
+def _bracket_depth(doc: str, a: int, b: int) -> int | None:
+    """The net `{[` minus `}]` count of ``doc[a:b]``; None the moment a
+    closer dangles (the count dips below zero)."""
+    depth = 0
+    for ch in doc[a:b]:
+        if ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+            if depth < 0:
+                return None
+    return depth
 
 
 def _as_dict(data: object, warnings: list[str]) -> tuple[dict, list[str]]:

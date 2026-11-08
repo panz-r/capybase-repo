@@ -805,7 +805,12 @@ def test_rr19_52_quote_comma_and_backslash_shapes_salvage_end_to_end():
     raw = '{"resolved_text": "' + code + '", "language": "cpp"}'
     data, warns = parse_resolution_json(raw)
     assert data["resolved_text"] == code
-    assert warns  # a salvage tier fired — observed, not silent
+    # a salvage tier no longer fires here (moved law): _try_json's
+    # tolerance pass decodes the escaper-verified raw-newline document
+    # first-class, where json-repair kept the escaped code's `\"` as
+    # literal text and the candidate carried the salvage warning for
+    # nothing
+    assert warns == []
     # the backslash-before-closer edge recovers the same way (a
     # DOUBLE backslash run at the closer is genuinely ambiguous in
     # malformed JSON — the stateful-parser edge the docstring disclaims)

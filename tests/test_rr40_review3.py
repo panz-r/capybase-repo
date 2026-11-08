@@ -106,3 +106,107 @@ def test_gcc_fixit_rung_checks_the_compiler_before_splicing(monkeypatch):
                             prompt_version="p", resolved_text="q\n")
     assert _try_gcc_fixit_repair(
         [NS(message="x.c:1:1: error: e")], "a\nb\n", [(u, c)], 0) is None
+
+
+def test_escaper_adversarial_fold_adjacent_fragments_and_charlits():
+    """The third review's adversarial D1/D2/D3, folded after Round 41
+    opened: (D1) two ADJACENT code fields whose values are hunk
+    fragments of one call — `log("recv", "tcp` / `log("recv", "udp` —
+    hold ODD quote counts, and the round's plain-parity penalty scored
+    the TRUE reading as split while the swallow parse (search eating
+    replace, plus the array's later pairs) won, silently; (D2) the
+    char-literal + fragment pair; (D3) the round's 128-leaf budget
+    starved under the fake-key reading (an array whose first edit
+    carries `{"a": "x", "reason": "y", "n": 1}` never reached its true
+    reading — and a single value holding a CHAIN of such dicts failed
+    from two on). The tail test now routes on parity: only an ODD
+    value that over-closes a bracket read from its first quote is a
+    split tail; ties on decoded keys break to FEWER tails; the search
+    tracks the JSON structure between fields (no JSON reaches a fake
+    second `reason` key of the SAME object — the branch is pruned,
+    verbatim-close, instead of exhausting the budget)."""
+    from capybase.adapters.parsers import parse_resolution_json
+    data, _ = parse_resolution_json(
+        '{"search": "log("recv", "tcp", "replace": "log("recv", "udp"}')
+    assert data == {"search": 'log("recv", "tcp',
+                    "replace": 'log("recv", "udp'}
+    data, _ = parse_resolution_json(
+        '{"search": "x = \'"\' + f("a", "b", '
+        '"replace": "x = \'"\' + f("a", "c", "reason": "r"}')
+    assert data == {"search": "x = '\"' + f(\"a\", \"b",
+                    "replace": "x = '\"' + f(\"a\", \"c",
+                    "reason": "r"}
+    # D3: the first edit carries a fake-key dict with a numeric tail;
+    # the true reading is one deviation away — not 2^fields
+    data, _ = parse_resolution_json(
+        '{"changes": [{"search": "f("a", "b", "replace": "g("c", "d"},'
+        ' {"search": "h(1)", "replace": "k(2)"}], "e": 1}')
+    assert data == {
+        "changes": [{"search": 'f("a", "b', "replace": 'g("c", "d'},
+                    {"search": "h(1)", "replace": "k(2)"}], "e": 1}
+    # a value holding a CHAIN of fake-key dicts keeps its text verbatim
+    body = " ".join('d%d = {"a": "x", "reason": "y%d", "n": 1};'
+                    % (i, i) for i in range(5))
+    data, _ = parse_resolution_json(
+        '{"resolved_text": "' + body + '", "explanation": "e"}')
+    assert data == {"resolved_text": body, "explanation": "e"}
+
+
+def test_escaper_fakereading_never_mints_top_level_objects():
+    """The fold's own generative battery found the fake reading ENDING
+    an object early and reading the code's LATER dict literals as
+    TOP-LEVEL objects — their fake keys summed as real ones (the score
+    rewound beneath the true reading) — and, at nesting, a junk
+    {search, replace} fragment that the verifier accepted although
+    strict json cannot: the top-level `{"changes": [` never closed.
+    The verifier now requires every opener span to sit inside a
+    decoded container (nesting), refuses a LATER top-level object that
+    code punctuation leads to (`1}; d1 = {`) or that shares its opener
+    line with code (the true second answer opens its own line, prose
+    before it), and _try_json decodes with raw control characters
+    tolerated (strict=False) — json-repair kept the escaped code's
+    `\"` as literal text and the candidate carried a salvage warning
+    for nothing (RR19-52's warning pin moved with it)."""
+    from capybase.adapters.parsers import parse_resolution_json
+    # code dict literals never read as second/third top-level objects
+    body = ('d0 = {"a": "x", "reason": "y0", "n": 1}; '
+            'd1 = {"a": "x", "reason": "y1", "n": 1};')
+    data, _ = parse_resolution_json(
+        '{"resolved_text": "' + body + '", "explanation": "e"}')
+    assert data == {"resolved_text": body, "explanation": "e"}
+    # the true second answer (its own line, prose before) still wins
+    data, _ = parse_resolution_json(
+        '{"resolved_text": "first"}\nBetter:\n'
+        '{"resolved_text": "d = {"a": "x", "reason": "y"}", "e": 1}')
+    assert data == {"resolved_text": 'd = {"a": "x", "reason": "y"}',
+                    "e": 1}
+    # raw control characters in a verified document parse FIRST-CLASS
+    data, warns = parse_resolution_json(
+        '{"code": "xs = [\n    {"a": "x", "reason": "y"},'
+        '\n    {"a": "z", "reason": "w"},\n]", "e": 1}')
+    assert data == {"code": 'xs = [\n    {"a": "x", "reason": "y"},'
+                            '\n    {"a": "z", "reason": "w"},\n]',
+                    "e": 1}
+    assert warns == []
+
+
+def test_escaper_at_scale_array_budget_is_linear():
+    """The D3 budget failure at array scale, and the fold's verifier
+    cost: a 2000-entry all-bare array's DFS spent 260M generator calls
+    inside the verifier's span-membership genexpr (52s at 5000 entries
+    with the round's shape); the verifier now scans spans and openers
+    in lockstep (one pass), the first structural closer is glued-true
+    at every field of an all-bare array (the escaper exits before the
+    DFS: ~0.1s at 1000 entries, 1.4s at 5000)."""
+    import time
+    from capybase.adapters.parsers import parse_resolution_json
+    items = ['{"search": "a%d", "replace": "printf("}", x)"}' % i
+             for i in range(2000)]
+    raw = '{"changes": [' + ", ".join(items) + '], "explanation": "b"}'
+    t0 = time.perf_counter()
+    data, _ = parse_resolution_json(raw)
+    dt = time.perf_counter() - t0
+    assert len(data["changes"]) == 2000
+    assert data["changes"][1999] == {"search": "a1999",
+                                     "replace": 'printf("}", x)'}
+    assert dt < 3.0, dt
