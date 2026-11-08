@@ -40,11 +40,17 @@ class AlignedUnit:
 
     Each field is the :class:`StructuralUnit` from that version, or ``None``
     when absent. ``change_kind`` classifies the alignment for the LLM prompt.
+
+    ``keeper`` (RR39-07): on an ``added_both_conflict`` that REPLACED a
+    one-sided RENAMED entry, the other side's kept+modified unit under the
+    ORIGINAL name — the modification survives the merge and must stay in
+    every prompt signal (``required_units`` includes it).
     """
     base: StructuralUnit | None
     left: StructuralUnit | None
     right: StructuralUnit | None
     change_kind: str  # see _CHANGE_KIND_* constants below
+    keeper: StructuralUnit | None = None
 
     @property
     def name(self) -> str:
@@ -188,8 +194,12 @@ class StructuralDiff3Way:
             if a.kind == "module_stmt":
                 continue
             if a.change_kind == _CHANGE_KIND_ADDED_BOTH_CONFLICT:
-                # Both sides' names survive (divergent rename targets).
-                for side in (a.left, a.right):
+                # Both sides' names survive (divergent rename targets) —
+                # and the KEEPER's name too (RR39-07): the side that
+                # kept+modified the unit under the original name; its
+                # version survives the merge exactly as a deleted_left/
+                # deleted_right keeper's does.
+                for side in (a.left, a.right, a.keeper):
                     if side is not None and side.name and side.name != "<anon>":
                         names.append(side.name)
             elif a.name and a.name != "<anon>":
@@ -558,6 +568,29 @@ def _detect_renames(
                         # stays as a plain added_* (the conflict already captures
                         # the divergence).
                         return
+                    # RR39-07: preserve the prior RENAMED entry's keeper
+                    # leg (the other side's kept+modified unit under the
+                    # ORIGINAL name, RR-N-74's ride-along) into the
+                    # conflict — the replacement used to erase it and
+                    # the drop pass below then removed the identity
+                    # pass's honest classification, so the keeper's
+                    # modification vanished from every prompt signal
+                    # (required_units included): left renamed foo->bar,
+                    # right kept+modified foo, and right's copy-add
+                    # collided — `return 2` appeared nowhere.
+                    _prior_entry = next(
+                        (e for e in new_entries
+                         if e.base is not None
+                         and e.base.identity == conflict_base.identity
+                         and e.change_kind == _CHANGE_KIND_RENAMED),
+                        None)
+                    _keeper = None
+                    if _prior_entry is not None:
+                        # the keeper sits on the leg OPPOSITE the
+                        # renaming side (prior[2]): a left rename rides
+                        # the keeper on .right, a right rename on .left
+                        _keeper = (_prior_entry.right if prior[2] == "left"
+                                   else _prior_entry.left)
                     new_entries = [
                         e for e in new_entries
                         if not (e.base is not None
@@ -568,11 +601,13 @@ def _detect_renames(
                         conflict = AlignedUnit(
                             base=conflict_base, left=side_unit, right=prior[1],
                             change_kind=_CHANGE_KIND_ADDED_BOTH_CONFLICT,
+                            keeper=_keeper,
                         )
                     else:
                         conflict = AlignedUnit(
                             base=conflict_base, left=prior[1], right=side_unit,
                             change_kind=_CHANGE_KIND_ADDED_BOTH_CONFLICT,
+                            keeper=_keeper,
                         )
                     new_entries.append(conflict)
                     consumed_side_ids.add(side_unit.identity)

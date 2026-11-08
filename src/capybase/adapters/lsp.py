@@ -69,6 +69,13 @@ class LspRunner(Protocol):
 # ---------------------------------------------------------------------------
 
 
+#: RR39-09: the cargo seat's never-infinite ceiling — used only when
+#: the runner was constructed with timeout=None (S30-240's unbounded
+#: doctrine). High enough that no honest cold compile ever touches it;
+#: finite so a degenerate candidate cannot park the engine forever.
+_CARGO_HARD_CEILING_S = 3600
+
+
 class PyrightRunner:
     """Run pyright on a temp file and parse its JSON output.
 
@@ -100,6 +107,10 @@ class PyrightRunner:
                 text=True,
                 timeout=self.timeout,
                 cwd=repo_root,
+                # RR39-09: the stdin wall (the house law git_backend
+                # states) — a tool that reads stdin parks forever on
+                # the orchestrator's terminal input otherwise.
+                stdin=subprocess.DEVNULL,
             )
         except (FileNotFoundError, subprocess.TimeoutExpired,
                 UnicodeError):
@@ -177,9 +188,15 @@ class RustAnalyzerRunner:
         target_path = Path(repo_root) / path
         original: bytes | None = None
         created = not target_path.exists()
-        if target_path.exists():
-            original = target_path.read_bytes()
         try:
+            # RR39-08: read_bytes INSIDE the belt — a directory at the
+            # target path raised IsADirectoryError OUTSIDE it (and a
+            # file-as-parent raised FileExistsError from mkdir past
+            # the narrow tuple): the honest checked=False abstain
+            # aborted the whole verification thread instead. The belt
+            # widens to OSError (FileNotFoundError ⊂ OSError).
+            if target_path.exists():
+                original = target_path.read_bytes()
             # RR19-54: a candidate adding a module in a NEW nested
             # directory wrote into a nonexistent parent — the
             # FileNotFoundError meant a silent checked=False decline
@@ -196,10 +213,20 @@ class RustAnalyzerRunner:
                 [cargo, "check", "--message-format=json", "--quiet"],
                 capture_output=True,
                 text=True,
-                timeout=self.timeout,
+                timeout=(self.timeout if self.timeout is not None
+                         else _CARGO_HARD_CEILING_S),
                 cwd=run_cwd,
+                # RR39-09: this seat writes the CANDIDATE text into
+                # the worktree before invoking cargo — a
+                # candidate-authored build.rs reading stdin parked the
+                # unbounded run forever. The stdin wall (the house law
+                # git_backend states) plus the never-infinite ceiling:
+                # the S30-240 "unbounded" doctrine keeps its semantics
+                # (a cold first compile takes what the tree needs),
+                # but no run is literally eternal.
+                stdin=subprocess.DEVNULL,
             )
-        except (FileNotFoundError, subprocess.TimeoutExpired,
+        except (OSError, subprocess.TimeoutExpired,
                 UnicodeError):
             return Diagnostics(checked=False, tool="cargo")
         finally:
@@ -256,6 +283,7 @@ class RustAnalyzerRunner:
                 text=True,
                 timeout=self.timeout,
                 cwd=repo_root,
+                stdin=subprocess.DEVNULL,  # RR39-09: the stdin wall
             )
         except (FileNotFoundError, subprocess.TimeoutExpired,
                 UnicodeError):
@@ -562,6 +590,7 @@ def _run_clippy_at(cargo: str, cwd: str, *, deny_warnings: bool,
     try:
         proc = subprocess.run(
             argv, capture_output=True, text=True, timeout=timeout, cwd=cwd,
+            stdin=subprocess.DEVNULL,  # RR39-09: the stdin wall
         )
     except (FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
         # RR37-05: the three sibling runners' tuple — text=True

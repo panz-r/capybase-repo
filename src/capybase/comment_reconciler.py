@@ -860,9 +860,18 @@ def apply_comment_plan(
             if _tail and not new_full.endswith(_tail):
                 new_full = new_full.rstrip("\r\n") + _tail
             edits.append((entry.start, entry.end, new_full))
-
-    if not edits:
-        return resolved_text, skipped  # no edits → no change
+        else:
+            # RR39-15: an OUT-OF-VOCABULARY operation ("update" —
+            # practically invited by the §8 rule text itself) produced
+            # NO edit and NO skip record: the CEGIS loop reported the
+            # plan reconciled (succeeded=True), the stale comment
+            # survived verbatim, skipped_actions stayed empty, and the
+            # event counts read all zeros — a disposition recorded as
+            # taken, never applied, never journaled (RR29-24's law:
+            # "no-ops silently while the tallies counted it performed
+            # — ride the skipped channel").
+            skipped.append(("unknown_operation",
+                            action.lineage_id, action.operation, 0))
 
     # Apply edits in DESCENDING start order (so earlier offsets aren't shifted).
     edits.sort(key=lambda e: e[0], reverse=True)

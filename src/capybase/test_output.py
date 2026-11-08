@@ -184,6 +184,37 @@ _PYTEST_LOCK_RE = re.compile(
     r"(address already in use|database is locked|error while acquiring|"
     r"resource temporarily unavailable|EBUSY)", re.IGNORECASE)
 
+#: RR39-13 (RF-781): the completion-signal sets — one shared pair
+#: gating every lock arm, RR34-33's law ("the lock line is PROGRESS,
+#: not the verdict") at the seats it missed. A run that COMPLETED (a
+#: test-result line, a pytest summary, a compile error) carries a real
+#: verdict even when its output QUOTES a lock phrase verbatim —
+#: sqlite-quorum tests assert "database is locked" inside FAILING
+#: assertions, and a panic names "address already in use". The old
+#: ungated arms burned three full-suite retries and demoted the real
+#: diagnostics. TOOL-AWARE by necessity: pytest's own ``ERROR: ...``
+#: collection lines are NOT a completion signal (the run never
+#: finished — exactly the lock shape RR23-01 pins), while rustc's
+#: ``error[...]:`` lines ARE (a compile failure completed).
+_PYTEST_COMPLETED_RE = re.compile(
+    r"===.*(?:failed|passed|error).*==="          # the summary banner
+    r"|^\d+ (?:failed|passed|error)",             # -q's bare summary
+    re.IGNORECASE | re.MULTILINE)
+_CARGO_COMPLETED_RE = re.compile(
+    r"test result:\s*(?:ok|FAILED|ignored)"        # cargo's harness
+    r"|^\s*error(?:\[[A-Z]\d+\])?:\s"              # rustc diagnostics
+    r"|could not compile",
+    re.IGNORECASE | re.MULTILINE)
+#: the dispatch's tool-agnostic lock leg consults BOTH sets (either
+#: harness's verdict means the run completed).
+_ANY_COMPLETED_RE = re.compile(
+    "|".join((r"(?:===.*(?:failed|passed|error).*===)",
+              r"(?:^\d+ (?:failed|passed|error))",
+              r"(?:test result:\s*(?:ok|FAILED|ignored))",
+              r"(?:^\s*error(?:\[[A-Z]\d+\])?:\s)",
+              r"(?:could not compile)")),
+    re.IGNORECASE | re.MULTILINE)
+
 
 def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
     """Classify pytest output into a :class:`TestVerdict`.
@@ -198,7 +229,11 @@ def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
     # RR23-01: parse_cargo carries its own lock check; parse_pytest
     # never did — a direct caller (analyzer, probe, eval script) read
     # transient contention as a permanent collection error.
-    if _PYTEST_LOCK_RE.search(combined):
+    # RR39-13: gated by the completion-signal set — a COMPLETED
+    # failure quoting a lock phrase ("database is locked" asserted
+    # verbatim by sqlite-quorum tests) is a verdict, not contention.
+    if _PYTEST_LOCK_RE.search(combined) \
+            and not _PYTEST_COMPLETED_RE.search(combined):
         return TestVerdict(
             kind="lock_contention", tool="pytest",
             diagnostics=["test collection hit a lock/port-in-use "
@@ -323,7 +358,13 @@ def classify_test_output(
     # (the regex is already the narrowed s27-76 form, so no prose
     # false-positives). Matched content -> transient contention,
     # whatever the command line.
-    if _PYTEST_LOCK_RE.search(combined):
+    # RR39-13: gated by the completion-signal set — this arm fired for
+    # ANY tool BEFORE the tool dispatch, so a cargo FAILED result whose
+    # panic said "address already in use" read as contention while
+    # parse_cargo on the identical text said failed (the bypass the
+    # dispatch's own comment claimed was dead).
+    if _PYTEST_LOCK_RE.search(combined) \
+            and not _ANY_COMPLETED_RE.search(combined):
         return TestVerdict(
             kind="lock_contention", tool=_tool_of(command) or "pytest",
             diagnostics=["test collection hit a lock/port-in-use "

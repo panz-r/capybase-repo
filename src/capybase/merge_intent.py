@@ -474,6 +474,11 @@ def deletion_respecting_union(base: str, survivor: str,
     stack: list[list] = []
     depth_at: list[int] = []
     deltas = _brace_deltas(lines, language)
+    # RR39-14: the masked grid for the specifier keep walk (the same
+    # masker _brace_deltas just ran, split once)
+    from capybase.verification import _mask_strings_and_comments
+    _masked_lines = _mask_strings_and_comments(
+        "\n".join(lines), language).split("\n")
     for i, d in enumerate(deltas):
         depth_at.append(len(stack))
         if added[i]:
@@ -496,8 +501,17 @@ def deletion_respecting_union(base: str, survivor: str,
                 # shape — dropping `public:` silently re-locked a kept
                 # member to private. One sharing its line with a member
                 # cannot keep without that (deleted) member: decline.
+                # RR39-14: the match runs on the MASKED line — a raw
+                # string's content ("private:" inside R"(…)", legal
+                # C++) resurrected as the container's shape on the raw
+                # read, re-locking the kept addition under an INVENTED
+                # specifier (the landed fix's own harm shape, from
+                # string content). The masker is length- and
+                # line-count-preserving (_brace_deltas' own helper).
                 for j in range(opn + 1, i):
-                    am = (_ACCESS_SPEC.match(lines[j])
+                    _mline = (_masked_lines[j]
+                              if j < len(_masked_lines) else "")
+                    am = (_ACCESS_SPEC.match(_mline)
                           if depth_at[j] == len(stack) + 1 else None)
                     if am is not None:
                         rest = am.group(1).strip()

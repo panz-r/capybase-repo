@@ -225,6 +225,30 @@ def _normalize(lines: list[str]) -> str:
     return "\n".join(ln[:-1] if ln.endswith("\r") else ln for ln in lines)
 
 
+def _setext_title_ok(title: str) -> bool:
+    """RR39-06: the exact-7 divider's title rescue, punctuation-aware.
+
+    A heading may carry a TRAILING colon and space-separated
+    parentheticals ("Setup:", "Usage (v2):" — rst/setext section
+    syntax; the underline need not match the title's length). Code
+    operators anywhere ("x = 1", "a; b", "k: v" dict lines) and
+    call-shaped parens ("foo()" — no space before the paren) still
+    read as real divider contexts.
+    """
+    if not title or len(title) > 80:
+        return False
+    body = title[:-1].rstrip() if title.endswith(":") else title
+    if not body:
+        return False
+    if any(ch in body for ch in "={};#,:"):
+        return False
+    if "(" in body or ")" in body:
+        import re as _re
+        if not _re.fullmatch(r"[^()]+(?:\s\([^()]*\))+", body):
+            return False
+    return not body.endswith((".", ",", "!"))
+
+
 def contains_markers(text: str) -> bool:
     """True if ``text`` contains any conflict marker prefix (column-0).
 
@@ -248,19 +272,14 @@ def contains_markers(text: str) -> bool:
         if m == "=======" and not has_cur:
             # isolated exact-7 divider with a text title above -> underline
             prev = lines[idx - 1].rstrip("\r") if idx > 0 else ""
-            nxt = lines[idx + 1].rstrip("\r") if idx + 1 < len(lines) else ""
-            # An RST/section underline: a short text title above (not code,
-            # not blank) and blank or text content below. A code line above
-            # (``x = 1``) means a real divider.
             # An RST/section underline: the line above is a TITLE —
-            # short text, no sentence punctuation, no code operators
-            # (=(){};). ``Install`` qualifies; ``x = 1`` and ``foo()``
-            # do not (real divider contexts).
+            # short text, heading punctuation allowed (RR39-06: a
+            # trailing colon and space-separated parentheticals are
+            # title syntax), code operators not ("x = 1", "foo()" are
+            # real divider contexts).
             prev_s = prev.strip()
             if (prev_s and _is_marker(prev) is None
-                    and len(prev_s) <= 80
-                    and not any(ch in prev_s for ch in "=(){};:,#")
-                    and not prev_s.endswith((".", ",", "!"))):
+                    and _setext_title_ok(prev_s)):
                 continue
             # RST OVERLINE style: '=======' / Title / '=======' — the
             # rule above has no title, but a title-like line sits directly
@@ -270,8 +289,7 @@ def contains_markers(text: str) -> bool:
                 under = lines[idx + 2].rstrip("\r")
                 under_s = under.strip()
                 title_ok = (title and _is_marker(lines[idx + 1]) is None
-                            and len(title) <= 80
-                            and not any(ch in title for ch in "=(){};:,#"))
+                            and _setext_title_ok(title))
                 under_is_rule = (set(under_s) == {"="} and len(under_s) >= 7)
                 if title_ok and under_is_rule:
                     continue
