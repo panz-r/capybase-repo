@@ -79,6 +79,78 @@ from capybase.langs import is_c_family, is_cpp, any_of as _lang_any_of
 from capybase.jury_pipeline import (
     JuryPipelineMixin as _JuryPipelineMixin)
 
+# RF-811 (model_profiles): moved verbatim to capybase.model_profiles; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.model_profiles import (  # noqa: F401 — compat surface
+    _apply_model_profile,
+    _apply_profile_capability_flags,
+    _apply_prompt_profile,
+    _apply_safety_profile,
+    _reconstruct_calibration,
+    _repair_registry_path_for,
+    _run_shadows,
+)
+
+# RF-811 (cross_unit): moved verbatim to capybase.cross_unit; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.cross_unit import (  # noqa: F401 — compat surface
+    _ARITY_ERROR_RE,
+    _FREE_CALL_RE,
+    _LOCAL_VAR_DECL_RE,
+    _RUST_FN_DEF_RE,
+    _arity_pair_note,
+    _attribute_whole_file_failure,
+    _cross_unit_arity_mismatches,
+    _detect_cross_unit_coordination,
+    _failure_site_lines,
+    _repair_seed_in_range,
+    _repair_seed_subset,
+    _scan_fn_definitions,
+    _scan_free_calls,
+    _splice_context_snippet,
+    _top_level_list_count,
+    _try_coordinated_side_swap,
+)
+
+# RF-811 (whole_file_outcomes): moved verbatim to capybase.whole_file_outcomes; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.whole_file_outcomes import (  # noqa: F401 — compat surface
+    RepairOscillationTracker,
+    _BetterBufferTracker,
+    _empty_repair_side_fallback,
+    reconcile_whole_file_outcomes,
+)
+
+# RF-811 (critic_dedup): moved verbatim to capybase.critic_dedup; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.critic_dedup import (  # noqa: F401 — compat surface
+    _CRITIC_DEDUP_DIFFERENT,
+    _CRITIC_DEDUP_EQUIVALENT,
+    _all_critic_warnings,
+    _critic_cosine,
+    _critic_failure,
+    _critic_warning,
+    _critic_warning_text,
+    _dedupe_critic_warnings,
+)
+
+# RF-811 (takeover): moved verbatim to capybase.takeover; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.takeover import (  # noqa: F401 — compat surface
+    _BUNDLE_UNSET,
+    _LOCKFILE_TAKEOVER_NAMES,
+    _brace_delta,
+    _decline_restored,
+    _hatch_blocks_unsafe_exclusive,
+    _hatch_share_terms,
+    _is_lockfile_path,
+    _is_whole_file_delete,
+    _normalized_line_share,
+    _splice_fault_attribution,
+    _takeover_land,
+    _takeover_resurrection_blocks,
+)
+
 # RF-811 (adjudication_prompts): moved verbatim to capybase.adjudication_prompts; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.adjudication_prompts import (  # noqa: F401 — compat surface
@@ -668,229 +740,28 @@ def _obligation_suffix(unit, cand) -> str:
         return ""
 
 
-def _normalized_line_share(cand: str, side: str) -> float:
-    """F2's share: the fraction of the candidate's normalized non-blank
-    lines that appear in the side's text (the established line-share
-    measure; 1.0 = the candidate is entirely side content)."""
-    _c = {" ".join(x.split()) for x in (cand or "").splitlines()
-          if x.strip()}
-    _s = {" ".join(x.split()) for x in (side or "").splitlines()
-          if x.strip()}
-    if not _c or not _s:
-        return 0.0
-    return len(_c & _s) / len(_c)
-
-
-_BUNDLE_UNSET = object()  # RR32-07: no capture vs a captured None
-
-
-def _takeover_land(orch, path, side, take_text, sides, base_text,
-                   site) -> bool:
-    """RR32-09: the resurrection law at EVERY takeover landing —
-    the check the two rung seats pre-commit (R38-F1), cloned to the
-    F1 ballot, its tier-2 fallbacks, and the churn fallback: a take
-    that resurrects current-deleted content declines under the
-    shared journal name and never records; a clean take records the
-    path for the end-of-rebase scan. ours is current's stage text —
-    the same calibration the rung seats carry."""
-    if _takeover_resurrection_blocks(
-            orch, base_text or "", (sides or {}).get("current", ""),
-            take_text or ""):
-        orch.journal.emit(
-            "take_resurrects_deleted_content",
-            {"path": path, "side": side, "site": site},
-            step_index=orch.step, path=path)
-        return False
-    if not hasattr(orch, "_takeover_landed_paths"):
-        orch._takeover_landed_paths = {}
-    orch._takeover_landed_paths[path] = side
-    return True
-
-
-def _decline_restored(restore, journal, event, payload, step, path) -> None:
-    """RR32-12: safe-state FIRST, the emit guarded (RR30-40's law) —
-    the whole-side-repair/rescue decline arms emitted BEFORE the
-    restore: a journal sink raising mid-emit stranded the last
-    PROBED side on the disk the stopped rebase then presented as
-    landed (the RR29-08/RR30-42/RR31-24 class, on the new guards)."""
-    restore()
-    try:
-        journal.emit(event, payload, step_index=step, path=path)
-    except Exception:  # noqa: BLE001 — the state stands
-        pass
-
-
-def _takeover_resurrection_blocks(orch, base, ours, take):
-    """R38-F1: the path-local resurrection pre-commit for wholesale
-    side takes — base blocks the CURRENT side deleted that the take
-    brings back (pure detect_resurrection over texts in hand; ours is
-    current's FINAL text, so transient delete/re-add cycles are
-    invisible by construction; the end-of-rebase scan stays the
-    authority)."""
-    _rv = getattr(orch.config, "validation", None)
-    try:
-        from capybase.merge_intent import detect_resurrection
-        return detect_resurrection(
-            base, ours, take,
-            min_block_lines=getattr(_rv, "resurrection_min_block_lines", 3),
-            min_coverage=getattr(_rv, "resurrection_min_similarity", 0.85))
-    except Exception:  # noqa: BLE001 — the veto never breaks the rung
-        return []
-
-
-def _hatch_blocks_unsafe_exclusive(blocking) -> bool:
-    """RR30-09: True when a blocking advisory warning carries an
-    unsafe exclusive proof class (DELETE_MODIFY/STRUCTURAL_CODE) — the
-    hatch declines these (Phase-5 escalation survives it; compile-clean
-    is not proof here). The class reads from DETAIL."""
-    return any((getattr(w, "detail", None) or {}).get(
-        "exclusive_proof_class", "") in ("DELETE_MODIFY", "STRUCTURAL_CODE")
-        for w in blocking)
-
-
-def _hatch_share_terms(cand: str, cur: str, rep: str, whole_file: bool):
-    """S31F-3: the hatch second bar's two terms against the sides' union.
-
-    Novelty (always): |cand ∩ union| / |cand| — the F2b union share; a
-    resolution must be BUILT FROM the sides' content, not hallucinated.
-
-    Coverage (whole-file units only): |cand ∩ union| / |union| — the
-    recall direction. The novelty term SATURATES for marker_span=None
-    units (polars-0014: the union IS the shared file body, so any
-    snippet of unchanged content scored 0.93 while dropping the
-    conflict's entire content) — coverage is the term that declines a
-    fragment. Marker-span units never compute it: their novel-but-
-    correct rewrite class is the F2b false-positive fixture, and a
-    legitimate rewrite need not carry every side line.
-
-    Returns (novelty, coverage | None). Empty sets are safe-pass
-    (1.0, None) — the bar declines, it never invents evidence.
-    """
-    _hc = {" ".join(x.split()) for x in (cand or "").splitlines()
-           if x.strip()}
-    _hu = ({" ".join(x.split()) for x in (cur or "").splitlines()
-            if x.strip()}
-           | {" ".join(x.split()) for x in (rep or "").splitlines()
-              if x.strip()})
-    if not _hc or not _hu:
-        return 1.0, None
-    _inter = len(_hc & _hu)
-    return _inter / len(_hc), (
-        _inter / len(_hu) if whole_file else None)
-
-
-def _brace_delta(text: str, language: str | None = None) -> int:
-    """F3's net brace delta over MASKED text (RR-F-11: comments and
-    string literals blanked first — a brace inside either made the raw
-    count misattribute). Heuristic router input; the router errs toward
-    EDGE, which routes to the round, the safe side."""
-    if not text:
-        return 0
-    try:
-        from capybase.adapters.structural import (
-            _blank_comments, _blank_text_strings)
-        masked = _blank_text_strings(text)
-        masked = _blank_comments(masked, language)
-    except Exception:  # noqa: BLE001 — masking is best-effort
-        masked = text
-    return masked.count("{") - masked.count("}")
-
-
-def _splice_fault_attribution(original, accepted):
-    """S31T7-F3: attribute a splice-coherence brace failure.
-
-    Coordinate-free: compare each region's resolution net brace delta
-    against its BASE's delta. A deviating region is region-attributed
-    (its candidate broke the balance); regions all innocent means the
-    imbalance lives at the splice EDGES / auto-merged context —
-    α2b's context-owned class (the round's prompt already says
-    'repair the surrounding context'). Returns ("edge", None) or
-    ("region", unit).
-
-    RR-F-11: the delta runs on MASKED text (a brace in a comment or
-    string literal in the resolution made every masked-innocent region
-    read deviant), and the comparison base is the DIFF3-REFINED BASE
-    HUNK when available — ``u.base.text`` is the whole stage-1 base
-    FILE (or "" on split sub-units): a whole-file base's imbalance
-    OUTSIDE the hunk, or an empty base against a hunk that legitimately
-    opens a scope, misattributed ("region", ...) and BLOCKED the
-    context-owned ("edge") routing. Units with no hunk-level base text
-    at all are SKIPPED — unjudgeable, not guilty.
-
-    RR-N-10: two precision fixes to that law. (1) The candidate rides
-    RE-EMBEDDED in the refined_placement frame (S30-161a — a refined
-    resolution must fill the full marker_span), so the refined base is
-    framed with the SAME prefix/suffix or any brace in the stripped
-    common flanks reads as the candidate's doing (a false "region"
-    blocking the context-owned "edge"). Framed only when a placement
-    was recorded — refinement WITHOUT placement stripped nothing, and
-    the unframed comparison is already correct. (2) An UNREFINED
-    marker unit has no hunk-level base at all (u.base.text is the
-    whole file): a hunk-sized candidate vs a whole-file base compares
-    deltas that mostly describe lines outside the hunk — SKIPPED like
-    the empty-base case. marker_span=None (whole-file) units compare
-    file-vs-file and stay judged.
-    """
-    for u, c in (accepted or []):
-        resolved = getattr(c, "resolved_text", "") or ""
-        base = getattr(getattr(u, "base", None), "text", "") or ""
-        _meta = getattr(u, "structural_metadata", None) or {}
-        refined = _meta.get("diff3_refined")
-        if isinstance(refined, dict) and refined.get("base") is not None:
-            base = refined["base"]
-            placement = _meta.get("refined_placement")
-            if isinstance(placement, dict):
-                base = "\n".join(
-                    list(placement.get("prefix") or [])
-                    + base.split("\n")
-                    + list(placement.get("suffix") or []))
-        elif getattr(u, "marker_span", None) is not None:
-            # unrefined marker unit — the base is the whole stage-1
-            # file; a hunk-vs-whole-file delta is unjudgeable, not guilty
-            continue
-        if not base.strip():
-            continue          # no hunk-level base — unjudgeable
-        lang = getattr(u, "language", None)
-        if _brace_delta(resolved, lang) != _brace_delta(base, lang):
-            return ("region", u)
-    return ("edge", None)
 
 
 
 
-def _is_whole_file_delete(
-    accepted: list[tuple[ConflictUnit, CandidateResolution]]
-) -> bool:
-    """True iff a path's single accepted resolution means ``delete the file``.
-
-    A whole-file modify/delete accepted via block-capture's ``accept_deletion``
-    yields empty resolved text — the file should be ``git rm``'d, not written.
-    Any non-whole-file unit, or a non-empty whole-file resolution (keep_block),
-    returns False so the normal write+add path runs.
-    """
-    if len(accepted) != 1:
-        return False
-    unit, cand = accepted[0]
-    return unit.marker_span is None and not cand.resolved_text.strip()
 
 
-def _critic_warning(validation: VerificationResult) -> VerificationWarning | None:
-    """The verifier-critic's warning on this candidate, if it flagged one.
 
-    Returns the (single) ``verifier_model`` ``VerificationWarning`` from the
-    validation, or None when the critic didn't flag (confirmed both sides,
-    skipped, or the critic wasn't enabled). Used to (a) route the retry to the
-    separate critic budget and (b) seed the critic's verdict into the repair
-    prompt as actionable feedback.
 
-    PoLL jury (§2.1): matches ANY ``verifier_model*`` warning (the preservation
-    critic ``verifier_model`` OR a jury member like ``verifier_model_conflict``)
-    — the union of the jury's flags. Returns the first found.
-    """
-    for w in validation.warnings:
-        if w.validator == "verifier_model" or w.validator.startswith("verifier_model_"):
-            return w
-    return None
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -925,141 +796,16 @@ def _persist_unit_hashes(orch, outcome) -> None:
 
 
 
-def _critic_failure(
-    warning: VerificationWarning, dropped_units: list | None = None
-) -> VerificationFailure:
-    """Synthesize a hard-failure-shaped object from a critic warning.
-
-    The CEGIS repair-prompt renderer (``_render_failure``) consumes
-    ``VerificationFailure`` objects; the critic emits a ``VerificationWarning``
-    (no severity). This lifts the critic's verdict into the failure shape so its
-    message ("may drop replayed side intent") reaches the model on retry as
-    concrete counterexample feedback — instead of a feedback-free regeneration.
-    Marked ``severity="warning"`` so it's distinguishable from a real hard
-    failure in the prompt, and the renderer surfaces it the same way.
-
-    ``dropped_units`` (when non-empty) names the SPECIFIC entities (functions/
-    classes) the resolution dropped, appended to the message so the retry prompt
-    gives the model exact targets ("reintroduce function `foo`") — the
-    quantitative per-side preservation signal that converges faster than a vague
-    "you dropped a side".
-    """
-    message = warning.message
-    detail = dict(warning.detail)
-    if dropped_units:
-        names = ", ".join(f"{kind} '{name}'" for kind, name in dropped_units)
-        message = f"{message}; reintroduce: {names}"
-        detail["dropped_units"] = list(dropped_units)
-    return VerificationFailure(
-        validator=warning.validator,
-        severity="warning",
-        message=message,
-        detail=detail,
-    )
 
 
-# Cosine similarity floor : above this, two critic flags
-# are treated as semantically EQUIVALENT (one is dropped, the more specific
-# kept). 0.90 is prior work's "same issue, different wording" threshold.
-_CRITIC_DEDUP_EQUIVALENT = 0.90
-# Below this, two flags address DIFFERENT failure modes (keep both). The band
-# 0.60–0.90 is "related but distinct" (keep both, specificity-ordered).
-_CRITIC_DEDUP_DIFFERENT = 0.60
 
 
-def _all_critic_warnings(validation: VerificationResult) -> list[VerificationWarning]:
-    """Every ``verifier_model*`` warning (the full PoLL jury output).
-
-    PoLL jury (§2.1) emits up to N ``verifier_model*`` warnings — one per jury
-    member. ``_critic_warning`` returns only the FIRST; this returns the full
-    list so :func:`_dedupe_critic_warnings` can merge equivalent flags before
-    they dilute the plan-first step's attention.
-    """
-    return [
-        w for w in validation.warnings
-        if w.validator == "verifier_model" or w.validator.startswith("verifier_model_")
-    ]
 
 
-def _critic_warning_text(w: VerificationWarning) -> str:
-    """A single string fingerprint of a critic warning for embedding comparison.
-
-    Concatenates the message + the dropped_units detail (the most specific
-    signal), so two flags naming the same dropped entity under different wording
-    embed as equivalent. Pure; no network.
-    """
-    parts = [w.message]
-    du = w.detail.get("dropped_units") if w.detail else None
-    if du:
-        parts.append(", ".join(f"{k} {n}" for k, n in du))
-    return " ".join(parts)
 
 
-def _dedupe_critic_warnings(
-    warnings: list[VerificationWarning], embedder: object | None,
-) -> list[VerificationWarning]:
-    """Deduplicate PoLL-jury critic flags by embedding similarity.
-
-    The dual-critic jury may emit two flags for the SAME issue with different
-    wording — feeding both to the plan-first step dilutes the model's attention
-    across two semantically-identical instructions. This merges them:
-
-    - cosine ≥ 0.90 → equivalent: keep the MORE SPECIFIC one (longer detail /
-      more dropped_units), drop the other.
-    - 0.60–0.90 → related-but-distinct: keep both, order by specificity.
-    - < 0.60 → different: keep both in original order.
-
-    A single batch embed of the (≤ handful of) short flag texts. ``embedder=None``
-    returns the list unchanged (the prior behavior — first-found only via
-    ``_critic_warning``). Never raises; a failed embed returns the input list.
-    Survivors are ordered by specificity (most specific first) so the plan-first
-    step sees the most actionable flag before the supporting ones.
-    """
-    if len(warnings) < 2 or embedder is None:
-        return list(warnings)
-    texts = [_critic_warning_text(w) for w in warnings]
-    try:
-        vecs = embedder.embed(texts)  # type: ignore[attr-defined]
-        if len(vecs) != len(warnings):
-            return list(warnings)
-    except Exception:  # noqa: BLE001 - dedup is best-effort
-        return list(warnings)
-
-    def _specificity(w: VerificationWarning) -> int:
-        du = w.detail.get("dropped_units") if w.detail else None
-        return (len(du) if du else 0) + len(w.message)
-
-    # Greedy equivalence merge: for each pair at cosine ≥ 0.90, drop the less
-    # specific. Survivors are those never dropped.
-    dropped: set[int] = set()
-    for i in range(len(warnings)):
-        if i in dropped:
-            continue
-        for j in range(i + 1, len(warnings)):
-            if j in dropped:
-                continue
-            if _critic_cosine(vecs[i], vecs[j]) >= _CRITIC_DEDUP_EQUIVALENT:
-                if _specificity(warnings[j]) > _specificity(warnings[i]):
-                    dropped.add(i)
-                    break
-                else:
-                    dropped.add(j)
-    survivors = [i for i in range(len(warnings)) if i not in dropped]
-    # Order by specificity descending (stable for ties) so the most actionable
-    # flag leads the plan-first feedback.
-    survivors.sort(key=lambda i: -_specificity(warnings[i]))
-    return [warnings[i] for i in survivors]
 
 
-def _critic_cosine(a: list[float], b: list[float]) -> float:
-    """Cosine similarity of two equal-length vectors.
-
-    Thin delegate to the canonical ``diff.cosine_similarity``. (The prior
-    "local; never imports" rationale was stale — the orchestrator already
-    lazy-imports from memory.retriever and elsewhere.)
-    """
-    from capybase.diff import cosine_similarity
-    return cosine_similarity(a, b)
 
 
 
@@ -1119,112 +865,6 @@ def _invalidate_pycache(repo_root: "str | Path", path: str) -> None:
         pass
 
 
-#: Regex for C/C++ local variable declarations: [modifiers] type [*&]+ name [=;{(]
-_LOCAL_VAR_DECL_RE = __import__("re").compile(
-    r"(?:const\s+)?(?:static\s+)?(?:inline\s+)?"
-    r"(?:unsigned\s+|signed\s+)?"
-    r"(?:int|long|short|char|bool|float|double|void|auto|size_t|ssize_t|"
-    r"uint\d+_t|int\d+_t|std::\w+|[A-Z]\w*)"
-    r"(?:\s*[*&])*\s+(\w+)\s*(?:[=;{(,])"
-)
-
-
-def _detect_cross_unit_coordination(
-    units: list, side: str,
-) -> set[str]:
-    """Identifiers declared in one unit's side and used in another (same side).
-
-    Returns the set of coordinating identifiers — variables declared in one
-    conflict unit's ``side`` text and referenced in a DIFFERENT unit's ``side``
-    text. This signals a deliberate cross-unit refactor (e.g., a local variable
-    introduced in region 0 and consumed in regions 1+2). When one side has
-    coordination and the other doesn't, the coordinated side is likely the
-    intentional refactor; per-unit resolution that uniformly picked the other
-    side may be wrong.
-    """
-    import re as _re_coord
-    side_texts: list[str] = []
-    for u in units:
-        t = getattr(getattr(u, side, None), "text", "") or ""
-        side_texts.append(t)
-    # Extract declared names per unit.
-    declared_per_unit: list[set[str]] = []
-    for t in side_texts:
-        declared_per_unit.append(set(_LOCAL_VAR_DECL_RE.findall(t)))
-    # An identifier is "coordinating" if it's declared in one unit and appears
-    # as a bare word in another unit's text.
-    coordinating: set[str] = set()
-    for i, declared in enumerate(declared_per_unit):
-        for name in declared:
-            if not name or len(name) < 2:
-                continue
-            for j, t in enumerate(side_texts):
-                if i == j:
-                    continue
-                if _re_coord.search(rf"\b{_re_coord.escape(name)}\b", t):
-                    coordinating.add(name)
-                    break
-    return coordinating
-
-
-def _try_coordinated_side_swap(
-    units: list,
-    accepted: list[tuple["ConflictUnit", "CandidateResolution"]],
-) -> list[tuple["ConflictUnit", "CandidateResolution"]] | None:
-    """When all units took the same source-portfolio side and the OTHER side
-    has cross-unit variable coordination, swap to the coordinated side.
-
-    Per-unit resolution can't see variables declared in one conflict region
-    and used in another. When it uniformly picks side A (because side B's
-    per-unit compilation fails on the undeclared variable), but side B has
-    a coherent cross-unit dependency (declares a variable in one unit, uses
-    it in others), side B is likely the intentional refactor. Swapping all
-    units to side B produces a consistent, compiling whole-file result.
-
-    Conservative — only fires when:
-    - ALL units took the SAME source-portfolio side (``current_only`` or
-      ``replayed_only``), indicating uniform (likely default) side selection.
-    - The OPPOSITE side has ≥1 cross-unit coordinating identifier.
-    - The chosen side has NONE (asymmetric coordination).
-    - ≥2 units in the file (single-unit files have no cross-unit dependency).
-
-    Returns a new ``accepted`` list with all units swapped to the coordinated
-    side, or ``None`` to keep the original.
-    """
-    if len(accepted) < 2:
-        return None  # single unit — no cross-unit dependency possible
-    from capybase.conflict_model import CandidateResolution
-    provs = [getattr(c, "provenance", "") or "" for _, c in accepted]
-    all_current = all(p == "deterministic_source_current_only" for p in provs)
-    all_replayed = all(p == "deterministic_source_replayed_only" for p in provs)
-    if not (all_current or all_replayed):
-        return None  # mixed or non-portfolio provenance
-    if all_current:
-        chosen, opposite = "current", "replayed"
-    else:
-        chosen, opposite = "replayed", "current"
-    # Detect coordination on both sides.
-    opp_coord = _detect_cross_unit_coordination(units, opposite)
-    if not opp_coord:
-        return None  # opposite side has no coordination
-    chosen_coord = _detect_cross_unit_coordination(units, chosen)
-    if chosen_coord:
-        return None  # BOTH sides coordinated — ambiguous, don't swap
-    # Swap: build new accepted list with the opposite side's text.
-    new_accepted: list[tuple] = []
-    for unit, _ in accepted:
-        side_obj = getattr(unit, opposite, None)
-        side_text = getattr(side_obj, "text", "") or ""
-        new_cand = CandidateResolution(
-            candidate_id=f"{unit.unit_id}:{opposite}_only_coord",
-            unit_id=unit.unit_id,
-            model_name="coordinated_side_swap",
-            resolved_text=side_text,
-            provenance=f"deterministic_source_{opposite}_only",
-            prompt_version=f"coord_swap.{opposite}",
-        )
-        new_accepted.append((unit, new_cand))
-    return new_accepted
 
 
 
@@ -1239,15 +879,12 @@ def _try_coordinated_side_swap(
 
 
 
-#: Whole-file lockfile takeover names (sprint-20 S20.5). Deliberately
-#: name-scoped, NOT suffix-scoped (".lock" would over-match): the oracle
-#: measurement backing the rule is Cargo.lock-specific. Extend only with
-#: per-format evidence.
-_LOCKFILE_TAKEOVER_NAMES = frozenset({"cargo.lock"})
 
 
-def _is_lockfile_path(path: str) -> bool:
-    return (path or "").rsplit("/", 1)[-1].lower() in _LOCKFILE_TAKEOVER_NAMES
+
+
+
+
 
 
 
@@ -1386,184 +1023,12 @@ def _is_compile_flavored_failure(hard_failures) -> bool:
     return False
 
 
-class _BetterBufferTracker:
-    """FU-RR45R-c (keep-the-better-buffer): the whole-file repair loop's
-    anti-worsening guard. A repair round can leave the file WORSE than
-    the round before (polars-0015: 1 cargo error before the shattered
-    repair's splice, 5 after) — and mechanism_effect read REDUCED the
-    whole time because it compares failure SIGNATURES, which cannot see
-    counts. The tracker remembers the lowest-failure buffer; a round
-    that fails harder than the best known reverts to it, so the next
-    repair round and the exhaustion ship both operate on the better
-    text. Pure: the caller owns the journal emit."""
-
-    def __init__(self) -> None:
-        self.best_buffer: str | None = None
-        self.best_count: int = 0
-
-    def observe(self, buffer: str, fail_count: int) -> str | None:
-        """Feed one FAILING round; returns the buffer to CARRY (None =
-        keep the given one). A strictly-better count adopts the given
-        buffer; a strictly-worse count returns the remembered best."""
-        if self.best_buffer is None or fail_count < self.best_count:
-            self.best_buffer = buffer
-            self.best_count = fail_count
-            return None
-        if fail_count > self.best_count and buffer != self.best_buffer:
-            return self.best_buffer
-        return None
 
 
-class RepairOscillationTracker:
-    """Detects deterministic repair cycles in the whole-file repair loop.
-
-    A deterministic repair applied to a given failure state produces the
-    same successor state every time — so if the loop returns to a failure
-    signature whose repair round was already deterministic-only, the next
-    pass repeats identically. The d40d105a flight (sqlite-0040): the
-    symbol_inject line_replace and the derived-prototype path undid each
-    other, A→B→A→B, for 1,221 iterations until the time budget died. The
-    retry-count budget bounds the spin; this tracker stops it semantically
-    (which matters for production configs with higher budgets).
-
-    Model repairs are stochastic and deliberately NOT tracked: a second
-    model attempt at the same signature may legitimately differ.
-    """
-
-    def __init__(self) -> None:
-        self._deterministic_signatures: set[tuple[str, ...]] = set()
-
-    @staticmethod
-    def signature(hard_failures) -> tuple[str, ...]:
-        """The failure state's identity: the sorted set of hard-failure
-        messages (order-independent — validator order is not semantic)."""
-        return tuple(sorted(
-            str(getattr(f, "message", f)) for f in hard_failures))
-
-    def is_cycle(self, signature: tuple[str, ...]) -> bool:
-        """True when this exact failure state was already repaired
-        deterministically — the next deterministic pass is a repeat."""
-        return signature in self._deterministic_signatures
-
-    def record(self, accepted: list, signature: tuple[str, ...]) -> None:
-        """Record a completed repair round. The signature is tracked only
-        when the round's candidates were deterministic-only (no model
-        call) — same provenance convention as the tiered-budget check."""
-        if accepted and all(
-            str(getattr(c, "provenance", "") or "").startswith("deterministic")
-            for _u, c in accepted
-        ):
-            self._deterministic_signatures.add(signature)
 
 
-def _empty_repair_side_fallback(
-    accepted: list,
-) -> list | None:
-    """Whole-file majority-side replacement when a repair re-resolution dies.
-
-    Only reached when ``_whole_file_repair`` escalated (typically: the model
-    returned empty for the fault-attributed unit). Replaces every unit's
-    resolution with the side the file's accepted resolutions predominantly
-    chose (ties and no-votes → current, the conservative default), so the
-    Phase 2 loop re-validates a coherent side instead of escalating on a
-    missing model opinion. Returns None when the accepted list already IS
-    that side (nothing to try — the caller escalates as before).
-    """
-    from capybase.conflict_model import CandidateResolution
-
-    # M12-5c: THE FRAGMENT GUARD, third seat — this fallback builds
-    # whole-file candidates from the units' side texts directly
-    # (outside _whole_file_side_candidates), and the live m12-5c
-    # trial caught it emitting a fragment for a synthetic span-None
-    # unit (sqlite-0103: the 2-line buffer the scaffold floor blocked;
-    # the {side}_only_fallback provenances are even in the collapse
-    # tripwire's allowlist, so the alarm never fired). A span-None
-    # unit whose side text is a fragment means the fallback's material
-    # is corrupt: decline the rescue entirely — the caller escalates
-    # as before (the honest terminal), never writing the fragment.
-    for u, _c in accepted:
-        if u.marker_span is None:
-            for s in ("current", "replayed"):
-                _so = getattr(u, s, None)
-                _tx = (getattr(_so, "text", "") or "") if _so else ""
-                if _tx.strip() and (
-                        _share := _fragment_share(
-                            u.original_worktree_text, _tx)
-                ) is not None and _share < 0.70:
-                    return None
-
-    votes = {"current": 0, "replayed": 0}
-    for _u, c in accepted:
-        p = c.provenance or ""
-        for s in ("current", "replayed"):
-            if f"{s}_only" in p:
-                votes[s] += 1
-    side = "current" if votes["current"] >= votes["replayed"] else "replayed"
-    out: list = []
-    swapped = False
-    for u, c in accepted:
-        side_obj = getattr(u, side, None)
-        text = (getattr(side_obj, "text", "") or "") if side_obj else ""
-        if c.resolved_text != text:
-            swapped = True
-            out.append((u, CandidateResolution(
-                candidate_id=f"{u.unit_id}:{side}_only_fallback",
-                unit_id=u.unit_id,
-                model_name="repair_side_fallback",
-                prompt_version="side-fallback.v1",
-                resolved_text=text,
-                provenance=f"deterministic_source_{side}_only_fallback",
-            )))
-        else:
-            out.append((u, c))
-    return out if swapped else None
 
 
-def reconcile_whole_file_outcomes(result, accepted_by_path: dict) -> int:
-    """Make ``result.outcomes`` tell the truth about whole-file swaps.
-
-    Whole-file mechanisms (true_side_portfolio, the phase1 fast path,
-    midband takeover, deletion-respect swap) accept a synthetic
-    ``whole_file`` unit and REPLACE the per-unit candidates that Phase 1
-    recorded — but the per-unit ``UnitOutcome``s stayed in
-    ``result.outcomes``, so `classify_resolution_bucket` attributed the
-    file to the stale mechanism (or, on the phase1 fast path, saw no
-    outcome at all — the bucket gap behind the s26 harvest's
-    `--flights` fallback for ~77 cases).
-
-    For every path whose final accepted pairs are all ``whole_file``
-    units: mark the stale per-unit outcomes ``superseded`` (the
-    classifier skips them) and append one fresh outcome per pair.
-    Idempotent (deduped by candidate_id). Returns the number of fresh
-    outcomes appended.
-    """
-    appended = 0
-    for path, pairs in (accepted_by_path or {}).items():
-        if not pairs:
-            continue
-        if not all(
-                getattr(u, "unit_kind", "") == "whole_file"
-                for u, _c in pairs):
-            continue  # per-unit resolutions — outcomes are already accurate
-        pair_ids = {c.candidate_id for _u, c in pairs}
-        for o in result.outcomes:
-            if o.unit.path == path and not getattr(o, "superseded", False):
-                if o.accepted is not None and (
-                        o.accepted.candidate_id in pair_ids):
-                    continue  # a previously appended whole-file outcome
-                o.superseded = True
-        fresh_ids = {
-            (o.accepted.candidate_id if o.accepted else None)
-            for o in result.outcomes if o.unit.path == path}
-        for u, c in pairs:
-            if c.candidate_id in fresh_ids:
-                continue
-            outcome = UnitOutcome(
-                unit=u, accepted=c, attempts=[c],
-                validation=None, superseded=False)
-            result.outcomes.append(outcome)
-            appended += 1
-    return appended
 
 
 def _rebase_continue_empty(cont) -> bool:
@@ -1609,569 +1074,27 @@ def _rebase_continue_empty(cont) -> bool:
 # the gate; the rung re-opens the CALLER.
 # ---------------------------------------------------------------------------
 
-_RUST_FN_DEF_RE = re.compile(
-    r"^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:const[ \t]+)?(?:async[ \t]+)?"
-    r"(?:unsafe[ \t]+)?(?:extern[ \t]+\"[^\"]*\"[ \t]+)?fn[ \t]+"
-    r"([A-Za-z_]\w*)",
-    re.M,
-)
-
-_FREE_CALL_RE = re.compile(r"(?<![.\w:>:])([A-Za-z_]\w*)[ \t]*\(")
-
-
-def _top_level_list_count(text: str, open_pos: int) -> tuple[int, int]:
-    """Count the top-level elements of the ``(...)`` list opening at
-    ``text[open_pos]``. Returns ``(count, close_pos)`` — count is
-    commas+1 at top level (paren/angle/brace-aware, string-literal
-    aware; rust generics and nested calls don't miscount), 0 for an
-    empty list. ``(-1, -1)`` when the list never closes (truncated
-    text — the caller declines)."""
-    if open_pos >= len(text) or text[open_pos] != "(":
-        return -1, -1
-    depth_paren = 1
-    depth_angle = 0
-    depth_brace = 0
-    commas = 0
-    content_since_comma = False
-    i = open_pos + 1
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                if text[j] == "\\":
-                    j += 1
-                j += 1
-            i = j + 1
-            content_since_comma = True
-            continue
-        if ch == "'":
-            # Char literal ('x', '\n') vs a lifetime ('a): a lifetime is
-            # never followed by the closing quote within 2 chars.
-            if i + 2 < n and text[i + 2] == "'" and text[i + 1] != "\\":
-                i += 3
-                content_since_comma = True
-                continue
-            if i + 3 < n and text[i + 1] == "\\" and text[i + 3] == "'":
-                i += 4
-                content_since_comma = True
-                continue
-            i += 1  # lifetime tick — not a delimiter
-            content_since_comma = True
-            continue
-        if ch not in " \t\r\n,(){}<>":
-            content_since_comma = True
-        if ch == "(":
-            depth_paren += 1
-        elif ch == ")":
-            depth_paren -= 1
-            if depth_paren == 0:
-                inner = text[open_pos + 1:i]
-                if not inner.strip():
-                    return 0, i
-                # A trailing comma (rust allows it) is not an element.
-                return (
-                    (commas + 1) if content_since_comma else commas), i
-        elif ch == "<":
-            depth_angle += 1
-        elif ch == ">":
-            depth_angle = max(0, depth_angle - 1)
-        elif ch == "{":
-            depth_brace += 1
-        elif ch == "}":
-            depth_brace = max(0, depth_brace - 1)
-        elif (ch == "," and depth_paren == 1 and depth_angle == 0
-                and depth_brace == 0):
-            commas += 1
-            content_since_comma = False
-        i += 1
-    return -1, -1
-
-
-def _scan_fn_definitions(text: str) -> list[tuple[str, int, int]]:
-    """Rust ``fn`` definitions in ``text``: ``(name, params, line0)`` —
-    the param count from the definition's parameter list (generics
-    skipped; where-clauses and bodies are not entered)."""
-    out: list[tuple[str, int, int]] = []
-    for m in _RUST_FN_DEF_RE.finditer(text):
-        i = m.end()
-        n = len(text)
-        while i < n and text[i] in " \t":
-            i += 1
-        if i < n and text[i] == "<":
-            depth = 0
-            while i < n:
-                if text[i] == "<":
-                    depth += 1
-                elif text[i] == ">":
-                    depth -= 1
-                    if depth == 0:
-                        i += 1
-                        break
-                i += 1
-            while i < n and text[i] in " \t":
-                i += 1
-        if i >= n or text[i] != "(":
-            continue  # not a fn definition shape we can count
-        params, _close = _top_level_list_count(text, i)
-        if params >= 0:
-            out.append((m.group(1), params, text.count("\n", 0, m.start())))
-    return out
-
-
-def _scan_free_calls(text: str) -> list[tuple[str, int, int]]:
-    """Free-function call sites in ``text``: ``(name, args, line0)``.
-    Method (``.name(``), path-qualified (``::name(``), turbofish
-    (``name::<T>(``), macro (``name!(``) and definition sites (``fn
-    name(``) are excluded — the coherence contract is about plain
-    calls to unit-defined free functions."""
-    out: list[tuple[str, int, int]] = []
-    for m in _FREE_CALL_RE.finditer(text):
-        name = m.group(1)
-        head = text[:m.start(1)]
-        # Definition sites: the token immediately before the name is `fn`.
-        if re.search(r"\bfn\s+$", head):
-            continue
-        args, _close = _top_level_list_count(text, m.end() - 1)
-        if args >= 0:
-            out.append((name, args, text.count("\n", 0, m.start(1))))
-    return out
-
-
-def _cross_unit_arity_mismatches(
-    original: str,
-    accepted: list[tuple["ConflictUnit", "CandidateResolution"]],
-    buffer: str,
-    max_findings: int = 3,
-) -> list[dict]:
-    """Def-vs-call arity mismatches ACROSS units on the composed buffer.
-
-    A finding fires only when a free call to a name DEFINED in one
-    unit's accepted text sits inside a DIFFERENT unit's composed range
-    with a different argument count (sea-orm-0019: the caller unit's
-    structurally-kept 2-arg call vs the signature unit's 3-param merge,
-    E0061 at the file gate). Calls in the fixed context outside every
-    unit are not ours to fix (the context-merge leg's world); same-unit
-    def+call is that unit's own business. Rust-only in v1 (the evidence
-    class; c/cpp is a follow-up)."""
-    if len(accepted) < 2:
-        return []
-    units = [u for u, _c in accepted]
-    if (units[0].language or "") != "rust":
-        return []
-    def_map: dict[str, list[tuple[int, int]]] = {}
-    for idx, (_u, cand) in enumerate(accepted):
-        for name, params, _line in _scan_fn_definitions(
-                cand.resolved_text or ""):
-            def_map.setdefault(name, []).append((idx, params))
-    if not def_map:
-        return []
-    try:
-        from capybase.adapters.parsers import (
-            splice_all_resolutions_with_ranges,
-        )
-        if any(u.marker_span is None for u in units):
-            return []
-        _text, entries = splice_all_resolutions_with_ranges(
-            original,
-            [(u.marker_span, c.resolved_text or "") for u, c in accepted],
-        )
-        ranges = [rng for _span, rng in entries]
-    except Exception:  # noqa: BLE001 — mapping failure declines the check
-        return []
-    if not ranges:
-        return []
-    findings: list[dict] = []
-    for name, args, line0 in _scan_free_calls(buffer):
-        if name not in def_map or len(name) < 3:
-            continue
-        call_idx = next(
-            (i for i, (s, e) in enumerate(ranges) if s <= line0 <= e), None)
-        if call_idx is None:
-            continue  # fixed-context call
-        for def_idx, params in def_map[name]:
-            if def_idx == call_idx:
-                continue
-            if args != params:
-                findings.append({
-                    "callee": name, "params": params,
-                    "def_idx": def_idx, "args": args,
-                    "call_idx": call_idx, "call_line0": line0,
-                })
-                if len(findings) >= max_findings:
-                    return findings
-                break
-    return findings
-
-
-_ARITY_ERROR_RE = re.compile(
-    r"takes\s+(\d+)\s+arguments?\s+but\s+(\d+)\s+"
-    r"(?:arguments?\s+w(?:as|ere)\s+supplied|supplied)")
 
 
 
-def _repair_seed_in_range(failures, composed_range):
-    """S30-195 Fix 2: the failures whose parsed line falls inside the
-    chosen unit's composed range (EXACT bounds — a boundary line is not
-    this unit's to own, the S30-195 Fix 3 alignment). Empty when none
-    are in range — the caller then declines the model leg for
-    context-owned failures (the mis-seed that duckdb-0002's model
-    protested: 'the feedback references debug_heap_based_parser, which
-    is not present in the conflict')."""
-    out = []
-    for f in failures or []:
-        # the failure OBJECT — _parse_failure_line reads .message/.detail
-        ln = _parse_failure_line(f)
-        if ln is not None and composed_range[0] <= ln <= composed_range[1]:
-            out.append(f)
-    return out
 
 
-def _failure_site_lines(f):
-    """FU-S30-SEATS-1: EVERY parseable error site in one failure — the
-    object's own line plus each new_errors entry's line.
-
-    The consolidated diagnostic-delta failure packs multiple new errors
-    into ONE object (message 'N new error(s): a; b' + detail.new_errors
-    — both carrying '(line N)' since R-b'); a single-line parse
-    classified the WHOLE object by its FIRST error, so a mixed object
-    (one in-region fixable error + one out-of-region rider) went
-    out-of-region and the fixable error was discarded with it — the
-    polars-0015 conversion blocker (the repair seed declined
-    ALL-OR-NOTHING on the mixed set). Returns [(line, source_text)]."""
-    detail = getattr(f, "detail", None)
-    detail = detail if isinstance(detail, dict) else {}
-    msg = getattr(f, "message", "") or ""
-    sites: list[tuple[int, str]] = []
-    nes = detail.get("new_errors")
-    if isinstance(nes, list):
-        import re as _re_s
-        for ne in nes:
-            if not isinstance(ne, str):
-                continue
-            m = (_re_s.search(r"line\s+(\d+)", ne)
-                 or _re_s.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne))
-            if m:
-                try:
-                    sites.append((int(m.group(1)), ne))
-                except ValueError:
-                    pass
-    if not sites:
-        # no fine-grained sites: the object's own (single-line) parse.
-        # When new_errors DID carry lines, the object-level line
-        # duplicates the first entry's and its TEXT is the packed
-        # summary — not an individual error — so it must not ride a
-        # split sub-failure.
-        ln = _parse_failure_line(f)
-        if ln is not None:
-            sites.append((ln, msg))
-    return sites
 
 
-def _repair_seed_subset(failures, composed_range):
-    """FU-S30-SEATS-1: the seed SUBSET, per failure object.
-
-    A failure RIDES when every parseable site is in-range, or when it
-    has NO parseable site (unclassifiable is not context-owned — the
-    _failure_lines_out_of_span philosophy); is DROPPED when every site
-    is out-of-range (the context-owned latch owns it downstream); and
-    is SPLIT into a synthesized in-region sub-failure when MIXED — the
-    model sees the fixable error, the out-of-region riders stay with
-    the latch. Site classification uses the SAME exact-bounds
-    convention as _repair_seed_in_range (a boundary line is not this
-    unit's to own). Returns (seed_list, {"split": n, "dropped": n})."""
-    lo, hi = composed_range
-    seed: list = []
-    n_split = n_dropped = 0
-    for f in failures or []:
-        sites = _failure_site_lines(f)
-        if not sites:
-            seed.append(f)
-            continue
-        ins = [(l, t) for l, t in sites if lo <= l <= hi]
-        if not ins:
-            n_dropped += 1
-            continue
-        if len(ins) == len(sites):
-            seed.append(f)
-            continue
-        n_split += 1
-        seen: set[str] = set()
-        texts: list[str] = []
-        for _l, t in ins:
-            if t not in seen:
-                seen.add(t)
-                texts.append(t)
-        detail = getattr(f, "detail", None)
-        new_detail = dict(detail) if isinstance(detail, dict) else {}
-        new_detail["new_errors"] = texts
-        prefix = (getattr(f, "message", "") or "").split(":", 1)[0] \
-            or "error"
-        seed.append(VerificationFailure(
-            validator=getattr(f, "validator", "syntax") or "syntax",
-            severity=getattr(f, "severity", "error") or "error",
-            message=(f"{prefix}: {len(texts)} in-region error(s): "
-                     + "; ".join(t[:100] for t in texts[:3])),
-            detail=new_detail))
-    return seed, {"split": n_split, "dropped": n_dropped}
-
-def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
-    """S30-180: render BOTH ends of an arity mismatch (the callee's
-    definition and the mismatching call site) from the composed buffer,
-    so the repair model picks the coherent end. Empty when no failure is
-    E0061-shaped or the ends cannot be located."""
-    msg = ""
-    for f in failures or []:
-        m = _ARITY_ERROR_RE.search(getattr(f, "message", "") or "")
-        if m:
-            msg = getattr(f, "message", "") or ""
-            break
-    if not msg:
-        return ""
-    try:
-        buffer = _resolved_buffer(original, accepted)
-    except Exception:  # noqa: BLE001
-        return ""
-    lines = buffer.split("\n")
-    # The callee: a defined fn whose free calls in the buffer carry the
-    # supplied-arg count while the definition carries the taken count.
-    taken, supplied = None, None
-    m = _ARITY_ERROR_RE.search(msg)
-    if m:
-        taken, supplied = int(m.group(1)), int(m.group(2))
-    defs = {name: (params, ln) for name, params, ln in _scan_fn_definitions(buffer)}
-    for name, args, ln in _scan_free_calls(buffer):
-        if name in defs and args != defs[name][0]:
-            if taken is not None and defs[name][0] != taken:
-                continue
-            if supplied is not None and args != supplied:
-                continue
-            d_ln = defs[name][1]
-            c_ln = ln
-            def_block = "\n".join(lines[max(0, d_ln - 1):d_ln + 4])
-            call_block = "\n".join(lines[max(0, c_ln - 2):c_ln + 2])
-            return (
-                f"arity mismatch on `{name}` (defined with "
-                f"{defs[name][0]} parameter(s), called with {args} "
-                f"argument(s)). The definition:\n{def_block}\n\n"
-                f"The call site:\n{call_block}\n\n"
-                "Fix the COHERENT end: align the call's arguments with "
-                "the definition (or vice versa) — do not orphan one end "
-                "of the pair.")
-    return ""
 
 
-def _attribute_whole_file_failure(
-    failures: list, units: list[ConflictUnit],
-    composed_ranges: list[tuple[int, int, int]] | None = None,
-) -> int:
-    """Pick the index of the unit most likely at fault for a whole-file failure.
-
-    Whole-file failures (cross-unit syntax errors, juxtaposition errors) are
-    file-scoped, but repair is unit-scoped. Attribution reads the error line
-    from the failure's ``detail`` (the splice-coherence gate records the brace-
-    imbalance line; the syntax check records new-error lines) FIRST — this is
-    precise. Falls back to regex-parsing the message string ("line N") for older
-    failure shapes (Python SyntaxErrors). When no line is available or no span
-    contains it, returns -1 (the caller decides; legacy mode maps it back to
-    the last unit).
-
-    S30-173: when ``composed_ranges`` is provided (each unit's occupied range
-    in the COMPOSED buffer, from ``splice_all_resolutions_with_ranges``),
-    containment is tested against THOSE instead of ``u.marker_span``. The
-    error line arrives in composed coordinates; a splice that shrinks a block
-    shifts surrounding context into the old span's coordinate range, making a
-    context-owned failure look unit-owned (duckdb-0099: error at composed line
-    23 — outside the 2-line merge's range [19,20] but inside the marker span
-    [19,24] — sent the repair loop re-asking a unit that could never fix it).
-    """
-    if not units:
-        return 0
-
-    for f in failures:
-        line = _parse_failure_line(f)
-        if line is None:
-            continue
-        # Containment: composed ranges when the caller provided them (the
-        # error line's true coordinate space), else the marker spans. Both
-        # are 0-based inclusive [start, end]; the error line is 1-based.
-        # composed_ranges is indexed like ``units`` (both derive from the
-        # accepted list order at the single call site).
-        if composed_ranges is not None:
-            for i, (start, end) in enumerate(composed_ranges):
-                if start + 1 <= line <= end + 1:
-                    return i
-            continue
-        for i, u in enumerate(units):
-            if u.marker_span is None:
-                continue
-            start, end = u.marker_span
-            if start + 1 <= line <= end + 1:
-                return i
-    # No line attribution possible → return -1 so the caller can escalate
-    # instead of blindly retrying the last unit. The old default (last unit)
-    # wasted model calls on cross-unit errors that no single unit can fix.
-    # When the tiered-verification time budget is NOT set (legacy mode),
-    # callers map -1 back to the last-unit heuristic for backward compat.
-    return -1
 
 
-def _splice_context_snippet(
-    failures: list, original: str,
-    accepted: list[tuple[ConflictUnit, CandidateResolution]],
-) -> str:
-    """Build a context snippet of the spliced file around the error line.
 
-    Enriches the whole-file repair feedback so the model sees the actual brace
-    mismatch in context, not just the raw cargo message. For a multi-hunk
-    conflict, the snippet is WIDENED to span the two adjacent units' marker
-    spans when the error line falls at or near a hunk junction — the model
-    couldn't see that unit A's ``}`` collided with unit B's structure because a
-    narrow ±5 window only showed one unit's context. Returns empty string when
-    no error line is available or the splice fails (the raw failures still
-    reach the model; this is additive).
-    """
-    # Find the error line from the failures' detail (same sources as attribution).
-    line: int | None = None
-    for f in failures:
-        detail = getattr(f, "detail", {}) or {}
-        if isinstance(detail.get("brace_imbalance_line"), int):
-            line = detail["brace_imbalance_line"]
-            break
-        elif isinstance(detail.get("preprocessor_imbalance_line"), int):
-            line = detail["preprocessor_imbalance_line"]
-            break
-        elif isinstance(detail.get("lines"), list) and detail["lines"]:
-            line = detail["lines"][0]
-            break
-    if line is None:
-        # Fall back to regex on the message.
-        import re
 
-        for f in failures:
-            m = re.search(r"line\s+(\d+)", getattr(f, "message", "") or "")
-            if m:
-                try:
-                    line = int(m.group(1))
-                    break
-                except ValueError:
-                    pass
-    if line is None:
-        return ""
-    # Build the spliced file to show the actual content around the error.
-    try:
-        whole = _resolved_buffer(original, accepted)
-    except Exception:  # noqa: BLE001 - splice may fail on bad spans
-        return ""
-    lines = whole.split("\n")
-    # Default window: ±5 lines around the error line.
-    start = max(0, line - 6)
-    end = min(len(lines), line + 5)
-    # Cross-hunk widening: when the error line falls at or near a hunk junction
-    # (between two units' marker spans), widen the window to span BOTH adjacent
-    # units so the model sees the splice boundary and both hunks' context. The
-    # brace imbalance in a multi-hunk conflict lives at the junction; a narrow
-    # window only shows one unit, hiding the collision.
-    # Compute each unit's post-splice line range (adjusting for line-count
-    # shifts from units spliced above it in document order).
-    if len(accepted) > 1:
-        # Sort units by original marker_span start (document order).
-        indexed = sorted(
-            ((i, u) for i, (u, _) in enumerate(accepted) if u.marker_span is not None),
-            key=lambda t: t[1].marker_span[0],
-        )
-        # Post-splice line ranges via the shared splice-with-ranges helper
-        # (S30-173's one source of truth for composed-coordinate ranges).
-        splice_ranges: list[tuple[int, int, int]] = []  # (orig_idx, spliced_start, spliced_end)
-        try:
-            from capybase.adapters.parsers import (
-                splice_all_resolutions_with_ranges as _splice_ranges_fn,
-            )
-            _rng_text, _rng_entries = _splice_ranges_fn(
-                original,
-                [(u.marker_span, accepted[orig_i][1].resolved_text or "")
-                 for orig_i, u in indexed],
-            )
-            splice_ranges = [
-                (orig_i, rng[0], rng[1])
-                for (orig_i, _u), (_span, rng) in zip(indexed, _rng_entries)
-            ]
-        except Exception:  # noqa: BLE001 — widening is best-effort
-            splice_ranges = []
-        # Find the unit whose spliced range contains the error line (1-based),
-        # and the adjacent unit (the one whose range ends just before or starts
-        # just after). Widen to span both.
-        err0 = line - 1  # convert to 0-based for range comparison
-        for pos, (_oi, sp_start, sp_end) in enumerate(splice_ranges):
-            if sp_start <= err0 <= sp_end:
-                # Error is inside this unit. Check if it's near a boundary and
-                # there's an adjacent unit to include.
-                start = min(start, max(0, sp_start - 2))
-                end = max(end, min(len(lines), sp_end + 3))
-                # Include the previous unit's tail if the error is near the start.
-                if err0 - sp_start <= 2 and pos > 0:
-                    _, prev_start, prev_end = splice_ranges[pos - 1]
-                    start = min(start, max(0, prev_start - 1))
-                    end = max(end, min(len(lines), prev_end + 2))
-                # Include the next unit's head if the error is near the end.
-                if sp_end - err0 <= 2 and pos < len(splice_ranges) - 1:
-                    _, next_start, next_end = splice_ranges[pos + 1]
-                    start = min(start, max(0, next_start - 2))
-                    end = max(end, min(len(lines), next_end + 2))
-                break
-            # Error is BETWEEN two units (in the gap). Span both neighbors.
-            if pos > 0:
-                _, prev_start, prev_end = splice_ranges[pos - 1]
-                if prev_end < err0 < sp_start:
-                    start = min(start, max(0, prev_start - 1))
-                    end = max(end, min(len(lines), sp_end + 2))
-                    break
-    # Preprocessor widening: when the failure is a #if/#endif imbalance, widen
-    # the window to the ENCLOSING conditional region. The cross-unit imbalance
-    # has its matching directive outside the ±5 default window (often upstream
-    # of the marker block), so the model can't see the #if/#endif pair that
-    # must balance. Scan outward from the error line to the nearest depth-0
-    # boundary on each side.
-    _is_pp = any(
-        isinstance((getattr(f, "detail", {}) or {}).get("preprocessor_imbalance_line"), int)
-        for f in failures
-    )
-    if _is_pp and len(lines) > 0:
-        err0 = line - 1
-        # Scan backward from the error line to the nearest line that returns
-        # preprocessor depth to 0 (the enclosing #if, or file start).
-        depth = 0
-        scan = min(err0, len(lines) - 1)
-        for i in range(scan, -1, -1):
-            s = lines[i].strip()
-            if s.startswith("#"):
-                d = s[1:].lstrip().split(None, 1)[0] if s[1:].lstrip() else ""
-                if d in ("endif", "else", "elif"):
-                    depth += 1
-                elif d in ("if", "ifdef", "ifndef"):
-                    depth -= 1
-                    if depth <= 0:
-                        start = min(start, max(0, i - 1))
-                        break
-        # Scan forward to the nearest #endif that closes the open conditional.
-        depth = 0
-        for i in range(min(err0, len(lines) - 1), len(lines)):
-            s = lines[i].strip()
-            if s.startswith("#"):
-                d = s[1:].lstrip().split(None, 1)[0] if s[1:].lstrip() else ""
-                if d in ("if", "ifdef", "ifndef"):
-                    depth += 1
-                elif d == "endif":
-                    if depth <= 0:
-                        end = max(end, min(len(lines), i + 2))
-                        break
-                    depth -= 1
-    numbered = []
-    for i in range(start, end):
-        marker = " >>>" if (i + 1) == line else "    "
-        numbered.append(f"{marker} {i + 1:4d} | {lines[i]}")
-    return "\n".join(numbered)
+
+
+
+
+
+
+
+
 
 
 
@@ -2289,150 +1212,20 @@ def _splice_context_snippet(
 
 
 
-def _apply_model_profile(config: Config, repo_root: Path, journal: Journal) -> Config:
-    """Deprecated shim — the provider path (apply_to_config) is the ONLY
-    calibration source (CONSTRAINTS #2/#3). Kept as a no-op so the init
-    call site and any external callers stay stable; it never loads a
-    profile, never applies one, and never warns. Remove at the next
-    interface cleanup.
-    """
-    return config
-
-def _apply_safety_profile(config: Config, profile: "object") -> Config:
-    """Overlay the profile's safety section onto PolicyConfig.
-
-    When the calibrated SafetyProfile is non-default, its retry budgets +
-    escalation threshold override the config's [policy] values. This makes
-    retry/escalation policy profile-calibrated (per-model) rather than
-    config-only. A default section (or a missing one) is a no-op.
-    """
-    safety = getattr(profile, "safety", None)
-    if safety is None or getattr(safety, "is_default", True):
-        return config
-    updates = {}
-    if safety.max_retries_per_unit != 2:
-        updates["max_retries_per_unit"] = safety.max_retries_per_unit
-    if safety.max_critic_retries_per_unit != 0:
-        updates["max_critic_retries_per_unit"] = safety.max_critic_retries_per_unit
-    if safety.max_recovery_retries_per_unit != 1:
-        updates["max_recovery_retries_per_unit"] = safety.max_recovery_retries_per_unit
-    if safety.critic_confidence_escalate_threshold != 0.8:
-        updates["critic_confidence_escalate_threshold"] = safety.critic_confidence_escalate_threshold
-    if updates:
-        config = config.model_copy(update={"policy": config.policy.model_copy(update=updates)})
-    return config
-
-
-def _apply_prompt_profile(profile: "object") -> None:
-    """Apply the profile's prompt-rendering section as the active profile.
-
-    Sets the process-wide active prompt profile from the calibrated section, so
-    the engine + parser render and parse under the layout/framing/position the
-    A/B selected for this model. **Precedence**: an explicit env override
-    (``CAPYBASE_PROMPT_LAYOUT`` / ``_HISTORY`` / ``_POSITION`` / ``_OUTLINE``,
-    driven by ``live_eval``) wins — when any of those is set we leave the active
-    profile alone so the A/B selector stays authoritative. The calibrated
-    section applies only in normal (non-eval) runs.
-    """
-    import os
-
-    # Env override wins: if any prompt-rendering env var is set, the caller
-    # (live_eval) owns the active profile and we don't clobber it.
-    env_vars = (
-        "CAPYBASE_PROMPT_LAYOUT", "CAPYBASE_PROMPT_HISTORY",
-        "CAPYBASE_PROMPT_POSITION", "CAPYBASE_PROMPT_OUTLINE",
-        "CAPYBASE_PROMPT_EXAMPLES", "CAPYBASE_PROMPT_VARIANT",
-    )
-    if any(os.environ.get(v, "").strip() for v in env_vars):
-        return
-    try:
-        from capybase.prompt_profile import set_active_profile
-        section = getattr(profile, "prompt", None)
-        if section is not None and getattr(section, "profile", None) is not None:
-            set_active_profile(section.profile)
-    except Exception:  # noqa: BLE001 - prompt profile is advisory; never break resolution
-        pass
-
-
-def _apply_profile_capability_flags(config: Config, profile: "object") -> Config:
-    """Apply profile capability flags that don't live on ModelConfig.
-
-    Currently: ``enable_embedding_rag`` flips ``config.memory.retriever`` to
-    ``"embedding"`` (the orchestrator then builds an EmbeddingRetriever). Only
-    honors the flag when the user has the rag feature enabled at all; never
-    forces it on.
-
-    The calibrated ``embedding_min_similarity`` (from ``calibrate-embeddings``)
-    overrides the config default so the EmbeddingRetriever uses a model-specific
-    floor rather than the 0.35 guess. The full ``embedding_calibration`` envelope
-    rides along so the retriever can apply the isotonic score transform.
-    ``fusion_method`` is threaded for the HybridRetriever.
-    """
-    if getattr(profile, "enable_embedding_rag", False):
-        if config.features.rag:
-            if config.memory.retriever == "lexical":
-                config.memory.retriever = "embedding"
-    emb_sim = getattr(profile, "embedding_min_similarity", None)
-    if emb_sim is not None:
-        config.memory.embedding_min_similarity = float(emb_sim)
-    emb_cal = getattr(profile, "embedding_calibration", None)
-    if emb_cal:  # a non-empty envelope
-        config.memory.embedding_calibration = dict(emb_cal)
-    fusion = getattr(profile, "fusion_method", None)
-    if fusion:
-        config.memory.fusion_method = str(fusion)
-    return config
-
-
-def _reconstruct_calibration(config: Config) -> "object | None":
-    """Rebuild an EmbeddingCalibration from the config's serialized envelope.
-
-    Returns None when no envelope is stored (so the retriever behaves as before
-    calibration). Tolerant of a corrupt/partial envelope — returns None rather
-    than crashing, so a bad artifact never breaks retrieval.
-    """
-    env = config.memory.embedding_calibration
-    if not env:
-        return None
-    try:
-        from capybase.embeddings_calibration import EmbeddingCalibration
-
-        return EmbeddingCalibration.from_dict(dict(env))
-    except Exception:  # noqa: BLE001 - never break retrieval on a bad envelope
-        return None
 
 
 
 
 
 
-def _run_shadows(orch, fabric, decision) -> None:
-    """EF-J: the live policy shadow — every registered candidate
-    runs over the same claims the active policy decided and a
-    disagreement journals policy_shadow_difference (observation,
-    never a gate; an empty registry costs nothing)."""
-    from capybase.policies import run_policy_shadows
-    run_policy_shadows(
-        fabric, list(decision.input_claims), decision,
-        emit=lambda et, payload: orch.journal.emit(
-            et, payload, step_index=orch.step))
 
 
-def _repair_registry_path_for(session_root) -> Path:
-    """CX2: the promoted-rule registry's durable location — the
-    SESSIONS ROOT by default (the parent of every session dir of the
-    repo: per-repo, because the same codebase's recurring migrations
-    are the coherent learning unit), or an explicit
-    CAPYBASE_REPAIR_REGISTRY path for a SHARED corpus (the harvest
-    driver's mechanism for one registry across cases; a shared rule
-    still fires only where the relevance gate matches and verify_plan
-    judges — sharing PROMOTED rules, never raw experience)."""
-    import os
 
-    override = os.environ.get("CAPYBASE_REPAIR_REGISTRY", "")
-    if override:
-        return Path(override)
-    return Path(session_root).parent / "repair_rules.jsonl"
+
+
+
+
+
 
 
 

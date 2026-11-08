@@ -1,0 +1,190 @@
+"""Whole-file outcome reconciliation (RF-811): the better-buffer and oscillation trackers, the empty-side repair fallback, reconcile_whole_file_outcomes.
+
+Moved VERBATIM from orchestrator.py (byte-identical
+bodies; the 2,000,000-byte tracked-file cap forced the split).
+Extraction only — no behavior, contract, or journaling change.
+The names stay re-importable from capybase.orchestrator (the
+compatibility surface for the test suite's imports and the
+monkeypatch seams that resolve through orchestrator's globals).
+"""
+
+from __future__ import annotations
+
+from capybase.unit_outcomes import UnitOutcome
+from capybase.whole_file_sides import _fragment_share
+
+class _BetterBufferTracker:
+    """FU-RR45R-c (keep-the-better-buffer): the whole-file repair loop's
+    anti-worsening guard. A repair round can leave the file WORSE than
+    the round before (polars-0015: 1 cargo error before the shattered
+    repair's splice, 5 after) — and mechanism_effect read REDUCED the
+    whole time because it compares failure SIGNATURES, which cannot see
+    counts. The tracker remembers the lowest-failure buffer; a round
+    that fails harder than the best known reverts to it, so the next
+    repair round and the exhaustion ship both operate on the better
+    text. Pure: the caller owns the journal emit."""
+
+    def __init__(self) -> None:
+        self.best_buffer: str | None = None
+        self.best_count: int = 0
+
+    def observe(self, buffer: str, fail_count: int) -> str | None:
+        """Feed one FAILING round; returns the buffer to CARRY (None =
+        keep the given one). A strictly-better count adopts the given
+        buffer; a strictly-worse count returns the remembered best."""
+        if self.best_buffer is None or fail_count < self.best_count:
+            self.best_buffer = buffer
+            self.best_count = fail_count
+            return None
+        if fail_count > self.best_count and buffer != self.best_buffer:
+            return self.best_buffer
+        return None
+
+class RepairOscillationTracker:
+    """Detects deterministic repair cycles in the whole-file repair loop.
+
+    A deterministic repair applied to a given failure state produces the
+    same successor state every time — so if the loop returns to a failure
+    signature whose repair round was already deterministic-only, the next
+    pass repeats identically. The d40d105a flight (sqlite-0040): the
+    symbol_inject line_replace and the derived-prototype path undid each
+    other, A→B→A→B, for 1,221 iterations until the time budget died. The
+    retry-count budget bounds the spin; this tracker stops it semantically
+    (which matters for production configs with higher budgets).
+
+    Model repairs are stochastic and deliberately NOT tracked: a second
+    model attempt at the same signature may legitimately differ.
+    """
+
+    def __init__(self) -> None:
+        self._deterministic_signatures: set[tuple[str, ...]] = set()
+
+    @staticmethod
+    def signature(hard_failures) -> tuple[str, ...]:
+        """The failure state's identity: the sorted set of hard-failure
+        messages (order-independent — validator order is not semantic)."""
+        return tuple(sorted(
+            str(getattr(f, "message", f)) for f in hard_failures))
+
+    def is_cycle(self, signature: tuple[str, ...]) -> bool:
+        """True when this exact failure state was already repaired
+        deterministically — the next deterministic pass is a repeat."""
+        return signature in self._deterministic_signatures
+
+    def record(self, accepted: list, signature: tuple[str, ...]) -> None:
+        """Record a completed repair round. The signature is tracked only
+        when the round's candidates were deterministic-only (no model
+        call) — same provenance convention as the tiered-budget check."""
+        if accepted and all(
+            str(getattr(c, "provenance", "") or "").startswith("deterministic")
+            for _u, c in accepted
+        ):
+            self._deterministic_signatures.add(signature)
+
+def _empty_repair_side_fallback(
+    accepted: list,
+) -> list | None:
+    """Whole-file majority-side replacement when a repair re-resolution dies.
+
+    Only reached when ``_whole_file_repair`` escalated (typically: the model
+    returned empty for the fault-attributed unit). Replaces every unit's
+    resolution with the side the file's accepted resolutions predominantly
+    chose (ties and no-votes → current, the conservative default), so the
+    Phase 2 loop re-validates a coherent side instead of escalating on a
+    missing model opinion. Returns None when the accepted list already IS
+    that side (nothing to try — the caller escalates as before).
+    """
+    from capybase.conflict_model import CandidateResolution
+
+    # M12-5c: THE FRAGMENT GUARD, third seat — this fallback builds
+    # whole-file candidates from the units' side texts directly
+    # (outside _whole_file_side_candidates), and the live m12-5c
+    # trial caught it emitting a fragment for a synthetic span-None
+    # unit (sqlite-0103: the 2-line buffer the scaffold floor blocked;
+    # the {side}_only_fallback provenances are even in the collapse
+    # tripwire's allowlist, so the alarm never fired). A span-None
+    # unit whose side text is a fragment means the fallback's material
+    # is corrupt: decline the rescue entirely — the caller escalates
+    # as before (the honest terminal), never writing the fragment.
+    for u, _c in accepted:
+        if u.marker_span is None:
+            for s in ("current", "replayed"):
+                _so = getattr(u, s, None)
+                _tx = (getattr(_so, "text", "") or "") if _so else ""
+                if _tx.strip() and (
+                        _share := _fragment_share(
+                            u.original_worktree_text, _tx)
+                ) is not None and _share < 0.70:
+                    return None
+
+    votes = {"current": 0, "replayed": 0}
+    for _u, c in accepted:
+        p = c.provenance or ""
+        for s in ("current", "replayed"):
+            if f"{s}_only" in p:
+                votes[s] += 1
+    side = "current" if votes["current"] >= votes["replayed"] else "replayed"
+    out: list = []
+    swapped = False
+    for u, c in accepted:
+        side_obj = getattr(u, side, None)
+        text = (getattr(side_obj, "text", "") or "") if side_obj else ""
+        if c.resolved_text != text:
+            swapped = True
+            out.append((u, CandidateResolution(
+                candidate_id=f"{u.unit_id}:{side}_only_fallback",
+                unit_id=u.unit_id,
+                model_name="repair_side_fallback",
+                prompt_version="side-fallback.v1",
+                resolved_text=text,
+                provenance=f"deterministic_source_{side}_only_fallback",
+            )))
+        else:
+            out.append((u, c))
+    return out if swapped else None
+
+def reconcile_whole_file_outcomes(result, accepted_by_path: dict) -> int:
+    """Make ``result.outcomes`` tell the truth about whole-file swaps.
+
+    Whole-file mechanisms (true_side_portfolio, the phase1 fast path,
+    midband takeover, deletion-respect swap) accept a synthetic
+    ``whole_file`` unit and REPLACE the per-unit candidates that Phase 1
+    recorded — but the per-unit ``UnitOutcome``s stayed in
+    ``result.outcomes``, so `classify_resolution_bucket` attributed the
+    file to the stale mechanism (or, on the phase1 fast path, saw no
+    outcome at all — the bucket gap behind the s26 harvest's
+    `--flights` fallback for ~77 cases).
+
+    For every path whose final accepted pairs are all ``whole_file``
+    units: mark the stale per-unit outcomes ``superseded`` (the
+    classifier skips them) and append one fresh outcome per pair.
+    Idempotent (deduped by candidate_id). Returns the number of fresh
+    outcomes appended.
+    """
+    appended = 0
+    for path, pairs in (accepted_by_path or {}).items():
+        if not pairs:
+            continue
+        if not all(
+                getattr(u, "unit_kind", "") == "whole_file"
+                for u, _c in pairs):
+            continue  # per-unit resolutions — outcomes are already accurate
+        pair_ids = {c.candidate_id for _u, c in pairs}
+        for o in result.outcomes:
+            if o.unit.path == path and not getattr(o, "superseded", False):
+                if o.accepted is not None and (
+                        o.accepted.candidate_id in pair_ids):
+                    continue  # a previously appended whole-file outcome
+                o.superseded = True
+        fresh_ids = {
+            (o.accepted.candidate_id if o.accepted else None)
+            for o in result.outcomes if o.unit.path == path}
+        for u, c in pairs:
+            if c.candidate_id in fresh_ids:
+                continue
+            outcome = UnitOutcome(
+                unit=u, accepted=c, attempts=[c],
+                validation=None, superseded=False)
+            result.outcomes.append(outcome)
+            appended += 1
+    return appended
