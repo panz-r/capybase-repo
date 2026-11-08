@@ -438,7 +438,12 @@ def test_whole_file_portfolio_reads_the_era_vote(monkeypatch):
         def emit(self, name, payload, **kw):
             self.events.append((name, payload))
 
+    # RF-811 moved-law carry: _try_whole_file_portfolio's internal
+    # candidates call moved WITH it to capybase.whole_file_sides (the
+    # class-side callers still resolve through orchestrator). Both.
+    import capybase.whole_file_sides as wfs
     monkeypatch.setattr(orch, "_whole_file_side_candidates", _sides)
+    monkeypatch.setattr(wfs, "_whole_file_side_candidates", _sides)
     monkeypatch.setattr(sr, "intent_coverage_score", _score)
     units = [_U(), _U()]
     accepted = [(_U(), _wf_cur), (_U(), _wf_cur)]

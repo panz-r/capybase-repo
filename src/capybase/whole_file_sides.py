@@ -1,0 +1,579 @@
+"""Whole-file side reconstruction (RF-811): side candidates, marker marshalling, the whole-file portfolio and series choice point — joins marker_sides as the side concern.
+
+Moved VERBATIM from orchestrator.py (byte-identical
+bodies; the 2,000,000-byte tracked-file cap forced the split).
+Extraction only — no behavior, contract, or journaling change.
+The names stay re-importable from capybase.orchestrator (the
+compatibility surface for the test suite's imports and the
+monkeypatch seams that resolve through orchestrator's globals).
+"""
+
+from __future__ import annotations
+
+from capybase.era_votes import _era_vote_conflicts
+from capybase.marker_sides import _resolved_buffer
+from capybase.verification import _braces_balanced
+
+def _fragment_share(original_text, side_text):
+    """M12-5c: the span-None fragment check — the share of the file's
+    undisputed scaffold a whole-file-shaped side text must carry
+    (>= 0.80 to seat — S30-243's windowed calibration; None =
+    unjudgeable, allowed). One implementation
+    behind every admission seat."""
+    try:
+        from capybase.merge_intent import scaffold_presence
+        return scaffold_presence(original_text or "", side_text or "")
+    except Exception:  # noqa: BLE001 — never block on infra
+        return None
+
+def _emit_wf_side_decline(journal, step, path, side, unit, share):
+    """M12-5c: the fragment guard's observable decline — a span-None
+    side candidate refused its seat as THE FILE (a fragment side text
+    that would have collapsed the buffer). Rides the journal, never
+    silence (the observable-decline law)."""
+    try:
+        journal.emit(
+            "whole_file_side_declined",
+            {"check": "fragment_side_text", "side": side,
+             "unit_id": getattr(unit, "unit_id", "?"),
+             "share": round(share, 4), "path": path},
+            step_index=step, path=path,
+            unit_id=getattr(unit, "unit_id", None))
+    except Exception:  # noqa: BLE001 — telemetry must not break the flow
+        pass
+
+def _whole_file_side_candidates(
+    units: list,
+    *,
+    on_decline=None,
+) -> list[tuple[str, list[tuple["ConflictUnit", "CandidateResolution"]]]]:
+    """Generate whole-file all-current and all-replayed accepted lists.
+
+    Returns ``[("current", [(unit, cand), ...]), ("replayed", [...])]``
+    where each candidate takes that side's text verbatim. Pure text
+    substitution — no compilation, no side effects.
+
+    M12-5c THE FRAGMENT GUARD: a span-None candidate IS the file
+    verbatim (``_resolved_buffer``'s whole-file path) — a fragment
+    side text must never enter that seat. The live m12-5b trial's two
+    gutters (php-0148: current_only_wf, 2 lines of 1060;
+    sqlite-0103: replayed_only_wf, 2 of 4319 — validated, then
+    collapsed the buffer) both consumed rebuilt/synthetic whole-file
+    units whose side texts were fragments. A non-empty span-None side
+    that fails the scaffold check (< 0.70 of the relevant
+    region's undisputed
+    scaffold; None below the judge's floor = honestly unjudgeable =
+    allowed) is DECLINED — the ladder continues without the pair, and
+    the decline rides the caller's journal via ``on_decline`` (the
+    observable-decline law), never silence. Empty side texts pass
+    (the whole-file delete path); span units pass untouched (their
+    fragments are by-design — the consumers splice them).
+    """
+    from capybase.conflict_model import CandidateResolution
+    out: list[tuple[str, list]] = []
+    for side in ("current", "replayed"):
+        texts = [
+            (getattr(getattr(u, side, None), "text", "") or "")
+            for u in units
+        ]
+        if all(not t.strip() for t in texts):
+            # s27-72 (sixth pass), narrowed s27-73 (seventh): only a side
+            # whose EVERY unit text is empty resolves the whole file empty —
+            # that splice passes verify_file VACUOUSLY (no markers, parses
+            # clean) and _is_whole_file_delete would git-rm it, converting
+            # an adjudicated KEEP into a confident delete; the deleting
+            # decision belongs to block-capture / the empty-side rule /
+            # deletion-respect. A single empty side within a multi-unit
+            # file is a WITHIN-FILE block deletion: the splice still
+            # compiles, verification is real, and dropping the side would
+            # remove a legitimate rescue candidate.
+            continue
+        cands: list[tuple] = []
+        for unit, text in zip(units, texts):
+            if unit.marker_span is None and text.strip():
+                _share = _fragment_share(
+                    unit.original_worktree_text, text)
+                if _share is not None and _share < 0.70:
+                    if on_decline is not None:
+                        try:
+                            on_decline(side, unit, _share)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    continue
+            cands.append((unit, CandidateResolution(
+                candidate_id=f"{unit.unit_id}:{side}_only_wf",
+                unit_id=unit.unit_id,
+                model_name="whole_file_portfolio",
+                resolved_text=text,
+                provenance=f"deterministic_source_{side}_only",
+                prompt_version=f"wf_portfolio.{side}",
+            )))
+        if cands:  # never an empty list — consumers index [0]
+            out.append((side, cands))
+    return out
+
+def _reconstruct_sides_from_markers(marker_text: str) -> tuple[str, str]:
+    """Full-file ``(current, replayed)`` sides from a conflicted file.
+
+    Each conflict block contributes its CURRENT or REPLAYED body; shared
+    context outside markers appears in both. diff3 ``|||||||`` base sections
+    belong to NEITHER side — skipping them needs an explicit base state, else
+    the base body pollutes the reconstructed current side (the EXTEND-90 leak
+    family; parsers' docstring records the same corruption for block parsing).
+    """
+    from capybase.adapters.parsers import is_marker_line as _is_mk
+    _cur_lines: list[str] = []
+    _rep_lines: list[str] = []
+    _in_cur = _in_rep = _in_base = False
+    for _ml in marker_text.split("\n"):
+        _mk = _is_mk(_ml)
+        if _mk == "<<<<<<<":
+            _in_cur, _in_rep, _in_base = True, False, False
+        elif _mk == "|||||||":
+            _in_cur, _in_rep, _in_base = False, False, True
+        elif _mk == "=======" and (_in_cur or _in_base):
+            # s27-85: the divider is only a divider INSIDE a conflict block
+            # (after the current side, or ending a diff3 base section) — a
+            # shared-context exact-7-underline (RST/Markdown heading) has
+            # both state flags False and stays CONTENT; the old unguarded
+            # form flipped the state machine to "replayed" for the rest of
+            # the file, corrupting both reconstructed sides (the same class
+            # parsers' scanner guards).
+            _in_cur, _in_rep, _in_base = False, True, False
+        elif _mk == ">>>>>>>":
+            _in_cur = _in_rep = _in_base = False
+        elif _in_base:
+            continue
+        elif _in_cur:
+            _cur_lines.append(_ml)
+        elif _in_rep:
+            _rep_lines.append(_ml)
+        else:
+            _cur_lines.append(_ml)
+            _rep_lines.append(_ml)
+    return "\n".join(_cur_lines), "\n".join(_rep_lines)
+
+def _retain_series_choice_point(
+        journal, step_index: int, path: str,
+        sides_bufs: list, picked_label: str,
+        parent_fingerprint: str, evidence: dict = None,
+        replay_item: str = "",
+) -> None:
+    """M13-9's retention law at its orchestrator seats (S30-72:
+    the whole-file side-take portfolio; S30-73: the both-rewrite
+    adjudication flip): when a seat holds >= 2 candidates at the
+    same acceptance level, the unused valid alternative is
+    retained as a SeriesChoicePoint on the journal's
+    session-lifetime store. `sides_bufs` is [(label, buffer)];
+    `picked_label` names the accepted realization; `evidence`
+    carries the seat's own pick evidence into the journal.
+    `replay_item` is the pick's SERIES identity (REBASE_HEAD —
+    S30-82's upgrade: the plan and the attribution are
+    COMMIT-keyed, so the points must be too); '' falls back to the
+    path identity (the pre-upgrade shape, fail-closed). The path
+    identity rides plan_fingerprint either way. Deterministic
+    data only: content fingerprints as the adoption-time CAS
+    stand-in for tree OIDs (the replay-scratch tree wiring arrives
+    with the full series integration). The retention journals —
+    never silent."""
+    if len(sides_bufs) < 2:
+        return
+    import hashlib
+    from capybase.choice_points import ChoicePointStore
+    from capybase.comparator import (
+        ResolutionCandidate,
+        rank_candidates,
+    )
+    store = getattr(journal, "series_choice_points", None)
+    if store is None:
+        store = ChoicePointStore()
+        try:
+            journal.series_choice_points = store
+        except Exception:
+            # the journal refuses attributes — the decline is
+            # OBSERVABLE (best-effort emit), never silent
+            try:
+                journal.emit(
+                    "series_choice_point_declined",
+                    {"path": path, "reason": "journal_refuses_attrs"},
+                    step_index=step_index, path=path)
+            except Exception:
+                pass
+            return
+    ordered = [picked_label] + [
+        lbl for lbl, _buf in sides_bufs if lbl != picked_label]
+    rcs = [ResolutionCandidate(
+        identity=lbl, current_verdict="VALID")
+        for lbl in ordered]
+    ranking = rank_candidates(rcs)
+    tree_oids = {
+        lbl: hashlib.sha256(buf.encode()).hexdigest()[:16]
+        for lbl, buf in sides_bufs}
+    parent_oid = f"pre_pick:{parent_fingerprint[:16]}"
+    try:
+        point = store.retain_from_ranking(
+            replay_item or path, parent_oid, ranking, tree_oids,
+            acceptance_floor=None, validation_fingerprint=parent_oid,
+            plan_fingerprint=f"wf-portfolio@{path}",
+            # S30-86: the alternatives' MATERIAL rides the store —
+            # the buffers are already in hand here, and the
+            # counterfactual probe realizes them verbatim (the
+            # journal payload stays counts/labels only — the text
+            # never rides an event)
+            materials={lbl: buf for lbl, buf in sides_bufs})
+    except ValueError as exc:
+        if "already recorded" in str(exc):
+            return              # the same pick re-derived — already
+            #                   # retained (the identity law)
+        raise                   # a REAL error (e.g. a missing tree
+        #                       # OID) must not read as "already
+        #                       # retained" — never swallow it
+    if point is None:
+        return
+    journal.emit(
+        "series_choice_point_retained",
+        {"path": path,
+         "replay_item": point.replay_item,
+         "identity": "series_sha" if replay_item else "path_fallback",
+         "picked_side": picked_label,
+         "alternatives": len(point.alternatives),
+         "alternative_sides": [a.candidate_identity
+                               for a in point.alternatives],
+         "parent": parent_oid,
+         "evidence": dict(evidence or {})},
+        step_index=step_index, path=path,
+    )
+
+def _try_whole_file_portfolio(
+    units: list,
+    accepted: list,
+    original: str,
+    *,
+    journal=None,
+    step_index: int = 0,
+    path: str = "",
+    force: bool = False,
+    true_sides: tuple[dict[str, str], str] | None = None,
+    retain_choice_points: bool = False,
+    replay_item: str = "",
+    era_vote: dict | None = None,
+) -> tuple[list, dict] | None:
+    """Generate whole-file side candidates and pick the best by coverage.
+
+    Per-unit compilation is advisory for cross-unit dependencies — a unit's
+    ``current_only`` candidate can fail standalone (symbol declared in a
+    different unit) causing the per-unit portfolio to pick the wrong side.
+    The whole-file build sees all declarations and is the authoritative
+    check. This generates all-current and all-replayed candidates and picks
+    whichever has the highest file-level intent coverage (brace-balanced).
+
+    Only fires when the per-unit result has LOW file-level intent coverage
+    (< 0.8) — when the per-unit merge already preserves both sides' intent,
+    the portfolio is skipped.
+
+    ``true_sides`` — ``(sides_dict, base_text)`` from the merge index stages
+    (see :func:`_true_stage_sides`) — overrides the full-file side texts.
+    Without it, the sides are reconstructed by marker-splicing, and the base
+    falls back to ``units[0].base.text`` — which is a FRAGMENT (or empty)
+    when the unit is an entity/statement sub-unit, silently no-opping the
+    portfolio exactly where it's needed. The stage texts are authoritative.
+
+    Returns ``(new_accepted_list, journal_payload)`` or ``None`` to keep.
+    """
+    if len(accepted) < 2:
+        return None  # single unit — per-unit portfolio already handles it
+    try:
+        from capybase.structural_resolver import intent_coverage_score
+    except Exception:
+        return None
+    _sides_source = "marker_splice"
+    if true_sides is not None:
+        _ts_sides, _base_full = true_sides
+        _cur_full = _ts_sides.get("current", "")
+        _rep_full = _ts_sides.get("replayed", "")
+        _sides_source = "stages"
+    else:
+        _base_full = (units[0].base.text or "") if units else ""
+        if not _base_full.strip():
+            return None
+
+        # Full-file current/replayed: reconstruct from the marker text by
+        # replacing each side's marker content with that side (shared context
+        # outside markers appears in both).
+        _cur_full, _rep_full = _reconstruct_sides_from_markers(original)
+
+    _per_unit_buf = _resolved_buffer(original, accepted)
+    # Asymmetric files (one side rewrote wholesale, churn_ratio >= 0.90)
+    # are the asymmetry-takeover's territory, not this portfolio's: the
+    # min()-coverage metric mis-scores them badly — a merge that correctly
+    # drops the inert side's few added lines scores 0.0, and the "fix" (take
+    # a whole side) picks the stale side as often as the right one
+    # (protobuf-0043: correct merge 0.0 → all-replayed 1.0 → wrong swap →
+    # endless repair; 0067/0070: wrong-way swaps). Skip and let the churn/
+    # stale gates decide.
+    from capybase.merge_intent import (
+        FULL_FILE_ASYMMETRY_RATIO,
+        full_file_context as _ffc,
+    )
+
+    _ffc_ctx = _ffc(_base_full, _cur_full, _rep_full)
+    if _ffc_ctx["churn_ratio"] >= FULL_FILE_ASYMMETRY_RATIO:
+        if journal:
+            journal.emit(
+                "whole_file_portfolio_gate",
+                {"ic_per_unit": None,
+                 "base_lines": _ffc_ctx["base_lines"],
+                 "cur_lines": _ffc_ctx["current_lines"],
+                 "rep_lines": _ffc_ctx["replayed_lines"],
+                 "n_accepted": len(accepted),
+                 "sides_source": _sides_source,
+                 "skipped": "asymmetric_file",
+                 "churn_ratio": _ffc_ctx["churn_ratio"]},
+                step_index=step_index, path=path,
+            )
+        return None
+    _ic_per = intent_coverage_score(
+        _per_unit_buf, _base_full, _cur_full, _rep_full)
+    if journal:
+        journal.emit(
+            "whole_file_portfolio_gate",
+            {"ic_per_unit": round(_ic_per, 4),
+             "base_lines": len(_base_full.splitlines()),
+             "cur_lines": len(_cur_full.splitlines()),
+             "rep_lines": len(_rep_full.splitlines()),
+             "n_accepted": len(accepted),
+             "sides_source": _sides_source},
+            step_index=step_index, path=path,
+        )
+    if _ic_per >= 0.80 and not force:
+        return None  # per-unit result already good — skip
+
+    _lang = getattr(units[0], "language", None) if units else None
+    _best: tuple[float, str, list] | None = None
+    _qualifying: list[tuple[str, str, float]] = []
+    for _side, _cand_list in _whole_file_side_candidates(
+            units,
+            on_decline=lambda s, u, sh, _j=journal, _st=step_index,
+                       _pa=path: _emit_wf_side_decline(
+                           _j, _st, _pa, s, u, sh)):
+        _buf = _resolved_buffer(original, _cand_list)
+        _ic = intent_coverage_score(
+            _buf, _base_full, _cur_full, _rep_full)
+        if _ic <= _ic_per + 0.02:
+            continue  # doesn't beat per-unit by margin
+        try:
+            if _lang and not _braces_balanced(_buf, _lang):
+                continue  # syntax broken — skip
+        except Exception:
+            pass
+        # a QUALIFYING candidate: margin + braces passed — the same
+        # acceptance level as every other qualifier (filtered-out
+        # sides are rejected, never retained)
+        _qualifying.append((_side, _buf, _ic))
+        if _best is None or _ic > _best[0]:
+            _best = (_ic, _side, _cand_list)
+
+    if _best is None:
+        return None
+    _ic, _side, _cand_list = _best
+    # S30-166 (the third consumer gap, closed): the promotion is no
+    # longer ERA-BLIND. The file-era vote (the auto-merged majority's
+    # API era — redis-0049's class of evidence) is now read HERE too:
+    # the per-unit portfolio orders by it and the prompts carry it, but
+    # this whole-file takeover used to promote a side on intent
+    # coverage ALONE — scoring the model's opposite-era weave above the
+    # era-coherent side-take. A DECISIVE vote against the winner now
+    # demands double the coverage margin; the vote is evidence the
+    # consumer reads, never a veto (a decisive margin still wins).
+    if (_era_vote_conflicts(era_vote, _side)
+            and _ic < _ic_per + 0.10 and not force):
+        if journal:
+            journal.emit(
+                "whole_file_portfolio_era_decline",
+                {"path": path,
+                 "winning_side": _side,
+                 "era_vote": era_vote.get("vote"),
+                 "ic_whole_file": round(_ic, 4),
+                 "ic_per_unit": round(_ic_per, 4),
+                 "required_margin": 0.10},
+                step_index=step_index, path=path,
+            )
+        return None
+    if retain_choice_points and journal is not None:
+        # the retention NEVER blocks the merge (the
+        # telemetry-never-blocks law)
+        try:
+            import hashlib as _hl
+            _retain_series_choice_point(
+                journal, step_index, path,
+                [(f"wf_side:{s}", buf)
+                 for s, buf, _ic in _qualifying],
+                f"wf_side:{_side}",
+                _hl.sha256(
+                    (_per_unit_buf or "").encode()).hexdigest(),
+                replay_item=replay_item,
+                evidence={"seat": "whole_file_portfolio",
+                          "intent_coverage": {
+                              s: round(ic, 4)
+                              for s, _b, ic in _qualifying}})
+        except Exception:  # noqa: BLE001
+            pass
+    return _cand_list, {
+        "side": _side,
+        "ic_per_unit": round(_ic_per, 4),
+        "ic_whole_file": round(_ic, 4),
+        "n_units": len(_cand_list),
+    }
+
+def _true_stage_sides(git_backend, path: str):
+    """Pristine whole-file side texts from the merge index.
+
+    Returns ``(sides, base_text)`` — sides maps ``current`` (stage 2) and
+    ``replayed`` (stage 3) to their full file texts, base_text is stage 1
+    (empty when absent) — or ``None`` when the stages can't be read.
+
+    The worktree's conflict file is git's line-aligned merge of the two
+    sides. When both sides carry the same lines in a DIFFERENT order (e.g.
+    two versions of the same added block), git interleaves them into the
+    SHARED context between markers — content no per-region resolution can
+    remove, because it isn't inside any marker span. The stage blobs hold
+    the pristine side files, the only compilable whole-file candidates in
+    that situation.
+    """
+    import re as _re
+
+    out: dict[str, str] = {}
+    base_text = ""
+    try:
+        for side, stage in (("current", 2), ("replayed", 3)):
+            text = git_backend.read_stage_blob(path, stage).decode(
+                "utf-8", errors="replace").replace("\r\n", "\n")
+            if text.strip():
+                out[side] = text
+        try:
+            base_text = git_backend.read_stage_blob(path, 1).decode(
+                "utf-8", errors="replace").replace("\r\n", "\n")
+        except Exception:
+            base_text = ""
+    except Exception:
+        return None
+    if not out:
+        return None
+    return out, base_text
+
+def _side_preservation(base_text: str, side_text: str, output_text: str) -> float | None:
+    """Delegate to the canonical merge_intent.side_preservation.
+
+    The wholesale-winner floor's numbers MUST match the live eval's WORKING
+    judge — one implementation (see the consistency contract there). This
+    wrapper keeps the orchestrator's call sites unchanged.
+    """
+    from capybase.merge_intent import side_preservation
+    return side_preservation(base_text, side_text, output_text)
+
+def _marker_section_states(marker_text: str):
+    """Yield ``(line, state)`` for every line of a conflicted file.
+
+    ``state`` is ``shared`` | ``current`` | ``base`` | ``replayed``. Handles
+    BOTH marker styles: default (``<<<<<<<``/``=======``/``>>>>>>>``) and
+    diff3/zdiff3 (with a ``|||||||`` base section) — ``=======`` transitions
+    to the replayed section from either ``current`` (default style) or
+    ``base`` (diff3). Marker classification is the canonical
+    :func:`capybase.adapters.parsers.is_marker_line` — the single source of
+    marker awareness (the EXTEND-90/93 family existed because scanners
+    hand-rolled it).
+
+    A ``=======``/``|||||||`` line OUTSIDE any block (e.g. a Markdown setext
+    heading underline in shared context) does NOT switch sections — it stays
+    content.
+    """
+    from capybase.adapters.parsers import is_marker_line
+    state = "shared"  # shared | current | base | replayed
+    for ln in marker_text.split("\n"):
+        marker = is_marker_line(ln.strip())
+        if marker == "<<<<<<<":
+            state = "current"
+        elif marker == ">>>>>>>":
+            state = "shared"
+        elif marker == "|||||||" and state == "current":
+            state = "base"
+        elif marker == "=======" and state in ("current", "base"):
+            state = "replayed"
+        else:
+            yield ln, state
+
+def _marker_side_text(marker_text: str, side: str) -> str | None:
+    """Extract one whole side from a conflicted file: each conflict block
+    contributes its CURRENT or REPLAYED body; shared context passes
+    through. Returns None on malformed markers."""
+    return "\n".join(
+        ln for ln, state in _marker_section_states(marker_text)
+        if state == "shared" or state == side
+    )
+
+def _marker_base_text(marker_text: str) -> str:
+    """Extract the BASE side from a conflicted file (diff3 markers);
+    shared context passes through (best-effort approximation)."""
+    return "\n".join(
+        ln for ln, state in _marker_section_states(marker_text)
+        if state == "shared" or state == "base"
+    )
+
+def _whole_side_churn(base_text: str, side_text: str) -> int:
+    """Absolute changed-line count of a side vs the base (both directions)."""
+    from capybase.merge_intent import side_churn
+
+    return side_churn(base_text, side_text)
+
+def _whole_side_heuristic(base_text: str, sides: dict[str, str]) -> str:
+    """Deterministic pick between two compiling true whole-file sides.
+
+    Massive churn asymmetry means the higher-churn side carries the merge
+    intent — the other side is pre-change content git failed to align
+    (deletions/rewrites: keep the side that actually changed). Near-
+    symmetric churn means both sides did the same-sized work on the same
+    block — a refinement pair (rename/style pass); prefer replayed, the
+    commit being applied, i.e. the newer pass. Threshold 0.35 validated on
+    the corpus's four known whole-file cases (0063 0.28→replayed, 0067
+    0.99→current, 0073 0.99→current, clickhouse-0041 0.03→replayed).
+    """
+    c = _whole_side_churn(base_text, sides.get("current", ""))
+    r = _whole_side_churn(base_text, sides.get("replayed", ""))
+    if max(c, r) == 0 or abs(c - r) / max(c, r) < 0.35:
+        return "replayed"
+    return "current" if c > r else "replayed"
+
+def _lost_both_sides_lines(cur: bytes, rep: bytes,
+                           buf: bytes) -> "list[tuple[str, int, int]]":
+    """FU-PH15-1a: both-sides lines the buffer lost (multiset-min).
+
+    A line VALUE present in both parents — at least min(cur, rep)
+    occurrences, whitespace-normalized, blanks ignored — must appear at
+    least that many times in the resolved buffer: neither side deleted
+    it, so the resolution dropping it is a transport defect, not a
+    choice (sqlite-0117's transport dropped `int iMeta; int iGen;`, two
+    `res = 0;`, and a `}` this way). Value-plus-multiplicity, not set
+    membership: the dropped `}` was one of hundreds, and a set check
+    would never see it. Returns (line, expected, actual) triples for
+    the values that fell short.
+    """
+    from collections import Counter
+
+    def _counts(b: bytes) -> "Counter":
+        c: Counter = Counter()
+        if len(b) > 50 * 1024 * 1024:
+            return c  # pathological-input guard: skip, report nothing
+        for raw in b.decode("utf-8", "replace").splitlines():
+            s = raw.strip()
+            if s:
+                c[s] += 1
+        return c
+
+    cur_c, rep_c, buf_c = _counts(cur), _counts(rep), _counts(buf)
+    lost = []
+    for line, n in cur_c.items():
+        want = min(n, rep_c.get(line, 0))
+        have = buf_c.get(line, 0)
+        if want and have < want:
+            lost.append((line, want, have))
+    return lost

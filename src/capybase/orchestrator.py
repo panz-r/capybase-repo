@@ -79,6 +79,70 @@ from capybase.langs import is_c_family, is_cpp, any_of as _lang_any_of
 from capybase.jury_pipeline import (
     JuryPipelineMixin as _JuryPipelineMixin)
 
+# RF-811 (adjudication_prompts): moved verbatim to capybase.adjudication_prompts; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.adjudication_prompts import (  # noqa: F401 — compat surface
+    ADJUDICATION_CONFIDENCE_FLOOR,
+    _clip_side_diff,
+    _delta_evidence_block,
+    _flip_dup_eradication,
+    _json_decision_footer,
+    _loser_absent_lines,
+    _near_one_sided_takeover,
+    _safe_conf,
+    _side_failure_block,
+    _subsumption_adjudication_prompt,
+    _whole_side_adjudication_prompt,
+    _whole_side_repair_prompt_both,
+    _whole_side_repair_prompt_single,
+)
+
+# RF-811 (micro_ops): moved verbatim to capybase.micro_ops; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.micro_ops import (  # noqa: F401 — compat surface
+    _MICRO_MISSING_RE,
+    _MICRO_REDEF_RE,
+    _MICRO_UNUSED_RE,
+    _micro_delete_base_verbatim_duplicate,
+    _micro_delete_span,
+    _micro_delete_unused_function,
+    _micro_extract_brace_block,
+    _micro_symbol_decls,
+    _try_signature_injection,
+)
+
+# RF-811 (whole_file_sides): moved verbatim to capybase.whole_file_sides; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.whole_file_sides import (  # noqa: F401 — compat surface
+    _emit_wf_side_decline,
+    _fragment_share,
+    _lost_both_sides_lines,
+    _marker_base_text,
+    _marker_section_states,
+    _marker_side_text,
+    _reconstruct_sides_from_markers,
+    _retain_series_choice_point,
+    _side_preservation,
+    _true_stage_sides,
+    _try_whole_file_portfolio,
+    _whole_file_side_candidates,
+    _whole_side_churn,
+    _whole_side_heuristic,
+)
+
+# RF-811 (era_votes): moved verbatim to capybase.era_votes; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.era_votes import (  # noqa: F401 — compat surface
+    _churn_near_tie,
+    _era_consistency_note,
+    _era_election,
+    _era_vote,
+    _era_vote_conflicts,
+    _file_era_evidence,
+    _file_era_note,
+    _is_pure_side_take,
+)
+
 # RF-811 (dup_definition_evidence): moved verbatim to capybase.dup_definition_evidence; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.dup_definition_evidence import (  # noqa: F401 — compat surface
@@ -323,181 +387,20 @@ _ZB_ADVISORY = frozenset({
 })
 
 
-def _era_vote(unit, candidate) -> str | None:
-    """S28-312b/316 era-preference: which side's vocabulary does the
-    accepted candidate match? Returns "current" | "replayed" | None.
-
-    The fingerprint is the DISTINCTIVE token sets — the tokens unique to
-    each side (the shared vocabulary carries no era signal; 0056's
-    ngx_queue x29 vs QUEUE x28 class). A candidate that matches neither
-    side distinctly votes nothing (None)."""
-
-    def _toks(t: str) -> set:
-        return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", t or ""))
-
-    cur = _toks(getattr(getattr(unit, "current", None), "text", ""))
-    rep = _toks(getattr(getattr(unit, "replayed", None), "text", ""))
-    cand = _toks(getattr(candidate, "resolved_text", "") or "")
-    if not cur or not rep or not cand:
-        return None
-    cur_only, rep_only = cur - rep, rep - cur
-    if not cur_only or not rep_only:
-        return None
-    hit_c, hit_r = len(cand & cur_only), len(cand & rep_only)
-    if hit_c == hit_r:
-        return None
-    return "current" if hit_c > hit_r else "replayed"
 
 
-def _is_pure_side_take(unit, candidate) -> bool:
-    """S30-161b: True when the accepted text IS one of the unit's sides
-    verbatim (modulo surrounding whitespace). Recombinant splices
-    (token_disjoint weaves, closure-edited texts) carry both sides' tokens
-    in accidental proportion — their _era_vote is token mass, not intent,
-    and polluted the election (redis-0049: a 6-0 ratchet fed by weaves)."""
-    text = (getattr(candidate, "resolved_text", "") or "").strip()
-    if not text:
-        return False
-    for side in (getattr(unit, "current", None), getattr(unit, "replayed", None)):
-        side_text = (getattr(side, "text", "") or "").strip()
-        if side_text and text == side_text:
-            return True
-    return False
 
 
-def _churn_near_tie(cur_churn: float, rep_churn: float) -> bool:
-    """S30-161b: the shared near-tie test (the factor _whole_side_heuristic
-    has always used for whole-side adjudication — 0.35 relative asymmetry).
-    A wholesale near-tie is exactly where list order silently decided the
-    side (redis-0049: 11115 vs 11109)."""
-    mx = max(cur_churn, rep_churn)
-    return mx == 0 or abs(cur_churn - rep_churn) / mx < 0.35
 
 
-def _era_vote_conflicts(era_vote: dict | None, winning_side: str) -> bool:
-    """S30-166 (the third consumer gap): a DECISIVE file-era vote against
-    the whole-file promotion's winner. The vote is the auto-merged
-    majority's API-era evidence (redis-0049's class); absent, tied, or
-    agreeing evidence never conflicts — and a conflict is EVIDENCE the
-    consumer reads (a double coverage margin still wins), never a veto.
-    """
-    if not era_vote or era_vote.get("vote") not in ("current", "replayed"):
-        return False
-    # RR39-67: the near-tie bypass was INVERTED — it returned False
-    # (no conflict) exactly when _churn_near_tie fired, i.e. precisely
-    # where the docstring says the vote must break the silent
-    # list-order tie (redis-0049: 11115 vs 11109, a 0.05% churn
-    # difference). The bypass removed, the vote is honored in
-    # near-ties and decisive alike: conflict iff the decisive vote
-    # names the other side.
-    return era_vote["vote"] != winning_side
 
 
-def _file_era_evidence(git_backend, path: str, units: list,
-                       ) -> dict | None:
-    """S30-161b: which side's API era the file's AUTO-MERGED majority
-    carries, plus the file-level churn pair.
-
-    The non-conflict regions of the worktree are git's own resolution —
-    the file's decisive coherence evidence (redis-0049: 24 dbDelete calls
-    and the renamed definition in the auto-merged majority while the
-    near-tie side-picks took current's deleteKey). Distinctive-token
-    matching is _era_vote's, pointed at the whole-file sides vs the
-    auto-merged region. Returns {"vote", "cur_hits", "rep_hits",
-    "cur_churn", "rep_churn"} or None (no stages, no signal, or a tie)."""
-    try:
-        from capybase.merge_intent import side_churn
-        sides, base_text = _true_stage_sides(git_backend, path)
-    except Exception:  # noqa: BLE001 — the signal is advisory
-        return None
-    cur_w = sides.get("current") or ""
-    rep_w = sides.get("replayed") or ""
-    if not cur_w or not rep_w:
-        return None
-
-    def _toks(t: str) -> set:
-        return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", t or ""))
-
-    cur_only, rep_only = _toks(cur_w) - _toks(rep_w), _toks(rep_w) - _toks(cur_w)
-    if not cur_only or not rep_only:
-        return None
-    # the auto-merged region: the canonical worktree text minus unit spans
-    original = units[0].original_worktree_text if units else ""
-    if not original:
-        return None
-    span_idx: set[int] = set()
-    for u in units:
-        span = getattr(u, "marker_span", None)
-        if span is not None:
-            span_idx.update(range(span[0], span[1] + 1))
-    auto = set()
-    for i, ln in enumerate(original.split("\n")):
-        if i not in span_idx:
-            auto |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", ln))
-    hit_c, hit_r = len(auto & cur_only), len(auto & rep_only)
-    if hit_c == hit_r:
-        return None
-    return {
-        "vote": "current" if hit_c > hit_r else "replayed",
-        "cur_hits": hit_c, "rep_hits": hit_r,
-        "cur_churn": side_churn(base_text, cur_w),
-        "rep_churn": side_churn(base_text, rep_w),
-    }
 
 
-def _era_election(votes: list) -> str | None:
-    """S28-316's critical resolution: elect by UNIT PLURALITY of the
-    side-preference votes — never token mass (an election by mass picked
-    OLD, the WRONG era, on 0056; unit plurality picked NEW, the oracle's).
-    Fires on any strict plurality with at least two votes; a tie elects
-    nothing."""
-    votes = [v for v in (votes or []) if v]
-    if len(votes) < 2:
-        return None
-    c, r = votes.count("current"), votes.count("replayed")
-    if c == r:
-        return None
-    return "current" if c > r else "replayed"
 
 
-def _era_consistency_note(votes: list, side: str) -> str:
-    """The pre-draw era-consistency line the prompt renders (the note is
-    stashed by the orchestrator only when the flag is on)."""
-    c, r = votes.count("current"), votes.count("replayed")
-    label = ("CURRENT_UPSTREAM_SIDE" if side == "current"
-             else "REPLAYED_COMMIT_SIDE")
-    return (
-        f"ERA CONSISTENCY: {max(c, r)} of the {c + r} already-resolved "
-        f"units in this file follow the {label}'s API era (vote "
-        f"{c}-{r}). Resolve this unit in the SAME era — the rest of the "
-        f"file already uses that side's API style — unless this unit's "
-        f"own content clearly requires otherwise.\n\n"
-    )
 
 
-def _file_era_note(evd: dict) -> str:
-    """S30-165a: the file-era line — the AUTO-MERGED majority's evidence.
-
-    The election note needs >=2 unit votes; single-unit files (most
-    files) got NOTHING, and duckdb-0127's model was asked to repair a
-    wrong-era buffer blind while the correct file-era vote (replayed,
-    3-0) sat journaled and unconsumed. This line renders in EVERY prompt
-    for ANY file when the vote exists. Advisory by design — the counts
-    ride along so the model can weigh them (the vote can be wrong:
-    redis-0032's vocabulary bias)."""
-    side = evd.get("vote")
-    label = ("CURRENT_UPSTREAM_SIDE" if side == "current"
-             else "REPLAYED_COMMIT_SIDE")
-    c, r = int(evd.get("cur_hits", 0)), int(evd.get("rep_hits", 0))
-    hits = (f"{c} vs {r} current-vs-replayed" if side == "current"
-            else f"{r} vs {c} replayed-vs-current")
-    return (
-        f"FILE ERA: the regions git already auto-merged in this file use "
-        f"the {label}'s API era ({hits} distinctive-token hits). "
-        f"Resolve this unit in the SAME era — the rest of the "
-        f"file already calls that side's API — unless this unit's own "
-        f"content clearly requires otherwise.\n\n"
-    )
 
 
 def _hunk_substitute_at_line(
@@ -1324,421 +1227,16 @@ def _try_coordinated_side_swap(
     return new_accepted
 
 
-def _fragment_share(original_text, side_text):
-    """M12-5c: the span-None fragment check — the share of the file's
-    undisputed scaffold a whole-file-shaped side text must carry
-    (>= 0.80 to seat — S30-243's windowed calibration; None =
-    unjudgeable, allowed). One implementation
-    behind every admission seat."""
-    try:
-        from capybase.merge_intent import scaffold_presence
-        return scaffold_presence(original_text or "", side_text or "")
-    except Exception:  # noqa: BLE001 — never block on infra
-        return None
 
 
-def _emit_wf_side_decline(journal, step, path, side, unit, share):
-    """M12-5c: the fragment guard's observable decline — a span-None
-    side candidate refused its seat as THE FILE (a fragment side text
-    that would have collapsed the buffer). Rides the journal, never
-    silence (the observable-decline law)."""
-    try:
-        journal.emit(
-            "whole_file_side_declined",
-            {"check": "fragment_side_text", "side": side,
-             "unit_id": getattr(unit, "unit_id", "?"),
-             "share": round(share, 4), "path": path},
-            step_index=step, path=path,
-            unit_id=getattr(unit, "unit_id", None))
-    except Exception:  # noqa: BLE001 — telemetry must not break the flow
-        pass
 
 
-def _whole_file_side_candidates(
-    units: list,
-    *,
-    on_decline=None,
-) -> list[tuple[str, list[tuple["ConflictUnit", "CandidateResolution"]]]]:
-    """Generate whole-file all-current and all-replayed accepted lists.
-
-    Returns ``[("current", [(unit, cand), ...]), ("replayed", [...])]``
-    where each candidate takes that side's text verbatim. Pure text
-    substitution — no compilation, no side effects.
-
-    M12-5c THE FRAGMENT GUARD: a span-None candidate IS the file
-    verbatim (``_resolved_buffer``'s whole-file path) — a fragment
-    side text must never enter that seat. The live m12-5b trial's two
-    gutters (php-0148: current_only_wf, 2 lines of 1060;
-    sqlite-0103: replayed_only_wf, 2 of 4319 — validated, then
-    collapsed the buffer) both consumed rebuilt/synthetic whole-file
-    units whose side texts were fragments. A non-empty span-None side
-    that fails the scaffold check (< 0.70 of the relevant
-    region's undisputed
-    scaffold; None below the judge's floor = honestly unjudgeable =
-    allowed) is DECLINED — the ladder continues without the pair, and
-    the decline rides the caller's journal via ``on_decline`` (the
-    observable-decline law), never silence. Empty side texts pass
-    (the whole-file delete path); span units pass untouched (their
-    fragments are by-design — the consumers splice them).
-    """
-    from capybase.conflict_model import CandidateResolution
-    out: list[tuple[str, list]] = []
-    for side in ("current", "replayed"):
-        texts = [
-            (getattr(getattr(u, side, None), "text", "") or "")
-            for u in units
-        ]
-        if all(not t.strip() for t in texts):
-            # s27-72 (sixth pass), narrowed s27-73 (seventh): only a side
-            # whose EVERY unit text is empty resolves the whole file empty —
-            # that splice passes verify_file VACUOUSLY (no markers, parses
-            # clean) and _is_whole_file_delete would git-rm it, converting
-            # an adjudicated KEEP into a confident delete; the deleting
-            # decision belongs to block-capture / the empty-side rule /
-            # deletion-respect. A single empty side within a multi-unit
-            # file is a WITHIN-FILE block deletion: the splice still
-            # compiles, verification is real, and dropping the side would
-            # remove a legitimate rescue candidate.
-            continue
-        cands: list[tuple] = []
-        for unit, text in zip(units, texts):
-            if unit.marker_span is None and text.strip():
-                _share = _fragment_share(
-                    unit.original_worktree_text, text)
-                if _share is not None and _share < 0.70:
-                    if on_decline is not None:
-                        try:
-                            on_decline(side, unit, _share)
-                        except Exception:  # noqa: BLE001
-                            pass
-                    continue
-            cands.append((unit, CandidateResolution(
-                candidate_id=f"{unit.unit_id}:{side}_only_wf",
-                unit_id=unit.unit_id,
-                model_name="whole_file_portfolio",
-                resolved_text=text,
-                provenance=f"deterministic_source_{side}_only",
-                prompt_version=f"wf_portfolio.{side}",
-            )))
-        if cands:  # never an empty list — consumers index [0]
-            out.append((side, cands))
-    return out
 
 
-def _reconstruct_sides_from_markers(marker_text: str) -> tuple[str, str]:
-    """Full-file ``(current, replayed)`` sides from a conflicted file.
-
-    Each conflict block contributes its CURRENT or REPLAYED body; shared
-    context outside markers appears in both. diff3 ``|||||||`` base sections
-    belong to NEITHER side — skipping them needs an explicit base state, else
-    the base body pollutes the reconstructed current side (the EXTEND-90 leak
-    family; parsers' docstring records the same corruption for block parsing).
-    """
-    from capybase.adapters.parsers import is_marker_line as _is_mk
-    _cur_lines: list[str] = []
-    _rep_lines: list[str] = []
-    _in_cur = _in_rep = _in_base = False
-    for _ml in marker_text.split("\n"):
-        _mk = _is_mk(_ml)
-        if _mk == "<<<<<<<":
-            _in_cur, _in_rep, _in_base = True, False, False
-        elif _mk == "|||||||":
-            _in_cur, _in_rep, _in_base = False, False, True
-        elif _mk == "=======" and (_in_cur or _in_base):
-            # s27-85: the divider is only a divider INSIDE a conflict block
-            # (after the current side, or ending a diff3 base section) — a
-            # shared-context exact-7-underline (RST/Markdown heading) has
-            # both state flags False and stays CONTENT; the old unguarded
-            # form flipped the state machine to "replayed" for the rest of
-            # the file, corrupting both reconstructed sides (the same class
-            # parsers' scanner guards).
-            _in_cur, _in_rep, _in_base = False, True, False
-        elif _mk == ">>>>>>>":
-            _in_cur = _in_rep = _in_base = False
-        elif _in_base:
-            continue
-        elif _in_cur:
-            _cur_lines.append(_ml)
-        elif _in_rep:
-            _rep_lines.append(_ml)
-        else:
-            _cur_lines.append(_ml)
-            _rep_lines.append(_ml)
-    return "\n".join(_cur_lines), "\n".join(_rep_lines)
 
 
-def _retain_series_choice_point(
-        journal, step_index: int, path: str,
-        sides_bufs: list, picked_label: str,
-        parent_fingerprint: str, evidence: dict = None,
-        replay_item: str = "",
-) -> None:
-    """M13-9's retention law at its orchestrator seats (S30-72:
-    the whole-file side-take portfolio; S30-73: the both-rewrite
-    adjudication flip): when a seat holds >= 2 candidates at the
-    same acceptance level, the unused valid alternative is
-    retained as a SeriesChoicePoint on the journal's
-    session-lifetime store. `sides_bufs` is [(label, buffer)];
-    `picked_label` names the accepted realization; `evidence`
-    carries the seat's own pick evidence into the journal.
-    `replay_item` is the pick's SERIES identity (REBASE_HEAD —
-    S30-82's upgrade: the plan and the attribution are
-    COMMIT-keyed, so the points must be too); '' falls back to the
-    path identity (the pre-upgrade shape, fail-closed). The path
-    identity rides plan_fingerprint either way. Deterministic
-    data only: content fingerprints as the adoption-time CAS
-    stand-in for tree OIDs (the replay-scratch tree wiring arrives
-    with the full series integration). The retention journals —
-    never silent."""
-    if len(sides_bufs) < 2:
-        return
-    import hashlib
-    from capybase.choice_points import ChoicePointStore
-    from capybase.comparator import (
-        ResolutionCandidate,
-        rank_candidates,
-    )
-    store = getattr(journal, "series_choice_points", None)
-    if store is None:
-        store = ChoicePointStore()
-        try:
-            journal.series_choice_points = store
-        except Exception:
-            # the journal refuses attributes — the decline is
-            # OBSERVABLE (best-effort emit), never silent
-            try:
-                journal.emit(
-                    "series_choice_point_declined",
-                    {"path": path, "reason": "journal_refuses_attrs"},
-                    step_index=step_index, path=path)
-            except Exception:
-                pass
-            return
-    ordered = [picked_label] + [
-        lbl for lbl, _buf in sides_bufs if lbl != picked_label]
-    rcs = [ResolutionCandidate(
-        identity=lbl, current_verdict="VALID")
-        for lbl in ordered]
-    ranking = rank_candidates(rcs)
-    tree_oids = {
-        lbl: hashlib.sha256(buf.encode()).hexdigest()[:16]
-        for lbl, buf in sides_bufs}
-    parent_oid = f"pre_pick:{parent_fingerprint[:16]}"
-    try:
-        point = store.retain_from_ranking(
-            replay_item or path, parent_oid, ranking, tree_oids,
-            acceptance_floor=None, validation_fingerprint=parent_oid,
-            plan_fingerprint=f"wf-portfolio@{path}",
-            # S30-86: the alternatives' MATERIAL rides the store —
-            # the buffers are already in hand here, and the
-            # counterfactual probe realizes them verbatim (the
-            # journal payload stays counts/labels only — the text
-            # never rides an event)
-            materials={lbl: buf for lbl, buf in sides_bufs})
-    except ValueError as exc:
-        if "already recorded" in str(exc):
-            return              # the same pick re-derived — already
-            #                   # retained (the identity law)
-        raise                   # a REAL error (e.g. a missing tree
-        #                       # OID) must not read as "already
-        #                       # retained" — never swallow it
-    if point is None:
-        return
-    journal.emit(
-        "series_choice_point_retained",
-        {"path": path,
-         "replay_item": point.replay_item,
-         "identity": "series_sha" if replay_item else "path_fallback",
-         "picked_side": picked_label,
-         "alternatives": len(point.alternatives),
-         "alternative_sides": [a.candidate_identity
-                               for a in point.alternatives],
-         "parent": parent_oid,
-         "evidence": dict(evidence or {})},
-        step_index=step_index, path=path,
-    )
 
 
-def _try_whole_file_portfolio(
-    units: list,
-    accepted: list,
-    original: str,
-    *,
-    journal=None,
-    step_index: int = 0,
-    path: str = "",
-    force: bool = False,
-    true_sides: tuple[dict[str, str], str] | None = None,
-    retain_choice_points: bool = False,
-    replay_item: str = "",
-    era_vote: dict | None = None,
-) -> tuple[list, dict] | None:
-    """Generate whole-file side candidates and pick the best by coverage.
-
-    Per-unit compilation is advisory for cross-unit dependencies — a unit's
-    ``current_only`` candidate can fail standalone (symbol declared in a
-    different unit) causing the per-unit portfolio to pick the wrong side.
-    The whole-file build sees all declarations and is the authoritative
-    check. This generates all-current and all-replayed candidates and picks
-    whichever has the highest file-level intent coverage (brace-balanced).
-
-    Only fires when the per-unit result has LOW file-level intent coverage
-    (< 0.8) — when the per-unit merge already preserves both sides' intent,
-    the portfolio is skipped.
-
-    ``true_sides`` — ``(sides_dict, base_text)`` from the merge index stages
-    (see :func:`_true_stage_sides`) — overrides the full-file side texts.
-    Without it, the sides are reconstructed by marker-splicing, and the base
-    falls back to ``units[0].base.text`` — which is a FRAGMENT (or empty)
-    when the unit is an entity/statement sub-unit, silently no-opping the
-    portfolio exactly where it's needed. The stage texts are authoritative.
-
-    Returns ``(new_accepted_list, journal_payload)`` or ``None`` to keep.
-    """
-    if len(accepted) < 2:
-        return None  # single unit — per-unit portfolio already handles it
-    try:
-        from capybase.structural_resolver import intent_coverage_score
-    except Exception:
-        return None
-    _sides_source = "marker_splice"
-    if true_sides is not None:
-        _ts_sides, _base_full = true_sides
-        _cur_full = _ts_sides.get("current", "")
-        _rep_full = _ts_sides.get("replayed", "")
-        _sides_source = "stages"
-    else:
-        _base_full = (units[0].base.text or "") if units else ""
-        if not _base_full.strip():
-            return None
-
-        # Full-file current/replayed: reconstruct from the marker text by
-        # replacing each side's marker content with that side (shared context
-        # outside markers appears in both).
-        _cur_full, _rep_full = _reconstruct_sides_from_markers(original)
-
-    _per_unit_buf = _resolved_buffer(original, accepted)
-    # Asymmetric files (one side rewrote wholesale, churn_ratio >= 0.90)
-    # are the asymmetry-takeover's territory, not this portfolio's: the
-    # min()-coverage metric mis-scores them badly — a merge that correctly
-    # drops the inert side's few added lines scores 0.0, and the "fix" (take
-    # a whole side) picks the stale side as often as the right one
-    # (protobuf-0043: correct merge 0.0 → all-replayed 1.0 → wrong swap →
-    # endless repair; 0067/0070: wrong-way swaps). Skip and let the churn/
-    # stale gates decide.
-    from capybase.merge_intent import (
-        FULL_FILE_ASYMMETRY_RATIO,
-        full_file_context as _ffc,
-    )
-
-    _ffc_ctx = _ffc(_base_full, _cur_full, _rep_full)
-    if _ffc_ctx["churn_ratio"] >= FULL_FILE_ASYMMETRY_RATIO:
-        if journal:
-            journal.emit(
-                "whole_file_portfolio_gate",
-                {"ic_per_unit": None,
-                 "base_lines": _ffc_ctx["base_lines"],
-                 "cur_lines": _ffc_ctx["current_lines"],
-                 "rep_lines": _ffc_ctx["replayed_lines"],
-                 "n_accepted": len(accepted),
-                 "sides_source": _sides_source,
-                 "skipped": "asymmetric_file",
-                 "churn_ratio": _ffc_ctx["churn_ratio"]},
-                step_index=step_index, path=path,
-            )
-        return None
-    _ic_per = intent_coverage_score(
-        _per_unit_buf, _base_full, _cur_full, _rep_full)
-    if journal:
-        journal.emit(
-            "whole_file_portfolio_gate",
-            {"ic_per_unit": round(_ic_per, 4),
-             "base_lines": len(_base_full.splitlines()),
-             "cur_lines": len(_cur_full.splitlines()),
-             "rep_lines": len(_rep_full.splitlines()),
-             "n_accepted": len(accepted),
-             "sides_source": _sides_source},
-            step_index=step_index, path=path,
-        )
-    if _ic_per >= 0.80 and not force:
-        return None  # per-unit result already good — skip
-
-    _lang = getattr(units[0], "language", None) if units else None
-    _best: tuple[float, str, list] | None = None
-    _qualifying: list[tuple[str, str, float]] = []
-    for _side, _cand_list in _whole_file_side_candidates(
-            units,
-            on_decline=lambda s, u, sh, _j=journal, _st=step_index,
-                       _pa=path: _emit_wf_side_decline(
-                           _j, _st, _pa, s, u, sh)):
-        _buf = _resolved_buffer(original, _cand_list)
-        _ic = intent_coverage_score(
-            _buf, _base_full, _cur_full, _rep_full)
-        if _ic <= _ic_per + 0.02:
-            continue  # doesn't beat per-unit by margin
-        try:
-            if _lang and not _braces_balanced(_buf, _lang):
-                continue  # syntax broken — skip
-        except Exception:
-            pass
-        # a QUALIFYING candidate: margin + braces passed — the same
-        # acceptance level as every other qualifier (filtered-out
-        # sides are rejected, never retained)
-        _qualifying.append((_side, _buf, _ic))
-        if _best is None or _ic > _best[0]:
-            _best = (_ic, _side, _cand_list)
-
-    if _best is None:
-        return None
-    _ic, _side, _cand_list = _best
-    # S30-166 (the third consumer gap, closed): the promotion is no
-    # longer ERA-BLIND. The file-era vote (the auto-merged majority's
-    # API era — redis-0049's class of evidence) is now read HERE too:
-    # the per-unit portfolio orders by it and the prompts carry it, but
-    # this whole-file takeover used to promote a side on intent
-    # coverage ALONE — scoring the model's opposite-era weave above the
-    # era-coherent side-take. A DECISIVE vote against the winner now
-    # demands double the coverage margin; the vote is evidence the
-    # consumer reads, never a veto (a decisive margin still wins).
-    if (_era_vote_conflicts(era_vote, _side)
-            and _ic < _ic_per + 0.10 and not force):
-        if journal:
-            journal.emit(
-                "whole_file_portfolio_era_decline",
-                {"path": path,
-                 "winning_side": _side,
-                 "era_vote": era_vote.get("vote"),
-                 "ic_whole_file": round(_ic, 4),
-                 "ic_per_unit": round(_ic_per, 4),
-                 "required_margin": 0.10},
-                step_index=step_index, path=path,
-            )
-        return None
-    if retain_choice_points and journal is not None:
-        # the retention NEVER blocks the merge (the
-        # telemetry-never-blocks law)
-        try:
-            import hashlib as _hl
-            _retain_series_choice_point(
-                journal, step_index, path,
-                [(f"wf_side:{s}", buf)
-                 for s, buf, _ic in _qualifying],
-                f"wf_side:{_side}",
-                _hl.sha256(
-                    (_per_unit_buf or "").encode()).hexdigest(),
-                replay_item=replay_item,
-                evidence={"seat": "whole_file_portfolio",
-                          "intent_coverage": {
-                              s: round(ic, 4)
-                              for s, _b, ic in _qualifying}})
-        except Exception:  # noqa: BLE001
-            pass
-    return _cand_list, {
-        "side": _side,
-        "ic_per_unit": round(_ic_per, 4),
-        "ic_whole_file": round(_ic, 4),
-        "n_units": len(_cand_list),
-    }
 
 
 #: Whole-file lockfile takeover names (sprint-20 S20.5). Deliberately
@@ -1752,743 +1250,57 @@ def _is_lockfile_path(path: str) -> bool:
     return (path or "").rsplit("/", 1)[-1].lower() in _LOCKFILE_TAKEOVER_NAMES
 
 
-# Sprint-20 S20.6 — micro-CEGIS at the compiler-authority gate.
-# RF-06 (review pass): both quote eras — gcc/clang under a standard
-# UTF-8 locale emit U+2018/U+2019, and the old ASCII-only optional
-# class could not step over the opening quote, so the identifier
-# never matched and micro-CEGIS went blind on exactly those hosts.
-_MICRO_REDEF_RE = re.compile(
-    r"redefinition of ['\"\u2018]?([A-Za-z_]\w*)")
-# Sprint-22 pre-eval: dead-code class — a -Werror=unused-function error
-# whose function block has no call sites in the merged file is
-# deterministically deletable (jsonc-0016: json_parse_double).
-_MICRO_UNUSED_RE = re.compile(
-    r"['\"\u2018]?([A-Za-z_]\w*)['\"\u2019]? defined but not used")
-_MICRO_MISSING_RE = re.compile(
-    r"['\"\u2018]([A-Za-z_]\w*)['\"\u2019] "
-    r"(?:does not name a type|was not declared|is not a member of)")
-
-
-def _micro_extract_brace_block(
-    lines: list[str], anchor_line: int, lookahead: int = 6,
-) -> tuple[int, int] | None:
-    """(start_idx, end_idx) 0-based inclusive span of the brace-delimited
-    block whose definition sits at/near ``anchor_line`` (1-based).
-
-    Walks forward to the first '{' (the error line usually sits at the
-    signature or just inside the body), matches braces to the closer, and
-    extends the start backward over the declaration header (continuation
-    lines that don't close a statement and aren't preprocessor/comment).
-    """
-    n = len(lines)
-    open_idx = None
-    for j in range(max(0, anchor_line - 1), min(n, anchor_line - 1 + lookahead)):
-        if "{" in lines[j]:
-            open_idx = j
-            break
-    if open_idx is None:
-        return None
-    depth = 0
-    close_idx = None
-    for j in range(open_idx, n):
-        depth += lines[j].count("{") - lines[j].count("}")
-        if depth <= 0:
-            close_idx = j
-            break
-    if close_idx is None:
-        return None
-    start = open_idx
-    for _ in range(6):
-        k = start - 1
-        if k < 0:
-            break
-        prev = lines[k].rstrip()
-        if (not prev or prev.endswith((";", "}", "{"))
-                or prev.startswith(("#", "//", "/*", "*"))):
-            break
-        start = k
-    return (start, close_idx)
-
-
-def _micro_delete_span(buffer: str, span: tuple[int, int]) -> str:
-    """Remove the 0-based inclusive line span, collapsing a doubled blank."""
-    lines = buffer.splitlines(keepends=True)
-    end = span[1] + 1
-    # swallow one following blank line when the preceding line is also blank
-    if (span[0] > 0 and end < len(lines)
-            and not lines[end].strip() and not lines[span[0] - 1].strip()):
-        end += 1
-    return "".join(lines[:span[0]] + lines[end:])
-
-
-def _micro_delete_unused_function(
-    buffer: str, name: str, error_line: int,
-) -> str | None:
-    """Sprint-22 pre-eval: deterministic dead-code removal.
-
-    A -Werror=unused-function error on symbol ``name``: locate the
-    function's brace block at the error line, verify the symbol has NO
-    call sites elsewhere in the file (only the definition), delete the
-    block. Conservative: any additional reference (call, address-of,
-    mention in a string literal) declines — the function may be used
-    by code outside the conflict region."""
-    lines = buffer.splitlines()
-    # find the block at the error line
-    span = None
-    for i in range(len(lines)):
-        if name in lines[i] and i >= error_line - 3 and i <= error_line + 3:
-            span = _micro_extract_brace_block(lines, i + 1)
-            if span is not None:
-                break
-    if span is None:
-        return None
-    block = "\n".join(lines[span[0]:span[1] + 1])
-    # verify no OTHER mention of the symbol outside the block
-    # (skip the block's own lines; a call site elsewhere declines)
-    for i, ln in enumerate(lines):
-        if span[0] <= i <= span[1]:
-            continue
-        # strip comments crudely (a mention in a comment is not a use,
-        # but conservatively count it anyway to avoid false deletions)
-        if name in ln:
-            return None
-    # also check the block looks like a function definition (has '{' and
-    # the name appears in the first few lines of the block)
-    if "{" not in block or name not in "\n".join(
-            lines[span[0]:min(span[0] + 3, span[1] + 1)]):
-        return None
-    return _micro_delete_span(buffer, span)
-
-
-def _micro_delete_base_verbatim_duplicate(
-    buffer: str,
-    name: str,
-    error_line: int,
-    base_text: str,
-    current_text: str,
-    replayed_text: str,
-) -> tuple[str, str] | None:
-    """Deterministic duplicate repair for one ``redefinition of <name>``.
-
-    Deletes the duplicate copy whose exact text is base-verbatim AND was
-    deleted by a parent side (its text absent from current or replayed) —
-    the splice wrongly resurrected content a parent removed. Any
-    ambiguity (block unresolvable, no second copy, neither copy
-    base-verbatim-deleted) declines: no LLM, no guess. Returns
-    ``(new_buffer, provenance)`` or None.
-    """
-    lines = buffer.splitlines()
-    span = _micro_extract_brace_block(lines, error_line)
-    if span is None:
-        return None
-    block = "\n".join(lines[span[0]:span[1] + 1])
-    if name not in block:
-        return None
-    # Locate the OTHER copy: another definition-site line for ``name``
-    # (contains the identifier + an argument list, isn't comment/directive)
-    # whose brace block is disjoint from the error's block.
-    other_span = None
-    for j in range(len(lines)):
-        if span[0] <= j <= span[1]:
-            continue
-        ln = lines[j]
-        if (name in ln and "(" in ln
-                and not ln.lstrip().startswith(("//", "*", "/*", "#"))):
-            other = _micro_extract_brace_block(lines, j + 1)
-            if (other is not None and other != span
-                    and not (other[0] <= span[0] <= other[1])
-                    and name in "\n".join(lines[other[0]:other[1] + 1])):
-                other_span = other
-                break
-    if other_span is None:
-        return None
-    other_block = "\n".join(lines[other_span[0]:other_span[1] + 1])
-
-    def _prov(text: str) -> str | None:
-        if text and text in base_text:
-            if text not in replayed_text:
-                return "replayed_deleted_base_copy"
-            if text not in current_text:
-                return "current_deleted_base_copy"
-        return None
-
-    for cand_text, cand_span in ((block, span), (other_block, other_span)):
-        prov = _prov(cand_text)
-        if prov is not None:
-            return _micro_delete_span(
-                buffer, cand_span), f"{prov}:{name}"
-    return None
-
-
-def _micro_symbol_decls(symbol: str, *texts: str, limit: int = 6) -> list[str]:
-    """Declaration-ish lines mentioning ``symbol`` from the given texts.
-
-    Feeds the micro-patch prompt: the model sees how the sides declared
-    (or removed) the missing symbol before deciding the minimal patch.
-    """
-    decls: list[str] = []
-    for text in texts:
-        for ln in (text or "").splitlines():
-            s = ln.strip()
-            if (symbol in s and (s.endswith(";") or "(" in s)
-                    and not s.startswith(("//", "*", "/*"))):
-                if s not in decls:
-                    decls.append(s)
-                if len(decls) >= limit:
-                    return decls
-    return decls
-
-
-# S28-86 heuristic-hygiene: the adjudication-confidence floor shared by the
-# side-collapse, whole-side, and subsumption adjudications — below it, an
-# adjudicator verdict is "too weak to trust" and the conservative direction
-# (accept the churn-based answer) applies. Documented at each call site;
-# named here so the four sites cannot drift apart.
-ADJUDICATION_CONFIDENCE_FLOOR = 0.70
-
-
-def _try_signature_injection(
-    buffer: str, hard_failures: list, side_texts: list[str],
-    declined: "set[tuple[str, str]] | None" = None,
-    target_path: str = "",
-) -> "tuple[str | None, list[tuple[str, str]]]":
-    """S28-54: build the signature-injected buffer, or None when nothing
-    injectable.
-
-    Pure candidate generation — the caller re-validates through the whole
-    file gate. Guards live in capybase.signature_repair (present-in-
-    resolution -> no injection; absent-from-both-sides -> decline); here
-    we additionally skip identifiers with no findable side declaration
-    and ``(identifier, declaration)`` pairs already GATE-DECLINED in this
-    case (S28-74: a declined pair re-fires identically on every loop
-    iteration and each retry burns a full build probe). Returns
-    ``(buffer_or_None, applied_pairs)`` — the caller memoizes
-    ``applied_pairs`` when the gate declines.
-    """
-    from capybase.signature_repair import (
-        extract_signature_gaps, find_declaration_lines, inject_declaration,
-        undeclared_progress,
-    )
-    gaps = extract_signature_gaps(
-        [f.message for f in hard_failures], target_path)
-    out = buffer
-    injected = 0
-    applied: list[tuple[str, str]] = []
-    for ident, line_no in gaps[:3]:
-        # S28-82: try every declaration variant, self-contained-first — the
-        # first-found variant is often context-dependent (a call the usage
-        # site can't serve) while a later one compiles (0126/0128's
-        # `ParserCache cache;` behind `auto &cache = OpenSink();`).
-        decls = find_declaration_lines(side_texts, ident)
-        placed = None
-        for decl in decls:
-            if declined and (ident, decl) in declined:
-                continue
-            new = inject_declaration(out, ident, line_no, decl)
-            if new is None:
-                continue
-            placed = new
-            applied.append((ident, decl))
-            break
-        if placed is None:
-            continue
-        out = placed
-        injected += 1
-    return (out if injected else None), applied
-
-
-def _true_stage_sides(git_backend, path: str):
-    """Pristine whole-file side texts from the merge index.
-
-    Returns ``(sides, base_text)`` — sides maps ``current`` (stage 2) and
-    ``replayed`` (stage 3) to their full file texts, base_text is stage 1
-    (empty when absent) — or ``None`` when the stages can't be read.
-
-    The worktree's conflict file is git's line-aligned merge of the two
-    sides. When both sides carry the same lines in a DIFFERENT order (e.g.
-    two versions of the same added block), git interleaves them into the
-    SHARED context between markers — content no per-region resolution can
-    remove, because it isn't inside any marker span. The stage blobs hold
-    the pristine side files, the only compilable whole-file candidates in
-    that situation.
-    """
-    import re as _re
-
-    out: dict[str, str] = {}
-    base_text = ""
-    try:
-        for side, stage in (("current", 2), ("replayed", 3)):
-            text = git_backend.read_stage_blob(path, stage).decode(
-                "utf-8", errors="replace").replace("\r\n", "\n")
-            if text.strip():
-                out[side] = text
-        try:
-            base_text = git_backend.read_stage_blob(path, 1).decode(
-                "utf-8", errors="replace").replace("\r\n", "\n")
-        except Exception:
-            base_text = ""
-    except Exception:
-        return None
-    if not out:
-        return None
-    return out, base_text
-
-
-def _side_preservation(base_text: str, side_text: str, output_text: str) -> float | None:
-    """Delegate to the canonical merge_intent.side_preservation.
-
-    The wholesale-winner floor's numbers MUST match the live eval's WORKING
-    judge — one implementation (see the consistency contract there). This
-    wrapper keeps the orchestrator's call sites unchanged.
-    """
-    from capybase.merge_intent import side_preservation
-    return side_preservation(base_text, side_text, output_text)
-
-
-def _marker_section_states(marker_text: str):
-    """Yield ``(line, state)`` for every line of a conflicted file.
-
-    ``state`` is ``shared`` | ``current`` | ``base`` | ``replayed``. Handles
-    BOTH marker styles: default (``<<<<<<<``/``=======``/``>>>>>>>``) and
-    diff3/zdiff3 (with a ``|||||||`` base section) — ``=======`` transitions
-    to the replayed section from either ``current`` (default style) or
-    ``base`` (diff3). Marker classification is the canonical
-    :func:`capybase.adapters.parsers.is_marker_line` — the single source of
-    marker awareness (the EXTEND-90/93 family existed because scanners
-    hand-rolled it).
-
-    A ``=======``/``|||||||`` line OUTSIDE any block (e.g. a Markdown setext
-    heading underline in shared context) does NOT switch sections — it stays
-    content.
-    """
-    from capybase.adapters.parsers import is_marker_line
-    state = "shared"  # shared | current | base | replayed
-    for ln in marker_text.split("\n"):
-        marker = is_marker_line(ln.strip())
-        if marker == "<<<<<<<":
-            state = "current"
-        elif marker == ">>>>>>>":
-            state = "shared"
-        elif marker == "|||||||" and state == "current":
-            state = "base"
-        elif marker == "=======" and state in ("current", "base"):
-            state = "replayed"
-        else:
-            yield ln, state
-
-
-def _marker_side_text(marker_text: str, side: str) -> str | None:
-    """Extract one whole side from a conflicted file: each conflict block
-    contributes its CURRENT or REPLAYED body; shared context passes
-    through. Returns None on malformed markers."""
-    return "\n".join(
-        ln for ln, state in _marker_section_states(marker_text)
-        if state == "shared" or state == side
-    )
-
-
-def _marker_base_text(marker_text: str) -> str:
-    """Extract the BASE side from a conflicted file (diff3 markers);
-    shared context passes through (best-effort approximation)."""
-    return "\n".join(
-        ln for ln, state in _marker_section_states(marker_text)
-        if state == "shared" or state == "base"
-    )
-
-
-
-def _whole_side_churn(base_text: str, side_text: str) -> int:
-    """Absolute changed-line count of a side vs the base (both directions)."""
-    from capybase.merge_intent import side_churn
-
-    return side_churn(base_text, side_text)
-
-
-def _whole_side_heuristic(base_text: str, sides: dict[str, str]) -> str:
-    """Deterministic pick between two compiling true whole-file sides.
-
-    Massive churn asymmetry means the higher-churn side carries the merge
-    intent — the other side is pre-change content git failed to align
-    (deletions/rewrites: keep the side that actually changed). Near-
-    symmetric churn means both sides did the same-sized work on the same
-    block — a refinement pair (rename/style pass); prefer replayed, the
-    commit being applied, i.e. the newer pass. Threshold 0.35 validated on
-    the corpus's four known whole-file cases (0063 0.28→replayed, 0067
-    0.99→current, 0073 0.99→current, clickhouse-0041 0.03→replayed).
-    """
-    c = _whole_side_churn(base_text, sides.get("current", ""))
-    r = _whole_side_churn(base_text, sides.get("replayed", ""))
-    if max(c, r) == 0 or abs(c - r) / max(c, r) < 0.35:
-        return "replayed"
-    return "current" if c > r else "replayed"
-
-
-def _near_one_sided_takeover(
-    base_text: str, sides: dict[str, str], *, threshold: int = 30,
-) -> str | None:
-    """F1 tier-1 (sprint-23): deterministic near-one-sided takeover.
-
-    When one side's churn vs base is <= threshold (in the double-counted
-    additions+deletions metric — the archaeology's 15-line "changed lines"
-    maps to ~30 here), that side barely changed. The correct merge is the
-    OTHER side wholesale. Rounds 10-13 verified 22 remaining-failure
-    targets, 0/305 passing harmed, and the only false-fire lands at NEAR
-    not a wrong PASS. Returns the side name to take, or None when both
-    sides changed significantly (tier-2 territory: the LLM adjudicator)."""
-    c = _whole_side_churn(base_text, sides.get("current", ""))
-    r = _whole_side_churn(base_text, sides.get("replayed", ""))
-    if min(c, r) <= threshold and max(c, r) > 0:
-        # RR19-59: equal churn with DIFFERING sides is two-sided (the
-        # doctrine needs asymmetry — "that side barely changed"); the
-        # twin fix in mechanisms.F1Tier1Takeover.engage matches this.
-        # Identical sides take either (same text, nothing erased).
-        if c == r and sides.get("current", "") != sides.get("replayed", ""):
-            return None
-        # RR25-35: NEAR-symmetric is symmetric — 28-vs-30 churn (14
-        # vs 15 changed lines) erased the smaller side's whole
-        # rewrite without tier-2 ever seeing it; the same 0.35
-        # ratio _whole_side_heuristic/ChurnFallbackTakeover use.
-        # min == 0 is the genuinely one-sided shape (a side equal
-        # to base).
-        if (min(c, r) > 0
-                and sides.get("current", "") != sides.get("replayed", "")
-                and abs(c - r) / max(c, r) < 0.35):
-            return None
-        return "current" if c > r else "replayed"
-    return None
-
-
-def _safe_conf(value) -> float:
-    """D2 (sprint-23): adjudication confidences arrive model-typed.
-
-    The 4B intermittently returns an empty string (axum-0021: one repeat
-    died on float(''), flipping a sim-1.0 case to majority-ESCALATE).
-    Unparseable confidence is a low-confidence answer, never a crash.
-    RR36-02's sweep (RF-723): NaN/inf/bool are unparseable too — a "nan"
-    passed every `conf < 0.70` decline gate (NaN compares False) and the
-    adjudication ACTED as confident."""
-    from capybase.numeric import finite_float
-    return finite_float(value, 0.0)
-
-
-def _json_decision_footer(schema: str) -> str:
-    """The decision-prompt footer shared by every adjudication prompt
-    (audit-2 D4: four hand-rolled copies of this frame). ``schema`` is the
-    literal JSON schema the model must emit — nothing else."""
-    return f"Respond with ONLY a JSON object:\n{schema}"
-
-
-def _whole_side_adjudication_prompt(
-    path: str, language: str | None,
-    base_text: str, sides: dict[str, str],
-    max_lines: int = 1200,
-) -> str:
-    """LLM adjudication prompt between two compiling whole-file sides."""
-
-    def _clip(text: str) -> str:
-        lines = text.splitlines()
-        if len(lines) <= max_lines:
-            return text
-        return "\n".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} more lines truncated)"
-
-    lang = (language or "").strip()
-    cur = _clip(sides.get("current", ""))
-    rep = _clip(sides.get("replayed", ""))
-    base = _clip(base_text)
-    return f"""You are deciding the resolution of a git rebase conflict for `{path}`.
-
-Region-level merging is IMPOSSIBLE for this file: the conflict file interleaves
-both versions' code outside the conflict markers, so exactly one WHOLE version
-must survive. Both versions below compile and pass their build. The common
-ancestor (base) is included for context.
-
-CURRENT — upstream, the branch being rebased onto:
-```{lang}
-{cur}
-```
-
-REPLAYED — the commit being replayed on top of current:
-```{lang}
-{rep}
-```
-
-BASE — common ancestor:
-```{lang}
-{base}
-```
-
-Pick the version that should survive as the merge result. Consider: which is
-the more evolved form of the same work (consistent renames, newer API usage,
-refined structure — typically the replayed commit's pass); versus which is a
-deliberate larger change (massive deletion, rewrite) that the other side
-predates and cannot subsume.
-
-{_json_decision_footer('{"choice": "current" or "replayed", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
-
-
-def _loser_absent_lines(
-    winner_text: str, loser_text: str, base_text: str,
-    max_lines: int = 8,
-) -> list[str]:
-    """S30-175a: the loser's ADDED-vs-base lines that appear NOWHERE in the
-    winner's file — deterministic delta-containment evidence.
-
-    prusaslicer-0036: two 0.95+ adjudications took the replayed rewrite
-    because a completeness-framed question ("which side provides more")
-    always picks the bigger side; the loser's orthogonal init_paths refactor
-    was invisible unless the model noticed it unaided in a clipped diff.
-    This makes the delta explicit: the loser's unified-diff additions,
-    non-blank, whose stripped form is absent from the winner's text —
-    longest (most distinctive) first. Empty when the winner contains them
-    all (genuinely subsumed).
-    """
-    import difflib as _difflib
-
-    diff = _difflib.unified_diff(
-        base_text.splitlines(), loser_text.splitlines(), lineterm="", n=0)
-    winner_set = {l.strip() for l in (winner_text or "").splitlines()}
-    absent: list[tuple[int, str]] = []
-    order = 0
-    for ln in diff:
-        if ln.startswith("+") and not ln.startswith("+++"):
-            content = ln[1:].strip()
-            if content and content not in winner_set:
-                absent.append((order, ln[1:].rstrip()))
-                order += 1
-    absent.sort(key=lambda t: (-len(t[1].strip()), t[0]))
-    return [text for _order, text in absent[:max_lines]]
-
-
-def _delta_evidence_block(
-    loser_label: str, winner_label: str, absent_lines: list[str],
-) -> str:
-    """The rendered delta-containment evidence for the whole-side
-    adjudication prompts. Empty (prompt byte-identical to legacy) when the
-    winner contains all the loser's additions."""
-    if not absent_lines:
-        return ""
-    shown = "\n".join(f"  + {l.strip()[:100]}" for l in absent_lines[:8])
-    return (
-        f"### Deterministic evidence — {loser_label} ADDED "
-        f"{len(absent_lines)} line(s) vs BASE that appear NOWHERE in "
-        f"{winner_label}'s file:\n{shown}\n"
-        f"If these lines are functional (not cosmetic or dead code), "
-        f"{winner_label} does NOT provide them — they must survive the "
-        f"merge.\n\n")
-
-
-def _subsumption_adjudication_prompt(
-    path: str,
-    language: str | None,
-    base_text: str,
-    winner_side: str,
-    winner_text: str,
-    loser_text: str,
-    max_diff_lines: int = 150,
-) -> str:
-    """Mid-band subsumption adjudication prompt (jsonc-0004 class).
-
-    Unlike ``_whole_side_adjudication_prompt`` (whole files, pick a side),
-    this decides whether the LOSER's changes must survive the region merge
-    or are superseded by the WINNER's rewrite. Diffs vs base, not whole
-    files: the question is about the loser's edit set, and diff-shaped
-    prompts fit the fragment budget the model handles best. Validated
-    offline against the 45 active-corpus mid-band cases before wiring
-    (see enable_midband_subsumption_takeover in config.py).
-    """
-    import difflib as _difflib
-
-    def _clip_diff(side_text: str) -> str:
-        lines = _difflib.unified_diff(
-            base_text.splitlines(), side_text.splitlines(), lineterm="", n=2)
-        body = list(lines)[2:]  # drop ---/+++ headers
-        if len(body) <= max_diff_lines:
-            return "\n".join(body)
-        return ("\n".join(body[:max_diff_lines])
-                + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
-
-    lang = (language or "").strip()
-    # The churn winner is nearly always current (upstream rewrite), but the
-    # gates admit a replayed-side winner; label the blocks with their git
-    # roles so "superseded -> winner verbatim" stays accurate either way.
-    win_label = ("CURRENT (upstream, being rebased onto)" if winner_side == "current"
-                 else "REPLAYED (the commit being applied on top)")
-    lose_label = ("REPLAYED (the commit being applied on top)" if winner_side == "current"
-                  else "CURRENT (upstream, being rebased onto)")
-    return f"""You are adjudicating a git rebase conflict for `{path}` where one side rewrote the file.
-
-{win_label} rewrote the file heavily. Its changes vs the common ancestor BASE:
-```{lang}
-{_clip_diff(winner_text)}
-```
-
-{lose_label} made smaller changes. Its changes vs BASE:
-```{lang}
-{_clip_diff(loser_text)}
-```
-
-{_delta_evidence_block(lose_label, win_label, _loser_absent_lines(winner_text, loser_text, base_text))}A region-level merge that weaves the smaller side's changes into the rewrite compiles and passes tests. Decide which result is correct:
-
-keep        — the smaller side's changes add functionality or fixes that the rewrite does not provide; they must survive the merge.
-superseded  — the rewrite already provides the same behavior, deleted the code the smaller side touched, or the smaller side's edits are cosmetic on regions the rewrite reformatted; the correct result is the rewriting side's file verbatim.
-
-{_json_decision_footer('{"verdict": "keep" or "superseded", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
-
-
-def _clip_side_diff(base_text: str, side_text: str, max_diff_lines: int = 150) -> str:
-    """Unified diff of one side vs the base, clipped (shared by the rung prompts)."""
-    import difflib as _difflib
-
-    body = list(_difflib.unified_diff(
-        base_text.splitlines(), side_text.splitlines(), lineterm="", n=2))[2:]
-    if len(body) <= max_diff_lines:
-        return "\n".join(body)
-    return ("\n".join(body[:max_diff_lines])
-            + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
-
-
-def _whole_side_repair_prompt_single(
-    path: str,
-    language: str | None,
-    base_text: str,
-    sides: dict[str, str],
-    ok_side: str,
-) -> str:
-    """One pristine side compiles, the other does not — take or decline?
-
-    The whole-side repair rung's strong-signal branch: the spliced merge
-    failed to compile, exactly one pristine side compiles. Taking that
-    side verbatim is only correct when the FAILING side's changes are
-    superseded by it — the same question the subsumption adjudication
-    asks, so the verdict vocabulary is shared. ``keep`` declines the swap
-    (the failing side carries essential work; repair/escalate instead).
-    """
-    lang = (language or "").strip()
-    bad_side = "replayed" if ok_side == "current" else "current"
-    ok_label = ("CURRENT (upstream, being rebased onto)" if ok_side == "current"
-                else "REPLAYED (the commit being applied on top)")
-    bad_label = ("REPLAYED (the commit being applied on top)" if ok_side == "current"
-                 else "CURRENT (upstream, being rebased onto)")
-    return f"""You are adjudicating a git rebase conflict for `{path}`.
-
-The region-level merge of both sides FAILED to compile. Of the two pristine
-whole-file versions, {ok_label} compiles cleanly and {bad_label} does not.
-
-{ok_label}'s changes vs the common ancestor BASE (this version compiles):
-```{lang}
-{_clip_side_diff(base_text, sides.get(ok_side, ''))}
-```
-
-{bad_label}'s changes vs BASE (this version does NOT compile):
-```{lang}
-{_clip_side_diff(base_text, sides.get(bad_side, ''))}
-```
-
-Decide the correct outcome:
-
-keep        — the non-compiling side's changes add functionality or fixes that the compiling side does not provide; they must be repaired into the merge rather than dropped.
-superseded  — the compiling side already provides the same behavior, deleted the code the other side touched, or the other side's edits are cosmetic; the correct result is the compiling side's file verbatim.
-
-{_json_decision_footer('{"verdict": "keep" or "superseded", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
-
-
-def _side_failure_block(side_failures) -> str:
-    """S30-43(b): render the sides' own validation failures for the
-    adjudicator — 0046's endorsement reasoned about compile necessity
-    BLIND, and 0012's replayed side carried a known duplicate-method
-    hard failure the prompt never saw. Compact, capped, honest when
-    absent."""
-    if not side_failures:
-        return ""
-    parts = []
-    for side in ("current", "replayed"):
-        msgs = [str(m)[:120] for m in (side_failures.get(side) or [])[:3]]
-        if msgs:
-            parts.append(
-                f"NOTE — the {side.upper()} side itself fails our "
-                "validators standalone:\n" + "\n".join(
-                    f"  - {m}" for m in msgs))
-    return ("\n\n".join(parts) + "\n\n" if parts else "")
-
-
-def _flip_dup_eradication(language, text, failures):
-    """S30-43(a): the flip-rescue's eradication entry — delegates to
-    the repair family's ONE implementation in verification.py (moved
-    S30-50 so the file-gate ladder and the flip speak the same
-    finder; the message gate accepts both diagnostic shapes)."""
-    from capybase.verification import (
-        _try_eradicate_duplicate_definitions as _edu,
-    )
-    # per-failure selection (S30-50b): joining the messages would let
-    # the line cut's :line: anchor come from a DIFFERENT failure than
-    # the redeclaration's — cutting the wrong line. The first
-    # redeclaration-bearing message anchors; the joined string is the
-    # fallback for the validator's aggregate shapes.
-    msgs = [str(getattr(f, "message", "") or "") for f in (failures or [])]
-    anchor = next((m for m in msgs if "redeclaration of" in m), None)
-    if anchor is None:
-        anchor = "; ".join(msgs)
-    return _edu(text, anchor, language)
-
-def _whole_side_repair_prompt_both(
-    path: str,
-    language: str | None,
-    base_text: str,
-    sides: dict[str, str],
-    side_failures: "dict[str, list[str]] | None" = None,
-    composed_failures: "list[str] | None" = None,
-) -> str:
-    """Both pristine sides compile, the spliced merge does not — pick or decline.
-
-    The rung's conservative branch: substituting a pristine side drops the
-    other side's work entirely, so the adjudication gets an explicit
-    ``neither`` escape — when the correct merge weaves both sides (the
-    68.5%-woven class), the repair loop must keep its chance. ``neither``,
-    a low-confidence answer, or an unparseable response declines the swap.
-
-    FU-RR45c2: ``composed_failures`` carries the COMPOSED merge's own
-    validation state — the artifact that actually failed. Without it the
-    adjudicator's only per-artifact evidence was the SIDES' standalone
-    verdicts, and prusaslicer-0089's endorsement reasoned over the
-    REPLAYED side's standalone duplicate ("the REPLAYED version fails
-    validation") instead of the composed buffer that actually failed —
-    the comparison basis the choice is about.
-    """
-    lang = (language or "").strip()
-    _composed_block = ""
-    if composed_failures:
-        _msgs = "\n".join(
-            f"  - {str(m)[:120]}" for m in composed_failures[:3])
-        _composed_block = (
-            "NOTE — the merge UNDER ADJUDICATION (the composed "
-            "resolution this gate is judging) itself fails our "
-            f"validators with:\n{_msgs}\n"
-            "Judge the choice against THIS artifact's failure, not "
-            "only the sides' standalone states.\n\n")
-    return f"""You are adjudicating a git rebase conflict for `{path}`.
-
-The region-level merge that weaves BOTH sides together FAILED to compile.
-Both pristine whole-file versions below compile cleanly. The common
-ancestor (base) is included for context.
-
-CURRENT — upstream, the branch being rebased onto. Its changes vs BASE:
-```{lang}
-{_clip_side_diff(base_text, sides.get("current", ""))}
-```
-
-REPLAYED — the commit being replayed on top of current. Its changes vs BASE:
-```{lang}
-{_clip_side_diff(base_text, sides.get("replayed", ""))}
-```
-
-{_composed_block}{_delta_evidence_block("REPLAYED", "CURRENT", _loser_absent_lines(sides.get("current", ""), sides.get("replayed", ""), base_text))}{_delta_evidence_block("CURRENT", "REPLAYED", _loser_absent_lines(sides.get("replayed", ""), sides.get("current", ""), base_text))}{_side_failure_block(side_failures)}
-Decide the correct outcome:
-
-current     — the correct merge is CURRENT's file verbatim; REPLAYED's changes are superseded (already provided, cosmetic, or touching deleted code).
-replayed    — the correct merge is REPLAYED's file verbatim; CURRENT's changes on this file are superseded.
-neither     — the correct merge must weave BOTH sides' changes; the compile failure should be repaired in the woven merge instead of substituting a whole side.
-
-{_json_decision_footer('{"choice": "current" or "replayed" or "neither", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -3623,40 +2435,6 @@ def _repair_registry_path_for(session_root) -> Path:
     return Path(session_root).parent / "repair_rules.jsonl"
 
 
-def _lost_both_sides_lines(cur: bytes, rep: bytes,
-                           buf: bytes) -> "list[tuple[str, int, int]]":
-    """FU-PH15-1a: both-sides lines the buffer lost (multiset-min).
-
-    A line VALUE present in both parents — at least min(cur, rep)
-    occurrences, whitespace-normalized, blanks ignored — must appear at
-    least that many times in the resolved buffer: neither side deleted
-    it, so the resolution dropping it is a transport defect, not a
-    choice (sqlite-0117's transport dropped `int iMeta; int iGen;`, two
-    `res = 0;`, and a `}` this way). Value-plus-multiplicity, not set
-    membership: the dropped `}` was one of hundreds, and a set check
-    would never see it. Returns (line, expected, actual) triples for
-    the values that fell short.
-    """
-    from collections import Counter
-
-    def _counts(b: bytes) -> "Counter":
-        c: Counter = Counter()
-        if len(b) > 50 * 1024 * 1024:
-            return c  # pathological-input guard: skip, report nothing
-        for raw in b.decode("utf-8", "replace").splitlines():
-            s = raw.strip()
-            if s:
-                c[s] += 1
-        return c
-
-    cur_c, rep_c, buf_c = _counts(cur), _counts(rep), _counts(buf)
-    lost = []
-    for line, n in cur_c.items():
-        want = min(n, rep_c.get(line, 0))
-        have = buf_c.get(line, 0)
-        if want and have < want:
-            lost.append((line, want, have))
-    return lost
 
 
 class Orchestrator(_JuryPipelineMixin):
