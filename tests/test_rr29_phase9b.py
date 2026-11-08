@@ -233,6 +233,9 @@ def test_rr29_66_interactive_skip_contract():
     assert orch2._interactive_menu(NS(unit_id="m.py:1:0")) == "skip"
     assert any(a[0] == "interactive_menu_unanswered" for a in emitted)
     src = ORCH.read_text()
+    # RF-811 moved-law carry: the interactive mixin module carries the
+    # interactive event strings now (methods verbatim).
+    src += (REPO / "src/capybase/interactive.py").read_text()
     assert "file_stage_refused_markers" in src
     assert "interactive_unit_skipped" in src
 

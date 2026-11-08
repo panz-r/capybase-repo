@@ -443,7 +443,14 @@ def test_s30243_the_windowed_law_and_bulk_invariance():
     from capybase.merge_intent import _scaffold_presence_fullfile
     root = Path(__file__).resolve().parents[1]
     h = (root / "scripts" / "live_eval_realworld.py").read_text()
-    o = (root / "src" / "capybase" / "orchestrator.py").read_text()
+    # RF-811 moved-law carry: the seats live in the class files AND
+    # the extracted side/outcome concern modules (the portfolio's
+    # share gates moved with them in stages 3-4).
+    o = "".join(
+        (root / "src" / "capybase" / f"{m}.py").read_text()
+        for m in ("orchestrator", "test_execution", "reporting",
+                  "interactive", "whole_file_sides",
+                  "whole_file_outcomes"))
     # R31: the bar-taxonomy block moved VERBATIM to composition_guard
     # (the 2MB cap) — the freeze follows the law's home.
     g = (root / "src" / "capybase" / "composition_guard.py").read_text()

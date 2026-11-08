@@ -147,7 +147,9 @@ def test_rr33_05_the_tally_applies_the_superseded_filter():
                      if o.accepted is not None and not o.superseded]
     assert len(accepted_rows) == 1
     # the tally's expression, the same filter (wiring)
-    src = (REPO / "src/capybase/orchestrator.py").read_text()
+    # RF-811 moved-law carry: the tally expression lives in the
+    # reporting mixin now (moved with _write_accept_report).
+    src = (REPO / "src/capybase/reporting.py").read_text()
     i = src.index('"units": sum(')
     seg = src[i:i + 240]
     assert 'o.accepted is not None' in seg

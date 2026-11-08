@@ -499,6 +499,12 @@ def test_rr38_55_priors_wall_nonfinite_and_swallow_observable(tmp_path):
     import inspect
     from capybase import orchestrator as orch_mod
     src = inspect.getsource(orch_mod.Orchestrator)
+    # RF-811 moved-law carry: the class source spans the concern
+    # mixins now; getsource(Orchestrator) sees only the core.
+    import importlib
+    for _m in ("test_execution", "reporting", "interactive"):
+        src += inspect.getsource(
+            importlib.import_module(f"capybase.{_m}"))
     assert "acceptance_report_degraded" in src   # pre-fix: absent
 
 

@@ -92,11 +92,15 @@ def _file_era_evidence(git_backend, path: str, units: list,
     "cur_churn", "rep_churn"} or None (no stages, no signal, or a tie)."""
     try:
         from capybase.merge_intent import side_churn
-        # RF-811: lazy import — the split puts the sides module above
-        # the era module (the portfolio's era gate imports the other
-        # way); the cycle-naming idiom.
-        from capybase.whole_file_sides import _true_stage_sides
-        sides, base_text = _true_stage_sides(git_backend, path)
+        # RF-811 seam note (the split review's F1): pre-split this
+        # call resolved through orchestrator's module globals, so a
+        # patch on capybase.orchestrator._true_stage_sides intercepted
+        # it — the test suite's established seam. The lazy route
+        # through orchestrator preserves that interception exactly
+        # (importing whole_file_sides directly would bypass it; the
+        # jury_pipeline lazy-back-import idiom, cycle-safe).
+        from capybase import orchestrator as _orch_mod
+        sides, base_text = _orch_mod._true_stage_sides(git_backend, path)
     except Exception:  # noqa: BLE001 — the signal is advisory
         return None
     cur_w = sides.get("current") or ""

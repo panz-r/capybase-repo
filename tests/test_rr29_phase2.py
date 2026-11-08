@@ -119,7 +119,9 @@ def test_rr29_06_majority_threshold_meets_two_thirds():
     """RR29-06 (fails pre-fix): floor division made 2-or-4 accepted
     units a 50% bar. The ceiled threshold satisfies
     threshold*3 >= 2*n for every n >= 1."""
-    src = open("src/capybase/orchestrator.py").read()
+    # RF-811 moved-law carry: the threshold moved with
+    # _try_majority_side_rescue into the rungs module.
+    src = open("src/capybase/deterministic_rungs.py").read()
     assert "(len(accepted) * 2 + 2) // 3" in src
     for n in range(1, 21):
         thr = max(1, (n * 2 + 2) // 3)

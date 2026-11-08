@@ -1,0 +1,695 @@
+"""Test execution (RF-811): _run_tests, command resolution, cargo cwd, build-error classification — the class's test/build execution concern.
+
+Moved VERBATIM from orchestrator.py (byte-identical
+method bodies; the 2,000,000-byte tracked-file cap forced the
+split). Extraction only — no behavior change. The methods stay
+real methods on Orchestrator through inheritance, so instance
+overrides and getsource(Orchestrator, name) keep working (the
+jury_pipeline pattern, 25f3186e).
+
+NOT a test module despite the test_ prefix — the name follows
+the concern (test execution); pytest collects only tests/ (its
+testpaths), and the package already carries test_output.py and
+test_discovery.py under the same convention.
+"""
+
+from __future__ import annotations
+
+from capybase.deterministic_rungs import _phase2_fallback_build_cmd
+from capybase.unit_outcomes import StepResult
+from pathlib import Path
+
+class TestExecutionMixin:
+    def _run_tests(self, label: str, result: StepResult, *,
+                   causal_decides: bool = True) -> bool:
+        cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
+        if not cmd:
+            # Bug #10: when tests.required=True but the per-label command is
+            # explicitly unset, the prior code silently returned True — skipping
+            # a user-REQUIRED test gate. A required gate with no command is a
+            # misconfiguration that must escalate (return False) so the rebase
+            # doesn't continue past a gate the user demanded. When required=False
+            # (the permissive case), no command means no gate configured → pass.
+            if getattr(self.config.tests, "required", False):
+                self.journal.emit(
+                    "tests_required_but_no_command",
+                    {"label": label},
+                    step_index=self.step,
+                )
+                self.out(
+                    f"  tests.required is set but no `{label}` command is "
+                    f"configured; cannot run the required test gate. Set "
+                    f"[tests] {label} to your suite's command."
+                )
+                return False
+            return True
+        # Whether the configured command is the shipped default (vs an explicit
+        # user choice). The default is Python-centric ("pytest"); for a repo it
+        # doesn't fit (Go/JS/etc. with no pytest and no cargo), a "command not
+        # found" must NOT block the rebase — that's the absence of a test gate
+        # for this repo, not a failing test. An explicit user command that's
+        # missing still fails (it was a deliberate choice).
+        is_default_cmd = cmd.strip() == "pytest"
+        cmd = self._resolve_test_command(cmd)
+        # S28-168: honor the SYNTAX_ONLY degrade in the gate itself. After
+        # a generic full-build timeout, "re-running a build that just timed
+        # out at the same cap adds zero information" — yet this gate kept
+        # launching full-tree builds, each dying at its cap (duckdb-0080:
+        # 300s rc=-1 AFTER two capped probes; 87-98% of the slow-PASS walls
+        # was build seconds). Advisory build gates skip under the degrade —
+        # the continue outcome is unchanged (the killed build read rc=-1 /
+        # unknown and never blocked) — while a required gate keeps its
+        # policy. Journaled for the census.
+        # S30-240: the timeout-degradation skip is gone with the caps —
+        # build gates run whenever their policy says to; a build takes
+        # what the tree needs (the first one warms the shared ccache)
+        self.journal.emit("tests_started", {"label": label, "command": cmd}, step_index=self.step)
+        # Sprint-19 P4 (D4.1): make-output parsing. The runner's verdict
+        # parser misses compile errors in raw make output (protobuf-0065:
+        # rc=2, verdict unknown, diagnostics [] — the merge's real defect
+        # invisible at the gate). Extract the error-carrying lines so they
+        # surface in the journal and feed the attribution below.
+        self._last_tests_compiler_indictment = False
+        self._last_tests_no_new_regression = False
+        self._last_gate_new_diagnostics = None
+        self._last_causal_delta = None
+        _is_build_gate = bool(_phase2_fallback_build_cmd(cmd))
+        # For ``cargo test`` in a workspace (no root Cargo.toml), cargo must run
+        # from a member crate's directory — it can't discover the project from
+        # the workspace root. Anchor on the first conflicted file's nearest crate
+        # dir (the same nearest-manifest logic the cargo syntax check uses).
+        test_cwd = self._cargo_test_cwd(result, cmd)
+        import time as _time
+        _gate_started = _time.monotonic()
+        run = self._run_test_command(cmd, cwd=test_cwd)
+        # EF+: the test gate's charge (launches include the
+        # lock-retries — the true count, not a flat 1) —
+        # accounting rides the journal, never gates
+        from capybase.cost_ledger import CostRecord
+        self.cost_ledger.charge(CostRecord(
+            mechanism="test_gate",
+            wall_ms=int((_time.monotonic() - _gate_started)
+                        * 1000),
+            process_launches=getattr(self,
+                                     "_last_gate_launches", 1)),
+            step=self.step)
+        # The shipped-default command wasn't found and couldn't be auto-resolved
+        # to one that exists (e.g. a Go/JS repo with no pytest and no cargo).
+        # Treat it as "no test gate for this repo" rather than a hard failure:
+        # warn and continue. Never applies to an explicit user-configured command.
+        if (
+            is_default_cmd
+            and not run.passed
+            and run.verdict.kind == "unknown"
+            and "not found" in (run.verdict.summary or "")
+        ):
+            self.journal.emit(
+                "tests_default_unresolved",
+                {"label": label, "command": cmd, "summary": run.verdict.summary},
+                step_index=self.step,
+            )
+            self.out(
+                f"  no test command for this repo (default `{cmd}` not found, "
+                f"no cargo detected); skipping the {label} test gate. Set "
+                f"[tests] {label} to your suite's command to enable it."
+            )
+            return True
+        # Sprint-19 P4 (D4.2): compiler-authority attribution. When the gate
+        # command IS a build and it failed with error lines that positively
+        # locate in a file this session wrote, the compiler is indicting the
+        # merge itself — that escalates regardless of tests.required (a
+        # silent wrong merge is the worst outcome); advisory config covers
+        # unattributable failures — sibling/environmental/unknown — which
+        # keep today's non-blocking behavior). Strict positive attribution
+        # only: unparseable lines never trigger the override.
+        _error_lines = [
+            ln for ln in ((run.stdout or "") + (run.stderr or "")).splitlines()
+            if "error" in ln.lower()
+        ][:20]
+        # D0 (sprint-23): parallel builds can swallow the per-file gcc
+        # diagnostics, leaving only the make driver summary — the gate
+        # fails "blind" (protobuf-0051/0065: rc=2, empty diagnostics,
+        # every error-keyed mechanism starved). When a build gate fails
+        # with no attributable lines, re-run SERIALLY once to recover
+        # the real diagnostics. Cheap relative to a blind escalate.
+        if (_is_build_gate and not run.passed and not run.timed_out
+                and cmd and not _error_lines):
+            import re as _re_d0
+            _serial_cmd = _re_d0.sub(r"-j\d+\s*", "", cmd).strip()
+            if _serial_cmd and _serial_cmd != cmd:
+                _serial_ok, _serial_out = self._run_raw_test(_serial_cmd)
+                _error_lines = [
+                    ln for ln in (_serial_out or "").splitlines()
+                    if "error" in ln.lower()
+                ][:20]
+                self.journal.emit(
+                    "build_diagnostic_recovery",
+                    {"command": _serial_cmd,
+                     "recovered_lines": len(_error_lines)},
+                    step_index=self.step,
+                )
+        _attributed: list[str] = []
+        _attributed_paths: list[str] = []
+        _localized_attribution: dict[str, str] = {}
+        _attribution_declines: dict = {}
+        if _is_build_gate and not run.passed and _error_lines and not run.timed_out:
+            (_attributed, _attributed_paths, _localized_attribution,
+             _attribution_declines) = self._attribute_gate_errors(
+                _error_lines, result, test_cwd)
+        _tests_payload = {
+            "label": label,
+            "passed": run.passed,
+            "returncode": run.returncode,
+            "timed_out": run.timed_out,
+            "verdict": run.verdict.kind,
+            "verdict_summary": run.verdict.summary,
+            "diagnostics": (
+                run.verdict.diagnostics[:5] or _error_lines[:5]
+            ),
+            "build_gate": _is_build_gate,
+            "attributed_merge_errors": _attributed,
+            "duration_s": round(_time.monotonic() - _gate_started, 1),
+            "stdout_tail": run.stdout[-1000:],
+            "stderr_tail": run.stderr[-1000:],
+        }
+        if _localized_attribution:
+            _tests_payload["localized_attribution"] = _localized_attribution
+        if _attribution_declines:
+            _tests_payload["attribution_declines"] = _attribution_declines
+        self.journal.emit(
+            "tests_finished",
+            _tests_payload,
+            step_index=self.step,
+        )
+        if _is_build_gate:
+            # S30-4b: the pre-continue build becomes a RECORDED SITE. The
+            # harness's wall census (harness_builds) reads this event via
+            # the session subscription and lifts it onto the case row —
+            # the gate that killed duckdb-0014/0114 + protobuf-0063 left
+            # no outcome/duration/attribution record, which is the only
+            # reason attribution-vs-drift stayed open for those classes.
+            # outcome/duration mirror the census row shape; the attributed
+            # FILES (not the error lines — tests_finished already carries
+            # those) are what the next paired comparison joins on.
+            self.journal.emit(
+                "pre_continue_build",
+                {
+                    "label": label,
+                    "command": (cmd or "")[:200],
+                    "outcome": ("pass" if run.passed
+                                else "timeout" if run.timed_out
+                                else "fail"),
+                    "duration_s": round(
+                        _time.monotonic() - _gate_started, 1),
+                    "attributed_files": _attributed_paths,
+                    # S31-B1 (the pre-continue staleness observation,
+                    # detector half): a sub-50ms PASSING build gate may
+                    # have rebuilt NOTHING — the vacuous class reproduced
+                    # mechanically (a source whose mtime is not newer than
+                    # its object → make: nothing to be done, exit 0). The
+                    # known discriminant (redis-0032): 0.0s pass +
+                    # session-gate-pass = honest; the anomaly pairs with
+                    # cross-boundary disagreement. The flag turns the next
+                    # live sighting into an immediate diagnosis; it never
+                    # gates anything.
+                    "vacuous_pass_possible": bool(
+                        run.passed
+                        and (_time.monotonic() - _gate_started) < 0.05),
+                    # FU-RR45R-d: the CONTENT FINGERPRINT the gate ran
+                    # against (sha of `git diff` — the worktree's merged
+                    # state). duckdb-0114's rerun: six failing pre-
+                    # continue gates, then the post-run runner build
+                    # PASSED — with no fingerprint on either side the
+                    # divergence (content-changed vs a lying incremental
+                    # .o) could not self-arbitrate. Advisory; never a
+                    # gate input.
+                    "worktree_diff_sha": self._worktree_diff_sha(),
+                },
+                step_index=self.step,
+            )
+        if _attributed:
+            # FU-PH15-7: the CONTENT-INDEPENDENCE DISCOUNT. An error the
+            # PRISTINE SIDES' builds also produce never indicts the merge —
+            # the era/environment class (sqlite-0117's byte-perfect buffer
+            # failed the gate on preupdate-hook era errors the replayed
+            # side's own build fails with). The waiver is fail-closed: any
+            # side-specific error, a broken side leg, or an undecidable
+            # probe keeps the indictment below unchanged.
+            if self._indictment_content_independent(cmd, result, _attributed):
+                self.journal.emit(
+                    "compiler_indictment_content_independent",
+                    {"label": label, "command": cmd,
+                     "attributed_merge_errors": _attributed,
+                     "tests_required": bool(getattr(
+                         self.config.tests, "required", False))},
+                    step_index=self.step,
+                )
+                self.out(
+                    "  " + self._warn(
+                        f"! {label} build errors attributed to merged "
+                        f"file(s) but reproduced by the pristine sides' "
+                        f"builds — environment, not the merge (indictment "
+                        f"waived)"
+                    )
+                )
+            else:
+                self._last_tests_compiler_indictment = True
+                # Sprint-20 S20.6: stash the indictment context so the run
+                # loop's micro-CEGIS rung (before the compiler-authority
+                # escalate) can repair from the SAME attributed errors.
+                self._last_gate_cmd = cmd
+                self._last_attributed_merge_errors = list(_attributed)
+                self.journal.emit(
+                    "compiler_authority_override",
+                    {"label": label, "command": cmd,
+                     "attributed_merge_errors": _attributed,
+                     "tests_required": bool(getattr(
+                         self.config.tests, "required", False))},
+                    step_index=self.step,
+                )
+                self.out(
+                    "  " + self._warn(
+                        f"! {label} build failed with errors attributed to "
+                        f"merged file(s) — escalating (compiler authority)"
+                    )
+                )
+        result.tests_passed = run.passed
+        # Stash the parsed verdict for the accept report (the report is written
+        # after this call returns, in run()'s loop, and needs the human-readable
+        # verdict like "1 test failed" / "compile error").
+        self._last_test_verdict = run.verdict.summary or None
+        # Test-continuity diff: tests that PASSED pre-rebase but
+        # no longer pass are regressions the merge introduced — high-signal
+        # counterexamples. Sharpen the verdict so the human/model sees WHICH
+        # baseline tests broke, not just "tests failed".
+        # s27-74 (ninth pass): ONLY diff when the run actually reached the
+        # tests — a compile error or a timeout produces a partial/empty
+        # passing-set, and baseline-minus-empty flags nearly every
+        # baseline-passing test as a phantom regression (fed straight into
+        # _observe_drift's "0% FPR" channel).
+        # s27-76 (tenth pass): diff ONLY when the run reached AND completed
+        # the tests (kinds passed/failed). The s27-75 list missed no_tests/
+        # unknown — and the shipped default gate is bare `pytest` (no -v)
+        # while baseline capture forces -v, so a failing run's parsed
+        # passing-set is empty and baseline-minus-empty flags the WHOLE
+        # baseline. The empty-postmerge skip inside
+        # _test_continuity_regressions covers that residue.
+        _continuity_valid = run.verdict is not None and run.verdict.kind in (
+            "passed", "failed")
+        regressions = (self._test_continuity_regressions(run.stdout, cmd)
+                       if _continuity_valid else [])
+        # Stash for the drift detector: _observe_drift (run after this gate)
+        # reads the step's regressions as the behavioral-drift primary signal.
+        # Set unconditionally — an empty list means "no regressions this step".
+        self._last_continuity_regressions = list(regressions)
+        if regressions:
+            names = ", ".join(regressions[:5]) + (" ..." if len(regressions) > 5 else "")
+            self._last_test_verdict = (
+                f"{len(regressions)} test(s) that passed pre-rebase now fail: {names}"
+            )
+            self.journal.emit(
+                "test_continuity_regressions",
+                {"regressions": regressions, "label": label},
+                step_index=self.step,
+            )
+        if not run.passed:
+            # Surface the parsed verdict so the human sees *why* the tests failed
+            # (compile error vs. test failure vs. timeout vs. lock contention),
+            # not just the return code.
+            self.out(
+                "  " + self._warn(
+                    f"! {label} tests failed (rc={run.returncode}): "
+                    f"{run.verdict.summary or 'unknown'}"
+                )
+            )
+            for d in run.verdict.diagnostics[:3]:
+                self.out(f"      {d}")
+            if regressions:
+                self.out(
+                    "  " + self._warn(
+                        f"  test-continuity: passed pre-rebase, now failing: {names}"
+                    )
+                )
+        # P24-P28 (S29-224): the causal/differential layer. The legacy
+        # verdict stands; on a failure the SAME validator is lazily
+        # evaluated against the pristine target T (cached by
+        # tree+command+toolchain) and the delta classifies the failure.
+        # Both interpretations ride one journal event (P28's shadow —
+        # the harvest's A/B attribution without running the corpus
+        # twice); the gate decision integrates the conclusion (P26/P29).
+        # Capability-aware: _run_tests is duck-typed by stub hosts that
+        # carry no causal layer — they run pure-legacy. causal_decides
+        # is False for the side-picker probe: the probe DISCRIMINATES
+        # sides with strong pass/fail evidence, and weak no-new-
+        # regression evidence must not flip its 0-vs-1-passed arithmetic
+        # (the shadow still journals there).
+        if hasattr(self, "_causal_enabled") and self._causal_enabled():
+            from capybase.causal_validation import (ValidationConclusion,
+                                                    acceptance_limit,
+                                                    render_diagnostic)
+            causal_conclusion, delta = None, None
+            try:
+                causal_conclusion, delta = self._causal_gate_analysis(
+                    label, cmd, run, test_cwd,
+                    merged_paths=self._step_merged_paths(result))
+            except Exception as exc:  # noqa: BLE001 — fail-open, always
+                self.journal.emit(
+                    "causal_validation_error",
+                    {"error": str(exc)[:200]}, step_index=self.step)
+            # P31 (S29-235): stability handling. A first-comparison
+            # CANDIDATE_REGRESSION on a POTENTIALLY_NONDETERMINISTIC
+            # validator gets ONE confirmation run of the same gate
+            # (baseline is cached). Reproduction disagrees -> downgrade
+            # to VALIDATION_UNKNOWN: a single flaky failure never
+            # acquires authoritative causal-regression status (and never
+            # arms the authority path). Deterministic validators skip
+            # this — their failures reproduce or the tree changed.
+            if (causal_decides and delta is not None
+                    and causal_conclusion is ValidationConclusion.CANDIDATE_REGRESSION
+                    and self._validator_stability(cmd)
+                    == "potentially_nondeterministic"):
+                self.journal.emit(
+                    "causal_confirmation_started",
+                    {"label": label,
+                     "stability": "potentially_nondeterministic"},
+                    step_index=self.step)
+                run2 = self._run_test_command(cmd, cwd=test_cwd)
+                # RR29-07: the confirmation re-run was bare — a
+                # transient raise on exactly the flaky-validator path
+                # this branch de-risks terminated the session loop.
+                try:
+                    conclusion2, delta2 = self._causal_gate_analysis(
+                        label, cmd, run2, test_cwd, confirmation_run=True,
+                        merged_paths=self._step_merged_paths(result))
+                except Exception as exc:  # noqa: BLE001 — fail-open
+                    # RR30-40: safe-state FIRST, emit guarded — a
+                    # broken sink's raise from the old leading emit
+                    # killed the loop.
+                    causal_conclusion = \
+                        ValidationConclusion.VALIDATION_UNKNOWN
+                    conclusion2 = None
+                    delta2 = None
+                    try:
+                        self.journal.emit(
+                            "causal_confirmation_error",
+                            {"label": label, "error": str(exc)[:200]},
+                            step_index=self.step)
+                    except Exception:  # noqa: BLE001 — state stands
+                        pass
+                if conclusion2 is ValidationConclusion.CANDIDATE_REGRESSION:
+                    self.journal.emit(
+                        "causal_confirmation_confirmed",
+                        {"label": label},
+                        step_index=self.step)
+                else:
+                    causal_conclusion = ValidationConclusion.VALIDATION_UNKNOWN
+                    delta = delta2
+                    self.journal.emit(
+                        "causal_confirmation_downgrade",
+                        {"label": label,
+                         "confirmation": (conclusion2.value
+                                          if conclusion2 else "none"),
+                         "acceptance_limit": acceptance_limit(
+                             ValidationConclusion.VALIDATION_UNKNOWN)},
+                        step_index=self.step)
+            if causal_decides and delta is not None and \
+                    causal_conclusion is ValidationConclusion.CANDIDATE_REGRESSION:
+                # P26/P27: a NEW candidate-only failure is a regression
+                # REGARDLESS of which file reports it (the header-edit
+                # class legacy location attribution structurally misses).
+                # Arm the compiler-authority path with the new-only
+                # diagnostics — proven candidate-caused by construction,
+                # they are both the escalation evidence and the CEGIS
+                # feedback (pre-existing failures never pollute it).
+                # ROOT causes only (S29-234): build-driver summaries are
+                # fallout of a root, not independent repair objectives.
+                new_only = [render_diagnostic(d)
+                            for d in delta.root_new_diagnostics[:10]]
+                self._last_causal_delta = delta   # P37's loop input
+                self._last_tests_compiler_indictment = True
+                self._last_attributed_merge_errors = new_only
+                self._last_gate_cmd = cmd
+                self.journal.emit(
+                    "causal_authority_override",
+                    {"label": label,
+                     "new_diagnostics": new_only[:5],
+                     "acceptance_limit": acceptance_limit(causal_conclusion),
+                     "tests_required": bool(getattr(
+                         self.config.tests, "required", False))},
+                    step_index=self.step)
+            if (causal_decides and not run.passed and delta is not None
+                    and causal_conclusion is ValidationConclusion.NO_NEW_REGRESSION):
+                # P26: NO_NEW_REGRESSION is WEAKER evidence than a pass —
+                # the gate continues, recorded as exactly that (never a
+                # pass): the candidate introduced nothing the pristine
+                # target lacked, wherever the diagnostic points.
+                self._last_tests_no_new_regression = True
+                self._last_test_verdict = (
+                    (self._last_test_verdict or "tests failed")
+                    + " — no new regression vs the pristine target "
+                      "(degraded evidence)")
+                self.journal.emit(
+                    "causal_gate_continue",
+                    {"label": label, "conclusion": "NO_NEW_REGRESSION",
+                     "acceptance_limit": acceptance_limit(
+                         ValidationConclusion.NO_NEW_REGRESSION)},
+                    step_index=self.step)
+                self.out(
+                    "  " + self._warn(
+                        f"! {label} failed but introduced nothing new vs "
+                        "the pristine target — continuing "
+                        "(no-new-regression, degraded evidence)"))
+                return True
+        return run.passed
+
+    def _run_test_command(self, cmd: str, *, cwd: str | None = None):
+        """Run the test command, retrying on transient lock contention.
+
+        cargo emits ``Blocking waiting for file lock on build directory`` when
+        another cargo process holds the target/ lock — a transient condition
+        unrelated to the merge. Aborting on it would reject a correct rebase;
+        retrying (with a short backoff) is correct. Other verdicts are returned
+        as-is for the caller to act on. Bounded to a few retries so a genuinely
+        stuck lock still terminates.
+        """
+        import time
+
+        max_lock_retries = 3
+        backoff_seconds = 5.0
+        for attempt in range(max_lock_retries + 1):
+            run = self.tests.run(cmd, cwd=cwd)
+            # EF+: the gate's true launch count (retries included)
+            # — the charge site reads this (the _last_* stash
+            # family's pattern)
+            self._last_gate_launches = attempt + 1
+            # s27-76: a PASSED run is never retried even if its output
+            # text looks transient (a test named "*lock*" printed under -v)
+            if run.passed or not run.verdict.is_transient \
+                    or attempt == max_lock_retries:
+                return run
+            self.journal.emit(
+                "tests_lock_retry",
+                {"attempt": attempt + 1, "verdict": run.verdict.kind,
+                 "summary": run.verdict.summary},
+                step_index=self.step,
+            )
+            self.out(
+                f"  ... {run.verdict.summary}; retrying in {backoff_seconds:.0f}s "
+                f"(attempt {attempt + 1}/{max_lock_retries})"
+            )
+            time.sleep(backoff_seconds)
+        return run
+
+    def _resolve_test_command(self, cmd: str) -> str:
+        """Resolve a (possibly language-default) test command to a real one.
+
+        The shipped default is ``"pytest"`` (Python-centric). When that default
+        is configured and the repo is a Cargo project with no pytest on PATH,
+        substitute ``"cargo test"`` — a pure-Rust repo would otherwise fail
+        every ``run`` at the pre-continue gate. An *explicit* command (anything
+        other than the bare ``"pytest"`` default, including a user who set
+        ``pre_continue = "cargo test"`` themselves) is returned unchanged:
+        we never override a deliberate choice. This keeps Python repos on
+        pytest (the common case) while making Rust repos work out of the box.
+        """
+        if cmd.strip() != "pytest":
+            return cmd
+        # A repo "has cargo" when the root OR any top-level subdir has a
+        # Cargo.toml (workspaces: each crate lives in a subdir, no root
+        # manifest). Without this, a workspace Rust repo stays on pytest and
+        # fails the gate with "No such file or directory: 'pytest'".
+        if not _repo_has_cargo(self.git.repo):
+            return cmd
+        # It's a cargo repo. Prefer ``cargo test`` UNLESS this is also a real
+        # Python project (has a pyproject.toml/setup.py) — then it's a genuine
+        # mixed repo and we honor the configured pytest default. The presence of
+        # ``pytest`` on PATH alone is NOT enough: it may be a *different*
+        # project's venv (e.g. capybase's own dev venv), not this repo's. A cargo
+        # repo with stray ``.py`` utility scripts but no Python project manifest
+        # is Rust-dominant → cargo test.
+        if _has_python_project(self.git.repo):
+            return cmd
+        return "cargo test"
+
+    def _cargo_test_cwd(self, result: StepResult, cmd: str) -> str | None:
+        """The directory to run ``cargo test`` from, or None to use the repo root.
+
+        For a ``cargo test`` invocation in a workspace (no root Cargo.toml), cargo
+        can't discover the project from the workspace root — it needs to run from
+        a member crate's directory. We anchor on the first conflicted file's
+        nearest crate dir (the same nearest-manifest logic the cargo syntax check
+        uses), so the test gate runs the crate the conflict actually touches. For
+        a single-crate-at-root layout (root Cargo.toml), cargo runs fine from the
+        repo root → None (the runner's default cwd).
+        """
+        if not cmd.strip().startswith("cargo"):
+            return None
+        from capybase.adapters.lsp import _has_cargo_manifest, nearest_cargo_manifest_dir
+
+        # Root manifest → cargo discovers from the repo root; no override needed.
+        if _has_cargo_manifest(str(self.git.repo)):
+            return None
+        # Workspace: find the crate dir to run cargo from. Anchor on the
+        # conflict paths first, then the staged files (an edit-resolved step has
+        # staged the resolution but has no units_by_path), then any member crate.
+        # Without this fallback, a step with NO conflicts (clean apply, or a step
+        # fully resolved by direct edit) leaves units_by_path empty → no path to
+        # anchor on → cargo runs from the workspace root, which has no
+        # Cargo.toml → ``could not find Cargo.toml`` aborts a correct rebase.
+        anchor_paths: list[str] = list(result.units_by_path)
+        if not anchor_paths:
+            try:
+                anchor_paths = self.git.staged_paths()
+            except Exception:  # noqa: BLE001 - advisory
+                anchor_paths = []
+        for path in anchor_paths:
+            crate_dir = nearest_cargo_manifest_dir(str(self.git.repo), path)
+            if crate_dir is not None:
+                return str(crate_dir)
+        # Last resort: scan top-level subdirs for any member crate. cargo must
+        # run from SOME crate dir; the workspace root has no manifest.
+        try:
+            for entry in self.git.repo.iterdir():
+                if entry.is_dir() and (entry / "Cargo.toml").is_file():
+                    return str(entry)
+        except OSError:  # noqa: BLE001
+            pass
+        return None
+
+
+def _classify_build_error_lines(
+    error_lines: list[str], path: str,
+) -> tuple[list[str], int]:
+    """Split build error lines into (merge-relevant, environmental count).
+
+    Mirrors verify_file's error localization (research §9): a whole-tree
+    build compiles many TUs, and a pre-existing error in a SIBLING file is
+    not caused by the merge. Returns the lines that implicate the conflict
+    file (or are unparseable — conservative) plus how many were positively
+    classified as sibling/-Werror/build-driver noise.
+    """
+    from capybase.verification import (
+        _is_build_infra_error_line,
+        _is_cc_werror_warning,
+        _is_missing_build_system,
+        _parse_cc_error_location,
+    )
+
+    conflict_stem = Path(path).stem
+    merge_lines: list[str] = []
+    env_ct = 0
+    for ln in error_lines:
+        if (
+            ln.startswith("make[")
+            or ln.startswith("make:")
+            or "CMake Error" in ln
+            or ln.startswith("ninja:")
+            or ln.startswith("*** ")
+            or "Error 1" in ln
+            or "Error 2" in ln
+            # S28-152: the unconfigured-build-dir class ("Error: not a
+            # CMake build directory (missing CMakeCache.txt)") is the
+            # gate being inapplicable — never a merge defect.
+            or _is_missing_build_system(ln)
+        ):
+            env_ct += 1  # build-driver summary, not a gcc diagnostic
+            continue
+        # S30-4a: machinery death (the infra signatures — libtool version
+        # mismatch and siblings) is environmental by doctrine; without
+        # this the unparseable line fell to the conservative merge bucket
+        # and raw-build callers synthesized merge-relevant CEGIS feedback
+        # from it. The machinery-file guard keeps a machinery-file
+        # conflict's own failures merge-relevant.
+        if _is_build_infra_error_line(ln, path):
+            env_ct += 1
+            continue
+        if _is_cc_werror_warning(ln):
+            env_ct += 1
+            continue
+        stem, _ = _parse_cc_error_location(ln)
+        if stem is not None and stem != conflict_stem:
+            env_ct += 1
+            continue
+        merge_lines.append(ln)  # conflict-file error, or unparseable
+    return merge_lines, env_ct
+
+
+def _is_compile_flavored_failure(hard_failures) -> bool:
+    """True when a failure came from a whole-file COMPILE gate.
+
+    The whole-side repair rung's trigger: cargo check, the Phase-2 build
+    test, or a build-branch failure inside verify_file (all tagged
+    ``detail.source="whole_file_build"`` at emission, the sprint-19 D5
+    rule — no message string-matching for the tagged paths). Standalone
+    parse/splice-coherence failures (brace imbalance, py_compile,
+    standalone rustc) are deliberately excluded: those are the
+    deterministic/CEGIS repairs' territory, and a pristine-side swap must
+    not preempt them.
+    """
+    for f in hard_failures or []:
+        v = getattr(f, "validator", "") or ""
+        d = getattr(f, "detail", None) or {}
+        if isinstance(d, dict) and d.get("source") == "whole_file_build":
+            return True
+        if v == "build_test":
+            return True
+        if v == "syntax" and (getattr(f, "message", "") or "").startswith(
+                "cargo check"):
+            return True
+    return False
+
+
+def _repo_has_cargo(repo_root: Path) -> bool:
+    """Whether ``repo_root`` is (part of) a Cargo project.
+
+    True when the root OR any immediate top-level subdirectory contains a
+    ``Cargo.toml``. The subdir check handles Cargo WORKSPACES, where each member
+    crate lives in its own subdirectory and there's no root manifest. Only one
+    level deep is scanned: a workspace's member crates sit directly under the
+    root, and a deeper scan risks matching an unrelated vendored crate. Used by
+    the auto-substitution of ``cargo test`` for the default ``pytest`` test gate.
+    """
+    if (repo_root / "Cargo.toml").is_file():
+        return True
+    try:
+        for entry in repo_root.iterdir():
+            if entry.is_dir() and (entry / "Cargo.toml").is_file():
+                return True
+    except OSError:  # noqa: BLE001 - unreadable dir → treat as no cargo
+        return False
+    return False
+
+
+def _has_python_project(repo_root: Path) -> bool:
+    """Whether ``repo_root`` is a real Python project (vs stray ``.py`` scripts).
+
+    True when a Python project manifest is present at the root (``pyproject.toml``
+    or ``setup.py``). These are the conventional markers a Python project declares
+    its build/test setup; their absence means stray ``.py`` utility scripts don't
+    constitute a Python project. Used to distinguish a genuine mixed repo (cargo +
+    Python → honor the configured pytest) from a Rust-dominant repo with incidental
+    ``.py`` files (→ cargo test).
+    """
+    return (repo_root / "pyproject.toml").is_file() or (
+        repo_root / "setup.py"
+    ).is_file()

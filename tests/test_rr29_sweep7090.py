@@ -199,7 +199,11 @@ def test_rr29_90_null_costs_raise_the_family_valueerror():
 # --------------------------------------------------------- source census
 
 def test_rr29_70_71_76_77_78_79_80_86_87_89_source_laws():
-    orch = ORCH.read_text()
+    # RF-811 moved-law carry: the class source spans the concern
+    # mixins; the sweep reads all four.
+    orch = ORCH.read_text() + "".join(
+        (REPO / f"src/capybase/{_m}.py").read_text()
+        for _m in ("test_execution", "reporting", "interactive"))
     # 70: the re-offer edit success consumes the file's units
     assert "file_consumed = False" in orch
     assert "if aborted or file_consumed:" in orch

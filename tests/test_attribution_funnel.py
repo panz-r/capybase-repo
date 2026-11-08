@@ -348,8 +348,19 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
     import re
     from pathlib import Path
     import importlib.util
-    orch_src = (Path(__file__).resolve().parent.parent
-                / "src" / "capybase" / "orchestrator.py").read_text()
+    # RF-811 moved-law carry: the journal-emitting code spans the
+    # concern modules now; the scan reads all of them (the guarantee
+    # must not silently narrow to the core file).
+    orch_src = "".join(
+        (Path(__file__).resolve().parent.parent
+         / "src" / "capybase" / f"{_m}.py").read_text()
+        for _m in ("orchestrator", "test_execution", "reporting", "interactive",
+                "whole_file_sides", "adjudication_prompts",
+                "deterministic_rungs", "takeover", "era_votes",
+                "whole_file_outcomes", "cross_unit",
+                "model_profiles", "critic_dedup", "micro_ops",
+                "dup_definition_evidence", "diagnostic_text",
+                "edit_patterns", "marker_sides", "unit_outcomes"))
     emitted = sorted(set(re.findall(
         r'journal\.emit\(\s*\n?\s*"([a-z_0-9]+)"', orch_src)))
     spec = importlib.util.spec_from_file_location(

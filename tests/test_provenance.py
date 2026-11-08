@@ -218,7 +218,17 @@ def test_each_resolution_site_stamps_a_known_provenance():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "src" / "capybase"
-    files = [root / "orchestrator.py", root / "resolution_engine.py"]
+    # RF-811 moved-law carry: the split moved CandidateResolution
+    # construction sites into the concern modules; the site scan
+    # covers them.
+    files = [root / f"{_m}.py" for _m in ("orchestrator", "test_execution", "reporting", "interactive",
+                "whole_file_sides", "adjudication_prompts",
+                "deterministic_rungs", "takeover", "era_votes",
+                "whole_file_outcomes", "cross_unit",
+                "model_profiles", "critic_dedup", "micro_ops",
+                "dup_definition_evidence", "diagnostic_text",
+                "edit_patterns", "marker_sides", "unit_outcomes")] + [
+        root / "resolution_engine.py"]
     for f in files:
         text = f.read_text()
         for site in _extract_call_sites(text, "CandidateResolution"):

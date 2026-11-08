@@ -1,0 +1,230 @@
+"""Reporting (RF-811): _ok/_warn, the accept report writer, _summarize, _render_unit — the class's reporting tail.
+
+Moved VERBATIM from orchestrator.py (byte-identical
+method bodies; the 2,000,000-byte tracked-file cap forced the
+split). Extraction only — no behavior change. The methods stay
+real methods on Orchestrator through inheritance, so instance
+overrides and getsource(Orchestrator, name) keep working (the
+jury_pipeline pattern, 25f3186e).
+"""
+
+from __future__ import annotations
+
+from capybase.conflict_model import ConflictUnit
+from capybase.unit_outcomes import StepResult
+
+class ReportingMixin:
+    def _ok(self, text: str) -> str:
+        """A success line with its ``✓`` marker green when color is enabled.
+
+        Only the marker is colored; the message stays plain for readability.
+        Passthrough (no codes) when color is disabled.
+        """
+        from capybase.color import GREEN
+        return self.style("✓", GREEN) + text.lstrip("✓").lstrip()
+
+    def _warn(self, text: str) -> str:
+        """A warning/error line with its ``!`` marker red when color is enabled.
+
+        Only the marker is colored; the message stays plain for readability.
+        Passthrough (no codes) when color is disabled.
+        """
+        from capybase.color import RED
+        return self.style("!", RED) + text.lstrip("!").lstrip()
+
+    def _write_accept_report(self, result: StepResult) -> None:
+        """Append a semantic accept report for the step's accepted units (#4).
+
+        Composes the per-unit obligations/validation/classification with the
+        step-level test verdict into a human-readable "why we accepted" summary,
+        appended to ``final/accept-report.md``. Run after the test gate, when
+        both per-unit outcomes (``result.outcomes``) and the test verdict
+        (``result.tests_passed``) exist. A no-op when no unit was accepted (an
+        escalation step) or when report-writing is disabled. Advisory: a failure
+        to write never breaks the rebase.
+        """
+        if not getattr(self.config.journal, "write_accept_reports", True):
+            return
+        # A no-op when no unit was accepted (an escalation step): the report
+        # is a "why we accepted" summary; an escalated step has no accepted
+        # units to report on. The escalation review bundle is a separate file.
+        if result.escalated or not any(
+            o.accepted is not None for o in result.outcomes
+        ):
+            return
+        try:
+            from capybase.accept_report import build_accept_report
+
+            body = build_accept_report(
+                result.outcomes,
+                tests_passed=result.tests_passed,
+                test_verdict=self._last_test_verdict,
+            )
+            if not body:
+                return
+            # Candidate-ref design P3 (s27): the acceptance policy is a
+            # first-class module (acceptance.decide) — the sole decider.
+            # Tier A = deterministic + complete oracles; any UNKNOWN oracle
+            # degrades to B (PROPOSE_FOR_REVIEW); verifier disagreement on
+            # an accepted unit is C (STOP-class review signal).
+            from capybase.acceptance import decide as _policy_decide
+            self._prior_language = next(
+                (getattr(getattr(o, "unit", None), "language", None)
+                 for o in result.outcomes
+                 if getattr(o, "unit", None) is not None), None)
+            _tp = self._class_prior()
+            _policy = _policy_decide(
+                result.outcomes, result.tests_passed,
+                class_prior=_tp)
+            self.journal.emit(
+                "acceptance_trust",
+                {
+                    "step_index": result.step_index,
+                    "tier": _policy.tier,
+                    "decision": _policy.decision,
+                    "reasons": _policy.reasons[:4],
+                    "class_prior": _tp,
+                },
+                step_index=result.step_index,
+            )
+            # The full evidence envelope (s27-extend-42): per-oracle
+            # outcome + scope + tool fingerprint + duration for each
+            # accepted unit — attributable, reproducible acceptance.
+            # s27-71 (fifth-pass A8): skip superseded outcomes — the
+            # report and decide() do; double-rendering evidence for
+            # discarded candidates pollutes the journal record.
+            from capybase.acceptance import evidence_envelope
+            for o in result.outcomes:
+                if getattr(o, "accepted", None) is None:
+                    continue
+                if getattr(o, "superseded", False):
+                    continue
+                env = evidence_envelope(o)
+                if env:
+                    self.journal.emit(
+                        "acceptance_evidence",
+                        {
+                            "step_index": result.step_index,
+                            "unit_id": (
+                                o.unit.unit_id if hasattr(o, "unit")
+                                else str(getattr(o, "unit_id", "?"))),
+                            "oracles": [e.as_dict() for e in env],
+                        },
+                        step_index=result.step_index,
+                    )
+            # EF-H (the fabric's acceptance adapter — the
+            # registration's convergence): the oracle envelope as
+            # fabric records, the per-unit ACCEPTABLE claims (an
+            # oracle that could not run records NOTHING — unknown is
+            # not pass, visible), the step policy as EF8's Decision
+            # trace (emit_decision's first production use), and the
+            # TIER RE-DERIVATION parity gate. Fail-open, never a
+            # gate.
+            try:
+                from capybase.acceptance_fabric_adapter import (
+                    adapt_acceptance,
+                    shadow_parity as _accept_shadow_parity,
+                )
+                from capybase.evidence_fabric import (
+                    EntityRef,
+                    emit_decision,
+                )
+                from capybase.policies import AcceptancePolicy
+                _cand_ref = EntityRef(
+                    "candidate",
+                    f"{self.session_id}:step{result.step_index}")
+                _fab, _unit_ev = adapt_acceptance(
+                    result.outcomes, step=result.step_index,
+                    candidate_ref=_cand_ref,
+                    tests_passed=result.tests_passed,   # RR33-03
+                    recorder=lambda et, payload: self.journal.emit(
+                        et, payload, step_index=result.step_index))
+                _unit_ids = [e.unit_id for e in _unit_ev]
+                _accept_decision = AcceptancePolicy().decide(
+                    _fab, _unit_ids, _cand_ref)
+                emit_decision(
+                    lambda et, payload: self.journal.emit(
+                        et, payload, step_index=result.step_index),
+                    _accept_decision)
+                # RF-811 seam note (the split review's F2): this
+                # call resolved through orchestrator's globals
+                # pre-split (a patch on capybase.orchestrator.
+                # _run_shadows intercepted all four sites); the move
+                # to this mixin would have narrowed it to three. The
+                # lazy route restores the fourth.
+                from capybase import orchestrator as _orch_mod
+                _orch_mod._run_shadows(self, _fab, _accept_decision)
+                _agrees, _disc = _accept_shadow_parity(
+                    _policy, _fab, _unit_ids, _cand_ref)
+                self.journal.emit(
+                    "acceptance_fabric_shadow",
+                    {"step_index": result.step_index,
+                     "tier": _policy.tier,
+                     "decision": _policy.decision,
+                     "agrees": _agrees,
+                     "discrepancies": _disc[:4]},
+                    step_index=result.step_index)
+            except Exception as exc:  # noqa: BLE001 — fail-open, but
+                self.journal.emit(    # OBSERVABLE
+                    "acceptance_fabric_error",
+                    {"stage": "fabric_adapter",
+                     "error": str(exc)[:200]},
+                    step_index=result.step_index)
+            report = self.paths.final / "accept-report.md"
+            header = f"## step {result.step_index}\n\n"
+            # Append (one section per step); create on first write.
+            if report.exists():
+                existing = report.read_text(encoding="utf-8")
+                report.write_text(existing.rstrip("\n") + "\n\n" + header + body, encoding="utf-8")
+            else:
+                report.write_text("# capybase accept report\n\n" + header + body, encoding="utf-8")
+            self.journal.emit(
+                "accept_report_written",
+                {"path": str(report.relative_to(self.paths.repo_root)),
+                 # RR33-05: the same superseded filter the report
+                 # body, the policy, and the fabric adapter apply —
+                 # the tally and the staging read one source.
+                 "units": sum(
+                     1 for o in result.outcomes
+                     if o.accepted is not None
+                     and not getattr(o, "superseded", False))},
+                step_index=result.step_index,
+            )
+        except Exception as exc:  # noqa: BLE001 - advisory report; never block the rebase
+            # RR38-55: the swallow is OBSERVABLE — debug-log-only made
+            # the step's entire acceptance audit record vanish with no
+            # journal trace (the sibling fabric arm's own spelling).
+            try:
+                self.journal.emit(
+                    "acceptance_report_degraded",
+                    {"reason": f"{type(exc).__name__}: "
+                               f"{str(exc)[:160]}"},
+                    step_index=self.step)
+            except Exception:  # noqa: BLE001 — never block the rebase
+                pass
+            self.log.debug("accept report not written: %s", exc)
+
+    def _summarize(self, result: StepResult | None) -> None:
+        if result is None:
+            return
+        self.out(f"[step {result.step_index}] summary")
+        self.out(f"  units by path: {len(result.units_by_path)}")
+        self.out(f"  skipped paths: {len(result.skipped)}")
+        self.out(f"  outcomes: {len(result.outcomes)}")
+        self.out(f"  escalated: {result.escalated}" + (f" ({result.reason})" if result.reason else ""))
+        self.out(f"  continued: {result.continued}")
+        self.out(f"  journal: {self.paths.journal}")
+
+    def _render_unit(self, unit: ConflictUnit) -> str:
+        """Manual-mode unit render. Headers colored like the interactive variant
+        (BASE dim, CURRENT cyan, REPLAYED magenta, unit header bold); content
+        stays plain. A passthrough when color is disabled."""
+        from capybase.color import BOLD, CYAN, DIM, MAGENTA
+
+        s = self.style
+        return (
+            f"{s(f'\\n=== {unit.unit_id} ({unit.path}, {unit.conflict_type}) ===', BOLD)}\n"
+            f"{s('-- BASE --', DIM)}\n{unit.base.text}\n"
+            f"{s('-- CURRENT_UPSTREAM_SIDE --', CYAN)}\n{unit.current.text}\n"
+            f"{s('-- REPLAYED_COMMIT_SIDE --', MAGENTA)}\n{unit.replayed.text}\n"
+        )

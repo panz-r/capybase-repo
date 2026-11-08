@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.unit_outcomes import UnitOutcome
-import re
 from typing import Callable
 
 import re as _re_pat  # the block's own alias (moved with it)

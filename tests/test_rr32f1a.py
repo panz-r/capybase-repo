@@ -70,7 +70,13 @@ def test_rr32_07_the_helper_faces_and_the_wiring():
     assert "NOT written" in Orchestrator._bundle_note(orch, None)
     assert "review bundle:" in Orchestrator._bundle_note(
         orch, final / "review-bundle.md")
-    src = (REPO / "src/capybase/orchestrator.py").read_text()
+    # RF-811 moved-law carry: the class's source now lives in
+    # orchestrator.py + the three concern mixins; the count spans all
+    # four (the call sites did not change).
+    src = "".join(
+        (REPO / f"src/capybase/{m}.py").read_text()
+        for m in ("orchestrator", "test_execution", "reporting",
+                  "interactive"))
     # four call sites (menu, abort summary, resurrection stop, +
     # RR35-23's warn arm — the fourth dangling pointer, now fixed)
     assert src.count("self._bundle_note(") == 4

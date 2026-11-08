@@ -253,7 +253,17 @@ def test_produced_provenances_explicitly_classified():
     from capybase.langs import _PROVENANCE_SAFETY, safety_class_for
     from pathlib import Path
     _repo = Path(__file__).resolve().parent.parent
-    src = (_repo / "src" / "capybase" / "orchestrator.py").read_text()
+    # RF-811 moved-law carry: provenance literals span the concern
+    # modules now; the scan reads all of them.
+    src = "".join(
+        (_repo / "src" / "capybase" / f"{_m}.py").read_text()
+        for _m in ("orchestrator", "test_execution", "reporting", "interactive",
+                "whole_file_sides", "adjudication_prompts",
+                "deterministic_rungs", "takeover", "era_votes",
+                "whole_file_outcomes", "cross_unit",
+                "model_profiles", "critic_dedup", "micro_ops",
+                "dup_definition_evidence", "diagnostic_text",
+                "edit_patterns", "marker_sides", "unit_outcomes"))
     # s27-73: the f-prefix made f-string provenances invisible to the old
     # pattern — the s27-71 drift test's central claim was false.
     produced = set()
