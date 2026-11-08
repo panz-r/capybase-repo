@@ -79,114 +79,74 @@ from capybase.langs import is_c_family, is_cpp, any_of as _lang_any_of
 from capybase.jury_pipeline import (
     JuryPipelineMixin as _JuryPipelineMixin)
 
-# Sentinel for "not in cache" (distinguishes a cached None from a cache miss).
-_MISSING = object()
+# RF-811 (edit_patterns): moved verbatim to capybase.edit_patterns; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.edit_patterns import (  # noqa: F401 — compat surface
+    _BOUNDARY_ECHO_CONTEXT_LINES,
+    _STATEMENT_KEYWORDS,
+    _TOKEN_RE_PAT,
+    _boundary_overlap_len,
+    _boundary_suffix_overlap_len,
+    _boundary_windowed_overlap_len,
+    _boundary_windowed_suffix_overlap_len,
+    _category_seq_to_tokens,
+    _extract_alternates,
+    _extract_edit_pattern,
+    _find_core_line_span,
+    _find_subsequence_simple,
+    _has_undeclared_side_local_identifier,
+    _instantiate_pattern,
+    _is_statement_line,
+    _normalize_line_for_overlap,
+    _overlap_is_actionable,
+    _same_statement_head,
+    _statement_head,
+    _strip_boundary_echo,
+    _token_category,
+    _tokenize_for_pattern,
+    _try_boundary_echo_strip,
+)
+
+# RF-811 (diagnostic_text): moved verbatim to capybase.diagnostic_text; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.diagnostic_text import (  # noqa: F401 — compat surface
+    _FIXIT_RE,
+    _TA_SYMBOL_PATTERNS,
+    _UNIT_VARIANT_PROV,
+    _categorize_failure_mode,
+    _count_gcc_errors,
+    _error_class,
+    _exptok_variants,
+    _failure_lines_out_of_span,
+    _failures_name_compiler_absent_member,
+    _failures_shape_is_type_only,
+    _fixit_slice_bounds,
+    _hard_failure_signature,
+    _normalize_failure_message,
+    _python_find_mismatched_closer_line,
+    _python_find_unterminated_string_line,
+    _python_mismatch_closer_fix,
+    _python_mismatch_closer_variants,
+    _python_seam_delimiter_variants,
+    _python_triple_quote_fix,
+    _python_unterminated_string_variants,
+    _try_boundary_glue,
+    _unescape_fixit_text,
+    _whitespace_equal,
+)
+
+# RF-811 (unit_outcomes): moved verbatim to capybase.unit_outcomes; re-imported here
+# so every existing import and monkeypatch seam keeps working.
+from capybase.unit_outcomes import (  # noqa: F401 — compat surface
+    StepResult,
+    UnitOutcome,
+    _MISSING,
+)
 
 
-# A unit is "resolved" once a candidate is accepted.
-@dataclass
-class UnitOutcome:
-    unit: ConflictUnit
-    accepted: CandidateResolution | None = None
-    decision: RiskDecision | None = None
-    validation: VerificationResult | None = None
-    attempts: list[CandidateResolution] = field(default_factory=list)
-    # Carries the consensus report (if self-consistency was used) so the
-    # step-level escalation can render alternate cluster representatives.
-    consensus: object | None = None
-    # Difficulty class assigned by the router ("simple" | "complex"), recorded
-    # so the calibration model can learn that complex conflicts fail more often.
-    difficulty: str | None = None
-    # The full ConflictClassification (band + reasons) when routing ran. Typed
-    # loosely to avoid an import cycle; it's a capybase.classifier.ConflictClassification.
-    # None when routing is disabled (difficulty defaults to "complex").
-    classification: object | None = None
-    # Number of attempts made (0 on first-pass accept). Recorded so calibration
-    # learns that retries correlate with risk. (= len(attempts) - 1 on accept,
-    # or the count at escalation.)
-    retry_count: int = 0
-    # Escalation state for this unit. The run() loop infers escalation from
-    # ``accepted is None``, but carrying the explicit reason lets a specific
-    # escalation path (e.g. the wall-time budget) surface WHY it bailed, instead
-    # of the caller overwriting it with a generic "could not resolve" message.
-    # None/False on accept; set together on an escalation return.
-    escalated: bool = False
-    reason: str | None = None
-    # S28-337/339 defer-to-ladder (flag-gated): the unit escalated at the
-    # SECOND header-cap hit (recovery already spent) — run()'s per-unit
-    # loop routes this marker into the file-level deterministic ladder
-    # (whose rungs, incl. the side-consistency repair, get their chance)
-    # BEFORE the escalation is accepted. The escalation itself is
-    # unchanged — this is a carried second chance, not a verdict change.
-    deferred_to_ladder: bool = False
-    # Oscillation detection (CEGIS resilience): hashes of resolved_text seen
-    # across retries for this unit, mapped to how many times each was seen.
-    # If the same candidate appears 3+ times, the model is cycling (producing
-    # the same code every retry) and the loop escalates instead of burning
-    # more API tokens on a known-stuck state. Per-unit (not session-wide) so
-    # it resets for each conflict. The threshold of 3 allows: (1) the initial
-    # attempt, (2) one repair retry that legitimately confirms the same code
-    # (the model was right and the validator was wrong), (3) a third identical
-    # attempt = genuine stuck loop.
-    _seen_candidate_hashes: dict[str, int] = field(default_factory=dict)
-    # Normalized-form hashes (comments stripped + whitespace collapsed + lines
-    # sorted) for the convergence check (Issue 4). Catches cosmetic-variation
-    # cycling the exact-hash oscillation backstop misses.
-    _seen_normalized_hashes: dict[str, int] = field(default_factory=dict)
-    # Recent hard-failure signatures (Fix C: no-progress guard). Each entry is a
-    # frozenset of (validator, message) tuples from one attempt's hard_failures.
-    # When the last N signatures are identical, the loop is producing zero new
-    # information → escalate. Keys on FAILURE shape (not candidate hashes) so it
-    # catches the empty-output transport loop AND genuine stuck-on-one-error
-    # cycling that the content-hash backstops structurally cannot reach.
-    _recent_hard_failure_sigs: list = field(default_factory=list)
-    # C12 (sprint-26): the empty-oscillation band — attempts alternate between
-    # empty responses (no repairable text) and non-empty candidates rejected
-    # for concrete parse defects (stray '@', missing terminator, expected
-    # unqualified-id). One kind string per RETRY-rejected attempt. The
-    # alternation starves the CEGIS loop: every empty retry discards the
-    # defect candidate's progress, and the loop eventually dies on an empty
-    # candidate — exactly when the shattered rescue needs non-empty text.
-    _osc_attempt_kinds: list = field(default_factory=list)
-    # The most recent (candidate, ValidationResult) pair whose resolved_text
-    # was non-empty and rejected — the shattered-rescue retarget when the
-    # no-progress guard fires on an empty candidate.
-    _osc_last_defect: tuple | None = None
-    # No-op cache (the analysis's "eliminate avoidable slow retries"): maps a
-    # candidate's resolved_text hash → its VerificationResult. When the model
-    # re-proposes the same candidate (common after a preservation-heuristic
-    # retry), the validation is reused instead of re-running compilation/tests.
-    _candidate_validation_cache: dict[str, object] = field(default_factory=dict)
-    # Explainable-retrieval reasons (#9 step 5): one human-readable string per
-    # retrieved few-shot example used in the prompt, recording WHY each was
-    # chosen (same path/region kind/conflict shape, score, prior outcome). Empty
-    # when no retrieval ran. Surfaced in accept reports for debuggability.
-    retrieval_explanations: list[str] = field(default_factory=list)
-    # Uniform resolution-attempt records (#idea 6 cohesion): one per mechanism
-    # tried (exact_reuse, structural, sbcr, block_capture, each LLM iteration),
-    # carrying (mechanism, candidate, validation, decision, reason). Parallel to
-    # ``attempts`` (the bare candidate list, kept for backward compat) — this is
-    # the structured record reports/metrics/dry-run read.
-    resolution_attempts: list = field(default_factory=list)
-    # s27-63: True when a whole-file mechanism (true_side_portfolio swap,
-    # phase1 fast path, deletion-respect swap, midband takeover) later
-    # replaced this path's resolution — the per-unit candidates here were
-    # DISCARDED, so bucket classification must skip them (otherwise the
-    # case is attributed to the stale per-unit mechanism instead of the
-    # whole-file swap that actually produced the file).
-    superseded: bool = False
 
 
-@dataclass
-class StepResult:
-    step_index: int
-    units_by_path: dict[str, list[ConflictUnit]] = field(default_factory=dict)
-    skipped: list[SkippedPath] = field(default_factory=list)
-    outcomes: list[UnitOutcome] = field(default_factory=list)
-    escalated: bool = False
-    reason: str | None = None
-    tests_passed: bool | None = None
-    continued: bool = False
+
 
 
 def _file_retry_knees(n_units: int) -> int | None:
@@ -283,46 +243,8 @@ def _normalize_for_convergence(text: str, language: str | None) -> str:
         return "\n".join(sorted(lines))
 
 
-def _normalize_failure_message(message: str) -> str:
-    """Normalize a hard-failure message for the no-progress signature (Fix C).
-
-    Strips volatile line/column numbers so the SAME error at a shifted location
-    still counts as "no progress" (the model moved the bug but didn't fix it).
-    Preserves symbol names, error kinds, and diagnostic codes — so a genuinely
-    different error (different symbol, different failure class) still registers
-    as a changed signature. Example:
-      "line 142: function 'foo' defined more than once (at lines 142, 160)"
-      → "line N: function 'foo' defined more than once (at lines N, N)"
-    """
-    import re
-    return re.sub(r"\b\d+\b", "N", message)
 
 
-def _error_class(message: str) -> str:
-    """P5 (sprint-23 batch E): extract the error class from a failure message.
-
-    The no-progress guard fires when the signature is identical across
-    retries. But "missing symbol X" → "type mismatch on X" is genuine
-    progress (the symbol was found; its type is now wrong). Including
-    the error class in the signature distinguishes these:
-      syntax vs semantic vs type vs symbol vs marker vs build
-    """
-    import re
-    msg = (message or "").lower()
-    if any(k in msg for k in ("syntax", "parse", "expected", "unterminated")):
-        return "syntax"
-    if any(k in msg for k in ("type", "pointer", "cast", "convert")):
-        return "type"
-    if any(k in msg for k in ("undeclared", "not found", "unresolved",
-                              "unknown", "missing")):
-        return "symbol"
-    if any(k in msg for k in ("defined multiple", "duplicate", "redefin")):
-        return "duplicate"
-    if any(k in msg for k in ("marker", "conflict")):
-        return "marker"
-    if any(k in msg for k in ("build", "make", "cmake")):
-        return "build"
-    return "other"
 
 
 #: S28-173(1): the post-splice loser-preservation bar — the WORKING
@@ -677,13 +599,6 @@ def _empty_terminal_grant_due(outcome) -> bool:
     return False
 
 
-def _whitespace_equal(a: str, b: str) -> bool:
-    """S28-259.2 (anti-reroll v2): True when two texts differ only in
-    whitespace — a whitespace-only resubmission is a reroll by any
-    honest definition (0113's pilot session: a -8/+0 blank-only
-    'repair' that passed the fragment validators and wasted the rescue
-    + the gate round)."""
-    return " ".join((a or "").split()) == " ".join((b or "").split())
 
 
 #: S28-268: the gcc error shapes that name a member symbol the conflict
@@ -720,611 +635,30 @@ def _gate_judge_unavailable(failures, whole_text: str) -> bool:
     return False
 
 
-_TA_SYMBOL_PATTERNS = (
-    "no member named",
-    "no matching function for call to",
-    "' does not name a type",
-    "use of undeclared identifier",
-    "unknown type name",
-    # S28-304(b) (the 0126/0128 measurement): gcc's phrasing for the same
-    # class — clang's "use of undeclared identifier" was covered, gcc's
-    # was not, and the era cascade's round-1 errors are exactly this
-    # shape (`'cache' was not declared in this scope`). The rung is
-    # flag-gated and its replayed-splice revalidation guards the net.
-    "was not declared in this scope",
-)
 
 
-def _python_find_mismatched_closer_line(text: str) -> "tuple[int, int] | None":
-    """(line_1based, col_0based) of the first ')' closing while a '[' is
-    pending — the mismatched-closer diagnostic's family — or None.
-
-    M12-1/S30-14 (the sklearn-0005 live finding): the diagnostic's line
-    number is computed against the FAILING CANDIDATE's validation splice,
-    but the repair rung applies it to the CURRENT assembly — different
-    buffers, different line numbers (sklearn-0054/0005's beam-time
-    assembly had a BLANK line at the named 1936). The line number cannot
-    be trusted across buffers; THIS scan finds the true mismatch in the
-    buffer being repaired. String/comment/triple-quote aware; a text
-    that ends inside an unterminated string scans unreliably — None
-    (that class belongs to the string arms, not the closer).
-    """
-    _expect = {"(": ")", "[": "]", "{": "}"}
-    stack: list[str] = []   # the expected closer for each open bracket
-    in_str = ""
-    in_triple = ""
-    i, n = 0, len(text)
-    line, col = 1, 0
-    while i < n:
-        ch = text[i]
-        if ch == "\n":
-            line += 1
-            col = 0
-            i += 1
-            continue
-        if in_triple:
-            if text.startswith(in_triple, i):
-                i += 3
-                col += 3
-                in_triple = ""
-                continue
-            i += 1
-            col += 1
-            continue
-        if in_str:
-            if ch == "\\":
-                i += 2
-                col += 2
-                continue
-            if ch == in_str:
-                in_str = ""
-            i += 1
-            col += 1
-            continue
-        if ch in ("'", '"'):
-            _trip = ch * 3
-            if text.startswith(_trip, i):
-                in_triple = _trip
-                i += 3
-                col += 3
-                continue
-            in_str = ch
-            i += 1
-            col += 1
-            continue
-        if ch == "#":
-            while i < n and text[i] != "\n":
-                i += 1
-            continue
-        if ch in _expect:
-            stack.append(_expect[ch])
-        elif ch in ")]}":
-            if stack and stack[-1] == ch:
-                stack.pop()
-            else:
-                _pending = stack[-1] if stack else ""
-                if ch == ")" and _pending == "]":
-                    return line, col
-                # a different mismatch family (or an empty stack):
-                # not this rung's shape — decline rather than guess.
-                return None
-        i += 1
-        col += 1
-    return None
 
 
-def _python_seam_delimiter_variants(
-        text: str, err_line_1based: int, window: int = 60) -> "list[str]":
-    """The buffer-level seam-delimiter repair candidates (S30-20).
-
-    M12-1's registered mechanism: a conflict boundary cut a docstring's
-    delimiter — a region's resolution dropped the OPENER (the S30-19
-    fragment probe's mirror, applied to the ASSEMBLY), so downstream
-    prose reads as code (the bracket-at-prose cascade). The repair:
-    insert a standalone triple-quote line (indent-matched) at each
-    line in a bounded window above the first syntax error — NEAREST
-    first (the seam is usually just above the prose) — and let the
-    parse decide. Only parse-clean candidates return; the gate
-    re-verifies downstream. The parse is the honesty bound: string
-    content is arbitrary, so a wrong insertion either fails to parse
-    or changes nothing the gate accepted before; an own defect
-    elsewhere in the buffer keeps every candidate failing."""
-    import ast as _ast_sd
-    lines = text.split("\n")
-    if not (1 <= err_line_1based <= len(lines)):
-        return []
-    out: list[str] = []
-    _dq = chr(34) * 3
-    _sq = chr(39) * 3
-    lo = max(1, err_line_1based - window)
-    for ln_no in range(err_line_1based - 1, lo - 1, -1):
-        src = lines[ln_no - 1]
-        indent = (src[:len(src) - len(src.lstrip())]
-                  if src.strip() else "")
-        for q in (_dq, _sq):
-            cand_lines = list(lines)
-            cand_lines.insert(ln_no - 1, indent + q)
-            cand = "\n".join(cand_lines)
-            try:
-                _ast_sd.parse(cand)
-            except SyntaxError:
-                continue
-            if cand != text:
-                out.append(cand)
-        if len(out) >= 4:
-            break
-    return out
 
 
-#: The unit-variant families' provenance values (S30-16) — a module
-#: map so the provenance scanner's dynamic-lookup form covers the site
-#: and the registration test holds the values.
-_UNIT_VARIANT_PROV: dict[str, str] = {
-    "closer": "deterministic_mismatch_closer",
-    "string": "deterministic_string_close",
-}
 
 
-def _python_find_unterminated_string_line(text: str) -> "tuple[int, str] | None":
-    """(line_1based, quote_char) of the first physical line that opens a
-    non-triple string and ends the line unclosed, or None.
-
-    M12-1/S30-15 (sklearn-0028's family): python's ``unterminated string
-    literal (detected at line N)`` points at the line where the PARSER
-    gave up — often far below the opener. The line-number trust rule
-    applies from the start: scan the buffer under repair, ignore the
-    diagnostic's number. Triple-quote states consume their line
-    wholesale (that family is the pystring arm's); escapes and comments
-    are honored. A text whose string state persists across lines
-    returns at the FIRST offending line (the parse arbitrates the
-    variants downstream).
-    """
-    lines = text.split("\n")
-    in_triple = ""
-    for idx, line in enumerate(lines, 1):
-        i = 0
-        resume_triple = in_triple
-        in_triple = ""
-        # S30-15b: resume mid-line after a triple CLOSES (``x = """a"""
-        # + "oops``) — the v1 whole-line skip missed a same-line
-        # unterminated string after the closer.
-        if resume_triple:
-            while i <= len(line) - 3:
-                if line.startswith(resume_triple, i):
-                    i += 3
-                    break
-                i += 1
-            else:
-                in_triple = resume_triple  # still open; next line
-                continue
-        in_str = ""
-        while i < len(line):
-            ch = line[i]
-            if in_str:
-                if ch == "\\":
-                    i += 2
-                    continue
-                if ch == in_str:
-                    in_str = ""
-                i += 1
-                continue
-            if ch == "#":
-                break
-            if ch in ("'", '"'):
-                trip = ch * 3
-                if line.startswith(trip, i):
-                    close = line.find(trip, i + 3)
-                    if close != -1:
-                        i = close + 3
-                        continue
-                    in_triple = trip
-                    i = len(line)
-                    continue
-                in_str = ch
-            i += 1
-        if in_str:
-            return idx, in_str
-    return None
 
 
-def _python_unterminated_string_variants(
-        text: str, line_1based: int, quote: str) -> "list[str]":
-    """The bounded candidate repairs for an unterminated single-quoted
-    string (the close-at-EOL reading first, then the
-    string-continues-on-the-next-line reading); the parse decides."""
-    lines = text.split("\n")
-    idx = line_1based - 1
-    if not (0 <= idx < len(lines)):
-        return []
-    variants: list[str] = []
-
-    def _with(idx2: int, new_line: str) -> str:
-        new_lines = list(lines)
-        new_lines[idx2] = new_line
-        return "\n".join(new_lines)
-
-    # reading 1: the string should have closed at end of line
-    variants.append(_with(idx, lines[idx] + quote))
-    # reading 2: the string continues — the NEXT line's content joins it,
-    # so it opens with the same quote after its indentation
-    if idx + 1 < len(lines):
-        nxt = lines[idx + 1]
-        stripped = nxt.lstrip()
-        indent = len(nxt) - len(stripped)
-        variants.append(_with(idx + 1, nxt[:indent] + quote + stripped))
-    seen: set[str] = set()
-    return [v for v in variants if v != text
-            and not (v in seen or seen.add(v))]
 
 
-def _python_mismatch_closer_variants(
-        text: str, line_1based: int) -> "list[str]":
-    """The bounded candidate repairs for a mismatched-closer diagnostic
-    (M12-1/S30-13 — the sklearn-0005 cross-line investigation).
-
-    python's "closing X does not match opening Y" admits TWO readings at
-    the closer's line: (a) the closer is WRONG (the Y-block should close
-    here — flip it), or (b) the closer is RIGHT and Y should have closed
-    EARLIER (insert Y's closer just before it). The in-line mismatch
-    case takes the flip; the cross-line case (the line's own tokens
-    balance — the opener lives upstream) takes BOTH. The parse decides:
-    the rung gate-verifies each variant; a wrong one just declines.
-    Returns the deduped, non-identical candidate texts, in try-order
-    (the insert first for the cross-line case — closing the pending
-    block before a correct closer is the more common merge-splice
-    shape)."""
-    _openers = {"(": ")", "[": "]", "{": "}"}
-    _closers = {v: k for k, v in _openers.items()}
-    lines = text.split("\n")
-    idx = line_1based - 1
-    if not (0 <= idx < len(lines)):
-        return []
-    line = lines[idx]
-    variants: list[str] = []
-
-    def _with_line(new_line: str) -> str:
-        new_lines = list(lines)
-        new_lines[idx] = new_line
-        return "\n".join(new_lines)
-
-    # string/comment-aware scan: collect the closer positions that are
-    # REAL code (not inside a string or a trailing comment — the S30-13b
-    # probe showed rfind(")") landing inside `# note)`, editing the
-    # comment while the pending '[' stayed open), and flag the first
-    # closer that mismatches its stack top.
-    stack: list[str] = []
-    in_str = ""
-    esc = False
-    mismatch_pos = None
-    real_paren_closers: list[int] = []
-    for i, ch in enumerate(line):
-        if esc:
-            esc = False
-            continue
-        if ch == "\\":
-            esc = True
-            continue
-        if in_str:
-            if ch == in_str:
-                in_str = ""
-            continue
-        if ch in ("'", '"'):
-            in_str = ch
-            continue
-        if ch == "#":
-            break  # trailing comment: nothing after is code
-        if ch in _openers:
-            stack.append(_openers[ch])
-        elif ch in _closers:
-            if ch == ")":
-                # the diagnostic family names a closing PAREN — the
-                # cross-line target is a paren closer only (a balanced
-                # line with just ']'/'}' never becomes a variant).
-                real_paren_closers.append(i)
-            if not stack or stack[-1] != ch:
-                mismatch_pos = i
-                break
-            stack.pop()
-    if mismatch_pos is not None:
-        # in-line: the closer at mismatch_pos doesn't match its opener —
-        # flip it to the pending opener's closer (the stack holds the
-        # EXPECTED closer directly).
-        _expected = stack[-1] if stack else "]"
-        variants.append(_with_line(
-            line[:mismatch_pos] + _expected
-            + line[mismatch_pos + 1:]))
-        # ...or the pending block should have closed just before it.
-        variants.append(_with_line(
-            line[:mismatch_pos] + _expected
-            + line[mismatch_pos:]))
-    elif real_paren_closers:
-        # cross-line: the diagnostic's opener lives upstream; the LAST
-        # REAL paren closer is the reported one. Insert the expected
-        # square closer AFTER it FIRST (the common splice shape: a
-        # multi-line [...] block closed one token late — the closer
-        # itself correctly ends its own call), then the flip.
-        pos = real_paren_closers[-1]
-        variants.append(_with_line(line[:pos + 1] + "]" + line[pos + 1:]))
-        variants.append(_with_line(
-            line[:pos] + "]" + line[pos + 1:]))
-    seen: set[str] = set()
-    return [v for v in variants if v != text and not (v in seen or seen.add(v))]
 
 
-def _python_mismatch_closer_fix(
-        text: str, line_1based: int, expected_closer: str = "]") -> str | None:
-    """S28-365 D2a: the mismatched-closer repair (single-variant legacy
-    form — kept for the rung's journaling contract and the S28 pins; the
-    variant form above is the honest superset)."""
-    _openers = {"(": ")", "[": "]", "{": "}"}
-    _closers = {v: k for k, v in _openers.items()}
-    lines = text.split("\n")
-    idx = line_1based - 1
-    if not (0 <= idx < len(lines)):
-        return None
-    line = lines[idx]
-    stack: list[str] = []
-    in_str = ""
-    esc = False
-    mismatch_pos = None
-    for i, ch in enumerate(line):
-        if esc:
-            esc = False
-            continue
-        if ch == "\\":
-            esc = True
-            continue
-        if in_str:
-            if ch == in_str:
-                in_str = ""
-            continue
-        if ch in ("'", '"'):
-            in_str = ch
-            continue
-        if ch in _openers:
-            stack.append(_openers[ch])
-        elif ch in _closers:
-            if not stack or stack[-1] != ch:
-                mismatch_pos = i
-                break
-            stack.pop()
-    if mismatch_pos is None:
-        # no in-line mismatch: the cross-line case — the diagnostic names
-        # the opener, so the line's LAST closer is the mismatched one
-        pos = line.rfind(")" if expected_closer == "]" else "")
-        if pos < 0:
-            return None
-        mismatch_pos = pos
-    new_lines = list(lines)
-    new_lines[idx] = (line[:mismatch_pos] + expected_closer
-                      + line[mismatch_pos + 1:])
-    new = "\n".join(new_lines)
-    return new if new != text else None
 
 
-def _python_triple_quote_fix(text: str, detect_line_1based: int) -> str | None:
-    """S28-365 D2b: the unterminated triple-quote repair.
-
-    python's diagnostic: unterminated triple-quoted string literal
-    (detected at line N) — the splice lost the literal's closer. Find
-    the LAST triple-single or triple-double opener strictly before the
-    detection line (rightmost occurrence — the literal still open at N)
-    and splice the matching closer at the END of the line before N.
-    Returns the new text, or None (no opener found / the detection line
-    is the first)."""
-    lines = text.split("\n")
-    det = detect_line_1based - 1
-    if det <= 0 or det > len(lines):
-        return None
-    best = None  # (line_idx, col, quote)
-    for i in range(min(det, len(lines)) - 1, -1, -1):
-        for q in ("'''", '"""'):
-            col = lines[i].find(q)
-            if col != -1 and (best is None or (i, col) > (best[0], best[1])):
-                best = (i, col, q)
-        if best is not None and best[0] != i:
-            break  # found on a strictly-earlier line: the nearest opener
-    if best is None:
-        return None
-    new_lines = list(lines)
-    new_lines[det - 1] = lines[det - 1] + best[2]
-    new = "\n".join(new_lines)
-    return new if new != text else None
-
-def _failures_shape_is_type_only(failures) -> bool:
-    """S28-365 D3: True when the FIRST absent-symbol message in the round
-    is the TYPE shape ("does not name a type") — the deletion rung's
-    territory. The era rotation puts different symbols (with different
-    shapes) in one list; the histogram showed each symbol maps to exactly
-    one shape, so the FIRST-named symbol's shape is the round's routing
-    fact (the symbol the rungs would act on). Quote-normalized (the
-    S28-327 lesson)."""
-    import re as _re_sh
-    _type_re = _re_sh.compile(
-        r"['\u2018](\w+)['\u2019] does not name a type")
-    _other_res = (
-        # gcc QUOTES the symbol: 'cache' was not declared in this scope
-        _re_sh.compile(r"\b(\w+)['\u2019]? was not declared in this scope"),
-        _re_sh.compile(r"['\u2018](\w+)['\u2019] is not a member of"),
-        _re_sh.compile(r"no member named ['\u2018]?(\w+)"),
-        _re_sh.compile(r"use of undeclared identifier ['\u2018]?(\w+)"),
-        _re_sh.compile(r"unknown type name ['\u2018]?(\w+)"),
-    )
-    for f in failures:
-        msg = (getattr(f, "message", "") or "").replace(
-            "\u2018", "'").replace("\u2019", "'")
-        if _type_re.search(msg):
-            return True
-        if any(r.search(msg) for r in _other_res):
-            return False
-    return False
 
 
-def _failures_name_compiler_absent_member(failures):
-    """S28-268/v2 (the trial35 correction): the first member symbol the
-    failures name as ABSENT ON ITS TYPE — the COMPILER's word is the
-    proof, and the previous tree-grep gate was the wrong predicate: it
-    grepped the tree CONTAINING THE BROKEN FILE UNDER REPAIR, so the
-    member string always matched and the trigger declined its own
-    target class (redis-0032 never fired). Returns (symbol, suggestion)
-    — suggestion is gcc's "did you mean 'N'" rename hint when present —
-    or (None, None)."""
-    import re as _re_t
-    seen: list[tuple[str, str]] = []
-    for f in failures:
-        # S28-327: gcc's in-tree diagnostics quote with U+2018/U+2019 —
-        # normalize before the pattern gate, whose `' does not name a
-        # type` entry is ASCII-quoted (the same normalization the header
-        # cap's dup-marker check applies). Without it the does-not-name
-        # class never matched real tree-build output and the whole
-        # trigger family starved on the era files.
-        msg = (getattr(f, "message", "") or "")
-        msg = msg.replace("\u2018", "'").replace("\u2019", "'")
-        if not any(pat in msg for pat in _TA_SYMBOL_PATTERNS):
-            continue
-        m = (_re_t.search(r"named\s+[\u2018']([A-Za-z_]\w*)", msg)
-             or _re_t.search(r"call to\s+[\u2018']([\w:]+)", msg)
-             or _re_t.search(r"[\u2018']([A-Za-z_]\w*)[\u2019']? does not name", msg)
-             or _re_t.search(r"[\u2018']([A-Za-z_]\w*)[\u2019']? was not declared", msg))
-        if not m:
-            continue
-        sym = m.group(1).split("::")[-1]
-        if len(sym) < 4 or any(sym == s for s, _ in seen):
-            continue
-        sug_m = _re_t.search(r"did you mean\s+[\u2018']([A-Za-z_]\w*)[\u2019']?", msg)
-        seen.append((sym, sug_m.group(1) if sug_m else ""))
-    return (seen[0] if seen else (None, None))
 
 
-def _exptok_variants(failures) -> list[tuple[str, int, int, str]]:
-    """S28-303/S29-113: gcc's expected-token diagnostics -> insert plans.
-
-    Parses the FIRST failure naming `error: expected 'TOK'` (ASCII or
-    typographic quotes) with TOK in the rung's splicable set, and returns
-    (variant, line0, col0, token) tuples in try order:
-
-    - ``reported_pos`` — the diagnostic's own line:col (the S28-303
-      behavior, kept first);
-    - ``prev_line_tail`` — append the token at the END of the PREVIOUS
-      line, added only when the tail reads `after struct definition` or
-      `at end of member declaration`: those phrasings mean the previous
-      line lacks the token (gcc points one line past the definition),
-      and the reported-pos insert parses without ever clearing the gate
-      (0063's trace: the error walked 328 -> 329 -> 330 while every
-      insert landed at the reported column). The caller gates each
-      variant and the pass wins; declines journal the variant.
-
-    Returns [] when no failure carries a covered expected-token shape.
-    """
-    import re as _re_et
-    for _f in failures:
-        _m = _re_et.search(
-            r":(\d+):(\d+): error: expected "
-            r"[\u2018']([^'\u2019]+)[\u2019'](.*)",
-            getattr(_f, "message", "") or "")
-        if (_m and _m.group(3) in (";", ",", ")", "]", "}", ">")):
-            line0 = int(_m.group(1)) - 1
-            col0 = int(_m.group(2)) - 1
-            tok = _m.group(3)
-            tail = (_m.group(4) or "").strip()
-            variants = [("reported_pos", line0, col0, tok)]
-            if (tok == ";" and tail.startswith(
-                    ("after struct definition",
-                     "at end of member declaration"))):
-                variants.append(("prev_line_tail", line0 - 1, -1, ";"))
-            return variants
-    return []
 
 
-def _try_boundary_glue(text: str) -> str | None:
-    """S28-259/260 (the boundary-glue arm): the cross-unit docstring-seam
-    deterministic repair.
-
-    0052's concrete shape: adjacent units make OPPOSITE string-state
-    assumptions at their boundary — one emits docstring-body content
-    (its region sits inside the class docstring), the next RE-OPENS
-    with ``\"\"\"`` (correct only after a CLOSED docstring). The
-    assembled near-miss file fails py_compile while the string-scanner
-    sees no imbalance, so the pystring closer declines. This arm tries
-    the two mechanical glue variants at the tokenizer's detected line
-    and lets py_compile judge:
-
-    * **delete the stray opener**: strip the triple-quote tokens from
-      the detected line (the fragment's `\"\"\"` that duplicates the
-      still-open docstring — 0052's line 172);
-    * **insert a closer** before the detected line (the mirror case:
-      the predecessor left the string open).
-
-    Both variants failing is the S28-242 truncated-tail cascade — the
-    arm declines rather than looping. Returns the repaired text or
-    None. Compile-judged end to end; zero model requests.
-    """
-    from capybase.verification import _compile_python
-
-    def _compiles(t: str) -> bool:
-        return _compile_python(t)[0]
-
-    if _compiles(text):
-        return None  # nothing to fix
-    # the error line: compile() directly — the SyntaxError object carries
-    # .lineno even when _compile_python's rendered message does not
-    # (S28-259's reconstruction: 'invalid syntax' with no line info)
-    detected = None
-    try:
-        compile(text, "<assembled>", "exec")
-    except SyntaxError as _se:
-        detected = _se.lineno
-    except (ValueError, TypeError):
-        return None
-    if not detected:
-        return None
-    lines = text.split("\n")
-    if not (1 <= detected <= len(lines)):
-        return None
-    idx = detected - 1
-    line = lines[idx]
-    # variant A: delete the stray triple-quote opener(s) on the line
-    if '"""' in line or "'''" in line:
-        candidate = "\n".join(
-            lines[:idx] + [line.replace('"""', "").replace("'''", "")]
-            + lines[idx + 1:])
-        if candidate != text and _compiles(candidate):
-            return candidate
-    # variant B: insert a closer before the detected line
-    candidate = "\n".join(lines[:idx] + ['"""'] + lines[idx:])
-    if candidate != text and _compiles(candidate):
-        return candidate
-    return None
 
 
-def _hard_failure_signature(failures) -> frozenset:
-    """A multiset signature of a candidate's hard failures for the no-progress
-    guard (Fix C). Returns ``frozenset(Counter(...).items())`` — a hashable
-    multiset of ``(validator, normalized_message)`` tuples that preserves error
-    counts, so:
-
-    * the SAME error at a shifted line → identical signature → "no progress";
-    * a DIFFERENT symbol/error → different signature → progress/exploring;
-    * one error fixed, three remain → different (smaller-count) signature → progress.
-
-    Keys on failure shape, not candidate hashes, so it catches the empty-output
-    transport loop (random UUIDs defeat the hash backstops; the content-hash
-    checks are also gated on non-empty resolved_text) AND genuine stuck-on-one-
-    compiler-error cycling. ``failures`` is a list of VerificationFailure.
-
-    S28-281 (trial36, polars-0015): validator="coherence" failures are
-    EXCLUDED — the coherence-unverified note is a statement about the
-    pipeline's provisional state, not a defect in the text, and it
-    flattened materially different candidates into one signature (a
-    round that DROPPED the coherence repair still normalized identical).
-    It keeps its fail-closed semantics in `hard` (verification.py)."""
-    from collections import Counter
-    return frozenset(Counter(
-        (getattr(f, "validator", ""),
-         f"[{_error_class(f.message)}] {_normalize_failure_message(f.message)}")
-        for f in failures
-        if getattr(f, "validator", "") != "coherence"
-    ).items())
 
 
 def _obligation_suffix(unit, cand) -> str:
@@ -1938,21 +1272,6 @@ def _rest_definition_evidence(name_lines: dict[str, str]) -> set[str]:
     return out
 
 
-def _fixit_slice_bounds(sc: int, ec: int) -> tuple[int, int]:
-    """RR29-43: 0-based slice bounds for a gcc parseable-fixit column
-    pair (1-based inclusive). gcc encodes an INSERTION as start col =
-    end col + 1 (``{11:11-11:10}:";"``) — never zero-width (the
-    ``{L:C-L:C}`` shape this applier's comment long assumed). The
-    generic ``col_start/col_end`` pair overlapped by one character and
-    duplicated the byte left of the insertion point ('    a = b' +
-    ';' spliced as '    a = b;b') — the missing-token class, the
-    arm's charter, corrupted or declined. An insertion splices at
-    ``col_start`` only; zero-width (``sc == ec``) already reduced to
-    it.
-    """
-    col_start = max(0, sc - 1)
-    col_end = col_start if ec < sc else max(0, ec - 1)
-    return col_start, col_end
 
 
 def _remove_duplicate_function_blocks(
@@ -4209,29 +3528,6 @@ def _try_majority_side_rescue(
 
 
 
-def _failure_lines_out_of_span(
-    failures: list,
-    composed_ranges: list[tuple[int, int]],
-) -> tuple[bool, list[int]]:
-    """Whether every PARSEABLE failure line falls outside every unit's
-    composed range (S30-173's context-owned-failure detector).
-
-    Returns ``(out_of_span, lines)``: True only when at least one line
-    parsed AND none landed inside any range — a failure with no parseable
-    line is not evidence of anything (callers keep the legacy path for it).
-    """
-    lines: list[int] = []
-    for f in failures:
-        ln = _parse_failure_line(f)
-        if ln is not None:
-            lines.append(ln)
-    if not lines:
-        return False, []
-    for ln in lines:
-        for start, end in composed_ranges:
-            if start + 1 <= ln <= end + 1:
-                return False, lines
-    return True, lines
 
 
 # ---------------------------------------------------------------------------
@@ -5477,40 +4773,10 @@ def _try_deterministic_preprocessor_repair(
 #   fix-it:"<file>":{<start_line>:<start_col>-<end_line>:<end_col>}:"<text>"
 # gcc uses 1-based line and column numbers. Zero-width ranges ({L:C-L:C})
 # are insertions; non-zero ranges are replacements; empty text is a deletion.
-import re as _fixit_re_mod
-_FIXIT_RE = _fixit_re_mod.compile(
-    r'fix-it:"[^"]+":\{(\d+):(\d+)-(\d+):(\d+)\}:"(.*)"'
-)
 
 
-def _unescape_fixit_text(t: str) -> str:
-    """S28-279 (trial36, php-0116): gcc's -fdiagnostics-parseable-fixits
-    escapes the text field with standard C escapes — a multi-line hint
-    arrives as LITERAL backslash-n sequences, and splicing them raw glued
-    an include block into physical line 1 (jaccard 1.0 -> 0.9712 against
-    the oracle). Unescape the documented set; the splicer below handles
-    the resulting newlines as real line splits."""
-    if "\\" not in t:
-        return t
-    out: list[str] = []
-    i = 0
-    while i < len(t):
-        c = t[i]
-        if c == "\\" and i + 1 < len(t):
-            n = t[i + 1]
-            mapped = {"n": "\n", "t": "\t", "\\": "\\", '"': '"',
-                      "'": "'"}.get(n)
-            if mapped is not None:
-                out.append(mapped)
-                i += 2
-                continue
-        out.append(c)
-        i += 1
-    return "".join(out)
 
 
-def _count_gcc_errors(stderr: str) -> int:
-    return sum(1 for ln in stderr.splitlines() if "error:" in ln.lower())
 
 
 def _try_gcc_fixit_repair(
@@ -7028,616 +6294,53 @@ def _try_deterministic_prefix_dedup(
     return result
 
 
-def _is_statement_line(line: str) -> bool:
-    """Whether a line is a structurally-significant statement (not blank/comment).
-
-    Used by ``_try_deterministic_prefix_dedup`` to decide whether a consecutive
-    duplicate line is a genuine doubled statement (worth stripping) versus a
-    cosmetic duplicate (blank line, comment) that shouldn't be touched.
-    """
-    stripped = line.strip()
-    if not stripped:
-        return False
-    # Comments (Rust //, Python #, block /* * */).
-    if stripped.startswith("//") or stripped.startswith("#") or stripped.startswith("*"):
-        return False
-    # Statement keywords that indicate a real code boundary.
-    for kw in ("use ", "pub use", "pub fn", "fn ", "impl ", "struct ",
-               "enum ", "trait ", "mod ", "const ", "static ", "type ",
-               "import ", "from ", "def ", "class ",
-               # C/C++ type-introducer leading forms (function/field headers).
-               "int ", "void ", "char ", "double ", "float ", "long ",
-               "short ", "unsigned ", "signed ", "bool ", "auto ",
-               "namespace ", "template "):
-        if stripped.startswith(kw):
-            return True
-    return False
 
 
-_STATEMENT_KEYWORDS = (
-    "use ", "pub use", "pub fn", "fn ", "impl ", "struct ",
-    "enum ", "trait ", "mod ", "const ", "static ", "type ",
-    "import ", "from ", "def ", "class ",
-    # C/C++ type-introducer leading forms (function/field headers).
-    "int ", "void ", "char ", "double ", "float ", "long ",
-    "short ", "unsigned ", "signed ", "bool ", "auto ",
-    "namespace ", "template ",
-)
 
 
-def _statement_head(line: str) -> str:
-    """The leading keyword + module/path prefix of a statement line.
-
-    For ``use crate::{error::*, ...}`` → ``use crate::``. For ``pub fn foo()``
-    → ``pub fn``. Used to check whether two consecutive lines are the same
-    statement re-stated (a redundant wrapper vs its full form).
-    """
-    stripped = line.strip()
-    for kw in _STATEMENT_KEYWORDS:
-        if stripped.startswith(kw):
-            # For use/import, include the module path up to the first ``{`` or
-            # ``;`` — ``use crate::{...}`` and ``use crate::foo;`` share the
-            # ``use crate::`` head. For other keywords, just the keyword.
-            if kw in ("use ", "pub use"):
-                idx = stripped.find("{")
-                if idx > 0:
-                    return stripped[:idx]
-                return stripped
-            return kw
-    return ""
 
 
-def _same_statement_head(a: str, b: str) -> bool:
-    """Whether two lines share the same statement head AND one is a prefix of
-    the other (the signature of a redundant wrapper re-stated by the splice)."""
-    ha, hb = _statement_head(a), _statement_head(b)
-    if not ha or ha != hb:
-        return False
-    return a.strip().startswith(b.strip()) or b.strip().startswith(a.strip())
 
 
-#: How many lines of file context immediately outside the marker span to compare
-#: against the candidate's boundaries when detecting boundary echoes. The model
-#: frequently re-states content it sees in the surrounding context (an import, a
-#: function header, a closing brace); a K-line window catches the common cases
-#: without searching the whole file.
-_BOUNDARY_ECHO_CONTEXT_LINES = 5
 
 
-def _normalize_line_for_overlap(line: str) -> str:
-    """Conservative normalization for boundary-overlap comparison.
-
-    Strips trailing whitespace only (line-ending + trailing spaces). Preserves
-    leading indentation and all tokens/comments/identifiers — a different
-    indentation or a single changed token means the lines are NOT the same echo.
-    Deliberately stricter than quality.py's punctuation-stripping normalize.
-    """
-    return line.rstrip()
 
 
-def _boundary_overlap_len(
-    context_lines: list[str], candidate_lines: list[str]
-) -> int:
-    """The largest k for which the final k context lines equal the first k
-    candidate lines (after conservative normalization).
-
-    0 when there is no contiguous overlap. Used to detect the model echoing the
-    file's surrounding context at the start (context before — left boundary) of
-    its resolved_text — a splice-boundary duplicate.
-    """
-    n = min(len(context_lines), len(candidate_lines))
-    for k in range(n, 0, -1):
-        ctx_slice = [_normalize_line_for_overlap(l) for l in context_lines[-k:]]
-        cand_slice = [_normalize_line_for_overlap(l) for l in candidate_lines[:k]]
-        if ctx_slice == cand_slice:
-            return k
-    return 0
 
 
-def _boundary_suffix_overlap_len(
-    candidate_lines: list[str], context_lines: list[str]
-) -> int:
-    """The largest k for which the final k candidate lines equal the first k
-    context lines (after conservative normalization).
-
-    The right-boundary counterpart to :func:`_boundary_overlap_len`: detects the
-    model echoing the file context immediately AFTER the span at the end of its
-    resolved_text. Trailing empty context lines (from the worktree's trailing
-    newline) are skipped so they don't mask a real suffix match.
-    """
-    # Drop trailing empty context lines (the worktree often ends with "\n",
-    # producing a spurious "" that breaks suffix comparison).
-    ctx = [l for l in context_lines if l.strip()] if context_lines else []
-    n = min(len(ctx), len(candidate_lines))
-    for k in range(n, 0, -1):
-        cand_slice = [_normalize_line_for_overlap(l) for l in candidate_lines[-k:]]
-        ctx_slice = [_normalize_line_for_overlap(l) for l in ctx[:k]]
-        if cand_slice == ctx_slice:
-            return k
-    return 0
 
 
-def _boundary_windowed_overlap_len(
-    context_lines: list[str], candidate_lines: list[str]
-) -> int:
-    """The largest k for which the FIRST k candidate lines equal ANY
-    contiguous k-line sub-run of the context window (after conservative
-    normalization).
-
-    S30-170: generalizes :func:`_boundary_overlap_len` beyond flush-adjacency.
-    The strict probe requires the echoed head to abut the span edge (the k
-    context lines ENDING at the edge); cython-0054's echo skipped the flush
-    lines — comments sat directly above the span — so the adjacent probe
-    returned 0 while a real echo sat one line further out. Here the head may
-    match any contiguous sub-run of the K-line window; flush-adjacency is the
-    ``j == len(context) - k`` special case. Longest k wins; first-found j on
-    ties. Still conservative per-line: rstrip-only normalization means an
-    indentation or token difference never matches.
-    """
-    n = min(len(context_lines), len(candidate_lines))
-    for k in range(n, 0, -1):
-        cand_slice = [_normalize_line_for_overlap(l) for l in candidate_lines[:k]]
-        for j in range(len(context_lines) - k + 1):
-            ctx_slice = [
-                _normalize_line_for_overlap(l) for l in context_lines[j:j + k]
-            ]
-            if ctx_slice == cand_slice:
-                return k
-    return 0
 
 
-def _boundary_windowed_suffix_overlap_len(
-    candidate_lines: list[str], context_lines: list[str]
-) -> int:
-    """The largest k for which the LAST k candidate lines equal ANY
-    contiguous k-line sub-run of the context window.
-
-    The right-boundary mirror of :func:`_boundary_windowed_overlap_len`
-    (windowed counterpart to :func:`_boundary_suffix_overlap_len`; empty
-    context lines are skipped for the same spurious-``""`` reason).
-    """
-    ctx = [l for l in context_lines if l.strip()] if context_lines else []
-    n = min(len(ctx), len(candidate_lines))
-    for k in range(n, 0, -1):
-        cand_slice = [_normalize_line_for_overlap(l) for l in candidate_lines[-k:]]
-        for j in range(len(ctx) - k + 1):
-            ctx_slice = [_normalize_line_for_overlap(l) for l in ctx[j:j + k]]
-            if ctx_slice == cand_slice:
-                return k
-    return 0
 
 
-def _overlap_is_actionable(overlap_lines: list[str]) -> bool:
-    """Whether a detected overlap is strong enough to authorize a strip.
-
-    A single duplicated ``}`` or blank line is weak evidence — it could be a
-    legitimate repeated delimiter. Require either ≥2 nonblank lines, or one
-    nontrivial line (contains an identifier — a function/``use``/symbol header,
-    not a bare delimiter). Delimiter-only lines contribute to a multi-line
-    overlap but don't independently authorize a transform.
-    """
-    import re as _re
-    nonblank = [l for l in overlap_lines if l.strip()]
-    if len(nonblank) >= 2:
-        return True
-    if len(nonblank) == 1:
-        # A single line is actionable only if it's nontrivial: it contains an
-        # alphanumeric identifier of length ≥ 2. This distinguishes a real
-        # code line (``fn foo() {``, ``use std::io;``) from a bare delimiter
-        # (``}``, ``};``, ``)``) or punctuation-only line.
-        line = nonblank[0].strip()
-        return bool(_re.search(r"[A-Za-z_][A-Za-z0-9_]+", line))
-    return False
 
 
-def _find_core_line_span(
-    resolved_lines: list[str], core_lines: list[str],
-) -> int:
-    """Line index where the deferred core sits in the resolved text, or -1.
-
-    The structural resolver joins ``[pre_resolved, core_cur, post_resolved]``,
-    so the core sits between the tails. ``core_cur`` (the upstream side of the
-    overlap) may appear several times in the resolved text — a lone ``}``,
-    ``break;``, or blank line recurs in the reconstructed tails. A naive
-    ``str.find``/``replace(.., 1)`` returns the FIRST match, which is often a
-    tail line, not the core.
-
-    We scan for every line range that textually matches ``core_lines`` and
-    return the one closest to the centre of the text — the core is the
-    "middle" element by construction, so the centremost match is the most
-    reliable heuristic when there are several.
-    """
-    n = len(resolved_lines)
-    clen = len(core_lines)
-    if clen == 0 or clen > n:
-        return -1
-    best = -1
-    best_dist = n  # distance from centre; smaller is better
-    centre = n / 2
-    for i in range(n - clen + 1):
-        if resolved_lines[i:i + clen] == core_lines:
-            dist = abs((i + clen / 2) - centre)
-            if dist < best_dist:
-                best_dist = dist
-                best = i
-    return best
 
 
 # ---------------------------------------------------------------------------
 # Edit-pattern extraction + instantiation for the intra-step pattern cache.
 # ---------------------------------------------------------------------------
 
-import re as _re_pat
-
-_TOKEN_RE_PAT = _re_pat.compile(r"[A-Za-z_]\w*|[0-9]+|\s+|[^\sA-Za-z0-9]+")
 
 
-def _tokenize_for_pattern(text: str) -> list[str]:
-    """Tokenize for pattern extraction (Summer's 4-category lossless tokenizer)."""
-    return _TOKEN_RE_PAT.findall(text or "")
 
 
-def _token_category(tok: str) -> str:
-    """Map a token to its structural category for pattern normalization.
-
-    Identifiers → ``IDENT``, numbers → ``NUM``, whitespace → ``WS``,
-    punctuation kept verbatim. Two conflicts with the same structure but
-    different variable names normalize to the same category sequence.
-    """
-    if _re_pat.fullmatch(r"[A-Za-z_]\w*", tok):
-        return "IDENT"
-    if _re_pat.fullmatch(r"[0-9]+", tok):
-        return "NUM"
-    if tok.strip() == "":
-        return "WS"
-    return tok  # punctuation — kept verbatim for anchor matching
 
 
-def _extract_edit_pattern(base: str, resolved: str) -> list[tuple[str, str, str, str]] | None:
-    """Extract a normalized token-level edit pattern from base→resolved.
-
-    Returns a list of ``(base_category_seq, resolved_category_seq, base_raw,
-    op_type)`` tuples — one per non-equal opcode in the token diff — or None
-    when the pattern is empty or too complex (>10 ops).
-
-    * ``base_raw`` carries the raw base tokens for anchor matching.
-    * ``op_type`` is ``"replace"`` (default), ``"insert"``, or ``"delete"``.
-
-    For **insert** opcodes (where nothing was removed from base), the anchor
-    is set to the **next base token after the insertion point** — the token
-    the insertion goes *before*. This lets pure-insertion patterns (e.g.
-    ``Type x;`` → ``Type x{};``, which inserts ``{}`` before ``;``) be
-    instantiated on sibling units. Previously, insert opcodes produced an
-    empty anchor and were silently skipped.
-    """
-    from capybase.diff import line_matcher
-    bt = _tokenize_for_pattern(base)
-    rt = _tokenize_for_pattern(resolved)
-    matcher = line_matcher(bt, rt)
-    pattern: list[tuple[str, str, str, str]] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag == "equal":
-            continue
-        repl_cats = "".join(_token_category(t) for t in rt[j1:j2])
-        if tag == "insert":
-            # Insert: nothing removed from base. Anchor = the base token
-            # right AFTER the insertion point (the token the inserted content
-            # goes before). Critical for nlohmann-0019 shape (insert "{}"
-            # before ";").
-            anchor_tok = bt[i1] if i1 < len(bt) else ""
-            pattern.append(("", repl_cats, anchor_tok, "insert"))
-        elif tag == "delete":
-            base_cats = "".join(_token_category(t) for t in bt[i1:i2])
-            base_raw = "\x00".join(bt[i1:i2])
-            pattern.append((base_cats, "", base_raw, "delete"))
-        else:  # replace
-            base_cats = "".join(_token_category(t) for t in bt[i1:i2])
-            base_raw = "\x00".join(bt[i1:i2])
-            pattern.append((base_cats, repl_cats, base_raw, "replace"))
-    if not pattern or len(pattern) > 10:
-        return None
-    # Length guard: reject when the base or resolved text is too large (the
-    # pattern should be a small local edit, not a whole-file diff). Without
-    # this, a whole-file base (unit.base.text is the entire file for marker
-    # units) produces a few gigantic garbage opcodes that pass the op-count
-    # check but corrupt the output when instantiated.
-    if len(bt) > 200 or len(rt) > 200:
-        return None
-    # Ratio guard: reject extreme size mismatches (>5x) — a 1-line resolution
-    # vs a 200-line base is almost certainly a whole-file-vs-hunk mismatch.
-    if len(bt) > 0 and len(rt) > 0:
-        ratio = max(len(bt), len(rt)) / min(len(bt), len(rt))
-        if ratio > 5:
-            return None
-    return pattern
 
 
-def _instantiate_pattern(
-    base: str, pattern: list,
-) -> str | None:
-    """Apply a normalized edit pattern to a sibling's base text.
-
-    Walks the pattern's ops: for each, finds the raw base anchor in the
-    sibling's tokens. If found unambiguously, applies the edit (replace,
-    insert, or delete). If ambiguous (anchor appears multiple times) or
-    not found, skips the op.
-
-    Supports three op types (4th tuple element; legacy 3-tuples default to
-    ``"replace"``):
-    * ``"replace"``: replace the anchor tokens with the resolved tokens.
-    * ``"insert"``: insert the resolved tokens BEFORE the anchor token.
-    * ``"delete"``: remove the anchor tokens.
-
-    Returns the instantiated resolved text, or None if no ops could be applied.
-    """
-    bt = _tokenize_for_pattern(base)
-    applied = list(bt)
-    any_applied = False
-    for entry in pattern:
-        # Support both 3-tuple (legacy) and 4-tuple patterns.
-        if len(entry) == 4:
-            _base_cats, repl_cats, base_raw, op_type = entry
-        else:
-            _base_cats, repl_cats, base_raw = entry
-            op_type = "replace"
-        anchor_toks = base_raw.split("\x00") if base_raw else []
-        if not anchor_toks:
-            continue
-        idx = _find_subsequence_simple(applied, anchor_toks)
-        if idx < 0:
-            continue
-        # Ambiguity guard: skip if the anchor appears again after the match.
-        next_idx = _find_subsequence_simple(applied[idx + len(anchor_toks):], anchor_toks)
-        if next_idx >= 0:
-            continue
-        if op_type == "delete":
-            del applied[idx:idx + len(anchor_toks)]
-            any_applied = True
-            continue
-        # Build the replacement/insertion tokens from the category sequence.
-        repl_toks = _category_seq_to_tokens(repl_cats, anchor_toks)
-        if repl_toks is None:
-            continue  # can't instantiate — has IDENT/NUM we can't resolve
-        if op_type == "insert":
-            # Insert BEFORE the anchor (don't consume the anchor).
-            applied[idx:idx] = repl_toks
-        else:  # replace
-            applied[idx:idx + len(anchor_toks)] = repl_toks
-        any_applied = True
-    if not any_applied:
-        return None
-    return "".join(applied)
 
 
-def _find_subsequence_simple(haystack: list[str], needle: list[str]) -> int:
-    """Index of the first occurrence of needle in haystack, or -1."""
-    if not needle:
-        return 0
-    n, m = len(haystack), len(needle)
-    if m > n:
-        return -1
-    for i in range(n - m + 1):
-        if haystack[i:i + m] == needle:
-            return i
-    return -1
 
 
-def _category_seq_to_tokens(
-    cats: str, anchor_toks: list[str],
-) -> list[str] | None:
-    """Convert a category sequence back to concrete tokens.
-
-    For literal patterns (punctuation/WS only), the categories ARE the tokens.
-    For IDENT/NUM categories, we can't recover the original identifier —
-    decline (return None) so the caller falls through to the LLM.
-    """
-    # If the pattern contains IDENT or NUM, we can't instantiate it — those
-    # would need the sibling's specific identifier, which we don't know how
-    # to place without full structural matching.
-    if "IDENT" in cats or "NUM" in cats:
-        return None
-    # All-literal pattern: split by WS boundaries. The category string for
-    # literals is the raw text (e.g. "{};" or "&&"). Re-tokenize it to get
-    # the individual tokens.
-    return _tokenize_for_pattern(cats)
 
 
-def _strip_boundary_echo(
-    resolved_text: str,
-    original: str,
-    marker_span: tuple[int, int] | None,
-    language: str | None,
-) -> tuple[str, dict] | None:
-    """Pure core of the boundary-echo strip: detect and remove context-owned
-    lines echoed at the splice boundary of ``resolved_text``.
-
-    Returns ``(stripped_text, diagnostics)`` when an actionable echo is found and
-    the stripped result is brace-balanced (when spliced), else ``None``. The
-    diagnostics dict carries ``variant`` / ``left_overlap`` / ``right_overlap``
-    for causal-attribution journaling.
-
-    Shared by three call sites:
-      - the whole-file repair loop (``_try_boundary_echo_strip``), which runs
-        after a candidate passes per-unit validation but fails whole-file
-        composition;
-      - the per-unit pre-validation pass (``_apply_deterministic_closure``),
-        which runs BEFORE per-unit syntax validation so a wrapping echo that
-        would cause a parse failure is caught before escalation (closing the
-        reachability gap where such echoes previously spun until the retry
-        budget exhausted and escalated);
-      - the unit-gate rescue (``_try_unit_gate_echo_rescue``), which runs
-        AFTER a failed verify for ANY language (S30-170: the closure above is
-        rust/toml-gated, so python echo failures had no deterministic arm) —
-        the trim is a hypothesis the unit verify judges, accepted only on
-        pass.
-
-    S30-170: matching is WINDOWED — the echoed head/tail may equal any
-    contiguous sub-run of the K-line context window, not just the flush
-    lines (cython-0054's echo skipped the flush lines: comments sat directly
-    above the span). Flush-adjacency is the j=len(context)-k special case.
-    """
-    from capybase.verification import _brace_imbalance_line
-    from capybase.adapters.parsers import splice_resolution
-
-    if marker_span is None or not resolved_text.strip():
-        return None
-    start, end = marker_span
-    orig_lines = original.split("\n")
-    resolved_lines = resolved_text.split("\n")
-    K = _BOUNDARY_ECHO_CONTEXT_LINES
-    context_before = orig_lines[max(0, start - K):start] if start > 0 else []
-    context_after = orig_lines[end + 1:end + 1 + K] if end + 1 < len(orig_lines) else []
-
-    left_k = _boundary_windowed_overlap_len(context_before, resolved_lines)
-    right_k = (
-        _boundary_windowed_suffix_overlap_len(resolved_lines, context_after)
-        if context_after else 0
-    )
-
-    left_actionable = left_k > 0 and _overlap_is_actionable(resolved_lines[:left_k])
-    right_actionable = right_k > 0 and _overlap_is_actionable(resolved_lines[-right_k:])
-    # Paired-delimiter exception: a bare closer at the right boundary is
-    # strippable when paired with an actionable left overlap (the closer of the
-    # echoed opener). Mirrors prefix_dedup's strip_last case b.
-    _is_closing_delim = lambda s: s.strip() in ("}", "};", ")", "]", ">", "},")
-    if (not right_actionable and left_actionable and right_k > 0
-            and right_k <= 2
-            and all(_is_closing_delim(l) for l in resolved_lines[-right_k:] if l.strip())):
-        right_actionable = True
-    if not left_actionable and not right_actionable:
-        return None
-
-    def _strip(text: str, lk: int, rk: int) -> str:
-        lines = text.split("\n")
-        if lk > 0:
-            lines = lines[lk:]
-        if rk > 0 and lines:
-            lines = lines[:len(lines) - rk] if rk < len(lines) else []
-        return "\n".join(lines)
-
-    if left_actionable and right_actionable:
-        name, text, lk, rk = "both", _strip(resolved_text, left_k, right_k), left_k, right_k
-    elif left_actionable:
-        name, text, lk, rk = "left", _strip(resolved_text, left_k, 0), left_k, 0
-    else:
-        name, text, lk, rk = "right", _strip(resolved_text, 0, right_k), 0, right_k
-
-    if not text.strip():
-        return None  # empty result remains a failure
-
-    # Safety: the stripped candidate spliced into the file must be brace-balanced.
-    try:
-        spliced = splice_resolution(original, marker_span, text)
-    except Exception:  # noqa: BLE001
-        return None
-    if _brace_imbalance_line(spliced, language) is not None:
-        return None
-
-    return text, {"variant": name, "left_overlap": lk, "right_overlap": rk}
 
 
-def _try_boundary_echo_strip(
-    failures: list,
-    original: str,
-    accepted: list[tuple[ConflictUnit, CandidateResolution]],
-    fault_idx: int,
-    *,
-    verify_fn: Callable[..., object] | None = None,
-) -> tuple[list[tuple[ConflictUnit, CandidateResolution]], dict] | None:
-    """Strip context-owned lines echoed at the splice boundary.
-
-    Generalizes ``_try_deterministic_prefix_dedup`` beyond statement-keyword
-    lines: when the model's ``resolved_text`` begins (or ends) with a run of
-    lines that already exist immediately outside the marker span, the splice
-    produces a duplicate. This detects the overlap by exact line equality at the
-    boundary and trims it from the candidate.
-
-    Examples it catches that prefix_dedup (statement-keyword gated) misses:
-      - a duplicated multi-line ``pub use crate::{...};`` block
-      - a duplicated function header + body fragment
-      - a duplicated closing-brace run (``}\\n}\\n}`` echoed from below the span)
-
-    Safe by construction (the 3rd-reviewer discipline):
-      - removes ONLY text that exists immediately outside the replaced span;
-      - changes ONLY the generated candidate, never retained file context;
-      - is accepted ONLY when the fully composed result is the UNIQUE passing
-        variant among {original, left-stripped, right-stripped, both-stripped};
-      - ambiguous cases (multiple passing variants, or none) return None.
-
-    Returns ``(accepted_list, diagnostics)`` where diagnostics carries the
-    overlap lengths + accepted variant for causal-attribution journaling, or
-    ``None`` to defer to the LLM repair path.
-    """
-    if fault_idx < 0 or fault_idx >= len(accepted):
-        return None
-    unit, old_cand = accepted[fault_idx]
-    resolved_text = old_cand.resolved_text or ""
-    stripped = _strip_boundary_echo(
-        resolved_text, original, unit.marker_span, unit.language,
-    )
-    if stripped is None:
-        return None
-    text, diag = stripped
-
-    # Test hook: when a verify_fn is injected, enforce the unique-pass rule
-    # (the stripped variant must actually pass full validation). In production
-    # we trust the caller's whole-file loop to validate (same as prefix_dedup).
-    trial_cand = old_cand.model_copy(
-        update={"resolved_text": text,
-                "provenance": (old_cand.provenance or "plain_llm") + "+boundary_echo_strip"},
-    )
-    if verify_fn is not None:
-        trial_accepted = list(accepted)
-        trial_accepted[fault_idx] = (unit, trial_cand)
-        try:
-            result = verify_fn(trial_accepted)
-        except Exception:  # noqa: BLE001
-            return None
-        if not getattr(result, "passed", False):
-            return None
-
-    # Keep the unit's marker_span: the echo strip is a CANDIDATE transformation
-    # (removing echoed boundary lines from resolved_text), NOT a whole-file
-    # replacement. Unlike brace_repair (which composes the full spliced file and
-    # thus produces a complete buffer), the stripped resolved_text is still a
-    # FRAGMENT that must be spliced into the original file context. Converting to
-    # whole_file would write the fragment as the entire file (the check-vs-write
-    # mismatch that corrupted sqlite-history-0001: a 282-byte fragment written as
-    # an 11K-char file). The splice composes the stripped text with the
-    # surrounding original context correctly when marker_span is preserved.
-    result = [(unit, trial_cand)]
-    diagnostics = {"mechanism": "boundary_echo_strip", **diag}
-    return result, diagnostics
 
 
-def _extract_alternates(
-    outcome: UnitOutcome,
-) -> tuple[list[CandidateResolution], dict | None]:
-    """Extract losing cluster representatives + consensus stats from an outcome.
 
-    When self-consistency was used and the unit escalated, the consensus
-    report carries multiple clusters. The winner is already shown as the best
-    candidate; the losers (other cluster representatives) are returned as
-    alternates for the side-by-side review bundle. Returns ([], None) when
-    no consensus was computed (single-sample or missing).
-    """
-    rep = outcome.consensus
-    if rep is None:
-        return [], None
-    alternates = []
-    clusters = getattr(rep, "clusters", [])
-    for i, cl in enumerate(clusters):
-        if i == 0:
-            continue  # winner is already the best candidate
-        rep_cand = getattr(cl, "representative", None)
-        if rep_cand is not None and rep_cand.resolved_text:
-            alternates.append(rep_cand)
-    consensus = {
-        "entropy": getattr(rep, "entropy", None),
-        "agreement_score": getattr(rep, "agreement_score", None),
-        "cluster_count": getattr(rep, "cluster_count", None),
-    }
-    return alternates, consensus
 
 
 def _apply_model_profile(config: Config, repo_root: Path, journal: Journal) -> Config:
@@ -7753,123 +6456,8 @@ def _reconstruct_calibration(config: Config) -> "object | None":
         return None
 
 
-def _categorize_failure_mode(accepted, outcome) -> str:
-    """Derive a categorical failure-mode from the accepted/last candidate + outcome.
-
-    Used by the telemetry layer (feedback §5.1 ``failure_mode``) so future
-    online-adaptation rules can target specific failure types (e.g., switch
-    layout when json_escape spikes, increase samples when wrong_merge spikes).
-    Returns ``""`` for accepted outcomes (no failure).
-
-    Modes:
-    - ``""`` — accepted (no failure).
-    - ``json_escape`` — the repair tier salvaged malformed JSON (parse_warnings
-      contain "salvaged via json-repair").
-    - ``no_parse`` — failure_kind == "parse_failed" (no resolved_text extracted).
-    - ``timeout`` — failure_kind == "truncated" or "request_failed".
-    - ``model_refusal`` — failure_kind == "model_refusal" (needs_human).
-    - ``wrong_merge`` — parsed but validation flagged hard failures (markers,
-      brace imbalance, dropped intent).
-    - ``escalated`` — escalated with no specific category.
-    """
-    # Accepted → no failure.
-    if accepted is not None and not getattr(accepted, "needs_human", False):
-        # Even accepted candidates can have had repair-tier salvage; surface that.
-        warnings = getattr(accepted, "parse_warnings", None) or []
-        if any("salvaged via json-repair" in w for w in warnings):
-            return "json_escape"
-        return ""
-
-    # Escalated or rejected — categorize the failure.
-    cand = accepted if accepted is not None else (
-        outcome.attempts[-1] if getattr(outcome, "attempts", None) else None
-    )
-    if cand is None:
-        return "escalated"
-
-    fk = getattr(cand, "failure_kind", "") or ""
-    if fk == "parse_failed":
-        return "no_parse"
-    if fk in ("truncated", "request_failed"):
-        return "timeout"
-    if fk == "model_refusal":
-        return "model_refusal"
-
-    # Parsed but validation flagged hard failures.
-    validation = getattr(outcome, "validation", None)
-    if validation is not None:
-        hard = getattr(validation, "hard_failures", None)
-        if hard:
-            return "wrong_merge"
-
-    warnings = getattr(cand, "parse_warnings", None) or []
-    if any("salvaged via json-repair" in w for w in warnings):
-        return "json_escape"
-
-    return "escalated"
 
 
-def _has_undeclared_side_local_identifier(
-    candidate: str, base: str, current: str, replayed: str,
-) -> str | None:
-    """Detect an identifier used in the sbcr candidate but not declared in it,
-    where the identifier appears in exactly ONE side's text.
-
-    Catches the clickhouse-0041 defect: sbcr interleaved a ``return suffix...``
-    from replayed into a candidate where ``suffix`` was never declared
-    (replayed's declaration was in a part the interleave dropped).
-
-    Conservative: only checks identifiers used in ``return``/``throw``/
-    ``break``/``continue`` statements — the stacking zone where sbcr is most
-    likely to introduce side-local variables. An identifier is "declared" if
-    it appears as a C/C++ declaration (``type name`` pattern) earlier in the
-    candidate, or if it appears 3+ times (likely a parameter or member).
-
-    Returns the undeclared identifier name, or None.
-    """
-    import re as _re
-    from collections import Counter as _Counter
-    if not candidate:
-        return None
-    _term_re = _re.compile(
-        r"^\s*(return|throw|break|continue)\s+(.+?);", _re.MULTILINE
-    )
-    _ident_re = _re.compile(r"[A-Za-z_]\w*")
-    _decl_re = _re.compile(
-        r"\b(?:int|long|short|char|bool|float|double|void|auto|const|unsigned|"
-        r"signed|std::\w+|"
-        # User-defined types: require either a capital letter (CamelCase
-        # types like Foo, MyType), underscore prefix (_t types),
-        # or a known lowercase typedef pattern (size_t, uint32_t, int64_t).
-        # This excludes C/C++ control keywords (return, if, while, etc.)
-        # which start lowercase and would wrongly match as type names.
-        r"[A-Z_][A-Za-z_]\w*|"
-        r"(?:size|u?int\d*|u?char|ssize|off|pid|mode|dev|time|clock)_t)"
-        r"\s*[*&]*\s*([a-z_]\w*)\s*[=;,]"
-    )
-    declared = set(_decl_re.findall(candidate))
-    all_cand_ids = _ident_re.findall(candidate)
-    id_counts = _Counter(all_cand_ids)
-    frequent = {ident for ident, cnt in id_counts.items() if cnt >= 3}
-    declared |= frequent
-
-    _reserved = frozenset({
-        "true", "false", "nullptr", "NULL", "0", "1", "this", "self",
-    })
-    for m in _term_re.finditer(candidate):
-        expr = m.group(2)
-        for ident in _ident_re.findall(expr):
-            if ident in _reserved or ident in declared:
-                continue
-            in_base = ident in base
-            in_cur = ident in current
-            in_rep = ident in replayed
-            side_count = sum([in_base, in_cur, in_rep])
-            # Only flag if it's in exactly one side and NOT in base — it's a
-            # side-local variable whose declaration context was likely dropped.
-            if side_count == 1 and not in_base:
-                return ident
-    return None
 
 
 def _run_shadows(orch, fabric, decision) -> None:
