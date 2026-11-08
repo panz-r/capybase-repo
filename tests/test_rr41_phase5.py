@@ -299,3 +299,31 @@ def test_rr41_34_distribution_caps_state_their_flag():
     assert '"move_edit_total"' in src       # the true total rides
     fsrc = (REPO / "scripts/attribution_funnel.py").read_text()
     assert "[:5]" not in fsrc               # every intake cap is gone
+
+
+def test_rr40_39_40_extension_iv_leftovers():
+    """REPORT-28 Extension IV's two unfixed findings, landed with the
+    round. RR40-39: the prompt profile STRICT door's bool wall stopped
+    one type short of the coercion family — int() also accepts floats
+    and numeric strings, and a hand-edited profile's 2.5 silently
+    became 2 against the door's own law (an invalid axis RAISES naming
+    the axis, never a silent fallback). RR40-40: numeric.positive_int
+    truncated a fractional float to a NON-POSITIVE int (0.5 -> 0)
+    crossing a wall that documents positive-integer semantics (RF-837:
+    the value must be exactly representable; a JSON 2048.0 loads)."""
+    from capybase.numeric import positive_int
+    from capybase.prompt_profile import PromptProfile
+    assert positive_int(2048.0) == 2048
+    assert positive_int(0.5) is None
+    assert positive_int(1.5) is None
+    assert positive_int(True) is None
+    assert positive_int("8") is None
+    assert positive_int(4) == 4
+    for bad in (2.5, "3", True):
+        try:
+            PromptProfile.from_dict({"example_limit": bad})
+        except ValueError as e:
+            assert "example_limit" in str(e), e
+        else:
+            raise AssertionError(f"accepted {bad!r}")
+    assert PromptProfile.from_dict({"example_limit": 3}).example_limit == 3

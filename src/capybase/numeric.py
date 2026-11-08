@@ -26,6 +26,12 @@ def positive_int(value) -> "int | None":
         return None
     if isinstance(value, float) and not math.isfinite(value):
         return None
+    # RR40-40 (RF-837): a FRACTIONAL float truncated to a NON-POSITIVE
+    # int (0.5 -> 0) crossed a wall that documents positive-integer
+    # semantics; an integral float (2048.0) still loads — the value
+    # must be exactly representable
+    if int(value) != value:
+        return None
     if value <= 0:
         return None
     return int(value)

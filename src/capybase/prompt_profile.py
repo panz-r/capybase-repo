@@ -379,6 +379,16 @@ class PromptProfile:
             if isinstance(raw_limit, bool):
                 raise ValueError(
                     "booleans are not valid integer limits")
+            # RR40-39: the bool wall stopped one type short of the
+            # coercion family — int() also accepts floats and numeric
+            # strings, and a hand-edited profile's 2.5 silently became
+            # 2, a quoted "3" became 3, against this door's own law
+            # ("an invalid axis value RAISES naming the axis — never a
+            # silent fallback"). The value must BE an exact integer.
+            if not isinstance(raw_limit, int):
+                raise ValueError(
+                    "example_limit must be an integer, got "
+                    f"{type(raw_limit).__name__}")
             example_limit = int(raw_limit)
         except (TypeError, ValueError):
             raise ValueError(
