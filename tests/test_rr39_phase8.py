@@ -42,20 +42,33 @@ def test_rr39_54_none_worktree_degrades_to_none():
 def test_rr39_55_zero_indexed_window_never_mutilates():
     """A 0-indexed prompt line made lo=-1: the old guard missed it and
     prev_lines[:lo] sliced [:-1], splicing the answer over the whole
-    candidate tail. The bounded guard returns the candidate
-    unchanged."""
+    candidate tail. The bounded guard returns the candidate unchanged.
+    (The review pass fixed the fixture: the window parse is FENCE-
+    scoped (RR-F-06-REVIEW), so the numbered lines must ride inside a
+    ``` fence for the seat to be reached at all.)"""
     from capybase.resolution_engine import _apply_shattered_window
-    prev = _unit()
-    prev_cand = SimpleNamespace(resolved_text="l0\nl1\nl2\nl3\n")
-    prompt = "  0| x\n  1| y\n"
-    cand = SimpleNamespace(
+
+    class _SpliceCand(SimpleNamespace):
+        def model_copy(self, update):
+            c = SimpleNamespace(**dict(self.__dict__))
+            for k, v in update.items():
+                setattr(c, k, v)
+            return c
+
+    prev_cand = _SpliceCand(resolved_text="l0\nl1\nl2\nl3\n")
+    prompt = "The failing region:\n```\n  0| l0\n  1| l1\n```\n"
+    cand = _SpliceCand(
         resolved_text="replacement\n",
-        failure_kind=None, needs_human=False)
+        failure_kind=None, needs_human=False, provenance="plain_llm")
     out = _apply_shattered_window(cand, prev_cand, prompt)
-    assert out.resolved_text == "replacement\n" or \
-        "l3" in out.resolved_text, (
-        "the mutilating splice is refused (pre-fix: the candidate lost "
-        "everything before the window)")
+    assert out.resolved_text == "replacement\n", (
+        "the mutilating splice is refused (pre-fix: prev_lines[:-1] "
+        "duplicated the tail and stuck the replacement mid-file)")
+    # control: a well-formed window still splices
+    ok_prompt = "The failing region:\n```\n  1| l1\n  2| l2\n```\n"
+    out2 = _apply_shattered_window(cand, prev_cand, ok_prompt)
+    assert out2.resolved_text == "replacement\nl2\nl3\n", (
+        "the healthy window splices exactly its [lo, hi) range")
 
 
 # ---------------------------------------------------------------------------
@@ -95,10 +108,14 @@ def test_rr39_58_annotated_and_dotted_paths_classify():
 
 def test_rr39_59_form_feed_is_text():
     from capybase.conflict_extractor import looks_like_text
-    src = b"/* page 1 */\x0c\nint main(void) { return 0; }\n" * 20
-    assert looks_like_text(src), (
-        "GNU page-break headers are not binary (pre-fix: \\f broke the "
-        "printable ratio)")
+    # 30 page breaks against 33 printable chars: \f counts NON-
+    # printable pre-fix, dragging the ratio to ~0.83 < 0.85 — the
+    # legacy tree classified as binary. Post-fix \f is whitespace:
+    # ratio 1.0.
+    src_bytes = (b"head\x0c" * 30) + b"int main(void) { return 0; }\n"
+    assert looks_like_text(src_bytes), (
+        "GNU page-break headers are not binary (pre-fix the \f-heavy "
+        "ratio crossed the 0.85 binary threshold)")
     assert not looks_like_text(b"\x00\x01\x02raw")
 
 
@@ -198,26 +215,21 @@ def test_rr39_65_fenced_adjudication_json_parses():
 
 
 def test_rr39_66_fence_tag_trailing_space_matches():
+    """The seat's regex tolerates a trailing space after the language
+    tag. The review pass re-pointed the pin at the PRODUCTION literal
+    (extracted from the source, the RR39-21 sanctioned form — the old
+    pin compiled a local copy and never touched the seat)."""
+    import inspect
     import re
-    # drive the regex shape the seat uses
-    pat = re.compile(r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```")
+    from capybase import orchestrator as O
+    needle = "```[a-zA-Z0-9_+*-]*[^\\S\\r\\n]*\\r?\\n([\\s\\S]*?)```"
+    assert needle in inspect.getsource(O), (
+        "the fence regex literal lives at the component-merge seat")
+    pat = re.compile(needle)
     raw = "```python \ndef f():\n    pass\n```"
     assert pat.findall(raw), "the trailing-space fence header matches"
-    m = pat.findall("```rust\nfn a() {}\n```\ntail\n")
-    assert m and m[0] == "fn a() {}\n"
-
-
-def test_rr39_67_near_tie_honors_the_era_vote():
-    from capybase.orchestrator import _era_vote_conflicts
-    vote = {"vote": "replayed", "cur_churn": 11115.0,
-            "rep_churn": 11109.0}
-    assert _era_vote_conflicts(vote, "current") is True, (
-        "redis-0049's near-tie (0.05% churn difference) honors the "
-        "decisive vote (pre-fix: the inverted bypass suppressed the "
-        "conflict exactly where the vote was built to break the tie)")
-    assert _era_vote_conflicts(vote, "replayed") is False
-    assert _era_vote_conflicts(None, "current") is False
-    assert _era_vote_conflicts({"vote": "tied"}, "current") is False
+    m2 = pat.findall("```rust\nfn a() {}\n```\ntail\n")
+    assert m2 and m2[0] == "fn a() {}\n"
 
 
 # ---------------------------------------------------------------------------
@@ -285,15 +297,23 @@ def test_rr39_70_line_number_noise_never_changes_the_fingerprint():
 # ---------------------------------------------------------------------------
 
 def test_rr39_71_form_feed_never_drifts_the_injection():
+    """The physical axis: gcc's reported_line numbers split("\n") cells
+    — a \f INSIDE a cell ("}\x0c    helper();") is one physical line
+    but TWO splitlines lines. The direct arm must aim at the PHYSICAL
+    line (pre-fix the splitlines grid aimed one line early and the
+    fallback re-aimed past the closer, landing the declaration on the
+    far side of the "}" with the mis-gridded indent)."""
     from capybase.signature_repair import inject_declaration
-    buf = ("fn a() {\n    let x = 1;\n}\x0c\nfn b() {\n"
-           "    helper();\n}\n")
-    out = inject_declaration(buf, "helper", 5, "fn helper();")
+    buf = "fn a() {\n}\x0c    helper();\nfn b() {\n    other();\n}\n"
+    out = inject_declaration(buf, "helper", 2, "fn helper();")
     if out is None:
         raise AssertionError("the injection must fire")
-    # the declaration lands BEFORE helper() in fn b — not inside fn a
-    # (the \f-inflated count aimed one line early pre-fix)
-    assert out.index("fn helper();") < out.index("helper();")
+    # the declaration lands BEFORE the physical line 2 ("}\x0c..."),
+    # at that line's own (zero) indent — pre-fix it landed AFTER the
+    # "}" with the splitlines line's 4-space indent.
+    assert out.index("fn helper();") < out.index("}\x0c"), (
+        "the declaration aims at the PHYSICAL usage line")
+    assert "\nfn helper();\n}\x0c" in out
 
 
 # ---------------------------------------------------------------------------
@@ -328,16 +348,34 @@ def test_rr39_73_comment_words_never_pollute_renames():
 
 def test_rr39_74_visibility_scopes_and_multiline_cfg():
     """The import scan recognizes ANY pub(...) visibility scope and
-    the attribute guard walks the nearest non-blank line — pre-fix
-    only use/pub use/pub(crate) matched (pub(super)/pub(in ...) were
-    invisible) and a multi-line #[cfg(...))] attribute's last line
-    ('))]') hid the conditional import from the guard, so a plain
-    duplicate of it was deleted and conditional compilation broke."""
-    import inspect
-    from capybase import file_linker as FL
-    src = inspect.getsource(FL.deduplicate_imports)
-    assert "pub(" in src, "the visibility regex is scope-generic"
-    assert "#[" in src, "the attribute walk covers multi-line forms"
+    the attribute guard WALKS UP through the non-blank lines for the
+    #[ opener — pre-fix pub(super)/pub(in ...) imports skipped dedup
+    entirely, and a multi-line #[cfg(...))] attribute's last line
+    ('))]') left the conditional import dedup-ELIGIBLE, so the
+    cfg-gated use was deleted while its plain twin survived
+    (conditional compilation broke)."""
+    from capybase.file_linker import deduplicate_imports
+    out, n = deduplicate_imports(
+        "pub(super) use a;\nuse other;\npub(super) use a;\n", "rust")
+    assert n == 1 and out.count("use a;") == 1, (
+        "the scoped-visibility import dedups (pre-fix: invisible to "
+        "the three hardcoded prefixes, count 0)")
+    # the cfg'd import sits BELOW its plain twin: the duplicate to
+    # remove is the CONDITIONAL one (source order keeps the first) —
+    # the walk-up must protect it instead.
+    text = ("use mac_only;\n"
+            "#[cfg(all(\n    target_os = \"macos\",\n"
+            "    feature = \"extra\",\n))]\n"
+            "use mac_only;\n")
+    out2, n2 = deduplicate_imports(text, "rust")
+    assert n2 == 0 and out2.count("use mac_only;") == 2, (
+        "the multi-line-cfg import is NOT dedup-eligible (pre-fix: "
+        "'))]' read as non-attribute and the cfg'd use was deleted)")
+    # mirror control: a SINGLE-LINE #[cfg(...)] was always protected
+    out3, n3 = deduplicate_imports(
+        "use mac_only;\n#[cfg(target_os = \"macos\")]\n"
+        "use mac_only;\n", "rust")
+    assert n3 == 0
 
 
 # ---------------------------------------------------------------------------

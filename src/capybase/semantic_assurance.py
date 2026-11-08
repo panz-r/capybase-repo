@@ -101,14 +101,14 @@ class BehaviorVector:
     #: exactly these between semantically identical observations, so
     #: the raw hash flagged valid candidates as behavior-changing.
     _VOLATILE_RE = re.compile(
-        r":\d+(?::\d+)?:?"          # file:line[:col] positions
-        r"|0x[0-9a-fA-F]+"            # hex pointers
+        r"[\w./\\ -]+\.[A-Za-z]{1,8}:\d+(?::\d+)?"  # path:line[:col]
+        r"|:\d+:\d+"                 # bare line:col pairs
+        r"|0x[0-9a-fA-F]+"            # hex pointers (the 0x7f leg was
         r"|/tmp/[\w./-]+"            # tempdir paths
-        r"|\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?\b"  # timestamps
-        r"|\b0x7f[0-9a-fA-F]{6,}\b")
+        r"|\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?\b")  # timestamps
 
     def fingerprint(self) -> str:
-        scrub = self._VOLATILE_RE.sub("<vol>", 
+        scrub = self._VOLATILE_RE.sub("<vol>",
                                        f"{self.stdout}\x00{self.stderr}")
         blob = f"{self.exit_code}\x00{self.timed_out}\x00" \
                f"{scrub}\x00{self.exception_class}"

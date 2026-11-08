@@ -4232,10 +4232,10 @@ def parse_plans(text: str) -> list[dict] | None:
     return cleaned
 
 
-    # RR39-31: the critic sees the EXPANDED sides — the
-    # factored rendering's @An reference lines are not code,
-    # and the coverage ratios fed from these sides would run
-    # on non-code reference text.
+# RR39-31: the critic sees the EXPANDED sides — the
+# factored rendering's @An reference lines are not code,
+# and the coverage ratios fed from these sides would run
+# on non-code reference text.
 def build_verifier_prompt(
     unit: ConflictUnit,
     candidate: CandidateResolution,
@@ -4489,10 +4489,10 @@ def _deterministic_assertion_block(dp: DeterministicPreservation | None) -> str:
     return "\n".join(lines) + "\n"
 
 
-    # RR39-31: the critic sees the EXPANDED sides — the
-    # factored rendering's @An reference lines are not code,
-    # and the coverage ratios fed from these sides would run
-    # on non-code reference text.
+# RR39-31: the critic sees the EXPANDED sides — the
+# factored rendering's @An reference lines are not code,
+# and the coverage ratios fed from these sides would run
+# on non-code reference text.
 def build_verifier_reassessment_prompt(
     unit: ConflictUnit,
     candidate: CandidateResolution,
@@ -4549,10 +4549,10 @@ absent or corrupted in the resolution). If you cannot point to specific text
 """
 
 
-    # RR39-31: the critic sees the EXPANDED sides — the
-    # factored rendering's @An reference lines are not code,
-    # and the coverage ratios fed from these sides would run
-    # on non-code reference text.
+# RR39-31: the critic sees the EXPANDED sides — the
+# factored rendering's @An reference lines are not code,
+# and the coverage ratios fed from these sides would run
+# on non-code reference text.
 def build_verifier_prompt_conflict(
     unit: ConflictUnit,
     candidate: CandidateResolution,
@@ -5576,14 +5576,15 @@ class ResolutionEngine:
                 # span) supplies its opener: walk the composite — an
                 # imbalance that VANISHES with the pre-context is the
                 # invited shape, never repaired.
-                _span = getattr(unit, "marker_span", None)
-                _pre = ""
-                if _span is not None:
-                    _pre_lines = (unit.original_worktree_text
-                                  or "").split("\n")
-                    _pre = "\n".join(_pre_lines[:_span[0]]) + "\n"
+                # RR39-18 carry: the seam context rides the module's
+                # canonical helper — the whole-file repair path
+                # SPLICES INTO THE ASSEMBLED BUFFER (S28-234 gap 2),
+                # so the closer's opener may live beyond the worktree
+                # prefix; the inline re-derivation missed exactly that
+                # path and duplicated the law _seam_scan_text owns.
                 if _delimiter_imbalance_line(
-                        _pre + cand.resolved_text, _lang) is None:
+                        _seam_scan_text(unit, cand.resolved_text),
+                        _lang) is None:
                     pass  # the seam supplies the opener — D1's shape
                 else:
                     _repaired = _try_repair_delimiter(
@@ -5802,7 +5803,27 @@ class ResolutionEngine:
         # to apply against the previous attempt. In edit mode the resolved_text
         # is empty until the edits are applied.
         if has_edits:
-            cand._repair_edits = list(data.get("edits") or [])
+            # RR39-24 carry: the wire-intake type law holds for EVERY
+            # model-JSON list field — `edits` rode a bare list() one
+            # screen below the rationale fix ("edits": 3 crashed
+            # list(3) out of the constructor, aborting the unit; a
+            # bare string split into CHARACTERS and rode the repair
+            # path). The sibling's law: a list keeps its items
+            # (stringified), a scalar is its one-item list, null and
+            # absent read as none.
+            _edits_v = data.get("edits")
+            if isinstance(_edits_v, list):
+                # real edits are {search, replace} dicts — kept whole;
+                # scalar items stringify (they will miss application
+                # and the full-mode fallback judges them)
+                cand._repair_edits = [
+                    e if isinstance(e, dict) else str(e) for e in _edits_v]
+            elif _edits_v is None:
+                cand._repair_edits = []
+            else:
+                warnings.append("edits: non-list scalar kept as its "
+                                "one-item list")
+                cand._repair_edits = [str(_edits_v)]
         return cand
 
 

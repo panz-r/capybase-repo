@@ -7324,8 +7324,15 @@ def _run_shell_tree(
     import signal
     import selectors
     import time as _rst_time
+    # RR39-09 carry (the review pass): the candidate-build shell tree
+    # executes the CANDIDATE's own configure/Makefile — a build script
+    # reading stdin parked the unbounded build on the terminal
+    # forever (the exact mechanism the round walled at the four LSP
+    # runners, one module over). Every subprocess this module spawns
+    # reads from nowhere.
     proc = subprocess.Popen(
         cmd, shell=True, cwd=cwd, env=env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False,
         start_new_session=True,
     )
@@ -7458,9 +7465,12 @@ def _cc_include_resolution_failure(stderr: str) -> bool:
 
     ``fatal error: foo.h: No such file or directory`` means the adapted
     flags didn't resolve includes (wrong cwd/relative -I) — the check
-    mis-ran, not the code failed. Callers should treat this as
-    "check unavailable" (fall through to the build branch), never as a
-    syntax verdict; otherwise a mis-adapted database becomes a new
+    mis-ran, not the code failed. Callers treat this as
+    "check unavailable" (fall through to the build branch) — EXCEPT
+    the merge-introduced subset (RR39-04): a header whose name the
+    candidate's own diff added cannot be a mis-adaptation artifact,
+    and that shape IS a syntax verdict; otherwise a mis-adapted
+    database becomes a new
     poisoned-failure source.
     """
     return "fatal error:" in (stderr or "") and (
@@ -7568,7 +7578,8 @@ def _try_compile_commands(
 
     Returns ``(True/False, message)`` if the compile ran, or ``None`` if no
     compile_commands.json entry was found — or the adapted command couldn't
-    resolve its includes (treated as check-unavailable, not a failure).
+    resolve its includes (check-unavailable — unless the candidate's
+    own diff introduced the header: RR39-04 treats that as a verdict).
 
     Replaces the source path in the compile command with a temp file
     containing ``source_text``, runs with ``-fsyntax-only`` (skip linking).
@@ -8927,6 +8938,7 @@ class VerificationEngine:
         # s27-72 UNKNOWN contract: a vanished oracle is neither a
         # pass nor a fail.
         _cc_syntax_unknown = False
+        _rs_syntax_unknown = False   # RR39-22: the rust face
         if language == "python":
             syntax_checked = True
             # No-worse-than-before delta (#7): compare the candidate's py_compile
@@ -9012,7 +9024,7 @@ class VerificationEngine:
                 # Loose .rs (no Cargo.toml) or cargo absent: standalone rustc is
                 # the only option and is correct here (no crate paths to resolve).
                 rustc = _resolve(self.config.rustc_path)
-                syntax_unknown = False
+                _rs_syntax_unknown = False
                 rust_compile_ms = None
                 if rustc is not None:
                     syntax_checked = True
@@ -9028,14 +9040,14 @@ class VerificationEngine:
                     except FileNotFoundError:
                         ok = True  # tool vanished between resolve & run → skip
                         msg = "rustc not available; syntax not checked"
-                        syntax_unknown = True  # UNKNOWN is not pass (P3-slice)
+                        _rs_syntax_unknown = True  # UNKNOWN is not pass (P3-slice)
                     finally:
                         rust_compile_ms = int(
                             (_ev_time.perf_counter() - _ev_t0) * 1000)
                     if "not checked" in (msg or ""):
                             # _compile_rust's own undecidable-location
                             # paths — UNKNOWN is not pass.
-                            syntax_unknown = True
+                            _rs_syntax_unknown = True
                     # E2 (sprint-23): include_str!/include_bytes! resolve
                     # relative to the ORIGINAL file's directory; a temp-copy
                     # compile cannot see them (axum-0005/0033: include_str'd
@@ -9047,7 +9059,7 @@ class VerificationEngine:
                         ok = True
                         msg = ("rustc standalone: include_str/include_bytes "
                                "undecidable from a temp copy; not checked")
-                        syntax_unknown = True  # location-undecidable
+                        _rs_syntax_unknown = True  # location-undecidable
                     # Standalone rustc on a loose .rs can't resolve crate::
                     # / super:: paths (no Cargo.toml context), so it FALSE-
                     # POSITIVES on E0432/E0433 for any correct file that does
@@ -9095,7 +9107,7 @@ class VerificationEngine:
                     features["syntax_tool"] = _tool_version(rustc)
                 if rust_compile_ms is not None:
                     features["syntax_duration_ms"] = rust_compile_ms
-                if syntax_unknown:
+                if _rs_syntax_unknown:
                     # UNKNOWN is not pass: the oracle never produced a
                     # verdict. syntax_passed is ABSENT (not True) — consumers
                     # withhold credit; risk adds the unknown bump explicitly.
@@ -10052,11 +10064,15 @@ class VerificationEngine:
             features.pop("syntax_passed", None)
             if "syntax_outcome" not in features:
                 features["syntax_outcome"] = "unknown"
-        elif not _cc_syntax_unknown:
+        elif not (_cc_syntax_unknown or _rs_syntax_unknown):
             # RR39-22: the s27-72 pop above must be FINAL — this
             # setdefault re-stamped syntax_passed=True over the
             # UNKNOWN contract every vanished-oracle path had just
             # recorded (an oracle that never ran certified the parse).
+            # The review pass armed the RUST face too: the loose-rustc
+            # vanish/undecidable arms recorded the same UNKNOWN
+            # contract through a branch-local flag this tail never
+            # read — the exact fail-open shape, one branch over.
             features.setdefault("syntax_passed", syntax_ok)
 
         # S30-151a: THE REPAIR-DAMAGE REVERT — the R1 doctrine's missing
@@ -10258,6 +10274,11 @@ class VerificationEngine:
         # legal shapes the demote comments declare must not block.
         # Phase A's boundary already routes by severity; Phase B's
         # boundary now does too — warnings ride for the risk engine.
+        # DELIBERATE EXCEPTION (the RR39-03 calibration): the two
+        # shadow-tests legs keep severity="error" — the shadow oracle
+        # is the ONE acceptance consumer of its verdict; demoting it
+        # would disarm the only gate on the compiling-but-wrong merge
+        # (see the legs' own notes and the phase-1 control pin).
         _soft = [f for f in hard if f.severity != "error"]
         hard = [f for f in hard if f.severity == "error"]
         passed = len(hard) == 0
@@ -11051,7 +11072,8 @@ class VerificationEngine:
                 proc = subprocess.run(
                     ["python3", "-m", "pytest", target, "-q"],
                     capture_output=True,
-                    text=True,
+                    stdin=subprocess.DEVNULL,  # RR39-09 carry: candidate
+                    text=True,                 # code never reads stdin
                     timeout=120,
                     cwd=repo_root,
                 )

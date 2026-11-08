@@ -358,8 +358,17 @@ class OpenAICompatibleClient:
                 f"LLM request exceeded hard deadline "
                 f"({self.config.generation_timeout_seconds}s); aborting stalled connection"
             )
-        if isinstance(got, Exception):
-            raise RuntimeError(f"LLM request failed: {got}") from got
+        # RR39-79 carry (the review pass): the worker tunnels EVERY
+        # BaseException — a KeyboardInterrupt/SystemExit/the class's
+        # own Interrupted is NOT an Exception, and the old
+        # isinstance(got, Exception) test RETURNED it to complete()
+        # as if it were the reader's result (a fake LLMResponse, the
+        # interrupt swallowed — both the retry docstring's and the
+        # Interrupted docstring's pinned law broken).
+        if isinstance(got, BaseException):
+            if isinstance(got, Exception):
+                raise RuntimeError(f"LLM request failed: {got}") from got
+            raise got
         return got
 
     def complete_many(

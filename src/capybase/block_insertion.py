@@ -184,9 +184,17 @@ def propose_block_insertion(
         # imbalance gate — a valid insertion refused; where the
         # surrounding context happens to rebalance, APPLIED with
         # a doubled closer).
-        _masked_block = _mask_strings_and_comments(
-            "\n".join(other_lines[block_start:block_end + 1]),
-            language=language or None)
+        # RR39-92 (the review pass closes the residual): the mask runs
+        # over the WHOLE other side, then the block span is sliced —
+        # a block STARTING on the continuation lines of a comment
+        # opened BEFORE the span lost its opener under the slice-only
+        # join, and the interior braces counted as code again.
+        # splitlines on the masked text aligns 1:1 with other_lines
+        # (the masker is length-preserving and keeps every \f/\r).
+        _masked_other = _mask_strings_and_comments(
+            other_side_text, language=language or None).splitlines()
+        _masked_span = _masked_other[block_start:block_end + 1]
+        _masked_block = "\n".join(_masked_span)
         _net = _masked_block.count("{") - _masked_block.count("}")
         while (_net > 0 and block_end + 1 < len(other_lines)
                and _cc2(other_lines[block_end + 1]) == "formatting"

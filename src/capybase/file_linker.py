@@ -116,17 +116,39 @@ def deduplicate_imports(
         # compilation).
         _use_re = _fl_re.compile(
             r"^(?:pub(?:\([^)]*\))?\s+)?use\s")
+        # RR39-74: the item-level lines that END an attribute walk —
+        # anything else non-blank above a use is attribute or doc
+        # material riding the same stack.
+        _ITEM_START_RE = _fl_re.compile(
+            r"^(?:pub(?:\([^)]*\))?\s+)?(?:use\b|fn\b|struct\b|enum\b"
+            r"|mod\b|impl\b|trait\b|type\b|const\b|static\b|unsafe\b"
+            r"|extern\b|async\b|macro_rules!|}\s*;?\s*$)")
         for i, ln in enumerate(lines):
             s = ln.strip()
             if _use_re.match(s):
+                # RR39-74: the guard walks UP through the non-blank
+                # lines for the attribute OPENING — a multi-line
+                # #[cfg(...))] attribute's last line is "))]", which
+                # does not start with "#["; the nearest-line-only form
+                # left the conditional import dedup-eligible and the
+                # CONDITIONAL one was deleted while its plain
+                # duplicate survived (conditional compilation broke).
+                # The walk continues over attribute/doc-comment
+                # material and stops at the first item-level code
+                # line; bounded so a malformed region can't scan the
+                # whole file.
                 _attr_above = False
+                _walked = 0
                 for k in range(i - 1, -1, -1):
                     _pk = lines[k].strip()
                     if not _pk:
                         continue
                     if _pk.startswith("#[") or _pk.startswith("#!["):
                         _attr_above = True
-                    break  # only the nearest non-blank line decides
+                        break
+                    if _ITEM_START_RE.match(_pk) or _walked >= 8:
+                        break   # item-level code: this stack is not
+                    _walked += 1  # the import's; stop the walk
                 if (depth == 0
                         and not _attr_above
                         and brackets_balanced(ln.rstrip("\n"))):

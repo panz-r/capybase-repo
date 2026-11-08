@@ -196,9 +196,15 @@ _PYTEST_LOCK_RE = re.compile(
 #: collection lines are NOT a completion signal (the run never
 #: finished — exactly the lock shape RR23-01 pins), while rustc's
 #: ``error[...]:`` lines ARE (a compile failure completed).
+# The review pass anchors the banner on a DIGIT and drops bare
+# "error": pytest's own `=== ERRORS ===` section header matched
+# ("errors" contains "error") and a collection-ABORTED run prints
+# `=== 1 error in 0.05s ===` — gating the RR23-01 lock arm OFF for
+# exactly the transient population it exists to catch. Completion
+# means tests RAN: failed/passed counts only.
 _PYTEST_COMPLETED_RE = re.compile(
-    r"===.*(?:failed|passed|error).*==="          # the summary banner
-    r"|^\d+ (?:failed|passed|error)",             # -q's bare summary
+    r"===\s*\d+[^=\n]*?(?:failed|passed)"
+    r"|^\d+ (?:failed|passed)",
     re.IGNORECASE | re.MULTILINE)
 _CARGO_COMPLETED_RE = re.compile(
     r"test result:\s*(?:ok|FAILED|ignored)"        # cargo's harness
@@ -208,8 +214,8 @@ _CARGO_COMPLETED_RE = re.compile(
 #: the dispatch's tool-agnostic lock leg consults BOTH sets (either
 #: harness's verdict means the run completed).
 _ANY_COMPLETED_RE = re.compile(
-    "|".join((r"(?:===.*(?:failed|passed|error).*===)",
-              r"(?:^\d+ (?:failed|passed|error))",
+    "|".join((r"(?:===\s*\d+[^=\n]*?(?:failed|passed))",
+              r"(?:^\d+ (?:failed|passed))",
               r"(?:test result:\s*(?:ok|FAILED|ignored))",
               r"(?:^\s*error(?:\[[A-Z]\d+\])?:\s)",
               r"(?:could not compile)")),

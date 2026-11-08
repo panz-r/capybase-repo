@@ -20874,11 +20874,22 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     _p2_bs.build_acquire(_p2_share, 600)
                                     if _p2_share is not None else (True, None))
                                 if _p2_own:
-                                    _build_ok, _build_output = self._run_raw_test(_build_cmd)
-                                    if _p2_share is not None:
-                                        _p2_bs.build_publish(
-                                            _p2_share, _build_ok, _build_output,
-                                            timed_out="timed out after" in (_build_output or ""))
+                                    # RR39-05's law at its milder sibling
+                                    # seat (the review pass): the owner's
+                                    # death between acquire and publish
+                                    # left the entry unpublished — waiters
+                                    # burned the full 600s wall on an
+                                    # owner that will never report. The
+                                    # publish rides a finally; the raise
+                                    # still propagates.
+                                    _build_ok, _build_output = False, ""
+                                    try:
+                                        _build_ok, _build_output = self._run_raw_test(_build_cmd)
+                                    finally:
+                                        if _p2_share is not None:
+                                            _p2_bs.build_publish(
+                                                _p2_share, _build_ok, _build_output,
+                                                timed_out="timed out after" in (_build_output or ""))
                                 else:
                                     _build_ok, _build_output = _p2_shared
                                     self.journal.emit(
@@ -28282,7 +28293,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 prompt_version="delete-rewrite.v1",
                 provenance="deterministic_delete_adjudicated",
                 self_reported_confidence=_safe_conf(adj.get("confidence")),
-
                 explanation=f"deletion adjudicated: {adj.get('reason', '')}",
             )
         if choice == "keep_replay":
@@ -28372,7 +28382,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 prompt_version="delete-rewrite.v1",
                 provenance="deterministic_replay_adjudicated",
                 self_reported_confidence=_safe_conf(adj.get("confidence")),
-
                 explanation=f"replay adjudicated: {adj.get('reason', '')}",
             )
         return None

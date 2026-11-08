@@ -68,7 +68,7 @@ def _marker_side_texts(orch, path, original, units) \
     try:
         _base_blob = orch.git.read_stage_blob(path, 1)
         if _base_blob:
-            base_text = _base_blob.decode("utf-8", errors="replace")
+            base_text = _base_blob.decode("utf-8", errors="surrogateescape")  # RR39-36's law
     except Exception:  # noqa: BLE001 — advisory; the unit text stands
         pass
     from capybase.orchestrator import _marker_side_text
@@ -205,7 +205,7 @@ class JuryPipelineMixin:
                 try:
                     _jb = self.git.read_stage_blob(path, 1)
                     if _jb:
-                        base_text = _jb.decode("utf-8", errors="replace")
+                        base_text = _jb.decode("utf-8", errors="surrogateescape")  # RR39-36's law
                 except Exception:  # noqa: BLE001 — advisory; the unit text
                     pass
                 # the module-level helpers stay in orchestrator (other

@@ -176,6 +176,31 @@ def _resp_for(text):
         raw={"_accumulated": {"finish_reason": "stop"}})
 
 
+def test_rr39_24_edits_wire_field_never_crashes_the_unit():
+    """The review pass: `edits` rode a bare list() one screen below the
+    rationale law — `"edits": 3` crashed list(3) out of the
+    constructor (aborting the unit), a bare string split into
+    CHARACTERS and rode the repair path. Dict edits ride whole
+    (the {search, replace} applier's contract); scalars stringify."""
+    cand = _cfr(json.dumps({
+        "resolved_text": "x = 1;",
+        "edits": 3,
+    }))
+    assert cand._repair_edits == ["3"]
+    cand2 = _cfr(json.dumps({
+        "resolved_text": "x = 1;",
+        "edits": "close the bracket",
+    }))
+    assert cand2._repair_edits == ["close the bracket"]
+    cand3 = _cfr(json.dumps({
+        "resolved_text": "x = 1;",
+        "edits": [{"search": "a", "replace": "b"}],
+    }))
+    assert cand3._repair_edits == [{"search": "a", "replace": "b"}], (
+        "real edit dicts are never stringified (the applier reads "
+        "their keys)")
+
+
 def test_rr39_18_seam_closer_fragment_ships_unmutated():
     """The D1-invited shape: the fragment's `);` closes an opener in
     the PRE-context — the pre-repair used to delete the closer
@@ -373,7 +398,7 @@ def test_rr39_31_repair_round_carries_the_factored_tag():
     assert "#f" in pv, (
         "the repair round carries the factored tag (pre-fix: the "
         "answer's @An echoes expanded nowhere)")
-    assert pv.startswith("PROMPT_REPAIR".replace("PROMPT_REPAIR", "") + "repair") or "repair" in pv
+    assert "repair" in pv
 
 
 def test_rr39_31_critic_sees_expanded_sides():

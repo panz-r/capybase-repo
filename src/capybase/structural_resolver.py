@@ -903,8 +903,10 @@ def _split_cells_pop_terminator(text: str) -> list[str]:
     RR39-24: the disjoint/zealous rules' split — cells keep their own
     ``\\r`` (a CRLF line's cell ends ``\\r``; the merged region keeps
     its endings byte-exact), and the phantom terminator cell is popped
-    so the diff sees exactly the lines splitlines() saw (the rejoin
-    restores the terminator via ``_restore_trailing_newline``).
+    so the diff sees exactly the non-terminator lines splitlines()
+    saw (for separator-free text; \f stays INSIDE its cell here —
+    the physical-axis law). The rejoin restores the terminator via
+    ``_restore_trailing_newline``.
     """
     cells = text.split("\n")
     if cells and cells[-1] == "":
@@ -1013,15 +1015,18 @@ def _try_insertion_within_deletion(
     """
     import difflib as _dl
 
-    bl = (base or "").splitlines()
+    bl = _split_cells_pop_terminator(base or "")
     if len(bl) < min_deletion_lines:
         return None
 
     for deleter_label, deleter_text, inserter_text in (
             ("current", current, replayed),
             ("replayed", replayed, current)):
-        dl_ = (deleter_text or "").splitlines()
-        il = (inserter_text or "").splitlines()
+        # RR39-24 carry (the review pass): cells keep their own \r —
+        # the splitlines form rewrote the salvage's endings whole-file
+        # LF under an accepted deterministic resolve.
+        dl_ = _split_cells_pop_terminator(deleter_text or "")
+        il = _split_cells_pop_terminator(inserter_text or "")
 
         # Wholesale-deletion guard: an EMPTY deleter means the entire
         # file/region was deleted (the AU/UA modify/delete whole-file
@@ -1132,7 +1137,8 @@ def _try_insertion_within_deletion(
             result_lines.extend(lines)
             pos = spos
         result_lines.extend(dl_[pos:])
-        return "\n".join(result_lines)
+        return _restore_trailing_newline(
+            "\n".join(result_lines), base, current, replayed)
 
     return None
 
@@ -2460,9 +2466,15 @@ def _try_generalized_mini_conflict(
       core deferred for LLM resolution
     - None: no shrinking was possible or side-intent would be lost
     """
-    base_lines = (base or "").splitlines()
-    cur_lines = (current or "").splitlines()
-    rep_lines = (replayed or "").splitlines()
+    # RR39-24 carry (the review pass): the side grids ride the same
+    # cells the disjoint rule uses — splitlines silently rewrote every
+    # CRLF ending to LF and this rule's rejoin then shipped the splice
+    # whole-file LF (the file's own other rules are the internal
+    # inconsistency); cells keep their own \r, the rejoin restores
+    # the terminator via _restore_trailing_newline.
+    base_lines = _split_cells_pop_terminator(base or "")
+    cur_lines = _split_cells_pop_terminator(current or "")
+    rep_lines = _split_cells_pop_terminator(replayed or "")
     if not base_lines:
         return None  # empty base → nothing to classify
 
@@ -2547,7 +2559,8 @@ def _try_generalized_mini_conflict(
                 resolved_lines.append(base_lines[i])
         resolved_lines.extend(_cur_ins.get(n, []))
         resolved_lines.extend(_rep_ins.get(n, []))
-        result_text = "\n".join(resolved_lines)
+        result_text = _restore_trailing_newline(
+            "\n".join(resolved_lines), base, current, replayed)
         cov = intent_coverage_score(result_text, base, current, replayed)
         if cov >= 0.5:
             return StructuralResolution(rule="mini_conflict_deterministic", text=result_text)
@@ -2729,7 +2742,9 @@ def _try_generalized_mini_conflict(
     # Python recursion limit at 327 levels and wrote a 4.8x-ballooned
     # file. Decline both.
     if not merged_core_cur.strip() and not merged_core_rep.strip():
-        return StructuralResolution(rule="mini_conflict", text=full_text)
+        return StructuralResolution(
+            rule="mini_conflict", text=_restore_trailing_newline(
+                full_text, base, current, replayed))
     _nb = lambda t: sum(  # noqa: E731 — local, used twice
         1 for ln in (t or "").split("\n") if ln.strip())
     if _nb(merged_core_cur) + _nb(merged_core_rep) >= _nb(current) + _nb(replayed):
@@ -2737,7 +2752,8 @@ def _try_generalized_mini_conflict(
 
     return StructuralResolution(
         rule="mini_conflict",
-        text=full_text,
+        text=_restore_trailing_newline(
+            full_text, base, current, replayed),
         deferred_core=(merged_core_base, merged_core_cur, merged_core_rep),
         deferred_core_offset=core_char_offset,
     )
@@ -3939,11 +3955,14 @@ def _rebuild_dict(
     merged entries spliced INSIDE the string — a merge that
     ``exec``\\ s cleanly and ships with no model call."""
     if open_off is None or close_off is None:
-        import re
-        m = re.search(r"\{.*\}", base, re.DOTALL)
-        if m is None:
-            return base  # defensive; _find_single_dict already validated this
-        open_off, close_off = m.start(), m.end()
+        # RR39-10's review note: the offsets are the CONTRACT (the
+        # masked locator's spans). The old raw greedy DOTALL re-search
+        # here was the disease one naive future call away — relocated
+        # the rebuild span into a string literal and spliced entries
+        # INSIDE it, an exec-clean merge with no model call. Decline
+        # instead of guessing; the single production caller always
+        # passes the offsets.
+        return None
     inner = ", ".join(entries)
     return base[:open_off] + "{" + inner + "}" + base[close_off:]
 

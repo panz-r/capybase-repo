@@ -32,6 +32,8 @@ import re
 import textwrap
 from dataclasses import dataclass
 
+from capybase.brace_utils import brackets_balanced
+
 
 @dataclass(frozen=True)
 class ValueResolution:
@@ -165,9 +167,10 @@ def _descent_guards(node: ast.stmt) -> list[ast.AST]:
     while True:
         if isinstance(cur, _GUARDED_BODY_TYPES):
             # Extract the guard: If.test / While.test / For.iter / With.items /
-            # Try (no scalar guard — the body is guarded by "no exception",
-            # treat the whole try node as the guard so differing try-blocks
-            # don't false-classify).
+            # Try (RR39-68: the guard is the EXCEPTION SHAPE — handler
+            # types + finally/orelse presence, never the body: baking
+            # the differing inner value into the guard made
+            # sb==sc==sr unreachable for any try-guarded statement).
             if isinstance(cur, (ast.If, ast.While)):
                 guards.append(cur.test)  # type: ignore[attr-defined]
             elif isinstance(cur, (ast.For, ast.AsyncFor)):
@@ -193,6 +196,11 @@ def _descent_guards(node: ast.stmt) -> list[ast.AST]:
                     ast.dump(h.type) for h in cur.handlers if h.type)
                     + f"|finally={bool(cur.finalbody)}|orelse={bool(cur.orelse)}")
             elif isinstance(cur, ast.ExceptHandler):
+                # Reachability note (the review pass): the descent
+                # below follows only .body elements, and an
+                # ExceptHandler is never a body element — this arm is
+                # defensive shape-parity, kept so a future descent
+                # through .handlers inherits the right guard key.
                 guards.append(ast.dump(cur.type) if cur.type else "bare")
         body = getattr(cur, "body", None)
         if isinstance(body, list) and body:
@@ -405,12 +413,13 @@ def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:
     b, c, r = (base or "").strip(), (cur or "").strip(), (rep or "").strip()
     if not (b and c and r):
         return None
-    # Phase 5.2: reject multi-statement sides. A side with a top-level ``;`` or
-    # a newline (Family-A statement separators) carries more than one statement;
-    # a one-sided merge would drop the others. Strip trailing ``;`` first (a
-    # single statement's terminator is fine), then check for any remaining
-    # separator. This is conservative — a ``;`` inside a string/bracket would
-    # false-decline, but the union/disjoint rules catch those cases anyway.
+    # Phase 5.2 / RR39-69: reject multi-statement sides. The count is
+    # the SEMICOLON count (a newline is FORMATTING — a wrapped single
+    # statement is one statement) and the brackets must balance (a
+    # fragment whose closers live elsewhere is a region, not a
+    # statement). Strip trailing ``;`` first (a single statement's
+    # terminator is fine). Conservative: a ``;`` inside a string would
+    # false-decline, but the union/disjoint rules catch those anyway.
     def _is_single_statement(s: str) -> bool:
         # Strip a single trailing ``;`` (the common statement terminator).
         s = s.rstrip()
@@ -419,8 +428,11 @@ def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:
         # RR39-69: newlines alone are FORMATTING (a long statement
         # wrapped across lines: `let x =\n    compute(y);`) — the
         # statement count is the SEMICOLON count; a wrapped single
-        # statement is one statement.
-        return ";" not in s
+        # statement is one statement. The blueprint's second half:
+        # brackets must be BALANCED — a fragment whose braces/parens
+        # don't close is a multi-statement region with the closers
+        # elsewhere, never one statement.
+        return ";" not in s and brackets_balanced(s)
     if not all(_is_single_statement(s) for s in (b, c, r)):
         return None
     # Return value resolution: all three lead with `return`.

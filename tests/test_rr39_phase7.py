@@ -59,6 +59,16 @@ def test_rr39_34_insertion_insertion_features_match_the_resolver():
     assert feat["merge_kind"] == "both_add", (
         "the spine and the resolver agree (pre-fix: both_modify from "
         "the whole-file base grain)")
+    # the ORDER is the load-bearing half (the review pass): the
+    # direction stamp must precede the feature spine inside
+    # extract_file_units, or the spine above always ran over a cold
+    # cache.
+    import inspect
+    from capybase import conflict_extractor as CE
+    body = inspect.getsource(CE.ConflictExtractor.extract_file_units)
+    assert body.index("_enrich_merge_direction(units)") < \
+        body.index('conflict_features(u)'), (
+        "the direction stamp precedes the feature spine")
 
 
 def test_rr39_43_disjoint_insertions_overlap_false_and_low():
@@ -284,18 +294,13 @@ def test_rr39_46_claim_is_exclusive(tmp_path):
     from capybase import candidate_ref as C
     src = inspect.getsource(C)
     assert "exist_ok=False" in src, "the claim is mkdir-exclusive"
-    # behavioral: two claims in the same second take distinct dirs
-    from capybase.candidate_ref import CANDIDATES_DIR
-    base = tmp_path / CANDIDATES_DIR
-    base.mkdir(parents=True)
-    first = base / "slug@20261107T000000"
-    first.mkdir()
-    try:
-        second = base / "slug@20261107T000000"
-        second.mkdir(exist_ok=False)
-        raise AssertionError("second claim must collide")
-    except FileExistsError:
-        pass  # the exclusive form refuses the colliding claim
+    # the retry shape reads the EXCLUSIVE claim's collision branch:
+    # the uniquifier advances the suffix and re-reports the ref (the
+    # census form — the claim seat is deep inside run_candidate_rebase
+    # and a behavioral drive needs two racing full runs; the literal
+    # is the pin, and this assertion is the mechanism half).
+    assert '"-2" if _uniq == ""' in src, (
+        "a collision advances the suffix (the loser never merges)")
 
 
 # ---------------------------------------------------------------------------
@@ -329,10 +334,20 @@ def test_rr39_48_path_like_profile_hint_resolves(tmp_path):
     written = _unique_profile_path(tmp_path / "prof.json")
     assert not written.stem.startswith("model_profile."), (
         "fixture contract: the path-like flow writes a no-prefix file")
-    hint = str(written)  # the hint's no-prefix form carries the path
-    assert profile_path_for(hint) == Path(hint).expanduser(), (
-        "the printed target resolves as-is (pre-fix: the bare stem "
-        "mapped to model_profile.<stem>.json — MATCH: False)")
+    # the hint builder carries the WRITTEN PATH for no-prefix stems
+    # (the census form — _run_calibrate's hint assembly is inline
+    # behind a live provider probe; the literal is the pin). The
+    # consumer law beneath it is behavioral: the carried path
+    # RESOLVES as-is.
+    import inspect
+    from capybase import cli
+    body = inspect.getsource(cli._run_calibrate)
+    assert "str(written_path)" in body, (
+        "the no-prefix hint carries the written path (pre-fix: the "
+        "bare stem re-expanded to a nonexistent double-prefixed name)")
+    assert profile_path_for(str(written)) == \
+        Path(str(written)).expanduser(), (
+        "the printed target resolves as-is")
 
 
 def test_rr39_49_status_sort_guards_stat():
@@ -404,3 +419,32 @@ def test_rr39_53_string_only_mention_declines():
     gate = src[src.index("the import family only touches files"):]
     assert "blank_strings_and_comments" in gate[:1200], (
         "the reference gate scans the MASKED text")
+
+
+# ---------------------------------------------------------------------------
+# RR39-44 — the sub-span tiler's degenerate demand
+# (silently dropped from the Extension-I commit; landed by the review pass)
+# ---------------------------------------------------------------------------
+
+def test_rr39_44_degenerate_tiling_stays_inside_the_region():
+    """The report's exact probe — 4 weights on 1 line: pre-fix the room
+    clamp's floor (max(1, ...) BEFORE the min) minted (0, -2) and
+    (-1, -1), spans INVERTED and outside the region, silently
+    shredding the splice contract's "cover [start, end] exactly, no
+    gaps or overlaps". The tiling law holds in the degenerate demand:
+    contiguous, inside [block_start, block_end]; sub-spans the region
+    cannot seat come back EMPTY (lo == hi + 1)."""
+    from capybase.conflict_extractor import _proportional_sub_spans
+    spans = _proportional_sub_spans(0, 1, [1, 1, 1, 1])
+    assert spans[0][0] == 0 and spans[-1][1] == 1
+    for lo, hi in spans:
+        assert lo == hi + 1 or 0 <= lo <= hi <= 1, (lo, hi)
+    for a, b in zip(spans, spans[1:]):
+        assert b[0] == a[1] + 1, (a, b)
+    # the healthy proportional tiling is byte-identical to pre-fix
+    assert _proportional_sub_spans(0, 9, [1, 1, 1]) == \
+        [(0, 2), (3, 5), (6, 9)]
+    # a tail spanning past the region never inverts either
+    spans2 = _proportional_sub_spans(0, 1, [2, 1, 1])
+    for lo, hi in spans2:
+        assert lo == hi + 1 or 0 <= lo <= hi <= 1, (lo, hi)

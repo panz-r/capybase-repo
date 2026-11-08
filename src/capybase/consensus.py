@@ -326,7 +326,11 @@ def select(
             # total order to arbitrary winners.
             v = getattr(rep, "self_reported_confidence", 0.0)
             import math as _math
+            # bools are ints to isinstance — the round's wall doctrine
+            # (finite_float) refuses them by name; a True sorting as
+            # 1.0 confidence is the vacuous-gate shape.
             return (v if isinstance(v, (int, float))
+                    and not isinstance(v, bool)
                     and _math.isfinite(v) else 0.0)
 
         tied.sort(

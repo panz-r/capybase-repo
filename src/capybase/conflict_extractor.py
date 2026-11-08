@@ -42,6 +42,12 @@ def detect_language(path: str) -> str | None:
     # ':line:col' strip (the -U0 path shape) and drops ' -> ' renames
     # and parenthesized annotations.
     import os as _os
+    # ':line:col' strip. Documented trade (the review pass): a Windows
+    # drive-letter path ("C:\\repo\\m.py") loses everything before the
+    # colon and returns None — language detection degrades, validation
+    # skips; the harness's paths are repo-relative (POSIX), and the
+    # alternative (splitting only on the LAST colon) re-admits the
+    # ":1:0" shape this strip exists to remove.
     head = path.split(":")[0]
     head = head.split(" -> ")[-1].split(" (")[0].strip()
     ext = _os.path.splitext(head)[1].lower()
@@ -1852,17 +1858,33 @@ def _proportional_sub_spans(
                 hi = c
             spans2.append((c, hi))
             c = hi + 1
-    # Final guarantee: force exact contiguous tiling regardless of rounding.
+    # Final guarantee: force exact contiguous tiling regardless of
+    # rounding. RR39-44: the room clamp's floor is 0, never 1 — the
+    # old max(1, ...) ran BEFORE the min and defeated it (the report's
+    # probe, 4 weights on 1 line, minted (0, -2) and (-1, -1): spans
+    # INVERTED and outside the region, silently shredding the splice
+    # contract's "cover [start, end] exactly, no gaps or overlaps").
+    # A sub-span the region cannot seat comes back EMPTY (lo == hi+1):
+    # the tiling stays contiguous, inside [block_start, block_end],
+    # with no gaps and no overlaps, and the last span never inverts.
     fixed: list[tuple[int, int]] = []
     c = block_start
     for i in range(n):
         if i == n - 1:
-            fixed.append((c, block_end)); break
-        # size from original proportional intent, clamped to leave room
+            if c <= block_end:
+                fixed.append((c, block_end))
+            else:
+                fixed.append((block_end + 1, block_end))  # empty tail
+            break
+        # size from original proportional intent, clamped to the room
+        # this span must leave for the spans after it (floor 0)
         size = max(1, spans2[i][1] - spans2[i][0] + 1)
         size = min(size, block_end - c - (n - 1 - i) + 1)
-        fixed.append((c, c + size - 1))
-        c = c + size
+        if size <= 0:
+            fixed.append((c, c - 1))  # empty: the region seats no more
+        else:
+            fixed.append((c, c + size - 1))
+            c = c + size
     return fixed
 
 
@@ -2752,12 +2774,12 @@ def _enrich_structural(
 
     Lazy-imports the structural adapter so capybase works without the
     ``structural`` extra. For each unit whose language has an available grammar
-    we resolve the lowest enclosing node and a base fingerprint. The enclosing
-    node is resolved against the BASE blob (clean and parseable) rather than
-    the marker-laden worktree: the worktree's raw ``<<<<<<<`` lines produce
-    ERROR nodes and a useless enclosing ``module``, while BASE has the same
-    line layout outside the conflict and valid structure inside it. The
-    fingerprint is likewise computed on BASE so it reflects real structure.
+    we resolve the lowest enclosing node and a base fingerprint. RR39-35: the
+    enclosing node AND its siblings resolve against the MARKER-BLANKED
+    WORKTREE (``_wt_blanked`` — same line grid as the spans the unit
+    carries; the base blob's grid diverges by every earlier marker
+    block's width), while the fingerprint half stays on BASE so it
+    reflects real structure outside the conflict.
 
     For the AstPreservationValidator, the base fingerprint is of nodes OUTSIDE
     the conflict span — so after splicing a candidate into the worktree and
@@ -2786,7 +2808,11 @@ def _enrich_structural(
         # "same line layout outside the conflict" premise holds only
         # for the first block). Resolve on the MARKER-BLANKED
         # worktree: line-for-line identical to the grid marker_span
-        # indexes, and parseable by construction (the fingerprint
+        # indexes, and structurally clean for tree-sitter's error
+        # recovery (the blanker runs language=None — '#' lines — while
+        # the fingerprint half blanks with the real language; '//'
+        # comment languages absorb the '#' lines as errors, probed
+        # harmless under recovery, RR39-35)
         # half's own substrate).
         node = structural.enclosing_node(
             _wt_blanked, unit.marker_span, lang)

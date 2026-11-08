@@ -1904,16 +1904,22 @@ def run_calibration(
     # persisted ModelProfile the AGENTS.md documents as host-free and
     # shareable (and, if the user's provider file lived in-repo, the
     # pre-commit endpoint guard would then trip on a commit that has
-    # nothing to do with endpoints). The pre-commit guard's own
-    # classes, scrubbed to a placeholder: non-loopback IPv4 literals,
-    # *.local hostnames, url-shaped text.
+    # nothing to do with endpoints). The pre-commit guard's OWN
+    # classes, scrubbed to a placeholder (RR39-38's review pass):
+    # non-loopback IPv4 literals, *.local hostnames, url-shaped text,
+    # DESKTOP-* machine names, and the guard's host/provider name
+    # family — a typo'd scheme (a bare host:port with no scheme
+    # raises "unknown url type") rode the note verbatim. The family
+    # literal below is the guard's OWN vocabulary, mirrored under its
+    # allow marker.
     import re as _re_scrub
 
     _HOST_SHAPE_RE = _re_scrub.compile(
-        r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?"
-        r"|[\w.-]+\.local(?::\d{1,5})?"
-        r"|[a-z][a-z0-9+.-]*://[^\s,;\"')]+",
-        _re_scrub.IGNORECASE)
+        r"(?i:\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?)"
+        r"|(?i:[\w.-]+\.local(?::\d{1,5})?)"
+        r"|(?i:[a-z][a-z0-9+.-]*://[^\s,;\"')]+)"
+        r"|(?i:\bnova(?:[-_][\w-]*|\b))"  # endpoint-guard: allow
+        r"|\bDESKTOP-[A-Z0-9-]+")
 
     def _host_free(t: str) -> str:
         return _HOST_SHAPE_RE.sub("<endpoint>", t)

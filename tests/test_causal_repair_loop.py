@@ -799,8 +799,9 @@ def test_p66_identity_is_path_plus_symbol():
 # agent-loop drift: the ceiling is absolute at three.
 # ---------------------------------------------------------------------------
 
-def _k(persistent=0, unrelated=0, obl=0, res=0, growth=0, sev=0):
-    return (persistent, unrelated, obl, res, growth, sev)
+# RR39-89's order: severity slot 4, the MONOTONE cumulative scope tail
+def _k(persistent=0, unrelated=0, obl=0, res=0, sev=0, cum=0):
+    return (persistent, unrelated, obl, res, sev, cum)
 
 
 def _state_after_two_rounds():

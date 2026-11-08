@@ -324,7 +324,14 @@ def _unfinished_capybase_session(repo: Path) -> tuple[str, float] | None:
         last = rec.get("event_type", "") if isinstance(rec, dict) else ""
         if last in _TERMINAL_SESSION_EVENTS:
             continue
-        mtime = j.stat().st_mtime
+        # RR39-49's law at its sibling seat (the review pass): a
+        # journal vanishing between is_file() and stat() must fold
+        # the entry, never crash the clean scan (the journal read
+        # three lines up is already guarded).
+        try:
+            mtime = j.stat().st_mtime
+        except OSError:
+            continue
         if best is None or mtime > best[1]:
             best = (d.name, mtime)
     return best
