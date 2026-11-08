@@ -1657,7 +1657,15 @@ def _fit_to_budget(
     system_tokens = 12
     overhead = estimate_tokens(intro + contract + rules) + system_tokens
     essential = estimate_tokens(sides_text)
-    available_for_augmentation = budget.available - overhead - essential
+    # RR40-06: the skeleton block rides the prompt even in the
+    # drop-all branch (the protect-the-skeleton law) — its tokens are
+    # part of what the window must hold, so the augmentation budget
+    # deducts them. Unaccounted, oversized C/C++ files breached the
+    # window by the ~400-token skeleton while the budget believed
+    # headroom remained.
+    _skeleton_tokens = estimate_tokens(_skeleton_block)
+    available_for_augmentation = (
+        budget.available - overhead - essential - _skeleton_tokens)
 
     # If the essential content alone blows the window, drop ALL augmentations
     # and flag it. The sides still go (protect-the-conflict policy). The
@@ -1665,13 +1673,19 @@ def _fit_to_budget(
     # single most valuable augmentation when the file is oversized, and it is
     # itself bounded to ~400 tokens by render(max_tokens=400).
     if available_for_augmentation <= 0:
-        if structural_anchor or siblings_block or deps or few_shot or primary_text:
+        # RR40-06: the drop flag covers EVERY augmentation section —
+        # history/obligations/commit_intent/near-miss rode the
+        # all-drop silently, with no trim telemetry for any of them.
+        if (structural_anchor or siblings_block or deps or few_shot
+                or primary_text or history or obligations
+                or commit_intent or near_miss_block):
             trims.append({
                 "section": "all_augmentations",
                 "detail": (
-                    f"essential content ({essential}t) + overhead ({overhead}t) "
-                    f"already meets/exceeds window {budget.total}t; dropped all "
-                    f"augmentation sections (sides + skeleton protected)"
+                    f"essential content ({essential}t) + overhead ({overhead}t)"
+                    f" + skeleton ({_skeleton_tokens}t) already meets/exceeds "
+                    f"window {budget.total}t; dropped all augmentation "
+                    f"sections (sides + skeleton protected)"
                 ),
             })
         return "", "", "", "", "", "", "", "", "", trims, _skeleton_block

@@ -430,6 +430,14 @@ def _enclosing_container(lines: list[str], idx: int) -> str | None:
                 if not stripped_prev or stripped_prev.startswith("#"):
                     continue
                 prev_indent = len(prev) - len(prev.lstrip())
+                if prev_indent == 0 and not re.match(
+                        r"^\s*(?:def|class|async\s+def)\s+"
+                        r"[A-Za-z_]\w*", prev):
+                    # RR40-04: an indent-0 NON-container statement is
+                    # the module top-level boundary — a top-level
+                    # indented structure (a multi-line dict/list)
+                    # following it must NOT bind to the preceding def.
+                    break
                 if prev_indent < curr_indent and re.match(
                         r"^\s*(?:def|class|async\s+def)\s+"
                         r"[A-Za-z_]\w*", prev):

@@ -155,6 +155,30 @@ def declaration_name(signature: str | None) -> str | None:
     if not signature:
         return None
     s = signature.strip()
+    # RR40-03: strip visibility/storage qualifiers first — the keyword
+    # loop matched none of them, so 'pub fn ...'/'static void ...'
+    # yielded the QUALIFIER ('pub', 'static') as the name and the
+    # context builder's enclosing-name exclusion never fired.
+    _QUAL = re.compile(
+        r"^(?:pub(?:\s*\([^)]*\))?|static|inline|extern"
+        r"(?:\s*\"[^\"]*\")?|unsafe|virtual|const)\s+")
+    while True:
+        s2 = _QUAL.sub("", s, count=1)
+        if s2 == s:
+            break
+        s = s2
+    # the C return type is as name-hostile as a qualifier — 'static
+    # void cleanup()' must yield 'cleanup', not 'void' (the same
+    # exclusion-blinding harm); strip leading primitive types while
+    # an identifier FOLLOWS (the name itself).
+    _RTYPE = re.compile(
+        r"^(?:void|int|char|long|short|float|double|unsigned|signed"
+        r"|bool|size_t|auto)\s+(?=[A-Za-z_])")
+    while True:
+        s2 = _RTYPE.sub("", s, count=1)
+        if s2 == s:
+            break
+        s = s2
     for kw in _DECL_KEYWORDS:
         if s.startswith(kw + " "):
             s = s[len(kw) + 1 :]

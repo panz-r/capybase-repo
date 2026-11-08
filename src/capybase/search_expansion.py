@@ -450,6 +450,12 @@ def _param_arity(params: str | None) -> int:
     inner = params.strip()
     if not inner or inner == "void":
         return 0
+    # RR40-05: mask string/char literals (a ',' inside them counted)
+    # and neutralize shift operators — '1 << 4' opened depth TWICE
+    # with no matching '>', swallowing every later top-level comma.
+    inner = re.sub(r'"(?:[^"\\]|\\.)*"'
+                   r"|'(?:[^'\\]|\\.)*'", '""', inner)
+    inner = inner.replace("<<", " ").replace(">>", " ")
     depth = 0
     count = 1
     for ch in inner:

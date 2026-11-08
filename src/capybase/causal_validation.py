@@ -995,10 +995,18 @@ def parse_build_output(text: str, driver_tool: str = "generic",
         # RR-F-13: the position captured at THIS exc's scan time
         _file = exc_files.get(li)
         path = normalize_path(_file[0], roots) if _file else None
+        # RR40-01: _EXC_RE matches WARNINGS too (UserWarning,
+        # DeprecationWarning, ...) — a third-party warning on stdout
+        # is not a fatal root cause; stamping every match
+        # severity="error"/ROLE_ROOT made classify_delta read a
+        # benign warning as a NEW fatal failure (CANDIDATE_REGRESSION
+        # on a passing candidate). Warnings are derivative nonfatals.
+        _is_warning = ln.strip().split(":", 1)[0].endswith("Warning")
         diags.append((li, Diagnostic(
             tool="runtime", message=msg, symbol=sym, path=path,
             line=(_file[1] if _file else None),
-            severity="error", role=ROLE_ROOT)))
+            severity=("warning" if _is_warning else "error"),
+            role=(ROLE_DERIVATIVE if _is_warning else ROLE_ROOT))))
     for li, b, ln in scanned:
         if b != "rest":
             continue

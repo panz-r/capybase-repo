@@ -963,7 +963,11 @@ def classify_line(line: str) -> SymbolSeed | None:
         # flag seed entirely; probe pre-fix: all four comparison
         # shapes returned None). The lookarounds exclude the compound
         # operators and keep the plain write shape.
-        m_assign = re.search(r"(?<![!<>=])=(?!=)", s)
+        # RR40-02: the lookahead must also refuse '>' — the '=' of a
+        # fat arrow (Rust match arms/closures, JS/TS arrow functions)
+        # matched as an assignment, and every member access left of
+        # '=>' was dropped as an LHS write.
+        m_assign = re.search(r"(?<![!<>=])=(?![=>])", s)
         eq = m_assign.start() if m_assign else -1
         for name in reversed(m):
             if eq >= 0:
