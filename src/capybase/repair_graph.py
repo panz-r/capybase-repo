@@ -209,8 +209,20 @@ def edits_from_diffs(target_texts: dict[str, str],
         # breaks at \f/\v/U+2028: every span past an exotic
         # separator shifted and the strongest attribution component
         # could attach to the wrong edit.
-        t = (target_texts.get(path) or "").split("\n")
-        c = (candidate_texts.get(path) or "").split("\n")
+        _t_raw = target_texts.get(path) or ""
+        _c_raw = candidate_texts.get(path) or ""
+        t = _t_raw.split("\n")
+        c = _c_raw.split("\n")
+        # RR39-51 carry: the phantom cell AFTER a final terminator is
+        # not a line git numbers — kept, the matcher minted a tail
+        # INSERT edit at a nonexistent line (an empty before/after
+        # edit riding a real deletion's diff). Real-line indices are
+        # identical with or without the cell, so the consumer
+        # alignment RR39-51 built is untouched.
+        if _t_raw.endswith("\n"):
+            t.pop()
+        if _c_raw.endswith("\n"):
+            c.pop()
         sm = difflib.SequenceMatcher(None, t, c, autojunk=False)
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":

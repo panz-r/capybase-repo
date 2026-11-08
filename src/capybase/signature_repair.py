@@ -220,6 +220,13 @@ def inject_declaration(
     # the line count and reported_line aimed INSIDE the wrong
     # function. Split strictly on \n, keeping each cell's terminator.
     lines = [ln + "\n" for ln in buffer.split("\n")]
+    if lines and buffer.endswith("\n"):
+        # the empty cell AFTER the final terminator is not a line —
+        # kept, it re-emitted as a bare "\n" past every line's own
+        # ending (a trailing-LF byte added to every terminated
+        # buffer under an accepted repair, and one phantom line of
+        # reported_line inflation besides)
+        lines.pop()
     if lines and not buffer.endswith("\n"):
         lines[-1] = lines[-1][:-1]
     target: int | None = None

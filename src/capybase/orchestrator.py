@@ -28281,7 +28281,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 resolved_text="",
                 prompt_version="delete-rewrite.v1",
                 provenance="deterministic_delete_adjudicated",
-                self_reported_confidence=float(adj.get("confidence") or 0.0),
+                self_reported_confidence=_safe_conf(adj.get("confidence")),
+
                 explanation=f"deletion adjudicated: {adj.get('reason', '')}",
             )
         if choice == "keep_replay":
@@ -28370,7 +28371,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 resolved_text=text,
                 prompt_version="delete-rewrite.v1",
                 provenance="deterministic_replay_adjudicated",
-                self_reported_confidence=float(adj.get("confidence") or 0.0),
+                self_reported_confidence=_safe_conf(adj.get("confidence")),
+
                 explanation=f"replay adjudicated: {adj.get('reason', '')}",
             )
         return None
@@ -34821,7 +34823,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     resolved_text=other_text,
                     prompt_version="side-flip.v1",
                     provenance="deterministic_side_flip_adjudicated",
-                    self_reported_confidence=float(adj.get("confidence") or 0.0),
+                    self_reported_confidence=_safe_conf(adj.get("confidence")),
+
                     explanation=f"both-rewrite adjudication: {adj.get('reason', '')}",
                 )
                 self.journal.emit(
