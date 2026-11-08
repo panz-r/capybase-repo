@@ -23,13 +23,29 @@ _GOOD = {"PASS", "WORKING"}
 
 
 def _load_baseline(baseline_dir: str) -> dict[str, dict]:
+    """RR41-25: zero baseline rows is a NAMED refusal and the dir
+    resolves relative to the REPO — the old cwd-relative default with
+    no existence check read a wrong cwd or typo'd flag as 'no
+    resolver regressions' ('flips: 0', exit 0) during exactly the
+    window the tool watches."""
+    d = Path(baseline_dir)
+    if not d.is_absolute():
+        d = Path(__file__).resolve().parent.parent / d
+    if not d.is_dir():
+        raise SystemExit(
+            f"harvest_bug_watch: baseline dir not found: {d} "
+            "(absence is not 'no regressions')")
     rows: dict[str, dict] = {}
-    for f in sorted(Path(baseline_dir).glob("r2-*.jsonl")):
+    for f in sorted(d.glob("r2-*.jsonl")):
         for line in f.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
             r = json.loads(line)
             rows[r["id"]] = r
+    if not rows:
+        raise SystemExit(
+            f"harvest_bug_watch: baseline dir matched no r2-*.jsonl "
+            f"rows: {d}")
     return rows
 
 

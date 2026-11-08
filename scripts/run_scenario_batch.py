@@ -326,12 +326,19 @@ def cleanup_orphan_worktrees() -> int:
 
 
 def tmp_free_gb() -> float:
-    out = subprocess.run(["df", "-BG", "--output=avail", "/tmp"],
-                         capture_output=True, text=True).stdout.splitlines()
+    """RR41-22: a probe that cannot measure reports UNMEASURABLE
+    (-1.0) — the old inf on a failed df (returncode unread, empty
+    stdout) sailed the >= 10G gate and burned scenario spend on the
+    Disk-quota-exceeded SETUP_FAILED rows the preflight exists to
+    prevent."""
+    r = subprocess.run(["df", "-BG", "--output=avail", "/tmp"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return -1.0
     try:
-        return float(out[1].strip().rstrip("G"))
+        return float(r.stdout.splitlines()[1].strip().rstrip("G"))
     except (IndexError, ValueError):
-        return float("inf")
+        return -1.0
 
 
 def preflight(provider: str, datasets: list[str],
@@ -345,7 +352,9 @@ def preflight(provider: str, datasets: list[str],
     # 2) /tmp headroom (AGENTS.md: keep >=10G; clickhouse worktrees alone
     # need real headroom — the ENOSPC run of s27-53).
     free = tmp_free_gb()
-    if free < TMP_MIN_FREE_GB:
+    if free < 0:
+        msg = "/tmp free space UNMEASURABLE (the df probe failed)"
+    elif free < TMP_MIN_FREE_GB:
         msg = f"/tmp has {free:.0f}G free (< {TMP_MIN_FREE_GB}G rule)"
         if allow_low_disk:
             print(f"preflight: {msg} — continuing (--allow-low-disk)",
@@ -542,12 +551,8 @@ def run_one(scenario_id: str, provider: str, out_dir: Path,
                 row = rows[0]
             except Exception:  # noqa: BLE001
                 row = {}
-            entry = _entry(scenario_id, out_file, verdict, attempt,
-                           infra=False)
-            entry["elapsed"] = row.get("elapsed")
-            entry["files_ok"] = row.get("files_ok")
-            entry["session_id"] = row.get("session_id", "")
-            return entry
+            return _entry_from_result(
+                scenario_id, out_file, verdict, attempt, row)
 
         # s27-71 (C4): a timeout kill must respect a real result the
         # harness wrote just before the deadline poll — the old arm
@@ -600,18 +605,41 @@ def _synthetic_result(out_file: Path, scenario_id: str, verdict: str,
 
 
 def _entry(scenario_id: str, out_file: Path, verdict: str, attempts: int,
-           *, infra: bool) -> dict:
+           *, infra: bool, terminal_reason: str = "",
+           reason: str = "") -> dict:
     return {
         "scenario": scenario_id,
         "verdict": verdict,
         "result_path": str(out_file),
         "attempts": attempts,
         "infra_hangs": infra,
+        "terminal_reason": terminal_reason,
         "elapsed": None,
         "files_ok": None,
         "session_id": "",
-        "reason": "",
+        "reason": reason[:200],
     }
+
+
+def _entry_from_result(scenario_id: str, out_file: Path, verdict: str,
+                       attempts: int, row: dict) -> dict:
+    """RR41-21: the manifest projection — terminal_reason is the only
+    infra discriminator, it RIDES the manifest, and infra DERIVES from
+    it (a SETUP_FAILED row is infrastructure whatever verdict the
+    harness catch dressed it in; RR41-19's HARNESS_UNWIRED is infra by
+    name). A projection may not drop fields its consumer's decision
+    depends on."""
+    tr = str(row.get("terminal_reason") or "")
+    reason = str(row.get("reason") or "")
+    infra = (verdict == "HARNESS_UNWIRED"
+             or tr in ("SETUP_FAILED", "HARNESS_UNWIRED")
+             or reason.startswith("harness error"))
+    entry = _entry(scenario_id, out_file, verdict, attempts,
+                   infra=infra, terminal_reason=tr, reason=reason)
+    entry["elapsed"] = row.get("elapsed")
+    entry["files_ok"] = row.get("files_ok")
+    entry["session_id"] = row.get("session_id", "")
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -711,11 +739,20 @@ def main() -> int:
             print(f"  -> {entry['verdict']} "
                   f"({entry.get('elapsed') or '?'}s) "
                   f"[batch {time.time() - t_start:.0f}s]", flush=True)
-        verdicts = {}
+        # RR41-19: infra rows never enter the verdict denominators —
+        # the summary states them under their own bracket, so "the
+        # harness is broken" can never read as "the model escalates
+        # everything"
+        verdicts: dict[str, int] = {}
+        infra_rows: dict[str, int] = {}
         for e in entries.values():
-            verdicts[e["verdict"]] = verdicts.get(e["verdict"], 0) + 1
-        print("batch summary: " + ", ".join(
-            f"{v}×{n}" for v, n in sorted(verdicts.items())), flush=True)
+            bucket = infra_rows if e.get("infra_hangs") else verdicts
+            bucket[e["verdict"]] = bucket.get(e["verdict"], 0) + 1
+        parts = [f"{v}×{n}" for v, n in sorted(verdicts.items())]
+        if infra_rows:
+            parts.append("infra[" + ", ".join(
+                f"{v}×{n}" for v, n in sorted(infra_rows.items())) + "]")
+        print("batch summary: " + ", ".join(parts), flush=True)
         return 0
     finally:
         release_lock(out_dir)

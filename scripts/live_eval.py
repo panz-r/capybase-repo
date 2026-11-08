@@ -285,7 +285,9 @@ def _config_for(scenario: Scenario, *, critic_enabled: bool = True) -> Config:
     # embeddings on a remote server). CAPYBASE_EMBED_MODEL selects the embedding
     # model id (defaults to "embed").
     if os.environ.get("CAPYBASE_EMBED", "").strip() in ("1", "true", "yes", "on"):
-        cfg.features.rag = TrueNone
+        cfg.features.rag = True    # RR41-20: TrueNone was a fused True+None token from the WP2
+        # schema migration — NameError per scenario under this
+        # arm, every row escalated, exit code still 0
         cfg.memory.retriever = "hybrid"  # BM25 + dense fusion
         # Provider config supplies the embeddings identity when it defines one;
         # the legacy env names remain per-run overrides.

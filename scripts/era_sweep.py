@@ -22,10 +22,16 @@ from pathlib import Path
 
 
 def _load(path: str) -> list[dict]:
+    """RR41-24: a missing/unparseable CONTROL input is a named refusal
+    — the tool whose charter is 'era-adjusted numbers are blocked
+    until investigated' affirmed the invariant on 0-of-0 (vacuous)
+    when a path was a typo or wrong dir."""
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"era_sweep: refusing — cannot load {path}: "
+              f"{type(e).__name__}: {e}", file=sys.stderr)
+        raise SystemExit(2)
 
 
 def main() -> int:

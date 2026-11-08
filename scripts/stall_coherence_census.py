@@ -44,6 +44,33 @@ def _side_sim(a: str, b: str) -> float:
     return len(la & lb) / len(la | lb)
 
 
+
+_UNREADABLE: list[str] = []
+
+
+def _read_events(f: Path) -> list:
+    """RR41-26: per-line tolerance with the law-5 counter — the old
+    comprehension was all-or-nothing and ONE corrupt line silently
+    discarded the whole flight (observed live on the real corpus:
+    flightsRR45S/duckdb-history-0114 carries a single unparseable
+    line); every skip is counted and named in the report, mirroring
+    this file's own results-reader."""
+    evs = []
+    try:
+        with open(f, errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    evs.append(json.loads(line))
+                except json.JSONDecodeError:
+                    _UNREADABLE.append(f"{f.name}:1")
+    except OSError:
+        _UNREADABLE.append(str(f))
+    return evs
+
+
 def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
     from capybase.verification import parse_missing_symbols
@@ -65,10 +92,7 @@ def main() -> int:
     stalls = []
     for f in journals:
         case = f.parts[-3]
-        try:
-            evs = [json.loads(l) for l in open(f, errors="replace")]
-        except Exception:
-            continue
+        evs = _read_events(f)
         # per step: the stall event + that step's diagnostics
         diag_by_step: dict[int, list[str]] = {}
         stall_steps: list[tuple[int, dict]] = []
@@ -90,7 +114,9 @@ def main() -> int:
             })
 
     print(f"stall events: {len(stalls)} "
-          f"({len({s['case'] for s in stalls})} cases)")
+          f"({len({s['case'] for s in stalls})} cases)"
+          + (f" [unreadable journal lines: {len(_UNREADABLE)}, "
+             f"e.g. {_UNREADABLE[0]}]" if _UNREADABLE else ""))
     rows = []
     for s in stalls:
         case_json = TESTDATA / f"{s['case']}.json"
@@ -179,10 +205,7 @@ def main() -> int:
     forks = []
     for f in journals:
         case = f.parts[-3]
-        try:
-            evs = [json.loads(l) for l in open(f, errors="replace")]
-        except Exception:
-            continue
+        evs = _read_events(f)
         probes = [e for e in evs
                   if e.get("event_type") == "stall_frame_probe"]
         decs = [e for e in evs
@@ -208,7 +231,9 @@ def main() -> int:
         print("\nFRAME-FORK armed stalls: none recorded yet "
               "(the v3 fork's first live run reports here)")
     out = Path("/tmp/s31-stall-census.json")
-    out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    out.write_text(json.dumps(
+        {"stalls": rows, "unreadable_journal_lines": len(_UNREADABLE)},
+        indent=1), encoding="utf-8")
     print(f"rows -> {out}")
     return 0
 

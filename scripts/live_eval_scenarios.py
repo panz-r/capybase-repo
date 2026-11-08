@@ -215,7 +215,6 @@ def _chain_verdict(escalated: bool, holes: bool, scored: list,
 def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
     """Drive one scenario; return the result row."""
     from capybase.config import Config
-    from capybase.orchestrator import Orchestrator
     from capybase.resolution_engine import ResolutionEngine
     from capybase.adapters.parsers import contains_markers
     import live_eval_realworld as L
@@ -231,7 +230,6 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
            "steps": len(sc.get("conflict_steps", [])),
            "files": len({s["path"] for s in sc.get("conflict_steps", [])})}
     _flights_copied = False
-    orch = None
     wt = Path(tempfile.mkdtemp(prefix="capy-scen-"))
     branch = f"capy-scen-{uuid.uuid4().hex[:8]}"
     # Observability line (s27-61): the live journal lives INSIDE this
@@ -251,208 +249,28 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
             row["verdict"] = "SAFE_SKIP"
             row["reason"] = "rebase completed cleanly (no conflict)"
             return row
-        # 2) orchestrator drives the stopped rebase
-        L._PROVIDER = L.resolve_provider(provider=_PROVIDER_NAME) \
-            if _PROVIDER_NAME else L._PROVIDER
-        case_lang = {"rust": "rust", "python": "python", "c": "c",
-                     "cpp": "cpp"}.get(
-            sc.get("language")
-            or _lang_of_dataset(sc["dataset"]), "rust")
-        cfg = L._config_for(type("C", (), {
-            "path": "scenario.rs", "language": case_lang,
-            "marker_original": "", "id": sc["id"],
-            "dataset": sc["dataset"],
-        })(), has_crate=True)
-        # _config_for's python branch materializes a per-CASE test gate
-        # ("python3 -m py_compile {case.path}") — meaningful for the
-        # single-file corpus where one case is one file, but in a replay
-        # scenario the stub path ("scenario.rs") doesn't exist and the real
-        # conflict paths vary per step. The broken command sat latent in
-        # python-dataset scenarios until a unit reached the f1 takeover's
-        # verify_file, where the FileNotFoundError read as a HARD build
-        # failure and vetoed every takeover (cython-0020's 262s escalate:
-        # "whole-file validation failed ... No such file or directory:
-        # 'scenario.rs'"). The scenario harness judges outcomes itself
-        # (token-jaccard vs the merge oracle); neutralize the gate. The C
-        # datasets already fall through to "true" here (their command tables
-        # are keyed by single-file case ids).
-        cfg.tests.pre_continue = "true"
-        cfg.tests.final = "true"
-        engine = ResolutionEngine(cfg.model, client=client)
-        # Per-scenario wall budget scales with step count: each replayed
-        # stop carries its own resolution rounds (~60-120s LLM worst case);
-        # a flat 900s cap starved 13-step scenarios (duckdb-0003's timeout
-        # was budget, not resolver). Base 600s + 240s/step, capped at 2h.
-        n_steps = max(1, len(sc.get("conflict_steps", [])))
-        cfg.policy.max_wall_time_per_file_seconds = min(600 + 240 * n_steps, 7200)
-        step = orch.run()
-        row["escalated"] = bool(getattr(step, "escalated", False))
-        row["reason"] = (step.reason or "")[:200]
-        row["session_id"] = getattr(orch, "session_id", "")
-        # 3) per-file verdicts vs the human merge M — CONFLICTED files
-        # plus the replayed commits' OTHER touched files (the tikv-0001
-        # lesson: wrongness outside the conflict span is invisible to a
-        # conflicted-only verdict; the resurrection scan protects the
-        # resolver, this widens the MEASUREMENT to match).
-        conflicted = {s["path"] for s in sc["conflict_steps"]}
-        # s27-72 (sixth pass): score the SAME universe the seeds cover —
-        # the LOG-UNION of per-commit touches (computed above for the seed
-        # registration), not the net diff. A changed-and-reverted file nets
-        # to zero in the diff yet can emerge as a conflict and be SEEDED;
-        # scoring the net diff left it unscored — a wrong seed write was
-        # invisible (a false-PASS class).
-        scored = sorted(conflicted | set(_seed_paths or []))
-        results = []
-        # One lazy per-scenario refetch when an oracle read hits an
-        # object-store hole (side-branch merge oids no refspec covers).
-        rescued_this_scenario = False
-        for path in scored:
-            # Read the WORKTREE file, not `git show :path` (the INDEX).
-            # After the orchestrator's rebase completes, index == HEAD, so
-            # this is equivalent there — but when a late replay stop left
-            # the index with conflict stages, `:path` returns the MERGED-
-            # WITH-MARKERS stage-0 blob and marks clean files as
-            # marker-laden (scikit-0016: 9 sim-1.0 'failures' whose
-            # content matched M exactly). The worktree file is the truth
-            # the user would see.
-            # SYMLINKS compare like-for-like: `git show` on a symlink blob
-            # (mode 120000) returns the link TARGET STRING, while read_text
-            # FOLLOWS the link to the destination content — disjoint token
-            # sets, sim 0.0 on perfectly correct merges (serde's LICENSE/
-            # src symlinks into precomp/). When the worktree entry is a
-            # symlink, compare link targets (the oracle side is already the
-            # target string via git show).
-            import os as _os
-            _wp = wt / path
-            try:
-                if _os.path.islink(_wp):
-                    final = _os.readlink(_wp)
-                else:
-                    final = _wp.read_text(encoding="utf-8",
-                                          errors="replace")
-            except OSError:
-                final = ""
-            oracle_r = subprocess.run(
-                ["git", "-C", str(clone), "show", f'{sc["merge_oid"]}:{path}'],
-                capture_output=True)
-            oracle_r.stdout = oracle_r.stdout.decode("utf-8", "replace")
-            oracle_r.stderr = oracle_r.stderr.decode("utf-8", "replace")
-            oracle = oracle_r.stdout if oracle_r.returncode == 0 else ""
-            if oracle_r.returncode != 0 and "bad object" in (
-                    oracle_r.stderr or "") and not rescued_this_scenario:
-                # Self-heal once per scenario: the merge oid may live on a
-                # side branch no refspec covers, so even a "full" clone can
-                # miss its snapshot blobs (tikv-0004). One targeted refetch
-                # of the merge oid fills every hole in its tree.
-                rescued_this_scenario = True
-                try:
-                    subprocess.run(
-                        ["git", "-C", str(clone), "fetch", "--refetch",
-                         "origin", sc["merge_oid"]],
-                        capture_output=True, timeout=300)
-                    oracle_r = subprocess.run(
-                        ["git", "-C", str(clone), "show",
-                         f'{sc["merge_oid"]}:{path}'], capture_output=True)
-                    oracle_r.stdout = oracle_r.stdout.decode("utf-8", "replace")
-                    oracle_r.stderr = oracle_r.stderr.decode("utf-8", "replace")
-                    oracle = oracle_r.stdout if oracle_r.returncode == 0 else ""
-                except Exception:  # noqa: BLE001 — rescue is best-effort
-                    pass
-            if oracle_r.returncode != 0 and "bad object" in (
-                    oracle_r.stderr or ""):
-                # OBJECT-STORE HOLE, not absence (s27-44: tikv-0004's three
-                # "absent" files were blob-filter holes — the oracle existed
-                # and scored 1.000/0.954/0.874 once refetched). "bad object"
-                # means the clone lacks the blob; genuine absence reads
-                # "path ... does not exist in <sha>". A hole is a
-                # MEASUREMENT error: mark it, never score it as absent
-                # (absent flatters the verdict by skipping the file).
-                print(f"  [warn] oracle blob hole: {path} at "
-                      f"{sc['merge_oid'][:10]} — run --prepare / refetch "
-                      f"the merge oid", flush=True)
-                results.append({"path": path, "sim": None,
-                                "oracle_read_error": True,
-                                "ok": None})
-                continue
-            if (oracle_r.returncode != 0 and not oracle) or (
-                    oracle_r.returncode == 0 and not oracle.strip()):
-                # ABSENT or EMPTY-BLOB at the oracle: the human merge
-                # removed (or emptied — prusaslicer-0013's build.yml is
-                # git's canonical empty blob) this file. Judging content
-                # against an empty oracle is meaningless; treat as the
-                # structural absent case. (The empty blob is a real merge
-                # artifact class: resolve-by-emptying.)
-                # ABSENT sub-cases:
-                # - final ALSO absent: the replay agreed with M (both
-                #   dropped it) — consistent, informational only.
-                # - final PRESENT: the replay kept a file M removed —
-                #   the tikv-0001 signature (structural, unattributable
-                #   to the resolver — no conflict named this path — but
-                #   the resurrection scan's catch territory).
-                # Both are excluded from the resolver-quality count.
-                results.append({"path": path, "sim": None,
-                                "absent_at_oracle": True,
-                                "present_in_replay": bool(final.strip()),
-                                "ok": None})
-                continue
-            sim = _token_jaccard(final, oracle) if (final or oracle) else 0.0
-            markers = contains_markers(final) if final else True
-            lang = _lang_of_path(path)
-            # Parse gate (python only): vacuous when the ORACLE itself
-            # fails py3 (language-era file — scikit-0016's parse_path.py
-            # is a py2 tutorial script the human merge kept verbatim).
-            # Same no-worse-than-before doctrine as the unit gates.
-            compiles = True
-            if lang == "python":
-                compiles = (_py_compiles(final)
-                            or not _py_compiles(oracle))
-            ok = bool(final.strip()) and not markers and sim >= 0.90 and compiles
-            results.append({"path": path, "sim": round(sim, 3),
-                            "markers": markers, "ok": ok})
-        row["files_detail"] = results
-        row["stop_cascade_misses"] = classify_stop_cascade(
-            results, escalated=bool(row.get("escalated")))
-        scored = [r_ for r_ in results if r_["ok"] is not None]
-        n_ok = sum(1 for r_ in scored if r_["ok"])
-        absent = [r_ for r_ in results if r_.get("absent_at_oracle")]
-        row["absent_at_oracle"] = len(absent)
-        row["absent_kept_in_replay"] = sum(
-            1 for r_ in absent if r_.get("present_in_replay"))
-        holes = [r_ for r_ in results if r_.get("oracle_read_error")]
-        if holes:
-            # Measurement holes must be visible in the row itself, not just
-            # the log — a PASS with unscored files is not an honest PASS.
-            row["oracle_read_errors"] = len(holes)
-        row["verdict"] = _chain_verdict(
-            bool(row.get("escalated")), bool(holes), scored, n_ok,
-            absent, row.get("absent_kept_in_replay") or 0)
-        if row["verdict"] == "ALL_ABSENT":
-            row["reason"] = ("all touched paths absent at the oracle; "
-                             "replay agreed on every deletion")
-        # PASS's criterion is all-SCORED-ok; the denominator shown is all
-        # files (scored + absent + holes) so the row reads consistently.
-        row["files_ok"] = f"{n_ok}/{len(results)}"
-        # Cost + mechanism accounting (s27-61): the seeds' economics story
-        # (27 LLM calls for 86 conflicts) and per-arm acceptance counts
-        # used to take a journal grep per sweep — read once here instead.
-        counters = _journal_counters(orch.paths.journal)
-        row["llm_calls"] = counters["llm_calls"]
-        row["mechanism_accepts"] = counters["mechanism_accepts"]
-        # Preserve the session artifacts (journal, prompts, responses)
-        # BEFORE the finally-block removes the worktree.
-        if flights_dir is not None and row.get("session_id"):
-            src = getattr(orch.paths, "root", None)
-            if src is not None and Path(src).exists():
-                dest = Path(flights_dir) / "flights" / sc["id"] / row["session_id"]
-                try:
-                    shutil.copytree(src, dest, dirs_exist_ok=True)
-                    _flights_copied = True
-                except OSError as exc:
-                    # s27-72 (sixth pass): the copy is forensic, the verdict
-                    # is the product — a disk-full copy error must not
-                    # discard a completed result row (hours of spend).
-                    print(f"[flights] copy FAILED ({exc}); verdict kept, "
-                          f"journal lost with the worktree", flush=True)
+        # 2) RR41-19: THE ORCHESTRATOR STAGE IS UNWIRED. S30-139
+        # (2aa43668) deleted the four rejected mechanisms INCLUDING
+        # the Orchestrator construction and both _seed_paths
+        # computations; the residue — `step = orch.run()` over
+        # `orch = None` and the unbound `_seed_paths` — made EVERY
+        # conflicted scenario die at the AttributeError, and the
+        # harness catch wrote it as an ESCALATE case verdict: the
+        # whole tier measured infra death as model escalation, resume
+        # keys included, for three weeks. The stage is deleted
+        # EXPLICITLY now: a conflicted scenario is a NAMED infra
+        # terminal (HARNESS_UNWIRED) that the batch layer excludes
+        # from verdict denominators — never a case verdict (RF-868's
+        # rule: a mechanism deletion leaves no dangling references,
+        # and its failure mode is a NAMED infra outcome). Re-wiring
+        # needs the construction, the seed computation, and the
+        # scoring loop restored from 2aa43668^ together.
+        row["verdict"] = "HARNESS_UNWIRED"
+        row["escalated"] = False
+        row["terminal_reason"] = "HARNESS_UNWIRED"
+        row["reason"] = ("the orchestrator stage is unwired since "
+                         "S30-139 — infra outcome, excluded from "
+                         "verdict denominators")
         return row
     finally:
         if os.environ.get("CAPYBASE_KEEP_SCENARIO_WORKTREE"):
@@ -469,23 +287,9 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
                     print(f"[keep-worktree] {path} HEAD={head_e} "
                           f"worktree={(wt / path).exists()}", flush=True)
         else:
-            # s27-72 (sixth pass): a crash path (orch.run() raising) skips
-            # the success-point copy — preserve the journal into flights
-            # BEFORE the worktree goes, or the crash leaves zero forensics
-            # (the runner's kill-preservation only covers watchdog kills).
-            if (orch is not None and flights_dir is not None
-                    and not _flights_copied
-                    and getattr(orch, "session_id", None)):
-                _src = getattr(getattr(orch, "paths", None), "root", None)
-                if _src is not None and Path(_src).exists():
-                    _dest = (Path(flights_dir) / "flights" / sc["id"] /
-                             f"{orch.session_id}-crashed")
-                    try:
-                        shutil.copytree(_src, _dest, dirs_exist_ok=True)
-                        print(f"[flights] crashed session preserved -> "
-                              f"{_dest}", flush=True)
-                    except OSError:
-                        pass
+            # RR41-19: the crash-preservation copy (s27-72's sixth
+            # pass) died with the orchestrator stage — nothing runs
+            # inside the worktree to preserve
             _git(clone, "worktree", "remove", "--force", str(wt), check=False)
         _git(clone, "worktree", "prune", check=False)
         _git(clone, "branch", "-D", branch, check=False)

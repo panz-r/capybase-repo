@@ -112,7 +112,11 @@ def _llm_involved(rec: dict, flights_idx: dict[str, list[str]]) -> bool | None:
                         return True
         except OSError:
             continue
-    return False if flights_idx else None
+    # RR41-23: a case ABSENT from the flights index is a lost journal
+    # (disk-full drops them — the harness prints 'journal lost with
+    # the worktree'), not evidence of model-free runs: absence never
+    # folds into an affirmative verdict
+    return None if rec["id"] not in flights_idx else False
 
 
 def _journal_mechanism(flights_root: Path | None, case_id: str) -> str | None:
