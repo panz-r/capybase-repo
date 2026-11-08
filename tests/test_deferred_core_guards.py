@@ -103,8 +103,12 @@ def test_rr13_01_multi_core_separators_not_duplicated():
     rep = "l0\nr1\nb2\nR3\nr4\nl5\n"
     out = M(base, cur, rep)
     assert out is not None
-    assert out.text == "l0\nc1\nC2\nR3\nc4\nl5"      # C2/R3 once
+    # MOVED-LAW CARRY (the review pass): the mini-conflict grids ride
+    # RR39-24's cells+restore form now — all three sides end with a
+    # terminator and the merged text keeps it (pre-carry the
+    # splitlines+join form silently dropped it).
+    assert out.text == "l0\nc1\nC2\nR3\nc4\nl5\n"   # C2/R3 once
     assert out.text.count("C2") == 1 and out.text.count("R3") == 1
     # CONTROL: single-core unchanged
     out2 = M("l0\nb1\nb2\nl3\n", "l0\nc1\nb2\nl3\n", "l0\nr1\nb2\nl3\n")
-    assert out2 is not None and out2.text == "l0\nc1\nb2\nl3"
+    assert out2 is not None and out2.text == "l0\nc1\nb2\nl3\n"  # carried
