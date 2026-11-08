@@ -777,11 +777,14 @@ def _try_gcc_fixit_repair(
     # Resolve the gcc binary path (same resolver as CcsSyntaxValidator).
     # RR40-10: the same C++-ness question every compile seat asks — a
     # C++ .h header classified "c" by extension compiles as C++. Sniffed
-    # on the conflicted ORIGINAL (both sides — the unit gate's rule) so
+    # on the conflicted original plus the accepted resolutions (the unit
+    # gate's rule — both sides AND the candidate) without splicing, so
     # the no-compiler early return still precedes the splice.
     from capybase.adapters.lsp import _resolve as _resolve_cc
     from capybase.verification import _speaks_cpp
-    _cpp_lang = _speaks_cpp(lang, unit.path or "", original or "")
+    _cpp_lang = _speaks_cpp(lang, unit.path or "", "\n".join(
+        [original or ""] + [getattr(c, "resolved_text", "") or ""
+                            for _u, c in accepted]))
     cc = _resolve_cc("g++" if _cpp_lang else "gcc")
     if cc is None:
         return None  # no compiler → can't get fix-its

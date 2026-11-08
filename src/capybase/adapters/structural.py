@@ -140,6 +140,43 @@ _DECL_KEYWORDS = (
 )
 
 
+def _skip_type_run(s: str) -> int:
+    """End index of the leading TYPE run of ``s`` — an identifier with
+    ``::`` scoping and balanced template arguments of any depth
+    (``std::map<int, std::vector<int>>``) — or 0 when ``s`` does not
+    open with one, or a ``<`` never balances (a comparison)."""
+    m = re.match(r"[A-Za-z_]\w*", s)
+    if not m:
+        return 0
+    k = m.end()
+    while k < len(s):
+        if s.startswith("::", k):
+            m = re.match(r"[A-Za-z_~]\w*", s[k + 2:])
+            if not m:
+                return 0
+            k += 2 + m.end()
+        elif s[k] == "<":
+            depth = 0
+            j = k
+            while j < len(s):
+                ch = s[j]
+                if ch == "<":
+                    depth += 1
+                elif ch == ">":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                elif ch in "();{}?=":
+                    return 0  # not a template argument list
+                j += 1
+            if depth != 0:
+                return 0
+            k = j + 1
+        else:
+            break
+    return k
+
+
 def declaration_name(signature: str | None) -> str | None:
     """Bare identifier from a declaration signature header.
 
@@ -194,15 +231,19 @@ def declaration_name(signature: str | None) -> str | None:
     # keyword): the name is the identifier that opens the parameters
     # (`::` scopes the type; a lone `:` is a LABEL — `default:`/`retry:`
     # statements never read as declarations; neither do the statement
-    # keywords)
-    _m = re.match(
-        r"^(?!(?:return|if|while|for|switch|else|elif|case|throw|new"
-        r"|delete|sizeof|do|goto|co_return|co_yield|co_await|await|yield"
-        r"|with|except|raise|assert)\b)"
-        r"[A-Za-z_](?:\w|::|<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)*"
-        r"(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*\(", s)
-    if _m:
-        return _m.group(1)
+    # keywords; template arguments of any depth ride `_skip_template`, a
+    # balanced walk — a `<` with no matching `>` before the name is a
+    # comparison, `a < b ? f(x) : g(y)`, never a type)
+    if not re.match(
+            r"(?:return|if|while|for|switch|else|elif|case|throw|new"
+            r"|delete|sizeof|do|goto|co_return|co_yield|co_await|await"
+            r"|yield|with|except|raise|assert)\b", s):
+        _t = _skip_type_run(s)
+        if _t:
+            _m = re.match(r"(?:\s*[*&]+\s*|\s+)([A-Za-z_]\w*)\s*\(",
+                          s[_t:])
+            if _m:
+                return _m.group(1)
     name = ""
     for ch in s:
         if ch.isalnum() or ch == "_":

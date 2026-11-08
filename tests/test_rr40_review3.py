@@ -28,24 +28,63 @@ def test_rr40_15_adjacent_char_literal_fields_never_swallow():
     assert data == {"code": 'd = {"a": "x", "reason": "y"}', "e": 1}
 
 
-def test_rr40_16_prose_languages_count_raw_braces():
-    """398b452c masked a markdown unit under Family-B rules: the lone
-    apostrophe in `It's simple:` opened an unterminated literal and
-    blanked every later line, so the body lost its closing brace (no
-    lexer mode tolerates prose apostrophes — prose/data languages count
-    raw braces now)."""
-    from capybase.structural_resolver import _function_bodies
-    flat = ["It's simple:", "function foo() {", "  return 1;", "}",
-            "Then more text."]
-    assert list(_function_bodies(flat, "markdown").values()) == [
-        "function foo() {\nreturn 1;\n}"]
-    # controls: code languages mask in their own rules; None masks as C
-    assert list(_function_bodies(
-        ["function f() {", "  const s = `}`;", "  g();", "}"],
-        "javascript").values()) == ["function f() {\nconst s = `}`;\ng();\n}"]
-    assert list(_function_bodies(
-        ["void f(void) {", "    char c = '}';", "    a();", "}"]).values()
-    ) == ["void f(void) {\nchar c = '}';\na();\n}"]
+def test_rr40_16_extent_errors_over_run_never_truncate():
+    """MOVED LAW (fourth pass): 330e0f22 counted RAW braces for prose/
+    data languages (catalog family None — which includes shell). Raw
+    counting TRUNCATES a body at a quoted `}` on both sides and hides
+    the divergence behind it: a silent wrong merge (a reviewer's shell
+    probe). Every language masks now; an unterminated literal (a prose
+    apostrophe) over-runs the extent instead — a false DECLINE, the
+    safe direction."""
+    from capybase.structural_resolver import _try_convergent_addition_merge
+    cur = 'start\nfunction build {\n  echo "}"\n  echo a\n}\necho done\n'
+    rep = 'start\nfunction build {\n  echo "}"\n  echo b\n}\necho done\n'
+    assert _try_convergent_addition_merge(
+        "start\n", cur, rep, language="shell") is None
+    assert _try_convergent_addition_merge(
+        "start\n", cur, cur, language="shell") is not None, "control"
+    # a prose apostrophe before a divergent body still declines
+    head = "It's simple:\n"
+    md_c = head + "function foo() {\n  return 1;\n}\nThen more.\n"
+    md_r = head + "function foo() {\n  return 2;\n}\nThen more.\n"
+    assert _try_convergent_addition_merge(
+        "", md_c, md_r, language="markdown") is None
+
+
+def test_rr40_03_template_return_types_of_any_depth():
+    """330e0f22's template class nested one level: a 3-deep comma-free
+    return type fell back to the type name ('Foo')."""
+    from capybase.adapters.structural import declaration_name as dn
+    assert dn("Foo<Bar<Baz<Qux>>> f()") == "f"
+    assert dn("std::map<int, std::map<int, std::set<int>>> deep()") == "deep"
+    # a comparison is never a template (control)
+    assert dn("a < b ? f(x) : g(y)") == "a"
+
+
+def test_gcc_fixit_rung_sniffs_the_candidate_too(monkeypatch):
+    """330e0f22 sniffed only the conflicted original — a C-classified
+    .h whose sole C++ marker rides the accepted resolution compiled its
+    fix-it probe as C (the unit gate's rule sniffs the candidate too)."""
+    import capybase.adapters.lsp as L
+    from capybase.conflict_model import (
+        CandidateResolution, ConflictSide, ConflictUnit)
+    from capybase.deterministic_rungs import _try_gcc_fixit_repair
+    asked: list = []
+    monkeypatch.setattr(L, "_resolve", lambda name: asked.append(name))
+    plain = "int x;\n"
+    u = ConflictUnit(
+        session_id="s", step_index=0, unit_id="u", path="src/Click.h",
+        language="c", original_worktree_text=plain,
+        base=ConflictSide(label="BASE", text=plain),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=plain),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=plain),
+        marker_span=None)
+    c = CandidateResolution(
+        candidate_id="c", unit_id="u", model_name="m", prompt_version="p",
+        resolved_text="template <class T> struct X { T v; };\n")
+    _try_gcc_fixit_repair([NS(message="x.h:1:1: error: boom")], plain,
+                          [(u, c)], 0)
+    assert asked == ["g++"]
 
 
 def test_gcc_fixit_rung_checks_the_compiler_before_splicing(monkeypatch):

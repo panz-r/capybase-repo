@@ -3753,26 +3753,22 @@ def _function_bodies(flat: list[str],
     container line is NOT among the additions (a member added into an
     existing class, a C++ out-of-class ``Alpha::reset()``, a Go receiver
     method) keys by its bare name, so two sides adding same-named
-    members to DIFFERENT existing types still decline; C multi-char
-    constants (``'ab'``) can desync the C lexer's char state."""
-    from capybase.adapters.abstract_parser import detect_family
+    members to DIFFERENT existing types still decline; an
+    unterminated literal (a prose apostrophe, a C++14 digit separator
+    the lexer misreads — ``1'ab'``) over-runs the extent to the end, a
+    false decline."""
     from capybase.verification import _mask_strings_and_comments
-    # The brace walk reads MASKED braces only where a lexer mode is the
-    # file's own: a code language (catalog family A/B) masks in its own
-    # rules; an unknown unit (None) masks as C, the seat's historical
-    # default. A prose/data language (markdown, yaml, toml, json, shell)
-    # counts RAW braces: a lone apostrophe in prose (`It's simple:`)
-    # opens an unterminated literal under EVERY lexer mode and blanks
-    # every later line — the review pass's masking ran C or Family-B
-    # rules over prose and lost every brace after the first apostrophe.
-    if language is None:
-        _mask_lang: str | None = "c"
-    elif detect_family(language) in ("A", "B"):
-        _mask_lang = language
-    else:
-        _mask_lang = None
-    masked = (_mask_strings_and_comments("\n".join(flat), _mask_lang)
-              .split("\n") if _mask_lang else list(flat))
+    # EVERY language masks — in its own lexer rules (None: C, the seat's
+    # default). The bias is the point: an extent error that OVER-runs
+    # (an unterminated literal blanks the rest — a prose apostrophe,
+    # `It's simple:`, does this under every lexer mode) makes bodies
+    # differ and DECLINES, the safe direction; raw brace counting
+    # TRUNCATES at a quoted `}` on both sides and hides the divergence
+    # behind it — a silent wrong merge (probed on shell). The third
+    # review pass's raw mode for prose/data languages traded the first
+    # for the second; reverted.
+    masked = _mask_strings_and_comments(
+        "\n".join(flat), language or "c").split("\n")
     c_heads = {sig: name
                for name, sig in _extract_definition_names(flat).items()}
     out: dict[str, str] = {}
