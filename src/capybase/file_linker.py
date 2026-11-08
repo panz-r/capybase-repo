@@ -105,15 +105,30 @@ def deduplicate_imports(
             text, "rust").split("\n")
         import_indices: list[int] = []
         depth = 0
+        import re as _fl_re
+        # RR39-74: ANY visibility scope (pub(super), pub(self),
+        # pub(in crate::sub)) — the three hardcoded prefixes missed
+        # them and the import skipped dedup; and the attribute check
+        # walks UP through the non-blank lines for a #[ opener (a
+        # multi-line #[cfg(...))] attribute's last line is "))]",
+        # which does not start with "#[" — the conditional import was
+        # deleted as a plain duplicate, breaking conditional
+        # compilation).
+        _use_re = _fl_re.compile(
+            r"^(?:pub(?:\([^)]*\))?\s+)?use\s")
         for i, ln in enumerate(lines):
             s = ln.strip()
-            if (s.startswith("use ") or s.startswith("pub use ")
-                    or s.startswith("pub(crate) use ")):
-                prev_nonblank = next(
-                    (lines[k].strip() for k in range(i - 1, -1, -1)
-                     if lines[k].strip()), "")
+            if _use_re.match(s):
+                _attr_above = False
+                for k in range(i - 1, -1, -1):
+                    _pk = lines[k].strip()
+                    if not _pk:
+                        continue
+                    if _pk.startswith("#[") or _pk.startswith("#!["):
+                        _attr_above = True
+                    break  # only the nearest non-blank line decides
                 if (depth == 0
-                        and not prev_nonblank.startswith("#[")
+                        and not _attr_above
                         and brackets_balanced(ln.rstrip("\n"))):
                     import_indices.append(i)
             if i < len(masked_lines):

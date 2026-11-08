@@ -776,6 +776,20 @@ def _extract_fenced(raw: str) -> str | None:
         line = lines[i]
         stripped = line.strip()
         if stripped.startswith("```"):
+            # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
+            # carries its closer on the opener line — the multi-line
+            # walk never found it and the extraction returned None.
+            _tail = stripped[3:]
+            _close = _tail.find("```")
+            if _close != -1:
+                # drop the language tag the opener carries
+                # (```json {...} ``` -> the json word is not content)
+                import re as _ef_re
+                _body = _ef_re.sub(r"^[a-zA-Z0-9_+*-]*\s", "",
+                                   _tail[:_close])
+                blocks.append(_body)
+                i += 1
+                continue
             # opening fence (```json or ```)
             buf: list[str] = []
             j = i + 1

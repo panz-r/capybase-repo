@@ -182,8 +182,18 @@ def _descent_guards(node: ast.stmt) -> list[ast.AST]:
                 # the differing body value into the guard itself.
                 guards.append(", ".join(  # type: ignore[arg-type]
                     ast.dump(i) for i in cur.items))
-            elif isinstance(cur, (ast.Try, ast.ExceptHandler)):
-                guards.append(cur)  # the node itself as a structural guard
+            elif isinstance(cur, ast.Try):
+                # RR39-68: the With-items law (RR37-29) at the Try —
+                # dumping the whole node baked the differing BODY
+                # value into the guard, so sb == sc == sr was never
+                # True for any try-guarded statement and value
+                # resolution declined the entire class. The key is the
+                # exception shape: handler types + finally presence.
+                guards.append(", ".join(  # type: ignore[arg-type]
+                    ast.dump(h.type) for h in cur.handlers if h.type)
+                    + f"|finally={bool(cur.finalbody)}|orelse={bool(cur.orelse)}")
+            elif isinstance(cur, ast.ExceptHandler):
+                guards.append(ast.dump(cur.type) if cur.type else "bare")
         body = getattr(cur, "body", None)
         if isinstance(body, list) and body:
             cur = body[-1]
@@ -406,8 +416,11 @@ def _classify_family_a(base: str, cur: str, rep: str) -> ValueResolution | None:
         s = s.rstrip()
         if s.endswith(";"):
             s = s[:-1]
-        # Any remaining ``;`` or newline ⇒ multi-statement.
-        return ";" not in s and "\n" not in s
+        # RR39-69: newlines alone are FORMATTING (a long statement
+        # wrapped across lines: `let x =\n    compute(y);`) — the
+        # statement count is the SEMICOLON count; a wrapped single
+        # statement is one statement.
+        return ";" not in s
     if not all(_is_single_statement(s) for s in (b, c, r)):
         return None
     # Return value resolution: all three lead with `return`.

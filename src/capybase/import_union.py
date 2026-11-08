@@ -1034,14 +1034,20 @@ def _find_use_lines(text: str) -> list[str]:
 
 def _is_single_line_use(line: str) -> bool:
     """True when the ``use`` line is self-contained (balanced braces)."""
-    # A multi-line opener like ``use foo::{`` has unbalanced ``{``.
+    # RR39-81: the scan runs on the COMMENT-BLANKED line — an
+    # unclosed brace in a trailing comment ("use std::io; // see
+    # {docs}") rejected valid destination lines and import union
+    # declined with nowhere to merge. The family's own masker, one
+    # helper away.
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    code = blank_strings_and_comments(line, "rust")
     depth = 0
-    for ch in line:
+    for ch in code:
         if ch == "{":
             depth += 1
         elif ch == "}":
             depth -= 1
-    return depth == 0 and ";" in line
+    return depth == 0 and ";" in code
 
 
 def _best_destination(dest_lines: list[str], prefix: tuple[str, ...]) -> str | None:

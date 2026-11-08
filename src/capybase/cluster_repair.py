@@ -76,8 +76,18 @@ def derive_rename(edit) -> tuple[str, str] | None:
     before/after lines differ by exactly one identifier each side."""
     if edit is None:
         return None
-    old_ids = set(_IDENT_LINE_RE.findall(edit.before or ""))
-    new_ids = set(_IDENT_LINE_RE.findall(edit.after or ""))
+    # RR39-73: masked — a rename edit that also touched a comment or
+    # string pulled the prose's words into the identifier sets,
+    # len(removed) exceeded 1, and the rename relation was never
+    # derived (the module's own rewrite layer masks for exactly this
+    # reason).
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    from capybase.conflict_extractor import detect_language
+    _lang = detect_language(getattr(edit, "file", "") or "")
+    _before = blank_strings_and_comments(edit.before or "", _lang)
+    _after = blank_strings_and_comments(edit.after or "", _lang)
+    old_ids = set(_IDENT_LINE_RE.findall(_before))
+    new_ids = set(_IDENT_LINE_RE.findall(_after))
     removed = old_ids - new_ids
     added = new_ids - old_ids
     if len(removed) == 1 and len(added) == 1:
@@ -139,7 +149,11 @@ def _string_spans(ln: str, *, rust: bool = False) -> list[tuple[int, int]]:
                 if ln[j] == ch:
                     break
                 j += 1
-            spans.append((i, min(j, n)))
+            # RR39-72: the span INCLUDES the closing quote — the old
+            # (i, j) left it OUT, so _rewrite_identifier's next code
+            # slice began with the quote and token boundaries
+            # corrupted.
+            spans.append((i, min(j + 1, n)))
             i = min(j, n - 1) + 1
         else:
             i += 1
@@ -606,11 +620,21 @@ def attempt_cluster_repairs(cluster: RepairCluster, *, graph,
                     # family may fix any cluster file lacking the line
                 # the import family only touches files that actually
                 # REFERENCE the transformed symbol — an unused import
-                # injected into a bystander is not a repair
-                if fam.kind == "IMPORT_UPDATE" and fam.symbol and \
-                        not re.search(rf"\b{re.escape(fam.symbol)}\b",
-                                      text):
-                    continue
+                # injected into a bystander is not a repair.
+                # RR39-53: the reference scan runs on the MASKED text
+                # (the module's rewrite layer masks strings for
+                # exactly this reason — a raw identifier scan lies):
+                # a bystander whose only mention sits inside a string
+                # literal or docstring passed the gate and the unused
+                # import shipped as dirt inside an accepted plan.
+                if fam.kind == "IMPORT_UPDATE" and fam.symbol:
+                    from capybase.adapters.string_lexer import (
+                        blank_strings_and_comments)
+                    _mt = blank_strings_and_comments(
+                        text, language_for(cf.path))
+                    if not re.search(
+                            rf"\b{re.escape(fam.symbol)}\b", _mt):
+                        continue
                 new_text, changed, why = apply_family(text, fam)
                 mech = f"family_{fam.kind.lower()}"
                 pairs = ((fam.old, fam.new),)

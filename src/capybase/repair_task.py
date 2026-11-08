@@ -388,6 +388,16 @@ _FIELD_LAWS: dict = {
     "occurrence": (0, _valid_occurrence),
 }
 
+#: RR39-40: the str-or-decline fields — the ten fields the table
+#: predates. A non-string value (a confused model emitting
+#: ``{"code": {"language": ..., "content": ...}}``) used to coerce to
+#: its Python REPR and ship as the complete repaired file — the
+#: docstring's own "garbage never becomes an edit" bypassed exactly
+#: where the table doesn't reach. The law: a declared field must BE a
+#: string; anything else declines at parse.
+_STR_FIELDS = ("file", "symbol", "replacement", "old_call", "new_call",
+               "code", "rationale", "old_text", "new_text")
+
 
 def _parse_transform_object(d, kinds) -> TypedTransform | None:
     """One validated operation object -> TypedTransform, or None. The
@@ -402,6 +412,13 @@ def _parse_transform_object(d, kinds) -> TypedTransform | None:
         elif not _valid(v):
             return None
         parsed[_f] = v
+    # RR39-40: the table's law reaches every declared string field —
+    # a present non-string (dict/list/int) declines, an absent field
+    # keeps its "" default (the `or ""` coercion stays for None).
+    for _f in _STR_FIELDS:
+        _v = d.get(_f)
+        if _v is not None and not isinstance(_v, str):
+            return None
     return TypedTransform(
         kind=d["kind"],
         file=str(d.get("file") or ""),
@@ -523,7 +540,12 @@ def replace_region_fillins(tt, cluster_texts, diag_path=None,
     # line level)
     if tt.file not in cluster_texts:
         return []
-    lines = cluster_texts[tt.file].splitlines()
+    # RR39-41: the physical axis — diag_line is the compiler's
+    # \n-based line number, and splitlines() also breaks at \f/\v/
+    # U+2028, so any exotic separator above the failure line shifted
+    # the option (RR37-34's own law, declared for this ladder's ONE
+    # line space).
+    lines = cluster_texts[tt.file].split("\n")
     # (a) the diagnostic's pointed-at line (when it is this file's)
     if diag_path == tt.file and diag_line:
         if 1 <= diag_line <= len(lines):
@@ -726,9 +748,16 @@ def apply_typed_transform(tt: TypedTransform, cluster: RepairCluster,
         # applies downstream — every application flows through it.
         if not tt.code.strip():
             return None, "FREEFORM needs the complete repaired file"
-        new_lines = tt.code.splitlines()
+        # RR39-42: the budget measures KEEPENDS cells — splitlines
+        # strips endings, so a response flipping a CRLF file's every
+        # ending to LF scored as its real edit only and the whole-file
+        # EOL churn shipped under a one-line budget story (the model's
+        # bytes still ride verbatim as new_text; the COUNT is what the
+        # budget law owns).
+        new_lines = tt.code.splitlines(keepends=True)
         matcher = difflib.SequenceMatcher(
-            autojunk=False, a=text.splitlines(), b=new_lines)
+            autojunk=False, a=text.splitlines(keepends=True),
+            b=new_lines)
         added = removed = 0
         touched: list[int] = []
         for tag, i1, i2, j1, j2 in matcher.get_opcodes():

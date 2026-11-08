@@ -147,7 +147,14 @@ class SeriesSearchHistory:
                             outcome=outcome,
                             observed_signature=observed_signature)
         self._by_key[key] = rec
-        self._by_origin.setdefault(origin, []).append(rec)
+        # RR39-47: the same coercion branch_key applies — the loop
+        # records the COERCED form (history.record(key, key[0], ...))
+        # while a public-seat caller could pass the raw tuple; two
+        # representations of one origin split _by_origin and
+        # attempts_for returned only the caller's subset.
+        self._by_origin.setdefault(
+            origin if isinstance(origin, str) else str(origin),
+            []).append(rec)
         return rec
 
     def observe_failure(self, origin: str,

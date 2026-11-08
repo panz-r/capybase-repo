@@ -59,10 +59,15 @@ def _strip_trailing_comment(line: str, *, language: str | None = None) -> str:
     hash_is_comment = (not is_family_a) or language == "php"
     # Find the FIRST comment marker in the blanked line that is preceded by
     # whitespace (a trailing comment) — not inside a string (which is now blanked).
+    # RR39-86: a comment directly ADJACENT to punctuation
+    # ("x = 1;// note") is still a trailing comment — the
+    # whitespace-only predecessor check left it intact and split
+    # consensus clusters over a formatting difference.
+    _prev_ok = " \t;,{}()[]"
     for i, ch in enumerate(blanked):
-        if hash_is_comment and ch == "#" and i > 0 and blanked[i - 1] in " \t":
+        if hash_is_comment and ch == "#" and i > 0 and blanked[i - 1] in _prev_ok:
             return line[:i].rstrip()
-        if slash_is_comment and ch == "/" and i + 1 < len(blanked) and blanked[i + 1] == "/" and i > 0 and blanked[i - 1] in " \t":
+        if slash_is_comment and ch == "/" and i + 1 < len(blanked) and blanked[i + 1] == "/" and i > 0 and blanked[i - 1] in _prev_ok:
             return line[:i].rstrip()
     return line
 
@@ -315,11 +320,21 @@ def select(
     top_size = clusters_[0].size
     tied = [c for c in clusters_ if c.size == top_size]
     if len(tied) > 1:
+        def _safe_conf(rep) -> float:
+            # RR39-85: None or NaN through the tuple key — unary
+            # minus on None crashed Timsort, and NaN degraded the
+            # total order to arbitrary winners.
+            v = getattr(rep, "self_reported_confidence", 0.0)
+            import math as _math
+            return (v if isinstance(v, (int, float))
+                    and _math.isfinite(v) else 0.0)
+
         tied.sort(
             key=lambda c: (
-                -(fc.per_candidate.get(c.representative.candidate_id, 1.0)
+                -(fc.per_candidate.get(id(c.representative), 1.0)
                   if c.representative else 1.0),
-                -(c.representative.self_reported_confidence if c.representative else 0.0),
+                -(_safe_conf(c.representative)
+                  if c.representative else 0.0),
                 # RR25-08: the docstring's Occam law — shortest
                 # NORMALIZED text first (comments and blank lines
                 # the normalizer strips never decided a tie); raw
@@ -451,7 +466,7 @@ class FactConsistency:
     # candidate whose every claim is shared by most peers scores high; one
     # relying on a low-consistency claim scores low. Missing when a candidate
     # asserted no facts.
-    per_candidate: dict[str, float] = field(default_factory=dict)
+    per_candidate: dict[int, float] = field(default_factory=dict)
     # Mean per-fact consistency across all observed facts (0..1). The aggregate
     # rationale-agreement signal analogous to text agreement_score.
     aggregate: float = 1.0
@@ -509,7 +524,7 @@ def fact_consistency(
         # is overall). If all candidates asserted the same value → 1.0.
         per_fact[key] = max(counts.values()) / denom
 
-    per_candidate: dict[str, float] = {}
+    per_candidate: dict[int, float] = {}
     for cand, facts in zip(candidates, facts_by_candidate):
         if not facts:
             continue
@@ -518,7 +533,14 @@ def fact_consistency(
         # on the majority side scores high. This isolates low-consistency
         # (possibly hallucinated) claims to the candidate that made them.
         scores = [_value_share(k, v) for k, v in facts.items()]
-        per_candidate[cand.candidate_id] = sum(scores) / len(scores)
+        # RR39-25: keyed by OBJECT IDENTITY — candidate_id is DATA
+        # (RR25-08's own law, declared one screen below): a 24-bit
+        # uuid suffix collision made the map last-wins, and the
+        # tie-break then read a FOREIGN candidate's FactSelfCheck
+        # score — on the exact tie shape it elected the
+        # hallucination-signaled candidate the check exists to
+        # down-weight.
+        per_candidate[id(cand)] = sum(scores) / len(scores)
 
     aggregate = sum(per_fact.values()) / len(per_fact) if per_fact else 1.0
     # A fact is "low consistency" when there is a meaningful dissent: not

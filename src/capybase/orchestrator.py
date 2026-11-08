@@ -404,11 +404,13 @@ def _era_vote_conflicts(era_vote: dict | None, winning_side: str) -> bool:
     """
     if not era_vote or era_vote.get("vote") not in ("current", "replayed"):
         return False
-    try:
-        if _churn_near_tie(era_vote["cur_churn"], era_vote["rep_churn"]):
-            return False
-    except Exception:  # noqa: BLE001 — advisory evidence
-        return False
+    # RR39-67: the near-tie bypass was INVERTED — it returned False
+    # (no conflict) exactly when _churn_near_tie fired, i.e. precisely
+    # where the docstring says the vote must break the silent
+    # list-order tie (redis-0049: 11115 vs 11109, a 0.05% churn
+    # difference). The bypass removed, the vote is honored in
+    # near-ties and decisive alike: conflict iff the decisive vote
+    # names the other side.
     return era_vote["vote"] != winning_side
 
 
@@ -28073,8 +28075,17 @@ attach_brief_advisory(prompt, _brief, _window)
         # silently — decline the whole decomposition when substantial.
         try:
             _osr = one_sided_replayed_bytes(cur, rep, unit.language)
-        except Exception:  # noqa: BLE001
-            _osr = 0
+        except Exception as _osre:  # noqa: BLE001
+            # RR39-37: FAIL CLOSED, mirroring the decompose_unit
+            # sibling three lines up (except -> _decline("exception")).
+            # The old bare-except read an adapter exception mid-count
+            # as "zero one-sided bytes" — the anti-silent-
+            # loss gate bypassed, decomposition engaged, and the
+            # replayed entity edits the gate exists to keep vanished
+            # from the shipped candidate.
+            _decline("exception", what="one_sided_replayed_bytes",
+                     error=f"{type(_osre).__name__}: {_osre}"[:200])
+            return None
         if _osr > 200:
             _decline("one_sided_replayed_entities",
                      one_sided_bytes=_osr)
@@ -28270,8 +28281,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 resolved_text="",
                 prompt_version="delete-rewrite.v1",
                 provenance="deterministic_delete_adjudicated",
-                self_reported_confidence=float(adj["confidence"]),
-                explanation=f"deletion adjudicated: {adj['reason']}",
+                self_reported_confidence=float(adj.get("confidence") or 0.0),
+                explanation=f"deletion adjudicated: {adj.get('reason', '')}",
             )
         if choice == "keep_replay":
             text = rep
@@ -28359,8 +28370,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 resolved_text=text,
                 prompt_version="delete-rewrite.v1",
                 provenance="deterministic_replay_adjudicated",
-                self_reported_confidence=float(adj["confidence"]),
-                explanation=f"replay adjudicated: {adj['reason']}",
+                self_reported_confidence=float(adj.get("confidence") or 0.0),
+                explanation=f"replay adjudicated: {adj.get('reason', '')}",
             )
         return None
 
@@ -28375,7 +28386,15 @@ attach_brief_advisory(prompt, _brief, _window)
                 max_tokens=max(
                     2048, self.resolution_engine.config.max_tokens))
             raw = resp.text if hasattr(resp, "text") else str(resp)
-            parsed = _adj_json.loads(raw)
+            # RR39-65: local backends (vLLM/Ollama) wrap structured
+            # output in ```json fences even under json_mode — the bare
+            # loads raised JSONDecodeError, the except returned None,
+            # and the adjudication silently failed into escalation.
+            import re as _adj_re
+            _clean = _adj_re.sub(
+                r"^```(?:json)?\s*|\s*```$", "",
+                raw.strip(), flags=_adj_re.MULTILINE).strip()
+            parsed = _adj_json.loads(_clean)
             return {
                 "choice": str(parsed.get("choice", "")).strip().lower(),
                 "confidence": round(_safe_conf(
@@ -28403,7 +28422,10 @@ attach_brief_advisory(prompt, _brief, _window)
             max_tokens=max(
                 2048, self.resolution_engine.config.max_tokens))
         raw = resp.text if hasattr(resp, "text") else str(resp)
-        fences = re.findall(r"```[a-zA-Z0-9_+*-]*\n(.*?)```",
+        # RR39-66: a trailing space after the language tag
+        # (```python ) failed the match entirely.
+        fences = re.findall(
+            r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```",
                             raw, re.S)
         if not fences:
             return None
@@ -34799,8 +34821,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     resolved_text=other_text,
                     prompt_version="side-flip.v1",
                     provenance="deterministic_side_flip_adjudicated",
-                    self_reported_confidence=float(adj["confidence"]),
-                    explanation=f"both-rewrite adjudication: {adj['reason']}",
+                    self_reported_confidence=float(adj.get("confidence") or 0.0),
+                    explanation=f"both-rewrite adjudication: {adj.get('reason', '')}",
                 )
                 self.journal.emit(
                     "side_collapse_flipped",
@@ -35141,8 +35163,9 @@ attach_brief_advisory(prompt, _brief, _window)
                         path, language, base_text, sides, mb["winner"])
                 mb_fires = bool(
                     adj is not None
-                    and adj["verdict"] == "superseded"
-                    and adj["confidence"] >= ADJUDICATION_CONFIDENCE_FLOOR)
+                    and adj.get("verdict") == "superseded"
+                    and (adj.get("confidence") or 0.0)
+                    >= ADJUDICATION_CONFIDENCE_FLOOR)  # RR39-64
                 self.journal.emit(
                     "midband_subsumption_gate",
                     {**mb, "enabled": mb_enabled, "adjudication": adj,

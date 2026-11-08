@@ -612,13 +612,16 @@ class GitBackend:
         except Exception:  # noqa: BLE001 - advisory
             return b""
 
-    def check_apply(self, patch: bytes, *, path_filter: str | None = None) -> bool:
+    def check_apply(self, patch: bytes, *,
+                    path_filter: str | None = None) -> bool | None:
         """Whether ``patch`` applies cleanly to THIS repo/worktree (``git apply --check``).
 
         Stateless: ``--check`` tests the patch without modifying any files or the
         index. Runs via ``git -C <self.repo> apply --check``, so call this on a
         :class:`GitBackend` constructed for the target worktree path. Returns
-        False on any apply failure or error (advisory).
+        False on any apply failure or error (advisory). TRI-STATE
+        (RR39-77): ``None`` on a wall timeout — the check could not
+        run; callers must treat it as inconclusive, never falsy-False.
 
         ``path_filter`` (step 3): when set, applies ``--include=<path_filter>`` so
         only the patch hunks for that file are tested. This eliminates false

@@ -821,7 +821,8 @@ class ResolveContextBuilder:
             self._commit_intent_cache[key] = nonconflicting_commit_hunks(
                 getattr(self.history_service, "_git", None),
                 oid, parent, unit.path, span_key,
-                replayed_text=unit.replayed.text or "",
+                replayed_text=getattr(
+                getattr(unit, "replayed", None), "text", "") or "",  # RR39-63
                 # tolerant: hand-built test units may lack the base
                 # side (RR14-12's fake carries marker_span alone)
                 base_text=getattr(
@@ -948,7 +949,14 @@ def _slice_dependencies(unit: ConflictUnit, builder: "ResolveContextBuilder") ->
     # Symbols referenced by the edited sides — the merged result must remain
     # consistent with these. We union both sides so a symbol only one side
     # introduced is still resolved.
-    edited = f"{unit.current.text}\n{unit.replayed.text}"
+    # RR39-63 (the module's second bare access): a delete/modify
+    # unit carries None sides — the guarded form, like the intent
+    # context's.
+    edited = "\n".join(
+        t for t in (
+            getattr(getattr(unit, "current", None), "text", None),
+            getattr(getattr(unit, "replayed", None), "text", None),
+        ) if t)
     try:
         names = structural.referenced_symbols(edited, lang)
     except Exception:  # noqa: BLE001

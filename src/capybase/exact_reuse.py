@@ -58,7 +58,13 @@ def _normalize_preimage(text: str) -> str:
     verbatim; internal whitespace runs stay cosmetic (collapsed,
     as before) and trailing whitespace drops.
     """
-    lines = text.split("\n") if text else [""]
+    # RR39-76: strip the CR before the lead match — \s in the lead
+    # group matched the CR of a CRLF terminator, so an indented blank
+    # line ("    \r") normalized with its \r attached and preimage
+    # equality failed strictly on the terminator convention (rerere
+    # false-negative near-misses on mixed-ending repos).
+    lines = ([ln.rstrip("\r") for ln in text.split("\n")]
+             if text else [""])
     out = []
     for ln in lines:
         m = _LEAD_WS_RE.match(ln)

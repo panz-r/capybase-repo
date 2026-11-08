@@ -204,10 +204,17 @@ def _classify_nontrivial(
     # deterministic rules already handle the genuinely-trivial cases, so by the
     # time we're here a single signal is "needs care" not "needs the model at
     # its best". Two+ coincident signals ⇒ hard.
+    # RR39-78: heavy_modify DERIVES from touches_def (it is
+    # touches_def AND ops>=cap) — counting both double-counted one
+    # underlying factor, and any heavy modify immediately hit
+    # strong>=2 and escalated to hard unilaterally (a small clean
+    # 3-entity refactor on one function, no second independent
+    # signal). The touches_def leg excludes the heavy case; the
+    # heavy_modify leg carries it.
     strong = sum(
         1 for s in (
-            size >= _HARD_HUNK_LINES, touches_def, same_symbol_overlap,
-            same_line_overlap, severity == "high",
+            size >= _HARD_HUNK_LINES, touches_def and not heavy_modify,
+            same_symbol_overlap, same_line_overlap, severity == "high",
             modify_delete and merge_kind == "modify_delete",
             heavy_modify,
         ) if s

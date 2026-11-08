@@ -395,9 +395,13 @@ def test_whole_file_portfolio_reads_the_era_vote(monkeypatch):
     # the truth table: decisive-against conflicts; agree/tie/absent never
     assert _era_vote_conflicts(era_current, "replayed") is True
     assert _era_vote_conflicts(era_current, "current") is False
+    # RR39-67 moved-law carry: the near-tie suppression is
+    # superseded — the vote exists to break exactly these silent
+    # list-order ties (redis-0049: 11115 vs 11109); a DECISIVE vote
+    # in a near-tie now conflicts with the winner.
     assert _era_vote_conflicts(
         {"vote": "current", "cur_hits": 10, "rep_hits": 10,
-         "cur_churn": 50.0, "rep_churn": 50.0}, "replayed") is False
+         "cur_churn": 50.0, "rep_churn": 50.0}, "replayed") is True
     assert _era_vote_conflicts(None, "replayed") is False
     assert _era_vote_conflicts(
         {"vote": None, "cur_churn": 1.0, "rep_churn": 1.0},

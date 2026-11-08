@@ -87,8 +87,8 @@ class ReplayCommit:
             oid=str(d.get("oid", "")), parent_oid=str(d.get("parent_oid", "")),
             subject=_cap_text(str(d.get("subject", "")), _MAX_SUBJECT_LEN),
             body_summary=_cap_text(str(d.get("body_summary", "")), _MAX_BODY_LEN),
-            touched_files=list(d.get("touched_files", [])),
-            diffstat=dict(d.get("diffstat", {})),
+            touched_files=list(d.get("touched_files") or []),  # RR39-61: explicit null
+            diffstat=dict(d.get("diffstat") or {}),  # RR39-61
             patch_id=str(d.get("patch_id", "")),
             # RR28-27: a hand-edited rebase_plan.json must
             # degrade, not kill ingestion — _safe_int is the
@@ -126,7 +126,8 @@ class RebasePlan:
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "RebasePlan":
         return cls(
-            source_commits=[ReplayCommit.from_dict(c) for c in d.get("source_commits", [])],
+            source_commits=[ReplayCommit.from_dict(c)
+                          for c in (d.get("source_commits") or [])],  # RR39-61
             target_base_oid=str(d.get("target_base_oid", "")),
             target_tip_oid=str(d.get("target_tip_oid", "")),
             source_tip_oid=str(d.get("source_tip_oid", "")),
@@ -533,6 +534,11 @@ class HistoryQueryService:
             return None  # empty diff — can't tell (could be binary or fetch issue)
         import re as _re
         region_lo, region_hi = key.start_line, key.end_line
+        # RR39-62: an unresolvable RegionKey (line numbers never
+        # extracted) declines — the comparison below raised
+        # TypeError between int and None.
+        if region_lo is None or region_hi is None:
+            return None
         found_any_hunk = False
         for m in _re.finditer(r"^@@ -(\d+)(?:,(\d+))? \+", patch, _re.MULTILINE):
             found_any_hunk = True

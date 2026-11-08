@@ -1338,8 +1338,15 @@ class DependencyPreservationValidator:
         # those with a definition, capped to keep the check cheap.
         globs = self._abs_globs()
         try:
+            # RR39-20: SORTED before the cap — set iteration order is
+            # hash-salt-randomized, so list(base_refs)[:12] sampled a
+            # different arbitrary population per process: a candidate
+            # dropping one referenced symbol warned in one process and
+            # passed in the next, and dropped_symbol_count (a
+            # calibration feature) carried hash-seed noise.
             snippets = structural.find_symbol_definitions(
-                list(base_refs)[: self.max_symbols], globs, lang, max_per=1
+                sorted(base_refs)[: self.max_symbols], globs, lang,
+                max_per=1
             )
         except Exception:  # noqa: BLE001
             return self._pass("dependency check skipped (slice failed)")
@@ -6742,7 +6749,9 @@ def _rustc_metadata_compile(
     # (axum-0005/0033: include_str'd docs read as /tmp/../docs/... — a false
     # syntax failure from EVERY caller: unit validator, whole-file gate,
     # repair loops). Undecidable at this location.
-    if re.search(r"include_(?:str|bytes)!\s*\(", source):
+    if re.search(  # RR39-21: whitespace between the name and `!`
+                      # (`include_str !(…)`) is valid Rust tokenization
+                      r"include_(?:str|bytes)\s*!\s*\(", source):
         return None
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".rs", delete=False, encoding="utf-8"
@@ -9032,7 +9041,9 @@ class VerificationEngine:
                     # compile cannot see them (axum-0005/0033: include_str'd
                     # docs read as /tmp/../docs/... — a false gate failure).
                     # Undecidable at this location: never a failure here.
-                    if re.search(r"include_(?:str|bytes)!\s*\(", whole):
+                    if re.search(  # RR39-21: whitespace between the name and `!`
+                      # (`include_str !(…)`) is valid Rust tokenization
+                      r"include_(?:str|bytes)\s*!\s*\(", whole):
                         ok = True
                         msg = ("rustc standalone: include_str/include_bytes "
                                "undecidable from a temp copy; not checked")

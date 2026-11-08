@@ -1739,6 +1739,15 @@ def run_calibration(
     if not reach.ok:
         # Server unreachable: return a default profile but flag failure so the
         # CLI doesn't persist settings it couldn't actually verify.
+        # RR39-27: the note carries the probe's OWN detail — the
+        # static "endpoint unreachable" string sent the operator to
+        # debug the network for a healthy server whose reasoning model
+        # exhausted the 16-token ping inside <think> with no visible
+        # content (an empty response is a MODEL-behavior finding;
+        # RR35-11 fixed the ok-signal half, the notes string
+        # survived).
+        _reach_note = (
+            f"calibration aborted: {reach.detail or 'probe failed'}")
         profile = ModelProfile(
             model=model_cfg.model,
             max_tokens=_DEFAULT_MAX_TOKENS,
@@ -1749,7 +1758,7 @@ def run_calibration(
             avg_latency_ms=0.0,
             probed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             capybase_version=getattr(capybase, "__version__", ""),
-            notes=["calibration aborted: endpoint unreachable"],
+            notes=[_reach_note],
         )
         return CalibrationReport(profile=profile, results=results, ok=False)
 
@@ -1888,21 +1897,45 @@ def run_calibration(
         )
         results.append(pp_result)
 
+    # RR39-38: the host-free-profile wall at the NOTES INTAKE — a
+    # probe failure whose exception text names the host (a provider
+    # base_url missing its scheme raises "unknown url type:
+    # sched-lab01.local") used to write the machine name into the
+    # persisted ModelProfile the AGENTS.md documents as host-free and
+    # shareable (and, if the user's provider file lived in-repo, the
+    # pre-commit endpoint guard would then trip on a commit that has
+    # nothing to do with endpoints). The pre-commit guard's own
+    # classes, scrubbed to a placeholder: non-loopback IPv4 literals,
+    # *.local hostnames, url-shaped text.
+    import re as _re_scrub
+
+    _HOST_SHAPE_RE = _re_scrub.compile(
+        r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?"
+        r"|[\w.-]+\.local(?::\d{1,5})?"
+        r"|[a-z][a-z0-9+.-]*://[^\s,;\"')]+",
+        _re_scrub.IGNORECASE)
+
+    def _host_free(t: str) -> str:
+        return _HOST_SHAPE_RE.sub("<endpoint>", t)
+
+    def _note(t: str) -> None:
+        notes.append(_host_free(t))
+
     notes: list[str] = []
     if not jm_result.ok:
-        notes.append("json_mode disabled (server rejected or mishandled response_format)")
+        _note("json_mode disabled (server rejected or mishandled response_format)")
     if not lp_result.ok:
-        notes.append("logprobs unavailable; capture_token_entropy off")
+        _note("logprobs unavailable; capture_token_entropy off")
     if not cw_result.ok:
-        notes.append(f"context window not discovered: {cw_result.detail}")
+        _note(f"context window not discovered: {cw_result.detail}")
     else:
-        notes.append(f"context window {context_window} tokens; prompt trimming enabled")
+        _note(f"context window {context_window} tokens; prompt trimming enabled")
     if not emb_result.ok:
-        notes.append("embeddings unavailable; RAG stays lexical (BM25)")
+        _note("embeddings unavailable; RAG stays lexical (BM25)")
     else:
-        notes.append("embeddings available; semantic RAG enabled")
+        _note("embeddings available; semantic RAG enabled")
     if not e2e_result.ok:
-        notes.append(f"end-to-end check failed: {e2e_result.detail}")
+        _note(f"end-to-end check failed: {e2e_result.detail}")
     if not mech_result.ok:
         # RR35-10: the note must report what HAPPENED — the same
         # ok=False fires for a real run-and-lose, the early-exit
@@ -1910,7 +1943,7 @@ def run_calibration(
         # elision; the old unconditional text asserted a baseline
         # comparison that never ran.
         if "skipped" in (mech_result.detail or ""):
-            notes.append(
+            _note(
                 "mechanisms skipped (%s); defaults recorded"
                 % mech_result.detail.split("(")[-1].split(")")[0])
         else:

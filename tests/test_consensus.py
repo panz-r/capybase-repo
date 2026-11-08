@@ -436,8 +436,12 @@ def test_fact_consistency_flags_contradictory_booleans():
     assert abs(fc.per_fact["preserve:replayed"] - 2 / 3) < 1e-9
     # preserve:current is unanimous (default true) → 1.0, so not low-consistency.
     assert fc.per_fact["preserve:current"] == 1.0
-    # The outlier candidate (c) relies on the minority boolean → lower score.
-    assert fc.per_candidate["c"] < fc.per_candidate["a"]
+    # The outlier candidate (c) relies on the minority boolean → lower
+    # score. RR39-25 moved-law carry: per_candidate keys by OBJECT
+    # IDENTITY (RR25-08's own law — candidate_id is data), so the
+    # lookups go through the candidates themselves.
+    by_id = {c.candidate_id: id(c) for c in cands}
+    assert fc.per_candidate[by_id["c"]] < fc.per_candidate[by_id["a"]]
 
 
 def test_fact_consistency_isolates_outlier_claim():
@@ -456,8 +460,10 @@ def test_fact_consistency_isolates_outlier_claim():
     # The outlier's minority claim drags its per-candidate score below the
     # majority claimants (it also asserts the unanimous preserve:* facts, so its
     # score is the mean of {1.0, 1.0, 1/3} = 0.778 — lower than the peers' 0.889).
-    assert fc.per_candidate["c"] < fc.per_candidate["a"]
-    assert fc.per_candidate["c"] < fc.per_candidate["b"]
+    # RR39-25 moved-law carry: identity keys (candidate_id is data).
+    by_id = {c.candidate_id: id(c) for c in cands}
+    assert fc.per_candidate[by_id["c"]] < fc.per_candidate[by_id["a"]]
+    assert fc.per_candidate[by_id["c"]] < fc.per_candidate[by_id["b"]]
 
 
 def test_report_surfaces_intent_agreement_on_contradiction():

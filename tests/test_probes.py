@@ -373,7 +373,11 @@ def test_run_calibration_unreachable_returns_defaults_and_not_ok():
     assert [r.name for r in report.results] == ["reachability"]
     assert report.profile.max_tokens == _DEFAULT_MAX_TOKENS
     assert report.profile.json_mode is True  # conservative default
-    assert any("unreachable" in n for n in report.profile.notes)
+    # RR39-27 moved-law carry: the note carries the probe's OWN detail
+    # (the static "endpoint unreachable" string misdiagnosed empty
+    # responses — a model-behavior finding — as connectivity failure).
+    assert any("calibration aborted" in n for n in report.profile.notes)
+    assert any("request failed" in n for n in report.profile.notes)
 
 
 def test_run_calibration_generation_timeout_respects_floor():

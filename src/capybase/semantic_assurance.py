@@ -95,9 +95,23 @@ class BehaviorVector:
     #: (subprocess reports signal deaths as -signum: SIGHUP is -1).
     timed_out: bool = False
 
+    #: RR39-70: the volatile classes scrubbed before hashing — line
+    #: numbers (compiler diagnostics), hex pointers/addresses, tempdir
+    #: paths, and ISO-ish timestamps. Raw stdout/stderr differ on
+    #: exactly these between semantically identical observations, so
+    #: the raw hash flagged valid candidates as behavior-changing.
+    _VOLATILE_RE = re.compile(
+        r":\d+(?::\d+)?:?"          # file:line[:col] positions
+        r"|0x[0-9a-fA-F]+"            # hex pointers
+        r"|/tmp/[\w./-]+"            # tempdir paths
+        r"|\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?\b"  # timestamps
+        r"|\b0x7f[0-9a-fA-F]{6,}\b")
+
     def fingerprint(self) -> str:
+        scrub = self._VOLATILE_RE.sub("<vol>", 
+                                       f"{self.stdout}\x00{self.stderr}")
         blob = f"{self.exit_code}\x00{self.timed_out}\x00" \
-               f"{self.stdout}\x00{self.stderr}\x00{self.exception_class}"
+               f"{scrub}\x00{self.exception_class}"
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 

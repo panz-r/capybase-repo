@@ -203,12 +203,24 @@ def edits_from_diffs(target_texts: dict[str, str],
     """
     out: list[CandidateEdit] = []
     for path in sorted(set(target_texts) | set(candidate_texts)):
-        t = (target_texts.get(path) or "").splitlines()
-        c = (candidate_texts.get(path) or "").splitlines()
+        # RR39-51: the physical axis — the span consumers
+        # (modified_by's overlap leg, the snippet windows) speak
+        # split("\n") per RR37-34's contract, and splitlines also
+        # breaks at \f/\v/U+2028: every span past an exotic
+        # separator shifted and the strongest attribution component
+        # could attach to the wrong edit.
+        t = (target_texts.get(path) or "").split("\n")
+        c = (candidate_texts.get(path) or "").split("\n")
         sm = difflib.SequenceMatcher(None, t, c, autojunk=False)
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 continue
+            # RR39-75 CALIBRATED against RR24-80's pinned law: a pure
+            # deletion's span names the SURVIVOR line (the anchor
+            # doctrine), and the modified_by overlap test's
+            # strict-inside form (es < lo <= ee) already prevents the
+            # false attribution onto the untouched neighbor — the
+            # empty-slot reanchor would break both. The span stands.
             span = (j1 + 1, max(j1 + 1, j2))  # 1-based inclusive in C
             out.append(CandidateEdit(
                 id=f"{path}:{span[0]}-{span[1]}", file=path, span=span,
@@ -805,8 +817,11 @@ def extract_repair_cluster(
                                  snippet=snippet))
     return RepairCluster(
         diagnostic=diag_key, symbols=tuple(sorted(mentioned)),
+        # RR39-52: the edits cap sets the flag too — the field's own
+        # contract ("True if any cap truncated"); the other caps set
+        # it, this one truncated silently and the census signal lied.
+        capped=capped or len(ranked_edits) > max_files,
         edits=tuple(ranked_edits[:max_files]),
         obligations=tuple(obligations), residuals=tuple(residuals),
         files=tuple(files),
-        context_chars=context_budget - max(0, budget_left),
-        capped=capped)
+        context_chars=context_budget - max(0, budget_left),)

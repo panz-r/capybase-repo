@@ -449,8 +449,12 @@ def test_rr18_52_unlabeled_sessions_count_individually(tmp_path):
         }) + "\n")
     rep = fold_costs([tmp_path])
     assert rep["overall"]["sessions"] == 3
-    assert set(rep["sessions"]) == {"session_01", "session_02",
-                                    "session_03"}
+    # RR39-45 moved-law carry: the fallback identity is the RESOLVED
+    # directory (the basename is not unique across roots), so the
+    # keys carry the resolved paths.
+    assert set(rep["sessions"]) == {
+        str((tmp_path / n).resolve())
+        for n in ("session_01", "session_02", "session_03")}
     # an EXPLICIT session_id still wins over the directory name
     d = tmp_path / "session_04"
     d.mkdir()

@@ -825,9 +825,15 @@ def _run_calibrate(
         # operator (or a wrapper) needs them to point the provider config
         # at the new profile.
         payload["_written_path"] = str(written_path) if written else None
+        # RR39-48: a path-like --profile writes a NO-PREFIX file
+        # (prof.<ts>-<id>.json) — a bare stem re-expands to
+        # model_profile.prof.<ts>-<id>.json (profile_path_for's bare
+        # mapping), a file that does not exist: the hint carries the
+        # WRITTEN PATH, which resolves as-is.
         payload["_activation_name"] = (
             written_path.stem.removeprefix("model_profile.")
-            if written else None)
+            if written and written_path.stem.startswith("model_profile.")
+            else (str(written_path) if written else None))
         print(json.dumps(payload, indent=2), file=out)
     else:
         text = _format_report(report, written_path if written else resolved,
@@ -842,6 +848,11 @@ def _run_calibrate(
             _name = written_path.stem
             if _name.startswith("model_profile."):
                 _name = _name[len("model_profile."):]
+            else:
+                # RR39-48 (the text twin): the no-prefix case carries
+                # the WRITTEN PATH — the docstring's own "The written
+                # path is the activation target".
+                _name = str(written_path)
             text += ("\nactivate: set the provider config's \"profile\" "
                      f"field to \"{_name}\"")
         if dry_run:
@@ -1244,9 +1255,21 @@ def _run_status(
     sessions_dir = repo_root / SESSIONS_DIR
     sid = session_id
     if sid is None:
+        def _safe_mtime(s: str) -> float:
+            # RR39-49: the ledger's own law (cost_ledger._safe_mtime,
+            # RR17-28) — a session dir can vanish between iterdir and
+            # the key's stat (a clean sweep racing the read): a
+            # vanished entry sorts OLDEST and drops out of the
+            # "latest" pick instead of taking the whole read-only
+            # report down through the error wrapper.
+            try:
+                return (sessions_dir / s).stat().st_mtime
+            except OSError:
+                return 0.0
+
         sids = sorted(
             (p.name for p in sessions_dir.iterdir() if p.is_dir()),
-            key=lambda s: (sessions_dir / s).stat().st_mtime,
+            key=_safe_mtime,
         ) if sessions_dir.exists() else []
         sid = sids[-1] if sids else None
     if sid is None:
@@ -1718,26 +1741,40 @@ def main(argv: list[str] | None = None) -> int:
                 lines.append(f"  {family:30s}  ({len(corpus)} conflicts)")
             print("\n".join(lines))
             return 0
-        return _run_calibrate(
-            config,
-            repo=args.repo,
-            profile_path=profile_path,
-            json_output=getattr(args, "json", False),
-            dry_run=getattr(args, "dry_run", False),
-            calibrate_reps=getattr(args, "calibrate_reps", 1),
-            calibrate_phase1_only=getattr(args, "calibrate_phase1_only", False),
-            enable_factors=tuple(getattr(args, "enable_factor", []) or []),
-            task=getattr(args, "task", None),
-        )
+        try:
+            return _run_calibrate(
+                config,
+                repo=args.repo,
+                profile_path=profile_path,
+                json_output=getattr(args, "json", False),
+                dry_run=getattr(args, "dry_run", False),
+                calibrate_reps=getattr(args, "calibrate_reps", 1),
+                calibrate_phase1_only=getattr(args, "calibrate_phase1_only", False),
+                enable_factors=tuple(getattr(args, "enable_factor", []) or []),
+                task=getattr(args, "task", None),
+            )
+        except (OSError, ValueError) as exc:
+            # RR39-50: the house error wrapper — an unwritable config
+            # dir, ENOSPC mid-save (the AGENTS.md headroom failure
+            # mode), or a save-time ValueError surfaced as a raw
+            # traceback from the dispatch (no capybase: error: line,
+            # rc 1 by Python convention instead of the house rc 2).
+            # The atomic save cannot tear; this is the error SURFACE.
+            print(f"capybase: error: {exc}", file=sys.stderr)
+            return 2
 
     if args.command == "calibrate-embeddings":
-        return _run_calibrate_embeddings(
-            config,
-            repo=args.repo,
-            profile_path=profile_path,
-            json_output=getattr(args, "json", False),
-            dry_run=getattr(args, "dry_run", False),
-        )
+        try:
+            return _run_calibrate_embeddings(
+                config,
+                repo=args.repo,
+                profile_path=profile_path,
+                json_output=getattr(args, "json", False),
+                dry_run=getattr(args, "dry_run", False),
+            )
+        except (OSError, ValueError) as exc:  # RR39-50 (the twin seat)
+            print(f"capybase: error: {exc}", file=sys.stderr)
+            return 2
 
     # check / status don't need an orchestrator (they use the git backend
     # directly and never drive a resolution loop).
@@ -1980,11 +2017,25 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "evidence" and args.evidence_cmd == "explain":
         # Offline journal render — same doctrine.
+        # RR39-39: the replay twin's own refusal — the tolerant reader
+        # folds an absent journal to [] and the report would read as
+        # an all-agree session (the affirmative-by-default shape).
+        if not Path(args.journal).is_file():
+            print(f"capybase: no journal at {args.journal}",
+                  file=sys.stderr)
+            return 2
         from capybase.evidence_explain import explain_session
         print(explain_session(args.journal))
         return 0
-    if args.command == "evidence" and             args.evidence_cmd == "attribute":
+    if args.command == "evidence" and args.evidence_cmd == "attribute":
         # Offline counterfactual — same doctrine.
+        # RR39-39: an absent input must never forge the affirmative
+        # exit-0 baseline_agreed verdict (RR19-70's own named
+        # disease, at the absent-input extreme).
+        if not Path(args.journal).is_file():
+            print(f"capybase: no journal at {args.journal}",
+                  file=sys.stderr)
+            return 2
         import json as _json
 
         from capybase.evidence_attribution import (

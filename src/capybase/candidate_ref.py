@@ -473,11 +473,25 @@ def run_candidate_rebase(
     # it), so the branch probe above cannot see a prior run's name — the
     # retained STATE DIR is the namespace that must not collide. Probe it
     # directly; a same-second --fresh rerun takes the next suffix.
-    while (Path(repo) / CANDIDATES_DIR
-           / f"{source_slug}@{ts}{_uniq}").exists():
-        _uniq = ("-2" if _uniq == "" else
-                 f"-{int(_uniq[1:]) + 1}")
-        report.candidate_ref = f"{base_ref}{_uniq}"
+    # RR39-46: the CLAIM is mkdir-exclusive, not check-then-act —
+    # the old exists() probe guarded a directory created only at
+    # COMPLETION (copytree/_write_state at the run's end), so two
+    # concurrent same-second launches both passed the probe, ran
+    # isolated, then merged into one candidate_dir (dirs_exist_ok
+    # merged the audits; the last _write_state overwrote the loser's
+    # session_state.json — its scratch repo and anchors leak
+    # permanently, uncleanable by promote/discard/gc).
+    _claimed = False
+    while not _claimed:
+        try:
+            (Path(repo) / CANDIDATES_DIR
+             / f"{source_slug}@{ts}{_uniq}").mkdir(
+                parents=True, exist_ok=False)
+            _claimed = True
+        except FileExistsError:
+            _uniq = ("-2" if _uniq == "" else
+                     f"-{int(_uniq[1:]) + 1}")
+            report.candidate_ref = f"{base_ref}{_uniq}"
     state = {
         "mode": "candidate",
         "created": ts,

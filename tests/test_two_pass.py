@@ -163,8 +163,27 @@ def test_parallel_sampling_uses_sampling_temperature():
     )
     engine = ResolutionEngine(cfg, client=client)
     engine.propose(_unit(), _ctx())
-    # All calls should use the sampling temperature (0.8), not the base (0.2).
-    assert all(abs(c.get("temperature", 0) - 0.8) < 0.01 for c in client.calls)
+    # RR39-30 moved-law carry: the same call's temperature no longer
+    # depends on the parallel_samples knob — without an override the
+    # BASE (0.2) rides on both paths; sampling_temperature applies
+    # only as an EXPLICIT override (the diverse portfolio's high arm).
+    assert all(abs(c.get("temperature", 0) - 0.2) < 0.01
+               for c in client.calls)
+
+
+def test_parallel_sampling_override_rides():
+    """The explicit override still reaches every parallel call."""
+    client = ScriptedClient([
+        '{"resolved_text": "x"}',
+    ] * 3)
+    cfg = ModelConfig(
+        samples=3, parallel_samples=True,
+        temperature=0.2, sampling_temperature=0.8,
+    )
+    engine = ResolutionEngine(cfg, client=client)
+    engine.propose(_unit(), _ctx(), temperature_override=0.8)
+    assert all(abs(c.get("temperature", 0) - 0.8) < 0.01
+               for c in client.calls)
 
 
 def test_sequential_sampling_uses_base_temperature():

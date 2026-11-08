@@ -137,13 +137,26 @@ def intent_coverage_score(
     the one that preserves more of both sides' intent. This directly targets
     the sim gap where the model drops lines the oracle kept.
     """
-    base_set = {l.strip() for l in base.split("\n") if l.strip()}
-    cur_added = {l.strip() for l in current.split("\n") if l.strip()} - base_set
-    rep_added = {l.strip() for l in replayed.split("\n") if l.strip()} - base_set
-    cand_set = {l.strip() for l in candidate.split("\n") if l.strip()}
-    cur_cov = len(cur_added & cand_set) / len(cur_added) if cur_added else 1.0
-    rep_cov = len(rep_added & cand_set) / len(rep_added) if rep_added else 1.0
-    return min(cur_cov, rep_cov)
+    # RR39-82: MULTISET counts, not sets — a side adding three
+    # identical lines (step(); step(); step();) collapsed to one
+    # element, a candidate keeping ONE scored 100% coverage (and a
+    # base already carrying the line made every addition of it
+    # invisible). Counter arithmetic keeps multiplicity.
+    from collections import Counter as _Counter
+    _c = lambda t: _Counter(  # noqa: E731
+        l.strip() for l in t.split("\n") if l.strip())
+    base_counts, cand_counts = _c(base), _c(candidate)
+    cur_added = _c(current) - base_counts
+    rep_added = _c(replayed) - base_counts
+
+    def _cov(added: "_Counter") -> float:
+        if not added:
+            return 1.0
+        overlap = sum(min(n, cand_counts.get(line, 0))
+                      for line, n in added.items())
+        return overlap / sum(added.values())
+
+    return min(_cov(cur_added), _cov(rep_added))
 
 
 #: Languages where LEADING WHITESPACE is semantic (scope, not style).
@@ -366,9 +379,14 @@ def resolve_structurally(unit: ConflictUnit,
             # UNWRAPPED text; the prefix's lines (each + its newline)
             # now precede the core — an unshifted offset points into
             # the prefix, and _resolve_deferred_core splices there.
+            # RR39-83: the terminator's WIDTH is the file's own — the
+            # hardcoded +1 drifted by len(prefix) bytes on CRLF trees
+            # and the deferred splice landed mid-token.
+            _nl = 2 if "\r\n" in (
+                getattr(unit, "original_worktree_text", None) or "") else 1
             updates["deferred_core_offset"] = (
                 result.deferred_core_offset
-                + sum(len(p) + 1 for p in prefix))
+                + sum(len(p) + _nl for p in prefix))
         result = replace(result, **updates)
     return result
 

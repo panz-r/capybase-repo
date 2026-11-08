@@ -179,7 +179,12 @@ def test_calibrate_unreachable_returns_one_and_does_not_write(tmp_path: Path):
     )
     assert rc == 1
     assert not profile_path.is_file()
-    assert "unreachable" in out.getvalue().lower()
+    # RR39-27 moved-law carry: the failure names the probe's OWN
+    # detail ("request failed" — this fixture's reachability shape),
+    # not the blanket "endpoint unreachable" that sent operators to
+    # debug the network for model-behavior findings.
+    _out = out.getvalue().lower()
+    assert "request failed" in _out or "unreachable" in _out
 
 
 def test_calibrate_never_overwrites_writes_new_unique(tmp_path: Path):

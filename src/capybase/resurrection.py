@@ -281,7 +281,10 @@ def scan_resurrections(
                 # the first side's attribution stands.
                 existing = _finding_by_path.get(path)
                 if existing is not None:
-                    existing.blocks.extend(stable_blocks)
+                    # RR39-36: display-safe at the boundary (the
+                    # needle for THIS side was already drawn faithful)
+                    existing.blocks.extend(
+                        _display_safe(b) for b in stable_blocks)
                     # RR25-20: the merge must keep BOTH invariants —
                     # largest-first (the docstring's law; extend left
                     # the blocks in side-append order) and a
@@ -300,9 +303,15 @@ def scan_resurrections(
                                 existing.deleting_commit
                                 + "; " + subject)
                 else:
+                    # RR39-36: the FINDING's stored text is
+                    # display-safe (lone surrogates would crash the
+                    # review bundle's UTF-8 write) — the needle pick
+                    # and every comparison above rode the faithful
+                    # bytes.
                     f = ResurrectionFinding(
                         path=path, deleting_commit=subject,
-                        blocks=list(stable_blocks))
+                        blocks=[_display_safe(b)
+                                for b in stable_blocks])
                     _finding_by_path[path] = f
                     findings.append(f)
     findings.sort(key=lambda f: f.resurrected_line_count, reverse=True)
@@ -372,7 +381,28 @@ def _blob_text(git: "GitBackend", rev: str, path: str) -> str | None:
         return None
     if raw is None:
         return None
-    return raw.decode("utf-8", errors="replace")
+    # RR39-36: SURROGATEESCAPE, the seeds family's own fix —
+    # errors="replace" collapsed byte-distinct contents (\xe9 vs
+    # \xea both -> U+FFFD): the equality tests in detect_resurrection
+    # then certified byte-distinct content as "resurrected", and a
+    # U+FFFD-poisoned needle matched no raw bytes (the pickaxe fell
+    # to --diff-filter=D and the attribution hijacked). The findings'
+    # stored text is sanitized for display at the mint; the needle
+    # pick and every comparison ride the faithful bytes.
+    return raw.decode("utf-8", errors="surrogateescape")
+
+
+def _display_safe(blk):
+    """RR39-36: the finding's stored block text, display-safe.
+
+    The scan rides surrogateescape-decoded blobs (byte-faithful
+    comparisons and needles); lone surrogates would crash the review
+    bundle's UTF-8 write, so the stored text re-encodes to the raw
+    bytes and decodes with the display-safe replacement."""
+    import dataclasses
+    return dataclasses.replace(
+        blk, text=blk.text.encode(
+            "utf-8", "surrogateescape").decode("utf-8", "replace"))
 
 
 def _deleting_commit_subject(

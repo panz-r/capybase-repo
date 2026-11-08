@@ -215,7 +215,13 @@ def inject_declaration(
     # \u2028, so every injection in a CRLF working tree rebuilt the file
     # whole-file LF under an accepted repair, and legal C whitespace
     # shifted the 1-based reported_line aim)
-    lines = buffer.splitlines(keepends=True)
+    # RR39-71: the physical axis — splitlines also breaks at \f/\v
+    # regardless of keepends, so GNU/C++ page-break headers inflated
+    # the line count and reported_line aimed INSIDE the wrong
+    # function. Split strictly on \n, keeping each cell's terminator.
+    lines = [ln + "\n" for ln in buffer.split("\n")]
+    if lines and not buffer.endswith("\n"):
+        lines[-1] = lines[-1][:-1]
     target: int | None = None
     if reported_line is not None and 1 <= reported_line <= len(lines):
         idx = reported_line - 1

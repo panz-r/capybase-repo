@@ -806,7 +806,13 @@ class Fabric:
         except OSError:
             return cls()
         events: list[tuple[str, object]] = []
-        for line in text.splitlines():
+        # RR39-33: the JSONL reader rides split("\n") — the writer's
+        # own separator (RR38-33's law at the fabric's second seat).
+        # splitlines' wider boundary class (\x0b/\x0c/\u2028 inside a
+        # JSON string payload) split a carrying event mid-line, the
+        # halves failed json.loads, and the event silently vanished
+        # from the audit artifact the live-eval harvest converts.
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue

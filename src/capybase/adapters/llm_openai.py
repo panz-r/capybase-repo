@@ -339,7 +339,14 @@ class OpenAICompatibleClient:
         def _worker() -> None:
             try:
                 result_q.put(reader(req, url))
-            except Exception as exc:  # noqa: BLE001 - tunnel to main thread
+            except BaseException as exc:  # noqa: BLE001 - tunnel to main
+                # RR39-79: BaseException too — the class's own
+                # Interrupted, a KeyboardInterrupt, or a custom
+                # BaseException in the reader died the daemon SILENTLY,
+                # the queue never received a payload, and the main
+                # thread blocked on get(timeout=...) for the full
+                # generation window (240s) — an unresponsive pipeline
+                # exactly when cancellation was requested.
                 result_q.put(exc)
 
         worker = threading.Thread(target=_worker, daemon=True)
@@ -856,7 +863,12 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     _open = False
     for _line in text.split("\n"):
         if _line.strip().startswith("```"):
-            _open = not _open
+            # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
+            # toggled once and left _open True — the stream read to
+            # network timeout thinking a code block was unclosed. An
+            # even fence count on the line is a closed pair.
+            if _line.strip().count("```") % 2 != 0:
+                _open = not _open
     if _open:
         return {}, []
 

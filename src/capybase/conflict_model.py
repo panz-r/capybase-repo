@@ -206,9 +206,12 @@ class TokenBudget(BaseModel):
         # the window: every trim gate under-trimmed into server-side
         # truncation, the exact failure the field exists to prevent.
         # Clamped to 0 (the whole window for prompts — honest, never
-        # over-admitting).
-        _reserve = int(getattr(model_cfg, "completion_reserve", 1024)
-                       or 1024)
+        # over-admitting). RR39-26: the `or` also ate the one
+        # LEGITIMATE falsy value — an explicit completion_reserve = 0
+        # became 1024 and every trim gate over-trimmed by 1024 tokens
+        # the user budgeted to keep (silent config non-fidelity, the
+        # RR38-09 shape's surviving half).
+        _reserve = max(0, int(getattr(model_cfg, "completion_reserve", 1024)))
         return cls(
             total=int(getattr(model_cfg, "context_window", 0) or 0),
             reserved_for_completion=max(0, _reserve),

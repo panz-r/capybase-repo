@@ -546,9 +546,14 @@ def test_rr19_33_string_semicolon_and_multiline_stay_conservative():
     paths — abstention, never a dropped conflict."""
     assert classify_value_resolution(
         'let d = ";";', 'let d = ",";', 'let d = ":";', "rust") is None
+    # RR39-69 moved-law carry: the multiline leg is superseded — a
+    # line-wrapped SINGLE statement is one statement (the statement
+    # count is the semicolon count); the old newline test routed
+    # trivial wrapped value updates into the LLM loop. The
+    # string-semicolon decline above stands (the load-bearing leg).
     assert classify_value_resolution(
-        "x = foo()\n    .bar()\n    .baz();", "x = 1;", "x = 2;", "rust") \
-        is None
+        "x = foo()\n    .bar()\n    .baz();", "x = 1;", "x = 2;",
+        "rust") is not None
 
 
 def test_rr21_48_pointer_targets_classify():

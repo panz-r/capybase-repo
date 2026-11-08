@@ -170,7 +170,8 @@ def test_classifier_never_crashes_on_sparse_unit():
 
 
 def _unit_with_ops(base, current, replayed, *, ops_renamed=0, ops_modified=0,
-                   touches_definition=True, language="python"):
+                   touches_definition=True, language="python",
+                   same_line_overlap=False):
     """A unit whose cached conflict_features carry explicit operation counts +
     a touches_definition flag, so the classifier's ops_* signals are testable
     without running the full extraction pipeline."""
@@ -178,7 +179,7 @@ def _unit_with_ops(base, current, replayed, *, ops_renamed=0, ops_modified=0,
     u.structural_metadata["conflict_features"] = {
         "hunk_size": 5,
         "touches_definition": touches_definition,
-        "same_line_overlap": False,
+        "same_line_overlap": same_line_overlap,
         "severity": "medium",
         "merge_kind": "both_modify",
         "modify_delete": False,
@@ -215,12 +216,17 @@ def test_pure_rename_demotes_hard_to_medium():
 
 def test_heavy_multi_entity_modify_promotes_to_hard():
     """≥3 entities with body/signature changes on a def-touching conflict is a
-    strong signal; combined with touches_def it promotes to hard."""
+    strong signal. RR39-78 moved-law carry: touches_def DERIVES from
+    heavy_modify, so the pair no longer double-counts to hard alone —
+    the promotion needs heavy_modify PLUS a second independent signal
+    (here: a same-line overlap); the alone case stays medium (pinned
+    in test_rr39_phase9)."""
     u = _unit_with_ops(
         "class C:\n    def foo():\n        return 1",
         "class C:\n    def foo():\n        return 2",
         "class C:\n    def foo():\n        return 3",
         ops_renamed=0, ops_modified=5, touches_definition=True,
+        same_line_overlap=True,
     )
     c = classify(u)
     assert c.band == "hard", f"heavy modify should be hard, got {c.band}"

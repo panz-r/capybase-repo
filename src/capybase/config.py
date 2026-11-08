@@ -55,7 +55,7 @@ class ModelConfig(BaseModel):
     base_url: str = "http://127.0.0.1:8080/v1"
     api_key: str = "sk-local"
     model: str = "vibethink"
-    temperature: float = 0.2
+    temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     # UPPER LIMIT on resolution iterations for a unit (S28-129): each
     # iteration draws ONE candidate and validates it; the first pass exits
     # the loop, later iterations are feedback-conditioned (CEGIS repair).
@@ -74,7 +74,8 @@ class ModelConfig(BaseModel):
     # candidates are clustered by normalized text and the majority wins.
     # Below this agreement fraction the merge is flagged low-confidence (the
     # risk engine can treat it as a retry/escalate signal).
-    consensus_min_agreement: float = 0.4
+    consensus_min_agreement: float = Field(
+        default=0.4, ge=0.0, le=1.0)
     # Two-pass prompting (Step 2): first request extracts semantic intents
     # only (small, fast), second request generates code conditioned on those
     # intents. Runs at ANY sample count — intent extraction helps the single
@@ -98,7 +99,8 @@ class ModelConfig(BaseModel):
     # Raised temperature for the diverse multi-sampling pass (distinct from
     # the low `temperature` used for focused retries). Higher temp → more
     # diverse candidates → better consensus signal.
-    sampling_temperature: float = 0.7
+    sampling_temperature: float = Field(
+        default=0.7, ge=0.0, le=2.0)
     # Draw samples concurrently in a thread pool (each is a blocking HTTP call).
     # Safe because the LLM adapter is stateless per-call.
     parallel_samples: bool = True

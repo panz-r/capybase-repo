@@ -115,10 +115,19 @@ class SearchExpander:
 
     # --- scanning primitives (repo-origin only) -------------------------
     def _iter_files(self):
-        for p in sorted(self.root.rglob("*")):
-            if (p.is_file() and p.suffix.lower() in _TEXT_EXTS
-                    and not (set(p.parts) & _SKIP_DIRS)):
-                yield p
+        # RR39-84: os.walk with IN-PLACE directory pruning — rglob
+        # descended the whole .git/objects and vendor trees before
+        # the filter ran (tens of seconds and OOM-scale memory on
+        # large repos). Pruning the dirs list stops the descent.
+        import os as _os
+        for root, dirs, files in _os.walk(self.root):
+            dirs[:] = sorted(
+                d for d in dirs
+                if d not in _SKIP_DIRS)
+            for f in sorted(files):
+                p = Path(root) / f
+                if p.suffix.lower() in _TEXT_EXTS:
+                    yield p
 
     def _scan(self, pattern: str) -> list[tuple[Path, int, str, str]]:
         rx = re.compile(pattern)

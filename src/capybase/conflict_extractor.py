@@ -34,16 +34,19 @@ from capybase.langs import is_c_family
 
 
 def detect_language(path: str) -> str | None:
-    dot = path.rfind(".")
-    if dot == -1:
+    # RR39-58: splitext on the SANITIZED head — rfind(".") matched
+    # directory dots ("v1.0/lib" -> ".0/lib") and trailing status
+    # annotations ("src/util.rs (deleted)" -> ".rs (deleted)"), both
+    # missing _EXT_LANG and silently skipping syntax validation, jury
+    # review, and comment reconciliation. The head keeps the
+    # ':line:col' strip (the -U0 path shape) and drops ' -> ' renames
+    # and parenthesized annotations.
+    import os as _os
+    head = path.split(":")[0]
+    head = head.split(" -> ")[-1].split(" (")[0].strip()
+    ext = _os.path.splitext(head)[1].lower()
+    if not ext:
         return None
-    ext = path[dot:].lower()
-    # Git conflict paths may carry a ':line:col' suffix (e.g.
-    # 'src/foo.rs:1:0'). Strip it so the extension lookup succeeds — without
-    # this, every conflict from `git diff --name-only -U0` style paths has
-    # language=None, which silently skips the comment pass + shadow jury.
-    if ":" in ext:
-        ext = ext.split(":")[0]
     return _EXT_LANG.get(ext)
 
 
@@ -62,8 +65,11 @@ def looks_like_text(data: bytes) -> bool:
         text = data.decode("latin-1")
         if not text:
             return True
+        # RR39-59: \f and \v are standard ASCII whitespace (GNU/C++
+        # page-break headers) — penalizing them classified legacy
+        # source trees as binary.
         printable = sum(1 for ch in text
-                        if ch.isprintable() or ch in "\r\n\t")
+                        if ch.isprintable() or ch in "\r\n\t\f\v")
         return printable / len(text) > 0.85
 
 
@@ -299,19 +305,20 @@ class ConflictExtractor:
         # the unified input vector the calibration flywheel and any learned
         # router consume; previously these signals were computed piecemeal and
         # discarded. Advisory — never blocks resolution.
+        # RR39-34: merge_direction stamps BEFORE the feature spine —
+        # _merge_kind_of reads the stashed cache, and the old order
+        # (features first) computed the spine over an always-cold
+        # cache: _merge_kind_of fell back to direction(whole_base, ...)
+        # whose base is the whole merge-base file, so
+        # conflict_features.merge_kind and metadata.merge_direction
+        # permanently disagreed per unit (the routing vector and the
+        # resolver classification consuming contradictory intents).
+        self._enrich_merge_direction(units)
         for u in units:
             try:
                 u.structural_metadata["conflict_features"] = conflict_features(u)
             except Exception:  # noqa: BLE001 - features are advisory
                 pass
-        # Merge-intent classification (modify/delete disambiguation): label what
-        # each side DID relative to base — so the bundle/interactive view never
-        # presents a deliberate deletion as if it were an addition, and the
-        # ``delete_side`` structural rule can act on a proven modify/delete. The
-        # full SideDirections is stashed on structural_metadata (kind + a
-        # ready-to-render summary + which side deleted); the kind is also folded
-        # into the feature spine above for calibration. Advisory — pure, cheap.
-        self._enrich_merge_direction(units)
         return units
 
     def _enrich_merge_direction(self, units: list[ConflictUnit]) -> None:
@@ -1861,6 +1868,20 @@ def _proportional_sub_spans(
 
 
 
+def _unit_side_texts(unit: "ConflictUnit") -> tuple[str, str, str]:
+    """RR39-34/43 (RF-783): the side texts at the grain the consumer
+    rules use — the diff3-refined triple when present (the RR32-08
+    law: marker units bind the WHOLE-FILE base with block-region
+    sides, and whole-file-grain diffs over that mismatch count every
+    base line the block lacks as changed), else the raw sides.
+    Returns ``(current, base, replayed)``."""
+    _ref = unit.refined_sides
+    if _ref is not None:
+        return _ref[0], _ref[1], _ref[2]
+    return (unit.current.text or "", unit.base.text or "",
+            unit.replayed.text or "")
+
+
 def compute_severity(unit: "ConflictUnit") -> str:
     """Grade a conflict's severity from cheap pre-LLM signals.
 
@@ -1878,9 +1899,14 @@ def compute_severity(unit: "ConflictUnit") -> str:
     overlap; otherwise "medium". These are hand-sensible defaults; the goal is a
     stable pre-resolution triage signal, not a precise oracle.
     """
-    base = (unit.base.text or "").splitlines()
-    cur = (unit.current.text or "").splitlines()
-    rep = (unit.replayed.text or "").splitlines()
+    # RR39-43: the hunk grain — the whole-file base for marker units
+    # made _same_line_overlap structurally constant-True (every base
+    # line outside the block counted as changed on both sides),
+    # dead-branching severity "low" and skewing the difficulty bands.
+    _cur_t, _base_t, _rep_t = _unit_side_texts(unit)
+    base = _base_t.splitlines()
+    cur = _cur_t.splitlines()
+    rep = _rep_t.splitlines()
 
     # Signal 1: hunk size (total meaningful lines).
     size = sum(1 for lines in (base, cur, rep) for ln in lines if ln.strip())
@@ -1935,9 +1961,11 @@ def conflict_features(unit: ConflictUnit) -> dict[str, float | int | str | bool]
     """
     from capybase.sbcr import balance as _balance
 
-    base = (unit.base.text or "").splitlines()
-    cur = (unit.current.text or "").splitlines()
-    rep = (unit.replayed.text or "").splitlines()
+    # RR39-43: the hunk grain (the accessor's law)
+    _cur_t, _base_t, _rep_t = _unit_side_texts(unit)
+    base = _base_t.splitlines()
+    cur = _cur_t.splitlines()
+    rep = _rep_t.splitlines()
 
     # Hunk size: total non-empty lines across the three sides (same definition
     # as compute_severity, the documented "large" signal).
@@ -2058,9 +2086,14 @@ def _merge_kind_of(unit: ConflictUnit) -> str:
     if isinstance(cached, dict) and cached.get("kind"):
         return str(cached["kind"])
     try:
-        return direction(
-            unit.base.text or "", unit.current.text or "", unit.replayed.text or ""
-        ).kind
+        # RR39-34: the RR32-08 refined-side preference (the
+        # _enrich_merge_direction law, through the shared accessor)
+        # — the old unconditional raw triple fell back to the
+        # WHOLE-FILE base for marker units whenever the cache ran
+        # cold, stamping junk-direction features the resolver's own
+        # classification contradicts.
+        _cur, _base, _rep = _unit_side_texts(unit)
+        return direction(_base, _cur, _rep).kind
     except Exception:  # noqa: BLE001 - advisory feature
         return "both_modify"
 
@@ -2734,6 +2767,10 @@ def _enrich_structural(
         from capybase.adapters import structural
     except Exception:  # noqa: BLE001
         return
+    # RR39-35: computed ONCE — the blanked worktree is grid-identical
+    # to the worktree marker_span indexes (markers comment out
+    # line-for-line) and parseable by construction.
+    _wt_blanked = _blank_markers(worktree_text, None)
     for unit in units:
         lang = unit.language
         if lang is None or lang not in cfg.languages:
@@ -2742,8 +2779,17 @@ def _enrich_structural(
             continue
         if unit.marker_span is None:
             continue
-        # Resolve the lowest enclosing AST node from the BASE blob.
-        node = structural.enclosing_node(base_text, unit.marker_span, lang)
+        # RR39-35: the enclosing-node grid — marker_span indexes the
+        # WORKTREE, and base_text diverges from it by the accumulated
+        # width of every earlier marker block, so every unit after the
+        # first resolved the WRONG enclosing entity (the docstring's
+        # "same line layout outside the conflict" premise holds only
+        # for the first block). Resolve on the MARKER-BLANKED
+        # worktree: line-for-line identical to the grid marker_span
+        # indexes, and parseable by construction (the fingerprint
+        # half's own substrate).
+        node = structural.enclosing_node(
+            _wt_blanked, unit.marker_span, lang)
         if node is not None:
             lines = node.span[1] - node.span[0] + 1
             # If the enclosing node is huge, the whole-module text is not a
@@ -2766,8 +2812,12 @@ def _enrich_structural(
                 # blob), excluding the enclosing entity itself. Advisory.
                 try:
                     own_name = _entity_name_from_signature(node.signature)
+                    # RR39-35: node.span rides the BLANKED-WORKTREE
+                    # grid now — the sibling enumeration reads the
+                    # same grid (base_text's layout diverges past the
+                    # first marker block).
                     siblings = structural.sibling_signatures(
-                        base_text, lang, node.span, exclude=own_name
+                        _wt_blanked, lang, node.span, exclude=own_name
                     )
                     if siblings:
                         unit.structural_metadata["sibling_entities"] = siblings

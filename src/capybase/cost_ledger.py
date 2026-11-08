@@ -384,8 +384,14 @@ def fold_costs(roots) -> dict:
                 # into ONE key and the overall session count read
                 # 1 for N sessions. The session DIRECTORY is the
                 # natural identity: one journal is one session.
+                # RR39-45: the fallback identity is the RESOLVED
+                # directory, not its basename — two roots each holding
+                # a same-basename session dir (the RR18-52 population:
+                # hand-written harness journals without a top-level
+                # session_id) merged into one row and the evaluation
+                # table's session count read 1 for 2.
                 row = sessions.setdefault(
-                    str(ev.get("session_id") or session_dir.name),
+                    str(ev.get("session_id") or session_dir),
                     {"wall_ms": 0, "process_launches": 0,
                      "model_calls": 0, "tokens": 0,
                      "bytes_scanned": 0,

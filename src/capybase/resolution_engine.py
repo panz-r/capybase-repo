@@ -41,7 +41,11 @@ def _safe_filename_part(s: str) -> str:
     single dash and strips leading/trailing dashes.
     """
     s = _UNSAFE_FNAME_CHARS.sub("-", s.strip())
-    return s.strip("-")[:80]  # cap length so names stay manageable
+    # RR39-57: a punctuation-only input collapsed to "" (every such
+    # file collided on "prompt__<ts>") or to bare dots (a hidden
+    # dotfile).
+    cleaned = s.strip("-").lstrip(".")[:80]
+    return cleaned if cleaned else "unnamed"
 
 
 def _truncate_lines(text: str, max_lines: int = 5) -> str:
@@ -132,7 +136,10 @@ def _localize_base_anchored(
     Returns the localized base text, or None when unique anchors cannot be
     found (caller omits the base explicitly rather than showing a wrong region).
     """
-    if not base_text or marker_span is None:
+    # RR39-54: worktree_text too — it is None for modify/delete,
+    # uncheckout, and synthetic whole-file units, and the old guard
+    # tested only base_text/marker_span (AttributeError at the split).
+    if not base_text or not worktree_text or marker_span is None:
         return None
     from capybase.adapters.parsers import is_marker_line
     wt_lines = worktree_text.split("\n")
@@ -5048,7 +5055,11 @@ class ResolutionEngine:
             unit.structural_metadata.get("parent_unit_id") or "-",
         )
         candidates: list[CandidateResolution] = []
-        n = max(1, self.config.samples if n_samples is None else n_samples)
+        # RR39-56: integer-coerced — an adaptive budget's
+        # n_samples (budget / unit_cost = 2.5) reached range(n) as a
+        # float and aborted candidate generation with a TypeError.
+        _raw_n = self.config.samples if n_samples is None else n_samples
+        n = max(1, int(round(_raw_n)))
         # Prompt-variant sampling: on a FRESH resolve only (retries/
         # repair must stay single-template for reproducible counterexample
         # feedback), spread samples across semantically-equivalent phrasings.
@@ -5374,7 +5385,7 @@ class ResolutionEngine:
         if intents is None:
             # Intent pass failed — degrade to single-pass.
             return self.propose(unit, context)
-        n = max(1, n_samples)
+        n = max(1, int(round(n_samples)))  # RR39-56: float-safe loop bound
         temp = temperature if temperature is not None else self.config.sampling_temperature
         # --- PlanSearch: sample N distinct plans → one code per plan.
         # Falls back to the standard one-plan→N-code path if disabled, if the
@@ -5887,7 +5898,11 @@ def _apply_shattered_window(cand, prev_candidate, prompt: str):
         return cand
     lo, hi = win
     prev_lines = (prev_candidate.resolved_text or "").split("\n")
-    if not prev_lines or lo >= len(prev_lines):
+    # RR39-55: bounds AND order — a 0-indexed prompt line made lo=-1,
+    # the guard missed it, and prev_lines[:lo] sliced [:-1], mutilating
+    # the whole candidate; a non-monotonic window (hi < lo) silently
+    # dropped lines through the inverted slice.
+    if not prev_lines or lo < 0 or hi < lo or lo >= len(prev_lines):
         return cand
     hi = min(hi, len(prev_lines))
     import re as _re
