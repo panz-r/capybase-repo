@@ -143,6 +143,24 @@ def build_manifest(root: Path, provider_name: str) -> dict:
     return manifest, snap_render
 
 
+
+def _corpus_drift(old_corpus: dict, new_corpus: dict) -> "tuple[bool, str]":
+    """RR41-30: case_dirs GROWTH is the one expected corpus change
+    during a harvest; ANY other corpus field moving (journals_sha,
+    case_list_sha — an existing flight's journal rewritten post-freeze)
+    is DRIFT, exactly the tamper the content-derived hash exists to
+    catch. The old whole-dict inequality branch folded both into the
+    growth message with an empty problems list and the false identity
+    asserted afterwards."""
+    if new_corpus.get("case_dirs", 0) < old_corpus.get("case_dirs", 0):
+        return True, "the case-dir count FELL"
+    moved = [k for k in old_corpus
+             if k != "case_dirs" and new_corpus.get(k) != old_corpus.get(k)]
+    if moved:
+        return True, f"{moved} moved (only case_dirs growth is expected)"
+    return False, ""
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else
                 "/var/tmp/capybase-flights-m9-smoke")
@@ -179,10 +197,16 @@ def main() -> int:
             if manifest[k] != old_man.get(k):
                 problems.append(k)
         if manifest["corpus"] != old_man.get("corpus"):
-            print(f"  corpus grew: "
-                  f"{old_man['corpus']['case_dirs']} -> "
-                  f"{manifest['corpus']['case_dirs']} case "
-                  f"dirs (expected during the harvest)")
+            _drift, _why = _corpus_drift(old_man["corpus"],
+                                         manifest["corpus"])
+            if _drift:
+                problems.append("corpus")
+                print(f"  DRIFT in: corpus — {_why}")
+            else:
+                print(f"  corpus grew: "
+                      f"{old_man['corpus']['case_dirs']} -> "
+                      f"{manifest['corpus']['case_dirs']} case "
+                      f"dirs (expected during the harvest)")
         print(f"VERIFY manifest_id={manifest['manifest_id']}"
               f" (frozen {old_man['manifest_id']})")
         print(f"  snapshot sha: {old_snap_sha[:16]} vs "

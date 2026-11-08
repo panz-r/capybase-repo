@@ -67,7 +67,9 @@ def main() -> int:
         sim = r.get("matches_oracle") or 0
         verdict = r.get("verdict")
         arms = set()
-        for line in j.read_text().splitlines():
+        # RR41-29 (RF-862): the shared physical-line reader
+        from capybase.journal import journal_lines
+        for line in (journal_lines(j) or []):
             try:
                 e = json.loads(line)
             except Exception:

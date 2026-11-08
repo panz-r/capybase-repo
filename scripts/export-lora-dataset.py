@@ -86,8 +86,18 @@ def main() -> int:
                 skipped += 1
                 continue
             conf = exp.get("risk_score")
+            # RR41-33: an ABSENT risk_score is not the safest possible
+            # row — the old `or 0.0` read it as confidence 1.0, sailing
+            # any --min-confidence gate; absence is excluded (counted),
+            # never measured
+            if conf is None:
+                skipped += 1
+                continue
+            if isinstance(conf, bool) or not isinstance(conf, (int, float)):
+                skipped += 1
+                continue
             # risk_score is 0..1 where lower is safer; invert for "confidence".
-            confidence = 1.0 - (conf or 0.0)
+            confidence = 1.0 - conf
             if confidence < args.min_confidence:
                 skipped += 1
                 continue
@@ -100,14 +110,16 @@ def main() -> int:
             if prompt_text is None:
                 skipped += 1
                 continue
-            # The response is the accepted resolution JSON. We reconstruct it
-            # from the example if the raw artifact isn't found.
+            # The response is the accepted resolution JSON artifact.
             response = _find_response(sess_dir, safe_unit)
+            # RR41-33 (RF-863's count-and-name): a missing response
+            # artifact SKIPS the pair with a count — the old synthesis
+            # (`{"resolved_text": ..., "explanation": "merged"}`) fed
+            # the corpus fabricated training pairs indistinguishable
+            # from real model output downstream
             if response is None:
-                ex = exp.get("example", {})
-                response = json.dumps(
-                    {"resolved_text": ex.get("resolved", ""), "explanation": "merged"}
-                )
+                skipped += 1
+                continue
             record = {"instruction": prompt_text, "output": response}
             out_fh.write(json.dumps(record, ensure_ascii=False) + "\n")
             written += 1

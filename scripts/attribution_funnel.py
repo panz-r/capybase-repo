@@ -86,10 +86,9 @@ def _load_journal(session_dir: Path) -> list[dict]:
     jp = session_dir / "journal.jsonl"
     if not jp.exists():
         return events
-    for line in jp.read_text(errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
+    # RR41-29 (RF-862): the shared physical-line reader
+    from capybase.journal import journal_lines
+    for line in (journal_lines(jp) or []):
         try:
             events.append(json.loads(line))
         except json.JSONDecodeError:
@@ -139,8 +138,11 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                 "passed": bool(p.get("passed")),
                 "build_gate": bool(p.get("build_gate")),
                 "verdict": p.get("verdict"),
+                # RR41-34: intake caps are banned — the full list
+                # rides the row (the renderer caps); the old 5-entry
+                # slice made legacy_attr=N unrecoverable beyond 5
                 "legacy_attributed": (p.get("attributed_merge_errors")
-                                      or [])[:5],
+                                      or []),
             }
             fun["gate_failures"].append(gf)
             if gf["passed"]:
@@ -162,8 +164,9 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
         elif et == "causal_authority_override":
             if fun["gate_failures"]:
                 fun["gate_failures"][-1]["authority_override"] = True
+                # RR41-34 (RF-867): the full list — intake caps are banned
                 fun["gate_failures"][-1]["new_diagnostics"] = (
-                    p.get("new_diagnostics") or [])[:5]
+                    p.get("new_diagnostics") or [])
         elif et == "gate_infra_abstain":
             fun["infra_abstentions"].append({
                 "seq": seq, "site": p.get("site"),
@@ -232,7 +235,7 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
         elif et == "micro_cegis_started":
             fun["deterministic_repair"] = {
                 "attempted": True,
-                "errors": (p.get("errors") or [])[:5],
+                "errors": (p.get("errors") or []),
                 "stage1_repaired": None, "stage2_patched": None,
                 "declined": False}
         elif et == "micro_cegis_declined":

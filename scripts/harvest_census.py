@@ -268,8 +268,12 @@ def main() -> int:
     }
     report["journal_events"] = journal_counts
     report["oversized_cohort"] = sorted(oversized_cases)
-    report["member_split_distribution"] = member_split[:50]
-    report["move_edit_distribution"] = move_edit[:50]
+    # RR41-34: the cap renders, never truncates the stored data —
+    # the full list rides the report and the render states the flag
+    report["member_split_distribution"] = member_split
+    report["member_split_total"] = len(member_split)
+    report["move_edit_distribution"] = move_edit
+    report["move_edit_total"] = len(move_edit)
     report["preservation_events"] = preservation_events
     # S20.E8 tables: mechanism mix + build economy.
     _tot = {"structural": 0, "portfolio": 0, "llm": 0}
@@ -305,8 +309,8 @@ def main() -> int:
             print(f"  {k}: {journal_counts[k]}")
     print(f"== oversized cohort (S20.10 decision): "
           f"{report['oversized_cohort']}")
-    print(f"== move-edit distribution: {len(report['move_edit_distribution'])} "
-          f"candidates")
+    print("== move-edit distribution: "
+          + _dist_count_line(len(report["move_edit_distribution"])))
     w = report["mechanism_waterfall"]
     print(f"== mechanism waterfall: {w['totals']} across "
           f"{w['cases_with_journals']} cases "
@@ -327,6 +331,16 @@ def main() -> int:
         print(f"json: {args.json_out}")
     return 0
 
+
+
+def _dist_count_line(n: int, shown: int = 50) -> str:
+    """RR41-34: the cap sets its flag — a truncated distribution
+    states the true total and the shown count (the old headline quoted
+    the truncated length as the candidate count: '50 candidates' for a
+    120-candidate harvest)."""
+    if n > shown:
+        return f"{shown} candidates ({n} total, {shown} shown)"
+    return f"{n} candidates"
 
 if __name__ == "__main__":
     sys.exit(main())

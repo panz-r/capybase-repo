@@ -52,7 +52,9 @@ def main() -> int:
         if case_id not in wins:
             continue
         prompt = response = None
-        for ln in j.read_text(encoding="utf-8").splitlines():
+        # RR41-29 (RF-862): the shared physical-line reader
+        from capybase.journal import journal_lines
+        for ln in (journal_lines(j) or []):
             try:
                 d = json.loads(ln)
             except json.JSONDecodeError:

@@ -55,16 +55,28 @@ def _diff3_refine(base_text, cur_text, rep_text):
     import tempfile
     import os
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as bf:
+    # RR41-28 (RF-866's decode legs): tolerant WRITES and a
+    # bytes+errors="replace" read — strict text=True crashed on a lone
+    # surrogate in a side (UnicodeEncodeError at the temp write, or
+    # UnicodeDecodeError on output), and the case then vanished
+    # silently (see _build_units)
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+                                     delete=False,
+                                     errors="replace") as bf:
         bf.write(base_text); base_path = bf.name
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as cf:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+                                     delete=False,
+                                     errors="replace") as cf:
         cf.write(cur_text); cur_path = cf.name
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as rf:
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+                                     delete=False,
+                                     errors="replace") as rf:
         rf.write(rep_text); rep_path = rf.name
     try:
         proc = subprocess.run(
             ["git", "merge-file", "-p", "--diff3", cur_path, base_path, rep_path],
-            capture_output=True, text=True, timeout=5,
+            capture_output=True, timeout=5,
+            stdin=subprocess.DEVNULL,
         )
     finally:
         for p in (base_path, cur_path, rep_path):
@@ -74,7 +86,7 @@ def _diff3_refine(base_text, cur_text, rep_text):
         return None  # error
 
     # Parse diff3 output: <<<<<<< cur ======= ||||| base >>>>>>> rep
-    lines = proc.stdout.split("\n")
+    lines = proc.stdout.decode("utf-8", errors="replace").split("\n")
     hunks = []
     i = 0
     while i < len(lines):
@@ -119,7 +131,7 @@ def _diff3_refine(base_text, cur_text, rep_text):
     return hunks
 
 
-def _build_units(case, use_diff3=True):
+def _build_units(case, use_diff3=True, fail_reason=None):
     """Build ConflictUnits from a case JSON, mirroring the conflict extractor.
 
     Case data structure:
@@ -153,14 +165,22 @@ def _build_units(case, use_diff3=True):
     if use_diff3 and len(base_full) < 50_000:
         try:
             diff3_hunks = _diff3_refine(base_full, cur_text, rep_text)
-        except Exception:
+        except Exception as e:  # noqa: BLE001
             diff3_hunks = None
+            # RR41-28: the swallow NAMES itself — the old silent
+            # continue shrank the census population with no per-case
+            # flag (a rule-frequency shift could read as a resolver
+            # change that was actually a population change)
+            if isinstance(fail_reason, list):
+                fail_reason.append(f"{type(e).__name__}: {e}"[:120])
 
     units = []
     for idx, block in enumerate(blocks):
         # If diff3 didn't produce a refined base, skip — the resolver would hang
         # on the whole-file base (O(n²) histogram diff on 100K+ char inputs).
         if use_diff3 and not diff3_hunks:
+            if isinstance(fail_reason, list) and not fail_reason:
+                fail_reason.append("diff3 produced no hunks")
             continue
 
         base_text = base_full  # whole-file base (the unit.base.text convention)
@@ -209,9 +229,13 @@ def main():
 
     census = Counter()
     per_unit = []
+    diff3_failed: dict[str, str] = {}
     for case in cases:
         case_id = case.get("id", "?")
-        units = _build_units(case, use_diff3=use_diff3)
+        why: list[str] = []
+        units = _build_units(case, use_diff3=use_diff3, fail_reason=why)
+        if why:
+            diff3_failed[case_id] = why[0]
         for unit in units:
             result = resolve_structurally(unit)
             rule = result.rule if result.resolved else "unresolved"
@@ -223,6 +247,7 @@ def main():
                 "path": unit.path,
                 "rule": rule,
                 "diff3_refined": refined,
+                "diff3_failed": why[0] if why else None,
                 "resolved_text": (result.text or "")[:200],
             })
 
@@ -230,7 +255,10 @@ def main():
     resolved = total - census.get("unresolved", 0)
 
     print(f"\n{'='*60}")
-    print(f"STRUCTURAL SWEEP CENSUS ({total} units, {resolved} resolved)")
+    # RR41-28: the census total reports BOTH populations — the
+    # diff3-failed cases never silently shrink it again
+    print(f"STRUCTURAL SWEEP CENSUS ({total} units, {resolved} resolved, "
+          f"{len(cases)} cases, {len(diff3_failed)} diff3-failed)")
     print(f"{'='*60}")
     for rule, count in census.most_common():
         pct = count / total * 100
@@ -243,6 +271,9 @@ def main():
         out.write_text(json.dumps({
             "total": total,
             "resolved": resolved,
+            "cases_total": len(cases),
+            "cases_diff3_failed": len(diff3_failed),
+            "diff3_failed": diff3_failed,
             "census": dict(census),
             "units": per_unit,
         }, indent=2))

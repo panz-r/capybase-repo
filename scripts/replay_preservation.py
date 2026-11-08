@@ -64,7 +64,9 @@ def main():
             continue
         # Check if preservation_heuristic fired.
         has_pres = False
-        for line in (session_dir / "journal.jsonl").read_text().splitlines():
+        # RR41-29 (RF-862): the shared physical-line reader
+        from capybase.journal import journal_lines
+        for line in (journal_lines(session_dir / "journal.jsonl") or []):
             ev = json.loads(line)
             if ev.get("event_type") == "risk_decision":
                 if any("preservation_heuristic" in r for r in ev.get("payload", {}).get("reasons", [])):

@@ -38,10 +38,20 @@ def main() -> int:
     rows = {r["id"]: r for r in _load(args.base)}
     changed: Counter = Counter()
     identical = 0
+    verdictless = 0
     for layer_path in args.layer:
         layer = _load(layer_path)
         for r in layer:
-            if r.get("verdict") and r["id"] in rows:
+            has_verdict = bool(r.get("verdict"))
+            if not has_verdict:
+                # RR41-32: a verdict-less layer row (a failed re-run is
+                # a real shape) updates NOTHING measurable — the old
+                # unconditional clobber wrote a null verdict over the
+                # base row's measured one, wrote the poisoned table to
+                # disk, and only THEN crashed the census sort
+                verdictless += 1
+                continue
+            if r["id"] in rows:
                 # count verdict CHANGES, not raw replacements — a re-run
                 # that reproduces the base verdict is not a conversion
                 if rows[r["id"]].get("verdict") != r.get("verdict"):
@@ -63,13 +73,17 @@ def main() -> int:
     real = total - safe_skips
     pw = sum(counts.get(v, 0) for v in ("PASS", "WORKING"))
     print(f"merged rows: {total} (identical re-runs: {identical})")
+    if verdictless:
+        print(f"  (verdict-less layer rows skipped: {verdictless})")
     print("verdict changes:")
     for ch, n in sorted(changed.items(), key=lambda kv: -kv[1]):
         print(f"  {ch:34s} {n:4d}")
     for v in ORDER:
         if counts.get(v):
             print(f"  {v:18s} {counts[v]:5d}")
-    for v, n in sorted(counts.items()):
+    # RR41-32: defensive sort keys — a stray None verdict never
+    # crashes the census again
+    for v, n in sorted(counts.items(), key=lambda kv: (str(kv[0]), kv[1])):
         if v not in ORDER:
             print(f"  {v:18s} {n:5d}")
     if safe_skips:

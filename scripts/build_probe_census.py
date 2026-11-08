@@ -59,7 +59,9 @@ def _census_case(journal: Path) -> dict:
     endgame: Counter = Counter()
     validation_reused = 0
     tests_open: dict[str, list[float]] = {}
-    for line in journal.read_text().splitlines():
+    # RR41-29 (RF-862): the shared physical-line reader
+    from capybase.journal import journal_lines
+    for line in (journal_lines(journal) or []):
         try:
             e = json.loads(line)
         except Exception:

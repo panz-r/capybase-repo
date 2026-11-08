@@ -160,10 +160,14 @@ def parse_resolve_prompt(text: str) -> ParsedSides | None:
                 end = j
                 break
         body = lines[start + 1 : end]
-        # Drop the single trailing blank line that precedes the next header
-        # (the template emits ``{lines}\n\n``). Preserve all other blank lines
-        # (empty sides, internal blanks) — they are significant.
-        while body and body[-1].strip() == "":
+        # Drop the single trailing blank line that precedes the next
+        # header (the template emits ``{lines}\n\n``). Preserve all
+        # other blank lines (empty sides, internal blanks) — they are
+        # significant. RR41-31: at most ONE — the while-loop stripped
+        # every trailing blank and this comment lied about it (a side
+        # ending ``a = 1\n\n\n`` exported as ``a = 1``, the
+        # significant blank lost).
+        if body and body[-1].strip() == "":
             body.pop()
         return "\n".join(body)
 
@@ -228,7 +232,11 @@ def _read_jsonl(path: Path) -> list[dict]:
     out = []
     if not path.exists():
         return out
-    for line in path.read_text(encoding="utf-8").splitlines():
+    # RR41-29 (RF-862): the shared physical-line reader (also
+    # drops the strict utf-8 read: the tolerant decode never crashes
+    # on a torn byte)
+    from capybase.journal import journal_lines
+    for line in (journal_lines(path) or []):
         line = line.strip()
         if line:
             try:

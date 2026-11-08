@@ -415,8 +415,18 @@ def _capture_conflict_steps(wt: Path, source_commits: list[dict]) -> list[Confli
             continue
         # Conflicted step: record each path's 3-way blobs.
         step_index += 1
-        # The replayed commit at this step (1-based → 0-based list index).
-        replayed_oid = (
+        # RR41-27: attribute the replayed commit by REPLAY POSITION, not
+        # stop count — git only stops on conflicts/empty-pauses, so any
+        # cleanly-replayed commit consumed no iteration and the old
+        # `source_commits[step_index - 1]` correspondence broke at the
+        # FIRST clean commit (a 2-commit branch with c1 clean recorded
+        # c1's oid for c2's conflict). REBASE_HEAD is the commit being
+        # replayed AT this stop; the stop-count form stays only as the
+        # honest degradation when a git version sets neither.
+        _head = _git(wt, "rev-parse", "REBASE_HEAD",
+                     check=False).strip()
+        _known = {c["oid"] for c in source_commits}
+        replayed_oid = _head if _head in _known else (
             source_commits[step_index - 1]["oid"]
             if step_index - 1 < len(source_commits)
             else ""

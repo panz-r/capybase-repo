@@ -97,8 +97,11 @@ def _scan(root: Path, wanted: set) -> "tuple[list, int, dict]":
         if session_dir in seen_dirs:
             continue
         seen_dirs.add(session_dir)
-        for line in journal.read_text(encoding="utf-8",
-                                      errors="replace").splitlines():
+        # RR41-29 (RF-862): the shared physical-line reader — the
+        # canonical writer emits U+2028 raw inside payload strings and
+        # splitlines() tore one event into an unreadable + a bogus one
+        from capybase.journal import journal_lines
+        for line in (journal_lines(journal) or []):
             try:
                 ev = json.loads(line)
                 if not isinstance(ev, dict) \

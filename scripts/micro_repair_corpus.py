@@ -94,7 +94,9 @@ def _session_entries(case_id: str, session_dir: Path) -> list[dict]:
     if not jpath.exists():
         return []
     events = []
-    for line in jpath.read_text(errors="replace").splitlines():
+    # RR41-29 (RF-862): the shared physical-line reader
+    from capybase.journal import journal_lines
+    for line in (journal_lines(jpath) or []):
         try:
             events.append(json.loads(line))
         except json.JSONDecodeError:
