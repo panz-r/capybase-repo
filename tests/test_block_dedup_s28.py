@@ -52,9 +52,19 @@ _ECHO = (
 )
 
 
+def _patch_resolved(monkeypatch, fn):
+    """RF-811 moved-law carry: the rungs' ``_resolved_buffer`` call
+    sites moved to capybase.deterministic_rungs (they resolve through
+    THAT module's globals now); the class-side callers still resolve
+    through capybase.orchestrator. Both patched."""
+    import capybase.orchestrator as orch_mod
+    import capybase.deterministic_rungs as rungs_mod
+    monkeypatch.setattr(orch_mod, "_resolved_buffer", fn)
+    monkeypatch.setattr(rungs_mod, "_resolved_buffer", fn)
+
 def test_dedup_fires_on_redefinition_with_echo(monkeypatch):
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _ECHO)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:304:6: error: redefinition of 'class ChronoTest_InvalidWidthId_Test'"),
@@ -68,7 +78,7 @@ def test_dedup_fires_on_redefinition_with_echo(monkeypatch):
 
 def test_no_redefinition_class_declines(monkeypatch):
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _ECHO)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:9:1: error: expected ';'"), "orig", _accepted())
@@ -77,8 +87,7 @@ def test_no_redefinition_class_declines(monkeypatch):
 
 def test_no_duplicate_declines(monkeypatch):
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: "int a(){return 1;}\nint b(){return 2;}\n")
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:1:1: error: redefinition of 'x'"), "orig", _accepted())
@@ -87,8 +96,7 @@ def test_no_duplicate_declines(monkeypatch):
 
 def test_blank_run_not_deduped(monkeypatch):
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: "int a(){return 1;}\n\n\n\n\nint b(){return 2;}\n")
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:1:1: error: redefinition of 'x'"), "orig", _accepted())
@@ -99,8 +107,7 @@ def test_adjacent_overlap_not_deduped(monkeypatch):
     import capybase.orchestrator as orch_mod
     # two identical 2-line blocks separated by < block size -> size-3
     # window sees no non-adjacent identical triple; nothing fires
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: "a\nb\nc\na\nb\nc\n")
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:1:1: error: redefinition of 'x'"), "orig", _accepted())
@@ -133,7 +140,7 @@ def test_generic_helper_tail_not_deduped_when_symbol_named(monkeypatch):
     across helpers must NOT be removed when the failure names a symbol
     the tail doesn't carry."""
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _HELPER_DENSE)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:9:6: error: redefinition of 'class ChronoTest_InvalidWidthId_Test'"),
@@ -144,7 +151,7 @@ def test_generic_helper_tail_not_deduped_when_symbol_named(monkeypatch):
 def test_named_symbol_block_still_deduped(monkeypatch):
     """The real echo (carrying the TEST name) still fires."""
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _ECHO + _HELPER_DENSE)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:304:6: error: redefinition of 'class ChronoTest_InvalidWidthId_Test'"),
@@ -192,7 +199,7 @@ def test_fmt0003_removes_the_echo_not_the_shared_closer(monkeypatch):
     self-balanced) goes and the cross-test boilerplate closer (no token,
     unbalanced) survives in BOTH tests."""
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _FMT0003)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:304:6: error: redefinition of "
@@ -213,7 +220,7 @@ def test_no_named_symbol_declines_without_scanning(monkeypatch):
     used to turn the boilerplate filter OFF and let ANY byte-identical
     3-line block qualify. Now: no parseable name ⇒ no scan at all."""
     import capybase.orchestrator as orch_mod
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _ECHO)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:9:1: error: duplicate symbol something"),
@@ -237,7 +244,7 @@ def test_unbalanced_token_bearing_duplicate_is_never_removed(monkeypatch):
         "\n"
         "int z() { return 3; }\n"
     )
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: buf)
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:6:6: error: redefinition of "
@@ -271,7 +278,7 @@ def test_revalidation_gate_declines_a_broken_dedup(tmp_path):
     import capybase.orchestrator as orch_mod
     import pytest
     monkeypatch = pytest.MonkeyPatch()
-    monkeypatch.setattr(orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
                         lambda original, accepted: _ECHO)
     det, _ = _try_identical_block_dedup(
         _fail("t.cc:9:6: error: redefinition of "
@@ -331,8 +338,7 @@ def test_s30_157_include_vs_local_drops_the_added_include(tmp_path,
     import capybase.orchestrator as orch_mod
     from capybase.orchestrator import _try_include_local_dedup
     base, buffer = _inclocal_world(tmp_path)
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: buffer)
     det, diag = _try_include_local_dedup(
         _fail("t.cpp:3:1: error: redefinition of 'Foo'"),
@@ -352,8 +358,7 @@ def test_s30_157_forward_decl_only_keeps_the_include(tmp_path,
     import capybase.orchestrator as orch_mod
     from capybase.orchestrator import _try_include_local_dedup
     base, buffer = _inclocal_world(tmp_path, fwd_only=True)
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: buffer)
     det, diag = _try_include_local_dedup(
         _fail("t.cpp:2:1: error: redefinition of 'Foo'"),
@@ -369,8 +374,7 @@ def test_s30_157_honest_declines(tmp_path, monkeypatch):
     import capybase.orchestrator as orch_mod
     from capybase.orchestrator import _try_include_local_dedup
     base, buffer = _inclocal_world(tmp_path)
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: buffer)
     d1 = _try_include_local_dedup(
         _fail("t.cpp:1:1: error: something else"), "o", _accepted(),
@@ -380,8 +384,7 @@ def test_s30_157_honest_declines(tmp_path, monkeypatch):
         _fail("t.cpp:1:1: error: redefinition of 'X'"), "o", _accepted(),
         repo_root=None)
     assert d2 == (None, "no_repo_root")
-    monkeypatch.setattr(
-        orch_mod, "_resolved_buffer",
+    _patch_resolved(monkeypatch,
         lambda original, accepted: "int x;\n")  # no local defs at all
     d3 = _try_include_local_dedup(
         _fail("t.cpp:1:1: error: redefinition of 'X'"), "o", _accepted(),
