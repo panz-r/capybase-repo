@@ -36756,7 +36756,6 @@ attach_brief_advisory(prompt, _brief, _window)
             (getattr(d, "path", None), getattr(d, "symbol", ""))
             for d in roots))
         prev_key = delta_progress_key(delta, lineage=lineage)
-        prev_scope: set[str] = set()
         cum_scope: set[str] = set()   # P67: the explosion guard's unit
         # RR-F-28: the INVOCATION-level transaction. The per-round
         # snapshot below only undoes its own round: a CONTINUE-verdict
@@ -37085,7 +37084,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 for a in applications:
                     lineage.note_rewrite_family(a.rewrites)
                 scope = {a.file for a in applications}
-                scope_growth = max(0, len(scope) - len(prev_scope))
+                # RR39-89: the key's scope slot is the MONOTONE
+                # cumulative union, never the per-round differential
+                # (a differential shrinks on a stalled round that
+                # merely touched fewer files — counterfeit progress).
                 cum_scope |= scope
                 # P54: the transactional boundary — snapshot before
                 # the first byte changes; every give-up path restores
@@ -37165,7 +37167,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     pass
                 new_key = (delta_progress_key(
                                new_delta, lineage=lineage,
-                               scope_growth=scope_growth,
+                               cumulative_scope=len(cum_scope),
                                unsatisfied_obligations=obl_regressed)
                            if new_delta is not None else
                            (prev_key if not ok else
@@ -37315,7 +37317,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 if lineage is not None:
                     lineage.advance(roots)   # RR12-53: the frontier moves
                 prev_key = new_key
-                prev_scope = scope
             # RR-F-28: round exhaustion after a CONTINUE — the last
             # round's banked mutation never got a clean gate; hand
             # the caller the pre-seam tree.

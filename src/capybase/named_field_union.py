@@ -180,19 +180,30 @@ def _field_codec():
             struct_name = None
             struct_header_line = None
             brace_depth = 0
+            # RR39-90: the depth scan reads the WHOLE context masked
+            # in ONE pass — the per-line mask below lost the block-
+            # comment opener on an earlier line, so a multi-line
+            # `/* ... } ... */` between field and header counted its
+            # interior closer as CODE, the depth went positive, and
+            # the walk aborted (a valid struct's union declined).
+            # masked_lines is the canonical length-preserving form
+            # split on "\n": the join/split round-trip keeps the
+            # 1:1 index alignment with other_lines.
+            from capybase.brace_utils import masked_lines
+            _masked_other = masked_lines(
+                "\n".join(other_lines), language="rust")
             for j in range(field_line_idx - 1, -1, -1):
-                line = other_lines[j]
                 # RR16-21: count braces on CODE only — a doc comment
                 # carrying braces ('/// uses {inner} internally')
-                # corrupted the depth and aborted the header walk early.
-                # RR18-42: the // split was blind to block comments
-                # ('/* drop } */') and string literals in attributes
-                # (#[doc = "maps key -> }"]) — any NET-unbalanced
-                # brace inside them broke the walk just the same;
-                # the canonical length-preserving mask covers every
-                # form (this primitive is rust-only by certificate).
-                code_only = _mask_strings_and_comments(
-                    line, language="rust")
+                # corrupted the depth and aborted the header walk
+                # early. RR18-42: the // split was blind to block
+                # comments ('/* drop } */') and string literals in
+                # attributes (#[doc = "maps key -> }"]) — any NET-
+                # unbalanced brace inside them broke the walk just
+                # the same; the canonical mask covers every form
+                # (this primitive is rust-only by certificate).
+                line = other_lines[j]
+                code_only = _masked_other[j]
                 brace_depth += code_only.count("}") - code_only.count("{")
                 if brace_depth > 0:
                     break  # crossed a closer: outside any preceding struct

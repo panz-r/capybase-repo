@@ -30,6 +30,16 @@ from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.change_accounting import _derive_trait_set, _is_derive_attr
 
 
+#: RR39-91: BLOCK comments ride the attribute stack too. A
+#: ``/* note */`` between the derives and the item (or a bare
+#: ``*``-continuation line inside one) is stack content under
+#: Rust's own attachment semantics; the line-comment-only set made
+#: the COMMENT the anchor in the context walk (the union then hunted
+#: a comment text in the candidate and declined) and broke the
+#: candidate's walk-up AT the comment, orphaning the derives above
+#: it. ``*/`` needs no entry of its own: stripped, it prefixes ``*``.
+_STACK_COMMENT_PREFIXES = ("///", "//!", "//", "/*", "*")
+
 #: Built-in derives that are always safe to union (ordinary marker/ordering traits).
 _SAFE_BUILTIN_DERIVES = frozenset({
     "Clone", "Copy", "Debug", "Default", "Eq", "PartialEq",
@@ -316,7 +326,7 @@ def _anchor_target_index(lines, missing_line, context, is_site,
                 not ctx_lines[k].strip()
                 or ctx_lines[k].strip().startswith(("#[", "#!["))
                 or ctx_lines[k].strip().startswith(
-                    ("///", "//!", "//"))):
+                    _STACK_COMMENT_PREFIXES)):
             k += 1
         if k < len(ctx_lines) and ctx_lines[k].strip():
             if ctx_scopes is None:
@@ -362,7 +372,8 @@ def _anchor_target_index(lines, missing_line, context, is_site,
                 if not su:                 # RR17-49: blanks attach
                     continue               # the stack to the item
                 if not (su.startswith(("#[", "#!["))          # RR10-46
-                        or su.startswith(("///", "//!", "//"))):
+                        or su.startswith(
+                            _STACK_COMMENT_PREFIXES)):   # RR39-91
                     break
                 if is_site(lines[u]) and u not in _skip_sites:
                     return u

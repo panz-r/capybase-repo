@@ -641,11 +641,16 @@ def test_p58_degraded_snapshot_still_restores_worktree(tmp_path):
 # ---------------------------------------------------------------------------
 # P66 (S29-253's M6-C): ROOT-LINEAGE progress — the vector becomes
 # (persistent_previous_roots, UNRELATED_new_roots, unsatisfied
-# obligations, unresolved residuals, repair_scope_growth, severity):
+# obligations, unresolved residuals, severity, cumulative_scope):
 # DOWNSTREAM new roots (the same family) do not count against
 # progress; unrelated ones do; elimination of the original causal
 # root dominates. The frontier tests carry over; the downstream/
 # unrelated split is the new pin.
+# RR39-89 MOVED-LAW CARRY: the fifth/sixth slots swapped — the
+# round-differential repair_scope_growth once sat at slot 4 ahead of
+# severity and a stalled round that touched fewer files read as
+# strict progress; the scope metric now rides as the TAIL as a
+# monotone cumulative footprint.
 # ---------------------------------------------------------------------------
 
 class _FakeRoot:
@@ -682,7 +687,7 @@ def test_p66_frontier_downstream_reveal_earns_the_round():
     after = _FakeDelta([_FakeRoot("b.py", "foo")])   # same symbol:
     lineage.note_rewrite_family((("foo", "foo2"),))  # downstream
     assert delta_progress_key(entry, lineage=lineage) == \
-        (1, 0, 0, 0, 0, 2)
+        (1, 0, 0, 0, 2, 0)                     # RR39-89 moved-law carry
     assert delta_progress_key(after, lineage=lineage) == \
         (0, 0, 0, 0, 0, 0)
     assert delta_progress_key(after, lineage=lineage) < \
@@ -734,16 +739,20 @@ def test_p66_persistent_root_with_nothing_new_stalls():
 
 
 def test_p66_scope_growth_penalizes_a_growing_footprint():
-    """The fifth slot: the same roots but a bigger repair footprint is
-    NOT progress (P67's explosion guard reads the same slot)."""
+    """The scope slot (RR39-89 moved-law carry: now the TAIL, and
+    CUMULATIVE, not the per-round differential): the same roots but
+    a bigger repair footprint is NOT progress. A union never
+    shrinks, so the tail can never counterfeit progress — the
+    differential form could (a stalled round touching fewer files
+    read as strict improvement)."""
     lineage = _lineage(_FakeRoot("a.py", "foo"))
     entry = _FakeDelta([_FakeRoot("a.py", "foo")])
     after_same_scope = _FakeDelta([_FakeRoot("a.py", "foo")])
     k_entry = delta_progress_key(entry, lineage=lineage)
     k_same = delta_progress_key(after_same_scope, lineage=lineage,
-                                scope_growth=0)
+                                cumulative_scope=0)
     k_grown = delta_progress_key(after_same_scope, lineage=lineage,
-                                 scope_growth=3)
+                                 cumulative_scope=3)
     assert k_same == k_entry
     assert k_grown > k_same                           # growth stalls
 
@@ -1289,7 +1298,7 @@ def test_rr12_53_lineage_advances_and_call_rewrites_join():
     d1 = NS(root_new_diagnostics=[
         NS(path="a.c", symbol="R1", severity="error")])
     lin.advance(d1.root_new_diagnostics)
-    k = delta_progress_key(d1, lineage=lin, scope_growth=0)
+    k = delta_progress_key(d1, lineage=lin, cumulative_scope=0)
     assert k[0] == 1, f"a stalled round-2 root is persistent; got {k}"
     # LEG 2: a call rewrite whose old side mentions the family name —
     # the new call form's symbol is downstream, not unrelated

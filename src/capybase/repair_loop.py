@@ -70,27 +70,34 @@ def lineage_progress_key(*, persistent_roots: int,
                          unrelated_new_roots: int,
                          unsatisfied_obligations: int = 0,
                          unresolved_residuals: int = 0,
-                         repair_scope_growth: int = 0,
-                         severity_weight: int = 0) -> tuple:
+                         severity_weight: int = 0,
+                         cumulative_scope: int = 0) -> tuple:
     """P66: the ROOT-LINEAGE progress vector — LOWER is better.
 
     (persistent_previous_roots, UNRELATED_new_roots,
-    unsatisfied_obligations, unresolved_residuals,
-    repair_scope_growth, severity_weight). DOWNSTREAM new roots (the
-    same cluster/family as an original root — same evolved symbol,
-    the repair's own rewrites' old names) do NOT count against
-    progress: compilers mask downstream errors, and fixing an earlier
-    failure revealing the next frontier of the SAME break is genuine
-    productivity. Unrelated new roots DO count. Elimination of the
-    previous causal root earns strong priority: persistent dropping
-    dominates every other slot. repair_scope_growth penalizes a
-    repair whose footprint grows across rounds (P67's explosion
-    guard reads the same slot). S29-234's severity STATE split rides
-    as the TAIL tiebreaker (the draft's vector verbatim, plus the
-    house amendment at the end)."""
+    unsatisfied_obligations, unresolved_residuals, severity_weight,
+    cumulative_scope). DOWNSTREAM new roots (the same cluster/family
+    as an original root — same evolved symbol, the repair's own
+    rewrites' old names) do NOT count against progress: compilers
+    mask downstream errors, and fixing an earlier failure revealing
+    the next frontier of the SAME break is genuine productivity.
+    Unrelated new roots DO count. Elimination of the previous causal
+    root earns strong priority: persistent dropping dominates every
+    other slot. S29-234's severity STATE split rides after the
+    accounting slots.
+
+    RR39-89: the ROUND-DIFFERENTIAL repair_scope_growth once sat at
+    slot 4, ahead of severity — a STALLED repair (every diagnostic
+    slot identical) that merely touched fewer files this round read
+    as strict progress ((1,0,0,0,0,2) < (1,0,0,0,2,2)) and evaded
+    the stall detector for another model round. The scope metric
+    now rides as the TAIL as a MONOTONE cumulative footprint (the
+    union of files touched across rounds — it never shrinks, so it
+    can never manufacture progress; P67's explosion guard reads its
+    own cumulative_scope parameter, not this slot)."""
     return (persistent_roots, unrelated_new_roots,
             unsatisfied_obligations, unresolved_residuals,
-            repair_scope_growth, severity_weight)
+            severity_weight, cumulative_scope)
 
 
 @dataclass
@@ -208,7 +215,7 @@ def _root_weight(roots) -> int:
 
 
 def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
-                       scope_growth: int = 0,
+                       cumulative_scope: int = 0,
                        unsatisfied_obligations: int = 0,
                        unresolved_residuals: int = 0) -> tuple:
     """The key for a causal DeltaReport (the orchestrator's form).
@@ -219,6 +226,10 @@ def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
     (path, symbol) still failing; unrelated = a new root OUTSIDE the
     lineage's family (downstream roots do not count). The severity
     weight covers the roots that count (persistent + unrelated).
+    ``cumulative_scope`` is the RR39-89 tail: the MONOTONE union of
+    files touched across rounds (never the per-round differential —
+    a differential can shrink on a stalled round and counterfeit
+    progress).
 
     RR17-43: the obligation/residual slots are CALLER-fed (the
     orchestrator's per-round obligation accounting) — the DeltaReport
@@ -245,7 +256,7 @@ def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
         unrelated_new_roots=len(unrelated),
         unsatisfied_obligations=unsatisfied_obligations,
         unresolved_residuals=unresolved_residuals,
-        repair_scope_growth=max(0, scope_growth),
+        cumulative_scope=cumulative_scope,
         severity_weight=_root_weight(persistent + unrelated))
 
 

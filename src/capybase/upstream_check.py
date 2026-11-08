@@ -132,7 +132,13 @@ def _lines(text: str) -> list[str]:
     # does not exist in the target tree.
     if text is None:
         return []
-    return text.split("\n")
+    # RR39-87: a CRLF target keeps its "\r" under bare split("\n"),
+    # but the postimage rides in from file_lines-normalized patch
+    # hunks (endings stripped) — the L2/L3 block equality could
+    # never hold on a CRLF repository and every already-applied
+    # obligation re-rebased. Only the trailing carriage goes; the
+    # count stays split("\n")'s own so target spans keep fitting.
+    return [ln.rstrip("\r") for ln in text.split("\n")]
 
 
 def _find_block(hay: list[str], block) -> "tuple[int, int] | None":

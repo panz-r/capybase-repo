@@ -166,22 +166,28 @@ def propose_block_insertion(
         # its own — and absorbing it unbalanced the insertion (the
         # RR-F-31 statement-class batch regression, caught by the gate).
         from capybase.change_accounting import classify_channel as _cc2
-        from capybase.brace_utils import _mask_strings_and_comments
 
-        def _net_braces(ln: str) -> int:
-            # RR21-24: MASKED counts — a brace inside a string or
-            # comment ("State: {", // Note: {key}) made the raw count
-            # brace-deficient and the absorption stole the ENCLOSING
-            # scope's closer; the stolen pair then sneaks past the
-            # validity gate whenever the block carries no other
-            # brackets to poison the raw stack (probed: a bracket-
-            # free C++ block APPLIED with a doubled closer — caught
-            # before only by the call-parens accident).
-            masked = _mask_strings_and_comments(ln, language=language or None)
-            return masked.count("{") - masked.count("}")
-
-        _net = sum(_net_braces(l)
-                   for l in other_lines[block_start:block_end + 1])
+        # RR21-24: MASKED counts — a brace inside a string or
+        # comment ("State: {", // Note: {key}) made the raw count
+        # brace-deficient and the absorption stole the ENCLOSING
+        # scope's closer; the stolen pair then sneaks past the
+        # validity gate whenever the block carries no other
+        # brackets to poison the raw stack (probed: a bracket-
+        # free C++ block APPLIED with a doubled closer — caught
+        # before only by the call-parens accident).
+        # RR39-92: the slice is masked as ONE buffer — per-line
+        # masking loses the block-comment opener on an earlier
+        # line, an interior ` * template: struct {` counted its
+        # brace as CODE, a balanced block read brace-deficient,
+        # and the absorption below stole the ENCLOSING scope's
+        # closer into the transplant (the splice then failed the
+        # imbalance gate — a valid insertion refused; where the
+        # surrounding context happens to rebalance, APPLIED with
+        # a doubled closer).
+        _masked_block = _mask_strings_and_comments(
+            "\n".join(other_lines[block_start:block_end + 1]),
+            language=language or None)
+        _net = _masked_block.count("{") - _masked_block.count("}")
         while (_net > 0 and block_end + 1 < len(other_lines)
                and _cc2(other_lines[block_end + 1]) == "formatting"
                and other_lines[block_end + 1].lstrip().startswith("}")):
