@@ -299,12 +299,14 @@ class TestCrossLanguageAlgebra:
             assert result is not None  # graceful, not a crash
 
 
-def _call_positions(func_name: str, callees: set[str]) -> dict[str, list]:
+def _call_positions(func_name: str, callees: set[str],
+                    src: str | None = None) -> dict[str, list]:
     """RR42-34: (lineno, col) of every call to one of ``callees`` inside
-    Orchestrator.<func_name>, read from the compiled AST — the ORDER of
-    the real calls, never comment offsets."""
+    Orchestrator.<func_name> (or ``src``'s ``func_name``), read from the
+    compiled AST — the ORDER of the real calls, never comment offsets."""
     import ast
-    tree = ast.parse((SRC / "orchestrator.py").read_text(encoding="utf-8"))
+    tree = ast.parse(src if src is not None else
+                     (SRC / "orchestrator.py").read_text(encoding="utf-8"))
     fn = next(n for n in ast.walk(tree)
               if isinstance(n, ast.FunctionDef) and n.name == func_name)
     out: dict[str, list] = {c: [] for c in callees}
@@ -343,17 +345,21 @@ def test_file_era_vote_precedes_the_phase1_fast_path():
 
 
 def test_rr42_34_the_ordering_guard_reads_calls_not_comments():
-    # load-bearing proof: the helper sees a swapped order in real code
-    import ast
+    # load-bearing proof THROUGH the guard's own helper (the RR42 review:
+    # this proof re-implemented the walk, so a broken _call_positions
+    # stayed green here): a planted step whose vote CALL follows the
+    # fast path — the comment that used to anchor the guard still first
     src = ("def _resolve_step(self):\n"
            "    # S30-161b: the file-era evidence, computed ONCE per path\n"
            "    self._try_generated_file_take(1)\n"
            "    _file_era_evidence(self.git)\n")
-    tree = ast.parse(src)
-    calls = [(n.lineno, getattr(n.func, "attr", getattr(n.func, "id", "")))
-             for n in ast.walk(tree) if isinstance(n, ast.Call)]
-    order = [name for _ln, name in sorted(calls)]
-    assert order == ["_try_generated_file_take", "_file_era_evidence"]
+    pos = _call_positions(
+        "_resolve_step", {"_file_era_evidence", "_try_generated_file_take"},
+        src=src)
+    assert pos["_try_generated_file_take"] == [(3, 4)]   # a method call
+    assert pos["_file_era_evidence"] == [(4, 4)]         # a bare call
+    vote = pos["_file_era_evidence"][0]
+    assert not all(vote < f for f in pos["_try_generated_file_take"])
 
 
 def test_s31_c3_micro_prompt_sites_consult_the_investigator():
@@ -431,21 +437,85 @@ def test_rr_f34_out_of_order_edits_record_true_spans():
     assert "<low>" in res.candidate and "<high>" in res.candidate
 
 
+def _shadowed_test_names(source: str) -> list[str]:
+    """RR42-35: every test name defined twice in ONE scope — the module
+    body or any class body (pytest collects only the last def; the
+    collection prefix is ``test``, so ``testing_x`` counts too)."""
+    import ast
+    tree = ast.parse(source)
+    scopes = [("", tree.body)] + [
+        (f"{c.name}::", c.body) for c in ast.walk(tree)
+        if isinstance(c, ast.ClassDef)]
+    dups = []
+    for prefix, body in scopes:
+        seen: set[str] = set()
+        for n in body:
+            if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name.startswith("test")):
+                if n.name in seen:
+                    dups.append(f"{prefix}{n.name}")
+                seen.add(n.name)
+    return dups
+
+
 def test_rr42_35_no_test_module_shadows_a_test_name():
-    """RR42-35: a module-level `def test_x` defined twice shadows the
+    """RR42-35: a `def test_x` defined twice in one scope shadows the
     first — pytest collects only the last, and the suite reports both as
     passing when one never runs (test_parsers lost its colon-form label
     test; the repo-wide sweep found test_upstream_check's verbatim
-    duplicate too). The AST law, suite-wide."""
-    import ast
+    duplicate too). The AST law, suite-wide — module bodies AND class
+    bodies (the RR42 review: methods were outside the sweep)."""
     tests_dir = SRC.parent.parent / "tests"
-    dups = []
-    for f in sorted(tests_dir.glob("test_*.py")):
-        seen: set[str] = set()
-        for n in ast.parse(f.read_text(encoding="utf-8")).body:
-            if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and n.name.startswith("test_")):
-                if n.name in seen:
-                    dups.append(f"{f.name}::{n.name}")
-                seen.add(n.name)
+    dups = [f"{f.name}::{d}"
+            for f in sorted(tests_dir.glob("test_*.py"))
+            for d in _shadowed_test_names(f.read_text(encoding="utf-8"))]
     assert dups == []
+    # the sweep is load-bearing: both scopes flag a planted duplicate,
+    # under pytest's real collection prefix (pyproject sets none: "test")
+    planted = ("def test_a(): pass\ndef test_a(): pass\n"
+               "def testing_x(): pass\ndef testing_x(): pass\n"
+               "class TestK:\n    def test_m(self): pass\n"
+               "    def test_m(self): pass\n"
+               "    def helper(self): pass\n    def helper(self): pass\n")
+    assert _shadowed_test_names(planted) == [
+        "test_a", "testing_x", "TestK::test_m"]
+
+
+def _syntax_warnings(source: str, name: str) -> list[str]:
+    """The SyntaxWarnings compiling ``source`` raises — recorded, never
+    deduplicated by the warnings registry."""
+    import warnings
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        compile(source, name, "exec")
+    return [f"{name}:{w.lineno}: {w.message}" for w in caught
+            if issubclass(w.category, SyntaxWarning)]
+
+
+def test_no_tracked_python_file_emits_a_syntax_warning():
+    """Every tracked .py file compiles with ZERO SyntaxWarnings (the RR42
+    review: tests/test_series_lineage.py's docstring carried an invalid
+    `\\w` escape — a SyntaxError in a future Python, taking its whole
+    module down). The class also covers `assert (x, "msg")` (always TRUE
+    — the defused-assert family), `x is 1`, and a return inside
+    `finally` (PEP 765)."""
+    import shutil
+    import subprocess
+    repo = SRC.parent.parent
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    ls = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", "*.py"],
+                        capture_output=True)
+    if ls.returncode != 0:
+        pytest.skip("not a git work tree")
+    hits = []
+    for rel in ls.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        path = repo / rel
+        if rel and path.is_file():        # a staged deletion is gone
+            hits += _syntax_warnings(path.read_text(encoding="utf-8"), rel)
+    assert hits == []
+    # load-bearing: the detector flags the classes it names
+    planted = 'x = "\\w"\nassert (x, "always true")\n'
+    found = _syntax_warnings(planted, "planted.py")
+    assert len(found) == 2 and "invalid escape" in found[0], found
+    assert "always true" in found[1], found

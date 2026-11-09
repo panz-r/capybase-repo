@@ -337,7 +337,7 @@ def test_rr20_78_inverted_span_declines_instead_of_promoting():
 
 
 def test_rr21_17_operator_tails_do_not_match_compound_operators():
-    """RR21-17 (fails pre-fix): _brackets_entity's (?!\w) tail
+    """RR21-17 (fails pre-fix): _brackets_entity's (?!\\w) tail
     rejects only WORD characters — an operator-tailed entity
     ('operator+') verified against the COMPOUNDS ('operator+=' /
     'operator++': '=' and '+' are not \\w), so a deleted or drifted
