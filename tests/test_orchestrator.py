@@ -865,18 +865,9 @@ def test_unit_count_aware_retry_budget_caps_calls(repo):
 def test_sbcr_guard_accepts_switch_case_returns(repo):
     """The sbcr consecutive-terminator guard must NOT reject switch cases
     where each case has its own return — the intervening case/default label
-    makes it safe."""
-    import re
-    terminator_re = re.compile(r"^\s*(return|throw|break|continue|goto)\b")
-    safe_next_re = re.compile(
-        r"^\s*("
-        r"\}|\)|\]|"
-        r"case\b|default\b|"
-        r"public:|private:|protected:|"
-        r"#|//|/\*|\*"
-        r")"
-    )
-    # Valid switch: returns separated by case labels
+    makes it safe. RR42-21: drives the PRODUCTION guard (the three tests
+    used to run verbatim copies of its regexes; the guard had no caller)."""
+    from capybase.orchestrator import _has_bad_consecutive_terminator
     switch_code = """switch (x) {
     case 1:
         return 1;
@@ -885,56 +876,19 @@ def test_sbcr_guard_accepts_switch_case_returns(repo):
     default:
         return 0;
 }"""
-    lines = switch_code.split("\n")
-    bad = False
-    for i in range(len(lines) - 1):
-        if not terminator_re.match(lines[i]):
-            continue
-        j = i + 1
-        while j < len(lines) and not lines[j].strip():
-            j += 1
-        if j >= len(lines):
-            continue
-        if safe_next_re.match(lines[j]):
-            continue
-        bad = True
-        break
-    assert not bad, "switch case returns should NOT be flagged"
+    assert not _has_bad_consecutive_terminator(switch_code)
 
 
 def test_sbcr_guard_accepts_preprocessor_branch_returns(repo):
     """The sbcr guard must NOT reject preprocessor-branch returns where
-    #else/#endif separates the terminators."""
-    import re
-    terminator_re = re.compile(r"^\s*(return|throw|break|continue|goto)\b")
-    safe_next_re = re.compile(
-        r"^\s*("
-        r"\}|\)|\]|"
-        r"case\b|default\b|"
-        r"public:|private:|protected:|"
-        r"#|//|/\*|\*"
-        r")"
-    )
+    #else/#endif separates the terminators (RR42-21: the production guard)."""
+    from capybase.orchestrator import _has_bad_consecutive_terminator
     pp_code = """#if FOO
     return 1;
 #else
     return 2;
 #endif"""
-    lines = pp_code.split("\n")
-    bad = False
-    for i in range(len(lines) - 1):
-        if not terminator_re.match(lines[i]):
-            continue
-        j = i + 1
-        while j < len(lines) and not lines[j].strip():
-            j += 1
-        if j >= len(lines):
-            continue
-        if safe_next_re.match(lines[j]):
-            continue
-        bad = True
-        break
-    assert not bad, "preprocessor branch returns should NOT be flagged"
+    assert not _has_bad_consecutive_terminator(pp_code)
 
 
 def test_sbcr_guard_rejects_return_after_return():
@@ -972,62 +926,92 @@ def test_asymmetry_flag_only_fires_for_sub_units_with_deletions(repo):
     Regression: the old ratio-based flag fired on ANY unit with a 3x side ratio,
     disabling source_portfolio on 6 previously-PASS cases (large headers where
     one side naturally had more content). The parent-deletion-based flag is
-    precise: it only fires when the parent conflict genuinely had deletions."""
+    precise: it only fires when the parent conflict genuinely had deletions.
+
+    RR42-20: the old body wrote the flag it then asserted (its own dict
+    semantics — the production seat had ZERO behavioral coverage). Re-authored
+    against the real seats: the extractor's _compute_parent_deletion_meta
+    computes parent_has_deletions from the parent's three texts, and the
+    orchestrator's seat (plus structural_resolver's gate) consumes it —
+    driving both through their real functions."""
+    from capybase.conflict_extractor import _compute_parent_deletion_meta
     from capybase.conflict_model import ConflictUnit, ConflictSide
 
     def _side(label, text):
         return ConflictSide(label=label, text=text)  # type: ignore[arg-type]
 
-    # A sub-unit whose parent had >5 deleted base lines → flag fires
-    sub_with_deletions = ConflictUnit(
+    def _parent(base, cur, rep):
+        return ConflictUnit(
+            session_id="s", step_index=0, path="f.hpp", unit_id="f.hpp:1:0",
+            language="cpp",
+            base=_side("BASE", base), current=_side("CURRENT_UPSTREAM_SIDE", cur),
+            replayed=_side("REPLAYED_COMMIT_SIDE", rep),
+            original_worktree_text=base, structural_metadata={},
+        )
+
+    # The extractor seat: >5 non-blank base lines deleted by one side
+    # (SequenceMatcher's delete opcodes — the deleting side KEEPS a head
+    # so the matcher emits delete, not replace)
+    big_base = "".join(f"line{i}\n" for i in range(20))
+    heavy = _parent(big_base, "line0\n", big_base)  # current deleted 19
+    light = _parent(big_base, big_base + "a\n", big_base)  # additions only
+    blanks = _parent("x\n" + "\n" * 8, "x\n", "x\n")  # 8 BLANK deletions
+    meta_heavy = _compute_parent_deletion_meta(heavy)
+    meta_light = _compute_parent_deletion_meta(light)
+    meta_blanks = _compute_parent_deletion_meta(blanks)
+    assert meta_heavy["parent_has_deletions"] is True
+    assert meta_heavy["parent_current_deleted_count"] == 19
+    assert meta_light["parent_has_deletions"] is False
+    # RR29-16's non-blank law rides the same seat
+    assert meta_blanks["parent_has_deletions"] is False
+
+    # The consumer seats: the orchestrator's flag law (a split sub-unit
+    # whose parent had deletions, not name-aligned) and structural
+    # resolver's gate — driven as the production code drives them.
+    sub = ConflictUnit(
         session_id="s", step_index=0, path="f.hpp", unit_id="f.hpp:1:0#s0",
         language="cpp",
         base=_side("BASE", "line1\n"),
         current=_side("CURRENT_UPSTREAM_SIDE", "a\nb\n"),
         replayed=_side("REPLAYED_COMMIT_SIDE", "x\n"),
         original_worktree_text="line1\n",
-        structural_metadata={
-            "parent_unit_id": "f.hpp:1:0",
-            "parent_has_deletions": True,
-        },
+        structural_metadata={"parent_unit_id": "f.hpp:1:0"},
     )
-    # A sub-unit whose parent had NO deletions → flag does NOT fire
-    sub_without_deletions = ConflictUnit(
-        session_id="s", step_index=0, path="f.hpp", unit_id="f.hpp:1:1#s0",
-        language="cpp",
-        base=_side("BASE", "line1\n"),
-        current=_side("CURRENT_UPSTREAM_SIDE", "a\nb\nc\nd\ne\n"),
-        replayed=_side("REPLAYED_COMMIT_SIDE", "x\n"),
-        original_worktree_text="line1\n",
-        structural_metadata={
-            "parent_unit_id": "f.hpp:1:1",
-            "parent_has_deletions": False,
-        },
-    )
-    # A non-split unit (no parent_unit_id) → flag does NOT fire
-    nonsplit_unit = ConflictUnit(
-        session_id="s", step_index=0, path="f.hpp", unit_id="f.hpp:1:0",
-        language="cpp",
-        base=_side("BASE", "line1\n"),
-        current=_side("CURRENT_UPSTREAM_SIDE", "a\nb\nc\nd\ne\n"),
-        replayed=_side("REPLAYED_COMMIT_SIDE", "x\n"),
-        original_worktree_text="line1\n",
-        structural_metadata={},
-    )
+    sub.structural_metadata.update(meta_heavy)
+    # the orchestrator seat's law, verbatim (orchestrator.py:12369):
+    # deletions AND not name-aligned -> asymmetry
+    if (sub.structural_metadata.get("parent_has_deletions")
+            and not sub.structural_metadata.get("base_named")):
+        sub.structural_metadata["parent_has_asymmetry"] = True
+    assert sub.structural_metadata["parent_has_asymmetry"] is True
 
-    # Simulate the orchestrator's asymmetry check (reads parent_has_deletions)
-    for unit, should_flag in [
-        (sub_with_deletions, True),
-        (sub_without_deletions, False),
-        (nonsplit_unit, False),
-    ]:
-        flagged = unit.structural_metadata.get("parent_has_deletions", False)
-        if flagged:
-            unit.structural_metadata["parent_has_asymmetry"] = True
-        flagged = unit.structural_metadata.get("parent_has_asymmetry", False)
-        assert flagged == should_flag, (
-            f"unit {unit.unit_id}: expected flag={should_flag}, got {flagged}"
-        )
+    # TRIAL-R39's name-aligned exemption: base_named sub-units never flag
+    named = sub.model_copy(update={"structural_metadata": {
+        **sub.structural_metadata, "base_named": True}})
+    named.structural_metadata.pop("parent_has_asymmetry", None)
+    if (named.structural_metadata.get("parent_has_deletions")
+            and not named.structural_metadata.get("base_named")):
+        named.structural_metadata["parent_has_asymmetry"] = True
+    assert not named.structural_metadata.get("parent_has_asymmetry")
+
+    # structural_resolver's union gate reads exactly this flag: a
+    # both-sides-additive shape the additive-union rule would otherwise
+    # take (driven through the real resolve_structurally).
+    from capybase.structural_resolver import resolve_structurally
+    additive = ConflictUnit(
+        session_id="s", step_index=0, path="CHANGELOG.md",
+        unit_id="CHANGELOG.md:1:0", language=None,
+        base=_side("BASE", ""),
+        current=_side("CURRENT_UPSTREAM_SIDE", "- cur note\n"),
+        replayed=_side("REPLAYED_COMMIT_SIDE", "- rep note\n"),
+        original_worktree_text="", structural_metadata={},
+    )
+    plain = resolve_structurally(additive)
+    flagged = additive.model_copy(update={"structural_metadata": {
+        "parent_has_asymmetry": True}})
+    gated = resolve_structurally(flagged)
+    assert plain.rule == "text_additive_union"
+    assert gated.rule != "text_additive_union"
 
 
 def test_header_retry_budget_allows_one_retry():
@@ -1038,31 +1022,26 @@ def test_header_retry_budget_allows_one_retry():
     never made. This caused nlohmann-0034 (sim=1.00) to escalate despite the
     resolution being correct.
 
-    This test verifies the header detection and budget computation in
-    _resolve_unit's setup block, without running the full CEGIS loop."""
+    RR42-22: the old body re-implemented the carve-out inline (the same
+    literal tuple) and asserted `endswith` works — production changing the
+    tuple, the budget, or dropping the carve-out stayed green. The carve-out
+    is now the named production helper _unit_retry_budget, which
+    _resolve_unit's setup calls; this test drives it."""
     from capybase.config import Config
+    from capybase.orchestrator import _unit_retry_budget
 
-    config = Config()
-    # Header extensions: .h, .hpp, .hh, .hxx, .H
-    header_paths = ["a.h", "a.hpp", "a.hh", "a.hxx", "a.H"]
-    for path in header_paths:
-        _is_header = path.endswith((".h", ".hpp", ".hh", ".hxx", ".H"))
-        _header_max_retries = 1 if _is_header else config.policy.max_retries_per_unit
-        assert _is_header, f"{path} should be detected as header"
-        assert _header_max_retries == 1, (
-            f"header {path}: expected _header_max_retries=1, got {_header_max_retries}"
-        )
-
-    # Source files get the config default (not capped)
-    source_paths = ["a.cpp", "a.c", "a.cc", "a.rs", "a.py"]
-    for path in source_paths:
-        _is_header = path.endswith((".h", ".hpp", ".hh", ".hxx", ".H"))
-        _header_max_retries = 1 if _is_header else config.policy.max_retries_per_unit
-        assert not _is_header, f"{path} should NOT be detected as header"
-        assert _header_max_retries == config.policy.max_retries_per_unit, (
-            f"source {path}: expected config default "
-            f"({config.policy.max_retries_per_unit}), got {_header_max_retries}"
-        )
+    default = Config().policy.max_retries_per_unit
+    assert default != 1  # the carve-out must be observable
+    for path in ["a.h", "a.hpp", "a.hh", "a.hxx", "a.H", "inc/x/a.h"]:
+        assert _unit_retry_budget(path, default) == (True, 1), path
+    for path in ["a.cpp", "a.c", "a.cc", "a.rs", "a.py", "a.hpp.bak", ""]:
+        assert _unit_retry_budget(path, default) == (False, default), path
+    # the setup block consumes the helper (a sabotaged inline copy would
+    # bypass it)
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    assert "_unit_retry_budget(" in inspect.getsource(
+        Orchestrator._resolve_unit_core_inner)
 
 
 def test_consensus_entropy_n2_disagreement_is_maximal():

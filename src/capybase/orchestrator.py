@@ -757,6 +757,50 @@ def _invalidate_pycache(repo_root: "str | Path", path: str) -> None:
         pass
 
 
+#: the header extensions whose units get the blind-CEGIS retry cap
+_HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx", ".H")
+
+#: the sbcr unreachable-code guard's two patterns (clickhouse-0041)
+_SBCR_TERMINATOR_RE = re.compile(r"^\s*(return|throw|break|continue|goto)\b")
+_SBCR_SAFE_NEXT_RE = re.compile(
+    r"^\s*(\}|\)|\]|case\b|default\b|public:|private:|protected:"
+    r"|#|//|/\*|\*)")
+
+
+def _has_bad_consecutive_terminator(text) -> bool:
+    """True when an unconditional terminator is followed by another
+    executable line (blank lines skipped) — the interleaving stacked
+    both sides' statements into unreachable code (clickhouse-0041). A
+    closing brace, case/default label, access specifier, preprocessor
+    directive or comment is a safe continuation; return-after-return is
+    the exact defect. RR42-21: lifted from a nested function so its
+    tests drive the production patterns, not verbatim copies."""
+    lines = (text or "").split("\n")
+    for i in range(len(lines) - 1):
+        if not _SBCR_TERMINATOR_RE.match(lines[i]):
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        if j >= len(lines):
+            continue
+        if _SBCR_SAFE_NEXT_RE.match(lines[j]):
+            continue
+        return True
+    return False
+
+
+def _unit_retry_budget(path: str, default: int) -> tuple[bool, int]:
+    """``(is_header, retry budget)`` for one unit — the header
+    carve-out in _resolve_unit's setup (1 retry, not 0: nlohmann-0034's
+    correct resolution escalated when a header's first candidate was
+    risk-rejected and the informed second attempt never ran). Named so
+    its pin drives production (RR42-22: the old test re-implemented the
+    tuple inline and asserted endswith works)."""
+    is_header = (path or "").endswith(_HEADER_SUFFIXES)
+    return is_header, (1 if is_header else default)
+
+
 def _rebase_continue_empty(cont) -> bool:
     """True when ``git rebase --continue`` failed because the pick is empty.
 
@@ -3923,48 +3967,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # statement (not a closing brace, case/default label, access specifier,
         # preprocessor directive, or comment), the interleaving stacked both
         # sides' statements → unreachable code. Only reject if neither side nor
-        # base had the same pattern (side consensus).
-        import re as _re_sbcr
-        _terminator_re = _re_sbcr.compile(
-            r"^\s*(return|throw|break|continue|goto)\b"
-        )
-        _safe_next_re = _re_sbcr.compile(
-            r"^\s*("
-            r"\}|"
-            r"\)|"
-            r"\]|"
-            r"case\b|"
-            r"default\b|"
-            r"public:|"
-            r"private:|"
-            r"protected:|"
-            r"#|"
-            r"//|"
-            r"/\*|"
-            r"\*"
-            r")"
-        )
-        def _has_bad_consecutive_terminator(text):
-            lines = (text or "").split("\n")
-            for i in range(len(lines) - 1):
-                if not _terminator_re.match(lines[i]):
-                    continue
-                # Skip blank lines to find the next executable line
-                j = i + 1
-                while j < len(lines) and not lines[j].strip():
-                    j += 1
-                if j >= len(lines):
-                    continue
-                next_line = lines[j].strip()
-                if _safe_next_re.match(lines[j]):
-                    continue  # safe continuation (brace, label, preprocessor, comment)
-                # Do NOT skip when the next line is another terminator —
-                # return-after-return is the exact defect pattern (unreachable
-                # code with potential undeclared identifiers). In a switch, the
-                # intervening case/default label makes it safe, and those are
-                # caught by _safe_next_re above.
-                return True  # executable statement (or another terminator) after a terminator — unreachable
-            return False
+        # base had the same pattern (side consensus). RR42-21: the guard is
+        # the module-level _has_bad_consecutive_terminator its tests drive.
         _candidate_has_bad = _has_bad_consecutive_terminator(result.text)
         if _candidate_has_bad:
             # Side consensus: only reject if none of base/current/replayed had
@@ -22462,13 +22466,14 @@ attach_brief_advisory(prompt, _brief, _window)
         # build in Phase 2 is the header's true verifier; the structural
         # resolver and source portfolio still run (pre-LLM).
         _unit_path = unit.path or ""
-        _is_header = _unit_path.endswith((".h", ".hpp", ".hh", ".hxx", ".H"))
         # Header cap (blind CEGIS retries): acts as the FLOOR of the
         # iteration budget. A raised samples/samples_complex ceiling still
         # lifts a header's budget above it — a calibrated ceiling is an
         # explicit opt-in, but headers never inherit MORE than the ceiling
-        # (see _resolution_iteration_cap).
-        _header_max_retries = 1 if _is_header else self.config.policy.max_retries_per_unit
+        # (see _resolution_iteration_cap). RR42-22: the carve-out is the
+        # named helper its pin drives.
+        _is_header, _header_max_retries = _unit_retry_budget(
+            _unit_path, self.config.policy.max_retries_per_unit)
         # Unit-count-aware retry budget: when a file has many units, each unit
         # gets fewer retries so the total model-call count stays within the
         # wall-time budget. A file with 78 units at 3 attempts each = 234 calls
