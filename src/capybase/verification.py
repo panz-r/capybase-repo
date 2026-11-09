@@ -61,9 +61,12 @@ class VerificationContext:
 #: TMPDIR-redirected paths UNSTRIPPED-AT-THE-TAIL (the unanchored
 #: regex matched the /tmp/ SUFFIX mid-path, leaving '/var<file>:') and
 #: ignored .rs/.py/.go entirely. Over-stripping a REAL repo path is
-#: safe: both sides of every comparison normalize identically.
+#: safe: both sides of every comparison normalize identically. TRIAL-R43
+#: IC3: only a LOCATION (a path followed by its line number) is masked —
+#: `fatal error: absl/status/status.h: No such file` kept the include's
+#: NAME masked too, and the gate's message said `<file>: No such file`.
 _CC_TMPFILE_RE = re.compile(
-    r"\S*[\\/]\S*\.(?:c|cc|cpp|cxx|h|hpp|hh|hxx|rs|py|go|java|ts|tsx|js|cs|kt|swift):",
+    r"\S*[\\/]\S*\.(?:c|cc|cpp|cxx|h|hpp|hh|hxx|rs|py|go|java|ts|tsx|js|cs|kt|swift):(?=\d)",
     re.IGNORECASE)
 
 #: The full position prefix of a gcc/clang diagnostic (``file:line:col:``) —
@@ -4122,6 +4125,93 @@ def splice_level_delimiter_repair(
     return region, shape
 
 
+#: TRIAL-R43 (IC7): openers whose contents conventionally do NOT indent —
+#: a C++ namespace and an extern "C" linkage block. Never the construct
+#: that lost its closer, and their first definition is no "sibling".
+_CONTAINER_OPENER_RE = re.compile(
+    r'^\s*(?:(?:inline\s+)?namespace\b[^;{]*|extern\s+"C(?:\+\+)?"\s*)'
+    r'\{\s*(?://.*|/\*.*)?$')
+#: a statement label / access specifier / case arm — sits at its own
+#: block's indentation in common styles, so it never abandons the block
+_BLOCK_LABEL_RE = re.compile(
+    r"^(?:case\b.*|default\s*:.*|(?:public|private|protected)\b[^:]*:\s*$"
+    r"|[A-Za-z_]\w*\s*:(?!:).*)$")
+_CONT_TAILS = (",", "(", "&&", "||", "+", "-", "*", "/", "%", "=", "?",
+               ":", "<", ">", "|", "&", "^", "!", "\\", ".", "->", "[")
+_CONT_HEADS = (":", ",", "&&", "||", ".", "->", "?", "+", "-", "<<", ">>")
+
+
+def _is_container_opener(raw: str) -> bool:
+    return bool(_CONTAINER_OPENER_RE.match(raw or ""))
+
+
+def _repair_abandoned_opener(lines: list[str],
+                             cleaned: list[str]) -> str | None:
+    """TRIAL-R43 (IC7): the one missing ``}`` placed where indentation
+    shows a block was abandoned — or None when nothing shows it.
+
+    A block's body indents deeper than the statement that opened it. Two
+    signals mark the lost closer: a ``}`` lining up LEFT of the block it
+    pops (it belongs to an outer one), or a new construct (``name(...)
+    {``) at or left of the innermost open block's indentation. An
+    opener's indentation is its STATEMENT's (a wrapped ``if (a &&`` /
+    ``b) {`` measures from ``if``). Container openers are skipped. When
+    the abandoned opener is a whitespace-only duplicate of the
+    signature line before it (two sides' copies — duckdb-0052), the
+    duplicate is DELETED: a closer would nest one copy in the other."""
+    n = min(len(lines), len(cleaned))
+
+    def _ind(i: int) -> int:
+        e = lines[i].expandtabs(4)
+        return len(e) - len(e.lstrip())
+
+    def _prev(i: int) -> int | None:
+        return next((j for j in range(i - 1, -1, -1)
+                     if cleaned[j].strip()), None)
+
+    def _stmt_ind(i: int) -> int:
+        j = i
+        while True:
+            p = _prev(j)
+            if p is None or _BLOCK_LABEL_RE.match(cleaned[p].strip()):
+                break
+            if (cleaned[p].rstrip().endswith(_CONT_TAILS)
+                    or cleaned[j].lstrip().startswith(_CONT_HEADS)):
+                j = p
+                continue
+            break
+        return _ind(j)
+
+    stack: list[tuple[int, int]] = []
+    for i in range(n):
+        c = cleaned[i].strip()
+        if not c:
+            continue
+        top = stack[-1] if stack else None
+        if top is not None and not _is_container_opener(lines[top[0]]):
+            ind = _ind(i)
+            abandoned = (
+                (c.startswith("}") and ind < top[1])
+                or (not c.startswith(("}", "{")) and "(" in c
+                    and c.endswith("{") and ind <= top[1]
+                    and not _BLOCK_LABEL_RE.match(c)))
+            if abandoned:
+                op = top[0]
+                prev = _prev(op)
+                if (prev is not None and "(" in cleaned[op]
+                        and "".join(lines[prev].split())
+                        == "".join(lines[op].split())):
+                    return "\n".join(lines[:op] + lines[op + 1:])
+                lead = lines[op][:len(lines[op]) - len(lines[op].lstrip())]
+                return "\n".join(lines[:i] + [lead + "}"] + lines[i:])
+        for ch in cleaned[i]:
+            if ch == "{":
+                stack.append((i, _stmt_ind(i)))
+            elif ch == "}" and stack:
+                stack.pop()
+    return None
+
+
 def _try_balance_braces(text: str, language: str | None = None) -> str | None:
     """Deterministically repair a single brace imbalance, or return None.
 
@@ -4277,6 +4367,18 @@ def _try_balance_braces(text: str, language: str | None = None) -> str | None:
         #     the case where the file doesn't end with structural closers.
         suffix = "}" * depth
 
+        # TRIAL-R43 (IC7): the abandoned-opener locator runs first — the
+        # stack's unmatched opener below is the OUTERMOST pending one
+        # (every later '}' pairs with the nearest '{'), so in a
+        # namespace-wrapped file candidate 0 closed the NAMESPACE at its
+        # first definition: duckdb-0127 shipped that file, and duckdb-0052's
+        # gate errors moved out of the unit, starving its repair loop.
+        if depth == 1:
+            _located = _repair_abandoned_opener(lines, cleaned)
+            if (_located is not None
+                    and _brace_imbalance_line(_located, language) is None):
+                return _located
+
         # Candidate 0 (sprint-20 S20.7): insert at the next SIBLING construct
         # boundary. The fmt-0003 shape: a construct's closer is lost MID-FILE
         # (e.g. a TEST-macro block) and the file continues with sibling
@@ -4287,7 +4389,9 @@ def _try_balance_braces(text: str, language: str | None = None) -> str | None:
         # reads depth-BEFORE == depth. Guards: the line must look like a
         # construct start (a call/signature followed by '{'), sit at or left
         # of the opener's indentation (same scope — body content indents
-        # deeper), and the result must re-validate balanced.
+        # deeper), and the result must re-validate balanced. A container
+        # opener (namespace / extern "C") is never the construct that lost
+        # its closer (IC7).
         if depth == 1:
             dbefore: list[int] = []
             _d = 0
@@ -4301,7 +4405,8 @@ def _try_balance_braces(text: str, language: str | None = None) -> str | None:
                         stack.append(i)
                     elif ch == "}" and stack:
                         stack.pop()
-            if stack:
+            if stack and not (stack[-1] < len(lines)
+                              and _is_container_opener(lines[stack[-1]])):
                 opener = stack[-1]
                 # ``cleaned`` (strings/comments stripped) can have a different
                 # line count than ``lines`` on multi-line-literal inputs —
@@ -7745,14 +7850,34 @@ def _try_compile_commands(
         return None
     # Look up by exact path or basename
     entry = cc.get(path) or cc.get(Path(path).name)
+    _unity_tmp_dir: str | None = None
     if not entry:
-        return None
-    cmd, directory = entry
+        # TRIAL-R43 IC6a: a source with no entry of its own may still be
+        # COMPILED — inside a generated unity TU (duckdb-0127's
+        # autocomplete_core.cpp: no entry, judged only by the full build's
+        # sibling excusal — broken C++ shipped). Borrow the TU's flags and
+        # compile the file ALONE: its own errors, no TU noise (the
+        # per-unit twin _real_semantics_check keeps its substitute-in-TU
+        # route and its attribution). The tmp file sits BESIDE the real
+        # source so its own quoted includes resolve.
+        _unity = _load_unity_map(repo_root).get(path)
+        if _unity is None:
+            return None
+        cmd, directory, _line, _tu = _unity
+        _unity_tmp_dir = str((Path(repo_root) / path).parent)
+        try:
+            _unity_tmp_dir = str(
+                (Path(repo_root) / path).resolve().parent)
+        except OSError:
+            pass
+    else:
+        cmd, directory = entry
     # the temp suffix picks the gcc driver's language (RR40-10) — an
     # entry's own `-x <lang>` flag still overrides it (rare: headers
     # seldom carry their own compile_commands entries)
     suffix = ".cpp" if _speaks_cpp(language, path, source_text) else ".c"
-    ran = _cc_run_adapted(cmd, directory, source_text, suffix, repo_root)
+    ran = _cc_run_adapted(cmd, directory, source_text, suffix, repo_root,
+                          tmp_dir=_unity_tmp_dir)
     if ran is None:
         return None
     rc, stderr, _tmp_path = ran
@@ -7773,10 +7898,20 @@ def _try_compile_commands(
         # genuinely cannot resolve it (a real mis-run: None, today's
         # behavior); ABSENT from the pre-merge text = the merge
         # introduced the include line itself (a typo'd or renamed
-        # header) — a REAL verdict, never a mis-run.
-        _m = re.search(r"fatal error:\s*(\S+?):\s*No such file", err)
-        if (_m and original_text is not None
-                and _m.group(1) not in original_text):
+        # header) — a REAL verdict, never a mis-run. TRIAL-R43 IC3: and
+        # only when the fatal error SITS IN the merged buffer — a missing
+        # header inside another file's include chain (protobuf-0020:
+        # stubs/logging.h:34 -> absl/status/status.h, the submodule
+        # absent) names nothing the merge wrote, and the old
+        # location-blind read failed the HUMAN's own file on it.
+        _m = re.search(
+            r"^(\S+?):\d+:\d+:\s*fatal error:\s*(\S+?):\s*No such file",
+            err, re.M)
+        _in_buffer = bool(_m) and os.path.realpath(
+            os.path.join(directory or "", _m.group(1))
+        ) == os.path.realpath(_tmp_path)
+        if (_in_buffer and original_text is not None
+                and _m.group(2) not in original_text):
             return False, (
                 _first_error_line(err)
                 or err.split("\n")[0] or "missing include")
@@ -7881,6 +8016,21 @@ def _load_unity_map(repo_root: str) -> dict[str, tuple[str, str, str, str]]:
                         inc_abs.resolve().relative_to(root))
                 except (ValueError, OSError):
                     continue
+                # TRIAL-R43 IC6a: duckdb's ub TUs include sources by BARE
+                # name ("autocomplete_core.cpp"), which resolves beside
+                # the GENERATED TU — a nonexistent build/-prefixed path.
+                # The source is mirrored at the TU's build-relative spot
+                # (build/src/parser/peg/ub_x.cpp -> src/parser/peg/).
+                if not (root / rel_src).is_file():
+                    _parts = Path(rel_tu).parts
+                    if len(_parts) > 2:
+                        _mirror = root.joinpath(*_parts[1:-1], target)
+                        try:
+                            if _mirror.is_file():
+                                rel_src = str(
+                                    _mirror.resolve().relative_to(root))
+                        except (ValueError, OSError):
+                            pass
                 if rel_src == rel_tu:
                     continue
                 if rel_src in mapping and mapping[rel_src][0] != cmd:
@@ -7955,6 +8105,27 @@ def _cc_own_file_verdict(rc: int, stderr: str,
     if own is None:
         return None
     message = own.split("error:", 1)[-1].strip() or own.strip()
+    # TRIAL-R43 IC9: the compiler's OWN fix hint rides the message —
+    # gcc answers "no matching function" with `note: candidate` lines
+    # that name the viable signatures ("expects 1 argument, 2
+    # provided"). The feedback kept only the headline, and duckdb-0130's
+    # model retried blind through three draws while the fix sat in the
+    # notes. Bounded: the notes that follow OUR error line, mention
+    # "candidate", at most two, each truncated.
+    _notes: list[str] = []
+    _seen_own = False
+    for line in err.split("\n"):
+        if line == own:
+            _seen_own = True
+            continue
+        if not _seen_own:
+            continue
+        if not re.match(r"^\S+:\d+:\d+:\s*note:", line):
+            break       # the note block ended (next diagnostic or blank)
+        if "candidate" in line and len(_notes) < 2:
+            _notes.append(line.split("note:", 1)[-1].strip()[:160])
+    if _notes:
+        message = f"{message}; candidates: {'; '.join(_notes)}"
     # S30-188b: the error's line (for the line-scoped own-file verdict)
     _lm = re.match(r"^(?:\S+)?:(\d+):\d+:", own)
     own_line = int(_lm.group(1)) if _lm else None
@@ -10003,6 +10174,24 @@ class VerificationEngine:
                             target_path.write_bytes(saved)
                         elif target_path.exists():
                             target_path.unlink(missing_ok=True)
+                # TRIAL-R43 IC12: a compile_commands FAIL is a VERDICT on
+                # this exact TU under the project's own flags — the build
+                # legs below it (link-only, sibling-only, -Werror, the
+                # abstain fallback) judge OTHER TUs or the machinery and
+                # must never turn it into a pass (duckdb-0127: the session
+                # gate "passed" broken C++ whose TU the full build never
+                # reached). The cc failure stands; the build may still add
+                # diagnostics via msg but not flip the verdict.
+                if _cc_result is not None and not _cc_result[0]:
+                    # the flip precedes the ladder below, so the cc
+                    # failure enters it (and its hard append) like any
+                    # other standing failure
+                    if syntax_ok:
+                        syntax_ok = False
+                        _cc_fail_msg = (_cc_result[1]
+                                        or "compile_commands.json: failed")
+                        msg = (f"{_cc_fail_msg} (the full build excused "
+                               f"its own errors — not this TU's verdict)")
                 if (not syntax_ok and syntax_checked
                         and self.config.require_syntax_if_supported):
                     # RR29-58: infra death (syntax_checked=False) never

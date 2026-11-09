@@ -502,6 +502,13 @@ _C_BUILD_TIMED_OUT: set[str] = set()
 # attributed without the failing TU / cmake state. The last failing
 # build's output head lands here per case and rides the row.
 _LAST_C_BUILD_DIAG: dict[str, str] = {}
+# TRIAL-R43 IC1: WHY the last _c_builds call read a FAILED build as a pass
+# ("link_only" | "sibling_only"), per case; absent after an rc-0 build.
+# An excused pass is evidence the conflict TU compiled at best — never
+# that the build passed: duckdb-0052's undefined references were the
+# side fallback's DELETED definitions, and 0130/0127's builds died in the
+# parser unity before the conflict TU, the sibling errors excused.
+_C_BUILD_EXCUSE: dict[str, str] = {}
 
 # S28-239.2/240.1 (queue item 2) + S28-367 graduation: KEEP-THE-BEST
 # promotion. At the scoring tail, a kept row
@@ -666,6 +673,9 @@ class CaseResult:
     compiles: bool | None = None
     # S28-290: what the compiles evidence IS (brace|py_compile|c_build|ra_check)
     compiles_scope: str | None = None
+    # TRIAL-R43 IC1: the runner build's excuse when compiles=True came from
+    # a FAILED build ("link_only" | "sibling_only"); None for an rc-0 pass
+    compiles_excused: str | None = None
     matches_oracle: float = 0.0
     # Sprint-20 S20.11: control-flow skeleton similarity to the oracle
     # (EVAL ONLY — never a gate). High with low matches_oracle flags an
@@ -1577,6 +1587,76 @@ def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = Non
     _materialize_conflict(case, repo, crate_source=crate_source)
 
 
+def _populate_referenced_submodules(case: "Case", repo: Path,
+                                    crate_source: Path | None,
+                                    prepare: str) -> None:
+    """TRIAL-R43 IC4: the proactive leg. The failed-prepare hook (fix 14)
+    never fires when the prepare SUCCEEDS — protobuf-0020's cmake
+    configure builds fine with third_party/abseil-cpp EMPTY, and every
+    compile then dies on absl includes no resolution could pass (the
+    oracle included). After a SUCCESSFUL C/C++ prepare, the pinned
+    gitlinks the build's own include flags reference (compile_commands'
+    -I/-isystem prefixes) are populated when empty — the same
+    submodule_content law (cache, budget, tripwire), one prepare re-run
+    to regenerate the build files that now see real content. Best
+    effort: a fault records itself and the session proceeds as before.
+    """
+    from capybase import submodule_content as _sc
+    try:
+        if not _SUBMODULE_INIT or case.language not in ("c", "cpp", "c++"):
+            return
+        links = _sc.read_gitlinks(
+            repo, source=crate_source,
+            treeish=_ARCHIVE_ANCHOR.get(case.id, ""))
+        if not links:
+            return
+        import json as _json_pr
+        _flags: list[str] = []
+        for cc_path in (repo / "compile_commands.json",
+                        repo / "build" / "compile_commands.json"):
+            if not cc_path.is_file():
+                continue
+            try:
+                for _e in _json_pr.loads(cc_path.read_text(
+                        encoding="utf-8", errors="replace")):
+                    _c = _e.get("command") or _e.get("arguments") or ""
+                    _flags.extend(_c if isinstance(_c, list)
+                                  else str(_c).split())
+            except Exception:  # noqa: BLE001 — the probe is best-effort
+                pass
+        referenced = [
+            lk for lk in links
+            if _sc._unpopulated(repo, lk.path)
+            and any(f.lstrip("-I").lstrip("-isystem").startswith(lk.path)
+                    or lk.path in f for f in _flags)]
+        if not referenced:
+            return
+        min_free = (int(max(0.0, _SUBMODULE_MIN_FREE_GB) * 1024 ** 3)
+                    if _SUBMODULE_MIN_FREE_GB is not None
+                    else _sc.DEFAULT_MIN_FREE_BYTES)
+        budget = (_SUBMODULE_BUDGET_S
+                  if _SUBMODULE_BUDGET_S is not None
+                  and _SUBMODULE_BUDGET_S > 0 else _sc.DEFAULT_BUDGET_S)
+        _phase_stamp(case.id, "submodules")
+        res = _sc.populate(
+            repo, referenced, cache_dir=_SUBMODULE_CACHE,
+            min_free_bytes=min_free, budget_s=budget)
+        diag = {"trigger": "include_flags", "populated": len(res.populated),
+                "paths": [p for p, _ in res.populated][:8],
+                "declines": [d for _, d in res.declined][:4],
+                "left": [p for p, _ in res.left_alone][:4]}
+        _SUBMODULE_DIAG[case.id] = diag
+        print(f"\n      [submodules: {diag['populated']} populated"
+              f" via include flags]", end="")
+        if res.populated:
+            _phase_stamp(case.id, "prepare")
+            _run_shell_tree(prepare, cwd=str(repo),
+                            timeout=_PREPARE_SOFT_WALL)
+    except Exception as exc:  # noqa: BLE001 — best-effort, recorded
+        _SUBMODULE_DIAG[case.id] = {
+            "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+
+
 def _prepare_with_submodules(case: Case, repo: Path,
                              crate_source: Path | None, prepare: str,
                              proc) -> "subprocess.CompletedProcess":
@@ -1775,6 +1855,12 @@ def _post_conflict_tail(case: Case, repo: Path,
                     proc = _prepare_with_submodules(
                         case, repo, crate_source, prepare, proc)
                     prepare_ok = proc.returncode == 0
+                elif prepare_ok:
+                    # TRIAL-R43 IC4: a SUCCEEDING prepare can still ship
+                    # an unusable tree — protobuf-0020's cmake configure
+                    # builds with the pinned abseil-cpp gitlink empty
+                    _populate_referenced_submodules(
+                        case, repo, crate_source, prepare)
                 _phase_stamp(case.id, "prepared")
                 # S30-4b: the tail rides ALWAYS, not only on failure —
                 # the autotools prepare string now emits its per-part rcs
@@ -2392,7 +2478,12 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     #   a separate test command — the syntax validator IS the cargo check.
     # - Rust without crate: 'true' (brace-balance is the only gate).
     if case.language == "python":
-        cfg.tests.pre_continue = f"python3 -m py_compile {case.path}"
+        # TRIAL-R43 IC2: py_compile judges PYTHON only — a Cython .pyx/.pxd
+        # (cimport, cdef) fails it whatever the merge (cython-0008's human
+        # file does), so those cases run no in-loop Python compile
+        cfg.tests.pre_continue = (
+            f"python3 -m py_compile {case.path}"
+            if str(case.path).endswith(".py") else "true")
     elif case.language in ("c", "cpp", "c++"):
         # The in-loop whole-tree gate. The build command is matched to whatever
         # prepare actually ran in _materialize_conflict (stored in
@@ -2722,6 +2813,7 @@ def _c_builds(repo: Path, case: Case,
     if case.id in _C_BUILD_TIMED_OUT:
         return None
     try:
+        _C_BUILD_EXCUSE.pop(case.id, None)
         proc = _run_shell_tree(cmd, cwd=str(repo), timeout=timeout_s)
         if proc.returncode == 0:
             return True
@@ -2745,6 +2837,7 @@ def _c_builds(repo: Path, case: Case,
              "multiple definition")
         )
         if is_linker_error:
+            _C_BUILD_EXCUSE[case.id] = "link_only"
             return True
         # Sibling-file error → the error is in a file the merge didn't touch.
         # Mirrors the verification engine's error-localization logic: parse the
@@ -2781,6 +2874,7 @@ def _c_builds(repo: Path, case: Case,
         if not has_conflict_file_error:
             # All errors are in sibling files, -Werror, or build-driver lines →
             # the merge compiled fine; build failure is pre-existing infrastructure.
+            _C_BUILD_EXCUSE[case.id] = "sibling_only"
             return True
         return False
     except subprocess.TimeoutExpired:
@@ -4510,7 +4604,13 @@ def _verdict_chain(r: "CaseResult") -> str:
                 # gate was poisoned; a failing oracle says the case, not
                 # the gate, is unjudgeable). The GU doors at the chain's
                 # tail outrank it.
-                and getattr(r, "oracle_builds", None) is not False):
+                and getattr(r, "oracle_builds", None) is not False
+                # TRIAL-R43 IC1: the read overrides the PIPELINE's
+                # escalation, so it needs a build that PASSED — an excused
+                # failure (link-only / sibling-only) is no such evidence:
+                # duckdb-0052/0127/0130 were three correct escalations of
+                # wrong merges relabelled PASS on exactly that.
+                and not getattr(r, "compiles_excused", None)):
             # S28-272: the door STAMPS its reason — an escalated row
             # reading PASS with an empty reason was an auditor trap
             # (cython-0054's trial16 row: escalated=True, verdict PASS,
@@ -5369,6 +5469,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     "runner_c_build", _c_builds, repo, case)
             except Exception:  # noqa: BLE001 — scoring is best-effort
                 c_builds_result = None
+            # TRIAL-R43 IC1: an excused pass is named on the row and the
+            # census entry (the S28-253 door refuses it)
+            res.compiles_excused = (_C_BUILD_EXCUSE.get(case.id)
+                                    if c_builds_result is True else None)
+            if res.compiles_excused:
+                _harness_builds[-1]["excused"] = res.compiles_excused
             _harness_builds[-1]["outcome"] = (
                 "pass" if c_builds_result is True
                 else "fail" if c_builds_result is False
@@ -5938,6 +6044,29 @@ def main():
                          "TRIAL-R41 fix 3 (CAPYBASE_ORACLE_CALIBRATE=0 disables); the flag "
                          "is kept for old run scripts.")
     args = ap.parse_args()
+    # TRIAL-R43 IC5: a misspelled CAPYBASE_* flag is silently ignored —
+    # runR42/runR42F carried CAPYBASE_INTENT_CONTRADICTION_CONSUST and
+    # the consult ran OFF through both trials (0 banners vs R41's 16).
+    # Refuse before any work: every set CAPYBASE_* name must be one the
+    # HARNESS or the capybase package reads (the env names are string
+    # literals throughout; CAPYBASE_WORKTREE_DIR is read by the runner
+    # library the harness spawns).
+    _env_srcs = [Path(__file__).read_text(encoding="utf-8")] + [
+        p.read_text(encoding="utf-8")
+        for p in (Path(__file__).resolve().parent.parent / "src"
+                  / "capybase").rglob("*.py")]
+    _known_env = {"CAPYBASE_WORKTREE_DIR"} | {
+        m.group(1)
+        for src in _env_srcs
+        for m in re.finditer(r'"(CAPYBASE_[A-Z0-9_]+)"', src)}
+    _unknown = sorted(
+        n for n in os.environ
+        if n.startswith("CAPYBASE_") and n not in _known_env)
+    if _unknown:
+        ap.error(
+            f"unknown CAPYBASE_* environment variable(s): "
+            f"{', '.join(_unknown)} — a misspelling silently disables "
+            f"its flag (the R42 CONSUST typo)")
     if args.oracle_calibrate:
         globals()["_ORACLE_CALIBRATE"] = True
     globals()["_RELAXED_FLOOR"] = bool(args.relaxed_floor)

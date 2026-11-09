@@ -1861,6 +1861,7 @@ def _resolve_prompt_parts(
     profile: PromptProfile | None = None,
     attempt: int = 0,
     near_miss: bool = True,
+    failures: "Iterable[VerificationFailure] | None" = None,
 ):
     """Build the reusable building blocks of the resolve prompt.
 
@@ -2072,6 +2073,12 @@ def _resolve_prompt_parts(
     # class loses.
     file_era_ctx = (unit.structural_metadata or {}).get(
         "era_file_note", "") if unit.structural_metadata else ""
+    # TRIAL-R43 IC10: the era notes are withheld when the failures carry
+    # a real-TU API-mismatch diagnostic (fresh resolves have no failures
+    # and keep the notes)
+    if (file_era_ctx or era_ctx) and _era_note_withheld(
+            failures if failures is not None else []):
+        file_era_ctx, era_ctx = "", ""
     if file_era_ctx:
         file_era_ctx = (f"{file_era_ctx}\n"
                         if not file_era_ctx.endswith("\n\n") else file_era_ctx)
@@ -2935,7 +2942,8 @@ def retry_prompt_with_trims(
     # journal-mirror copy of the retry prompt; the model never saw it.
     _decl_guard = _missing_symbol_decl_guard(failures)
     parts = _resolve_prompt_parts(unit, context, budget=budget,
-                                  attempt=attempt, near_miss=near_miss)
+                                  attempt=attempt, near_miss=near_miss,
+                                  failures=failures)
     inner = _compose_resolve_prompt(
         active_profile(),
         intro=parts["intro"], data=parts["data"],
@@ -2955,9 +2963,13 @@ def retry_prompt_with_trims(
     _side_note_r = _side_convention_note(unit, failures)
     # S30-165a: the file-era line rides the fresh-gen retry too (the
     # S28-237 carrier doctrine — the note the loop needs must ride every
-    # carrier the loop uses).
+    # carrier the loop uses). TRIAL-R43 IC10: withheld when the feedback
+    # carries a real-TU API mismatch — the compiler spoke about the API;
+    # the call-site vote is the weaker signal (duckdb-0130).
     _file_era_r = (unit.structural_metadata or {}).get(
         "era_file_note", "") if unit.structural_metadata else ""
+    if _file_era_r and _era_note_withheld(failures):
+        _file_era_r = ""
     _anti_reroll_r = _anti_reroll_note(anti_reroll_repeats)
     prompt = f"""Your previous merge attempt was rejected. Fix it.
 
@@ -3061,8 +3073,9 @@ def build_recovery_prompt(
         or _prev_failure_bullet(prev_candidate)
     )
     profile = active_profile()
-    parts = _resolve_prompt_parts(unit, context, budget=budget or TokenBudget(),
-                                  near_miss=near_miss)
+    parts = _resolve_prompt_parts(unit, context,
+                                  budget=budget or TokenBudget(),
+                                  near_miss=near_miss, failures=failures)
     # Recovery framing: the same DATA (the sides + structural anchor) as a fresh
     # resolve, but a CUSTOM contract+rules block. The standard contract/rules
     # mention needs_human (the escape hatch the recovery retry must strip so the
@@ -3457,6 +3470,29 @@ def _side_preference_note(unit) -> str:
         f"plausibly kept the {low_name} side; prefer its vocabulary and "
         f"structure, and do not re-import the {high_name} fragment's "
         f"older-era names into it.")
+
+
+#: TRIAL-R43 IC10: the compiler-diagnostic classes that speak about the
+#: API a call must use — when the REAL-TU check names one of these, the
+#: era notes (call-site votes over auto-merged regions) are the WEAKER
+#: signal and are withheld from the retry: duckdb-0130's note steered to
+#: the replayed era (3-0 call-site hits) while the CALLEE's constructor
+#: came from the current side ("no matching function ... expects 1
+#: argument"), and the model reproduced the stale call twice more.
+_API_MISMATCH_RE = re.compile(
+    r"no matching function for call to"
+    r"|no member named|was not declared in this scope"
+    r"|no matching constructor|cannot convert.*argument"
+    r"|no instance of.*matches the argument", re.I)
+
+
+def _era_note_withheld(failures) -> bool:
+    """True when a validator failure carries a real-TU API-mismatch
+    diagnostic — direct evidence about the API beats the era vote."""
+    for f in failures or []:
+        if _API_MISMATCH_RE.search(str(getattr(f, "message", "") or "")):
+            return True
+    return False
 
 
 def _side_convention_note(unit, failures) -> str:

@@ -52,9 +52,11 @@ def test_reduced_context_halves_the_prompt_budget():
     captured = {}
     orig = re_mod._resolve_prompt_parts
 
-    def spy(unit, context, budget=None, near_miss=True):
+    def spy(unit, context, budget=None, near_miss=True, **kw):
+        # TRIAL-R43 IC10 plumbs failures through (withheld-when-contradicted
+        # era notes); the spy forwards what it does not inspect
         captured["budget"] = budget
-        return orig(unit, context, budget=budget, near_miss=near_miss)
+        return orig(unit, context, budget=budget, near_miss=near_miss, **kw)
 
     re_mod._resolve_prompt_parts = spy
     try:

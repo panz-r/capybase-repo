@@ -801,6 +801,50 @@ def _unit_retry_budget(path: str, default: int) -> tuple[bool, int]:
     return is_header, (1 if is_header else default)
 
 
+#: programs that run another ecosystem's check — never a C/C++ build
+_NON_C_RUNNERS = re.compile(
+    r"^(?:python[\d.]*|py\.test|pytest|cargo|go|npm|npx|node|yarn|pnpm"
+    r"|ruby|bundle|rake|php|composer|mvn|gradle|java|dotnet|true)$")
+
+
+def _is_c_build_command(cmd: str) -> bool:
+    """Whether a [tests] pre_continue command can be verify_file's C/C++
+    whole-tree oracle. TRIAL-R43 IC2: the bridge was language-blind — a
+    Python case's `python3 -m py_compile tests/run/cyfunction.pyx` became
+    the "authentic build" for Cython/Utility/CythonFunction.c in the same
+    series step, judging another (still-unresolved) file, and a merge
+    identical to the human's escalated. The command's own program
+    decides (environment assignments skipped)."""
+    import shlex
+    try:
+        toks = shlex.split(cmd)
+    except ValueError:
+        return False
+    prog = next((t for t in toks if not re.match(r"^\w+=", t)), "")
+    return not _NON_C_RUNNERS.match(prog.rsplit("/", 1)[-1])
+
+
+def _stash_prefallback_snapshot(journal, path, original, accepted) -> str:
+    """TRIAL-R43 IC6b: preserve the COMPOSED buffer a side fallback
+    supersedes. An escalated session ships its last buffer — when that
+    buffer is the fallback's side pick, the composed merge the session
+    actually built (duckdb-0052's r0: one duplicated line from a
+    compiling merge) existed only as an unlinked gate-buffer snapshot.
+    Content-addressed into the session's snapshots; the
+    repair_side_fallback event carries the name so the review bundle
+    can name both. Best-effort: a failure stores ""."""
+    try:
+        import hashlib as _hl_pfb
+        _buf = _resolved_buffer(original, accepted)
+        _key = _hl_pfb.sha256(
+            _buf.encode("utf-8")).hexdigest()[:16]
+        _name = f"pre-side-fallback-{path.replace('/', '__')}.{_key}.txt"
+        journal.store_snapshot(_name, _buf)
+        return _name
+    except Exception:  # noqa: BLE001 — evidence, never load-bearing
+        return ""
+
+
 def _mark_parent_asymmetry(unit) -> bool:
     """Flag a split sub-unit whose PARENT conflict had substantial
     deletions (the extractor's _compute_parent_deletion_meta, computed at
@@ -1253,7 +1297,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # authoritative oracle resolving sibling #include headers. Set
         # from C_BUILD_COMMANDS (live driver) or [tests] pre_continue.
         _pre = getattr(config.tests, "pre_continue", None)
-        if _pre and _pre.strip() not in ("", "true", "pytest"):
+        if (_pre and _pre.strip() not in ("", "true", "pytest")
+                and _is_c_build_command(_pre)):
             _val_cfg.cc_build_command = _pre
         # Build-target narrowing (if configured): verify_file compiles
         # only the conflict file's translation unit.
@@ -13922,9 +13967,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # escalate as before.
                         _fb = _empty_repair_side_fallback(accepted)
                         if _fb is not None:
+                            _pfb = _stash_prefallback_snapshot(
+                                self.journal, path, original, accepted)
                             self.journal.emit(
                                 "repair_side_fallback",
-                                {"n_units": len(_fb)},
+                                {"n_units": len(_fb),
+                                 "superseded_buffer": _pfb},
                                 step_index=self.step, path=path,
                             )
                             accepted = _fb
@@ -29138,7 +29186,19 @@ attach_brief_advisory(prompt, _brief, _window)
         if not run.passed:
             baseline, from_cache = self._causal_baseline_evidence(
                 label, cmd, used_cwd)
-        delta = classify_delta(baseline, cand, roots=(str(self.git.repo),))
+        # TRIAL-R43 IC12b: the session's written paths — a NEW
+        # diagnostic outside them is tree-owned (the marker-bearing
+        # baseline never reached it), never a repair objective. The
+        # union law's every channel (the merged paths, the step's
+        # conflict paths, the accumulated units) — the gate may run the
+        # conflict file ITSELF as its program (p38's `python3
+        # caller.py`), and one channel alone can miss it.
+        _owned = set(merged_paths or ())
+        _owned |= set(getattr(self, "_step_conflict_paths", ()) or ())
+        _owned |= set(getattr(self, "_units_by_path", {}) or {})
+        delta = classify_delta(
+            baseline, cand, roots=(str(self.git.repo),),
+            owned_paths=tuple(_owned))
         conclusion = delta.conclusion
 
         _render = render_diagnostic
@@ -29157,6 +29217,8 @@ attach_brief_advisory(prompt, _brief, _window)
                            "tree_oid": (baseline.tree_oid or "")[:12],
                            "from_cache": from_cache} if baseline else None),
              "new": len(delta.new_diagnostics),
+             "tree_owned": getattr(delta, "tree_owned", 0),
+             "tree_owned_paths": getattr(delta, "tree_owned_paths", [])[:4],
              "root_new": len(delta.root_new_diagnostics),
              "families": len(delta.new_families),
              "escalated": delta.escalated,

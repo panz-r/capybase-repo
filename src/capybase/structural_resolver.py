@@ -1613,6 +1613,18 @@ def _try_token_disjoint(base: str, current: str, replayed: str,
     if not cur_real or not rep_real:
         return None  # a side whose every change folds to equivalence —
         # lint-only sides carry no merge intent; an earlier rule owns them
+    # TRIAL-R43 IC8 (the agreed-addition law, token-level): a PURE
+    # INSERTION one side carries whose token text EQUALS the other
+    # side's insertion is ONE intent — both sides added the same text
+    # (duckdb-0052's ActiveGrammarExtensionsSetting header, the sides'
+    # copies differing only in indentation). Emitting both duplicated
+    # the header in a validator-accepted buffer (the extra `{` fed the
+    # brace repair, IC7); the entity walk dedups by identity — the
+    # token walk spliced both. Drop the replayed copy (current's rides).
+    _cur_ins = {tuple(r): i1 for i1, i2, r in raw_cur if i1 == i2}
+    if any(i1 == i2 and tuple(r) in _cur_ins for i1, i2, r in raw_rep):
+        raw_rep = [op for op in raw_rep
+                   if not (op[0] == op[1] and tuple(op[2]) in _cur_ins)]
 
     # Test for overlap on base-token indices. Two cases must count as conflict:
     #  (a) replace/delete spans that intersect (both sides change the same token);

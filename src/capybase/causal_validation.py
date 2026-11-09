@@ -584,6 +584,10 @@ class DeltaReport:
     conclusion: ValidationConclusion
     deltas: list[DiagnosticDelta] = field(default_factory=list)
     new_diagnostics: list[Diagnostic] = field(default_factory=list)  # P27's input
+    # TRIAL-R43 IC12b: NEW diagnostics in files the session never wrote
+    # (the baseline could not reach them) — excluded from the repair feed
+    tree_owned: int = 0
+    tree_owned_paths: list = field(default_factory=list)
     persistent: int = 0
     resolved: int = 0
     escalated: int = 0      # nonfatal -> fatal crossings (causal worsening)
@@ -656,7 +660,8 @@ def _root_diags(diags) -> tuple:
 
 def classify_delta(baseline: ValidationEvidence | None,
                    candidate: ValidationEvidence,
-                   roots: tuple[str, ...] = ()) -> DeltaReport:
+                   roots: tuple[str, ...] = (),
+                   owned_paths: tuple[str, ...] = ()) -> DeltaReport:
     """The dV classifier — conservative in the safe direction.
 
     UNKNOWN handling is outcome-first: a candidate that could not run
@@ -796,6 +801,66 @@ def classify_delta(baseline: ValidationEvidence | None,
 
     rep.new_diagnostics = [d for d in candidate.diagnostics
                            if _repair_relevant(d)]
+    # TRIAL-R43 IC12b: a NEW diagnostic in a file the session never
+    # wrote is TREE-OWNED, not candidate-introduced — the marker-bearing
+    # baseline cannot compile far enough to reach it, so it reads NEW
+    # for EVERY candidate (duckdb-0127: parser.cpp:283's GetTokenizer,
+    # the PICK's own breakage, drove causal repair rounds renaming a
+    # symbol in a file the merge never touched). The conclusion stays
+    # outcome-first; the REPAIR feed (new_diagnostics and everything
+    # derived from it — families, root_new, the authority override)
+    # only carries files the session owns. A pathless diagnostic stays
+    # (unattributable); owned_paths empty keeps today's behavior.
+    _owned = ()
+    if owned_paths and baseline is not None \
+            and baseline.outcome is ValidatorOutcome.FAIL:
+        # ... and only a FAILING baseline can be blind, and only when it
+        # died INSIDE the session's own files: a baseline that PASSED
+        # ran the validator over every file, so a NEW diagnostic
+        # anywhere is genuinely candidate-caused (the p38 class — a
+        # rename propagated into a CALLER file the session never wrote;
+        # repairing it is the causal loop's whole job), and a baseline
+        # that failed in an UNOWNED file ran past that file too (p39a:
+        # the compound gate's flag.txt failure — caller.py before it was
+        # honestly evaluated). The blind class is the marker-bearing
+        # stop: every baseline diagnostic sits in a file the session
+        # owns, and nothing after them was ever compiled (0127:
+        # parser.cpp behind the markers). Owned paths may arrive
+        # ABSOLUTE (worktree-anchored); the diagnostics are
+        # normalize_path'd — relativize both sides, and fall back to a
+        # TAIL match (a false-own only keeps a diagnostic in the feed —
+        # today's behavior — while a false tree-own STARVES the loop).
+        _owned = tuple(
+            (normalize_path(p, roots) or p).rstrip("/")  # type: ignore[union-attr]
+            for p in owned_paths if p)
+
+        def _is_owned(p: str | None) -> bool:
+            q = (p or "").rstrip("/")
+            if not q:
+                return False       # unattributable — cannot prove blindness
+            return any(q == o or q.startswith(o + "/")
+                       or o.endswith("/" + q) for o in _owned)
+
+        if not baseline.diagnostics or not all(
+                _is_owned(d.path) for d in baseline.diagnostics):
+            _owned = ()
+    if _owned:
+        _kept, _tree_owned = [], []
+        for d in rep.new_diagnostics:
+            _p = (d.path or "").rstrip("/")
+            if (not _p
+                    or any(_p == o or _p.startswith(o + "/")
+                           or o.endswith("/" + _p) for o in _owned)):
+                _kept.append(d)
+            else:
+                _tree_owned.append(d)
+        rep.new_diagnostics = _kept
+        rep.tree_owned = len(_tree_owned)
+        rep.tree_owned_paths = sorted({d.path or "?" for d in _tree_owned})
+        _tree_owned_fps = {DiagnosticFingerprint.of(d, roots)
+                           for d in _tree_owned}
+    else:
+        _tree_owned_fps = set()
 
     # RR29-03: the CONCLUSION keys on ROOT fingerprints only — the
     # audit fields above (new_diagnostics, the families with their
@@ -807,6 +872,7 @@ def classify_delta(baseline: ValidationEvidence | None,
                       for d in _root_diags(candidate.diagnostics)}
     if any(dd.relation in (Relation.NEW, Relation.ESCALATED)
            and dd.fingerprint in _cand_root_fps
+           and dd.fingerprint not in _tree_owned_fps
            for dd in rep.deltas):
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
     elif (cand_counts

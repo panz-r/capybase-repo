@@ -30,7 +30,42 @@ from live_eval_realworld import (  # noqa: E402
 )
 
 
-def probe(case, *, series: bool | None = None) -> tuple[str, str]:
+def oracle_builds_at_stop(repo: Path, case) -> tuple[str | None, str]:
+    """TRIAL-R43 IC13: does the HUMAN merge compile at this stop?
+
+    ("ok", ""), ("fail", first-error) or (None, why-not-checked). The
+    cheap honest oracle only: the file's own compile_commands entry
+    (the unity-host fallback included) under the project's real flags.
+    A stop whose oracle cannot compile is UNJUDGEABLE there — TRIAL-R43's
+    duckdb-0127/0130 pair (one human merge, two cases) lack the merge's
+    own non-conflict fix-up (the GetTokenizer declaration the human put
+    in compiled_grammar.hpp INSIDE the merge commit), so every candidate
+    fails the same gate the oracle fails. Cheap by design: no full
+    builds at selection time (a stop with no entry reads None —
+    inconclusive, not a pass).
+    """
+    path = (getattr(case, "conflict_path", "")
+            or getattr(case, "path", ""))
+    lang = getattr(case, "language", "")
+    if not path or lang not in ("c", "cpp", "c++"):
+        return None, "no cheap oracle for this language"
+    text = getattr(case, "expected_resolved", "") or ""
+    try:
+        from capybase import verification as _V
+        _V._COMPILE_COMMANDS_CACHE.clear()
+        _V._UNITY_MAP_CACHE.clear()
+        ran = _V._try_compile_commands(
+            str(repo), path, text, lang)
+    except Exception as exc:  # noqa: BLE001 — the screen never crashes
+        return None, f"check error: {type(exc).__name__}"
+    if ran is None:
+        return None, "no compile_commands entry (inconclusive)"
+    ok, msg = ran
+    return ("ok", "") if ok else ("fail", msg[:140])
+
+
+def probe(case, *, series: bool | None = None,
+          oracle_build: bool = False) -> tuple[str, str]:
     """('ok' | 'no_conflict' | 'error', detail).
 
     THE REVIEW CATCH: the probe must MIRROR the run's materialization —
@@ -52,11 +87,18 @@ def probe(case, *, series: bool | None = None) -> tuple[str, str]:
                 _materialize_case(
                     case, repo,
                     crate_source=_crate_source_for(case))
-                return "ok", ""
             except _NoConflictError as exc:
                 return "no_conflict", str(exc)[:120]
             except Exception as exc:  # noqa: BLE001 — the probe's class
                 return "error", f"{type(exc).__name__}: {exc}"[:120]
+            if not oracle_build:
+                return "ok", ""
+            b, detail = oracle_builds_at_stop(repo, case)
+            if b is None:
+                return "ok", f"oracle check skipped: {detail}"
+            if b == "ok":
+                return "ok", "oracle compiles at the stop"
+            return "oracle_unbuildable", detail
     finally:
         if series is not None:
             if prev is None:
@@ -78,6 +120,13 @@ def main() -> int:
     ap.add_argument("--no-series", dest="series",
                     action="store_const", const=False,
                     help="disarm the series path for the probe")
+    ap.add_argument("--oracle-build", action="store_true",
+                    help="also compile the HUMAN merge at each stop "
+                         "(the cheap honest oracle: the file's own "
+                         "compile_commands entry); a stop whose oracle "
+                         "cannot compile is unjudgeable there "
+                         "(TRIAL-R43's duckdb-0127/0130 class) and is "
+                         "dropped like the refusers")
     args = ap.parse_args()
 
     ids = [ln.strip() for ln
@@ -93,10 +142,12 @@ def main() -> int:
         if i not in cases:
             continue
         t0 = time.monotonic()
-        verdict, detail = probe(cases[i], series=args.series)
+        verdict, detail = probe(cases[i], series=args.series,
+                                oracle_build=args.oracle_build)
         dt = time.monotonic() - t0
         mark = {"ok": "OK ", "no_conflict": "DROP",
-                "error": "DROP"}[verdict]
+                "error": "DROP",
+                "oracle_unbuildable": "DROP"}[verdict]
         print(f"  {mark} {i:42s} {dt:5.1f}s {verdict}"
               + (f" — {detail}" if detail else ""))
         if verdict == "ok":
