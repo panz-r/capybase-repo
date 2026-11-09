@@ -109,16 +109,33 @@ def test_disjoint_edits_merge_both_changes():
 
 
 def test_disjoint_edits_insertions_in_different_spots():
+    # RR42-41: the old fixture (a docstring insert + a body change on the
+    # pass line) DECLINED at HEAD — resolved=False, rule=None — so the
+    # `if r.resolved:` guard made the test vacuous under a name claiming
+    # the merge. Re-authored on a shape that resolves, with BOTH intents
+    # asserted; the conservative-decline class is pinned separately below.
+    base = "def f():\n    x = 1\n    y = 2"
+    current = "def f():\n    \"\"\"doc\"\"\"\n    x = 1\n    y = 2"
+    replayed = "def f():\n    x = 1\n    y = 3"
+    r = resolve_structurally(_unit(base, current, replayed))
+    assert r.resolved, "insertions in different spots must merge"
+    # the token-level disjoint rule takes this shape (it precedes the
+    # line-level one) — either disjoint rule is the honest claim
+    assert r.rule in ("disjoint_edits", "token_disjoint")
+    # BOTH sides' intent (docstring from current, y = 3 from replayed)
+    assert r.text == 'def f():\n    """doc"""\n    x = 1\n    y = 3'
+
+
+def test_disjoint_edits_conservative_decline_is_named_not_silent():
+    # The OLD fixture's shape: an insert and a same-line-adjacent change
+    # difflib groups as one replace — the resolver declines conservatively
+    # (deferred to the LLM, the never-silently-drop doctrine). Pinned as
+    # the DECLINE it actually is (RR42-41's honest-guard leg).
     base = "def f():\n    pass"
-    # current adds a docstring at top; replayed changes the body. Disjoint lines.
-    current = "def f():\n    \"\"\"doc\"\"\"\n    pass"
+    current = 'def f():\n    """doc"""\n    pass'
     replayed = "def f():\n    return 1"
     r = resolve_structurally(_unit(base, current, replayed))
-    if r.resolved:  # only assert safety when it resolves; disjoint detection is conservative
-        assert r.rule == "disjoint_edits"
-        # Must contain BOTH sides' intent (docstring from current, return from replayed).
-        assert "doc" in r.text
-        assert "return 1" in r.text
+    assert not r.resolved and r.rule is None
 
 
 def test_disjoint_edits_overlapping_returns_unresolved():
@@ -157,16 +174,18 @@ def test_real_semantic_conflict_is_unresolved():
     assert r.rule is None
 
 
-def test_both_sides_diverge_on_overlapping_multiline_block_unresolved():
+def test_overlapping_multiline_block_merges_disjointly_with_both_sides():
+    # RR42-42: the name claimed "unresolved" while the fixture RESOLVES
+    # via disjoint_edits (each side owns a distinct line) and the guarded
+    # body asserted only the rule LABEL — a wrong merge (a dropped line,
+    # a misattributed side) stayed green. Renamed to the resolved
+    # contract; the merge output is locked exactly.
     base = "def f():\n    x = 1\n    y = 2"
     current = "def f():\n    x = 9\n    y = 2"
     replayed = "def f():\n    x = 1\n    y = 9"
-    # Both touch line 1 (the def line) AND diverge — overlapping → unresolved.
-    # (If difflib treats the def line as equal, this may resolve disjointly;
-    # either outcome is safe. Assert the resolved case is internally consistent.)
     r = resolve_structurally(_unit(base, current, replayed))
-    if r.resolved:
-        assert r.rule in ("disjoint_edits",)
+    assert r.resolved and r.rule == "disjoint_edits"
+    assert r.text == "def f():\n    x = 9\n    y = 9"
 
 
 # ---------------------------------------------------------------------------
@@ -245,17 +264,16 @@ def test_zealous_resolves_mixed_one_sided_and_disjoint():
         assert r.text == "a = 9\nb = 1\nc = 9"
 
 
-def test_zealous_bails_on_genuine_two_sided_overlapping_span():
-    # Both sides change overlapping multiline regions, neither concedes → None.
+def test_two_sided_overlapping_span_merges_disjointly_with_both_sides():
+    # RR42-42: the twin of the above — the name claimed "bails" while the
+    # fixture resolves; the exact merge is locked (both sides' lines
+    # present, correctly attributed).
     base = "def f():\n    x = 1\n    y = 2"
     current = "def f():\n    x = 1\n    y = 9"
     replayed = "def f():\n    x = 9\n    y = 2"
     r = resolve_structurally(_unit(base, current, replayed))
-    # If difflib aligns the def/x/y lines as distinct regions, zealous may merge
-    # disjointly; if it groups them as one overlapping region, it bails. Either
-    # is safe — assert only that a resolved result is internally consistent.
-    if r.resolved:
-        assert r.rule in ("disjoint_edits", "zealous_merge")
+    assert r.resolved and r.rule == "disjoint_edits"
+    assert r.text == "def f():\n    x = 9\n    y = 9"
 
 
 def test_zealous_bails_on_pure_insertion_but_union_resolves_it():
@@ -1863,13 +1881,23 @@ def test_one_sided_change_respects_python_indentation():
     # The change must NOT be invisible: either resolved taking current,
     # or declined — never a resolution from the UNCHANGED side alone.
     if r.resolved:
-        assert "        stop()" in r.text or "    stop()" in r.text
+        assert "        stop()" in r.text
     # And the flip: replayed carries the indent change, current unchanged.
+    # RR42-43: the old leg asserted `"stop()" in r2.text` — green in BOTH
+    # the correct outcome (current's indented text) and the named bug's
+    # (an indentation collapse reading the sides identical -> the BASE
+    # text, which also contains stop()). The rule is asserted instead:
+    # the flipped one-sided change must take the CHANGED side, and the
+    # indented stop must be present with its scope.
     unit2 = _unit(base, base, current)
     unit2.language = "python"
     r2 = resolve_structurally(unit2)
-    if r2.resolved:
-        assert "stop()" in r2.text
+    assert r2.resolved
+    assert r2.rule == "one_sided_change"
+    assert "        stop()" in r2.text
+    # leg 1's redundant disjunct dropped (the 4-space form is a substring
+    # of the 8-space one — it carried the assert by accident)
+
 
 
 # ---------------------------------------------------------------------------

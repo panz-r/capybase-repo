@@ -71,7 +71,9 @@ def test_r35f1_confident_take_replaces_the_structural_answer(
     _stash(orch)
 
     def _fake_ask(client, question, unit_key=None):
-        assert "add_add" in question.key or True
+        # RR42-40's sweep: the `or True` defused this check — the consult
+        # must actually be the add/add question
+        assert "add_add" in question.key
         return SimpleNamespace(
             ok=True,
             answer=SimpleNamespace(choice="take_replayed_file",

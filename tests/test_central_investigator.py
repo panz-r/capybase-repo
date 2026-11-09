@@ -140,7 +140,11 @@ def test_cached_client_replays_without_wire_calls():
     q = DecisionQuestion(text="same", options=["a", "b"])
     r1 = cached.ask(q)
     r2 = cached.ask(q)
-    assert r1.ok and r2.ok and r2.choice == r1.choice if hasattr(r2, "choice") else True
+    # RR42-40: the old ternary (assert ... if hasattr(r2, "choice") else
+    # True) asserted True unconditionally — DecisionOutcome carries the
+    # choice at .answer.choice. The replay-determinism claim now binds.
+    assert r1.ok and r2.ok
+    assert r2.answer.choice == r1.answer.choice == "a"
     assert cached.wire_calls == 1 and cached.cache_hits == 1
 
 
