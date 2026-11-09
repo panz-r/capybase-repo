@@ -462,3 +462,60 @@ def test_rr42_19_control_real_comment_lines_still_classify_comment():
                              "int q;\n/* trailing note */\n// x\n",
                              "int q;\n", language="c")
     assert d.comments == 2, d
+
+
+# ---------------------------------------------------------------------------
+# RR42-26..28 — subsumption_evidence's remaining evidence laws
+# ---------------------------------------------------------------------------
+
+def test_rr42_26_a_comment_mention_never_adopts():
+    # The reviewer's probe: a winner mentioning `scheduler_state` only in
+    # a TODO comment ADOPTED a loser line using it; the string-literal
+    # control already did not — the asymmetry was comments.
+    base = "void run() {\n    tick();\n}\n"
+    winner = ("void run() {\n    tick();\n"
+              "    // TODO: wire scheduler_state in later\n}\n")
+    loser = ("void run() {\n    tick();\n"
+             "    if (scheduler_state) {\n}\n")
+    d = classify_loser_delta(winner, loser, base, language="c")
+    assert d.adopted == [] and len(d.absent) == 1, d
+    # control: a real code use in the winner still adopts
+    winner_code = ("void run() {\n    tick();\n"
+                   "    use(scheduler_state);\n}\n")
+    d2 = classify_loser_delta(winner_code, loser, base, language="c")
+    assert len(d2.adopted) == 1, d2
+
+
+def test_rr42_27_reblocked_tail_is_deterministic_across_hash_seeds():
+    # The reviewer's five-seed drive flipped the must-survive tail between
+    # 'return 2;' and 'return 1;' (set iteration order).
+    import os
+    import subprocess as sp
+    prog = (
+        "import sys; sys.path.insert(0, 'src')\n"
+        "from capybase.subsumption_evidence import _reblocked_base\n"
+        "base = {'if(flag_value)return1;', 'if(flag_value)return2;',"
+        " 'if(flag_value)x();'}\n"
+        "print(_reblocked_base('if(flag_value){', base))\n")
+    outs = set()
+    for seed in range(5):
+        env = dict(os.environ, PYTHONHASHSEED=str(seed))
+        outs.add(sp.run([sys.executable, "-c", prog], cwd=str(_ROOT),
+                        env=env, capture_output=True, text=True).stdout)
+    assert len(outs) == 1, outs
+
+
+def test_rr42_28_the_docstrings_own_short_example_reblocks():
+    # `if (c) stmt;` re-blocked as `if (c) {` — squashed `if(c){` is 6
+    # chars and the `len < 8` guard refused the module's own example.
+    from capybase.subsumption_evidence import _reblocked_base
+    assert _reblocked_base("if(c){", {"if(c)stmt;"}) == "stmt;"
+    base = "int f() {\n    if (c) step(a, b, c);\n}\n"
+    loser = "int f() {\n    if (c) {\n        step(a, b, c);\n    }\n}\n"
+    d = classify_loser_delta(base, loser, base, language="c")
+    assert d.reformatted >= 1 and not d.absent, d
+    # controls: a brace without a condition never reblocks; long ones do
+    assert _reblocked_base("x{", {"xfoo;"}) is None
+    assert _reblocked_base("else{", {"elsefoo();"}) is None
+    assert _reblocked_base("if(long_condition){",
+                           {"if(long_condition)go();"}) == "go();"

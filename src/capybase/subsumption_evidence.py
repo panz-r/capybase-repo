@@ -138,18 +138,37 @@ def _reblocked_base(squashed: str, base_squashed: set) -> str | None:
     """`if (c) stmt;` re-blocked as `if (c) {`: the added line minus its
     trailing block brace is an exact token PREFIX of a base line. Returns
     that base line's remaining tail (`stmt;` — the re-blocked statement
-    that follows as its own line), or None."""
-    if not squashed.endswith("{") or len(squashed) < 8:
+    that follows as its own line), or None.
+
+    RR42-28: the guard keys on the SHAPE — a parenthesized condition
+    closing right before the brace — never a character count: the old
+    `len < 8` refused this docstring's own example (squashed `if(c){`
+    is 6 chars), filing every short-condition re-block's body ABSENT.
+    RR42-27: candidates are scanned SORTED — set iteration order is the
+    hash seed's, and the must-survive tail flipped between runs."""
+    if not squashed.endswith("{"):
         return None
     head = squashed[:-1]
-    for b in base_squashed:
+    if not head.endswith(")") or "(" not in head:
+        return None
+    for b in sorted(base_squashed):
         if b.startswith(head) and b != head:
             return b[len(head):]
     return None
 
 
+#: RR42-26 (RF-880, masker-first): comment text never contributes
+#: identifiers — a `//` or `#` tail, and `/* ... */` spans.
+_COMMENT_TAIL = re.compile(r"/\*.*?\*/|//.*$|(?<![\w$])#(?![\w!\[]).*$")
+
+
 def _code_idents(line: str) -> set[str]:
-    return set(_IDENT.findall(_STRING.sub(" ", line))) - _KEYWORDS
+    # RR42-26: strings AND comments are stripped (the landing's message
+    # claimed "strings stripped" — comment prose then ADOPTED a loser's
+    # line whose identifiers the winner only mentioned in a TODO)
+    code = _STRING.sub(" ", line)
+    code = "\n".join(_COMMENT_TAIL.sub(" ", ln) for ln in code.split("\n"))
+    return set(_IDENT.findall(code)) - _KEYWORDS
 
 
 def _definition_names(text: str, language: str | None) -> set[str]:
