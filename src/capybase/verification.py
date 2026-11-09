@@ -1426,6 +1426,10 @@ _ENGINE_FAILURE_WORDS = {
                  "length limit (finish_reason=length)",
     "empty": "no usable answer — the response was empty",
     "parse_failed": "no usable answer — the response did not parse",
+    # a transport/endpoint failure never reached the model (the engine
+    # stamps it needs_human=False; the recovery bullet still reads it)
+    "request_failed": "no usable answer — the request failed: a "
+                      "transport/endpoint error, not a model verdict",
 }
 
 

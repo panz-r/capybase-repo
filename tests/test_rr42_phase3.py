@@ -240,7 +240,11 @@ def test_rr42_38_the_recovery_bullet_names_the_real_failure():
     # controls: the honest kinds keep their phrasings
     assert "length limit" in _bullet(NS(failure_kind="truncated"))
     assert "length limit" in _bullet(NS(finish_reason="length"))
-    assert "could not merge" in _bullet(NS(failure_kind=""))
+    # MOVED-LAW CARRY (the RR42 review): a kind-less candidate used to
+    # read "self-reported it could not merge" — only a refusal is a
+    # self-report; kind-less reads neutral, a refusal keeps the claim
+    assert "self-reported" not in _bullet(NS(failure_kind=""))
+    assert "could not merge" in _bullet(NS(failure_kind="model_refusal"))
 
 
 # ---------------------------------------------------------------------------

@@ -48,16 +48,21 @@ def _git(repo, *args):
     # stop (the determinism this module exists to prove) — the
     # S30-80b probe: a populated rr-cache replaces the worktree's
     # markers with the recorded resolution while the rebase still
-    # stops and the INDEX still shows the same unmerged stages
-    return subprocess.run(
-        ["git", "-C", str(repo), "-c", "rerere.enabled=false",
-         # RR18-03 followup: pinned identity — the pinned env cuts
-         # the user's global config and a rebase cannot auto-detect
-         # one; the replay machinery's committer identity is part
-         # of its reproducibility contract.
-         "-c", "user.email=capybase@rebase-agent",
-         "-c", "user.name=capybase-rebase-agent", *args],
-        capture_output=True, text=True, check=False,
+    # stops and the INDEX still shows the same unmerged stages.
+    # The canonical runner (RF-870): stdin closed, the CAPYBASE_GIT_WALL
+    # wall (a repo-local pre-rebase hook parked the re-drive forever),
+    # replace-decode (the re-rebase prints the replayed subject — a
+    # legacy commit's raw latin-1 byte crashed the round trip AFTER
+    # its abort had already discarded the caller's stop).
+    from capybase.git_backend import run_git
+    return run_git(
+        repo, "-c", "rerere.enabled=false",
+        # RR18-03 followup: pinned identity — the pinned env cuts
+        # the user's global config and a rebase cannot auto-detect
+        # one; the replay machinery's committer identity is part
+        # of its reproducibility contract.
+        "-c", "user.email=capybase@rebase-agent",
+        "-c", "user.name=capybase-rebase-agent", *args,
         env=plumbing_env())
 
 
@@ -66,12 +71,12 @@ def _git_bytes(repo, *args):
     non-UTF-8 filename would crash it) and quotepath quoting would
     LIE about the path's identity (the S30-80b probe: a CJK
     conflict path compared unequal to itself and the stage law
-    read vacuously)."""
-    return subprocess.run(
-        ["git", "-C", str(repo), "-c", "rerere.enabled=false",
-         "-c", "user.email=capybase@rebase-agent",
-         "-c", "user.name=capybase-rebase-agent", *args],
-        capture_output=True, check=False,
+    read vacuously). Same legs as _git (run_git_bytes)."""
+    from capybase.git_backend import run_git_bytes
+    return run_git_bytes(
+        repo, "-c", "rerere.enabled=false",
+        "-c", "user.email=capybase@rebase-agent",
+        "-c", "user.name=capybase-rebase-agent", *args,
         env=plumbing_env())
 
 
@@ -296,6 +301,15 @@ def rewind_round_trip(repo) -> RoundTripResult:
             before=before,
             reason="the rewind (rebase --abort) failed")
     r = _git(repo, "rebase", onto)
+    if r.returncode < 0:
+        # the git wall (CAPYBASE_GIT_WALL) or a signal ended the
+        # replay mid-flight — its half-built state is no verdict on
+        # determinism ("did not stop in a conflict" / "DIFFERS" would
+        # both mislabel it)
+        return RoundTripResult(
+            before=before,
+            reason=(f"the replay (rebase) did not complete "
+                    f"(rc {r.returncode}: {r.stderr.strip()[:80]})"))
     after = capture_stopped_state(repo)
     if r.returncode == 0:
         return RoundTripResult(

@@ -70,6 +70,27 @@ def run_git(cwd, *args, env: dict | None = None) \
         stdout=res.stdout, stderr=res.stderr)
 
 
+def run_git_bytes(cwd, *args, env: dict | None = None) \
+        -> "subprocess.CompletedProcess[bytes]":
+    """run_git's BYTES twin, for callers that parse raw paths or blobs
+    (a path must never pass a text decoder): the same legs — stdin
+    DEVNULL, the CAPYBASE_GIT_WALL wall (a timeout reads ``returncode
+    -1``), the session env with ``env`` applied last — and stdout and
+    stderr passed through undecoded."""
+    full_env = session_git_env()
+    if env:
+        full_env.update(env)
+    cmd = ["git", "-C", str(cwd), *args]
+    wall = GitBackend(cwd, check_git=False).timeout_seconds
+    try:
+        return subprocess.run(
+            cmd, capture_output=True, stdin=subprocess.DEVNULL,
+            env=full_env, timeout=wall or None)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(
+            cmd, -1, stdout=b"", stderr=b"git command timed out")
+
+
 @dataclass(frozen=True)
 class UnmergedPath:
     """One entry from ``git ls-files -u``.

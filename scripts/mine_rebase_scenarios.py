@@ -224,6 +224,13 @@ def _build_markers(base: str, current: str, replayed: str) -> str | None:
     Returns the marker-marked text, or None if the merge is clean (no conflict).
     Mirrors ``fetch_mergeconflict_datasets.build_markers`` but operates on text
     we already have (the mining worktree holds the 3-way blobs in its index).
+
+    RR42-13's law at this twin (the RR42 review): merge-file runs on RELATIVE
+    names under the hermetic env — absolute paths made the marker labels the
+    temp dir's (``<<<<<<< /tmp/tmpab12/A``), run-dependent bytes in every
+    mined step — and only git's documented window reads as a conflict (1-127,
+    the conflict count); any other exit raises (the per-merge barrier names
+    it), never an empty "conflict" step.
     """
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -233,12 +240,16 @@ def _build_markers(base: str, current: str, replayed: str) -> str | None:
         # git merge-file A O B: merges B into A using base O; writes markers to A.
         import subprocess
         proc = subprocess.run(
-            ["git", "merge-file", "-p", "--diff3", str(d / "A"), str(d / "O"), str(d / "B")],
-            capture_output=True,
+            ["git", "-C", str(d), "merge-file", "-p", "--diff3", "A", "O", "B"],
+            capture_output=True, env=_git_env(),
         )
-        # Exit 0 = clean merge (no conflict); non-zero (incl. 1) = conflict present.
         if proc.returncode == 0:
             return None
+        if not 1 <= proc.returncode <= 127:
+            raise RuntimeError(
+                f"git merge-file failed (rc={proc.returncode}): "
+                f"{proc.stderr.decode('utf-8', errors='replace').strip()[:160]}"
+            )
         return proc.stdout.decode("utf-8", errors="replace")
 
 

@@ -1158,22 +1158,25 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
     seen_hashes: set[str] = set()
     cases: list[dict] = []
     n = 0
-    try:
-        mined = list(extractor(root, **kwargs))
-    except MiningGitError as exc:
-        # RR42-11: a failed mining leg is a FAILURE, never "no conflicts
-        # found" — the run exits nonzero so the corpus never silently
-        # shrinks behind a broken clone or a dead remote.
-        print(f"  [error] mining failed for {dataset.id}: {exc}")
-        return -1
-    refusals: list[MiningRefusal] = [r for r in mined
-                                     if isinstance(r, MiningRefusal)]
-    for r in refusals:
-        filtered["mining_git_failure"] += 1
-        print(f"  [refused] {r.merge_sha[:12]}:{r.path} — "
-              f"{r.reason[:120]}")
-    for ct in (t for t in mined
-               if isinstance(t, ConflictTuple)):
+    failure: list[str] = []
+
+    def _stream():
+        # RR42-11's refusals are counted and named as they ARRIVE: the
+        # stream is never materialized (hdiff's conflicts-* tree alone is
+        # ~630 MB of file text, every tuple held at once). A failed mining
+        # leg ends the stream and fails the dataset below.
+        try:
+            for item in extractor(root, **kwargs):
+                if isinstance(item, MiningRefusal):
+                    filtered["mining_git_failure"] += 1
+                    print(f"  [refused] {item.merge_sha[:12]}:{item.path} — "
+                          f"{item.reason[:120]}")
+                    continue
+                yield item
+        except MiningGitError as exc:
+            failure.append(str(exc))
+
+    for ct in _stream():
         n += 1
         # The extractor already classified the language (extension → category-dir
         # → content heuristics). Fall back to "unknown" only if it couldn't.
@@ -1182,7 +1185,13 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
         if language is not None and lang != language:
             continue
         # Regenerate authentic markers from A/O/B first (admission needs them).
-        marker_original = build_markers(ct.base, ct.current, ct.replayed)
+        try:
+            marker_original = build_markers(ct.base, ct.current, ct.replayed)
+        except MiningGitError as exc:
+            # RR42-13's raise: merge-file failing on text it was just
+            # handed is the environment (git, the disk), never this case
+            failure.append(f"marker regeneration: {exc}")
+            break
         # S30-177: the era's attributes + any auto-resolving merge driver
         # declared for this path (git-history datasets only — archive
         # tuples carry no merge provenance and no attribute context).
@@ -1240,6 +1249,14 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
             "merge_sha": ct.merge_sha,
             "conflict_path": ct.conflict_path,
         })
+
+    if failure:
+        # RR42-11: a failed mining leg is a FAILURE, never "no conflicts
+        # found" — the run exits nonzero (main names the dataset) so the
+        # corpus never silently shrinks behind a broken clone or a dead
+        # remote; nothing is written or cleared for this dataset.
+        print(f"  [error] mining failed for {dataset.id}: {failure[0]}")
+        return -1
 
     # Histogram report (the key diagnostic: what does this dataset contain?).
     print(f"  [scan] {dataset.id}: {n} conflict tuples")

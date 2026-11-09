@@ -2992,15 +2992,21 @@ PROMPT_RECOVERY = "cegis_recovery.v1"
 
 def _prev_failure_bullet(prev_candidate) -> str:
     """The recovery prompt's fallback bullet for the previous draw's
-    failure, phrased from the engine's own kind vocabulary (RR42-38)."""
+    failure, phrased from the engine's own kind vocabulary (RR42-38).
+    Only a refusal is a self-report: any other kind outside the
+    vocabulary (lsp_failed, no_op_repair, none at all) reads neutral."""
     from capybase.verification import _ENGINE_FAILURE_WORDS
     kind = (getattr(prev_candidate, "failure_kind", "") or "")
     if not kind and getattr(prev_candidate, "finish_reason", None) == "length":
         kind = "truncated"
     if kind in _ENGINE_FAILURE_WORDS:
         return f"- (the previous attempt returned {_ENGINE_FAILURE_WORDS[kind]})"
-    return ("- (the previous attempt self-reported it could not merge; "
-            "no specific validator failure)")
+    if kind == "model_refusal" or (
+            not kind and getattr(prev_candidate, "needs_human", False)):
+        return ("- (the previous attempt self-reported it could not merge; "
+                "no specific validator failure)")
+    return ("- (the previous attempt produced no usable merge; no specific "
+            "validator failure)")
 
 
 def build_recovery_prompt(

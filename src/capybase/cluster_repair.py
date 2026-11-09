@@ -888,17 +888,18 @@ _SUPPRESSION_TOKENS = (
 
 
 def _is_test_path(path: str) -> bool:
-    """P72 class 5's test-file shape: a test basename or a tests
-    directory segment. Narrow on purpose — a false positive declines
-    a legitimate repair."""
+    """P72 class 5's test-file shape (and the transplant guard's): THE
+    convention table test_discovery owns (RF-875 — test_ prefix, the
+    per-ecosystem suffixes, the test/tests/__tests__ components) plus
+    pytest's conftest.py. A convention is not a false positive: this
+    copy's own two-suffix list let a repair edit gtest's foo_test.cc,
+    Rust's x_test.rs or jest's App.test.tsx unvetoed while the Python
+    and Go conventions were vetoed (the RR42 review)."""
     from pathlib import PurePosixPath
-    p = PurePosixPath(path.replace("\\", "/"))
-    name = p.name
-    if name.startswith("test_") or \
-            name.endswith(("_test.py", "_test.go")) or \
-            name in ("conftest.py",):
-        return True
-    return any(seg in ("tests", "test") for seg in p.parts[:-1])
+
+    from capybase.test_discovery import _is_test_path as _convention
+    norm = path.replace("\\", "/")
+    return PurePosixPath(norm).name == "conftest.py" or _convention(norm)
 
 
 def _added_suppression(cur: str, new_text: str) -> str | None:
