@@ -1332,23 +1332,85 @@ def test_s31_5_generic_seeds_down_weighted():
     assert _unit_seed(u3).spelling == "heap_based_parser"
 
 
-def test_rr_f09_symbol_scoped_wiring():
+def test_rr_f09_symbol_scoped_wiring(repo, monkeypatch):
     """RR-F-09 wiring: the shared graph's synthesis/revision is scoped
     to each unit's own symbol at every site — brief_for passes its seed
-    symbol, both SeatState constructions record it, the primary and the
-    every-other-unit revise calls pass the per-state symbol, and
-    _compose's already-composed early return still runs the per-site
-    arity claims (the old return dropped them)."""
+    symbol, the primary and the every-other-unit revise calls pass the
+    per-state symbol, and _compose's already-composed early return still
+    runs the per-site arity claims (the old return dropped them).
+
+    RR42-44: the old body COUNTED SUBSTRINGS (`src.count("symbol=symbol")
+    == 3`, `rsrc.count("symbol=getattr(") == 2`) — a refactor reflow went
+    red falsely while keeping the literal and passing a wrongly-computed
+    symbol stayed green (RR42-34's shape). Now behavioral: two units with
+    DIFFERENT seed symbols drive the real investigator over one shared
+    graph, and the two real consumers (synthesize_from_graph,
+    revise_strategy) are observed receiving each unit's OWN symbol."""
     import inspect
+    import capybase.repair_strategy as rs
     from capybase import investigation as inv_mod
 
-    src = inspect.getsource(inv_mod.CentralInvestigator.brief_for)
-    assert "synthesize_from_graph(self.graph, symbol=symbol)" in src
-    # the synthesize call + both SeatState constructions
-    assert src.count("symbol=symbol") == 3
+    seen_synth: list = []
+    seen_revise: list = []
+    real_synth, real_revise = rs.synthesize_from_graph, rs.revise_strategy
 
-    rsrc = inspect.getsource(inv_mod.CentralInvestigator.revise)
-    assert rsrc.count("symbol=getattr(") == 2     # primary + others loop
+    def _synth(graph, *, symbol=None):
+        seen_synth.append(symbol)
+        return real_synth(graph, symbol=symbol)
+
+    def _revise(strategy, revision, *, graph=None, symbol=None, **kw):
+        seen_revise.append(symbol)
+        return real_revise(strategy, revision, graph=graph, symbol=symbol,
+                           **kw)
+
+    monkeypatch.setattr(rs, "synthesize_from_graph", _synth)
+    monkeypatch.setattr(rs, "revise_strategy", _revise)
+    if hasattr(inv_mod, "revise_strategy"):
+        monkeypatch.setattr(inv_mod, "revise_strategy", _revise)
+    # a second, DIFFERENT symbol with its own repo evidence (a moved
+    # Dispatch and its caller) so both units reach synthesis over the ONE
+    # shared graph — the cross-symbol leak RR-F-09 exists to stop
+    for rel, text in {
+            "src/old/sched.cpp":
+                "void Scheduler::Dispatch(Job &j) {\n  run(j);\n}\n",
+            "src/new/sched2.cpp":
+                "void Dispatcher::Dispatch(Job &j, int prio) {\n"
+                "  run(j, prio);\n}\n",
+            "src/caller/use2.cpp":
+                "void go(Scheduler &s, Job &j) {\n  s.Dispatch(j);\n}\n",
+    }.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text(text, encoding="utf-8")
+    class PickBothMoves(PickMoved):
+        # the evolved-form question picks EITHER symbol's moved target
+        def __call__(self, url, body, headers, timeout):
+            import json
+            q = json.loads(body.decode("utf-8"))
+            _q1 = q.get("questions", {}).get("q", {})
+            if "evolved form" in _q1.get("instructions", ""):
+                for o in _q1.get("criteria", {}):
+                    if ("src/new/passes.cpp" in o
+                            or "src/new/sched2.cpp" in o):
+                        return {"choice": o}
+                return {"choice": "NONE_OF_THE_ABOVE"}
+            return {"choice": "moved_to_object"}
+
+    inv = CentralInvestigator(str(repo), _client(PickBothMoves()),
+                              journal=_Journal())
+    u1 = _unit("u1")
+    u2 = _unit("u2", path="src/old/sched.cpp", replayed=_Side(
+        "void Dispatcher::Dispatch(Job &j, int prio) {\n"
+        "  run(j, prio);\n}\n"))
+    inv.brief_for(u1)
+    inv.brief_for(u2)
+    # brief_for: each unit's synthesis is scoped to its OWN seed symbol
+    assert seen_synth == ["Transform", "Dispatch"], seen_synth
+    # revise: the primary and every-other-unit re-renders carry each
+    # state's OWN symbol (never the reviser's, never None)
+    assert inv.unit_states["u2"].strategy is not None
+    inv.revise(u1, ["error: 'OptimizerPass::Transform' undeclared here"],
+               step=4)
+    assert seen_revise == ["Transform", "Dispatch"], seen_revise
 
     csrc = inspect.getsource(inv_mod.CentralInvestigator._compose)
     i_arity = csrc.index("_arity_claims(symbol, chosen)")

@@ -812,8 +812,11 @@ def test_the_scheduler_advisory_event(tmp_path):
     assert e["budget_reservation"] == RESERVE_NONE
     assert e["prefetch_remaining"] is False
     assert e["front_load"] == FRONT_LOAD_NONE
-    assert e["sibling_tier"] == TIER_REUSE_ONLY \
-        or e["sibling_tier"] == TIER_ABSTAIN
+    # RR42-45: the sweep fixture deterministically reads reuse_only
+    # (pinned exactly at the support_tier assert above) — the old
+    # `== REUSE_ONLY or == ABSTAIN` admitted the very ABSTAIN downgrade
+    # (a lost typed plan) the scheduler consumes for reserve/front-load
+    assert e["sibling_tier"] == TIER_REUSE_ONLY
     assert set(e) == {"forecast_label", "sibling_tier",
                       "remaining", "budget_reservation",
                       "prefetch_remaining", "front_load"}
