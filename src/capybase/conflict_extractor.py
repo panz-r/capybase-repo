@@ -1419,7 +1419,9 @@ def _split_unit_at_entities(
     _barrier = None
     _base_txt = unit.base.text or ""
     if (_base_txt.strip() and bool(cur_pts) != bool(rep_pts)
-            and not (rep_text if cur_pts else cur_text).strip()):
+            and _other_side_defines_none(
+                rep_text if cur_pts else cur_text, lang,
+                cur_frags if cur_pts else rep_frags)):
         _kinds = _name_aligned_base(
             _base_txt, lang, cur_frags if cur_pts else rep_frags)
         if _kinds is not None:
@@ -1527,8 +1529,9 @@ def _split_unit_at_entities(
     # deletions in every later fragment.
     if (not any(b.strip() for b in base_kept) and _base_txt.strip()
             and cur_has_struct != rep_has_struct
-            and not (rep_kept if cur_has_struct else cur_kept)[0].strip()
-            and not (rep_text if cur_has_struct else cur_text).strip()):
+            and _other_side_defines_none(
+                rep_text if cur_has_struct else cur_text, lang,
+                cur_kept if cur_has_struct else rep_kept)):
         _named = _name_aligned_base(
             _base_txt, lang, cur_kept if cur_has_struct else rep_kept)
         if _named is not None:
@@ -1665,6 +1668,31 @@ def _statement_split_points_side(
     return points
 
 
+_DECL_SKIP_RE = re.compile(r"^\s*(?:#\[|#!\[|@|//|/\*|\*|$)")
+_DECL_QUALIFIER_RE = re.compile(
+    r"^(?:pub(?:\([^)]*\))?|export|public|private|protected|static|async|"
+    r"unsafe|const|default|extern(?:\s+\"[^\"]*\")?|inline|virtual|"
+    r"template\s*<[^>]*>)\s+")
+
+
+def _decl_keyword(lines: list[str], span: tuple[int, int]) -> str:
+    """The declaration keyword of a unit (`struct`, `impl`, `fn`, `class`,
+    `enum`, ...): the first identifier of its first non-attribute line
+    after visibility/storage qualifiers. "" when none is found."""
+    for ln in lines[span[0]:span[1] + 1]:
+        if _DECL_SKIP_RE.match(ln):
+            continue
+        s = ln.strip()
+        while True:
+            m = _DECL_QUALIFIER_RE.match(s)
+            if not m:
+                break
+            s = s[m.end():]
+        m = re.match(r"[A-Za-z_]\w*", s)
+        return m.group(0) if m else ""
+    return ""
+
+
 def _name_aligned_base(base_text: str, language: str,
                        frags: list[str]) -> list[str] | None:
     """Each fragment's base slice: the base's SAME-NAMED entities, in base
@@ -1679,16 +1707,23 @@ def _name_aligned_base(base_text: str, language: str,
     ir = abstract_parser.parse_file(base_text, language=language)
     if ir is None or ir.parse_confidence == 0.0:
         return None
-    spans: dict[str, list[tuple[int, int]]] = {}
+    base_lines = base_text.split("\n")
+    # TRIAL-R41 fix 8: identity is (name, declaration keyword) — Rust's
+    # `struct Scheduler` and `impl Scheduler` share a name (tikv-0015:
+    # the impl fragment was handed the struct as its base)
+    spans: dict[tuple[str, str], list[tuple[int, int]]] = {}
     for u in abstract_parser.all_units_flat(ir):
         if u.name:
-            spans.setdefault(u.name, []).append(u.span)
-    base_lines = base_text.split("\n")
+            spans.setdefault(
+                (u.name, _decl_keyword(base_lines, u.span)), []).append(u.span)
     out: list[str] = []
     for frag in frags:
         fir = abstract_parser.parse_file(frag, language=language)
-        hits = sorted({spans[u.name][0] for u in (fir.units if fir else [])
-                       if u.name and len(spans.get(u.name, ())) == 1})
+        fl_lines = frag.split("\n")
+        keys = [(u.name, _decl_keyword(fl_lines, u.span))
+                for u in (fir.units if fir else []) if u.name]
+        hits = sorted({spans[k][0] for k in keys
+                       if len(spans.get(k, ())) == 1})
         if not hits:
             out.append("")
             continue
@@ -1698,6 +1733,34 @@ def _name_aligned_base(base_text: str, language: str,
         tail = next((i for i, l in enumerate(reversed(fl)) if l.strip()), 0)
         out.append("\n" * lead + body + "\n" * tail)
     return out if any(out) else None
+
+
+def _other_side_defines_none(other_text: str, language: str,
+                             frags: list[str]) -> bool:
+    """TRIAL-R41 fix 8: the empty-side name alignment's guard, widened.
+    The unstructured side is broadcast into fragment 0; aligning the
+    base by name then reads every later fragment as DELETED by that side
+    — false only when the side still carries those entities in a form
+    the splitter could not cut. True when the side is empty, or when it
+    DEFINES none of the names the fragments carry (imports never count:
+    tikv-0015's `pub use self::planner::Planner;` re-exports the
+    moved type — it defines nothing here)."""
+    if not (other_text or "").strip():
+        return True
+    try:
+        from capybase.adapters import abstract_parser
+    except Exception:  # noqa: BLE001
+        return False
+    ir = abstract_parser.parse_file(other_text, language=language)
+    if ir is None or ir.parse_confidence == 0.0:
+        return False
+    defined = {u.name for u in abstract_parser.all_units_flat(ir)
+               if u.name and u.kind != "module_stmt"}
+    names = set()
+    for frag in frags:
+        fir = abstract_parser.parse_file(frag, language=language)
+        names |= {u.name for u in (fir.units if fir else []) if u.name}
+    return not (defined & names)
 
 
 def _fragment_base(

@@ -823,6 +823,19 @@ class CaseResult:
     # series adoption is unarmed (the legacy behavior exactly; the
     # S30-9 harvest contract's series-context row field reads this).
     materialization: dict = None
+    # TRIAL-R41 fix 13: the share of the conflict region's lines the
+    # shipped content diverges from the oracle on (difflib over the two
+    # files' lines, normalized by the case's conflict-region size). None
+    # when no content or no complete region. The oracle-identity doors
+    # require it small: whole-file token similarity hides a region-size
+    # divergence in a big file (sqlite-0080: sim 0.992 over 129 KB — a
+    # ~100-line revert of the conflict region).
+    region_divergence: float = None
+    # TRIAL-R41 fix 13: compile errors in the conflict file that the
+    # harness build of the shipped content raised and the oracle's own
+    # build did not (basename|message keys). None when not measured (no
+    # failed C build, or the oracle's errors are unknown).
+    merge_introduced_errors: list = None
     # TRIAL-R41-FORENSICS fix 14: the submodule population when a
     # FAILED prepare called for it — {trigger, rounds, populated,
     # declined, left_alone, paths, declines, left, skipped_members,
@@ -1872,6 +1885,51 @@ def _post_conflict_tail(case: Case, repo: Path,
             pass
 
 
+def _merge_both_changed(clone: Path, base_rev: str, up_rev: str,
+                        top_rev: str, merge_sha: str, rel: str,
+                        ) -> tuple[bytes | None, str]:
+    """A non-conflict path BOTH sides changed: the human merge's own blob
+    — the version of that file the human actually built against. Kind
+    "merged" when git's clean 3-way merge of the sides equals it (no
+    human content beyond the merge); "merge_blob" when the human changed
+    it beyond what git could merge — a textual conflict (a real rebase
+    would stop there too; the case models only its own conflict) or a
+    SEMANTIC one a clean merge keeps (duckdb-0048: both sides added
+    GetIndexName() to one class; the clean merge kept both, the header
+    stopped compiling, and every case of the selection's duckdb sessions
+    escalated on it). That second kind is the human's fix to a file
+    outside the conflict — a narrow leak, the price of a tree that
+    builds. ``(None, "")`` when a side deleted the path (the caller's
+    legacy overlay rule decides); the clean merge stands in when the
+    merge commit has no such path."""
+    def _oid(rev: str) -> str | None:
+        r = subprocess.run(
+            ["git", "-C", str(clone), "rev-parse", "-q", "--verify",
+             f"{rev}:{rel}"], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL)
+        return r.stdout.strip() if r.returncode == 0 else None
+
+    up, top = _oid(up_rev), _oid(top_rev)
+    if up is None or top is None:
+        return None, ""
+    clean = None
+    base = _oid(base_rev)
+    if base is not None:
+        r = subprocess.run(
+            ["git", "-C", str(clone), "merge-file", "--object-id", "-p",
+             up, base, top], capture_output=True, stdin=subprocess.DEVNULL)
+        if r.returncode == 0:
+            clean = r.stdout
+    r = subprocess.run(
+        ["git", "-C", str(clone), "show", f"{merge_sha}:{rel}"],
+        capture_output=True, stdin=subprocess.DEVNULL)
+    if r.returncode == 0:
+        return r.stdout, ("merged" if clean == r.stdout else "merge_blob")
+    if clean is not None:
+        return clean, "merged"
+    return None, ""
+
+
 def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None,
                           pre_merge_baseline: bool = False) -> None:
     """Build a git history that produces the case's conflict markers on disk.
@@ -1915,6 +1973,8 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                 import subprocess as _sp
                 archive_ref = merge_sha
                 topic_overlays: list[str] = []
+                both_changed: set[str] = set()
+                both_counts = {"merged": 0, "merge_blob": 0}
                 if pre_merge_baseline:
                     # S30-233: the pre-merge target baseline — see the
                     # docstring. Parents unresolvable in the clone -> the
@@ -1956,6 +2016,21 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                             topic_overlays = [
                                 p for p in listing.stdout.split("\0") if p]
                             baseline_used = "pre_merge"
+                            # TRIAL-R41 fix 3: a path BOTH sides changed
+                            # takes their 3-way merge, never the topic's
+                            # copy alone — sqlite-0080's sqlite.h.in
+                            # lost upstream's sqlite3_ckpt declarations
+                            # while upstream's pager.h/wal.h used them:
+                            # no candidate, the oracle included, could
+                            # build
+                            _up = _sp.run(
+                                ["git", "-C", str(crate_source), "diff",
+                                 "--name-only", "-z", _diff_base, upstream,
+                                 "--", ".", f":(exclude){_cp}"],
+                                capture_output=True, text=True)
+                            if _up.returncode == 0:
+                                both_changed = set(topic_overlays) & {
+                                    p for p in _up.stdout.split("\0") if p}
                 archive = _sp.run(
                     ["git", "-C", str(crate_source), "archive", archive_ref],
                     capture_output=True, check=True,
@@ -1969,6 +2044,16 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                 # the topic commit's own other-file changes: the pick's
                 # non-conflict content a real replay would carry
                 for rel in topic_overlays:
+                    if rel in both_changed:
+                        merged, how = _merge_both_changed(
+                            crate_source, _diff_base, upstream, topic,
+                            merge_sha, rel)
+                        if merged is not None:
+                            target = repo / rel
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            target.write_bytes(merged)
+                            both_counts[how] += 1
+                            continue
                     blob = _sp.run(
                         ["git", "-C", str(crate_source), "show",
                          f"{merge_sha}^2:{rel}"],
@@ -1984,6 +2069,9 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                     # diag stays untouched
                     _MATERIALIZATION_DIAG.setdefault(
                         case.id, {})["baseline"] = baseline_used
+                    if both_changed:
+                        _MATERIALIZATION_DIAG[case.id]["both_changed"] = {
+                            "paths": len(both_changed), **both_counts}
             except Exception:  # noqa: BLE001 — best-effort; fall back to single-file
                 if pre_merge_baseline:
                     _MATERIALIZATION_DIAG.setdefault(
@@ -2279,6 +2367,17 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # Without this reserve, files that fit the marker threshold but push the
     # total prompt past the model's effective limit return empty responses.
     cfg.model.completion_reserve = int(os.environ.get("CAPYBASE_COMPLETION_RESERVE", "2048"))
+    # TRIAL-R41 fix 12: the window holds the prompt AND the completion the
+    # request asks for. max_tokens is sized from the conflict above (2,880
+    # for tikv-0015) while the reserve stayed 2,048 — the input budget
+    # admitted ~830 tokens the answer needed, and three of four draws hit
+    # the length limit. Reserve the requested completion, never more than
+    # half the window (a conflict whose answer needs more cannot fit its
+    # own sides anyway).
+    if "CAPYBASE_COMPLETION_RESERVE" not in os.environ:
+        cfg.model.completion_reserve = max(
+            cfg.model.completion_reserve,
+            min(cfg.model.max_tokens, cfg.model.context_window // 2))
     # Self-consistency is DISABLED (samples=1). With n=2, Shannon entropy is
     # binary {0,1}, so the consensus entropy gate escalates on ANY disagreement
     # — even when both candidates are valid. The intent coverage ranker still
@@ -3095,6 +3194,9 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                     "sig": _compile_error_signature(out, case.language, conflict_path=case.path),
                     "dep_errors": _cargo_dep_source_errors(out),
                 }
+                if (name == "oracle" and proc.returncode != 0
+                        and case.language in ("c", "cpp", "c++")):
+                    probes[name]["errors"] = _cc_error_keys(out)[:60]
             except Exception as exc:  # noqa: BLE001 — probe is best-effort
                 probes[name] = {
                     "rc": None, "sig": [], "dep_errors": False,
@@ -3760,6 +3862,74 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
             target.write_bytes(saved)
 
 
+#: TRIAL-R41 fix 13: "the content matches the human resolution" holds when
+#: the content differs from the oracle on at most this share of the
+#: conflict region's lines
+_IDENTITY_REGION_DIVERGENCE_MAX = 0.05
+
+
+def _region_divergence(content: str, oracle: str,
+                       marker_original: str) -> float | None:
+    """Non-blank lines the content and the oracle differ on (whitespace-
+    normalized), over the number of non-blank lines inside the case's
+    complete conflict blocks (all sections, the marker lines excluded).
+    None without a complete block."""
+    import difflib as _dl
+    from capybase.search_expansion import _conflict_interior
+    mlines = (marker_original or "").split("\n")
+    inside = _conflict_interior(mlines)
+    region = sum(1 for i, ln in enumerate(mlines) if inside[i] and ln.strip()
+                 and not ln.startswith(("<<<<<<<", "|||||||", "=======",
+                                        ">>>>>>>")))
+    if region == 0:
+        return None
+
+    def _content_lines(text):
+        # formatting never decides identity: whitespace runs collapse,
+        # blank lines drop
+        return [" ".join(ln.split()) for ln in (text or "").splitlines()
+                if ln.strip()]
+
+    sm = _dl.SequenceMatcher(None, _content_lines(content),
+                             _content_lines(oracle), autojunk=False)
+    differing = sum(max(i2 - i1, j2 - j1)
+                    for tag, i1, i2, j1, j2 in sm.get_opcodes()
+                    if tag != "equal")
+    return round(differing / region, 4)
+
+
+def _identity_region_ok(r) -> bool:
+    """TRIAL-R41 fix 13: the identity doors' guards — the content's
+    divergence from the oracle over the conflict region is small (unknown
+    on legacy rows keeps the old door), and the shipped content raised no
+    compile error in the conflict file the oracle does not have."""
+    d = getattr(r, "region_divergence", None)
+    if d is not None and d > _IDENTITY_REGION_DIVERGENCE_MAX:
+        return False
+    return not getattr(r, "merge_introduced_errors", None)
+
+
+def _merge_introduced_errors(diag: str, conflict_path: str,
+                             probe: dict | None) -> list | None:
+    """The runner build's errors located in the conflict file that the
+    oracle probe's own error list lacks. None when the oracle's errors
+    are unknown (an oracle that BUILT has none: every conflict-file error
+    is then the merge's)."""
+    o = ((probe or {}).get("probes") or {}).get("oracle") or {}
+    if o.get("rc") is None:
+        return None
+    oracle_keys = set(o.get("errors") or []) if o.get("rc") != 0 else set()
+    if o.get("rc") != 0 and "errors" not in o:
+        return None
+    name = Path(conflict_path).name
+    lines = (diag or "").split("\n")
+    if len(diag or "") >= 400 and len(lines) > 1:
+        lines = lines[:-1]          # the stored diag is cut at 400 chars
+    out = [k for k in _cc_error_keys("\n".join(lines))
+           if k.split("|", 1)[0] == name and k not in oracle_keys]
+    return out
+
+
 def _token_jaccard(a: str, b: str) -> float:
     ta, tb = set(a.split()), set(b.split())
     if not ta and not tb: return 1.0
@@ -4346,6 +4516,7 @@ def _verdict_chain(r: "CaseResult") -> str:
         # the stronger claim); the 0.80-0.99 band stays UNVERIFIED.
         if (_UNVERIFIED_RELABEL
                 and r.marker_free and (r.matches_oracle or 0.0) >= 0.99
+                and _identity_region_ok(r)
                 and getattr(r, "oracle_builds", None) is None):
             r.reason = ("oracle-identity: the content matches the human "
                         "resolution; the oracle probe is undecidable "
@@ -4440,6 +4611,7 @@ def _verdict_chain(r: "CaseResult") -> str:
             and r.marker_free
             and getattr(r, "oracle_builds", None) is None
             and r.matches_oracle >= 0.99
+            and _identity_region_ok(r)
             and not r.escalated):
         r.reason = ("oracle-identity (non-escalated): the content "
                     "matches the human resolution; the harness build "
@@ -4503,24 +4675,36 @@ class _OracleCalibratedVerification:
     its verification pipeline are unmodified.
     """
 
-    def __init__(self, inner, exempt_errors, case_id: str = ""):
+    def __init__(self, inner, exempt_errors, case_id: str = "",
+                 exempt_pairs=None):
         self._inner = inner
         self._exempt = [e for e in (exempt_errors or []) if e]
+        self._pairs = {p for p in (exempt_pairs or []) if p}
         self._case_id = case_id
         self.exemptions_applied: list[dict] = []
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
+    def _match(self, msg: str):
+        hit = next((e for e in self._exempt if e and e in msg), None)
+        if hit is not None or not self._pairs:
+            return hit
+        lines = [ln for ln in msg.splitlines() if ln.strip()]
+        keys = _cc_error_keys(msg)
+        if lines and len(keys) == len(lines) and all(
+                k in self._pairs for k in keys):
+            return keys[0]
+        return None
+
     def _calibrate(self, r):
-        if r.passed or not self._exempt:
+        if r.passed or not (self._exempt or self._pairs):
             return r
         from capybase.verification import VerificationWarning
         kept, moved = [], []
         for f in (r.hard_failures or []):
             msg = getattr(f, "message", "") or ""
-            matched = next(
-                (e for e in self._exempt if e and e in msg), None)
+            matched = self._match(msg)
             if matched is not None:
                 moved.append((f, matched))
             else:
@@ -4533,7 +4717,8 @@ class _OracleCalibratedVerification:
             r.warnings = list(getattr(r, "warnings", []) or []) + [
                 VerificationWarning(
                     validator=getattr(f, "validator", "") or "oracle_calibrated",
-                    message=f"[oracle-calibrated] {msg}")]
+                    message=("[oracle-calibrated] "
+                             + (getattr(f, "message", "") or "")))]
         self.exemptions_applied.append({
             "matched": moved[0][1],
             "downgraded": len(moved),
@@ -4561,6 +4746,36 @@ def _oracle_exempt_errors(probe: dict | None) -> list[str]:
     if o.get("rc") in (0, None):
         return []
     return [s for s in (o.get("sig") or []) if s]
+
+
+_CC_ERROR_KEY_RE = re.compile(r"^\s*(\S+?):\d+:\d+:\s*(error:.*?)\s*$")
+
+
+def _cc_error_keys(output: str) -> list[str]:
+    """Every C/C++ compile error as ``basename|message`` (line and column
+    dropped — an unmodified sibling's errors sit at the same lines, but
+    the key must not depend on it). -Werror promotions excluded (the
+    signature's own law)."""
+    keys = set()
+    for ln in (output or "").splitlines():
+        m = _CC_ERROR_KEY_RE.match(ln)
+        if m and not _is_promotion_tag(ln):
+            keys.add(f"{Path(m.group(1)).name}|{m.group(2)}")
+    return sorted(keys)
+
+
+def _oracle_exempt_pairs(probe: dict | None) -> list[str]:
+    """TRIAL-R41 fix 3: the oracle's errors in EVERY file (its signature
+    keeps only the conflict file's). sqlite-0080's oracle failed only in
+    pager.h/wal.h — an empty signature, so the gate went on failing
+    every candidate on the tree's own defect. Same preconditions as
+    ``_oracle_exempt_errors``."""
+    if not probe or probe.get("toolchain_dead"):
+        return []
+    o = (probe.get("probes") or {}).get("oracle") or {}
+    if o.get("rc") in (0, None):
+        return []
+    return [k for k in (o.get("errors") or []) if k]
 
 
 def _strip_conflict_regions(content: str) -> tuple[str, int] | None:
@@ -4721,9 +4936,14 @@ def _touch_gate_failed_sources(repo: Path, session_events) -> int:
     return n
 
 
-# S28-140 part 1: opt-in via --oracle-calibrate (measurement-semantics
-# change; the targeted rerun measures it before any default flip).
-_ORACLE_CALIBRATE = False
+# S28-140 part 1: the oracle-calibrated gate. Opt-in until TRIAL-R41
+# fix 3 ("check that the human's resolution builds before trusting any
+# build gate"): the S28-164 targeted rerun measured it (four PASS
+# conversions, zero failures introduced) and sqlite-0080 showed the
+# cost of the default — a gate that failed the ORACLE drove the
+# session's repairs and takeover declines. Default ON;
+# CAPYBASE_ORACLE_CALIBRATE=0 restores the uncalibrated gate.
+_ORACLE_CALIBRATE = os.environ.get("CAPYBASE_ORACLE_CALIBRATE", "1") != "0"
 # S28-162: the relaxed floor band A/B (default off; --relaxed-floor).
 _RELAXED_FLOOR = False
 # RR36-13: the classifier's live tree(s) — the classify-only branch exits
@@ -4939,9 +5159,11 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # exemption set the gate downgrades to warnings.
         if _ORACLE_CALIBRATE:
             _ex = _oracle_exempt_errors(_cached_probe)
-            if _ex:
+            _pairs = _oracle_exempt_pairs(_cached_probe)
+            if _ex or _pairs:
                 orch.verification = _OracleCalibratedVerification(
-                    orch.verification, _ex, case_id=case.id)
+                    orch.verification, _ex, case_id=case.id,
+                    exempt_pairs=_pairs)
         try:
             _phase_stamp(case.id, "session")
             # R35 (the R34-F3 hunt): the harness python's RSS at each
@@ -5155,6 +5377,11 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 pass
             if c_builds_result is False and case.id in _LAST_C_BUILD_DIAG:
                 _harness_builds[-1]["diag"] = _LAST_C_BUILD_DIAG[case.id]
+                # TRIAL-R41 fix 13: the conflict file's errors the ORACLE
+                # does not have (its full error list rides the toolchain
+                # probe since fix 3) — sqlite-0080's 'sC' undeclared
+                res.merge_introduced_errors = _merge_introduced_errors(
+                    _LAST_C_BUILD_DIAG[case.id], case.path, _cached_probe)
         # WS1c oracle-build-check — only for cases heading to a non-clean
         # verdict (cost: one tree build / two cargo runs per failing case;
         # clean passes never need reclassification). The predicate mirrors
@@ -5357,6 +5584,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             + ("; " + "; ".join(_vac_note) if _vac_note else "")
             + "; see gate_divergence_suspect)")
     res.matches_oracle = _token_jaccard(content, case.expected_resolved) if content else 0.0
+    res.region_divergence = (
+        _region_divergence(content, case.expected_resolved,
+                           case.marker_original)
+        if content else None)
     # Sprint-20 S20.11: skeleton intent similarity (EVAL ONLY — never a
     # gate). Recorded on every result; the harvest cross-tabs it against
     # matches_oracle to surface idiomatic-rewrite candidates (low jaccard,
@@ -5679,10 +5910,12 @@ def main():
                     help="S28-140 part 1: when the toolchain-era preflight's oracle probe "
                          "fails with real compile errors, downgrade candidate hard failures "
                          "carrying the same error text to warnings (the oracle's own defects "
-                         "cannot implicate the resolution). Eval-only; changes measurement "
-                         "semantics.")
+                         "cannot implicate the resolution). Eval-only. DEFAULT ON since "
+                         "TRIAL-R41 fix 3 (CAPYBASE_ORACLE_CALIBRATE=0 disables); the flag "
+                         "is kept for old run scripts.")
     args = ap.parse_args()
-    globals()["_ORACLE_CALIBRATE"] = bool(args.oracle_calibrate)
+    if args.oracle_calibrate:
+        globals()["_ORACLE_CALIBRATE"] = True
     globals()["_RELAXED_FLOOR"] = bool(args.relaxed_floor)
     # M11-7: the model-seam A/B's OFF leg (the portfolio interceptor)
     globals()["_NO_SOURCE_PORTFOLIO"] = bool(args.no_source_portfolio)

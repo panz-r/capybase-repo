@@ -38,7 +38,10 @@ def _normalize(line: str) -> str:
 #: Matches a struct field declaration: [pub] name: Type
 #: Captures the field name and the full field text.
 _FIELD_RE = re.compile(
-    r"^(\s*)(?:pub(?:\s*\([^)]*\))?\s+)?([A-Za-z_]\w*)\s*:\s*(.+?)\s*,?\s*$"
+    # TRIAL-R41 fix 10: `name:` never the head of a `::` path —
+    # `Command::Commit{commit_ts, ..} => {` (a match arm) read as field
+    # `Command` of type `:Commit{…} => {`
+    r"^(\s*)(?:pub(?:\s*\([^)]*\))?\s+)?([A-Za-z_]\w*)\s*:(?!:)\s*(.+?)\s*,?\s*$"
 )
 
 #: Matches a struct header: [pub] struct Name[<generics>] {
@@ -212,6 +215,13 @@ def _field_codec():
                 if m:
                     struct_name = m.group(2)
                     struct_header_line = stripped
+                    break
+                if brace_depth < -1:
+                    # TRIAL-R41 fix 10: a field's struct header opens the
+                    # FIRST unmatched brace above it; crossing a second
+                    # means the line sits inside some other construct
+                    # (tikv-0015: a match arm inside fn inside impl was
+                    # bound to `struct Scheduler` and spliced in)
                     break
             if struct_name is None:
                 return None

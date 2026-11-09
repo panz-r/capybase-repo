@@ -314,8 +314,14 @@ def test_lopsided_fragments_carry_their_same_named_base():
 def test_name_aligned_base_never_slices_a_broadcast_side():
     """The gate: a NON-empty unstructured side is broadcast into fragment
     0 — slicing the base there would mint a false DELETION in every later
-    fragment (the base has the entity, the broadcast side's fragment is
-    empty). Only a genuinely empty side licenses the name-aligned base."""
+    fragment when that side still CARRIES the entities in a form the
+    splitter could not cut. MOVED LAW (TRIAL-R41 fix 8): the license is
+    "defines none of the fragments' names", not "empty". Here the side
+    replaced the four functions with one variable and the other side left
+    them untouched — a TRUE deletion (each fragment now reads CLEANLY
+    deleted; the empty base read them as replayed ADDITIONS, resurrecting
+    deleted code). The side that still defines them keeps the empty base
+    (below)."""
     from capybase.conflict_extractor import _split_unit_at_entities
 
     funcs = "\n\n".join(
@@ -335,8 +341,21 @@ def test_name_aligned_base_never_slices_a_broadcast_side():
     subs = _split_unit_at_entities(u, min_region_lines=10, min_sub_lines=4,
                                    member_split=True)
     assert len(subs) > 1 and subs[0].current.text.strip()   # broadcast
-    assert all(not su.base.text.strip() for su in subs), [
+    assert all(su.base.text.strip() for su in subs), [
         su.base.text[:30] for su in subs]
+    # the side that still DEFINES the entities (inside a preprocessor block
+    # the splitter will not cut at) keeps the empty base — no false deletion
+    carried = "#if KEEP\n" + funcs + "\n#endif\n"
+    worktree = "\n".join(["// head", "<<<<<<< A", carried.rstrip("\n"),
+                          "=======", funcs, ">>>>>>> B", "// tail"])
+    u2 = u.model_copy(update={
+        "current": ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=carried),
+        "original_worktree_text": worktree,
+        "marker_span": (1, len(worktree.split("\n")) - 2)})
+    subs2 = _split_unit_at_entities(u2, min_region_lines=10, min_sub_lines=4,
+                                    member_split=True)
+    assert all(not su.base.text.strip() for su in subs2), [
+        su.base.text[:30] for su in subs2]
 
 
 @pytest.mark.skipif(not CASE.exists(), reason="corpus case not present")

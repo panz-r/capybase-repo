@@ -47,8 +47,12 @@ _CHANGE_LABELS = {
     _CHANGE_KIND_ADDED_RIGHT: "ADDED by replayed",
     _CHANGE_KIND_ADDED_BOTH: "ADDED BY BOTH SIDES",
     _CHANGE_KIND_ADDED_BOTH_CONFLICT: "ADDED BY BOTH SIDES (different bodies)",
-    _CHANGE_KIND_DELETED_LEFT: "deleted by current/upstream",
-    _CHANGE_KIND_DELETED_RIGHT: "deleted by replayed",
+    _CHANGE_KIND_DELETED_LEFT: (
+        "deleted by current/upstream, MODIFIED by replayed "
+        "(delete/modify conflict)"),
+    _CHANGE_KIND_DELETED_RIGHT: (
+        "deleted by replayed, MODIFIED by current/upstream "
+        "(delete/modify conflict)"),
     _CHANGE_KIND_DELETED_LEFT_CLEAN: (
         "CLEANLY deleted by current/upstream (replayed untouched — stays "
         "deleted; do NOT resurrect)"),
@@ -304,11 +308,22 @@ def render_structural_context(
             f"Structural conflicts: {len(conflicts)} unit(s) {kind_label} ({names}) — "
             "synthesize both changes."
         )
-    else:
+    elif not diff.delete_modify_conflicts:
         lines.append(
             "Structural conflicts: NONE (modifications are in separate units) — "
             "preserve each side's changes independently."
         )
+    # TRIAL-R41 fix 7: modify/delete units are conflicts with two possible
+    # outcomes — named here, never under "Required" (tikv-0015's prompt
+    # ordered the functions upstream had MOVED to another module kept).
+    dm = diff.delete_modify_conflicts
+    if dm:
+        names = ", ".join(a.name for a in dm if a.name)
+        lines.append(
+            f"Delete/modify conflicts: {len(dm)} unit(s) ({names}) — one "
+            "side deleted each, the other modified it. Keep the modified "
+            "version unless the deletion supersedes it (the deleting side "
+            "moved, replaced, or retired that code).")
 
     # Required units.
     required = diff.required_units

@@ -132,40 +132,92 @@ def _loser_absent_lines(
     This makes the delta explicit: the loser's unified-diff additions,
     non-blank, whose stripped form is absent from the winner's text —
     longest (most distinctive) first. Empty when the winner contains them
-    all (genuinely subsumed).
-    """
-    import difflib as _difflib
+    all (genuinely subsumed). Re-indented BASE lines are not additions
+    (subsumption_evidence.classify_loser_delta)."""
+    from capybase.subsumption_evidence import classify_loser_delta
 
-    diff = _difflib.unified_diff(
-        base_text.splitlines(), loser_text.splitlines(), lineterm="", n=0)
-    winner_set = {l.strip() for l in (winner_text or "").splitlines()}
-    absent: list[tuple[int, str]] = []
-    order = 0
-    for ln in diff:
-        if ln.startswith("+") and not ln.startswith("+++"):
-            content = ln[1:].strip()
-            if content and content not in winner_set:
-                absent.append((order, ln[1:].rstrip()))
-                order += 1
-    absent.sort(key=lambda t: (-len(t[1].strip()), t[0]))
-    return [text for _order, text in absent[:max_lines]]
+    delta = classify_loser_delta(winner_text, loser_text, base_text)
+    return [line for line, _near in delta.absent[:max_lines]]
 
 def _delta_evidence_block(
-    loser_label: str, winner_label: str, absent_lines: list[str],
+    loser_label: str, winner_label: str, evidence,
 ) -> str:
-    """The rendered delta-containment evidence for the whole-side
-    adjudication prompts. Empty (prompt byte-identical to legacy) when the
-    winner contains all the loser's additions."""
-    if not absent_lines:
-        return ""
-    shown = "\n".join(f"  + {l.strip()[:100]}" for l in absent_lines[:8])
-    return (
-        f"### Deterministic evidence — {loser_label} ADDED "
-        f"{len(absent_lines)} line(s) vs BASE that appear NOWHERE in "
-        f"{winner_label}'s file:\n{shown}\n"
-        f"If these lines are functional (not cosmetic or dead code), "
-        f"{winner_label} does NOT provide them — they must survive the "
-        f"merge.\n\n")
+    """The rendered delta-containment evidence for the adjudication
+    prompts: ``evidence`` is the absent-line list (the whole-side repair
+    prompt) or a ``LoserDelta`` (the subsumption prompt — absent lines
+    with the winner's nearest counterpart, plus what the winner's file
+    and tree already cover). Empty (prompt byte-identical to legacy)
+    when the winner contains all the loser's additions."""
+    from capybase.subsumption_evidence import LoserDelta
+
+    if isinstance(evidence, LoserDelta):
+        delta, absent = evidence, evidence.absent
+    else:
+        delta, absent = None, [(l, None) for l in (evidence or [])]
+    parts = []
+    hard = [l for l, near in absent if not near]
+    variants = [(l, near) for l, near in absent if near]
+    if hard:
+        shown = "\n".join(f"  + {l.strip()[:100]}" for l in hard[:8])
+        parts.append(
+            f"### Deterministic evidence — {loser_label} ADDED "
+            f"{len(hard)} line(s) vs BASE that appear NOWHERE in "
+            f"{winner_label}'s file:\n{shown}\n"
+            f"If these lines are functional (not cosmetic or dead code), "
+            f"{winner_label} does NOT provide them — they must survive the "
+            f"merge.\n")
+    if variants:
+        rows = []
+        for line, near in variants[:6]:
+            rows.append(f"  + {line.strip()[:100]}")
+            rows.append(f"      {winner_label} has: {near[:100]}")
+        parts.append(
+            f"### Deterministic evidence — {len(variants)} more line(s) "
+            f"{loser_label} added have a close variant in "
+            f"{winner_label}'s file; compare each pair — a difference "
+            f"that changes behavior must survive the merge:\n"
+            + "\n".join(rows) + "\n")
+    if delta is not None and (delta.covered or delta.moved_definitions):
+        rows = []
+        if delta.reformatted:
+            rows.append(
+                f"  - {delta.reformatted} re-indent or reformat code BASE "
+                f"already had — not new work; {winner_label} restructured "
+                f"or removed that code")
+        if delta.comments:
+            rows.append(f"  - {delta.comments} only add or change comments")
+        if delta.moved:
+            homes = sorted({p for _l, p in delta.moved})
+            rows.append(f"  - {len(delta.moved)} appear verbatim in "
+                        f"{winner_label}'s " + ", ".join(homes[:4]))
+        if delta.adopted:
+            idents = sorted({i for _l, ids, _p in delta.adopted
+                             for i in ids})
+            homes = sorted({p for _l, _i, ps in delta.adopted for p in ps})
+            rows.append(
+                f"  - {len(delta.adopted)} only introduce identifiers "
+                f"{winner_label} already uses: " + ", ".join(idents[:8])
+                + (f" (in {', '.join(homes[:4])})" if homes
+                   else f" (in its own file)"))
+        if delta.moved_definitions:
+            by_home: dict[str, list[str]] = {}
+            for name, home in delta.moved_definitions:
+                by_home.setdefault(home, []).append(name)
+            for home, names in sorted(by_home.items()):
+                rows.append(
+                    f"  - {winner_label} deleted these definitions from "
+                    f"this file and they reappear in {home}: "
+                    + ", ".join(names[:10]))
+        head = (f"### Deterministic evidence — what {winner_label} "
+                f"already covers")
+        if delta.covered:
+            head += (f": {delta.covered} more of {loser_label}'s added "
+                     f"line(s) are not missing from it")
+        parts.append(head + ":\n" + "\n".join(rows) + "\n"
+                     + ("" if absent else
+                        f"No line {loser_label} added is missing from "
+                        f"{winner_label}.\n"))
+    return "".join(p + "\n" for p in parts)
 
 def _subsumption_adjudication_prompt(
     path: str,
@@ -175,6 +227,9 @@ def _subsumption_adjudication_prompt(
     winner_text: str,
     loser_text: str,
     max_diff_lines: int = 150,
+    *,
+    tree: dict | None = None,
+    delta=None,
 ) -> str:
     """Mid-band subsumption adjudication prompt (jsonc-0004 class).
 
@@ -185,8 +240,18 @@ def _subsumption_adjudication_prompt(
     prompts fit the fragment budget the model handles best. Validated
     offline against the 45 active-corpus mid-band cases before wiring
     (see enable_midband_subsumption_takeover in config.py).
+
+    ``tree``: the winner's related files (subsumption_evidence.
+    gather_winner_tree) — evidence for code the rewrite MOVED.
+    ``delta``: a precomputed classify_loser_delta result (the caller
+    journals its summary).
     """
     import difflib as _difflib
+    from capybase.subsumption_evidence import classify_loser_delta
+
+    if delta is None:
+        delta = classify_loser_delta(winner_text, loser_text, base_text,
+                                     tree=tree, language=language, path=path)
 
     def _clip_diff(side_text: str) -> str:
         lines = _difflib.unified_diff(
@@ -205,6 +270,8 @@ def _subsumption_adjudication_prompt(
                  else "REPLAYED (the commit being applied on top)")
     lose_label = ("REPLAYED (the commit being applied on top)" if winner_side == "current"
                   else "CURRENT (upstream, being rebased onto)")
+    win_short = "CURRENT" if winner_side == "current" else "REPLAYED"
+    lose_short = "REPLAYED" if winner_side == "current" else "CURRENT"
     return f"""You are adjudicating a git rebase conflict for `{path}` where one side rewrote the file.
 
 {win_label} rewrote the file heavily. Its changes vs the common ancestor BASE:
@@ -217,10 +284,10 @@ def _subsumption_adjudication_prompt(
 {_clip_diff(loser_text)}
 ```
 
-{_delta_evidence_block(lose_label, win_label, _loser_absent_lines(winner_text, loser_text, base_text))}A region-level merge that weaves the smaller side's changes into the rewrite compiles and passes tests. Decide which result is correct:
+{_delta_evidence_block(lose_short, win_short, delta)}Keeping both sides' work is the default. Answer superseded only when the rewrite already covers every change the smaller side made — the evidence above shows what it covers and what it lacks. Decide which result is correct:
 
 keep        — the smaller side's changes add functionality or fixes that the rewrite does not provide; they must survive the merge.
-superseded  — the rewrite already provides the same behavior, deleted the code the smaller side touched, or the smaller side's edits are cosmetic on regions the rewrite reformatted; the correct result is the rewriting side's file verbatim.
+superseded  — the rewrite already provides the same behavior, deleted or moved the code the smaller side touched, or the smaller side's edits are cosmetic on regions the rewrite reformatted; the correct result is the rewriting side's file verbatim.
 
 {_json_decision_footer('{"verdict": "keep" or "superseded", "confidence": <0.0-1.0>, "reason": "<one sentence>"}')}"""
 

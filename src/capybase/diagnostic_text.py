@@ -478,6 +478,27 @@ def _python_triple_quote_fix(text: str, detect_line_1based: int) -> str | None:
     new = "\n".join(new_lines)
     return new if new != text else None
 
+def _failure_in_file(message: str, path: str) -> bool:
+    """TRIAL-R41 fix 5: does the diagnostic sit in ``path`` itself? The
+    first ``file:line:col`` location decides (gcc's leading one, or
+    rustc's ``--> file:line:col``), by file NAME — a header sharing the
+    conflict file's stem is another file (an injection into wal.c cannot
+    repair wal.h:137). No location: True (the caller's own business)."""
+    from pathlib import PurePath as _PP
+    m = re.search(r"(?:^|-->\s*)(\S+?):\d+:\d+", message or "", re.MULTILINE)
+    if m is None:
+        return True
+    return _PP(m.group(1)).name == _PP(path).name
+
+
+def _type_diagnostic_symbols(messages: str) -> set:
+    """Symbols the compiler names as an unknown TYPE — no function
+    prototype can supply one (sqlite-0080's C1b misfire)."""
+    text = (messages or "").replace("\u2018", "'").replace("\u2019", "'")
+    return set(re.findall(r"unknown type name '?(\w+)", text)) | set(
+        re.findall(r"'(\w+)' does not name a type", text))
+
+
 def _failures_shape_is_type_only(failures) -> bool:
     """S28-365 D3: True when the FIRST absent-symbol message in the round
     is the TYPE shape ("does not name a type") — the deletion rung's

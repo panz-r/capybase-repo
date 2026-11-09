@@ -2727,31 +2727,30 @@ def test_cov_alignment_deleted_left_when_right_modifies():
 
 def test_r7_required_units_includes_deleted_right_surviving():
     """when left deletes a unit and right MODIFIES it (deleted_right), the
-    unit survives in the merge as right's version. ``required_units`` used to
-    exclude deleted_left/deleted_right, risking the LLM dropping a unit that
-    should survive. After deleted-by-one-side units ARE required; only
-    deleted_both (truly gone) is excluded."""
+    unit must stay NAMED in the guidance (R7: the LLM dropping it silently
+    was the bug). MOVED LAW (TRIAL-R41 fix 7): it is named as a
+    delete/modify CONFLICT, not required — git leaves the outcome open,
+    and tikv-0015's upstream deleted functions it had MOVED to another
+    module (the human took the deletion; "Required: preserve" ordered
+    them resurrected)."""
     base = "def bar():\n    return 2\n"
     left = "pass\n"                                      # deleted bar
     right = "def bar():\n    return 99\n"                # modified bar
     diff = sd.compute_structural_diff_3way(base, left, right, language="python")
-    assert "bar" in diff.required_units, (
-        f"deleted_right (survives on right) must be in required_units; got "
-        f"{diff.required_units}"
-    )
+    assert [a.name for a in diff.delete_modify_conflicts] == ["bar"]
+    assert "bar" not in diff.required_units
 
 
 def test_r7_required_units_includes_deleted_left_surviving():
-    """right deletes, left modifies-and-keeps → deleted_left, and
-    the unit survives as left's version → must be required."""
+    """right deletes, left modifies-and-keeps → deleted_left: named as a
+    delete/modify conflict (MOVED LAW, TRIAL-R41 fix 7 — see the mirror
+    above)."""
     base = "def bar():\n    return 2\n"
     left = "def bar():\n    return 99\n"                 # modified bar
     right = "pass\n"                                     # deleted bar
     diff = sd.compute_structural_diff_3way(base, left, right, language="python")
-    assert "bar" in diff.required_units, (
-        f"deleted_left (survives on left) must be in required_units; got "
-        f"{diff.required_units}"
-    )
+    assert [a.name for a in diff.delete_modify_conflicts] == ["bar"]
+    assert "bar" not in diff.required_units
 
 
 def test_r7_required_units_excludes_deleted_both():
@@ -2768,16 +2767,19 @@ def test_r7_required_units_excludes_deleted_both():
 
 
 def test_r7_required_units_annotation_renders_surviving():
-    """the 'Required: preserve these units' annotation in
-    render_structural_context must include a deleted-by-one-side unit."""
+    """a deleted-by-one-side unit must appear in the rendered context
+    (MOVED LAW, TRIAL-R41 fix 7: on the Delete/modify conflicts line, with
+    both outcomes open — never under "Required")."""
     base = "def foo():\n    return 1\n\ndef bar():\n    return 2\n"
     left = "def foo():\n    return 10\n\ndef baz():\n    return 3\n"  # modify foo, delete bar, add baz
     right = "def foo():\n    return 1\n\ndef bar():\n    return 20\n" # modify bar
     diff = sd.compute_structural_diff_3way(base, left, right, language="python")
     ctx = sc.render_structural_context(diff)
-    assert "bar" in ctx, (
-        f"surviving unit 'bar' must appear in the Required annotation; got:\n{ctx}"
-    )
+    dm = [ln for ln in ctx.split("\n") if ln.startswith("Delete/modify")]
+    req = [ln for ln in ctx.split("\n") if ln.startswith("Required")]
+    assert dm and "bar" in dm[0], ctx
+    assert not any("bar" in ln for ln in req), ctx
+    assert "Structural conflicts: NONE" not in ctx
 
 
 # --- Coverage: import-surface delete rendering (lines 2690-2695) ---
@@ -5206,16 +5208,18 @@ def test_rr_f38_mirror_clean_right_deletion():
 
 
 def test_rr_f38_kept_modified_deletion_still_required():
-    """The doctrine that MUST survive: one side deletes, the other side
-    MODIFIED it (a genuine modify/delete conflict) — the keeping side's
-    version survives and stays required."""
+    """One side deletes, the other side MODIFIED it — a genuine
+    modify/delete conflict, distinct from RR-F38's CLEAN deletion. MOVED
+    LAW (TRIAL-R41 fix 7): the unit is a named delete/modify conflict,
+    not required (either outcome can be right)."""
     base = "def cfg():\n    return 1\n\ndef util():\n    a()\n"
     left = "def cfg():\n    return 1\n"                    # left deleted util
     right = "def cfg():\n    return 1\n\ndef util():\n    b()\n"  # right modified
     diff = sd.compute_structural_diff_3way(base, left, right, language="python")
     kind = {a.name: a.change_kind for a in diff.aligned}["util"]
     assert kind == "deleted_left"
-    assert "util" in diff.required_units
+    assert [a.name for a in diff.delete_modify_conflicts] == ["util"]
+    assert "util" not in diff.required_units
 
 
 def test_rr_f38_clean_deleted_import_still_a_surface_survivor():

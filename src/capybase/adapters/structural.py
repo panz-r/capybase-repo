@@ -1784,7 +1784,8 @@ def referenced_symbols(text: str, language: str) -> list[str]:
 
 
 def find_symbol_definitions(
-    names: list[str], search_paths: list[str], language: str, *, max_per: int = 1
+    names: list[str], search_paths: list[str], language: str, *, max_per: int = 1,
+    items_only: bool = False,
 ) -> list[RelatedSnippet]:
     """Search ``search_paths`` for definitions of ``names``.
 
@@ -1836,7 +1837,8 @@ def find_symbol_definitions(
             for name in names:
                 if len([s for s in snippets if s.reason == name]) >= max_per:
                     continue
-                span = _find_definition_span(src, name, language)
+                span = _find_definition_span(src, name, language,
+                                             items_only=items_only)
                 if span is None:
                     continue
                 node = enclosing_node(src, span, language)
@@ -1982,7 +1984,21 @@ def _blank_fstring_preserving_interpolation(raw: str) -> str:
 
 
 
-def _find_definition_span(source: str, name: str, language: str) -> tuple[int, int] | None:
+#: TRIAL-R41 fix 11: the visibility / qualifier run before a keyword-led
+#: item's keyword (`pub(crate) async unsafe fn`, `pub const fn`, `pub
+#: extern "C" fn`, `export default function`) — the keyword patterns
+#: match after it. A bare `const NAME` keeps its own pattern (`const`
+#: is only a qualifier before `fn`); `static mut N` is matched as
+#: `static N`.
+_ITEM_PREFIX_RE = re.compile(
+    r"^(?:(?:pub(?:\s*\([^)]*\))?|export(?:\s+default)?|async|unsafe|"
+    # the ABI string arrives MASKED (`extern ___ fn`) — any token
+    r"default|extern(?:\s+(?!fn\b)\S+)?|const(?=\s+(?:unsafe\s+)?fn\b))"
+    r"\s+)+")
+
+
+def _find_definition_span(source: str, name: str, language: str, *,
+                          items_only: bool = False) -> tuple[int, int] | None:
     """Find the line span of a definition of ``name`` in ``source``.
 
     Returns the (start, end) row of the first line that looks like a definition
@@ -2006,6 +2022,17 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
     # stack (``public static void``) defeats. Python/Rust/Go/JS use a single
     # leading keyword matched by the exact-prefix path above.
     use_fallback = adapter.container_has_braces
+    # TRIAL-R41 fix 11: ``items_only`` (the prompt's dependency block) —
+    # a keyword-led language's items all start with their keyword, so
+    # the fallback only ever adds fields, parameters, locals and literal
+    # initializers there (tikv-0015 showed `puts: Vec<KvPair>,`,
+    # `let storage = …` and `listener: Some(listener),` as "definitions
+    # this conflict depends on"); elsewhere the field shape is dropped
+    # and the method-declaration shape kept
+    keyword_led = any(p.startswith(("fn ", "def ", "func ", "function "))
+                      for p in pats)
+    if items_only and keyword_led:
+        use_fallback = False
     if use_fallback:
         # Common declaration modifiers that stack before the type keyword.
         _STACK_MODIFIERS = frozenset({
@@ -2048,7 +2075,9 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
         # identifier before ``=``/``;``/``{``/end (field/type). This rejects:
         # - prefix-of-longer-name (fn compute_other matches search for compute);
         # - return-type lines (public Bar getBar() — Bar is a type, not the def).
-        for raw in (stripped, re.sub(r"^(async|await)\s+", "", stripped, count=1)):
+        _item = _ITEM_PREFIX_RE.sub("", stripped, count=1)
+        for raw in (stripped, re.sub(r"^(async|await)\s+", "", stripped, count=1),
+                    _item, re.sub(r"^static\s+mut\s+", "static ", _item)):
             for pat in pats:
                 if raw.startswith(pat):
                     after = raw[len(pat):] if len(pat) < len(raw) else ""
@@ -2138,6 +2167,8 @@ def _find_definition_span(source: str, name: str, language: str) -> tuple[int, i
                     cand = cand.split("::")[-1].split(".")[-1].strip()
                     if cand == name:
                         return (i, min(i + 1, len(lines) - 1))
+                if items_only:
+                    continue
                 # Type/field shape (no paren): find the field NAME. Two conventions:
                 # - Java/C#/C++: ``Type name`` → name is the LAST identifier before =/;/{.
                 # - Rust: ``name: Type`` → name is the identifier just BEFORE the ``:``.

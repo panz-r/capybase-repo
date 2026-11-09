@@ -78,6 +78,20 @@ def _era_vote_conflicts(era_vote: dict | None, winning_side: str) -> bool:
     # names the other side.
     return era_vote["vote"] != winning_side
 
+def _era_vote_decisive(era_vote: dict | None) -> bool:
+    """TRIAL-R41 fix 2: the vote is LOPSIDED — at least 3 distinctive
+    hits for the winning era and at most a quarter as many for the other
+    (sqlite-0080's 55-0). Such a vote is the auto-merged file speaking
+    with one voice; a coverage score must not outvote it in the mid-band
+    (whole_file_sides._try_whole_file_portfolio)."""
+    if not era_vote or era_vote.get("vote") not in ("current", "replayed"):
+        return False
+    hits = (era_vote.get("cur_hits"), era_vote.get("rep_hits"))
+    if not all(isinstance(h, int) and not isinstance(h, bool) for h in hits):
+        return False
+    hi, lo = max(hits), min(hits)
+    return hi >= 3 and lo * 4 <= hi
+
 def _file_era_evidence(git_backend, path: str, units: list,
                        ) -> dict | None:
     """S30-161b: which side's API era the file's AUTO-MERGED majority

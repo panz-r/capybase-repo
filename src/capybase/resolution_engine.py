@@ -741,11 +741,41 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
         if not base_text and not current_text and not replayed_text:
             return ""
 
+        # TRIAL-R41 fix 7: LIKE WITH LIKE. The diff3-refined sides are the
+        # conflict REGION of each of the three texts — the only inputs a
+        # 3-way structural diff can compare. unit.base.text is often the
+        # whole base FILE beside region-sized sides (tikv-0015: 5,064 chars
+        # vs 18 and 2,191 — under the 3x multi-hunk ratio, so every base
+        # entity read "deleted by both" and the replayed fragment's
+        # functions "ADDED"). Region spans are not worktree coordinates:
+        # the coordinate search for the enclosing unit is off (the
+        # extractor's enclosing_symbol stands).
+        refined = unit.refined_sides
+        if refined is not None:
+            r_cur, r_base, r_rep = refined
+            diff = compute_structural_diff_3way(
+                r_base, r_cur, r_rep, language=unit.language)
+            if diff is None:
+                return ""
+            annotation = render_structural_context(
+                diff, conflict_span=None,
+                enclosing_symbol=unit.enclosing_symbol)
+            if not annotation:
+                return ""
+            if attempt >= 1:
+                annotation = "\n".join(
+                    ln for ln in annotation.splitlines()
+                    if not ln.startswith("Required: preserve"))
+            return annotation + "\n\n"
+
         # Detect the multi-hunk case: base is substantially larger than the
         # sides (the sides are conflict-block fragments, not full files).
+        # TRIAL-R41 fix 7: 1.5x, not 3x — a larger side under two thirds of
+        # the base is a fragment of a larger file (full-file sides keep
+        # the bigger side near the base's size even after deletions).
         base_len = len(base_text)
         side_max = max(len(current_text), len(replayed_text))
-        is_multi_hunk = base_len > side_max * 3 and base_len > 200
+        is_multi_hunk = base_len > side_max * 1.5 and base_len > 200
 
         if is_multi_hunk:
             # File-structure-only: parse the base, show units + enclosing unit.
@@ -2099,7 +2129,7 @@ def _resolve_prompt_parts(
         siblings_block=siblings_block,
         deps=deps,
         few_shot=few_shot,
-        primary_text=context.primary_text,
+        primary_text=_collapse_conflict_blocks(context.primary_text),
         history=history,
         obligations=obligations,
         commit_intent=commit_intent,
@@ -2118,6 +2148,34 @@ def _resolve_prompt_parts(
         f"Surrounding file context:\n{primary_t}\n\n"
     )
     return {"intro": intro, "data": data_block, "contract": contract, "rules": rules, "trims": trims}
+
+
+_CONFLICT_SHOWN_ABOVE = (
+    "    [the conflict being resolved — its CURRENT, REPLAYED and BASE "
+    "bodies are shown in full above]")
+
+
+def _collapse_conflict_blocks(text: str) -> str:
+    """TRIAL-R41 fix 12: the surrounding context's COMPLETE conflict
+    blocks keep their marker lines (where the block sits) and lose their
+    interiors — the three sides already render verbatim above (tikv-0015:
+    ~6.5 KB of an 18.4 KB prompt, in an 8K window, was the same three
+    bodies twice; three of four draws truncated). Sibling blocks never
+    reach the window (the builder clamps it at sibling boundaries)."""
+    if not text or "<<<<<<<" not in text:
+        return text
+    from capybase.search_expansion import _conflict_interior
+    lines = text.split("\n")
+    inside = _conflict_interior(lines)
+    out = []
+    for i, ln in enumerate(lines):
+        if not inside[i]:
+            out.append(ln)
+        elif ln.startswith("<<<<<<<"):
+            out += [ln, _CONFLICT_SHOWN_ABOVE]
+        elif ln.startswith(">>>>>>>"):
+            out.append(ln)
+    return "\n".join(out)
 
 
 def build_resolve_prompt(
@@ -2939,6 +2997,7 @@ def build_recovery_prompt(
     budget: TokenBudget | None = None,
     near_miss: bool = True,
     reduced_context: bool = False,
+    prev_candidate: "CandidateResolution | None" = None,
 ) -> str:
     """The recovery prompt for a model that self-reported needs_human (CEGIS loop).
 
@@ -2974,7 +3033,12 @@ def build_recovery_prompt(
         # S28-281: coherence-unverified notes stay out of prompt bullets.
         "\n".join(_render_failure(f) for f in (failures or [])
                   if f.validator != "coherence")
-        or "- (the previous attempt self-reported it could not merge; no specific validator failure)"
+        or ("- (the previous attempt returned no usable answer — it was cut "
+            "off at the length limit)"
+            if (getattr(prev_candidate, "failure_kind", "") or "") in (
+                "truncated", "empty")
+            else "- (the previous attempt self-reported it could not merge; "
+                 "no specific validator failure)")
     )
     profile = active_profile()
     parts = _resolve_prompt_parts(unit, context, budget=budget or TokenBudget(),
@@ -4721,7 +4785,28 @@ class ResolutionEngine:
             Returns ``(prompt, prompt_version, trims)``.
             """
             prompt_trims: list[dict] = []
+            _halved_note: list[dict] = []
             _budget = budget or self.token_budget
+            # TRIAL-R41 fix 12: a draw after a LENGTH truncation asks over
+            # half the budget (the reduced-context recovery's rule) — the
+            # same-size retry truncates again (tikv-0015: two of them before
+            # the third draw's 10 KB prompt finished). Decided HERE, from
+            # prev_candidate, so the journal mirror rebuilds the same prompt.
+            if (budget is None and not pending_recovery
+                    and _budget is not None and _budget.enabled
+                    and prev_candidate is not None
+                    and (getattr(prev_candidate, "finish_reason", None)
+                         == "length"
+                         or (getattr(prev_candidate, "failure_kind", "")
+                             or "") == "truncated")):
+                _budget = TokenBudget(
+                    total=_budget.total // 2,
+                    reserved_for_completion=_budget.reserved_for_completion)
+                _halved_note = [{
+                    "section": "budget",
+                    "detail": ("previous draw truncated at the length limit: "
+                               f"prompt budget halved to {_budget.total}t")}]
+                prompt_trims += _halved_note
             # Near-miss ephemeral rule (S28-128): the rejected deterministic
             # draft may seed an attempt ONLY while the model has produced no
             # usable candidate of its own — a genuine LLM hypothesis supersedes
@@ -4736,7 +4821,8 @@ class ResolutionEngine:
                     pv = "cegis_recovery_rc.v1"
                 prompt = build_recovery_prompt(
                     unit, context, failures, budget=_budget, near_miss=_seed_ok,
-                    reduced_context=recovery_reduced_context)
+                    reduced_context=recovery_reduced_context,
+                    prev_candidate=prev_candidate)
                 if _NM_MARKER in prompt:
                     pv += "#nm"
                 # RR33-11: the recovery draws journal under baseline
@@ -4842,6 +4928,7 @@ class ResolutionEngine:
                     seam_candidate_text=(
                         getattr(prev_candidate, "resolved_text", None)
                         if prev_candidate else None))
+                prompt_trims = _halved_note + list(prompt_trims or [])
                 prof_tag = active_profile().tag()
                 if _factoring_active(unit):
                     pv += "#f"
@@ -4866,7 +4953,7 @@ class ResolutionEngine:
             _tail = prof_tag or outline_tag or ""
             pv = PROMPT_RESOLVE + _f_tag + _nm_tag + _tail
             parts = _resolve_prompt_parts(unit, context, budget=_budget)
-            prompt_trims = parts["trims"]
+            prompt_trims = _halved_note + list(parts["trims"] or [])
             return outline_prompt, pv, prompt_trims
 
     def _log_prompt(

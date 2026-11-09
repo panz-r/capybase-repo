@@ -136,6 +136,13 @@ _SURVIVING_CHANGE_KINDS = _ALL_CHANGE_KINDS - {
     _CHANGE_KIND_DELETED_LEFT_CLEAN,
     _CHANGE_KIND_DELETED_RIGHT_CLEAN,
 }
+#: TRIAL-R41 fix 7: modify/delete — one side deleted the unit, the other
+#: MODIFIED it. Git reports these as conflicts, and either outcome can be
+#: right: tikv-0015's upstream deleted the functions because it MOVED them
+#: into a new module, and the human took the deletion. They are named as
+#: conflicts for the model to decide, never listed as required.
+_DELETE_MODIFY_KINDS = frozenset({_CHANGE_KIND_DELETED_LEFT,
+                                  _CHANGE_KIND_DELETED_RIGHT})
 #: Change kinds that count as a structural conflict (both sides touched the
 #: same unit, or both added the same name with incompatible bodies). Drives
 #: ``StructuralDiff3Way.structural_conflicts``.
@@ -169,6 +176,14 @@ class StructuralDiff3Way:
         ]
 
     @property
+    def delete_modify_conflicts(self) -> list["AlignedUnit"]:
+        """Alignments where one side deleted the unit and the other
+        modified it (TRIAL-R41 fix 7)."""
+        return [a for a in self.aligned
+                if a.change_kind in _DELETE_MODIFY_KINDS
+                and a.kind != "module_stmt"]
+
+    @property
     def required_units(self) -> list[str]:
         """Names of units that must appear in the merged output (deduplicated).
 
@@ -188,6 +203,11 @@ class StructuralDiff3Way:
         names: list[str] = []
         for a in self.aligned:
             if a.change_kind not in _SURVIVING_CHANGE_KINDS:
+                continue
+            if a.change_kind in _DELETE_MODIFY_KINDS:
+                # TRIAL-R41 fix 7: a modify/delete is a CONFLICT, named by
+                # delete_modify_conflicts — "required" claimed an outcome
+                # (the keeper's version) git itself does not decide
                 continue
             # Skip imports (MODULE_STMT) — they have their own Import-surface
             # block in the rendered context, not the Required-units list.

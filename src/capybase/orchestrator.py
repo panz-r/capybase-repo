@@ -812,6 +812,20 @@ def _rebase_continue_empty(cont) -> bool:
 # ---------------------------------------------------------------------------
 
 
+
+def _recovery_strategy_for(recovery_retry_count: int, prev_candidate) -> str:
+    """S28-157's recovery ladder: draw 1 the reframed prompt, draw 2+ the
+    reduced-context variant (half the prompt budget). TRIAL-R41 fix 12: a
+    previous draw cut off at the LENGTH limit goes straight to the reduced
+    variant — the reframe is the same size and truncates again (tikv-0015:
+    two same-size retries truncated before the third draw's 10 KB prompt
+    finished)."""
+    truncated = prev_candidate is not None and (
+        getattr(prev_candidate, "finish_reason", None) == "length"
+        or (getattr(prev_candidate, "failure_kind", "") or "") == "truncated")
+    return ("reduced_context" if recovery_retry_count >= 2 or truncated
+            else "reframe")
+
 class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  _ReportingMixin, _InteractiveMixin):
     # S31-1(b): the merge machinery's promoted home — the file-scope
@@ -9419,7 +9433,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             )
         return None
 
-    def _journal_inject_outcome(self, path: str, hard_failures) -> None:
+    def _journal_inject_outcome(self, path: str, hard_failures,
+                                features=None) -> "dict | None":
         """S28-260 (0126's misfire investigate): resolve a pending
         declaration inject against the newest whole-file validation.
         ``persisted`` = the injected symbol is still named by a
@@ -9438,14 +9453,28 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 "no member", "not declared", "does not name",
                 "undeclared", "unknown type name"))
             for m in msgs)
+        # TRIAL-R41 fix 5: an inject whose symbol persists while the
+        # SAME gate counts more errors made the file worse — revert it
+        # (the C gate's hard failure is only the first error, so the
+        # count lives in build_error_count)
+        _post = (features or {}).get("build_error_count")
+        _pre = pend.get("pre_count")
+        worse = bool(
+            persisted and pend.get("pre_accepted") is not None
+            and isinstance(_pre, int) and isinstance(_post, int)
+            and _post > _pre
+            and pend.get("pre_tool") == (features or {}).get("syntax_tool"))
         self.journal.emit(
             "symbol_inject_outcome",
             {"path": path, "unit_id": pend.get("unit_id"),
              "symbol": sym,
-             "outcome": "persisted" if persisted else "cleared"},
+             "outcome": "persisted" if persisted else "cleared",
+             "errors_before": _pre, "errors_after": _post,
+             "reverted": worse},
             step_index=self.step, path=path,
             unit_id=pend.get("unit_id"),
         )
+        return pend if worse else None
 
     def _freeze_escalation_snapshot(self, result) -> None:
         """S30-76: THE RECOVERY LOOP'S ENTRY MOVE (M13-12's freeze
@@ -12983,8 +13012,26 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # S28-260 (0126's misfire investigate): resolve the
                     # pending declaration inject against THIS validation —
                     # did the injected symbol's error clear or persist?
-                    self._journal_inject_outcome(
-                        path, file_validation.hard_failures)
+                    _inj_revert = self._journal_inject_outcome(
+                        path, file_validation.hard_failures,
+                        file_validation.features)
+                    if _inj_revert is not None:
+                        accepted = _inj_revert["pre_accepted"]
+                        accepted_by_path[path] = accepted
+                        _inj_revert["tried"].add(_inj_revert["tried_key"])
+                        self.journal.emit(
+                            "symbol_inject_reverted",
+                            {"symbol": _inj_revert.get("symbol"),
+                             "errors_before": _inj_revert.get("pre_count"),
+                             "errors_after": (file_validation.features or {})
+                             .get("build_error_count")},
+                            step_index=self.step, path=path)
+                        self._p2_build_checked = False
+                        continue
+                    if not hasattr(self, "_wf_last_features"):
+                        self._wf_last_features = {}
+                    self._wf_last_features[path] = dict(
+                        file_validation.features or {})
                     self.journal.emit(
                         "file_validated",
                         {
@@ -13516,7 +13563,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                         try:
                             _wsr = self._try_whole_side_repair_rung(
                                 path, language, original, units, buffer,
-                                wall_deadline=_file_wall_deadline)
+                                wall_deadline=_file_wall_deadline,
+                                accepted=accepted)
                         except Exception:  # noqa: BLE001 — rung is a
                             # recovery mechanism; never let it break the
                             # standard repair path.
@@ -16829,6 +16877,13 @@ attach_brief_advisory(
         unit, _old_cand = accepted[fault_idx]
         language = unit.language or (
             "rust" if (path or "").endswith(".rs") else "c")
+        # TRIAL-R41 fix 5: a declaration spliced into this file cannot
+        # repair a diagnostic located in another (sqlite-0080: the
+        # wal.h:137 error drove a prototype into wal.c)
+        from capybase.diagnostic_text import (
+            _failure_in_file, _type_diagnostic_symbols)
+        failures = [f for f in failures if _failure_in_file(
+            getattr(f, "message", "") or "", path)]
         msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
         symbols = parse_missing_symbols(msgs, language)
         if not symbols:
@@ -17047,11 +17102,18 @@ attach_brief_advisory(
             return [(wf_unit, wf_cand)]
 
         # C1b derived prototype: if the symbol's DEFINITION exists in a
-        # side, derive its forward declaration (redis-0013's class)
+        # side, derive its forward declaration (redis-0013's class).
+        # TRIAL-R41 fix 5: never for a TYPE (no prototype declares one),
+        # and the definition must be the function NAMED by the symbol —
+        # `sqlite3_ckpt` matched `int sqlite3_ckpt_step(sqlite3_ckpt *p){`
+        _type_syms = _type_diagnostic_symbols(msgs)
         for symbol in symbols[:3]:
+            if symbol in _type_syms:
+                continue
+            _named = re.compile(rf"\b{re.escape(symbol)}\s*\(")
             for side_name in ("current", "replayed"):
                 for ln in (sides.get(side_name) or "").split("\n"):
-                    if symbol in ln and ln.strip().endswith("{"):
+                    if _named.search(ln) and ln.strip().endswith("{"):
                         proto = None
                         from capybase.verification import (
                             derive_prototype as _dp,
@@ -17554,6 +17616,16 @@ attach_brief_advisory(
                     sym = self._try_symbol_injection_repair(
                         path, original, accepted, failures, max(0, fault_idx))
                     if sym is not None:
+                        # TRIAL-R41 fix 5: what a worsening inject reverts to
+                        _pend = getattr(self, "_pending_inject_outcome", None)
+                        if _pend is not None and _pend.get("path") == path:
+                            _lf = (getattr(self, "_wf_last_features", None)
+                                   or {}).get(path) or {}
+                            _pend.update(
+                                pre_accepted=list(accepted), tried=_tried,
+                                tried_key=f"symbol_inject:{_sig}",
+                                pre_count=_lf.get("build_error_count"),
+                                pre_tool=_lf.get("syntax_tool"))
                         return sym
                     _tried.add(f"symbol_inject:{_sig}")
             else:
@@ -23138,8 +23210,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 # draw 2+ = the reduced-context variant (halved budget, the
                 # trimmer drops augmentation). needs_human terminates only
                 # when every enrolled format has been tried.
-                _recovery_strategy = (
-                    "reduced_context" if recovery_retry_count >= 2 else "reframe")
+                _recovery_strategy = _recovery_strategy_for(
+                    recovery_retry_count, prev_candidate)
                 candidates = self.resolution_engine.propose_recovery(
                     unit, context, failures=failures,
                     prev_candidate=prev_candidate,
@@ -27961,6 +28033,7 @@ attach_brief_advisory(prompt, _brief, _window)
         buffer: str,
         *,
         wall_deadline: float | None = None,
+        accepted: list | None = None,
     ):
         """Pristine-side repair rung for a compile-failed spliced buffer.
 
@@ -28015,6 +28088,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # compares both sides against a failed splice.
             return None
         verified: list[tuple[str, str, object]] = []
+        _side_failures: dict[str, list[str]] = {}
         import time as _probe_time
 
         # RR29-08: the restore contract holds on EXCEPTION exits —
@@ -28064,6 +28138,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 "whole_side_probe", _probe_payload,
                 step_index=self.step, path=path,
             )
+            if not val.passed:
+                _side_failures[side] = [
+                    str(f.message) for f in val.hard_failures]
             if val.passed:
                 if getattr(val, "resolved_text", None) is not None:
                     # R1 (s22): repaired ≠ pristine — decline the side.
@@ -28099,6 +28176,26 @@ attach_brief_advisory(prompt, _brief, _window)
                 _restore_spliced, self.journal,
                 "whole_side_repair_declined",
                 {"reason": "no_side_verifies"}, self.step, path)
+            # TRIAL-R41 fix 4: both pristine sides fail IDENTICALLY, every
+            # error outside this file — the gate measures the tree, not
+            # the merge (sqlite-0080: wal.h's unknown sqlite3_ckpt for
+            # every text). Later validations of the path ignore exactly
+            # those errors (dead_gate); the spliced merge passes when it
+            # adds none of its own.
+            from capybase import dead_gate as _dg
+            _dead = _dg.detect(path, _side_failures)
+            if _dead and accepted is not None:
+                _dg.install(self, path, _dead)
+                _reval = self.verification.verify_file(
+                    path, language, original, [],
+                    repo_root=str(self.git.repo), whole_text=buffer)
+                self.journal.emit(
+                    "dead_build_gate",
+                    {"errors": sorted(_dead)[:5], "n_errors": len(_dead),
+                     "merge_passes": bool(_reval.passed)},
+                    step_index=self.step, path=path)
+                if _reval.passed:
+                    return accepted, buffer, _reval
             return None
         choice: str | None = None
         via: str | None = None
@@ -28594,9 +28691,23 @@ attach_brief_advisory(prompt, _brief, _window)
 
         loser = "replayed" if winner == "current" else "current"
         try:
+            # TRIAL-R41 fix 1: the evidence reads the winner's TREE (the
+            # files its text declares or it added) — code it MOVED
+            # (tikv-0015's scheduler.rs) is not absent work
+            from capybase.subsumption_evidence import (
+                classify_loser_delta, gather_winner_tree)
+            try:
+                _tree = gather_winner_tree(
+                    self.git.repo, path, language, winner,
+                    sides.get(winner, ""))
+            except Exception:  # noqa: BLE001 — evidence is advisory
+                _tree = {}
+            _delta = classify_loser_delta(
+                sides.get(winner, ""), sides.get(loser, ""), base_text,
+                tree=_tree, language=language, path=path)
             prompt = _subsumption_adjudication_prompt(
                 path, language, base_text, winner,
-                sides.get(winner, ""), sides.get(loser, ""))
+                sides.get(winner, ""), sides.get(loser, ""), delta=_delta)
             # Decision prompts bill a large hidden pre-fill against the
             # completion budget on the local server (742-802 tokens measured
             # for a one-sentence JSON on a 5K-char prompt, scaling up with
@@ -28649,6 +28760,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     {"v": s["verdict"], "c": s["confidence"]} for s in samples
                 ],
                 "agreement": agreement,
+                "evidence": {**_delta.summary(), "tree": sorted(_tree)[:6]},
             }
         except Exception as exc:  # noqa: BLE001 — adjudication is advisory
             self.journal.emit(

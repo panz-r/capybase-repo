@@ -1421,17 +1421,37 @@ def _referenced_symbols(text: str, language: str) -> list[str]:
     return structural.referenced_symbols(text, language)
 
 
+_ENGINE_FAILURE_WORDS = {
+    "truncated": "no usable answer — the response was cut off at the "
+                 "length limit (finish_reason=length)",
+    "empty": "no usable answer — the response was empty",
+    "parse_failed": "no usable answer — the response did not parse",
+}
+
+
 class NeedsHumanValidator:
     name = "needs_human"
 
     def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
         nh = bool(ctx.candidate.needs_human)
+        # TRIAL-R41 fix 12: the engine stamps needs_human on its own
+        # failed candidates (truncated / empty / unparseable output) —
+        # three of tikv-0015's four "model self-reported needs_human"
+        # rejections were length truncations the model never reported
+        kind = getattr(ctx.candidate, "failure_kind", "") or ""
+        message = (_ENGINE_FAILURE_WORDS.get(
+                       kind, "model self-reported needs_human=true")
+                   if nh else "model did not request human")
         return VerificationCheckResult(
             name=self.name,
             passed=not nh,
             severity="error",
-            message="model self-reported needs_human=true" if nh else "model did not request human",
-            features={"model_needs_human": nh},
+            message=message,
+            # the routing feature keeps its meaning (recovery and the
+            # strict modes key on it); only the words change
+            features={"model_needs_human": nh,
+                      "engine_failure": kind if nh and kind in
+                      _ENGINE_FAILURE_WORDS else ""},
         )
 
 
@@ -8616,6 +8636,70 @@ def _infer_rust_edition(repo_root: str, path: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: TRIAL-R41 fix 6: cargo failures that stop BEFORE a single line compiles
+#: (resolution, fetch, manifest, cache state) — the harness's
+#: _PROBE_ENVIRONMENTAL_PATTERNS vocabulary minus the over-broad "network"
+_CARGO_PRECOMPILE_FATAL_MARKERS = (
+    "failed to get ", "failed to fetch", "no matching package named",
+    "registry error", "does not have a lock file", "failed to download",
+    "failed to select a version", "failed to parse manifest",
+    "failed to load source for dependency", "failed to verify the checksum",
+    "unable to get packages", "needs to be updated but --offline",
+)
+
+
+def _cargo_precompile_fatals(diags) -> "set[str] | None":
+    """The error messages when EVERY error is a pre-compile fatal (cargo
+    never reached rustc), else None."""
+    msgs = [str(getattr(d, "message", "") or "").splitlines()[0]
+            for d in (getattr(diags, "errors", None) or [])
+            if str(getattr(d, "message", "") or "").strip()]
+    if not msgs or not all(any(m in msg for m in
+                               _CARGO_PRECOMPILE_FATAL_MARKERS)
+                           for msg in msgs):
+        return None
+    return set(msgs)
+
+
+def _rust_parse_floor(source: str, repo_root: str,
+                      path: str) -> "tuple[bool | None, str]":
+    """TRIAL-R41 fix 6: a dependency-free PARSE of a Rust file when cargo
+    cannot compile (tikv-0015 shipped a match arm spliced inside a struct
+    while both cargo runs died fetching a yanked crate). rustfmt on stdin
+    parses without following ``mod x;`` children or resolving a single
+    name; it runs from a neutral directory (a repo's rustfmt.toml must not
+    fail valid code). The declared edition first, then the others — any
+    edition parsing passes (``try!`` dies under 2018+, ``async fn`` under
+    2015: edition rules are compile concerns, the floor catches garbage).
+    ``(None, why)`` when rustfmt is unavailable or did not run."""
+    try:
+        from capybase.adapters.lsp import _resolve
+        rustfmt = _resolve("rustfmt")
+    except Exception:  # noqa: BLE001
+        rustfmt = shutil.which("rustfmt")
+    if not rustfmt:
+        return None, "rustfmt not available"
+    declared = _infer_rust_edition(repo_root, path)
+    editions = [declared] + [e for e in ("2015", "2018", "2021")
+                             if e != declared]
+    first = ""
+    for ed in editions:
+        try:
+            r = subprocess.run(
+                [rustfmt, "--emit", "stdout", "--edition", ed],
+                input=source, capture_output=True, text=True, timeout=120,
+                cwd=tempfile.gettempdir())
+        except (OSError, subprocess.SubprocessError):
+            return None, "rustfmt did not run"
+        if r.returncode == 0:
+            return True, ""
+        if not first:
+            first = next((ln for ln in (r.stderr or "").splitlines()
+                          if ln.startswith("error")),
+                         (r.stderr or "").strip()[:200])
+    return False, first[:200]
+
+
 class VerificationEngine:
     def __init__(self, validators: list[Validator], config: ValidationConfig) -> None:
         self.validators = validators
@@ -9767,6 +9851,14 @@ class VerificationEngine:
                                         # parseable line later. If ALL error lines
                                         # are unparseable, we fall through to the
                                         # conservative fallback below.
+                                    # TRIAL-R41 fix 5: the build's full error
+                                    # count — the hard failure carries only the
+                                    # first error, so a repair that ADDED errors
+                                    # below it read as unchanged (sqlite-0080's
+                                    # injected prototypes)
+                                    features["build_error_count"] = (
+                                        len(set(real_errors))
+                                        + len(set(sibling_errors)))
                                     if real_errors:
                                         # Genuine error in the conflict file → hard fail.
                                         msg = real_errors[0]
@@ -10493,6 +10585,35 @@ class VerificationEngine:
             features.pop("syntax_passed", None)
             features["syntax_outcome"] = "unknown"
             return False, None
+        # TRIAL-R41 fix 6: both runs died BEFORE compiling (tikv-0015:
+        # "failed to download uuid v0.1.18" on baseline and candidate
+        # alike) and the candidate added no fatal of its own — the
+        # message delta is empty, but nothing was compiled: UNKNOWN, never
+        # a pass. The parse floor still catches structural garbage.
+        _fatal_after = _cargo_precompile_fatals(after)
+        _fatal_base = _cargo_precompile_fatals(baseline)
+        if (_fatal_after is not None and _fatal_base is not None
+                and _fatal_after <= _fatal_base):
+            features["syntax_checked"] = False
+            features.pop("syntax_passed", None)
+            features["syntax_outcome"] = "unknown"
+            features["syntax_tool"] = "cargo"
+            features["cargo_precompile_fatal"] = sorted(_fatal_after)[0][:160]
+            _floor_ok, _floor_msg = _rust_parse_floor(whole, repo_root, path)
+            features["parse_floor"] = (
+                "pass" if _floor_ok else "unavailable" if _floor_ok is None
+                else "fail")
+            if _floor_ok is False:
+                features["syntax_checked"] = True
+                features["syntax_passed"] = False
+                features.pop("syntax_outcome", None)
+                hard.append(VerificationFailure(
+                    validator="syntax", severity="error",
+                    message=(f"rust parse floor (cargo could not compile: "
+                             f"{features['cargo_precompile_fatal'][:80]}): "
+                             f"{_floor_msg}"),
+                    detail={"source": "parse_floor"}))
+            return True, None
         features["syntax_checked"] = True
         # New errors = after errors absent from the baseline, via the shared
         # no-worse-than-before delta. Pass the Diagnostics (not just

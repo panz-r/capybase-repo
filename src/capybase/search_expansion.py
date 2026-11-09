@@ -107,6 +107,37 @@ _RET_TYPE_CHUNK = (r"[A-Za-z_][\w:<>,*&]*(?:[\s*&]+[A-Za-z_]"
                    r"[\w:<>,*&]*)*[\s*&]+")
 
 
+def _conflict_interior(lines: list[str]) -> list[bool]:
+    """Per line: inside a COMPLETE conflict-marker block (``<<<<<<<`` …
+    ``=======`` … ``>>>>>>>``, an optional ``|||||||`` base section) —
+    markers included. An unterminated or separator-less block is not a
+    conflict (a file that merely mentions the markers keeps its lines)."""
+    out = [False] * len(lines)
+    if not any(l.startswith("<<<<<<<") for l in lines):
+        return out
+    i = 0
+    n = len(lines)
+    while i < n:
+        if lines[i].startswith("<<<<<<<") and lines[i][7:8] in ("", " "):
+            sep = end = None
+            for j in range(i + 1, n):
+                if lines[j].startswith("<<<<<<<"):
+                    break
+                if sep is None and lines[j].rstrip() == "=======":
+                    sep = j
+                elif (sep is not None and lines[j].startswith(">>>>>>>")
+                        and lines[j][7:8] in ("", " ")):
+                    end = j
+                    break
+            if end is not None:
+                for k in range(i, end + 1):
+                    out[k] = True
+                i = end + 1
+                continue
+        i += 1
+    return out
+
+
 class SearchExpander:
     """Deterministic repo scanning behind the bounded strategies."""
 
@@ -142,7 +173,15 @@ class SearchExpander:
             # splitlines() also breaks on \x0c/\x85/\u2028, so a form
             # feed above a definition shifted EVERY anchor line and
             # the windows read the wrong region.
-            for lineno, line in enumerate(text.split("\n"), start=1):
+            lines = text.split("\n")
+            inside = _conflict_interior(lines)
+            for lineno, line in enumerate(lines, start=1):
+                # TRIAL-R41 fix 9: a conflicted file's marker interiors
+                # are side TEXTS, not code that exists — tikv-0015's
+                # "exec_scan unchanged (defined at mod.rs:148)" was the
+                # diff3 base section of the very conflict
+                if inside[lineno - 1]:
+                    continue
                 if rx.search(line):
                     # RR37-33: the RAW line rides out — the third
                     # exclusion clause is documented column-0 and was

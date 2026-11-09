@@ -385,20 +385,34 @@ def _try_whole_file_portfolio(
     # era-coherent side-take. A DECISIVE vote against the winner now
     # demands double the coverage margin; the vote is evidence the
     # consumer reads, never a veto (a decisive margin still wins).
-    if (_era_vote_conflicts(era_vote, _side)
-            and _ic < _ic_per + 0.10 and not force):
-        if journal:
-            journal.emit(
-                "whole_file_portfolio_era_decline",
-                {"path": path,
-                 "winning_side": _side,
-                 "era_vote": era_vote.get("vote"),
-                 "ic_whole_file": round(_ic, 4),
-                 "ic_per_unit": round(_ic_per, 4),
-                 "required_margin": 0.10},
-                step_index=step_index, path=path,
-            )
-        return None
+    # TRIAL-R41 fix 2: EXCEPT in the mid-band, where a LOPSIDED vote is
+    # a veto. sqlite-0080: one side's rewrite (churn 3.25x) restructured
+    # the file, the auto-merged regions voted 55-0 for it, and the
+    # per-unit merge followed that era — then this seat swapped every
+    # unit to the stale side on coverage 0.973 vs 0.444 (the metric
+    # mis-scores rewrites, the asymmetric band's own caveat above),
+    # leaving the rewrite's out-of-region uses of its new struct
+    # undeclared. Coverage cannot see that; the era vote did.
+    if _era_vote_conflicts(era_vote, _side) and not force:
+        from capybase.era_votes import _era_vote_decisive
+        from capybase.merge_intent import midband_subsumption_gates
+
+        _veto = (_era_vote_decisive(era_vote) and midband_subsumption_gates(
+            _base_full, _cur_full, _rep_full)["in_band"])
+        if _veto or _ic < _ic_per + 0.10:
+            if journal:
+                journal.emit(
+                    "whole_file_portfolio_era_decline",
+                    {"path": path,
+                     "winning_side": _side,
+                     "era_vote": era_vote.get("vote"),
+                     "ic_whole_file": round(_ic, 4),
+                     "ic_per_unit": round(_ic_per, 4),
+                     "required_margin": 0.10,
+                     "veto": "decisive_midband" if _veto else ""},
+                    step_index=step_index, path=path,
+                )
+            return None
     if retain_choice_points and journal is not None:
         # the retention NEVER blocks the merge (the
         # telemetry-never-blocks law)

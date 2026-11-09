@@ -921,6 +921,30 @@ def _sibling_spans(unit: ConflictUnit) -> list[tuple[int, int]]:
     return out
 
 
+_RUST_PRELUDE = frozenset("""
+Option Some None Result Ok Err Vec String Box Rc Arc Cell RefCell Self
+ToString ToOwned Into From TryInto TryFrom AsRef AsMut Iterator
+IntoIterator Extend Default Clone Copy Send Sync Sized Drop Fn FnMut
+FnOnce PartialEq Eq PartialOrd Ord Hash Debug Display HashMap HashSet
+BTreeMap BTreeSet VecDeque u8 u16 u32 u64 u128 usize i8 i16 i32 i64
+i128 isize f32 f64 bool char str
+""".split())
+_C_PRELUDE = frozenset("""
+NULL size_t ssize_t int8_t int16_t int32_t int64_t uint8_t uint16_t
+uint32_t uint64_t uintptr_t intptr_t bool true false printf fprintf
+sprintf snprintf malloc calloc realloc free memcpy memset memcmp strlen
+strcmp strncmp strcpy assert std string vector map unique_ptr
+shared_ptr make_unique make_shared nullptr
+""".split())
+#: TRIAL-R41 fix 11: names the language provides — never a repo dependency
+_PRELUDE_NAMES = {
+    "rust": _RUST_PRELUDE,
+    "c": _C_PRELUDE, "cpp": _C_PRELUDE, "c++": _C_PRELUDE,
+    "python": frozenset(dir(__builtins__) if isinstance(__builtins__, dict)
+                        is False else __builtins__.keys()),
+}
+
+
 def _slice_dependencies(unit: ConflictUnit, builder: "ResolveContextBuilder") -> list:
     """Resolve cross-repo definitions of symbols the conflict references.
 
@@ -967,7 +991,10 @@ def _slice_dependencies(unit: ConflictUnit, builder: "ResolveContextBuilder") ->
     # filter to non-trivial identifiers. The enclosing signature looks like
     # "def greet():" / "fn foo() -> Bar" — take the bare name after the keyword.
     own_name = _enclosing_name(unit)
-    keep = [n for n in names if n != own_name]
+    # TRIAL-R41 fix 11: prelude/builtin names are never repo
+    # dependencies (tikv-0015 sliced definitions for `Vec` and `Some`)
+    prelude = _PRELUDE_NAMES.get((lang or "").lower(), frozenset())
+    keep = [n for n in names if n != own_name and n not in prelude]
     if not keep:
         return []
     # Resolve the search globs relative to the repo root when known, so the
@@ -981,7 +1008,8 @@ def _slice_dependencies(unit: ConflictUnit, builder: "ResolveContextBuilder") ->
             for g in globs
         ]
     try:
-        snippets = structural.find_symbol_definitions(keep, globs, lang, max_per=1)
+        snippets = structural.find_symbol_definitions(
+            keep, globs, lang, max_per=1, items_only=True)
     except Exception:  # noqa: BLE001
         return []
     out = []
