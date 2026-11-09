@@ -158,10 +158,41 @@ def test_rr41_29_torn_path_event_survives_every_reader(tmp_path):
                 "scripts/extract_golden_path.py"):
         src = (REPO / rel).read_text()
         assert "journal_lines(" in src, rel
-        # the splitlines axis is gone from the JOURNAL reads (other
-        # text reads may keep it)
-        assert ".splitlines()" not in src.split(
-            "journal_lines(")[0] or True
+        # RR42-23: the splitlines axis is gone from the FILE reads —
+        # tightened from the defused whole-file check (`... or True`, the
+        # suite's second): `.splitlines()` stays legal on prose (a
+        # __doc__, a stored prompt), never on a read's text, direct or
+        # through a variable assigned from one
+        assert _file_read_splitlines(src) == [], rel
+    # the sweep law is load-bearing: a planted journal read fails it
+    planted = ("def f(jp):\n    text = jp.read_text(encoding='utf-8')\n"
+               "    for line in text.splitlines():\n        pass\n")
+    assert _file_read_splitlines(planted) == [
+        "for line in text.splitlines():"]
+    assert _file_read_splitlines(
+        "for ln in Path(p).read_text().splitlines(): pass\n")
+    assert _file_read_splitlines(
+        "ap = Parser(description=__doc__.splitlines()[0])\n") == []
+
+
+_FILE_READ = r"(?:read_text\(|\.read\(\)|read_journal_text\(|read_bytes\()"
+
+
+def _file_read_splitlines(src: str) -> list[str]:
+    """RR42-23: the `.splitlines()` calls whose receiver is a FILE READ —
+    `x.read_text().splitlines()` directly, or `name.splitlines()` where
+    `name` is assigned from a read anywhere in the source."""
+    import re
+    read_vars = set(re.findall(rf"^\s*(\w+)\s*=.*{_FILE_READ}", src, re.M))
+    hits = []
+    for ln in src.split("\n"):
+        if ".splitlines(" not in ln:
+            continue
+        if re.search(rf"{_FILE_READ}[^\n]*?\.splitlines\(", ln) or any(
+                re.search(rf"\b{re.escape(v)}\s*\.splitlines\(", ln)
+                for v in read_vars):
+            hits.append(ln.strip())
+    return hits
 
 
 # ---------------------------------------------------------------------------
