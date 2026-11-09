@@ -83,3 +83,55 @@ def test_review1_block_comments_span_lines_and_lex_before_quotes():
         "void g() {\n    /* wouldn't */ scheduler_state = 'xyzw';\n}\n",
         "void g() {\n}\n", language="c", path="g.c")
     assert d.adopted == [] and len(d.absent) == 1, d
+
+
+# ---------------------------------------------------------------------------
+# Review 2: the SBCR skeleton filler reads git's labeled markers (RF-871)
+# ---------------------------------------------------------------------------
+
+_FORGED_BASE = "keep1\n<<<<<<< example\nkeep2\nkeep3\n"
+
+
+def _forged_unit():
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    return ConflictUnit(
+        session_id="s", step_index=0, path="doc.txt", unit_id="doc.txt:1:0",
+        language=None, original_worktree_text=_FORGED_BASE,
+        base=ConflictSide(label="BASE", text=_FORGED_BASE),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text=_FORGED_BASE.replace(
+                                 "keep3", "OURS line\nkeep3")),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text=_FORGED_BASE.replace(
+                                  "keep3", "THEIRS line\nkeep3")),
+        structural_metadata={})
+
+
+def test_review2_marker_shaped_content_survives_the_combination_search():
+    # RR42-02's labeled parser reads this add/add block correctly; the
+    # filler's SHAPE walk then opened a region at the content line
+    # `<<<<<<< example` and swallowed `keep2` up to git's real closer —
+    # HEAD returned 'keep1\nOURS line\nTHEIRS line\nkeep3\n' (pre-RR42-02
+    # the same input declined)
+    from capybase.sbcr import resolve_by_combination_search
+    r = resolve_by_combination_search(_forged_unit(), seed=1)
+    assert r.text is not None, r
+    lines = r.text.split("\n")
+    assert lines[:3] == ["keep1", "<<<<<<< example", "keep2"], r.text
+    assert lines[-2:] == ["keep3", ""], r.text
+    assert sorted(lines[3:5]) == ["OURS line", "THEIRS line"], r.text
+
+
+def test_review2_labeled_fill_contract():
+    from capybase.sbcr import _fill_skeleton
+    labels = ("capy-ours-n", "capy-base-n", "capy-theirs-n")
+    block = ("<<<<<<< capy-ours-n\no\n||||||| capy-base-n\n=======\n"
+             "t\n>>>>>>> capy-theirs-n\n")
+    skel = "a\n<<<<<<< example\nb\n" + block + "c\n"
+    # git's own block is filled; the forged opener and `b` are content
+    assert _fill_skeleton(skel, ["F"], labels) == \
+        "a\n<<<<<<< example\nb\nF\nc\n"
+    # RR16-30's leak law, by label: an unfilled git block still declines
+    assert _fill_skeleton(skel + block, ["F"], labels) is None
+    # and a surplus fill still declines
+    assert _fill_skeleton(skel, ["F", "G"], labels) is None

@@ -780,7 +780,7 @@ def test_rr37_02_clean_merge_with_a_literal_marker_block_is_clean():
     cur = base.replace("intro", "intro changed")
     rep = base.replace("end\n", "end changed\n")
     assert merge_file_diff3(base, cur, rep) == []      # the sibling
-    blocks, merged = merge_file_diff3_with_skeleton(base, cur, rep)
+    blocks, merged, _labels = merge_file_diff3_with_skeleton(base, cur, rep)
     assert blocks == []                                # pre-fix: phantom
     assert "<<<<<<< ours\nmine\n=======\ntheirs\n>>>>>>> theirs" in merged
 

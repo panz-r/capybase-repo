@@ -93,7 +93,8 @@ def _search_blocks(
     return [line for block in res for line in block], score
 
 
-def _fill_skeleton(skeleton: str, fills: list[str]) -> str | None:
+def _fill_skeleton(skeleton: str, fills: list[str],
+                   labels: tuple[str, str, str] | None = None) -> str | None:
     """Replace the skeleton's conflict blocks with resolutions, in order.
 
     Everything outside the ``<<<<<<< … >>>>>>>`` regions — the clean merge
@@ -108,15 +109,31 @@ def _fill_skeleton(skeleton: str, fills: list[str]) -> str | None:
     NOT a decline trigger: every real leak retains its region
     delimiters (``<<<<<<<``/``|||||||``/``>>>>>>>``), while a lone
     ``=======`` line is legitimate content (markdown setext, RST
-    underlines) that the fills may lawfully carry."""
+    underlines) that the fills may lawfully carry.
+
+    With ``labels`` (the run's nonce labels — the production path) only
+    git's OWN labeled marker lines open, close or leak (RF-871, the
+    parser's law): a marker-SHAPED content line in the clean merge is
+    content. The shape walk opened a region at such a line and swallowed
+    every clean line up to git's real closer, under an alignment check
+    that still passed."""
     from capybase.adapters.parsers import is_marker_line
+    if labels is not None:
+        own = {f"<<<<<<< {labels[0]}": "<<<<<<<",
+               f"||||||| {labels[1]}": "|||||||",
+               f">>>>>>> {labels[2]}": ">>>>>>>"}
+
+        def marker(line: str) -> str | None:
+            return own.get(line.rstrip("\r"))
+    else:
+        marker = is_marker_line
     lines = skeleton.split("\n")
     out: list[str] = []
     i = 0
     k = 0
     while i < len(lines):
-        if is_marker_line(lines[i]) == "<<<<<<<" and k < len(fills):
-            while i < len(lines) and is_marker_line(lines[i]) != ">>>>>>>":
+        if marker(lines[i]) == "<<<<<<<" and k < len(fills):
+            while i < len(lines) and marker(lines[i]) != ">>>>>>>":
                 i += 1
             i += 1  # past >>>>>>>
             out.extend(fills[k].split("\n"))
@@ -125,7 +142,7 @@ def _fill_skeleton(skeleton: str, fills: list[str]) -> str | None:
             out.append(lines[i])
             i += 1
     if k != len(fills) or any(
-            is_marker_line(ln) in ("<<<<<<<", "|||||||", ">>>>>>>")
+            marker(ln) in ("<<<<<<<", "|||||||", ">>>>>>>")
             for ln in out):
         return None
     return "\n".join(out)
@@ -481,7 +498,7 @@ def _refined_block_search(
         unit.replayed.text or "")
     if result is None:
         return None
-    blocks, skeleton = result
+    blocks, skeleton, labels = result
     # RR24-11: defense at the consumer too — `not blocks` must mean
     # a parsed EMPTY conflict list (the clean-merge-at-git's-own-
     # alignment verdict), never an unparseable stream smuggled in
@@ -517,7 +534,7 @@ def _refined_block_search(
             return None  # below floor — leave the unit to the raw path
         worst = min(worst, best_fit)
         fills.append("\n".join(best))
-    filled = _fill_skeleton(skeleton, fills)
+    filled = _fill_skeleton(skeleton, fills, labels)
     if filled is None:
         # RR16-30: skeleton/fills misalignment — marker leakage or a
         # dropped fill. Decline to the raw path rather than splice raw

@@ -720,10 +720,12 @@ def test_rr24_11_a_truncated_stream_is_never_a_clean_merge():
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
                             text="theirs\n"),
     )
+    # (the 3-tuple shape since the RR42 review pass: the run's nonce
+    # labels ride along for the skeleton filler; the smuggle is the same)
     with patch.object(
             git_diff3, "merge_file_diff3_with_skeleton",
             return_value=(None, truncated.decode(
-                "utf-8", "surrogateescape"))):
+                "utf-8", "surrogateescape"), None)):
         out = _refined_block_search(
             unit, floor=0.0, max_iterations=1, stagnation_limit=1,
             max_time=1.0, seed=0)

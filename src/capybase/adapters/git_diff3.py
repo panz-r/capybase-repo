@@ -173,7 +173,7 @@ def merge_file_diff3_with_skeleton(
     theirs_text: str,
     *,
     diff_algorithm: str | None = None,
-) -> tuple[list[Diff3Block], str] | None:
+) -> tuple[list[Diff3Block], str, tuple[str, str, str]] | None:
     """Like :func:`merge_file_diff3` but also returns the merged skeleton.
 
     The skeleton is ``git merge-file --diff3 -p``'s full output — the clean
@@ -181,7 +181,10 @@ def merge_file_diff3_with_skeleton(
     marker region with a resolution and keeping everything else yields a
     splice-compatible full-region text (the SBCR refined search's
     reconstruction path). Same return contract otherwise: ``None`` on git
-    failure; ``([], merged)`` when the sides merge cleanly.
+    failure; ``([], merged, labels)`` when the sides merge cleanly. The
+    run's nonce ``labels`` ride along so a consumer that re-walks the
+    skeleton recognizes git's own markers by label, as the parser does —
+    a marker-SHAPED content line in the clean merge is content.
     """
     algorithm = _validated_algorithm(diff_algorithm)
     run = _run_merge_file(base_text, ours_text, theirs_text, algorithm)
@@ -194,7 +197,7 @@ def merge_file_diff3_with_skeleton(
         # re-parsing the clean output read the example as a phantom
         # add/add conflict and combination search shipped the merge with
         # the example's marker lines DELETED.
-        return [], stdout_text
+        return [], stdout_text, labels
     # RR24-11: a truncated stream parses to None — the contract is
     # None-for-failure, never (None, text): the SBCR consumer's
     # `if result is None` guard missed the 2-tuple, `not blocks` on the
@@ -204,7 +207,7 @@ def merge_file_diff3_with_skeleton(
                                    sides=(base_text, theirs_text)), rc)
     if parsed is None:
         return None
-    return parsed, stdout_text
+    return parsed, stdout_text, labels
 
 
 def _counted(parsed: list[Diff3Block] | None,
