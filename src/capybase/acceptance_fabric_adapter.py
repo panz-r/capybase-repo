@@ -88,6 +88,29 @@ def _unit_id(outcome) -> str:
                or getattr(outcome, "unit_id", "") or "?")
 
 
+def _digest12(text: str) -> str:
+    import hashlib
+    return hashlib.sha256(
+        text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
+
+
+def _oracle_record_id(step, unit_id, oe, outcome) -> str:
+    """THE PASS-IDENTITY LAW, complete (RR42-09, RF-872): (step, unit,
+    oracle, TOOL fingerprint, CANDIDATE content). The tool rode as a
+    24-char PREFIX of the raw version string — two tools sharing it
+    (python-3.11.4-64bit-build-AAA/-BBB) minted one id, and the
+    fabric's first-wins duplicate law silently discarded the REFUTING
+    run: fabric A over a legacy STOP. Both now ride as content digests
+    (repair_fabric_adapter's own law: a re-verification of MUTATED
+    content is a new pass). The substrate's duplicate law itself is
+    pinned and stands — an identical observation twice is replay."""
+    text = getattr(getattr(outcome, "accepted", None),
+                   "resolved_text", None) or ""
+    return (f"oracle:{step}:{unit_id}:{oe.oracle}:"
+            f"{_digest12(oe.tool or 'unversioned')}:"
+            f"{_digest12(str(text))}")
+
+
 def adapt_acceptance(outcomes, *, step: int, candidate_ref,
                      recorder=None, tests_passed=None) -> tuple:
     """One step's acceptance evidence as fabric acts.
@@ -120,15 +143,20 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
             evidence_class=CLASS_DIRECT_OBSERVATION,
             independence_group=f"unit-class:{step}:{ev.unit_id}",
             raw_details={"deterministic": ev.deterministic,
-                         "safety": ev.safety}), claims=[key])
+                         "safety": ev.safety,
+                         # RR42-03: whether a marker check ever ran —
+                         # a tier-A INPUT (context), never evidence:
+                         # the missing face records nothing, the tier
+                         # step reads it (legacy RR28-14's B cap)
+                         "markers_oracle_ran": not ev.markers_missing}),
+            claims=[key])
         # the oracle envelope: pass -> PROOF, fail -> PROOF
         # CONTRADICT, unknown -> NOTHING (absence never records)
         for oe in evidence_envelope(o):
             if oe.outcome not in ("pass", "fail"):
                 continue
             fab.observe(EvidenceRecord(
-                id=(f"oracle:{step}:{ev.unit_id}:{oe.oracle}:"
-                    f"{(oe.tool or 'unversioned')[:24]}"),
+                id=_oracle_record_id(step, ev.unit_id, oe, o),
                 producer=f"validator/{oe.oracle}",
                 producer_version="s27",
                 subjects=(uref,),
@@ -262,6 +290,13 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
             details = getattr(class_rec, "raw_details", None) or {}
             if not (details.get("deterministic")
                     and details.get("safety") in ("exact", "structural")):
+                tier_a = False
+                break
+            # RR42-03: legacy RR28-14 caps a unit no marker check ever
+            # saw at B ("marker oracle missing"); the fabric read A from
+            # a passing syntax proof alone — fabric above legacy, the
+            # RR24-23/RR33-03 direction. An absent key reads NOT ran.
+            if details.get("markers_oracle_ran") is not True:
                 tier_a = False
                 break
         if tier_a:

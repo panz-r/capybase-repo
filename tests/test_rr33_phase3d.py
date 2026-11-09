@@ -40,12 +40,14 @@ def test_rr33_24_a_teardown_raise_never_re_journals(tmp_path, monkeypatch):
         raise OSError("teardown boom")
 
     monkeypatch.setattr(sb, "_git", _raising_git)
-    try:
-        close_speculative_branch(tmp_path, j, b)
-        raised = False
-    except OSError:
-        raised = True
-    assert raised                        # the teardown raise escapes
+    # MOVED LAW (RR42-06): a teardown git raise is now REPORTED, never
+    # raised (the close docstring's own contract — the escaping raise
+    # used to skip the rmtree belt, the prune and the ref deletion);
+    # RR33-24's law is carried intact: closed True over the landed
+    # event, exactly one charge, the belt retry refused.
+    rep = close_speculative_branch(tmp_path, j, b)
+    assert rep["ref_deleted"] is False   # the raising leg is reported
+    assert not (tmp_path / "wt").exists()  # the belt still ran
     assert b.closed is True              # pre-fix: False over a LANDED event
     assert j.events == ["discarded"]     # exactly one charge
     # the belt retry hits the guard — no re-journal

@@ -44,9 +44,12 @@ class DriftReport:
     ``mechanism`` is the coarse resolution class of the step's accepted
     outcomes: ``"deterministic"`` (verbatim/structural replay — drift
     impossible by construction), ``"llm"`` (model-produced), ``"mixed"``
-    (some of each), or ``"none"`` (no accepted outcomes — an escalated
+    (some of each), ``"none"`` (no accepted outcomes — an escalated
     observation; RR33-31's fourth value, advisory-gated with
-    deterministic and never in ``pre_existing``).
+    deterministic and never in ``pre_existing``), or ``"unknown"``
+    (RR42-01: an outcome outside the provenance vocabulary — a manual
+    edit, a mechanical transport, a legacy stamp; it fires like
+    ``"llm"`` and never feeds ``pre_existing``).
 
     ``regressed_tests`` are the test node-IDs that passed on the pre-rebase
     baseline but fail after this step's merge — the 0%-FPR behavioral signal.
@@ -129,9 +132,10 @@ class DriftMonitor:
         Returns the :class:`DriftReport` (appended to history), or None when the
         monitor is inactive. The caller journals the report when
         ``report.is_drift`` is True. ``mechanism`` must be one of
-        ``"deterministic"``, ``"llm"``, ``"mixed"``, or ``"none"``
+        ``"deterministic"``, ``"llm"``, ``"mixed"``, ``"none"``
         (RR33-31: an escalated no-outcome step — never fires the
-        advisory and never feeds ``pre_existing``).
+        advisory and never feeds ``pre_existing``), or ``"unknown"``
+        (RR42-01: fires like ``"llm"``, never feeds ``pre_existing``).
         """
         if not self._active:
             return None

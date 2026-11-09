@@ -65,12 +65,19 @@ class Diff3Block:
 
 def _run_merge_file(
     base_text: str, ours_text: str, theirs_text: str, algorithm: str,
-) -> tuple[int, str] | None:
+) -> tuple[int, str, tuple[str, str, str]] | None:
     """RR37-02: ONE runner for both merge-file twins — the temp files,
     RR17-46's surrogateescape both ways, RR22-33's plumbing_env, and the
     exit-code validation in a single seat (the skeleton twin had missed
-    the env law and the clean-merge verdict). ``(rc, stdout_text)``, or
-    None on any failure the callers treat as git-unavailable."""
+    the env law and the clean-merge verdict). ``(rc, stdout_text,
+    labels)``, or None on any failure the callers treat as
+    git-unavailable. RR42-02: the (ours, base, theirs) marker labels
+    carry a per-run nonce, so the parser recognizes git's own markers by
+    exact label — content cannot forge them."""
+    import secrets
+    nonce = secrets.token_hex(8)
+    labels = (f"capy-ours-{nonce}", f"capy-base-{nonce}",
+              f"capy-theirs-{nonce}")
     try:
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
@@ -100,6 +107,7 @@ def _run_merge_file(
                     "git",
                     "-c", f"diff.algorithm={algorithm}",
                     "merge-file", "--diff3", "-p", "-q",
+                    "-L", labels[0], "-L", labels[1], "-L", labels[2],
                     str(ours_p), str(base_p), str(theirs_p),
                 ],
                 capture_output=True, timeout=30,
@@ -118,7 +126,7 @@ def _run_merge_file(
             # → "clean merge" false positive).
             if proc.returncode < 0 or proc.returncode > 127:
                 return None
-            return proc.returncode, stdout_text
+            return proc.returncode, stdout_text, labels
     except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
             UnicodeError):
         return None
@@ -151,11 +159,12 @@ def merge_file_diff3(
         _validated_algorithm(diff_algorithm))
     if run is None:
         return None
-    rc, stdout_text = run
+    rc, stdout_text, labels = run
     if rc == 0:
         # No conflict — the sides merge cleanly.
         return []
-    return _parse_diff3(stdout_text)
+    return _counted(_parse_diff3(stdout_text, labels=labels,
+                                 sides=(base_text, theirs_text)), rc)
 
 
 def merge_file_diff3_with_skeleton(
@@ -178,7 +187,7 @@ def merge_file_diff3_with_skeleton(
     run = _run_merge_file(base_text, ours_text, theirs_text, algorithm)
     if run is None:
         return None
-    rc, stdout_text = run
+    rc, stdout_text, labels = run
     if rc == 0:
         # RR37-02: git's OWN clean-merge verdict stands — a merge whose
         # CONTENT happens to carry a literal marker block is still clean;
@@ -191,13 +200,95 @@ def merge_file_diff3_with_skeleton(
     # `if result is None` guard missed the 2-tuple, `not blocks` on the
     # None read CLEAN, and the CORRUPT skeleton (unclosed markers)
     # shipped as a 1.0-fitness clean merge into the working tree.
-    parsed = _parse_diff3(stdout_text)
+    parsed = _counted(_parse_diff3(stdout_text, labels=labels,
+                                   sides=(base_text, theirs_text)), rc)
     if parsed is None:
         return None
     return parsed, stdout_text
 
 
-def _parse_diff3(merged: str) -> list[Diff3Block]:
+def _counted(parsed: list[Diff3Block] | None,
+             rc: int) -> list[Diff3Block] | None:
+    """RR42-02: git's exit code IS its conflict count (truncated at
+    127) — a parse that found a different number of blocks read
+    something other than git's markers, and is refused (never a clean
+    ``[]`` on a run git says conflicted)."""
+    if parsed is None:
+        return None
+    if (len(parsed) < 127 if rc >= 127 else len(parsed) != rc):
+        return None
+    return parsed
+
+
+def _contiguous_in(part: list[str], text: str) -> bool:
+    """True when ``part`` is a contiguous run of ``text``'s lines
+    (terminator-blind: RR40-35's trailing-\\r law)."""
+    if not part:
+        return True
+    hay = [ln.rstrip("\r") for ln in text.split("\n")]
+    want = [ln.rstrip("\r") for ln in part]
+    n = len(want)
+    return any(hay[s:s + n] == want for s in range(len(hay) - n + 1))
+
+
+def _parse_labeled_diff3(
+    merged: str, labels: tuple[str, str, str],
+    sides: tuple[str, str] | None,
+) -> list[Diff3Block] | None:
+    """RR42-02: the block grammar read from git's OWN markers.
+
+    The open, base and close markers carry the run's nonce labels, so
+    only an exact-label line transitions — a content line shaped like a
+    marker (an RST underline, a quoted ``>>>>>>>``) is content. The
+    divider is git's one unlabeled marker: the single ``=======`` after
+    the base marker is it; when the base or theirs section itself
+    carries a seven-``=`` line, the divider is the position whose base
+    and theirs parts are each a contiguous run of their side's text,
+    and an unresolvable tie refuses (None — the callers' fall back to
+    the raw sides)."""
+    lab_open = f"<<<<<<< {labels[0]}"
+    lab_base = f"||||||| {labels[1]}"
+    lab_close = f">>>>>>> {labels[2]}"
+    lines = merged.split("\n")
+    blocks: list[Diff3Block] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].rstrip("\r") != lab_open:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and lines[j].rstrip("\r") != lab_close:
+            j += 1
+        if j >= len(lines):
+            return None  # RR20-21: truncated output, never a clean verdict
+        region = lines[i + 1:j]
+        stripped = [ln.rstrip("\r") for ln in region]
+        if stripped.count(lab_base) != 1:
+            return None
+        b = stripped.index(lab_base)
+        after = region[b + 1:]
+        cands = [k for k, ln in enumerate(after) if ln.rstrip("\r") == "======="]
+        if len(cands) > 1 and sides is not None:
+            cands = [k for k in cands
+                     if _contiguous_in(after[:k], sides[0])
+                     and _contiguous_in(after[k + 1:], sides[1])]
+        if len(cands) != 1:
+            return None
+        k = cands[0]
+        blocks.append(Diff3Block(
+            ours="\n".join(region[:b]),
+            base="\n".join(after[:k]),
+            theirs="\n".join(after[k + 1:]),
+        ))
+        i = j + 1
+    return blocks
+
+
+def _parse_diff3(
+    merged: str,
+    labels: tuple[str, str, str] | None = None,
+    sides: tuple[str, str] | None = None,
+) -> list[Diff3Block] | None:
     """Parse ``git merge-file --diff3`` output into conflict blocks.
 
     The format is::
@@ -209,7 +300,14 @@ def _parse_diff3(merged: str) -> list[Diff3Block]:
         =======
         theirs lines
         >>>>>>> file
+
+    With ``labels`` (the runner's nonce labels — every production
+    caller) the grammar is read from git's own markers
+    (:func:`_parse_labeled_diff3`, RR42-02). Without them (hand-built
+    marker text) the shape-classified legacy walk below runs.
     """
+    if labels is not None:
+        return _parse_labeled_diff3(merged, labels, sides)
     blocks: list[Diff3Block] = []
     from capybase.adapters.parsers import is_marker_line
     lines = merged.split("\n")

@@ -74,10 +74,16 @@ def test_rr22_33_merge_file_runs_under_plumbing_env(monkeypatch):
     def fake_run(cmd, **kwargs):
         captured.update(kwargs)
         captured["cmd"] = cmd
+        # MOVED LAW (RR42-02): real git emits the runner's -L labels
+        # on its markers and, under --diff3, the base section; the
+        # parser now reads only git's own labeled markers, so the fake
+        # speaks git's actual output shape.
+        labs = [cmd[k + 1] for k, a in enumerate(cmd) if a == "-L"]
 
         class _P:
             returncode = 1
-            stdout = b"<<<<<<<\nX\n=======\nY\n>>>>>>>\n"
+            stdout = (f"a\n<<<<<<< {labs[0]}\nX\n||||||| {labs[1]}\nb\n"
+                      f"=======\nY\n>>>>>>> {labs[2]}\nc\n").encode()
             stderr = b""
         return _P()
 

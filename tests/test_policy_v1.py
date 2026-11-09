@@ -89,8 +89,14 @@ def test_train_snapshot_over_the_committed_fixture():
     from capybase.policy_v1 import train_snapshot
     roots = [Path(__file__).parent / "fixtures" / "routing"]
     snap, audit = train_snapshot(roots)
-    # RR34-37: the audit names the walls learn() excluded (0 here)
-    assert audit == {"rows": 3, "labeled": 3,
+    # RR34-37: the audit names the walls learn() excluded (0 here).
+    # MOVED LAW (RR42-07): the fixture's two solved attempts carry NO
+    # candidate_accepted events — the fold now labels them unknown
+    # (absence of the acceptance leg is not evidence of no effect;
+    # pre-RR42-07 they were laundered to no_effect), so labeled
+    # counts the one declined row alone. The learner degrades to the
+    # smoothed prior either way (policy_v1's own degrade law).
+    assert audit == {"rows": 3, "labeled": 1,
                      "sessions": 1,
                      "trained_nonfinite_costs": 0,
                      "dataset_unreadable": 0,

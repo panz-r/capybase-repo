@@ -65,9 +65,35 @@ class TestProvenance(Enum):
     SHARED = "shared"
 
 
+#: RR42-10 (RF-875): the per-ecosystem test-path conventions as ONE
+#: table — (ecosystem, name suffixes, directory components). The
+#: hand-maintained tuples grew three times (RR14-22's polyglot _test
+#: family, RF-13's jest/vitest dot legs, RR23-32's exact test/tests
+#: components) and still missed jest/vitest's DEFAULT match —
+#: **/*.{test,spec}.?([mc])[jt]s?(x) and **/__tests__/** — so a
+#: React/TypeScript repo (App.test.tsx, __tests__/) discovered ZERO
+#: tests: never inventoried, never transplant-signaled.
+_JS_TEST_EXTS = ("js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts")
+_TEST_PATH_CONVENTIONS: tuple[tuple[str, tuple[str, ...],
+                                    tuple[str, ...]], ...] = (
+    ("python", ("_test.py",), ("tests", "test")),
+    ("go", ("_test.go",), ()),
+    ("rust", ("_test.rs",), ()),
+    ("c/c++", ("_test.cpp", "_test.cc", "_test.c"), ()),
+    ("js/ts _test", ("_test.ts", "_test.js"), ()),
+    ("jest/vitest", tuple(f".{kind}.{ext}" for kind in ("spec", "test")
+                          for ext in _JS_TEST_EXTS), ("__tests__",)),
+)
+_TEST_NAME_SUFFIXES = tuple(
+    s for _eco, sufs, _dirs in _TEST_PATH_CONVENTIONS for s in sufs)
+_TEST_DIR_COMPONENTS = frozenset(
+    d for _eco, _sufs, dirs in _TEST_PATH_CONVENTIONS for d in dirs)
+
+
 #: v1's test-file patterns (python; the languages the corpus
 #: exercises most). A path matches when its name starts with
-#: test_ , ends with _test.py, or lives under a tests/ directory.
+#: test_ , ends with a convention suffix, or lives under a test
+#: directory component (the table above).
 #: DELIBERATELY BROAD (RR-N-56): this is the PATH-SHAPE predicate the
 #: classification guards consume — cluster_repair's test-edit veto
 #: (a repair touching tests/data.json never counts) and structural's
@@ -77,18 +103,9 @@ class TestProvenance(Enum):
 def _is_test_path(path: str) -> bool:
     p = PurePosixPath(path)
     name = p.name
-    # RR14-22: the polyglot _test suffix family — Go's convention
-    # (_test.go, in-package beside the source, never under tests/)
-    # left every Go repo with ZERO discovered tests.
-    _TEST_SUFFIXES = ("_test.py", "_test.go", "_test.rs", "_test.cpp",
-                      "_test.cc", "_test.c", "_test.ts", "_test.js")
-    # RF-13: the jest/vitest DOT conventions (foo.spec.ts,
-    # foo.test.js) — the deliberately-broad doctrine admits them.
-    _TEST_DOT_SUFFIXES = (".spec.ts", ".test.ts", ".spec.js", ".test.js",
-                          ".spec.jsx", ".test.jsx")
-    if name.startswith("test_") or any(
-            name.endswith(ext)
-            for ext in _TEST_SUFFIXES + _TEST_DOT_SUFFIXES):
+    # RR14-22 (Go's in-package _test.go), RF-13 (the jest/vitest dot
+    # legs), RR42-10 (.tsx and the module family): the table's suffixes
+    if name.startswith("test_") or name.endswith(_TEST_NAME_SUFFIXES):
         return True
     # RR23-32: exact DIRECTORY components, not substrings —
     # '"tests/" in path' matched speedtests/, apitests/ and any
@@ -96,9 +113,9 @@ def _is_test_path(path: str) -> bool:
     # test edit), and the canonical singular test/ convention
     # (test/unit/runner.py — Python/Ruby/C/C++/Go repos alike)
     # matched NOTHING: zero tests discovered for those repos. A
-    # directory component exactly 'test' or 'tests' is the law.
-    parts = set(p.parts[:-1])
-    return bool(parts & {"tests", "test"})
+    # directory component in the table (test, tests, __tests__) is
+    # the law.
+    return bool(set(p.parts[:-1]) & _TEST_DIR_COMPONENTS)
 
 
 def is_executable_test_script(path: str) -> bool:

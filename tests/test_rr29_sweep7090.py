@@ -97,8 +97,15 @@ def test_rr29_82_decorated_provenance_is_llm_work():
     assert base_provenance("") == ""
     assert is_valid("plain_llm+intent_coverage")
     assert provenance_label("plain_llm+intent_coverage") == "LLM"
+    # MOVED LAW (RR42-01 / RF-869): the drift gate's classification left
+    # orchestrator._step_mechanism for provenance.step_mechanism — the
+    # source-text check on the old inline `base_provenance(p) in
+    # llm_markers` is carried to the behavior it guarded.
+    from capybase.provenance import step_mechanism
+    assert step_mechanism(["plain_llm+intent_coverage"]) == "llm"
+    assert step_mechanism(["plain_llm+intent_coverage",
+                           "deterministic_structural"]) == "mixed"
     src = ORCH.read_text()
-    assert 'base_provenance(p) in llm_markers' in src
     assert "stale inline copy is GONE" in src
 
 

@@ -51,17 +51,14 @@ def _git(worktree, *args):
     by the git_backend runner this twin never had — a rebase reading
     stdin hung a non-interactive run, and one non-UTF-8 byte in a
     replayed commit's subject strict-decoded into a crash that killed
-    the whole counterfactual attribution."""
-    r = subprocess.run(
-        ["git", "-C", str(worktree), "-c", "rerere.enabled=false",
-         "-c", "user.email=spec@capybase",
-         "-c", "user.name=capybase-spec", *args],
-        capture_output=True, stdin=subprocess.DEVNULL, check=False,
-        env=plumbing_env())
-    return subprocess.CompletedProcess(
-        r.args, r.returncode,
-        stdout=r.stdout.decode("utf-8", "replace"),
-        stderr=r.stderr.decode("utf-8", "replace"))
+    the whole counterfactual attribution. RR42-05: the third leg — the
+    wall — was never ported (a repo-local hook parked the escalation
+    tail forever); the twin now IS the canonical runner (run_git)."""
+    from capybase.git_backend import run_git
+    return run_git(
+        worktree, "-c", "rerere.enabled=false",
+        "-c", "user.email=spec@capybase",
+        "-c", "user.name=capybase-spec", *args, env=plumbing_env())
 
 
 @dataclass
@@ -85,7 +82,17 @@ class CounterfactualOutcome:
 def marker_counts(worktree, paths) -> dict:
     """Per path: the marker-hunk count (structural, never the
     marker text); -1 for an ABSENT file (the delete class — a
-    distinguishable structural value, never a crash)."""
+    distinguishable structural value, never a crash).
+
+    RR42-04 (RF-873): the count was raw.count(b"<<<<<<<") — bytes
+    anywhere, so a doc literal ("uses a <<<<<<< marker") counted
+    like a real conflict and an alternative differing only by one
+    read CHANGED: fabricated counter-evidence at the
+    PROVEN_INTERACTION rung. Hunks are now the conflict blocks the
+    repo's own parser finds (column-0, exact-7 markers in block
+    grammar); a malformed file counts its boundary-anchored opener
+    LINES — still structure, never prose."""
+    from capybase.adapters.parsers import is_marker_line, parse_marker_blocks
     counts = {}
     for path in sorted(paths):
         try:
@@ -95,7 +102,13 @@ def marker_counts(worktree, paths) -> dict:
         except OSError:
             counts[path] = -1
             continue
-        counts[path] = raw.count(b"<<<<<<<")
+        text = raw.decode("utf-8", "surrogateescape")
+        try:
+            counts[path] = len(parse_marker_blocks(text))
+        except ValueError:
+            counts[path] = sum(
+                1 for ln in text.split("\n")
+                if is_marker_line(ln) == "<<<<<<<")
     return counts
 
 

@@ -128,24 +128,32 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
     # FINAL contributor count (a superseded acceptance's
     # counterfactual describes a text a later mechanism
     # replaced — honest data about that moment, not about
-    # the final answer)
-    covered: dict[str, bool] = {}
+    # the final answer). RR42-08: the via match happens at the
+    # ATTEMPT, against its final via resolved through EVERY
+    # identity (RR26-20's law, the cover's third leg) — matching
+    # against final_via[cf key] alone dropped a unit-id-only
+    # counterfactual whose acceptance carried only the path, and
+    # minted UNIQUE where this module's own doctrine says REDUNDANT.
+    cf_events: dict[str, list[tuple[str, bool]]] = {}
     for cf in counterfactuals or []:
         key = str(cf.get("unit_id") or cf.get("path") or "")
-        if not key or not _via_family_matches(
-                str(cf.get("via") or ""),
-                final_via.get(key, "")):
+        if not key:
             continue
-        # LAST via-matching event per unit wins (assignment in
-        # journal order overwrites) — a repair re-acceptance
-        # supersedes the earlier text, and a cover of a
-        # SUPERSEDED acceptance is not a cover of the final
-        # answer (the review's live probe: the stale first
-        # cover laundered REDUNDANT onto a differs-only final)
-        covered[key] = any(
-            isinstance(alt, dict) and alt.get(
+        cf_events.setdefault(key, []).append((
+            str(cf.get("via") or ""),
+            any(isinstance(alt, dict) and alt.get(
                 "proposal_outcome") == "would_have_solved"
-            for alt in cf.get("alternatives") or [])
+                for alt in cf.get("alternatives") or [])))
+
+    def _cover(key: str, m_via: str) -> bool:
+        # LAST via-matching event per unit wins (journal order) — a
+        # repair re-acceptance supersedes the earlier text, and a
+        # cover of a SUPERSEDED acceptance is not a cover of the
+        # final answer (the review's live probe: the stale first
+        # cover laundered REDUNDANT onto a differs-only final)
+        hits = [flag for via, flag in cf_events.get(key, ())
+                if _via_family_matches(via, m_via)]
+        return bool(hits[-1]) if hits else False
     labeled = []
     for a in attempts:
         # RR26-20: resolve through EVERY identity the attempt carries
@@ -154,12 +162,19 @@ def label_attempts(attempts: list[dict], acceptances: list[dict],
         uid = str(a.get("unit_id") or "")
         pth = str(a.get("path") or "")
         m_via = final_via.get(uid, "") or final_via.get(pth, "") or ""
-        cov_flag = covered.get(uid) or covered.get(pth)
+        cov_flag = ((bool(uid) and _cover(uid, m_via))
+                    or (bool(pth) and _cover(pth, m_via)))
         if a.get("outcome") == "solved" and _via_matches(
                 m_via, a.get("mechanism")):
             labeled.append({**a, "contribution": (
                 REDUNDANT if cov_flag
                 else UNIQUE)})
+        elif a.get("outcome") == "solved" and not m_via:
+            # RR42-07 (RF-874): a solve whose unit has NO acceptance
+            # leg at all (a torn tail, an acceptance the fold could
+            # not read) — absence is not evidence of no effect; the
+            # labeling layer abstains instead of minting NO_EFFECT
+            labeled.append({**a, "contribution": UNKNOWN})
         else:
             # a decline produced nothing used; a solve whose
             # unit's final acceptance names another mechanism
@@ -195,13 +210,16 @@ def fold_contributions(roots) -> dict:
             kinds = set()
             # RR23-14: refused/vanished reads count unreadable
             # (the tolerant-reader doctrine this fold names), never
-            # crash the label pass.
-            from capybase.routing_dataset import read_journal_text
-            _text = read_journal_text(journal)
-            if _text is None:
+            # crash the label pass. RR42-07: the PHYSICAL line grid
+            # (journal_lines, RF-844) — splitlines() tore an event at
+            # a raw U+2028 into two non-JSON fragments, and the
+            # mechanism vanished from every waste_ratio denominator.
+            from capybase.journal import journal_lines
+            _lines = journal_lines(journal)
+            if _lines is None:
                 unreadable += 1
                 continue
-            for line in _text.splitlines():
+            for line in _lines:
                 try:
                     ev = json.loads(line)
                 except json.JSONDecodeError:

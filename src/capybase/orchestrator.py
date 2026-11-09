@@ -5277,55 +5277,24 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
     def _step_mechanism(self, result: "StepResult") -> str:
         """The coarse resolution class of a step's accepted outcomes.
 
-        Returns ``"deterministic"``, ``"llm"``, ``"mixed"``, or
-        ``"none"`` (no accepted outcomes — RR33-31's escalated
-        stamp) — the mechanism
-        gate for the behavioral drift detector (drift-review immediate action
-        #1). A deterministic step (exact-history reuse, structural union, brace
-        repair, test-gated side pick, combination search, block capture) is a
-        verbatim or provably-safe replay of a validated state — drift is
-        impossible by construction, so the drift advisory never fires for it,
-        even if a pre-existing test failure is observed. Only ``"llm"`` /
-        ``"mixed"`` steps can carry model-induced drift.
+        Returns ``"deterministic"``, ``"llm"``, ``"mixed"``, ``"none"``
+        (no accepted outcomes — RR33-31's escalated stamp), or
+        ``"unknown"`` (RR42-01: an outcome outside the vocabulary) — the
+        mechanism gate for the behavioral drift detector (drift-review
+        immediate action #1). A deterministic step is a verbatim or
+        provably-safe replay of a validated state — drift is impossible
+        by construction, so the advisory never fires for it. The
+        classifier is provenance.step_mechanism (RF-869): decorated
+        stamps match through their base (RR29-82), and the fall-through
+        is ``unknown``, never ``deterministic``.
         """
         provs = [
             getattr(o.accepted, "provenance", "") or ""
             for o in result.outcomes
             if o.accepted is not None and not getattr(o, "superseded", False)
         ]
-        if not provs:
-            # No accepted outcomes (escalated) — RR33-31: their own
-            # mechanism. The old "deterministic" stamp let drift's
-            # pre_existing collect regressions observed on ESCALATED
-            # steps, laundering a prior LLM step's regression out of
-            # total_regressions; "none" neither fires the advisory
-            # (no resolution to drift from) nor feeds pre_existing.
-            return "none"
-        from capybase.provenance import LLM_PROVENANCES, base_provenance
-
-        # RR29-82: decorated stamps ("plain_llm+intent_coverage",
-        # "+prefix_dedup", accumulated provenance_suffix) match
-        # through their BASE — exact membership let every decorated
-        # model provenance read deterministic here, silently
-        # suppressing the behavioral-drift advisory for
-        # model-resolved regressions (the redundant |{"history_-
-        # augmented_llm"} below was the author suspecting exactly
-        # this and handling the wrong thing).
-        llm_markers = LLM_PROVENANCES | {"history_augmented_llm"}
-        deterministic_markers = frozenset({
-            "deterministic_structural", "deterministic_brace_repair",
-            "exact_history_reuse", "combination_search",
-            "test_gated_side", "block_capture",
-        })
-        has_llm = any(base_provenance(p) in llm_markers
-                      or p in llm_markers for p in provs)
-        has_det = any(base_provenance(p) in deterministic_markers
-                      or p in deterministic_markers for p in provs)
-        if has_llm and has_det:
-            return "mixed"
-        if has_llm:
-            return "llm"
-        return "deterministic"
+        from capybase.provenance import step_mechanism
+        return step_mechanism(provs)
 
     def _drift_coverage_note(self) -> str:
         """The behavioral-signal coverage note for this step's drift report.

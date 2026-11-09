@@ -29,10 +29,23 @@ from capybase.lookahead import plumbing_env
 
 
 def _git(repo, *args):
-    return subprocess.run(
-        ["git", "-C", str(repo), "-c", "rerere.enabled=false", *args],
-        capture_output=True, text=True, check=False,
-        env=plumbing_env())
+    # RR42-06: the canonical runner (stdin, wall, replace-decode) —
+    # this twin ran bare text=True: a hook ran unbounded inside the
+    # fork and a raw-byte filename strict-decoded into a crash
+    from capybase.git_backend import run_git
+    return run_git(repo, "-c", "rerere.enabled=false", *args,
+                   env=plumbing_env())
+
+
+def _teardown_git(repo, *args):
+    """A teardown leg's git call: its outcome is REPORTED, never
+    raised (the close contract) — a raise here used to skip the
+    rmtree belt, the prune and the ref deletion (RR42-06)."""
+    try:
+        return _git(repo, *args)
+    except Exception as exc:  # noqa: BLE001 — reported, never raised
+        return subprocess.CompletedProcess(
+            args=args, returncode=-1, stdout="", stderr=str(exc))
 
 
 @dataclass
@@ -161,8 +174,8 @@ def close_speculative_branch(repo, spec_journal, branch, *,
     finally:
         # RR27-12: teardown ALWAYS runs — the record-first doctrine
         # must not cost the resources when the record itself fails
-        wt_rm = _git(repo, "worktree", "remove", "--force",
-                     str(branch.worktree))
+        wt_rm = _teardown_git(repo, "worktree", "remove", "--force",
+                              str(branch.worktree))
         # RR-N-50 — history.py's law (libuv-0020's ENOSPC run left
         # 288 capybase-futureprobe-* dirs behind: the registration
         # went, the directory stayed): a failed or partially-failed
@@ -175,7 +188,7 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         if wt_rm.returncode != 0:
             # the belt: a stale ADMIN entry (its directory already
             # gone) is exactly what prune exists for
-            _git(repo, "worktree", "prune")
+            _teardown_git(repo, "worktree", "prune")
         # RR27-12 review residual: the REF deletion rides the finally
         # too — a journal failure cleaned the worktree but left the
         # bookmark until the caller's retry (probed: no update-ref
@@ -190,7 +203,7 @@ def close_speculative_branch(repo, spec_journal, branch, *,
             ref_rm = subprocess.CompletedProcess(
                 args=(), returncode=0)
         else:
-            ref_rm = _git(repo, "update-ref", "-d", branch.ref)
+            ref_rm = _teardown_git(repo, "update-ref", "-d", branch.ref)
     if not Path(branch.worktree).exists():
         # RR27-12 re-claimed this parent rmdir as a shared-root
         # EVICTION and was REJECTED — rmdir cannot delete a non-empty

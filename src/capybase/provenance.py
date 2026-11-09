@@ -276,6 +276,58 @@ LLM_PROVENANCES: frozenset[str] = frozenset({
     "llm_whole_file_region",
 })
 
+#: RR42-01 (RF-869): the mechanisms whose output is a verbatim or
+#: provably-safe replay of a validated state — the drift detector's
+#: "deterministic" class, whose regressions are pre-existing by
+#: construction. Every ``deterministic_*`` value plus the five named
+#: replays. The remaining registered values (``manual``,
+#: ``patch_map_transport``, ``replay_planner``) are neither model nor
+#: validated replay, and with any unregistered stamp they classify
+#: ``unknown`` — the fall-through is the LEAST-trusted class.
+DETERMINISTIC_PROVENANCES: frozenset[str] = frozenset(
+    p for p in PROVENANCE_VALUES if p.startswith("deterministic_")
+) | frozenset({
+    "exact_history_reuse", "combination_search", "test_gated_side",
+    "block_capture", "ordered_splice",
+})
+
+
+def provenance_mechanism(provenance: str) -> str:
+    """``"llm"``, ``"deterministic"``, or ``"unknown"`` for one stamp
+    (decorated stamps classify through their base, RR29-82)."""
+    p = LEGACY_PROVENANCE if provenance is None else str(provenance)
+    for key in (p, base_provenance(p)):
+        if key in LLM_PROVENANCES:
+            return "llm"
+        if key in DETERMINISTIC_PROVENANCES:
+            return "deterministic"
+    return "unknown"
+
+
+def step_mechanism(provenances) -> str:
+    """RR42-01 (RF-869): the coarse resolution class of a step's
+    accepted provenances, for the behavioral-drift gate.
+
+    ``"none"`` when there is nothing accepted (RR33-31: an escalated
+    step); ``"deterministic"`` only when EVERY outcome is a validated
+    replay; ``"llm"`` when every outcome is model-produced; ``"mixed"``
+    for model and replay together; ``"unknown"`` as soon as any outcome
+    is outside the vocabulary. ``unknown`` fires the advisory like
+    ``llm`` and never feeds the drift monitor's ``pre_existing`` set —
+    the old fall-through stamped ``manual``/mechanical-transport/legacy
+    steps ``deterministic``, laundering their regressions out of every
+    later model step's count."""
+    kinds = {provenance_mechanism(p) for p in provenances}
+    if not kinds:
+        return "none"
+    if kinds == {"deterministic"}:
+        return "deterministic"
+    if kinds == {"llm"}:
+        return "llm"
+    if kinds == {"llm", "deterministic"}:
+        return "mixed"
+    return "unknown"
+
 
 def provenance_label(provenance: str) -> str:
     """Human label for a provenance value, falling back gracefully.

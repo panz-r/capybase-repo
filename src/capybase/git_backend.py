@@ -55,6 +55,21 @@ class GitError(RuntimeError):
     """A git command failed or returned unexpected output."""
 
 
+def run_git(cwd, *args, env: dict | None = None) \
+        -> "subprocess.CompletedProcess[str]":
+    """RR42-05/06 (RF-870): the canonical runner for helpers outside
+    GitBackend that speak ``CompletedProcess`` — every leg the house
+    runner carries: stdin=DEVNULL (s27-85), the CAPYBASE_GIT_WALL wall
+    (300s default; a timeout reads ``returncode -1``), replace-decode,
+    and the session env with ``env`` applied last. The speculative
+    twins ran bare: a repo-local hook parked the escalation tail with
+    no wall, and one raw byte strict-decoded into a crash."""
+    res = GitBackend(cwd, check_git=False)._run(list(args), env=env)
+    return subprocess.CompletedProcess(
+        ["git", "-C", str(cwd), *args], res.returncode,
+        stdout=res.stdout, stderr=res.stderr)
+
+
 @dataclass(frozen=True)
 class UnmergedPath:
     """One entry from ``git ls-files -u``.
