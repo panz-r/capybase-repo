@@ -99,8 +99,10 @@ _CHANGE_KIND_DELETED_RIGHT = "deleted_right"
 #: hid the deletion from the change list while ``required_units`` — which
 #: includes UNCHANGED — demanded the deleted unit appear, instructing the
 #: LLM to resurrect deleted code). Distinct from plain ``deleted_*``
-#: (the keeper MODIFIED it — a modify/delete conflict, keeping-side-
-#: survives doctrine, still required).
+#: (the keeper MODIFIED it — a modify/delete CONFLICT, named by
+#: ``delete_modify_conflicts`` for the model to decide; TRIAL-R41 fix 7
+#: removed it from ``required_units``, where "required" claimed an
+#: outcome git itself does not decide — RR42-31).
 _CHANGE_KIND_DELETED_LEFT_CLEAN = "deleted_left_clean"
 _CHANGE_KIND_DELETED_RIGHT_CLEAN = "deleted_right_clean"
 _CHANGE_KIND_DELETED_BOTH = "deleted_both"
@@ -187,14 +189,16 @@ class StructuralDiff3Way:
     def required_units(self) -> list[str]:
         """Names of units that must appear in the merged output (deduplicated).
 
-        Includes ``deleted_left`` / ``deleted_right``: those mean one side
-        deleted the unit but the OTHER side kept (and possibly modified) it —
-        so the unit SURVIVES in the merge as the keeping side's version.
-        Excluding them risked the LLM dropping a surviving unit. Only
+        EXCLUDES ``deleted_left`` / ``deleted_right`` (TRIAL-R41 fix 7;
+        RR42-31 corrected this docstring): one side deleted the unit and
+        the OTHER modified it — a modify/delete CONFLICT, named by
+        :attr:`delete_modify_conflicts` for the model to decide. Listing
+        them as required claimed an outcome git itself does not decide
+        and ordered tikv-0015's moved functions resurrected. Also absent:
         ``deleted_both`` (both sides removed it) and the RR-F-38 CLEAN
-        one-sided deletions (``deleted_left_clean`` / ``deleted_right_clean``:
-        the keeper never touched the unit, so git applies the deletion
-        cleanly and the unit is gone) are truly absent from the merge.
+        one-sided deletions (``deleted_left_clean`` /
+        ``deleted_right_clean``: the keeper never touched the unit, so git
+        applies the deletion cleanly and the unit is gone).
 
         For ``added_both_conflict``, BOTH the left and right names are emitted
         (a divergent-name rename conflict has two distinct surviving names).
@@ -405,11 +409,13 @@ def _classify_alignment(
         return _CHANGE_KIND_DELETED_BOTH
     if has_b and not has_l and has_r:
         # Deleted by left, present in right (and base). Right MODIFIED it
-        # → a modify/delete conflict (the keeping-side-survives doctrine:
-        # DELETED_LEFT is required). Right kept it UNCHANGED → a CLEAN
-        # one-sided deletion: git applies the deletion cleanly, the unit
-        # does NOT survive, and requiring it resurrects deleted code (the
-        # RR-F-38 class: the prompt demanded the deleted unit appear).
+        # → a modify/delete CONFLICT (DELETED_LEFT — named by
+        # delete_modify_conflicts for the model to decide, never required:
+        # TRIAL-R41 fix 7, comment corrected by RR42-31). Right kept it
+        # UNCHANGED → a CLEAN one-sided deletion: git applies the deletion
+        # cleanly, the unit does NOT survive, and requiring it resurrects
+        # deleted code (the RR-F-38 class: the prompt demanded the deleted
+        # unit appear).
         if _bodies_differ(base, right, lang=lang):
             return _CHANGE_KIND_DELETED_LEFT
         return _CHANGE_KIND_DELETED_LEFT_CLEAN
