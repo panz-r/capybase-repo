@@ -40,6 +40,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from corpus._gitshim import git as _git
+
 
 @dataclass(frozen=True)
 class RustConflict:
@@ -82,17 +84,20 @@ def build_markers(base: str, current: str, replayed: str) -> str:
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         # A tiny git repo so merge-file honors git config (markers, eol).
-        subprocess.run(
-            ["git", "init", "-q"], cwd=d, check=True, capture_output=True,
-        )
+        # RR42-32: the merge-file run goes through the SAME hardened
+        # _gitshim runner every conftest fixture uses (s27-74: a global
+        # merge.conflictStyle=diff3 changed every fixture's marker shape
+        # per host — byte-different "authentic markers" against this
+        # module's own reproducible contract), and the exit window is
+        # git's contract: 1 = conflict (the success case), anything over
+        # 127 or negative = a NAMED infra error, never "" silently.
+        _git(d, "init", "-q")
         (d / "base").write_text(base)
         (d / "replayed").write_text(replayed)
         cur = d / "current"
         cur.write_text(current)
-        proc = subprocess.run(
-            ["git", "merge-file", "-p", "current", "base", "replayed"],
-            cwd=d, capture_output=True, text=True,
-        )
+        proc = _git(d, "merge-file", "-p", "current", "base", "replayed",
+                    check=False)
         # git merge-file exits 1 on conflict — that's the success case here.
         # Exit 0 means a clean merge (no conflict), which is a bug in the
         # fixture: the sides must diverge to produce a both-modified conflict.
@@ -101,6 +106,10 @@ def build_markers(base: str, current: str, replayed: str) -> str:
                 "build_markers: the three sides merged cleanly (no conflict). "
                 "Choose base/current/replayed so they diverge."
             )
+        if proc.returncode < 0 or proc.returncode > 127:
+            raise RuntimeError(
+                f"build_markers: merge-file failed "
+                f"(rc {proc.returncode}): {proc.stderr.strip()[:160]}")
         return proc.stdout
 
 

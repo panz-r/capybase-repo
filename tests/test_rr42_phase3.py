@@ -84,3 +84,42 @@ def test_rr42_30_control_definitions_outside_the_markers_still_found(tmp_path):
     assert {s.reason for s in got} == {"keep_me", "helper"}
     keep = next(s for s in got if s.reason == "keep_me")
     assert "<<<<<<<" not in keep.text and "=======" not in keep.text
+
+
+# ---------------------------------------------------------------------------
+# RR42-32 — the catalog's build_markers is hermetic (the fixture tier)
+# ---------------------------------------------------------------------------
+
+_needs_git = pytest.mark.skipif(shutil.which("git") is None,
+                                reason="git not available")
+_B = "fn f() {\n    base();\n}\n"
+_C = "fn f() {\n    cur();\n}\n"
+_R = "fn f() {\n    rep();\n}\n"
+
+
+@_needs_git
+def test_rr42_32_catalog_markers_identical_under_a_diff3_global(
+        tmp_path, monkeypatch):
+    # The coordinator's drive: a host with merge.conflictStyle = diff3
+    # emitted ||||||| base sections into the fixture bytes.
+    sys.path.insert(0, str(_ROOT / "tests"))
+    import rust_conflict_catalog as rcc
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+    plain = rcc.build_markers(_B, _C, _R)
+    cfg = tmp_path / "gitconfig"
+    cfg.write_text("[merge]\n\tconflictStyle = diff3\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(cfg))
+    styled = rcc.build_markers(_B, _C, _R)
+    assert "|||||||" not in styled
+    assert styled == plain
+
+
+def test_rr42_32_an_infra_failure_is_named_never_empty(monkeypatch):
+    sys.path.insert(0, str(_ROOT / "tests"))
+    import rust_conflict_catalog as rcc
+    import subprocess as sp
+    monkeypatch.setattr(
+        rcc, "_git",
+        lambda repo, *a, **k: sp.CompletedProcess(a, 255, "", "fatal: x"))
+    with pytest.raises(RuntimeError, match="merge-file failed"):
+        rcc.build_markers(_B, _C, _R)
