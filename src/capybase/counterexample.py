@@ -448,9 +448,13 @@ def counterexample_from(classification: BehaviorClassification,
     # two classifications of DIFFERENT candidate observations can
     # share probe_id and class — an obligation from the other run
     # would build an artifact whose id says one divergence while
-    # its candidate snapshot shows another
-    witness_candidate = (classification.witness or {}).get(
-        "normalized", {}).get("candidate", "")
+    # its candidate snapshot shows another. RR42-18: RR15-29's
+    # explicit-None law (applied to the same fields below) ported to
+    # this first read — a witness whose "normalized" key EXISTS with a
+    # null value made .get(..., {}) return None and None.get raise an
+    # unnamed AttributeError instead of the named mismatch refusal.
+    witness_candidate = ((classification.witness or {}).get(
+        "normalized") or {}).get("candidate", "")
     if obligation.expected_behavior != classification.expected \
             or obligation.candidate_behavior != witness_candidate:
         raise ValueError(

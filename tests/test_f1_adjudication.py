@@ -45,9 +45,14 @@ def test_rr25_24_content_lines_headers_and_ballot_scan():
     assert parse_f1_tier2_response(
         '{"decision": "current", "confidence": "NaN", '
         '"reason": "ok"}') == ("current", 0.0, "ok")
+    # MOVED LAW (RR42-14): this seat pinned the CLAMP-UP ("95" -> 1.0)
+    # under "95.0 is a percentage — clamps into [0,1]" — carried to the
+    # out-of-range law: the live caller AUTHORIZES a wholesale side pick
+    # at conf >= 0.70, so a percentage-form 60/95 is a UNIT ERROR that
+    # reads neutral 0.0, never maximal.
     assert parse_f1_tier2_response(
         '{"decision": "weave", "confidence": 95, "reason": "p"}') \
-        == ("weave", 1.0, "p")
+        == ("weave", 0.0, "p")
     assert parse_f1_tier2_response(
         '{"decision": "not current, choose replayed", '
         '"confidence": 0.9, "reason": "ok"}') == \

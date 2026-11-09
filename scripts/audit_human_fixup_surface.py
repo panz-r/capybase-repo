@@ -59,15 +59,31 @@ def clone_dir(dataset: str) -> Path | None:
     return p if p.is_dir() else None
 
 
+class AuditGitError(RuntimeError):
+    """RR42-12: a `git diff` the audit could not run — a corrupt clone,
+    a missing sha. NEVER the "clean" verdict: absence folded into the
+    affirmative would narrow the measured leak exactly when
+    infrastructure fails (the S30-233 arm/disarm decision this audit
+    exists to inform)."""
+
+
 def fixup_surface(clone: Path, merge_sha: str,
                   conflict_path: str) -> tuple[set[str], set[str], set[str]]:
-    """(vs_p1, vs_p2, surface) file sets — see the module docstring."""
+    """(vs_p1, vs_p2, surface) file sets — see the module docstring.
+
+    RR42-12: rc != 0 raises AuditGitError (named per case by audit()),
+    never the empty set — a failed diff read "clean" and the case
+    counted into the denominator as clean."""
     def changed(parent: str) -> set[str]:
         r = subprocess.run(
             ["git", "-C", str(clone), "diff", "--name-only", "-z",
              parent, merge_sha, "--", ".", f":(exclude){conflict_path}"],
             capture_output=True, text=True)
-        return {p for p in r.stdout.split("\0") if p} if r.returncode == 0 else set()
+        if r.returncode != 0:
+            raise AuditGitError(
+                f"git diff {parent[:16]}..{merge_sha[:12]} failed "
+                f"(rc {r.returncode}): {(r.stderr or '').strip()[:160]}")
+        return {p for p in r.stdout.split("\0") if p}
     vs1, vs2 = changed(f"{merge_sha}^1"), changed(f"{merge_sha}^2")
     return vs1, vs2, vs1 & vs2
 
@@ -78,20 +94,35 @@ def audit(cases: list[str], *, out_json: Path | None = None) -> list[dict]:
         meta = json.loads((TESTDATA / f"{cid}.json").read_text())
         clone = clone_dir(meta["dataset"])
         if clone is None:
-            rows.append({"case": cid, "clone": None, "surface": []})
+            # RR42-12: a missing clone is its own verdict, never clean
+            rows.append({"case": cid, "clone": None, "surface": [],
+                         "verdict": "no_clone"})
+            print(f"{cid:<28} NO CLONE (dataset has no clone)")
             continue
-        _v1, _v2, surface = fixup_surface(
-            clone, meta["merge_sha"], meta["conflict_path"])
+        try:
+            _v1, _v2, surface = fixup_surface(
+                clone, meta["merge_sha"], meta["conflict_path"])
+        except AuditGitError as exc:
+            # RR42-12 (RF-863's count-and-name, scripts tier): named,
+            # excluded from the denominator — never "clean"
+            rows.append({"case": cid, "clone": str(clone), "surface": [],
+                         "verdict": "error", "error": str(exc)})
+            print(f"{cid:<28} ERROR — {exc}")
+            continue
         rows.append({"case": cid, "clone": str(clone),
-                     "surface": sorted(surface)})
+                     "surface": sorted(surface),
+                     "verdict": ("material" if surface else "clean")})
         files = "\n".join(f"    {f}" for f in sorted(surface)[:8])
         print(f"{cid:<28} surface={len(surface):>3}  {('MATERIAL' if surface else 'clean')}")
         if files:
             print(files)
     if out_json is not None:
         out_json.write_text(json.dumps(rows, indent=1))
-    n = sum(1 for r in rows if r["surface"])
-    print(f"\ncases with a non-empty fixup surface: {n}/{len(rows)}")
+    audited = [r for r in rows if r.get("verdict") in ("material", "clean")]
+    n = sum(1 for r in audited if r["surface"])
+    excluded = len(rows) - len(audited)
+    print(f"\ncases with a non-empty fixup surface: {n}/{len(audited)}"
+          + (f" ({excluded} excluded: no clone / git error)" if excluded else ""))
     return rows
 
 

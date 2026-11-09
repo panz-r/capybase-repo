@@ -108,9 +108,30 @@ def _comment_leads(language: str | None) -> tuple:
 
 def _is_comment(line: str, leads: tuple) -> bool:
     s = line.lstrip()
-    return bool(leads) and s.startswith(leads) and not s.startswith(
-        ("#include", "#define", "#if", "#else", "#endif", "#pragma",
-         "#undef", "#[", "#!"))
+    if not (bool(leads) and s.startswith(leads) and not s.startswith(
+            ("#include", "#define", "#if", "#else", "#endif", "#pragma",
+             "#undef", "#[", "#!"))):
+        return False
+    # RR42-19 (RF-880): the "*" lead exists for block-comment
+    # CONTINUATION lines — and it matched every C dereference statement
+    # (`*p = 42;`, `*p + 7);`): a loser's real statement classified
+    # "comment" and the evidence claimed the loser only added comments
+    # (the false-covered verdict at four takeover seats). A comment line
+    # is the continuation SHAPE only (bare `*`, `* text`, `**` banners,
+    # a bare `*/`), never `;`-terminated; a closed `/* ... */` followed
+    # by code is code.
+    if s.startswith("/*"):
+        end = s.find("*/", 2)
+        return end < 0 or not s[end + 2:].strip()
+    if s.startswith("*/"):
+        return not s[2:].strip()
+    if s.startswith("*"):
+        rest = s[1:]
+        if rest and not (rest[0].isspace() or rest[0] == "*"):
+            return False
+        if s.rstrip().endswith(";"):
+            return False
+    return True
 
 
 def _reblocked_base(squashed: str, base_squashed: set) -> str | None:

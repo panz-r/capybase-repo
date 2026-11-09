@@ -161,8 +161,12 @@ def _changed_regions(base_text: str, side_text: str, label: str,
 #: replayed).
 _F1_CHOICE_KW = re.compile(r"\b(weave|both|current|replayed)\b")
 #: a keyword NEGATED before it is an abstention, never a choice.
+#: RR42-14: contractions ("don't take current", "won't", "shouldn't")
+#: and the neg-quantifier "no" ("no current") negate too — they sat
+#: outside the wall and AUTHORIZED the side the model rejected.
 _F1_CHOICE_NEG = re.compile(
-    r"\b(?:neither|not|rather\s+than|instead\s+of)\b")
+    r"\b(?:neither|not|no|never|rather\s+than|instead\s+of)\b"
+    r"|n't\b|n’t\b")
 
 
 def _resolve_f1_ballot(parsed: dict)         -> "tuple[str, float, str] | None":
@@ -195,17 +199,22 @@ def _resolve_f1_ballot(parsed: dict)         -> "tuple[str, float, str] | None":
     # RR14-13: qualitative labels ("high") and formatting noise
     # (" ", "0,95") must not abort the parse — the DECISION and
     # REASON are valid; an unmeasurable confidence reads as
-    # neutral 0.0 (the callers gate on it, never authorize on it).
+    # neutral 0.0. RR42-14: the old note claimed "the callers gate on
+    # it, never authorize on it" — the live caller (orchestrator's
+    # whole-side tier-2 seat) AUTHORIZES a wholesale side pick at
+    # conf >= 0.70, so every unmeasurable form must read below it.
     try:
         conf = float(parsed.get("confidence", 0.0) or 0.0)
     except (ValueError, TypeError):
         conf = 0.0
     # RR25-24: NaN escapes every threshold comparison downstream
-    # (the RR25-02 law's parser cousin) and 95.0 is a percentage —
-    # non-finite reads neutral, the rest clamps into [0, 1]
-    if not math.isfinite(conf):
+    # (the RR25-02 law's parser cousin) — non-finite reads neutral.
+    # RR42-14: so does OUT-OF-RANGE — the old clamp turned a
+    # percentage-form 60 into a MAXIMAL 1.0 that cleared the caller's
+    # 0.70 authorization bar on a ballot scored 0.6; a value outside
+    # [0, 1] is a unit error, not certainty.
+    if not math.isfinite(conf) or not 0.0 <= conf <= 1.0:
         conf = 0.0
-    conf = min(1.0, max(0.0, conf))
     reason = str(parsed.get("reason", ""))[:200]
     if choice in ("current", "replayed", "weave"):
         return (choice, conf, reason)

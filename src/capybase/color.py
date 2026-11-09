@@ -18,6 +18,7 @@ API) is attempted once on import; harmless on non-Windows / no-op on failure.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from typing import Callable
 
@@ -37,6 +38,29 @@ CYAN = "\x1b[36m"
 # styling with more than one code
 Styler = Callable[..., str]
 
+#: RR42-16 (RF-877): terminal-control sequences in REPO-DERIVED text
+#: (git paths may carry any byte but '/' and NUL) — OSC (title/hyperlink
+#: injection, BEL- or ST-terminated, or unterminated), CSI (cursor
+#: moves, erases), DCS/SOS/PM/APC strings, any other ESC sequence, and
+#: the remaining C0 controls (tab and newline kept), DEL and C1.
+_CONTROL_SEQ = re.compile(
+    r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)"
+    r"|\x1b\[[0-?]*[ -/]*[@-~]"
+    r"|\x1b[PX^_][^\x1b]*(?:\x1b\\|$)"
+    r"|\x1b[@-Z\\-_]?"
+    r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def sanitize(text: str) -> str:
+    """Strip terminal-control sequences from text bound for a terminal.
+
+    RR42-16: style() validated only its CODE slots and interpolated
+    ``text`` raw, and the disabled passthrough returned it unchanged —
+    a hostile repo path ("conf\\x1b]0;pwned\\x07lict.py") rewrote the
+    terminal title / moved the cursor on BOTH arms, so ``--no-color``
+    was a passthrough, not a mitigation. Both arms now sanitize."""
+    return _CONTROL_SEQ.sub("", text) if isinstance(text, str) else text
+
 
 def style(text: str, *codes: str) -> str:
     """Wrap ``text`` in the given SGR ``codes``, terminated by RESET.
@@ -44,7 +68,9 @@ def style(text: str, *codes: str) -> str:
     ``codes`` are the escape-sequence constants above (e.g. ``RED``, ``BOLD``).
     Multiple codes concatenate (e.g. ``style("err", BOLD, RED)`` → bold red).
     RESET is always appended so the style never bleeds past the token.
+    ``text`` is sanitized (RR42-16) — only the codes emit control bytes.
     """
+    text = sanitize(text)
     if not codes:
         return text
     # RR26-30: a code slot can resolve to None (a lookup that found no
@@ -60,15 +86,17 @@ def style(text: str, *codes: str) -> str:
 def make_styler(enabled: bool) -> Styler:
     """Return a styler: :func:`style` when enabled, a passthrough otherwise.
 
-    The passthrough ignores all codes and returns the text unchanged — so a
-    disabled styler adds zero escape sequences. This is the single gate: tests
-    and ``--no-color`` runs construct the orchestrator with ``color=False``, and
-    every ``self.style(...)`` call is a no-op, leaving rendered strings identical
-    to the un-colored baseline (existing assertions hold unchanged).
+    The passthrough ignores all codes and returns the text SANITIZED
+    (RR42-16: the passthrough is the second place to sanitize, not a
+    safe harbor) — a disabled styler adds zero escape sequences and lets
+    none through. This is the single gate: tests and ``--no-color`` runs
+    construct the orchestrator with ``color=False``, and every
+    ``self.style(...)`` call leaves plain rendered strings identical to
+    the un-colored baseline (existing assertions hold unchanged).
     """
     if enabled:
         return style
-    return lambda text, *_codes: text
+    return lambda text, *_codes: sanitize(text)
 
 
 def color_enabled(stream: object | None = None) -> bool:

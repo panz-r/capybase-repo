@@ -117,6 +117,25 @@ def consider_tier_a(correctness_rate, judged: int, *,
             ("nothing has been judged — the oracle corpus has not "
              "been measured; the gate's own answer is not now",
              ), now)
+    # RR42-15: RR35-39 walled the BARS but not the OPERANDS — `nan <
+    # bar` is False, so a non-finite rate or judged count failed both
+    # comparisons vacuously and read READY ("essentially perfect over
+    # nan judged cases (nan%)"). The operands join the wall (RF-848's
+    # TYPE+DOMAIN law at its flagship seat): an unmeasurable input is
+    # an honest NOT NOW, never a vacuous pass. The record carries no
+    # non-finite (atomic_write_json refuses NaN by design).
+    import math as _math
+    if (isinstance(correctness_rate, bool)
+            or not isinstance(correctness_rate, (int, float))
+            or not _math.isfinite(correctness_rate)
+            or isinstance(judged, bool)
+            or not isinstance(judged, (int, float))
+            or not _math.isfinite(judged)):
+        return TierADecision(
+            NOT_NOW, None, 0, rate_bar, min_judged,
+            (f"the measured inputs are not measurements "
+             f"(rate={correctness_rate!r}, judged={judged!r}) — an "
+             f"unmeasurable rate is not evidence; not now",), now)
     if judged < min_judged:
         return TierADecision(
             NOT_NOW, correctness_rate, judged, rate_bar, min_judged,

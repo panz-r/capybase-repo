@@ -73,6 +73,10 @@ class MetricsReport:
 
     by_mechanism: dict[str, MechanismStats] = field(default_factory=dict)
     legacy_count: int = 0  # experiences with no provenance (pre-step-8 data)
+    #: RR42-17: rows the store's barrier dropped as unreadable (the
+    #: store's count_unreadable(), RR38-50) — rates are computed over
+    #: the readable subset, so the report must name the rest
+    unreadable: int = 0
 
     def get(self, provenance: str) -> MechanismStats:
         return self.by_mechanism.get(
@@ -126,6 +130,12 @@ class MetricsReport:
             lines.append(f"  {'(legacy/unknown)':<24} {self.legacy_count:>7}")
         if not any_row and not self.legacy_count:
             lines.append("  (no recorded resolutions yet)")
+        if self.unreadable:
+            # RR42-17: count-and-name — a drifted corpus must not read
+            # "100% accept rate" over a minority of its rows, silently
+            lines.append(
+                f"  ({self.unreadable} unreadable row(s) skipped — the "
+                f"rates above cover the readable rows only)")
         return "\n".join(lines)
 
 
@@ -202,7 +212,17 @@ def compute_metrics(store: "ExperienceStore | None") -> MetricsReport:
             elif exp.outcome == "escalated":
                 cur = _bump(cur, "escalated")
             by_mech[prov] = cur
-        return MetricsReport(by_mechanism=by_mech, legacy_count=legacy)
+        # RR42-17: the store's barrier drops unreadable rows from
+        # __iter__ and counts them for exactly this consumer
+        _unreadable = 0
+        _count = getattr(store, "count_unreadable", None)
+        if callable(_count):
+            try:
+                _unreadable = int(_count() or 0)
+            except Exception:  # noqa: BLE001 — the count is advisory
+                _unreadable = 0
+        return MetricsReport(by_mechanism=by_mech, legacy_count=legacy,
+                             unreadable=_unreadable)
     except ValueError:
         # RR35-26: _bump's DELIBERATELY-loud programming error (a
         # counter name that is not a MechanismStats field — RR26-35)

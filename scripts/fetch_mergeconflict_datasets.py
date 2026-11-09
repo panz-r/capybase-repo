@@ -380,13 +380,46 @@ def download(dataset: Dataset) -> Path:
     return dest
 
 
+#: RR42-11 (RF-876): the extraction's integrity manifest — the archive's
+#: md5 and the extracted file count, written only after a COMPLETE
+#: extraction (download()'s md5 gate is the in-file exemplar).
+_EXTRACT_MANIFEST = ".capybase-extract.json"
+
+
+def _extracted_file_count(dest: Path) -> int:
+    return sum(1 for p in dest.rglob("*")
+               if p.is_file() and p.name != _EXTRACT_MANIFEST)
+
+
+def _extraction_complete(dataset: Dataset, dest: Path) -> bool:
+    try:
+        manifest = json.loads((dest / _EXTRACT_MANIFEST).read_text())
+    except (OSError, ValueError):
+        return False
+    return (isinstance(manifest, dict)
+            and manifest.get("md5") == dataset.md5
+            and manifest.get("files") == _extracted_file_count(dest))
+
+
 def extract(dataset: Dataset) -> Path:
-    """Extract the archive to external-datasets/<extract_subdir>/."""
+    """Extract the archive to external-datasets/<extract_subdir>/.
+
+    RR42-11: the skip gate checks the integrity MANIFEST, not presence
+    — `any(dest.iterdir())` skipped an interrupted or truncated
+    extraction forever ("[skip] already extracted" over a missing
+    folder, on every re-run). An incomplete dest (no manifest, a
+    different archive md5, a file count that differs) is removed and
+    re-extracted from the md5-verified archive; a pre-manifest
+    extraction re-extracts once."""
     archive = DOWNLOADS / dataset.archive_name
     dest = EXTERNAL / dataset.extract_subdir
-    if dest.exists() and any(dest.iterdir()):
-        print(f"  [skip] {dest} already extracted")
+    if dest.exists() and _extraction_complete(dataset, dest):
+        print(f"  [skip] {dest} already extracted (manifest ok)")
         return dest
+    if dest.exists():
+        print(f"  [re-extract] {dest} incomplete or unverified "
+              f"(no matching {_EXTRACT_MANIFEST})")
+        shutil.rmtree(dest)
     EXTERNAL.mkdir(parents=True, exist_ok=True)
     print(f"  [extract] {archive.name} -> {dest}")
     with tempfile.TemporaryDirectory(dir=EXTERNAL) as td:
@@ -400,6 +433,9 @@ def extract(dataset: Dataset) -> Path:
             dest.mkdir(parents=True, exist_ok=True)
             for p in Path(td).iterdir():
                 shutil.move(str(p), str(dest / p.name))
+    (dest / _EXTRACT_MANIFEST).write_text(json.dumps(
+        {"archive": dataset.archive_name, "md5": dataset.md5,
+         "files": _extracted_file_count(dest)}))
     print(f"  [done] extracted to {dest}")
     return dest
 
@@ -651,16 +687,52 @@ def _git(repo: Path, *args: str, binary: bool = False) -> subprocess.CompletedPr
     )
 
 
+class MiningGitError(RuntimeError):
+    """RR42-11: a mining git leg FAILED (a broken clone, a corrupt or
+    unfetchable object) — distinct from ABSENCE, which is a value."""
+
+
+@dataclass(frozen=True)
+class MiningRefusal:
+    """RR42-11: one merge/path the miner could not read — yielded by
+    the git-history extractor so process() names and counts it,
+    never folded into "absent" or "no conflicts"."""
+
+    merge_sha: str
+    path: str
+    reason: str
+
+
 def _show_blob(repo: Path, ref: str, path: str) -> str | None:
     """``git show <ref>:<path>`` content, or None if the path is absent at ref.
 
     Absent = added or deleted on one side (a delete/modify conflict); we skip
     those for round 1 (they need delete-aware handling) and only mine
     modify/modify conflicts where all three of O/P1/P2 exist.
+
+    RR42-11: absence is decided from the TREE (``ls-tree`` — trees are
+    local in the blob:none clone, so no lazy fetch), and a failed READ
+    of a present blob raises MiningGitError. The old any-rc-is-None
+    read folded a transport failure inside ``git show`` (the blobless
+    clone's lazy fetch) into ABSENCE: a modify/modify conflict whose
+    base read failed was admitted as add/add with a fabricated "" base.
     """
+    lt = _git(repo, "ls-tree", "-z", ref, "--", path)
+    if lt.returncode != 0:
+        raise MiningGitError(
+            f"ls-tree {ref[:12]} failed (rc {lt.returncode}): "
+            f"{(lt.stderr or '').strip()[:160]}")
+    entry = (lt.stdout or "").split("\0", 1)[0]
+    if not entry:
+        return None
+    meta = entry.split("\t", 1)[0].split()
+    if len(meta) < 2 or meta[1] != "blob":
+        return None  # a tree or gitlink at the path — no file text
     proc = _git(repo, "show", f"{ref}:{path}", binary=False)
     if proc.returncode != 0:
-        return None
+        raise MiningGitError(
+            f"show {ref[:12]}:{path} failed (rc {proc.returncode}): "
+            f"{(proc.stderr or '').strip()[:160]}")
     return proc.stdout
 
 
@@ -671,11 +743,16 @@ def _conflicted_files(repo: Path, p1: str, p2: str) -> list[str]:
     1 on conflict. On conflict, stdout's first line is the would-be tree sha;
     subsequent lines name conflicted files (and some informational lines). We
     extract the actual file paths from ``CONFLICT (content): Merge conflict in
-    <path>`` lines — the unambiguous, real conflict markers.
+    <path>`` lines — the unambiguous, real conflict markers. RR42-11: any
+    other exit is a FAILURE (raised), never "no conflicted files".
     """
     proc = _git(repo, "merge-tree", "--write-tree", "--name-only", p1, p2)
     if proc.returncode == 0:
         return []  # clean merge, no conflict
+    if proc.returncode != 1:
+        raise MiningGitError(
+            f"merge-tree failed (rc {proc.returncode}): "
+            f"{(proc.stderr or '').strip()[:160]}")
     files: list[str] = []
     for line in (proc.stdout or "").splitlines():
         # "CONFLICT (content): Merge conflict in <path>"
@@ -698,28 +775,53 @@ def iter_git_history_conflicts(root: Path, *, merge_limit: int = 200):
     ``merge_limit`` caps how many merges we scan (history can be huge). Real
     merge conflicts over real code are the point: the markers are regenerated by
     ``build_markers`` downstream from O/P1/P2.
+
+    RR42-11: every mining git leg is rc-checked. A failed rev-list (a
+    broken clone) RAISES MiningGitError — it used to read as zero merges,
+    "no conflicts found", exit 0. A failed per-merge or per-path leg
+    yields a MiningRefusal (named and counted by process()).
     """
     proc = _git(root, "rev-list", "--merges", f"--max-count={merge_limit}", "HEAD")
+    if proc.returncode != 0:
+        raise MiningGitError(
+            f"rev-list failed (rc {proc.returncode}): "
+            f"{(proc.stderr or '').strip()[:160]}")
     merges = [m for m in proc.stdout.splitlines() if m.strip()]
     for m in merges:
-        p1 = _git(root, "rev-parse", f"{m}^1").stdout.strip()
-        p2 = _git(root, "rev-parse", f"{m}^2").stdout.strip()
-        if not p1 or not p2:
-            continue  # not a 2-parent merge (octopus / root)
-        base = _git(root, "merge-base", p1, p2).stdout.strip()
-        if not base:
+        r1 = _git(root, "rev-parse", f"{m}^1")
+        r2 = _git(root, "rev-parse", f"{m}^2")
+        if r1.returncode != 0 or r2.returncode != 0:
+            yield MiningRefusal(m, "", "rev-parse of the merge parents failed")
+            continue
+        p1, p2 = r1.stdout.strip(), r2.stdout.strip()
+        mb = _git(root, "merge-base", p1, p2)
+        if mb.returncode == 1 and not mb.stdout.strip():
             continue  # no common ancestor (unrelated histories)
-        for path in _conflicted_files(root, p1, p2):
+        if mb.returncode != 0:
+            yield MiningRefusal(
+                m, "", f"merge-base failed (rc {mb.returncode})")
+            continue
+        base = mb.stdout.strip()
+        try:
+            paths = _conflicted_files(root, p1, p2)
+        except MiningGitError as exc:
+            yield MiningRefusal(m, "", str(exc))
+            continue
+        for path in paths:
             # Reconstruct the file on all sides. modify/modify: all three of
             # base/P1/P2 have the file. add/add: base lacks the file (o is None)
             # but both sides added it — a legitimate conflict shape the resolver
             # handles (entity_disjoint). Admit add/add with base="" so
             # build_markers produces the conflict block. Still skip delete/delete
             # and one-sided add/delete (a side or the merge result is missing).
-            o = _show_blob(root, base, path)
-            a = _show_blob(root, p1, path)
-            b = _show_blob(root, p2, path)
-            merged = _show_blob(root, m, path)
+            try:
+                o = _show_blob(root, base, path)
+                a = _show_blob(root, p1, path)
+                b = _show_blob(root, p2, path)
+                merged = _show_blob(root, m, path)
+            except MiningGitError as exc:
+                yield MiningRefusal(m, path, str(exc))
+                continue
             if a is None or b is None or merged is None:
                 continue  # delete/delete or one-sided add/delete — no 3-way text
             base_text = o if o is not None else ""  # add/add: empty base
@@ -750,6 +852,16 @@ def build_markers(base: str, current: str, replayed: str) -> str | None:
     dataset), but a clean merge is possible if the dataset records a tuple where
     A and B touched disjoint regions. We skip those — there's no conflict to
     resolve.
+
+    RR42-13: routed through the hardened ``_git`` — the s27-84 isolation
+    ITS OWN COMMENT names, three functions up, while this seat ran bare:
+    a global ``merge.conflictStyle = diff3`` put a ``|||||||`` base
+    section into ``marker_original`` (machine-dependent corpus bytes),
+    and localized git broke nothing here only by luck. The exit window
+    is git's documented contract: 0 clean, 1-127 the CONFLICT COUNT,
+    anything else a failure (raised — an infra error used to land in
+    the conflict branch as empty stdout, which admit_case mislabeled
+    ``empty_markers``: an infra error counted as a corpus-quality stat).
     """
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -758,12 +870,13 @@ def build_markers(base: str, current: str, replayed: str) -> str | None:
         (d / "B").write_text(replayed)
         cur = d / "A"
         cur.write_text(current)
-        proc = subprocess.run(
-            ["git", "merge-file", "-p", "A", "O", "B"],
-            cwd=d, capture_output=True, text=True,
-        )
+        proc = _git(d, "merge-file", "-p", "A", "O", "B")
         if proc.returncode == 0:
             return None  # clean merge, no conflict
+        if proc.returncode < 0 or proc.returncode > 127:
+            raise MiningGitError(
+                f"merge-file failed (rc {proc.returncode}): "
+                f"{(proc.stderr or '').strip()[:160]}")
         return proc.stdout
 
 
@@ -1045,7 +1158,22 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
     seen_hashes: set[str] = set()
     cases: list[dict] = []
     n = 0
-    for ct in extractor(root, **kwargs):
+    try:
+        mined = list(extractor(root, **kwargs))
+    except MiningGitError as exc:
+        # RR42-11: a failed mining leg is a FAILURE, never "no conflicts
+        # found" — the run exits nonzero so the corpus never silently
+        # shrinks behind a broken clone or a dead remote.
+        print(f"  [error] mining failed for {dataset.id}: {exc}")
+        return -1
+    refusals: list[MiningRefusal] = [r for r in mined
+                                     if isinstance(r, MiningRefusal)]
+    for r in refusals:
+        filtered["mining_git_failure"] += 1
+        print(f"  [refused] {r.merge_sha[:12]}:{r.path} — "
+              f"{r.reason[:120]}")
+    for ct in (t for t in mined
+               if isinstance(t, ConflictTuple)):
         n += 1
         # The extractor already classified the language (extension → category-dir
         # → content heuristics). Fall back to "unknown" only if it couldn't.
@@ -1080,6 +1208,7 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
         # usable oracle.
         from capybase.adapters.parsers import contains_markers as _has_markers
         if _has_markers(ct.merged):
+            filtered["markers_in_oracle"] += 1
             continue
         # S30-177's authoritative gate, LAST and only for genuinely-admitted
         # candidates (a ~50-100ms synth per case): the harness's own
@@ -1350,11 +1479,22 @@ def main(argv: list[str] | None = None) -> int:
     language = None if args.language == "all" else args.language
     selected = list(DATASETS.values()) if args.dataset == "all" else [DATASETS[args.dataset]]
     total_cases = 0
+    failed: list[str] = []
     for ds in selected:
         print(f"==> dataset: {ds.id} ({ds.kind}, {ds.license})")
         fetch(ds)
-        total_cases += process(ds, language=language, limit=args.limit)
+        wrote = process(ds, language=language, limit=args.limit)
+        if wrote < 0:
+            # RR42-11: a mining FAILURE is a failed run, never "no
+            # conflicts" with a healthy exit.
+            failed.append(ds.id)
+        else:
+            total_cases += wrote
         print()
+    if failed:
+        print(f"==> mining FAILED for: {', '.join(failed)} "
+              f"(cases NOT written for those datasets)")
+        return 1
     if args.preserve_ids:
         for ds in selected:
             preserve_case_ids(ds.id, Path(args.preserve_ids),
