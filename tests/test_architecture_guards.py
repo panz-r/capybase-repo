@@ -123,10 +123,54 @@ class TestProvenanceCoverage:
     """Every provenance the system produces maps to a SafetyClass or is
     model-assisted (None) — no unmapped deterministic labels."""
 
+    @staticmethod
+    def _minted_provenances() -> set[str]:
+        """RR42-33: the provenances the codebase PRODUCES, enumerated from
+        the source tree — the registered vocabulary plus every
+        `provenance="..."` / `"provenance": "..."` deterministic literal
+        (f-string families resolve to registered concrete forms)."""
+        from capybase.provenance import PROVENANCE_VALUES
+        minted = set(PROVENANCE_VALUES)
+        pat = re.compile(
+            r'(?:provenance\s*=\s*|"provenance"\s*:\s*)"([A-Za-z_]+)"')
+        for f in SRC.rglob("*.py"):
+            for lit in pat.findall(f.read_text(encoding="utf-8")):
+                if lit.startswith("deterministic_") or lit in minted:
+                    minted.add(lit)
+        return minted
+
+    @staticmethod
+    def _unclassified(minted) -> set[str]:
+        """The minted provenances with NO explicit classification: neither
+        a key of the safety table nor an evidence-graded (model-assisted /
+        human / mechanical-transport) mechanism. An unlisted
+        deterministic stamp silently defaults to HEURISTIC through
+        safety_class_for's RR19-55 fall-through — so `is not None` can
+        never fail; explicit membership is the law."""
+        from capybase.langs import _PROVENANCE_SAFETY
+        from capybase.provenance import LLM_PROVENANCES
+        evidence_graded = set(LLM_PROVENANCES) | {
+            "manual", "patch_map_transport", "replay_planner"}
+        return {p for p in minted
+                if p not in _PROVENANCE_SAFETY and p not in evidence_graded}
+
     def test_known_provenances_mapped(self):
         from capybase.langs import SafetyClass, safety_class_for
 
-        # All the provenances that appear in the codebase
+        # RR42-33: the guard froze 13 names against 45+ minted literals —
+        # a NEW provenance minted unmapped rode the HEURISTIC fall-through
+        # with nothing going red. It now enumerates the source tree.
+        minted = self._minted_provenances()
+        assert len(minted) >= 60, len(minted)
+        assert self._unclassified(minted) == set()
+        for prov in minted:
+            sc = safety_class_for(prov)
+            assert sc is None or isinstance(sc, SafetyClass), prov
+        # the guard is load-bearing: a planted unmapped stamp is reported
+        assert self._unclassified({"deterministic_planted_rung"}) == {
+            "deterministic_planted_rung"}
+        # the frozen original sample stays mapped (the legacy spellings
+        # beyond the registered vocabulary)
         known = [
             "exact_history_reuse",
             "deterministic_structural",
@@ -255,21 +299,61 @@ class TestCrossLanguageAlgebra:
             assert result is not None  # graceful, not a crash
 
 
+def _call_positions(func_name: str, callees: set[str]) -> dict[str, list]:
+    """RR42-34: (lineno, col) of every call to one of ``callees`` inside
+    Orchestrator.<func_name>, read from the compiled AST — the ORDER of
+    the real calls, never comment offsets."""
+    import ast
+    tree = ast.parse((SRC / "orchestrator.py").read_text(encoding="utf-8"))
+    fn = next(n for n in ast.walk(tree)
+              if isinstance(n, ast.FunctionDef) and n.name == func_name)
+    out: dict[str, list] = {c: [] for c in callees}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Call):
+            f = node.func
+            name = (f.attr if isinstance(f, ast.Attribute)
+                    else f.id if isinstance(f, ast.Name) else None)
+            if name in out:
+                out[name].append((node.lineno, node.col_offset))
+    return out
+
+
 def test_file_era_vote_precedes_the_phase1_fast_path():
     """S31-A2 (the S30-167b note's fix): the file-era vote's site sits
     BEFORE the Phase-1 fast path in the step loop — a fast-pathed file
     used to skip the vote entirely (no era_file_vote row, no
     _step_file_era entry, no era note, no era-aware promotion). The
-    ordering IS the fix; this guard keeps it."""
-    src = (SRC / "orchestrator.py").read_text()
-    vote = src.index("S30-161b: the file-era evidence, computed ONCE per path")
-    fast = src.index("# Phase-1 whole-file fast path (wholesale-rewrite files)")
-    assert vote < fast, (
+    ordering IS the fix; this guard keeps it.
+
+    RR42-34: the guard compared two COMMENT offsets (a moved call with
+    the comments left in place stayed green; a reworded comment raised a
+    loud false ValueError) and `count("era_file_vote") >= 1` could not
+    fail. It now reads the compiled AST of _resolve_step: the vote CALL
+    (_file_era_evidence) precedes EVERY Phase-1 fast-path call."""
+    pos = _call_positions("_resolve_step", {
+        "_file_era_evidence", "_try_generated_file_take",
+        "_try_true_side_portfolio"})
+    assert len(pos["_file_era_evidence"]) == 1, pos["_file_era_evidence"]
+    vote = pos["_file_era_evidence"][0]
+    fast = pos["_try_generated_file_take"] + pos["_try_true_side_portfolio"]
+    assert fast, "the Phase-1 fast-path calls must exist in _resolve_step"
+    assert all(vote < f for f in fast), (
         "the file-era vote must be computed before the Phase-1 fast path "
-        "pre-empts its site (S31-A2)")
-    # and exactly one vote site in the step loop (no duplicate from the move)
-    assert src.count("era_file_vote") >= 1
-    assert src.count("S30-161b: the file-era evidence, computed ONCE") == 1
+        f"pre-empts its site (S31-A2): vote at {vote}, fast path at {fast}")
+
+
+def test_rr42_34_the_ordering_guard_reads_calls_not_comments():
+    # load-bearing proof: the helper sees a swapped order in real code
+    import ast
+    src = ("def _resolve_step(self):\n"
+           "    # S30-161b: the file-era evidence, computed ONCE per path\n"
+           "    self._try_generated_file_take(1)\n"
+           "    _file_era_evidence(self.git)\n")
+    tree = ast.parse(src)
+    calls = [(n.lineno, getattr(n.func, "attr", getattr(n.func, "id", "")))
+             for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    order = [name for _ln, name in sorted(calls)]
+    assert order == ["_try_generated_file_take", "_file_era_evidence"]
 
 
 def test_s31_c3_micro_prompt_sites_consult_the_investigator():
@@ -345,3 +429,23 @@ def test_rr_f34_out_of_order_edits_record_true_spans():
     assert reapplied == res.candidate, (
         "the transaction record must reproduce the candidate")
     assert "<low>" in res.candidate and "<high>" in res.candidate
+
+
+def test_rr42_35_no_test_module_shadows_a_test_name():
+    """RR42-35: a module-level `def test_x` defined twice shadows the
+    first — pytest collects only the last, and the suite reports both as
+    passing when one never runs (test_parsers lost its colon-form label
+    test; the repo-wide sweep found test_upstream_check's verbatim
+    duplicate too). The AST law, suite-wide."""
+    import ast
+    tests_dir = SRC.parent.parent / "tests"
+    dups = []
+    for f in sorted(tests_dir.glob("test_*.py")):
+        seen: set[str] = set()
+        for n in ast.parse(f.read_text(encoding="utf-8")).body:
+            if (isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name.startswith("test_")):
+                if n.name in seen:
+                    dups.append(f"{f.name}::{n.name}")
+                seen.add(n.name)
+    assert dups == []

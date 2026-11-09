@@ -435,26 +435,6 @@ def test_the_report_feeds_rp2_satisfied_oids():
 
 def test_rr14_23_missing_file_is_no_lines():
     """RR14-23 (fails pre-fix): _lines(None) fabricated a phantom
-    blank line ("".split semantics) — a missing target file matched
-    any empty postimage and certified the deletion SATISFIED at
-    EXACT_POSTIMAGE in a file that does not exist in the target
-    tree. A missing file is NO lines; the verdict declines."""
-    from capybase.upstream_check import _lines, check_obligation_upstream
-    from types import SimpleNamespace as NS
-    assert _lines(None) == []
-    ob = NS(obligation_id="o1", path="gone.rs", operation="DELETE",
-            preimage=("fn old() {}\n",), postimage=("",), state=None)
-    v = check_obligation_upstream(ob, target_texts={})
-    assert v.satisfied is False
-    # control: an EXISTING target still evaluates (empty text, no hit)
-    ob2 = NS(obligation_id="o2", path="e.rs", operation="DELETE",
-             preimage=("fn old() {}\n",), postimage=("",), state=None)
-    assert check_obligation_upstream(
-        ob2, target_texts={"e.rs": "\n"}).satisfied is False
-
-
-def test_rr14_23_missing_file_is_no_lines():
-    """RR14-23 (fails pre-fix): _lines(None) fabricated a phantom
     blank line (Python's "".split semantics) — a missing target file
     matched any empty postimage and certified the deletion SATISFIED
     at EXACT_POSTIMAGE in a file that does not exist in the target

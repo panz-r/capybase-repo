@@ -30,10 +30,15 @@ def test_parse_multiple_blocks():
     assert blocks[1].replayed_text == "d"
 
 
-def test_parse_tolerates_marker_labels():
+def test_parse_tolerates_colon_form_marker_labels():
+    # RR42-35: this body was SHADOWED by a same-named def below (pytest
+    # collected only the last) — the `HEAD:branch name` COLON-form opener
+    # label lost its only direct test; renamed so both shapes collect.
     text = "<<<<<<< HEAD:branch name\ncur\n=======\nrep\n>>>>>>> commit (summary)\n"
     blocks = parse_marker_blocks(text)
     assert len(blocks) == 1
+    assert blocks[0].current_text == "cur"
+    assert blocks[0].replayed_text == "rep"
 
 
 def test_unterminated_raises():

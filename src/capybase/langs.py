@@ -193,6 +193,10 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_symbol_injection": SafetyClass.HEURISTIC,
     "deterministic_block_dedup": SafetyClass.HEURISTIC,
     "deterministic_include_local_dedup": SafetyClass.HEURISTIC,
+    # RR42-33: R2's use-statement dedup rode the unlisted HEURISTIC
+    # fall-through — found by the source-enumerating coverage guard;
+    # cataloged consciously with its dedup family (a deletion repair)
+    "deterministic_use_dedup": SafetyClass.HEURISTIC,
     "deterministic_brace_repair": SafetyClass.HEURISTIC,
     "deterministic_pystring_repair": SafetyClass.HEURISTIC,
     "deterministic_boundary_glue": SafetyClass.HEURISTIC,
