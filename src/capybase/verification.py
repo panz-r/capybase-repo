@@ -8698,21 +8698,36 @@ def _rust_parse_floor(source: str, repo_root: str,
     declared = _infer_rust_edition(repo_root, path)
     editions = [declared] + [e for e in ("2015", "2018", "2021")
                              if e != declared]
+    # RR42-29 (RF-881, the subprocess law's INPUT half): house text
+    # carries lone surrogates for non-UTF-8 bytes (RR17-46) — text=True
+    # encoded `input` STRICTLY and UnicodeEncodeError (a ValueError)
+    # escaped the "(None, why) when rustfmt did not run" contract,
+    # crashing the file gate on fix 6's own target population. CALIBRATED
+    # on the live probe: rustfmt refuses non-UTF-8 input outright ("stream
+    # did not contain valid UTF-8") — an ENCODING verdict, not a parse
+    # one, and a parse floor that cannot read the bytes cannot certify
+    # or refute their syntax: undecidable input reads (None, why).
+    try:
+        payload = (source or "").encode("utf-8")
+    except UnicodeEncodeError:
+        return None, ("rustfmt did not run: the text carries non-UTF-8 "
+                      "bytes (an encoding question, not a parse verdict)")
     first = ""
     for ed in editions:
         try:
             r = subprocess.run(
                 [rustfmt, "--emit", "stdout", "--edition", ed],
-                input=source, capture_output=True, text=True, timeout=120,
+                input=payload, capture_output=True, timeout=120,
                 cwd=tempfile.gettempdir())
-        except (OSError, subprocess.SubprocessError):
+        except Exception:  # noqa: BLE001 — the did-not-run contract
             return None, "rustfmt did not run"
         if r.returncode == 0:
             return True, ""
         if not first:
-            first = next((ln for ln in (r.stderr or "").splitlines()
+            stderr = (r.stderr or b"").decode("utf-8", "replace")
+            first = next((ln for ln in stderr.splitlines()
                           if ln.startswith("error")),
-                         (r.stderr or "").strip()[:200])
+                         stderr.strip()[:200])
     return False, first[:200]
 
 

@@ -1869,6 +1869,22 @@ def referenced_symbols(text: str, language: str) -> list[str]:
     return out
 
 
+def _mask_conflict_interiors(src: str) -> str:
+    """Blank every line inside a COMPLETE conflict-marker block (markers
+    included), length-preserving — search_expansion._conflict_interior's
+    classification, the one primitive every repo scanner applies
+    (RR42-30)."""
+    if "<<<<<<<" not in src:
+        return src
+    from capybase.search_expansion import _conflict_interior
+    lines = src.split("\n")
+    interior = _conflict_interior(lines)
+    if not any(interior):
+        return src
+    return "\n".join(" " * len(ln) if inside else ln
+                     for ln, inside in zip(lines, interior))
+
+
 def find_symbol_definitions(
     names: list[str], search_paths: list[str], language: str, *, max_per: int = 1,
     items_only: bool = False,
@@ -1920,6 +1936,15 @@ def find_symbol_definitions(
                     src = fh.read()
             except Exception:  # noqa: BLE001
                 continue
+            # RR42-30 (RF-882): fix 9's conflict-interior law, applied at
+            # this sibling scanner — "a conflicted file's marker interiors
+            # are side TEXTS, not code that exists". Unmasked, a
+            # base-section `fn exec_scan` was cited into the resolve
+            # prompt's "Definitions this conflict depends on" block with a
+            # snippet beginning at `=======` (tikv-0015's advisory
+            # corruption, re-derived one scanner over). Interior lines
+            # blank (lengths kept, so every span stays aligned).
+            src = _mask_conflict_interiors(src)
             for name in names:
                 if len([s for s in snippets if s.reason == name]) >= max_per:
                     continue
