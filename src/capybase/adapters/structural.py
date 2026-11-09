@@ -428,6 +428,12 @@ def duplicate_definitions(
                 is_def = True
             else:
                 is_def = "{" in body_stripped
+            # IC7 (TRIAL-R42): a Rust item under #[cfg(...)] is a
+            # compile-time ALTERNATIVE (`#[cfg(feature = "mysql")] fn
+            # connect` beside its `#[cfg(not(...))]` twin) — legal, never
+            # a collision. Only ungated occurrences count.
+            if _can(language) == "rust" and _rust_cfg_gated(u.body or ""):
+                continue
             # 1-based start row for repair attribution.
             seen.setdefault(key, []).append((u.span[0] + 1, is_def))
         for (kind, name), occurrences in seen.items():
@@ -444,7 +450,87 @@ def duplicate_definitions(
                 scan_scope(u.children)
 
     scan_scope(ir.units)
+    from capybase.langs import canonical_language as _canon
+    if _canon(language) == "rust":
+        _rust_direct_member_dupes(ir.units, findings)
     return findings
+
+
+#: A Rust fn head, in any qualifier order rustc accepts on an associated fn.
+_RUST_FN_HEAD_RE = re.compile(
+    r"\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?"
+    r"(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:\"[^\"]*\"\s+)?)?"
+    r"fn\s+([A-Za-z_]\w*)")
+_RUST_CFG_ATTR_RE = re.compile(r"\s*#\[cfg\s*\(")
+
+
+def _rust_cfg_gated(body: str) -> bool:
+    """True when the item's leading attribute block carries ``#[cfg(...)]``."""
+    for ln in body.split("\n"):
+        s = ln.strip()
+        if not s or s.startswith("//"):
+            continue
+        if not s.startswith("#["):
+            return False
+        if _RUST_CFG_ATTR_RE.match(s):
+            return True
+    return False
+
+
+def _rust_direct_member_dupes(units, findings) -> None:
+    """IC7 (TRIAL-R42, sea-orm-history-0027): same-named fns declared
+    DIRECTLY in one trait/impl/mod body.
+
+    The abstract parser's associated-item emitter dedups by name per
+    container (so a bodyless signature is not doubled against its braced
+    twin) — which also swallows a genuine SECOND signature: the shipped
+    sea-orm buffer carried two ``fn try_get`` in trait TryGetable, the IR
+    held one, and this finder returned [] — so the corruption a
+    post-accept restore had introduced reached the gate as an
+    un-actionable policy failure instead of a repairable "duplicate
+    definition". Rust has no overloading: two same-named fns in one
+    container are always a duplicate (bodiless trait signatures included
+    — the C/C++ declaration+definition allowance does not apply). Members
+    are read at brace depth 1 of the container (a nested fn inside a
+    method body is its own scope); ``#[cfg(...)]``-gated occurrences are
+    legal alternatives and never count; ``macro_rules!`` bodies are
+    expansion templates, not items. Appends ``("method", name, rows)``;
+    a collision the scope scan already reported is not doubled."""
+    from capybase.adapters.abstract_parser import _blank_all_strings
+    for u in units:
+        if u.children:
+            _rust_direct_member_dupes(u.children, findings)
+        body = u.body or ""
+        if "{" not in body or not (
+                u.is_container_scope or u.kind == "class"):
+            continue
+        if "macro_rules!" in body.split("{", 1)[0]:
+            continue
+        seen: dict[str, list[int]] = {}
+        depth, opened, gated = 0, False, False
+        for k, raw in enumerate(_blank_all_strings(body).split("\n")):
+            line = raw.split("//", 1)[0]
+            if opened and depth == 1 and line.strip():
+                s = line.strip()
+                if _RUST_CFG_ATTR_RE.match(s):
+                    gated = True
+                elif not s.startswith("#["):
+                    m = _RUST_FN_HEAD_RE.match(line)
+                    if m and not gated:
+                        seen.setdefault(m.group(1), []).append(
+                            u.span[0] + k + 1)
+                    gated = False
+            depth += line.count("{") - line.count("}")
+            if "{" in line:
+                opened = True
+        for name, rows in seen.items():
+            if len(rows) < 2:
+                continue
+            if any(f[1] == name and f[2] and all(
+                    u.span[0] + 1 <= r <= u.span[1] + 1 for r in f[2])
+                    for f in findings):
+                continue
+            findings.append(("method", name, rows))
 
 
 #: Match classification for a (source entity → target entity) pair.

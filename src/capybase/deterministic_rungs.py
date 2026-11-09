@@ -10,6 +10,8 @@ monkeypatch seams that resolve through orchestrator's globals).
 
 from __future__ import annotations
 
+import re
+
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_slice_bounds, _python_seam_delimiter_variants, _unescape_fixit_text
 from capybase.edit_patterns import _is_statement_line, _same_statement_head
@@ -1613,6 +1615,67 @@ def _is_modification_duplicate(line: str, base_lines: set[str],
                     return True  # candidate already has a version → don't restore
     return False
 
+
+#: Visibility/storage qualifiers ahead of a declaration keyword (Rust
+#: ``pub(crate) unsafe``, C#/Java ``public static``, TS ``export``).
+_RESTORE_DECL_QUAL_RE = re.compile(
+    r"(?:pub(?:\s*\([^)]*\))?|private|protected|internal|public|static|"
+    r"const|final|abstract|override|virtual|inline|async|unsafe|default|"
+    r"sealed|export|extern(?:\s+\"[^\"]*\")?)\s+")
+_RESTORE_DECL_HEAD_RE = re.compile(
+    r"(fn|def|func|function|trait|struct|enum|union|class|interface|impl|"
+    r"type|module)\s+([A-Za-z_]\w*)")
+
+
+def _decl_identity(line: str) -> tuple[str, str] | None:
+    """(keyword, name) when ``line`` is a declaration head — TRIAL-R41
+    fix 8's (name, declaration keyword) identity in line-scan form (the
+    restores see fragments, not parse trees). None otherwise; C-style
+    return-type heads (``int f(void)``) carry no keyword and are left to
+    the punctuation-family leg."""
+    s = line.strip()
+    while True:
+        m = _RESTORE_DECL_QUAL_RE.match(s)
+        if not m:
+            break
+        s = s[m.end():]
+    m = _RESTORE_DECL_HEAD_RE.match(s)
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _punct_core(line: str) -> str:
+    return line.strip().rstrip(";,").rstrip()
+
+
+def _restore_would_duplicate(line: str, cand_lines) -> bool:
+    """True when the candidate ALREADY carries a variant of ``line``.
+
+    IC2 (TRIAL-R42, sea-orm-history-0027): the post-accept restore
+    re-inserted current's ``fn try_get(...) -> Result<Self, DbErr>;``
+    beside the model's merged ``fn try_get(...) -> Result<Self,
+    TryGetError>;`` — two ``fn try_get`` in one trait. The line differs
+    from base's only by its ``;`` (base's clause continues on ``where
+    Self: Sized;``), so it read as a one-side ADDITION; brace balance
+    cannot see a duplicate and ``_is_modification_duplicate`` only
+    parses assignment targets. Two identities block a restore:
+
+    - the DECLARATION: ``line`` declares (keyword, name) and so does a
+      candidate line;
+    - the PUNCTUATION FAMILY: a candidate line equals ``line`` up to
+      trailing ``;``/``,`` — the existing exact "already present" check,
+      punctuation-insensitive (``process(config)`` beside
+      ``process(config);`` runs the call twice).
+
+    A dropped line with NO variant in the candidate is untouched — the
+    coverage mandate stands (a side's modification the merge lost is
+    still restored)."""
+    ident = _decl_identity(line)
+    if ident is not None and any(
+            _decl_identity(c) == ident for c in cand_lines):
+        return True
+    core = _punct_core(line)
+    return bool(core) and any(_punct_core(c) == core for c in cand_lines)
+
 def _try_restore_common_lines(
     candidate_text: str,
     base_text: str,
@@ -1650,6 +1713,7 @@ def _try_restore_common_lines(
     # Phase 1: restore common lines (both sides agreed)
     missing_common = [
         l for l in common_lines if l.strip() and l.strip() not in cand_stripped
+        and not _restore_would_duplicate(l, cand_lines)
     ]
     # Phase 2: restore side-specific lines
     # For current-specific: the replayed side must NOT have deleted the base
@@ -1669,12 +1733,14 @@ def _try_restore_common_lines(
         if l.strip() and l.strip() not in cand_stripped
         and l.strip() not in _structural_skip
         and not _is_modification_duplicate(l.strip(), base_set, cand_stripped)
+        and not _restore_would_duplicate(l, cand_lines)
     ]
     missing_rep_specific = [
         l for l in rep_specific
         if l.strip() and l.strip() not in cand_stripped
         and l.strip() not in _structural_skip
         and not _is_modification_duplicate(l.strip(), base_set, cand_stripped)
+        and not _restore_would_duplicate(l, cand_lines)
     ]
 
     all_missing = missing_common[:3] + missing_cur_specific[:2] + missing_rep_specific[:2]
@@ -1692,6 +1758,8 @@ def _try_restore_common_lines(
         cand_now = result.split("\n")
         if line.strip() in {l.strip() for l in cand_now}:
             continue  # already present (maybe from a previous iteration)
+        if _restore_would_duplicate(line, cand_now):
+            continue  # an earlier restore in this loop added its variant
         for ctx_lines in context_sources:
             best_pos = _find_lcs_insertion_point(
                 cand_now, line, ctx_lines, error_line=None
@@ -1909,7 +1977,8 @@ def _try_side_consistency_repair(
                 # the buffer — the restore would duplicate it.
                 _stripped = {l.strip() for l in spliced_lines}
                 if line.strip() in _stripped or _is_modification_duplicate(
-                        line, base_lines, _stripped):
+                        line, base_lines, _stripped) or (
+                        _restore_would_duplicate(line, spliced_lines)):
                     continue
                 trial = list(spliced_lines)
                 trial.insert(best_pos, line + _splice_eol)

@@ -411,6 +411,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "repair_seed_declined",  # S30-195: the repair's seed-routing
         # decline (out-of-region failures) — the context-merge owns the
         # failure downstream; admission telemetry, not a funnel stage
+        "repair_draw_declined",  # TRIAL-R42 IC7b: the model leg's
+        # no-content-addressable-failure decline — admission telemetry
+        # (the seed decline's sibling); the escalation is the outcome
         "routing_features",  # S30-74: the M13-8 post-candidate
         # feature telemetry at the accept funnel — phase-tagged
         "original_escalation_snapshot",  # S30-76: the recovery

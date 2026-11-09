@@ -59,12 +59,27 @@ def _is_marker(line: str) -> str | None:
     divider — the scikit-rebase-0008 class: the human oracle's own title
     underline (32 ``=``) false-positived every whole-file markers check and
     made the file un-passable regardless of the splice.
+
+    IC1 (TRIAL-R42, php-history-0018): the exact-7 law, carried from the
+    divider arm to CURRENT/BASE/REPLAYED. Git writes EXACTLY seven of the
+    char, optionally + a space and label (``<<<<<<< HEAD``,
+    ``||||||| merged common ancestors``, ``>>>>>>> sha (subject)``); a
+    LONGER column-0 run of the same char is a banner — php-src's NEWS
+    header is 79 ``|`` and prefix-matched ``_MARK_BASE`` on a buffer where
+    every unit had resolved cleanly (parse_marker_blocks found 0 blocks in
+    it), false-failing the whole-file markers gate twice, forcing a repair
+    draw that regressed correct content, and mislabeling the row
+    escalated. (A repo MAY widen markers via .gitattributes
+    ``conflict-marker-size``; the harness materializes conflicts
+    hermetically at git's default 7 — the same caveat the divider's
+    exact-7 law has carried since S27-10 with no corpus case ever wider.)
     """
     stripped = line[:-1] if line.endswith("\r") else line
-    if stripped.startswith(_MARK_CURRENT):
-        return _MARK_CURRENT
-    if stripped.startswith(_MARK_BASE):
-        return _MARK_BASE
+    for mark in (_MARK_CURRENT, _MARK_BASE, _MARK_REPLAYED):
+        if stripped.startswith(mark):
+            if len(stripped) > 7 and stripped[7] == mark[0]:
+                return None  # longer same-char run: banner, not a marker
+            return mark
     if stripped.startswith(_MARK_DIVIDER):
         # Git's conflict divider is EXACTLY seven '=' and nothing else.
         # Longer pure-'=' runs are RST/Markdown underlines (S27-10); runs
@@ -74,8 +89,6 @@ def _is_marker(line: str) -> str | None:
         if stripped == _MARK_DIVIDER:
             return _MARK_DIVIDER
         return None
-    if stripped.startswith(_MARK_REPLAYED):
-        return _MARK_REPLAYED
     return None
 
 

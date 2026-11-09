@@ -19551,6 +19551,22 @@ attach_brief_advisory(
                     return None
         except Exception:  # noqa: BLE001 — routing is best-effort
             pass
+        # IC7b (TRIAL-R42): no model draw without a content-addressable
+        # failure. The S28-281 coherence note never renders (the repair
+        # prompt drops it), so a seed holding nothing else prompted the
+        # model with "(no specific failures reported)" — sea-orm-0027
+        # paid 20.9s for its own text back. The seed subset above can
+        # produce the same shape: a site-less note always rides while a
+        # boundary-line real failure is dropped.
+        if not any(getattr(f, "validator", "") != "coherence"
+                   for f in _seed_base):
+            self.journal.emit(
+                "repair_draw_declined",
+                {"reason": "no_content_addressable_failure",
+                 "unit": unit.unit_id, "n_failures": len(failures)},
+                step_index=self.step, path=path,
+            )
+            return None
         # S31F-2 (S31T8-FORENSICS, the ROOT): a marker_span=None unit's
         # re-resolve from the sides display is an INCOHERENT frame when
         # the file is large — the display is region-scale, the demand is

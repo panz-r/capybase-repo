@@ -3365,8 +3365,12 @@ def _dedup_rust_use_statements(text: str) -> str | None:
     rustc rejects each duplicate with "the name `X` is defined multiple
     times" (sea-orm-0021: 17 errors from three duplicated re-exports).
     Removing the duplicate never changes semantics. Scope-aware: dedup
-    only within the same indentation level (a ``use`` inside a function
-    body is a different scope from the top-level one).
+    only within the same enclosing BLOCK (IC8, TRIAL-R42: the scope was
+    the indentation level, and sibling blocks at one depth collided —
+    sea-orm-0027's match arms each open their own block with a
+    block-scoped ``use sqlx::Row;``; the dedup deleted 8 of the 10 the
+    oracle carries, so ``row.try_get`` no longer resolved in those arms,
+    and the same law deleted ``mod b``'s import because ``mod a`` had one).
 
     The sweep works over LOGICAL statements (multi-line groups end at
     their closing ``;``) with canonical-form comparison:
@@ -3399,6 +3403,17 @@ def _dedup_rust_use_statements(text: str) -> str | None:
     # truncated the span. Length-preserving mask — indices align.
     from capybase.brace_utils import masked_lines as _mlines
     mlines = _mlines(text, "rust")
+    # The innermost enclosing block of each line (the line index of its
+    # opening brace; -1 = module scope) — the dedup's scope identity.
+    block_of: list[int] = []
+    _open: list[int] = []
+    for _k, _ml in enumerate(mlines):
+        block_of.append(_open[-1] if _open else -1)
+        for _ch in _ml:
+            if _ch == "{":
+                _open.append(_k)
+            elif _ch == "}" and _open:
+                _open.pop()
     # Parse into logical statements: (start, end_exclusive, attrs_start,
     # indent, attrs, canonical, split) — split is (prefix, items) for flat
     # groups, None otherwise.
@@ -3478,21 +3493,22 @@ def _dedup_rust_use_statements(text: str) -> str | None:
         stmts.append({
             "attrs_start": attrs_start, "start": i, "end": j + 1,
             "indent": len(ln) - len(ln.lstrip()),
+            "block": block_of[i] if i < len(block_of) else -1,
             "attrs": tuple(l.strip() for l in lines[attrs_start:i]),
             "canonical": canonical, "split": split,
         })
         i = j + 1
 
     # Decide keeps: exact duplicates, then subset absorption (both
-    # directions) among same-(indent, attrs, prefix) flat groups.
+    # directions) among same-(block, attrs, prefix) flat groups.
     keep = [True] * len(stmts)
     removed = 0
     seen_exact: set[str] = set()
-    kept_groups: list[tuple[int, tuple, str, frozenset, int]] = []
+    kept_groups: list[tuple[int, int, tuple, str, frozenset]] = []
     for idx, st in enumerate(stmts):
         if st["canonical"] is None:
             continue
-        key = f"{st['indent']}:{st['attrs']}:{st['canonical']}"
+        key = f"{st['block']}:{st['attrs']}:{st['canonical']}"
         if key in seen_exact:
             keep[idx] = False
             removed += 1
@@ -3500,11 +3516,11 @@ def _dedup_rust_use_statements(text: str) -> str | None:
         seen_exact.add(key)
         if st["split"] is None:
             continue
-        _indent, _attrs, _prefix, _items = (
-            st["indent"], st["attrs"], st["split"][0], st["split"][1])
+        _block, _attrs, _prefix, _items = (
+            st["block"], st["attrs"], st["split"][0], st["split"][1])
         absorbed = False
-        for g_idx, g_indent, g_attrs, g_prefix, g_items in kept_groups:
-            if (g_idx != idx and _indent == g_indent and _attrs == g_attrs
+        for g_idx, g_block, g_attrs, g_prefix, g_items in kept_groups:
+            if (g_idx != idx and _block == g_block and _attrs == g_attrs
                     and _prefix == g_prefix):
                 if g_items >= _items:
                     # An earlier kept group already binds everything —
@@ -3519,7 +3535,7 @@ def _dedup_rust_use_statements(text: str) -> str | None:
                     removed += 1
         if absorbed:
             continue
-        kept_groups.append((idx, _indent, _attrs, _prefix, _items))
+        kept_groups.append((idx, _block, _attrs, _prefix, _items))
         # Drop absorbed groups from kept_groups (their keep flag is False).
         kept_groups = [g for g in kept_groups if keep[g[0]]]
 
@@ -9126,6 +9142,9 @@ class VerificationEngine:
             if _deduped is not None:
                 whole = _deduped
                 features["coherence_repair_applied"] = True
+                # IC3: a DELETION that changes name resolution — never
+                # certifiable by a parse (see the R1 guard).
+                features["coherence_repair_semantic"] = True
 
         # Syntax check on the real, fully-spliced file.
         syntax_checked = False
@@ -10439,7 +10458,32 @@ class VerificationEngine:
         # honestly and let the repair loop / escalation decide. The
         # reviewers' unanimous rule: never accept a coherence-repaired
         # candidate on coherence alone.
+        #
+        # IC3 (TRIAL-R42, sea-orm-history-0027): the rule had no exit when
+        # the project oracle is dead for INFRASTRUCTURE — cargo died
+        # fetching dependencies on the baseline and the candidate alike
+        # (TRIAL-R41 fix 6's precompile-fatal arm; the harness probe showed
+        # the oracle and both sides dying identically) — so a correct
+        # model answer whose splice needed one brace removed escalated as
+        # REPAIR_FAILURE, while the same buffer UNREPAIRED would have
+        # passed on fix 6's parse floor. The floor is not coherence: it is
+        # an independent parser (rustfmt) run on the REPAIRED text. When
+        # it passed and every applied repair is PARSE-LEVEL (brace,
+        # literal, delimiter balance), the floor certifies the repair; the
+        # outcome stays "unknown" (nothing was compiled) and the stamp
+        # says what certified it. A SEMANTIC repair (R2's use dedup — a
+        # deletion that changes name resolution) is never parse-
+        # certifiable and keeps the hold, as does every world without the
+        # fatal marker (tool absent, timeouts: the floor never ran).
         if (features.get("coherence_repair_applied")
+                and not (features.get("syntax_checked")
+                         and features.get("syntax_passed"))
+                and features.get("cargo_precompile_fatal")
+                and features.get("parse_floor") == "pass"
+                and not features.get("syntax_checked")
+                and not features.get("coherence_repair_semantic")):
+            features["syntax_floor_certified"] = True
+        elif (features.get("coherence_repair_applied")
                 and not (features.get("syntax_checked")
                          and features.get("syntax_passed"))):
             features["coherence_repair_unverified"] = True
