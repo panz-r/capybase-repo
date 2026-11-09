@@ -346,8 +346,45 @@ def test_rf868_residue_gone_and_all_unwired_sweep_exits_nonzero():
                  "def _lang_of_path"):
         assert dead not in src, dead
     assert "HARNESS_UNWIRED" in src.split('"""')[1]  # the docstring
-    assert "nothing" in src and "return 1" in src     # the exit fold
+    # RR42-24: the exit fold is pinned BEHAVIORALLY below
+    # (test_rr42_24_all_unwired_sweep_exits_nonzero) — the old
+    # `"nothing" in src and "return 1" in src` substrings were green
+    # pre-fix (both appeared before the fold existed)
     # the fourth intake cap (RF-867's sweep missed one in the very
     # file it declared clean)
     fsrc = (REPO / "scripts/attribution_funnel.py").read_text()
     assert "[:5]" not in fsrc and "[:6]" not in fsrc
+
+
+def test_rr42_24_all_unwired_sweep_exits_nonzero(tmp_path, monkeypatch):
+    """RR42-24: the RR41-20 exit fold DRIVEN — main() with stubbed
+    scenario rows (no git, no network, no provider): an all-UNWIRED sweep
+    measured nothing and must exit 1; one measured row exits 0 with the
+    unwired rows noted. The old substring asserts could not discriminate
+    a conditioned-out fold."""
+    import types
+    S = _load("les_rr42_24", "scripts/live_eval_scenarios.py")
+    fake_L = types.ModuleType("live_eval_realworld")
+    fake_L.resolve_provider = lambda **kw: object()
+    fake_L._config_for = lambda case: NS(model=NS())
+    monkeypatch.setitem(sys.modules, "live_eval_realworld", fake_L)
+    import capybase.adapters.llm_openai as llm
+    monkeypatch.setattr(llm, "OpenAICompatibleClient", lambda model: object())
+    scs = [{"id": f"sc-{i}", "dataset": "d", "conflict_steps": []}
+           for i in range(2)]
+    monkeypatch.setattr(S, "select_scenarios", lambda *a, **k: scs)
+    out = tmp_path / "out.json"
+
+    def _run(rows):
+        it = iter(rows)
+        monkeypatch.setattr(S, "run_scenario",
+                            lambda sc, client, **kw: dict(next(it), id=sc["id"]))
+        monkeypatch.setattr(sys, "argv", ["les", "--dataset", "d",
+                                          "--out", str(out)])
+        return S.main()
+
+    unwired = {"verdict": "ESCALATE", "terminal_reason": "HARNESS_UNWIRED"}
+    assert _run([unwired, unwired]) == 1
+    measured = {"verdict": "PASS", "terminal_reason": ""}
+    assert _run([unwired, measured]) == 0
+    assert len(json.loads(out.read_text())) == 2
