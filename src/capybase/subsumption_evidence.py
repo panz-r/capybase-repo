@@ -28,6 +28,7 @@ and those it added in the same directory.
 from __future__ import annotations
 
 import difflib
+import functools
 import posixpath
 import re
 import subprocess
@@ -158,17 +159,31 @@ def _reblocked_base(squashed: str, base_squashed: set) -> str | None:
 
 
 #: RR42-26 (RF-880, masker-first): comment text never contributes
-#: identifiers — a `//` or `#` tail, and `/* ... */` spans.
-_COMMENT_TAIL = re.compile(r"/\*.*?\*/|//.*$|(?<![\w$])#(?![\w!\[]).*$")
+#: identifiers — but only the file's OWN comment syntax is comment
+#: (keyed on its comment leads): Python's and Lua's `//` is floor
+#: division, and masking it hid the loser's `per_page` — `ratio =
+#: total_count // per_page` read ADOPTED. A `/* */` comment spans
+#: lines (an unclosed one runs to the end of the text).
+_COMMENT_SHAPES = {
+    "//": r"(?s:/\*.*?(?:\*/|\Z))|//[^\n]*",
+    "#": r"(?<![\w$])#(?![\w!\[])[^\n]*",
+    # a dash run glued to a symbol is a Haskell operator (`-->`)
+    "--": r"--+(?![-!#$%&*+./<=>?@\\^|~:])[^\n]*",
+}
 
 
-def _code_idents(line: str) -> set[str]:
-    # RR42-26: strings AND comments are stripped (the landing's message
-    # claimed "strings stripped" — comment prose then ADOPTED a loser's
-    # line whose identifiers the winner only mentioned in a TODO)
-    code = _STRING.sub(" ", line)
-    code = "\n".join(_COMMENT_TAIL.sub(" ", ln) for ln in code.split("\n"))
-    return set(_IDENT.findall(code)) - _KEYWORDS
+@functools.lru_cache(maxsize=None)
+def _masker(leads: tuple) -> re.Pattern:
+    # strings and comments lex in ONE leftmost pass — stripping strings
+    # first let an apostrophe inside a comment pair with a later quote
+    # and swallow the code between them
+    return re.compile("|".join(
+        [_STRING.pattern]
+        + [p for lead, p in _COMMENT_SHAPES.items() if lead in leads]))
+
+
+def _code_idents(text: str, leads: tuple = ()) -> set[str]:
+    return set(_IDENT.findall(_masker(leads).sub(" ", text))) - _KEYWORDS
 
 
 def _definition_names(text: str, language: str | None) -> set[str]:
@@ -202,13 +217,13 @@ def classify_loser_delta(winner_text: str, loser_text: str, base_text: str,
     winner_lines = (winner_text or "").splitlines()
     winner_set = {l.strip() for l in winner_lines}
     base_squashed = {_squash(l) for l in (base_text or "").splitlines()}
-    base_idents = _code_idents(base_text or "")
-    winner_idents = _code_idents(winner_text or "")
-    tree_lines = {p: {l.strip() for l in t.splitlines()}
-                  for p, t in tree.items()}
-    tree_idents = {p: _code_idents(t) for p, t in tree.items()}
     prose_file = path.lower().endswith(_PROSE_SUFFIXES)
     leads = () if prose_file else _comment_leads(language)
+    base_idents = _code_idents(base_text or "", leads)
+    winner_idents = _code_idents(winner_text or "", leads)
+    tree_lines = {p: {l.strip() for l in t.splitlines()}
+                  for p, t in tree.items()}
+    tree_idents = {p: _code_idents(t, leads) for p, t in tree.items()}
     diff = difflib.unified_diff(
         (base_text or "").splitlines(), (loser_text or "").splitlines(),
         lineterm="", n=0)
@@ -241,7 +256,7 @@ def classify_loser_delta(winner_text: str, loser_text: str, base_text: str,
         if home is not None:
             out.moved.append((ln[1:].rstrip(), home))
             continue
-        new = {i for i in _code_idents(content) if i not in base_idents}
+        new = {i for i in _code_idents(content, leads) if i not in base_idents}
         if (new and not prose_file
                 and all(len(i) >= _MIN_IDENT for i in new)):
             homes = []
