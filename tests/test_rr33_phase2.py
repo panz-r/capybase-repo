@@ -113,11 +113,18 @@ def test_rr33_04_the_mirror_carries_the_recovery_axis():
 
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     i = src.index("pending_recovery=pending_recovery, attempt=retry_count,")
-    seg = src[i:i + 700]
+    seg = src[i:i + 1200]
     assert "recovery_reduced_context=(" in seg
-    assert "recovery_retry_count >= 2" in seg
-    # the draw's own formula, verbatim beside it
-    j = src.index('"reduced_context" if recovery_retry_count >= 2')
+    # MOVED LAW (RR42-36): this pin asserted the mirror's INLINE copy
+    # (`recovery_retry_count >= 2`) beside the draw's own formula — the
+    # copy went stale when fix 12 extended the draw's predicate with the
+    # truncation shortcut (rc=1 after a truncated draw sends reduced
+    # context; the mirror stored the full prompt). RR33-04's law — "the
+    # mirror derives the axis from the same formula the draw uses" — is
+    # carried to its strict form: both CALL the one predicate.
+    assert "_recovery_strategy_for(" in seg
+    assert "recovery_retry_count >= 2" not in seg
+    j = src.index("_recovery_strategy = _recovery_strategy_for(")
     assert j > 0
 
 

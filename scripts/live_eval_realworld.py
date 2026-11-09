@@ -823,11 +823,13 @@ class CaseResult:
     # series adoption is unarmed (the legacy behavior exactly; the
     # S30-9 harvest contract's series-context row field reads this).
     materialization: dict = None
-    # TRIAL-R41 fix 13: the share of the conflict region's lines the
-    # shipped content diverges from the oracle on (difflib over the two
-    # files' lines, normalized by the case's conflict-region size). None
-    # when no content or no complete region. The oracle-identity doors
-    # require it small: whole-file token similarity hides a region-size
+    # TRIAL-R41 fix 13 (comment corrected by RR42-39): the file's
+    # non-blank lines the shipped content and the oracle differ on
+    # (whole-file difflib — an identity claim is whole-file; divergence
+    # OUTSIDE the region refuses identity too), normalized by the case's
+    # conflict-region size and capped at 1.0 (a share). None when no
+    # content or no complete region. The oracle-identity doors require
+    # it small: whole-file token similarity hides a region-size
     # divergence in a big file (sqlite-0080: sim 0.992 over 129 KB — a
     # ~100-line revert of the conflict region).
     region_divergence: float = None
@@ -3871,9 +3873,21 @@ _IDENTITY_REGION_DIVERGENCE_MAX = 0.05
 def _region_divergence(content: str, oracle: str,
                        marker_original: str) -> float | None:
     """Non-blank lines the content and the oracle differ on (whitespace-
-    normalized), over the number of non-blank lines inside the case's
-    complete conflict blocks (all sections, the marker lines excluded).
-    None without a complete block."""
+    normalized) ANYWHERE in the file, over the number of non-blank lines
+    inside the case's complete conflict blocks (all sections, the marker
+    lines excluded) — REGION-NORMALIZED, not region-bounded. None without
+    a complete block.
+
+    RR42-39 (calibrated): the numerator is whole-file BY DESIGN — the
+    identity doors claim "the content matches the human resolution",
+    a whole-file claim, and a divergence outside the region (a
+    whole-file takeover mangling a neighbor) must refuse identity too;
+    normalizing by the region's size is what keeps a region-size
+    divergence visible in a big file (sqlite-0080). The old field
+    comment ("the share of the conflict REGION's lines ...") was the
+    lie, and the ratio was unbounded (30 outside lines on a 6-line
+    region read 7.5); it caps at 1.0 so the recorded field is a share
+    — the 0.05 identity bar decides identically."""
     import difflib as _dl
     from capybase.search_expansion import _conflict_interior
     mlines = (marker_original or "").split("\n")
@@ -3895,7 +3909,7 @@ def _region_divergence(content: str, oracle: str,
     differing = sum(max(i2 - i1, j2 - j1)
                     for tag, i1, i2, j1, j2 in sm.get_opcodes()
                     if tag != "equal")
-    return round(differing / region, 4)
+    return round(min(1.0, differing / region), 4)
 
 
 def _identity_region_ok(r) -> bool:
@@ -4548,7 +4562,17 @@ def _verdict_chain(r: "CaseResult") -> str:
         # at constant sim across the hygiene fix) is the argument.
         if (_UNVERIFIED_RELABEL
                 and getattr(r, "oracle_builds", None) is None
-                and (r.matches_oracle or 0.0) >= 0.80):
+                and (r.matches_oracle or 0.0) >= 0.80
+                # RR42-37 (RF-886's door-parity law): fix 13's refusal
+                # fell through to THIS door — a MEASURED merge-introduced
+                # compile error means the environment DID judge the
+                # merge (the harness build ran and found an error the
+                # oracle lacks), so "could not judge" is false and the
+                # row must not exit the failure census as UNVERIFIED.
+                # The identity bar (region_divergence <= 0.05) is
+                # deliberately NOT carried: this is the 0.80 near-match
+                # band, not an identity claim.
+                and not getattr(r, "merge_introduced_errors", None)):
             return "UNVERIFIED"
         verdict = "ESCALATE"
     elif r.marker_free and r.compiles:

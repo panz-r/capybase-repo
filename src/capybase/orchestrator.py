@@ -23026,9 +23026,16 @@ attach_brief_advisory(prompt, _brief, _window)
                             # cegis_recovery_rc.v1); a mirror without
                             # the axis stored the full-context prompt
                             # and the sent one became unrecoverable.
+                            # RR42-36: the axis comes from the ladder's
+                            # OWN predicate — the stale `>= 2` copy here
+                            # missed fix 12's truncation shortcut (rc=1
+                            # after a truncated draw sends reduced
+                            # context; the journal stored the full one).
                             recovery_reduced_context=(
                                 pending_recovery
-                                and recovery_retry_count >= 2),
+                                and _recovery_strategy_for(
+                                    recovery_retry_count, prev_candidate)
+                                == "reduced_context"),
                         )
                         # Post-construction oversized check: the pre-construction
                         # guard (_llm_oversized_for_window) measures only the

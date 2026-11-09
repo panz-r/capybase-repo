@@ -2990,6 +2990,19 @@ def build_retry_prompt(
 PROMPT_RECOVERY = "cegis_recovery.v1"
 
 
+def _prev_failure_bullet(prev_candidate) -> str:
+    """The recovery prompt's fallback bullet for the previous draw's
+    failure, phrased from the engine's own kind vocabulary (RR42-38)."""
+    from capybase.verification import _ENGINE_FAILURE_WORDS
+    kind = (getattr(prev_candidate, "failure_kind", "") or "")
+    if not kind and getattr(prev_candidate, "finish_reason", None) == "length":
+        kind = "truncated"
+    if kind in _ENGINE_FAILURE_WORDS:
+        return f"- (the previous attempt returned {_ENGINE_FAILURE_WORDS[kind]})"
+    return ("- (the previous attempt self-reported it could not merge; "
+            "no specific validator failure)")
+
+
 def build_recovery_prompt(
     unit: ConflictUnit,
     context: ContextBundle,
@@ -3033,12 +3046,13 @@ def build_recovery_prompt(
         # S28-281: coherence-unverified notes stay out of prompt bullets.
         "\n".join(_render_failure(f) for f in (failures or [])
                   if f.validator != "coherence")
-        or ("- (the previous attempt returned no usable answer — it was cut "
-            "off at the length limit)"
-            if (getattr(prev_candidate, "failure_kind", "") or "") in (
-                "truncated", "empty")
-            else "- (the previous attempt self-reported it could not merge; "
-                 "no specific validator failure)")
+        # RR42-38: the fallback bullet speaks the engine's own vocabulary
+        # — verification._ENGINE_FAILURE_WORDS, NeedsHumanValidator's
+        # table (fix 12(d)), one shared kind-to-phrase map: an EMPTY
+        # draw is not "cut off at the length limit" (that invites a
+        # shorter answer instead of a retry), and parse_failed is an
+        # unparseable response, never a self-report the engine stamped.
+        or _prev_failure_bullet(prev_candidate)
     )
     profile = active_profile()
     parts = _resolve_prompt_parts(unit, context, budget=budget or TokenBudget(),
