@@ -931,9 +931,12 @@ def test_asymmetry_flag_only_fires_for_sub_units_with_deletions(repo):
     RR42-20: the old body wrote the flag it then asserted (its own dict
     semantics — the production seat had ZERO behavioral coverage). Re-authored
     against the real seats: the extractor's _compute_parent_deletion_meta
-    computes parent_has_deletions from the parent's three texts, and the
-    orchestrator's seat (plus structural_resolver's gate) consumes it —
-    driving both through their real functions."""
+    computes parent_has_deletions from the parent's three texts, the
+    orchestrator's _mark_parent_asymmetry flags the sub-unit (called from
+    _resolve_step), and structural_resolver's union gate and the
+    source-candidate portfolio decline on the flag — every leg driven
+    through its real function (the RR42 review lifted the flag law out of
+    _resolve_step; this test's first re-authoring still copied it)."""
     from capybase.conflict_extractor import _compute_parent_deletion_meta
     from capybase.conflict_model import ConflictUnit, ConflictSide
 
@@ -965,9 +968,12 @@ def test_asymmetry_flag_only_fires_for_sub_units_with_deletions(repo):
     # RR29-16's non-blank law rides the same seat
     assert meta_blanks["parent_has_deletions"] is False
 
-    # The consumer seats: the orchestrator's flag law (a split sub-unit
-    # whose parent had deletions, not name-aligned) and structural
-    # resolver's gate — driven as the production code drives them.
+    # The consumer seats: the orchestrator's flag law
+    # (_mark_parent_asymmetry, called in _resolve_step's unit loop) and
+    # the two gates that read the flag — every leg through the real code
+    # (RR42 review: the RR42-20 re-authoring still ran an inline copy of
+    # the flag law here, and the portfolio gate was never driven).
+    from capybase.orchestrator import _mark_parent_asymmetry
     sub = ConflictUnit(
         session_id="s", step_index=0, path="f.hpp", unit_id="f.hpp:1:0#s0",
         language="cpp",
@@ -978,21 +984,29 @@ def test_asymmetry_flag_only_fires_for_sub_units_with_deletions(repo):
         structural_metadata={"parent_unit_id": "f.hpp:1:0"},
     )
     sub.structural_metadata.update(meta_heavy)
-    # the orchestrator seat's law, verbatim (orchestrator.py:12369):
-    # deletions AND not name-aligned -> asymmetry
-    if (sub.structural_metadata.get("parent_has_deletions")
-            and not sub.structural_metadata.get("base_named")):
-        sub.structural_metadata["parent_has_asymmetry"] = True
+    assert _mark_parent_asymmetry(sub) is True
     assert sub.structural_metadata["parent_has_asymmetry"] is True
+    # ...and _resolve_step's unit loop is what calls it (the compiled
+    # AST — a dropped call never hides behind a comment mention)
+    import ast
+    import textwrap
+    _step_tree = ast.parse(textwrap.dedent(
+        inspect.getsource(Orchestrator._resolve_step)))
+    assert sum(1 for n in ast.walk(_step_tree)
+               if isinstance(n, ast.Call)
+               and getattr(n.func, "id", None) == "_mark_parent_asymmetry"
+               ) == 1
 
     # TRIAL-R39's name-aligned exemption: base_named sub-units never flag
     named = sub.model_copy(update={"structural_metadata": {
         **sub.structural_metadata, "base_named": True}})
     named.structural_metadata.pop("parent_has_asymmetry", None)
-    if (named.structural_metadata.get("parent_has_deletions")
-            and not named.structural_metadata.get("base_named")):
-        named.structural_metadata["parent_has_asymmetry"] = True
-    assert not named.structural_metadata.get("parent_has_asymmetry")
+    assert _mark_parent_asymmetry(named) is False
+    assert "parent_has_asymmetry" not in named.structural_metadata
+    # an additions-only parent never flags its sub-units
+    light_sub = sub.model_copy(update={"structural_metadata": {
+        "parent_unit_id": "f.hpp:1:0", **meta_light}})
+    assert _mark_parent_asymmetry(light_sub) is False
 
     # structural_resolver's union gate reads exactly this flag: a
     # both-sides-additive shape the additive-union rule would otherwise
@@ -1012,6 +1026,39 @@ def test_asymmetry_flag_only_fires_for_sub_units_with_deletions(repo):
     gated = resolve_structurally(flagged)
     assert plain.rule == "text_additive_union"
     assert gated.rule != "text_additive_union"
+
+    # the source-candidate portfolio declines a flagged unit before it
+    # builds a single candidate (the nlohmann-0020 Frankenstein guard);
+    # the same unit unflagged takes a verbatim side (the minimal driver
+    # of test_assembly_faithfulness_s30: a passing unit gate, stage blobs)
+    from types import SimpleNamespace
+    orch = object.__new__(Orchestrator)
+    orch.journal = SimpleNamespace(emit=lambda *a, **k: None)
+    orch.step = 1
+    orch._step_file_era = {}
+    orch.git = SimpleNamespace(
+        repo="/tmp/does-not-exist",
+        read_stage_blob=lambda path, stage: {
+            1: b"b\n", 2: b"c\n", 3: b"r\n"}[stage])
+    orch.verification = SimpleNamespace(
+        verify=lambda unit, cand, **kw: SimpleNamespace(passed=True))
+    orch._strictness_blocks_pre_llm = lambda *a, **k: False
+    orch._record_resolution_attempt = lambda *a, **k: None
+    orch._apply_deterministic_closure = lambda unit, cand: cand
+    side_unit = ConflictUnit(
+        session_id="s", step_index=0, path="f.c", language="c",
+        conflict_type="UU", unit_id="u0", unit_kind="text_marker_block",
+        base=_side("BASE", "int old_api() { return 0; }\n"),
+        current=_side("CURRENT_UPSTREAM_SIDE", "int old_api() { return 1; }\n"),
+        replayed=_side("REPLAYED_COMMIT_SIDE", "int new_api() { return 2; }\n"),
+        original_worktree_text="x\nint old_api() { return 1; }\ny\n",
+        marker_span=(1, 3),
+    )
+    taken = orch._try_source_candidate_portfolio(side_unit)
+    assert taken is not None and taken.accepted is not None
+    asym = side_unit.model_copy(update={"structural_metadata": {
+        "parent_has_asymmetry": True}})
+    assert orch._try_source_candidate_portfolio(asym) is None
 
 
 def test_header_retry_budget_allows_one_retry():

@@ -478,6 +478,11 @@ def test_name_aligned_sub_units_skip_the_asymmetry_union_ban(tmp_path):
     subs = [u for u in units if "#s" in u.unit_id]
     assert subs and all(u.structural_metadata.get("base_named") for u in subs)
     assert all(u.structural_metadata.get("parent_has_deletions") for u in subs)
-    src = (REPO / "src/capybase/orchestrator.py").read_text()
-    i = src.index('unit.structural_metadata["parent_has_asymmetry"] = True')
-    assert 'not unit.structural_metadata.get("base_named")' in src[i - 300:i]
+    # MOVED-LAW CARRY (the RR42 review): this read the ban's SOURCE TEXT
+    # (the `base_named` exemption within 300 chars of the flag write);
+    # the law is now orchestrator._mark_parent_asymmetry, so it is driven:
+    # the victim's real sub-units carry parent_has_deletions yet never flag
+    from capybase.orchestrator import _mark_parent_asymmetry
+    assert not any(_mark_parent_asymmetry(u) for u in subs)
+    assert not any(u.structural_metadata.get("parent_has_asymmetry")
+                   for u in subs)

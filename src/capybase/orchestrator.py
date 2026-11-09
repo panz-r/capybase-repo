@@ -801,6 +801,21 @@ def _unit_retry_budget(path: str, default: int) -> tuple[bool, int]:
     return is_header, (1 if is_header else default)
 
 
+def _mark_parent_asymmetry(unit) -> bool:
+    """Flag a split sub-unit whose PARENT conflict had substantial
+    deletions (the extractor's _compute_parent_deletion_meta, computed at
+    split time) so source_portfolio and the union rules decline — a
+    fragment can look balanced while its parent lost 102 lines to one
+    side (nlohmann-0020). TRIAL-R39: a name-aligned sub-unit's base is
+    truthful and never flags. Named so its pin drives production
+    (RR42 review: the RR42-20 re-authoring still copied this law
+    inline). Returns whether the unit is flagged."""
+    meta = unit.structural_metadata
+    if meta.get("parent_has_deletions") and not meta.get("base_named"):
+        meta["parent_has_asymmetry"] = True
+    return bool(meta.get("parent_has_asymmetry"))
+
+
 def _rebase_continue_empty(cont) -> bool:
     """True when ``git rebase --continue`` failed because the pick is empty.
 
@@ -12360,19 +12375,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                         result.units_by_path.values())
                     self._active_step_result = result
                 _parent = unit.structural_metadata.get("parent_unit_id")
-                # Parent-aware asymmetry: if the parent conflict had substantial
-                # deletions on either side (computed by the conflict extractor
-                # at split time via _compute_parent_deletion_meta), flag the
-                # sub-unit so source_portfolio and union rules decline — the
-                # LLM should handle conflicts where one side deleted significant
-                # content. This replaces the imprecise sub-unit side-ratio
-                # check: a fragment can look balanced even when the parent had
-                # 102 lines deleted by one side. (Catches nlohmann-0020 where
-                # entity splitting hid replayed's refactor deletions.)
-                # TRIAL-R39: a name-aligned sub-unit's base is truthful (D)
-                if (unit.structural_metadata.get("parent_has_deletions")
-                        and not unit.structural_metadata.get("base_named")):
-                    unit.structural_metadata["parent_has_asymmetry"] = True
+                # Parent-aware asymmetry (the law lives in
+                # _mark_parent_asymmetry): a sub-unit whose parent lost
+                # substantial content to one side declines source_portfolio
+                # and the union rules.
+                _mark_parent_asymmetry(unit)
                 if _parent and _parent in _sibling_resolved:
                     unit.structural_metadata["sibling_resolutions"] = list(
                         _sibling_resolved[_parent]
