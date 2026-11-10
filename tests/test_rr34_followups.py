@@ -115,7 +115,11 @@ def test_fu706_texts_from_text():
     assert eol["a.txt"] is True
     assert texts["b.txt"] == ["no-eol"]        # NOEOL: no phantom
     assert eol["b.txt"] is False
-    assert texts["c.txt"] == [""]              # empty file: one cell
+    # RR43-11 (RF-894) SUPERSEDES the old `== [""]` cell: the
+    # empty-present file maps to [] — one phantom line let a (1,1)
+    # replace "fit" and inject content into a file with nothing to
+    # replace (the created-file law applied symmetrically)
+    assert texts["c.txt"] == []               # empty file: no lines
     assert eol["c.txt"] is False
     assert "new.txt" not in texts              # absent stays absent
     assert "new.txt" not in eol
