@@ -905,13 +905,14 @@ def test_rr21_53_git_is_bounded_and_timeout_tolerant(tmp_path):
     import subprocess as sp
     from capybase.member_lookup import _git, locate_member
     # a command that exceeds the bound: synthetic rc 124, no raise
-    r = _git(tmp_path, "sleep", "30") if False else None
-    # (git has no sleep; use a real slow path: grep over /dev/null
-    # is instant — instead simulate via monkeypatched run)
+    # RR43-33 (RF-887): the fake ASSERTS the timeout before raising —
+    # the old fake raised whether or not a timeout was passed, so the
+    # exact hang RR21-53 describes satisfied all three asserts; the
+    # dead `if False else None` line is gone
     import capybase.member_lookup as ML
-    class _Boom(sp.TimeoutExpired):
-        pass
     def _slow_run(cmd, **kw):
+        assert kw.get("timeout") is not None, (
+            "the _git seat must pass a timeout (RR21-53)")
         raise sp.TimeoutExpired(cmd, 15)
     orig = ML.subprocess.run
     ML.subprocess.run = _slow_run

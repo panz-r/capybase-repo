@@ -399,6 +399,10 @@ def test_the_shared_budget_scenarios(tmp_path):
     orch.resolution_budget = ResolutionBudget(
         wall_ms=0, ledger=orch.cost_ledger)
     assert orch._budget_blocks("model") is True   # exhausted
+    # RR43-40 (RF-887): the WALL dimension under a zeroed wall_ms —
+    # the old block asserted the model dimension twice and the wall
+    # dimension never (deleting the wall check was invisible)
+    assert orch._budget_blocks("wall") is True
 
 
 def test_the_live_model_budget_gate(tmp_path):

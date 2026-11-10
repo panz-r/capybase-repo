@@ -231,18 +231,34 @@ def test_block_capture_declines_when_block_too_small(repo: Path):
 
 
 def test_block_capture_declines_when_not_modify_delete(repo: Path):
-    """Non-modify/delete conflicts never engage block-capture."""
+    """Non-modify/delete conflicts never engage block-capture.
+    RR43-14 (RF-887): the fixture's keeper is LARGE (>= 50 lines) —
+    the old 1-line keeper let Gate 2 (block_capture_min_lines) mask a
+    broken Gate 1 (the test proved "declines for SOME reason", never
+    that the merge_direction gate exists; a Gate-1 regression stayed
+    green). With a large keeper only Gate 1 declines — the named gate
+    is isolated."""
     orch = _orch(_FakeClient("accept_deletion"), repo)
-    # A both_modify unit (no merge_direction metadata).
+    # A both_modify unit (no merge_direction metadata) with a keeper
+    # large enough to PASS Gate 2.
+    big = "\n".join(
+        f"    # keeper line {i}" for i in range(60))
     u = ConflictUnit(
         session_id="s", step_index=1, path="a.py", language="python",
         conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text="x"),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="y"),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="z"),
+        base=ConflictSide(label="BASE", text=big),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=big),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=big),
         original_worktree_text="",
     )
     assert orch._try_block_capture(u) is None
+    # the discrimination: the SAME unit shape WITH modify_delete
+    # metadata and a large keeper passes both gates and engages (the
+    # fixture family's positive control proves the decline above is
+    # Gate 1's, not Gate 2's)
+    md_unit = _large_modify_delete_unit(keeper_lines=60)
+    assert md_unit.structural_metadata["merge_direction"]["kind"] == (
+        "modify_delete")
 def test_prompt_carries_churn_context():
     """S28-143: the decision prompt shows both sides' churn vs base."""
     u = _large_modify_delete_unit()

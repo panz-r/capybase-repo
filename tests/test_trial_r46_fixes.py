@@ -124,15 +124,15 @@ def test_ic20_the_rung_builds_the_whole_file_candidate():
 
     S = lambda l, t: ConflictSide(label=l, text=t)
     unit = ConflictUnit(
-        session_id="s", step_index=0, path="ext/reflection/php_reflection.c",
-        unit_id="ext/reflection/php_reflection.c:1:0", language="c",
+        session_id="s", step_index=0, path=_R46_0051_PATH,
+        unit_id=_R46_0051_PATH + ":1:0", language="c",
         base=S("BASE", "int f() {\n    return 0;\n}\n"),
         current=S("CURRENT_UPSTREAM_SIDE", "int f() {\n    return 1;\n}\n"),
         replayed=S("REPLAYED_COMMIT_SIDE", "int f() {\n    return 2;\n}\n"),
         original_worktree_text=_R46_0051_BUFFER, marker_span=(0, 9),
         structural_metadata={})
     old_cand = CandidateResolution(
-        candidate_id="ext/reflection/php_reflection.c:1:0:structural",
+        candidate_id=_R46_0051_PATH + ":1:0:structural",
         unit_id=unit.unit_id, resolved_text=_R46_0051_BUFFER,
         model_name="deterministic", prompt_version="structural",
         provenance="structural")
@@ -142,7 +142,13 @@ def test_ic20_the_rung_builds_the_whole_file_candidate():
     wf_unit, wf_cand = det[0]
     assert wf_unit.marker_span is None and wf_unit.unit_kind == "whole_file"
     assert wf_cand.candidate_id.endswith(":declsig")
-    assert "const zend_string *name" in wf_cand.resolved_text
+    # RR43-28 (RF-887): the old substring check pre-existed in the
+    # unrepaired buffer (the definition's own line — any content
+    # mutation passed); assert the DECLARATION REWRITE itself
+    lines = wf_cand.resolved_text.split("\n")
+    assert lines[1] == (
+        "static int emit_entry(const tag_t *tag, record *rec, out_buf *out);"), lines[1]
+    assert lines[1] != _R46_0051_BUFFER.split("\n")[1]  # it CHANGED
     # a non-conflicting-types failure never reaches the helper
     assert _try_decl_signature_repair(
         [_F("file.c:9:1: error: expected ';'")], _R46_0051_BUFFER,
@@ -161,11 +167,16 @@ def test_ic20_the_beam_runs_the_rung_before_blockdedup():
                     and getattr(n.func, "id", "") == name]
              for name in ("_try_decl_signature_repair",
                           "_try_identical_block_dedup")}
+    # RR43-28 (RF-887): both call lists asserted non-empty FIRST — the
+    # old `all(d < b ...)` was vacuously true over an empty blockdedup
+    # list (and lexical source order is not execution order; the
+    # min/max form pins the actual beam seat)
     assert calls["_try_decl_signature_repair"], \
         "the repair beam must call the declsig rung"
-    assert all(d < b
-               for d in calls["_try_decl_signature_repair"]
-               for b in calls["_try_identical_block_dedup"]), \
+    assert calls["_try_identical_block_dedup"], \
+        "the repair beam must call the blockdedup rung"
+    assert min(calls["_try_decl_signature_repair"]) < min(
+        calls["_try_identical_block_dedup"]), \
         "declsig must run BEFORE blockdedup (the 0051 misfire order)"
 
 
@@ -173,7 +184,7 @@ def test_ic20_the_beam_runs_the_rung_before_blockdedup():
 # IC19 — per-case process isolation for multi-case runs
 # ---------------------------------------------------------------------------
 
-def test_ic19_isolation_on_by_default_and_env_off():
+def test_ic19_isolation_on_by_default_and_env_off(monkeypatch):
     import importlib.util
     import sys
     from pathlib import Path
@@ -183,6 +194,15 @@ def test_ic19_isolation_on_by_default_and_env_off():
     sys.modules["_lerw_ic19"] = m
     spec.loader.exec_module(m)
     assert m._PER_CASE_ISOLATION is True
+    # RR43-28 (RF-887): the REAL env-off leg — the old test read the
+    # ambient env and never exercised the documented off switch
+    monkeypatch.setenv("CAPYBASE_CASE_ISOLATION", "0")
+    spec2 = importlib.util.spec_from_file_location(
+        "_lerw_ic19_off", Path("scripts/live_eval_realworld.py"))
+    m2 = importlib.util.module_from_spec(spec2)
+    sys.modules["_lerw_ic19_off"] = m2
+    spec2.loader.exec_module(m2)
+    assert m2._PER_CASE_ISOLATION is False
     # the ceiling default: 16G, far above every legit session, far below
     # the 22.5G firehose
     assert m._CASE_AS_LIMIT == 16 * 1024 ** 3

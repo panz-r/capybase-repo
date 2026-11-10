@@ -720,11 +720,27 @@ def test_oracle_probe_decisive_gate_is_the_targeted_build(tmp_path):
         return real_c(repo_, case_, timeout_s=timeout_s, **kw)
 
     h._c_builds = _c
-    h._run_shell_tree = lambda *a, **kw: (_ for _ in ()).throw(
-        AssertionError("no second build step may run"))
+    # RR43-30 (RF-887): the tripwire fires on calls AFTER the first —
+    # the old stub raised on the FIRST call, _c_builds swallowed it,
+    # returned None, and the DECISIVE targeted build never ran while
+    # `calls == ["_c_builds"]` still held (the test pinned "one build
+    # attempt happened", not the targeted-build-only claim; a
+    # reintroduced second build step inside _c_builds was swallowed
+    # the same way). The first call delegates to the real one; any
+    # second build step fails LOUDLY.
+    shell_calls: list[int] = []
+
+    def _shell(*a, **kw):
+        shell_calls.append(1)
+        if len(shell_calls) > 1:
+            raise AssertionError("no second build step may run")
+        return real_run(*a, **kw)
+
+    h._run_shell_tree = _shell
     try:
         assert h._oracle_builds(repo, case, None) is True
         assert calls == ["_c_builds"]  # exactly one decisive build
+        assert len(shell_calls) == 1   # and it RAN (not swallowed)
     finally:
         h._c_builds = real_c
         h._run_shell_tree = real_run
