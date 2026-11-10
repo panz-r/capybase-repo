@@ -3686,6 +3686,17 @@ def build_repair_prompt(
     # evidence for a wrong-era buffer).
     _file_era_t = (unit.structural_metadata or {}).get(
         "era_file_note", "") if unit.structural_metadata else ""
+    # RR43-09 (RF-892): IC10's withholding law applied at the THIRD
+    # carrier — this prompt embeds the note ungated while
+    # _resolve_prompt_parts and retry_prompt_with_trims gate it, and
+    # this is the one carrier where the compiler's FRESH evidence (the
+    # real-TU API-mismatch diagnostic IC9 deliberately surfaces here)
+    # most needs to overrule the stale-era vote (duckdb-0130: the
+    # compiler says "no matching function", the era note votes 3-0 for
+    # the stale era).
+    if _file_era_t and _era_note_withheld(
+            failures if failures is not None else []):
+        _file_era_t = ""
     _seam_note = _seam_aware_note(
         unit, failures, getattr(candidate, "resolved_text", None))
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit)

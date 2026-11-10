@@ -99,6 +99,10 @@ def _git_common_dir(repo: Path) -> Path | None:
         r = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
             capture_output=True, text=True, timeout=30,
+            # RR43-36 (RF-881): a linked worktree under a non-UTF-8
+            # path strict-decoded here and the RECOVERY tool died on
+            # the hostile-path class.
+            errors="replace",
             stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -365,7 +369,8 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     for name in ("rebase-merge", "rebase-apply"):
         r = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--git-path", name],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+            errors="replace")  # RR43-36 (RF-881)
         rel = r.stdout.strip() if r.returncode == 0 else ""
         if not rel:
             continue
@@ -379,7 +384,8 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
         return ""
     r = subprocess.run(
         ["git", "-C", str(repo), "rebase", "--abort"],
-        capture_output=True, text=True, timeout=120)
+        capture_output=True, text=True, timeout=120,
+        errors="replace")  # RR43-36 (RF-881)
     if r.returncode != 0 or git.operation_in_progress():
         return ""
     return session_id
@@ -441,8 +447,10 @@ def clean_capybase_state(
         if op and abort_in_progress and not dry_run:
             cmd = _ABORT_COMMANDS.get(op)
             if cmd:
-                r = subprocess.run(["git", "-C", str(repo), *cmd],
-                                   capture_output=True, text=True, timeout=120)
+                r = subprocess.run(
+                    ["git", "-C", str(repo), *cmd],
+                    capture_output=True, text=True, timeout=120,
+                    errors="replace")  # RR43-36 (RF-881)
                 if r.returncode == 0 and not git.operation_in_progress():
                     report.aborted_session = (
                         report.aborted_session or f"--abort-in-progress ({op})")

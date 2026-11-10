@@ -78,7 +78,12 @@ def fixup_surface(clone: Path, merge_sha: str,
         r = subprocess.run(
             ["git", "-C", str(clone), "diff", "--name-only", "-z",
              parent, merge_sha, "--", ".", f":(exclude){conflict_path}"],
-            capture_output=True, text=True)
+            capture_output=True, text=True,
+            # RR43-10 (RF-881): a non-UTF-8 filename raised
+            # UnicodeDecodeError OUT of subprocess.run itself (the
+            # fix's raise wraps only rc != 0) and killed the whole
+            # audit artifact mid-loop.
+            errors="replace")
         if r.returncode != 0:
             raise AuditGitError(
                 f"git diff {parent[:16]}..{merge_sha[:12]} failed "

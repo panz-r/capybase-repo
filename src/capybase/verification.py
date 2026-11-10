@@ -7359,6 +7359,12 @@ def _ccs_syntax_compile(
             text=True,
             timeout=timeout,
             stdin=subprocess.DEVNULL,  # RR40-18
+            # RR43-37 (RF-881): gcc echoes include paths RAW — a
+            # non-UTF-8 byte in one raised UnicodeDecodeError out of
+            # subprocess.run, violating the contract below ("any
+            # invocation failure maps to (False, message)") that
+            # RR42-29 fixed at the rust twin.
+            errors="replace",
         )
         err_lines = (proc.stderr or "").strip().splitlines()
         return (proc.returncode == 0, err_lines)
@@ -8396,6 +8402,15 @@ def _cc_own_file_verdict(rc: int, stderr: str,
             _seen_own = True
             continue
         if not _seen_own:
+            continue
+        # RR43-06: gcc-with-carets renders each `note: candidate:`
+        # followed by the source-context line ("   40 |     void
+        # visit(F&& f) { f(); }") — the context line fails the anchor
+        # and BROKE the block, so only the FIRST candidate rode (the
+        # commit promises at most two). SKIP the context lines (the
+        # caret grid carries `|`), keep scanning the note block.
+        if re.match(r"^\s*\d+\s*\|", line) or (
+                "|" in line and not re.match(r"^\S+:\d+:\d+:", line)):
             continue
         if not re.match(r"^\S+:\d+:\d+:\s*note:", line):
             break       # the note block ended (next diagnostic or blank)

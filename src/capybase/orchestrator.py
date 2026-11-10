@@ -804,10 +804,20 @@ def _unit_retry_budget(path: str, default: int) -> tuple[bool, int]:
     return is_header, (1 if is_header else default)
 
 
-#: programs that run another ecosystem's check — never a C/C++ build
-_NON_C_RUNNERS = re.compile(
-    r"^(?:python[\d.]*|py\.test|pytest|cargo|go|npm|npx|node|yarn|pnpm"
-    r"|ruby|bundle|rake|php|composer|mvn|gradle|java|dotnet|true)$")
+#: RR43-03 (RF-889): the ALLOWLIST — the C/C++ build drivers that can
+#: be verify_file's whole-tree oracle (compilers, build drivers, and
+#: the shells that wrap them). IC2's blocklist enumerated the non-C
+#: runners it had seen (python/pytest/cargo/go/node/ruby/php/jvm/
+#: dotnet/true) and TRUSTED everything else — `rustc main.rs` bridged
+#: as the whole-tree oracle (the meaningless-charge shape IC2 fixed,
+#: one runner family over). The commit's own framing ("the command's
+#: own program decides") wants the program to be a KNOWN C-family
+#: driver, not merely an unlisted stranger.
+_C_BUILD_RUNNERS = re.compile(
+    r"^(?:cc|gcc|gcc-[-\w]+|clang|clang\+\+|clang\+\+-[-\w]+"
+    r"|g\+\+|g\+\+-[-\w]+"
+    r"|c\+\+|cl|clang-cl|make|gmake|ninja|cmake|meson|nmake|scons"
+    r"|sh|bash|dash|zsh|env)$")
 
 
 def _is_c_build_command(cmd: str) -> bool:
@@ -817,14 +827,16 @@ def _is_c_build_command(cmd: str) -> bool:
     the "authentic build" for Cython/Utility/CythonFunction.c in the same
     series step, judging another (still-unresolved) file, and a merge
     identical to the human's escalated. The command's own program
-    decides (environment assignments skipped)."""
+    decides (environment assignments skipped); RR43-03: the program
+    must be a KNOWN C-family build driver (the allowlist), never
+    merely an unlisted stranger (`rustc`, `tsc`, ... decline)."""
     import shlex
     try:
         toks = shlex.split(cmd)
     except ValueError:
         return False
     prog = next((t for t in toks if not re.match(r"^\w+=", t)), "")
-    return not _NON_C_RUNNERS.match(prog.rsplit("/", 1)[-1])
+    return bool(_C_BUILD_RUNNERS.match(prog.rsplit("/", 1)[-1]))
 
 
 def _stash_prefallback_snapshot(journal, path, original, accepted) -> str:
@@ -839,8 +851,14 @@ def _stash_prefallback_snapshot(journal, path, original, accepted) -> str:
     try:
         import hashlib as _hl_pfb
         _buf = _resolved_buffer(original, accepted)
+        # RR43-05 (RF-881, the input half): house text carries lone
+        # surrogates for non-UTF-8 bytes — strict encode raised, the
+        # best-effort except returned "", and the event carried
+        # superseded_buffer="" precisely for the hostile-text class the
+        # evidence channel exists to name. The hash is
+        # content-addressing, not round-tripping.
         _key = _hl_pfb.sha256(
-            _buf.encode("utf-8")).hexdigest()[:16]
+            _buf.encode("utf-8", "replace")).hexdigest()[:16]
         _name = f"pre-side-fallback-{path.replace('/', '__')}.{_key}.txt"
         journal.store_snapshot(_name, _buf)
         return _name

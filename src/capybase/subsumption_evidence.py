@@ -166,7 +166,15 @@ def _reblocked_base(squashed: str, base_squashed: set) -> str | None:
 #: lines (an unclosed one runs to the end of the text).
 _COMMENT_SHAPES = {
     "//": r"(?s:/\*.*?(?:\*/|\Z))|//[^\n]*",
-    "#": r"(?<![\w$])#(?![\w!\[])[^\n]*",
+    # RR43-08 (RF-891, masker parity): the old lookahead (?![\w!\[])
+    # exempted EVERY no-space comment (#TODO, #type:, #fixme) — their
+    # words entered winner_idents and a loser line whose only new
+    # ident was named there classifed ADOPTED (a winner carrying only
+    # `#TODO: wire scheduler_state` false-covered the loser's real
+    # `if scheduler_state:`). The exclusion shrinks to exactly the
+    # non-comment shapes: `#!` (shebang) and `#[` (Rust attribute);
+    # `$#` stays excluded by the lookbehind.
+    "#": r"(?<![\w$])#(?![!\[])[^\n]*",
     # a dash run glued to a symbol is a Haskell operator (`-->`)
     "--": r"--+(?![-!#$%&*+./<=>?@\\^|~:])[^\n]*",
 }

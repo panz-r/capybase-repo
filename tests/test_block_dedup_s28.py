@@ -90,7 +90,8 @@ def test_no_duplicate_declines(monkeypatch):
     _patch_resolved(monkeypatch,
         lambda original, accepted: "int a(){return 1;}\nint b(){return 2;}\n")
     det, diag = _try_identical_block_dedup(
-        _fail("t.cc:1:1: error: redefinition of 'x'"), "orig", _accepted())
+        _fail("t.cc:1:1: error: redefinition of 'widget_one'"),
+        "orig", _accepted())
     assert det is None and diag == "no_duplicate_block"
 
 
@@ -99,21 +100,33 @@ def test_blank_run_not_deduped(monkeypatch):
     _patch_resolved(monkeypatch,
         lambda original, accepted: "int a(){return 1;}\n\n\n\n\nint b(){return 2;}\n")
     det, diag = _try_identical_block_dedup(
-        _fail("t.cc:1:1: error: redefinition of 'x'"), "orig", _accepted())
+        _fail("t.cc:1:1: error: redefinition of 'widget_one'"),
+        "orig", _accepted())
     assert det is None  # blank-only repeats are legitimate spacing
 
 
-def test_adjacent_overlap_not_deduped(monkeypatch):
+def test_short_named_symbol_declines_the_dedup(monkeypatch):
+    """RR43-38 re-authored (the review caught this test INVERTED: its
+    name claimed a decline while its body asserted the rung FIRING on
+    a 1-char symbol — the short name disarmed the boilerplate token
+    filter and ANY byte-identical balanced block was deleted from
+    wherever it sat). S30-247's law now extends to too-short names:
+    the token filter never disarms the rung — an empty token list
+    declines (the dedup cannot tie a duplicate block to the named
+    symbol, so it refuses to guess which copy is the echo)."""
     import capybase.orchestrator as orch_mod
-    # two identical 2-line blocks separated by < block size -> size-3
-    # window sees no non-adjacent identical triple; nothing fires
     _patch_resolved(monkeypatch,
         lambda original, accepted: "a\nb\nc\na\nb\nc\n")
+    # the short-name drive ('x', 1 char): decline, never the blind
+    # deletion the old test pinned as correct
     det, diag = _try_identical_block_dedup(
         _fail("t.cc:1:1: error: redefinition of 'x'"), "orig", _accepted())
-    # abc/abc IS a non-adjacent 3-line identical block -> fires
-    assert det is not None
-    assert det[0][1].resolved_text == "a\nb\nc\n"
+    assert det is None and diag == "no_named_symbol"
+    # a long name whose tokens ride no block: boilerplate filtering
+    det2, diag2 = _try_identical_block_dedup(
+        _fail("t.cc:1:1: error: redefinition of 'widget_one'"),
+        "orig", _accepted())
+    assert det2 is None
 
 
 # ---------------------------------------------------------------------------

@@ -382,6 +382,19 @@ def _try_identical_block_dedup(
         return None, "no_named_symbol"
     tokens = [t for t in named.group(1).replace("::", "_").split("_")
               if len(t) >= 4]
+    # RR43-38 (RF-895): a symbol whose every underscore-token is SHORTER
+    # than 4 chars ('tm', 'Foo', 'uv_fs', 'std::tm') yields an EMPTY
+    # token list — and `if tokens and not any(...)` silently turned the
+    # boilerplate filter OFF, so ANY byte-identical balanced 3-line
+    # block was deleted from wherever it sat (an unrelated function's
+    # `if (!p) return -1;` guard), accepted or declined purely on
+    # symbol-name LENGTH. S30-247's law extended from no-name to
+    # too-short-name: the token filter never disarms the rung — an
+    # empty list declines it ("no_named_symbol" semantics: the dedup
+    # cannot tie a duplicate block to the named symbol, so it refuses
+    # to guess which copy is the echo).
+    if not tokens:
+        return None, "no_named_symbol"
     try:
         spliced = _resolved_buffer(original, accepted)
     except Exception:  # noqa: BLE001 — splice may fail on bad spans
@@ -399,7 +412,7 @@ def _try_identical_block_dedup(
             if not any(ln.strip() for ln in block):
                 continue  # blank runs are legitimately repeated
             blob = "\n".join(block)
-            if tokens and not any(t in blob for t in tokens):
+            if not any(t in blob for t in tokens):
                 continue  # not the redefinition's block — boilerplate
             key = tuple(ln.rstrip() for ln in block)
             if key in seen:
@@ -1647,7 +1660,27 @@ def _punct_core(line: str) -> str:
     return line.strip().rstrip(";,").rstrip()
 
 
-def _restore_would_duplicate(line: str, cand_lines) -> bool:
+#: RR43-04 (RF-889): the HEAD languages with legal overloading —
+#: TypeScript/JavaScript (function overloads, interface declaration
+#: merging), Java/C# (method overloading). There a same-name variant
+#: declaration is LEGAL, so the (keyword, name) identity leg must not
+#: block the restore (a dropped overload never came back); only the
+#: exact-signature punctuation-family leg may. Everywhere else — Rust's
+#: trait signatures (sea-orm-0027, the leg's origin), C, Go, unknown —
+#: a repeated declaration head is an error and identity blocks (the
+#: fail-soft direction: coverage lost, nothing corrupted).
+_OVERLOADING_HEAD_LANGS = frozenset({
+    "typescript", "ts", "tsx", "javascript", "js", "jsx", "mjs",
+    "java", "c#", "cs", "csharp", "f#", "fsharp",
+})
+
+
+def _head_language_overloads(language: str | None) -> bool:
+    return (language or "").lower() in _OVERLOADING_HEAD_LANGS
+
+
+def _restore_would_duplicate(line: str, cand_lines,
+                             language: str | None = None) -> bool:
     """True when the candidate ALREADY carries a variant of ``line``.
 
     IC2 (TRIAL-R42, sea-orm-history-0027): the post-accept restore
@@ -1670,8 +1703,9 @@ def _restore_would_duplicate(line: str, cand_lines) -> bool:
     coverage mandate stands (a side's modification the merge lost is
     still restored)."""
     ident = _decl_identity(line)
-    if ident is not None and any(
-            _decl_identity(c) == ident for c in cand_lines):
+    if (ident is not None
+            and not _head_language_overloads(language)
+            and any(_decl_identity(c) == ident for c in cand_lines)):
         return True
     core = _punct_core(line)
     return bool(core) and any(_punct_core(c) == core for c in cand_lines)
@@ -1713,7 +1747,7 @@ def _try_restore_common_lines(
     # Phase 1: restore common lines (both sides agreed)
     missing_common = [
         l for l in common_lines if l.strip() and l.strip() not in cand_stripped
-        and not _restore_would_duplicate(l, cand_lines)
+        and not _restore_would_duplicate(l, cand_lines, language)
     ]
     # Phase 2: restore side-specific lines
     # For current-specific: the replayed side must NOT have deleted the base
@@ -1733,14 +1767,14 @@ def _try_restore_common_lines(
         if l.strip() and l.strip() not in cand_stripped
         and l.strip() not in _structural_skip
         and not _is_modification_duplicate(l.strip(), base_set, cand_stripped)
-        and not _restore_would_duplicate(l, cand_lines)
+        and not _restore_would_duplicate(l, cand_lines, language)
     ]
     missing_rep_specific = [
         l for l in rep_specific
         if l.strip() and l.strip() not in cand_stripped
         and l.strip() not in _structural_skip
         and not _is_modification_duplicate(l.strip(), base_set, cand_stripped)
-        and not _restore_would_duplicate(l, cand_lines)
+        and not _restore_would_duplicate(l, cand_lines, language)
     ]
 
     all_missing = missing_common[:3] + missing_cur_specific[:2] + missing_rep_specific[:2]
@@ -1758,7 +1792,7 @@ def _try_restore_common_lines(
         cand_now = result.split("\n")
         if line.strip() in {l.strip() for l in cand_now}:
             continue  # already present (maybe from a previous iteration)
-        if _restore_would_duplicate(line, cand_now):
+        if _restore_would_duplicate(line, cand_now, language):
             continue  # an earlier restore in this loop added its variant
         for ctx_lines in context_sources:
             best_pos = _find_lcs_insertion_point(
@@ -1978,7 +2012,8 @@ def _try_side_consistency_repair(
                 _stripped = {l.strip() for l in spliced_lines}
                 if line.strip() in _stripped or _is_modification_duplicate(
                         line, base_lines, _stripped) or (
-                        _restore_would_duplicate(line, spliced_lines)):
+                        _restore_would_duplicate(
+                            line, spliced_lines, _lang)):
                     continue
                 trial = list(spliced_lines)
                 trial.insert(best_pos, line + _splice_eol)
