@@ -489,3 +489,59 @@ def test_rr27_05_chained_new_file_ops_and_validator_shapes(sim_repo):
                      if "return 1" in t else None),))
     assert rep_str.stage("cheap_validators").outcome == "fail"
     assert any(r == "loud: one whole message" for r in rep_str.reasons)
+
+
+# ---------------------------------------------------------------------------
+# REVIEW-REPORT-31 P5 (RR43-11/12, RF-894) — the coordinate laws
+# ---------------------------------------------------------------------------
+
+def test_rr43_11_empty_present_file_is_no_lines():
+    """The created-file law's own comment bans [""] for ABSENT files
+    while texts_from_text minted it for EMPTY-PRESENT ones — one
+    phantom line, a (1,1) replace "fits", and injected content landed
+    in a file that has nothing to replace."""
+    from capybase.plan_simulate import _apply_operations, texts_from_text
+    from capybase.replay_plan import ReplayOperation
+
+    _, texts = texts_from_text(lambda f: "", ["e.py"])
+    assert texts == {"e.py": []}
+    # the (1,1) replace against the empty file declines
+    work, reasons = _apply_operations(
+        {"e.py": []},
+        [ReplayOperation("O1", "e.py", (1, 1), ("injected",), "direct")])
+    assert reasons and "does not fit" in reasons[0]
+    # the absent file stays absent (the original law, unchanged)
+    _, texts2 = texts_from_text(lambda f: None, ["gone.py"])
+    assert "gone.py" not in texts2
+    # the (1,0) pure insertion on an empty-present file still lands
+    work2, reasons2 = _apply_operations(
+        {"e.py": []},
+        [ReplayOperation("O1", "e.py", (1, 0), ("line",), "direct")])
+    assert not reasons2 and work2["e.py"] == ["line"]
+
+
+def test_rr43_12_mid_chain_replace_past_eof_declines():
+    """The validator counted every prior op as PURE INSERTION while the
+    applier REPLACES — ops (1,0)[a,b], (2,2)[x,y,z], (5,5)[Q] on an
+    absent file validated clean and the 'replace line 5' op APPENDED
+    (['a','x','y','z','Q']). The validator replays net deltas: the
+    chain has 4 lines after op 2, (5,5) does not fit, the plan
+    declines."""
+    from capybase.plan_simulate import _apply_operations
+    from capybase.replay_plan import ReplayOperation
+
+    ops = [
+        ReplayOperation("O1", "n.py", (1, 0), ("a", "b"), "direct"),
+        ReplayOperation("O2", "n.py", (2, 2), ("x", "y", "z"), "direct"),
+        ReplayOperation("O3", "n.py", (5, 5), ("Q",), "direct"),
+    ]
+    work, reasons = _apply_operations({}, ops)
+    assert reasons and "O3" in reasons[0] and "does not fit" in reasons[0]
+    # the same chain with the tail op INSIDE the replayed extent lands
+    ops_ok = [
+        ReplayOperation("O1", "n.py", (1, 0), ("a", "b"), "direct"),
+        ReplayOperation("O2", "n.py", (2, 2), ("x", "y", "z"), "direct"),
+        ReplayOperation("O3", "n.py", (4, 4), ("Q",), "direct"),
+    ]
+    work2, reasons2 = _apply_operations({}, ops_ok)
+    assert not reasons2 and work2["n.py"] == ["a", "x", "y", "Q"]

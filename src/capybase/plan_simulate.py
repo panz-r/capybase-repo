@@ -123,6 +123,13 @@ def texts_from_text(source, paths):
         ls = t.split("\n")
         if eol[f]:
             ls.pop()          # the phantom after the final \n
+        elif not t:
+            # RR43-11 (RF-894): an EMPTY PRESENT file is [] — the
+            # created-file law's own comment bans [""] for ABSENT
+            # files while minting it for empty-present ones: one
+            # phantom line, a (1,1) replace "fits", and injected
+            # content lands in a file that has nothing to replace.
+            ls = []
         texts[f] = ls
     return eol, texts
 
@@ -180,9 +187,17 @@ def _apply_operations(texts, operations):
         # "does not fit (1 lines)").
         _n_lines = len(texts.get(op.file, ()))
         if op.file in created_files:
-            _n_lines += sum(len(op_.content) for span_, op_
-                            in per_file.get(op.file, [])
-                            if span_[0] <= lo)
+            # RR43-12 (RF-894): ONE coordinate system — the validator
+            # replays NET deltas (the applier REPLACES: a (a,b) op's
+            # delta is len(content) - (b-a+1); only a pure insertion
+            # (b == a-1) contributes len(content)). The old
+            # insertion-only count let a mid-chain replace-past-EOF
+            # validate ("reasons=[]") and then APPEND in the
+            # application — a silently mis-shaped landing.
+            _n_lines += sum(
+                len(op_.content) - (b - a + 1 if b >= a else 0)
+                for (a, b), op_ in per_file.get(op.file, [])
+                if a <= lo)
         if (lo < 1 or hi > _n_lines
                 or (lo > hi and not _is_insertion)
                 or (_is_insertion and lo > _n_lines + 1)):
