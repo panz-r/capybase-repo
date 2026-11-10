@@ -6179,6 +6179,36 @@ def _run_case_isolated_child(
     return None, death
 
 
+def _known_env_names() -> "set[str]":
+    """RR43-07 (RF-890): the unknown-env gate's closed vocabulary.
+
+    Three sources, unioned: (1) the SHARED shell-export constant (the
+    same tuple cli.py's emitter validates against — the old
+    quoted-literal-only scan REFUSED the interpolated export forms
+    `f"export CAPYBASE_PROFILE_PATH=..."` and the DOCUMENTED
+    shell-resolution flow bricked every live run at this gate for the
+    repo's own exported names); (2) the quoted-literal scan over the
+    harness + the package (the original IC5 form — env names ARE
+    string literals at their read sites); (3) the EXPORT-FORM scan
+    (`export CAPYBASE_X=`) so future emitters' export lines are known
+    even when the constant drifts."""
+    from capybase.provider_config import SHELL_EXPORT_ENV_NAMES
+    _env_srcs = [Path(__file__).read_text(encoding="utf-8")] + [
+        p.read_text(encoding="utf-8")
+        for p in (Path(__file__).resolve().parent.parent / "src"
+                  / "capybase").rglob("*.py")]
+    return (
+        {"CAPYBASE_WORKTREE_DIR"}
+        | set(SHELL_EXPORT_ENV_NAMES)
+        | {m.group(1)
+           for src in _env_srcs
+           for m in re.finditer(r'"(CAPYBASE_[A-Z0-9_]+)"', src)}
+        | {m.group(1)
+           for src in _env_srcs
+           for m in re.finditer(
+               r'export[ "]+(CAPYBASE_[A-Z0-9_]+)[="]', src)})
+
+
 def main():
     # Kill stale compiler/ccache processes from previous runs before starting.
     _kill_stale_build_processes()
@@ -6290,17 +6320,9 @@ def main():
     # HARNESS or the capybase package reads (the env names are string
     # literals throughout; CAPYBASE_WORKTREE_DIR is read by the runner
     # library the harness spawns).
-    _env_srcs = [Path(__file__).read_text(encoding="utf-8")] + [
-        p.read_text(encoding="utf-8")
-        for p in (Path(__file__).resolve().parent.parent / "src"
-                  / "capybase").rglob("*.py")]
-    _known_env = {"CAPYBASE_WORKTREE_DIR"} | {
-        m.group(1)
-        for src in _env_srcs
-        for m in re.finditer(r'"(CAPYBASE_[A-Z0-9_]+)"', src)}
     _unknown = sorted(
         n for n in os.environ
-        if n.startswith("CAPYBASE_") and n not in _known_env)
+        if n.startswith("CAPYBASE_") and n not in _known_env_names())
     if _unknown:
         ap.error(
             f"unknown CAPYBASE_* environment variable(s): "

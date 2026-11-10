@@ -1547,6 +1547,21 @@ def _run_provider(args) -> int:
                 "export CAPYBASE_SYSTEMONE_API_KEY_ENV="
                 + shlex.quote(p.systemone_api_key_env)
             )
+        # RR43-07 (RF-890): the emitted vocabulary is the SHARED
+        # constant — the live harness's unknown-env gate consumes the
+        # same tuple (the gate's scan cannot see interpolated export
+        # forms), so a name added here without the constant bricks the
+        # documented shell flow at the gate. Fail loudly at emit time
+        # instead of silently at run time.
+        from capybase.provider_config import SHELL_EXPORT_ENV_NAMES
+        for _ln in lines:
+            _name = _ln.split(" ", 2)[1].split("=", 1)[0]
+            if _name not in SHELL_EXPORT_ENV_NAMES:  # pragma: no cover
+                raise ProviderError(
+                    f"shell export {_name} is missing from "
+                    "SHELL_EXPORT_ENV_NAMES — update the shared "
+                    "constant (the harness's env gate refuses "
+                    "unknown CAPYBASE_* names)")
         print("\n".join(lines))
         return 0
     out = dataclasses.asdict(p)

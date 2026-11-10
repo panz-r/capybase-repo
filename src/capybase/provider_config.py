@@ -74,6 +74,23 @@ ENV_MODEL = "CAPYBASE_MODEL"
 ENV_API_KEY = "CAPYBASE_API_KEY"
 ENV_PROFILE = "CAPYBASE_PROFILE"
 
+#: RR43-07 (RF-890): THE shared shell-export vocabulary — every env
+#: name ``capybase provider show --shell`` can emit. cli.py's emitter
+#: validates each emitted name against this tuple, and the live
+#: harness's unknown-env gate consumes it: the gate's old
+#: quoted-literal scan REFUSED the interpolated export forms
+#: (``f"export CAPYBASE_PROFILE_PATH=..."``) and the DOCUMENTED
+#: shell-resolution flow (AGENTS.md: ``eval "$(capybase provider show X
+#: --shell)"``) bricked every live run at the misspelling gate for the
+#: repo's OWN exported names.
+SHELL_EXPORT_ENV_NAMES = (
+    ENV_BASE_URL, ENV_MODEL, ENV_PROFILE, ENV_API_KEY,
+    "CAPYBASE_API_KEY_ENV", "CAPYBASE_PROFILE_PATH",
+    "CAPYBASE_EMBEDDINGS_BASE_URL", "CAPYBASE_EMBEDDINGS_MODEL",
+    "CAPYBASE_SYSTEMONE_BASE_URL", "CAPYBASE_SYSTEMONE_MODEL",
+    "CAPYBASE_SYSTEMONE_API_KEY", "CAPYBASE_SYSTEMONE_API_KEY_ENV",
+)
+
 # Placeholder key for OpenAI-compatible local servers that ignore auth.
 # Not a secret; only used when nothing more specific is configured.
 DEFAULT_API_KEY = "sk-local"
