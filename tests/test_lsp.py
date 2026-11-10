@@ -407,8 +407,10 @@ def test_rr_f29_span_file_matcher_shapes():
     assert _span_file_matches("crates/core/src/lib.rs",
                               "crates/core/src/lib.rs")
     assert _span_file_matches("src/lib.rs", "crates/core/src/lib.rs")
+    # RR43-41: the LHS is True at HEAD (the boundary suffix law) —
+    # assert it; `or True` pinned nothing
     assert _span_file_matches("/ws/crates/core/src/lib.rs",
-                              "crates/core/src/lib.rs") or True  # abs-vs-rel
+                              "crates/core/src/lib.rs")
     assert not _span_file_matches("xb.rs", "b.rs")
     assert not _span_file_matches("crates/server/src/main.rs",
                                   "crates/core/src/lib.rs")
@@ -477,8 +479,14 @@ def test_rr19_54_workspace_clippy_and_nested_module_writes(tmp_path, monkeypatch
     target = repo / "src" / "new" / "deep" / "mod.rs"
     d = runner.check("fn a() {}\n", path="src/new/deep/mod.rs",
                      repo_root=str(repo))
+    # RR43-39 (RF-887): the honest pins — the check RAN (cargo invoked,
+    # not a silent checked=False decline: reverting RR19-54's parent
+    # mkdir keeps these green only if the write still happens; the
+    # old `is True or is False` held on the pre-fix outcome too) and
+    # the created module's PARENT tree is cleaned up
+    assert d.checked is True
     assert not target.exists()  # the created module cleaned up
-    assert d.checked is True or d.checked is False  # ran, not crashed
+    assert not (repo / "src" / "new").exists()  # the parent tree too
 
 
 def test_rr23_18_the_manifest_sweep_prunes_built_trees(

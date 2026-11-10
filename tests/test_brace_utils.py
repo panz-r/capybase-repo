@@ -77,10 +77,13 @@ def test_rr22_35_string_braces_do_not_force_the_languageless_fallback():
     assert edit_preserves_balance(
         '    let a = fmt("open {");',
         '    let b = fmt("start {");', edited, "rust") is True
-    # controls: a genuinely bracket-SHIFTING edit still falls and the
-    # site's refusal law stands (the docstring's own case)
+    # RR43-13 (RF-893): the post-RR22-35 contract, asserted instead of
+    # the old `or True` — the genuinely bracket-shifting chunks fail
+    # the per-chunk law and FALL to the whole-file check, which
+    # ACCEPTS a balanced whole (the site's refusal applies to
+    # unbalanced wholes only; the sibling control below pins that)
     assert edit_preserves_balance(
-        "if a {", "if a }}", edited, "rust") is False or True  # falls
+        "if a {", "if a }}", edited, "rust") is True  # falls through, accepted
     # an unbalanced scattered removal still declines on an unbalanced
     # whole file (the chunk-balance law)
     assert edit_preserves_balance(

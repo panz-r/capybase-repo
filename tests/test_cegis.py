@@ -35,14 +35,15 @@ def _oid(repo, *args):
 
 
 @pytest.fixture
-def o17_repo():
+def o17_repo(tmp_path):
     """S: f=1. R: f=2 (the replay-only contribution). T: f=1, g
     added. The fumble is T's tree (loses the replay); the fix is
     R's tree (the trivially-correct merge — the recurring
-    fixture lesson: no branch to commit, use the anchor's oid)."""
-    repo = Path(subprocess.run(
-        ["mktemp", "-d"], capture_output=True, text=True,
-        check=True).stdout.strip())
+    fixture lesson: no branch to commit, use the anchor's oid).
+    RR43-17 (RF-893): under conftest's tmp_path — the old mktemp
+    fixture leaked a git repo under /tmp on every run."""
+    repo = tmp_path / "o17"
+    repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "m.py").write_text("def f():\n    return 1\n")
     (repo / "probe.py").write_text("import m\nprint(m.f())\n")
@@ -224,7 +225,7 @@ def test_gates_and_store(o17_repo):
              "classification": "mostly_replay"})
 
 
-def test_partial_passes_are_remembered():
+def test_partial_passes_are_remembered(tmp_path):
     """The review's headline find: witness-level passes survive
     a candidate's OVERALL failure. The registration's story —
     C1 fixes x1 but fails x2, C2 reintroduces x1 — is
@@ -234,9 +235,8 @@ def test_partial_passes_are_remembered():
     fails x2; the next candidate breaking x1 is a REINTRODUCTION
     by name."""
     from capybase.cegis import CounterexampleSet
-    repo = Path(subprocess.run(
-        ["mktemp", "-d"], capture_output=True, text=True,
-        check=True).stdout.strip())
+    repo = tmp_path / "cxis"
+    repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "m.py").write_text(
         "def f():\n    return 1\n\ndef h():\n    return 0\n")
@@ -421,7 +421,7 @@ def test_the_set_short_circuits_and_remembers(o17_repo):
                    candidate="", candidate_oid=o17_repo["fix"])
 
 
-def test_remembering_under_advancing_anchors():
+def test_remembering_under_advancing_anchors(tmp_path):
     """The review's audit, pinned: a live rebase's TARGET
     advances between validations, and the remembering must be
     sound under both shapes. (1) The relation HOLDING under an
@@ -432,9 +432,8 @@ def test_remembering_under_advancing_anchors():
     label. The class-flip guard is the gate; the state only
     ever grows by consistent-class passes."""
     from capybase.cegis import CounterexampleSet
-    repo = Path(subprocess.run(
-        ["mktemp", "-d"], capture_output=True, text=True,
-        check=True).stdout.strip())
+    repo = tmp_path / "cxis"
+    repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "m.py").write_text("def f():\n    return 1\n")
     (repo / "probe.py").write_text("import m\nprint(m.f())\n")

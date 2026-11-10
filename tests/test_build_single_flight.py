@@ -7,12 +7,12 @@ acceptance (two capped cmake processes starting within ~100ms —
 duckdb-0080) plus a third capped gate build AFTER the session had
 degraded to SYNTAX_ONLY. Covered here:
 
-1. The BuildStateTracker single-flight registry: one owner, waiters
-   adopt its outcome, one-shot release, same-thread reentry never
-   self-waits, wait-timeout and foreign publish fail open.
-2. The test gate skips an advisory BUILD command under the degrade
-   (the gate's own doctrine: a re-run at the same cap adds zero
-   information) and keeps running it when required or non-build.
+The BuildStateTracker single-flight registry: one owner, waiters
+adopt its outcome, one-shot release, same-thread reentry never
+self-waits, wait-timeout and foreign publish fail open.
+RR43-16 (RF-893): item 2's SYNTAX_ONLY-degrade coverage was deleted
+with the seat — the orphaned fixtures and this claim went with it; the
+registry tests below are the live law.
 """
 
 from __future__ import annotations
@@ -123,60 +123,3 @@ def test_build_key_distinguishes_content_and_command():
     b = t.build_key("cmake --build build", "int y;\n")
     c = t.build_key("make -j4", "int x;\n")
     assert a != b and a != c
-
-
-# ---------------------------------------------------------------------------
-# The test gate honors the SYNTAX_ONLY degrade (advisory build gates skip)
-# ---------------------------------------------------------------------------
-
-class _RecJournal:
-    def __init__(self):
-        self.events: list[tuple[str, dict]] = []
-
-    def emit(self, event, payload, **_kw):
-        self.events.append((event, payload))
-
-
-class _StubOrch:
-    """Just enough orchestrator for _run_tests (the compiler-authority
-    stub shape); verification attachable per-test."""
-
-    def __init__(self, *, tests_required=False, pre_continue="make -j4"):
-        self.journal = _RecJournal()
-        self.step = 1
-        from capybase.cost_ledger import CostLedger
-        self.cost_ledger = CostLedger(self.journal)
-        self.config = SimpleNamespace(
-            tests=SimpleNamespace(
-                required=tests_required, pre_continue=pre_continue))
-        self._last_tests_compiler_indictment = False
-
-    def out(self, msg):
-        pass
-
-    def _warn(self, msg):
-        return msg
-
-    def _resolve_test_command(self, cmd):
-        return cmd
-
-    def _cargo_test_cwd(self, result, cmd):
-        return None
-
-    def _test_continuity_regressions(self, stdout, cmd):
-        return []
-
-
-def _result(paths=("src/text_format.cc",)):
-    return SimpleNamespace(
-        units_by_path={p: [] for p in paths}, escalated=False, reason="")
-
-
-def _run(cmd_output: str, *, rc=0, passed=True):
-    return SimpleNamespace(
-        passed=passed, returncode=rc, timed_out=False,
-        verdict=SimpleNamespace(kind="pass", summary="ok", diagnostics=[]),
-        stdout=cmd_output, stderr="",
-    )
-
-

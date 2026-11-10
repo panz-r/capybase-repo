@@ -263,9 +263,8 @@ def test_rr15_24_orphan_root_commits_extract(tmp_path):
     plan = build_series_plan(str(repo), "main", "topic")
     assert len(plan.commits) == 2
     root_cf = plan.commits[0]
-    assert root_cf.extraction != "UNKNOWN" or True  # enum compare below
     from capybase.series_plan import UNKNOWN
-    assert root_cf.extraction is not UNKNOWN
+    assert root_cf.extraction is not UNKNOWN  # RR43-41: the defused duplicate dropped
     assert root_cf.files == ["m.py", "t.py"]
     assert plan.commits[1].extraction is not UNKNOWN
 

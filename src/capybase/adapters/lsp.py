@@ -201,7 +201,17 @@ class RustAnalyzerRunner:
             # directory wrote into a nonexistent parent — the
             # FileNotFoundError meant a silent checked=False decline
             # (cargo never ran); the parent is created so the check
-            # happens (the created file's cleanup is unchanged).
+            # happens. RR43-39: the parents THIS mkdir creates are
+            # remembered so the created file's cleanup removes them
+            # too (the unlink alone left src/new/deep/ behind).
+            _created_parents: list[Path] = []
+            if not target_path.parent.exists():
+                _pp = target_path.parent
+                while not _pp.exists():
+                    _created_parents.append(_pp)
+                    if _pp.parent == _pp:
+                        break
+                    _pp = _pp.parent
             target_path.parent.mkdir(parents=True, exist_ok=True)
             # RR28-11: house text carries lone surrogates for any
             # non-UTF-8 byte (RR17-46 surrogateescape decode) —
@@ -236,9 +246,18 @@ class RustAnalyzerRunner:
                 # s27-74 (ninth pass): the candidate source was a NEW file —
                 # the old finally only restored pre-existing files, leaking
                 # it as an untracked worktree file (same contract as
-                # verification.py's temp_worktree_file).
+                # verification.py's temp_worktree_file). RR43-39: the
+                # parent tree the mkdir created rides the cleanup
+                # (bottom-up; a non-empty dir — another file landed in
+                # it during the run — stops the walk).
                 try:
                     target_path.unlink()
+                    # the collection is deepest-first — bottom-up walk
+                    for _cp in _created_parents:
+                        if _cp.is_dir() and not any(_cp.iterdir()):
+                            _cp.rmdir()
+                        else:
+                            break
                 except OSError:
                     pass
         diags, _torn = _parse_cargo_messages(proc.stdout, path)

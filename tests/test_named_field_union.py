@@ -209,7 +209,11 @@ pub struct ClientConfig {
         candidate, [Obligation()], other_side_text=other_side)
     # The timeout field MUST be inserted into ServerConfig — the
     # ClientConfig timeout is a different entity (different scope).
-    if result.status == "applied":
+    # RR43-45 (RF-887): the vocabulary is import_union's — the old
+    # `== "applied"` never matched STATUS_APPLIED ("APPLIED") and this
+    # branch never executed
+    assert result.status == STATUS_APPLIED
+    if result.status == STATUS_APPLIED:
         lines = result.text.splitlines()
         # timeout appears in BOTH structs now.
         timeout_count = sum(1 for l in lines if "timeout" in l)

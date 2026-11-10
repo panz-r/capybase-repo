@@ -7482,41 +7482,14 @@ _ccache_available: bool | None = None
 
 
 # ---------------------------------------------------------------------------
-# Session build state (sprint-19 P3 / D1): one doomed full build per session.
 # ---------------------------------------------------------------------------
-
-#: Recoverable failure signatures — a retry at 2× the cap can succeed where
-#: the same-cap retry cannot (the failure burns wall clock, not capability).
-_RECOVERABLE_BUILD_KINDS = {
-    "lock_contention": (
-        "waiting for file lock", "blocking waiting for file lock",
-        "failed to lock", "another ninja instance", "lock file exists",
-    ),
-    "compiler_crash": (
-        "internal compiler error", "clang: error: unable to execute command",
-        "please submit a full bug report", "compiler crashed",
-    ),
-    "network_transient": (
-        "could not resolve host", "failed to fetch", "connection reset",
-        "connection refused", "temporary failure in name resolution",
-    ),
-}
-
-
-def _classify_build_failure_kind(output: str) -> str:
-    """Classify a build failure's recoverability from its output.
-
-    Returns one of ``_RECOVERABLE_BUILD_KINDS``'s keys or ``"generic"``.
-    A generic timeout is zero-information at the same cap (the cap is the
-    binding constraint, not the tree), so the session degrades to
-    syntax-only rather than re-paying it; recoverable kinds get ONE
-    retry at double the cap (sprint-19 P3, R1+R2 resolution).
-    """
-    text = (output or "").lower()
-    for kind, patterns in _RECOVERABLE_BUILD_KINDS.items():
-        if any(p in text for p in patterns):
-            return kind
-    return "generic"
+# Session build state (sprint-19 P3 / D1). RR43-15 (RF-893): the
+# conditional-retry classifier (_classify_build_failure_kind and its
+# _RECOVERABLE_BUILD_KINDS table) was removed with S30-240's state
+# machine and had ZERO production callers — the vestigial seat and its
+# docstring (promising "ONE retry at double the cap") are deleted; the
+# tracker below is the live machinery.
+# ---------------------------------------------------------------------------
 
 
 class _InFlightBuild:

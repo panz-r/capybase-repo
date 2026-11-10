@@ -1109,7 +1109,12 @@ def test_task_families_exist():
         assert len(ALL_CONFLICTS_BY_TASK[family]) >= 2
     # The task_type filter works
     cfg_conflicts = conflicts_with_context("config_merge")
-    assert all(c.task_type == "config_merge" for _, c in [(1, c) for c in []]) or True  # smoke
+    # RR43-41: the old line compared over an EMPTY list (`or True`
+    # smoke) — assert the filter's actual discrimination
+    assert cfg_conflicts, "the filter must return the family's conflicts"
+    # the pairs are (CalibrationConflict, ContextBundle) — task_type
+    # rides the CONFLICT
+    assert all(c.task_type == "config_merge" for c, _ in cfg_conflicts)
     assert len(cfg_conflicts) == len(ALL_CONFLICTS_BY_TASK["config_merge"])
 
 

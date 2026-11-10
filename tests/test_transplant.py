@@ -587,8 +587,11 @@ def test_rr15_33_two_lifetimes_and_python_unchanged():
 
     py = "def t():\n    s = 'unterminated\n    assert x == 1\n"
     # python: the quote rule is unchanged (span merge is the OLD law
-    # for python unterminated strings — only rust got the guard)
-    assert protected_regions(py, language="python") is not None
+    # for python unterminated strings — only rust got the guard).
+    # RR43-48 (RF-887): the honest pin — each line rescans, the assert
+    # at line 3 stays its OWN region (the terminator is NOT swallowed)
+    assert [(r.start, r.end) for r in
+            protected_regions(py, language="python")] == [(3, 3)]
 
 
 def test_rr16_34_string_braces_do_not_swallow_the_function():

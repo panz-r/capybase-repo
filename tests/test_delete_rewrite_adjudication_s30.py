@@ -62,9 +62,10 @@ class _Ver:
         pass
 
     def verify(self, unit, cand):
+        # RR43-41: the stub accepts EVERYTHING (empty deletions
+        # included) — spell it; `bool(...) or True` pinned nothing
         return SimpleNamespace(
-            passed=bool((cand.resolved_text or "").strip())
-            or True,  # the empty deletion passes the stub
+            passed=True,
             warnings=[], hard_failures=[])
 
     def verify_file(self, *a, **kw):
