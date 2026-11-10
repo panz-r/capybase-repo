@@ -128,7 +128,15 @@ def _dedupe_critic_warnings(
 
     def _specificity(w: VerificationWarning) -> int:
         du = w.detail.get("dropped_units") if w.detail else None
-        return (len(du) if du else 0) + len(w.message)
+        # RR43-50: the structured `dropped_units` carrier DOMINATES the
+        # merge — pure length arithmetic let longer PROSE displace the
+        # entity list ("may drop side intent foo" at 24 chars beat
+        # "dropped foo function" + dropped_units=[("function", "foo")]
+        # at 21+1), discarding exactly the structured evidence the
+        # retry prompt most needs. K=1000: any carrier with entities
+        # outranks any prose-only warning; message length breaks ties
+        # within each class.
+        return ((len(du) * 1000) if du else 0) + len(w.message)
 
     # Greedy equivalence merge: for each pair at cosine ≥ 0.90, drop the less
     # specific. Survivors are those never dropped.

@@ -208,3 +208,34 @@ def test_critic_cosine_orthogonal_is_zero():
 
 def test_critic_cosine_mismatched_length_is_zero():
     assert _critic_cosine([1.0], [1.0, 0.0]) == 0.0
+
+
+def test_rr43_50_the_entity_carrier_wins_the_merge():
+    """RR43-50: pure length arithmetic let longer PROSE displace the
+    structured dropped_units carrier ("may drop side intent foo" beat
+    "dropped foo function" + dropped_units=[("function", "foo")]) —
+    the merged feedback lost the entity list the retry most needs.
+    The carrier dominates; prose length breaks ties within each
+    class."""
+    from capybase.critic_dedup import _dedupe_critic_warnings
+    from capybase.verification import VerificationWarning
+
+    class _Stub:
+        def embed(self, texts):
+            return [[1.0, 0.0] for _ in texts]  # cosine 1.0 everywhere
+
+    prose = VerificationWarning(
+        validator="verifier_model", message="may drop side intent foo")
+    carrier = VerificationWarning(
+        validator="verifier_model", message="dropped foo function",
+        detail={"dropped_units": [("function", "foo")]})
+    out = _dedupe_critic_warnings([prose, carrier], _Stub())
+    assert len(out) == 1
+    assert out[0] is carrier  # the entity list survives the merge
+
+    # control: two prose-only warnings — the longer still leads
+    a = VerificationWarning(validator="x", message="short note")
+    b = VerificationWarning(
+        validator="x", message="a rather longer note about the same thing")
+    out2 = _dedupe_critic_warnings([a, b], _Stub())
+    assert out2 == [b]
