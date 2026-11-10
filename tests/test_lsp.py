@@ -311,8 +311,8 @@ def test_parse_cargo_messages_extracts_errors():
         '"line_start":3,"column_start":9}]}}',
         '{"reason":"compiler-artifact"}',  # ignored line
     ])
-    diags = _parse_cargo_messages(stdout, "src/lib.rs")
-    assert len(diags) == 2
+    diags, _torn = _parse_cargo_messages(stdout, "src/lib.rs")
+    assert len(diags) == 2 and _torn == 0
     err = next(d for d in diags if d.severity == "error")
     assert "cannot find value" in err.message
     assert err.line == 9  # cargo is 1-based → 0-based
@@ -326,7 +326,10 @@ def test_parse_cargo_messages_tolerates_garbage():
 
     # Non-JSON lines and non-compiler-message reasons are skipped, never crash.
     stdout = "not json\n{}\n" + '{"reason":"compiler-artifact"}\n'
-    assert _parse_cargo_messages(stdout, "src/lib.rs") == []
+    _d, torn = _parse_cargo_messages(stdout, "src/lib.rs")
+    # RR43-34: only UNPARSEABLE lines count as torn — {} and the
+    # artifact line parse fine and are reason-filtered, not torn.
+    assert _d == [] and torn == 1
 
 
 def test_parse_cargo_messages_handles_null_code():
@@ -338,7 +341,7 @@ def test_parse_cargo_messages_handles_null_code():
         '{"reason":"compiler-message","message":{"level":"error",'
         '"message":"aborting due to 2 previous errors","code":null}}'
     )
-    diags = _parse_cargo_messages(stdout, "src/lib.rs")
+    diags, _ = _parse_cargo_messages(stdout, "src/lib.rs")
     assert len(diags) == 1
     assert diags[0].code == ""  # null → empty, not a crash
     assert "aborting" in diags[0].message
@@ -392,7 +395,7 @@ def test_rr_f29_workspace_errors_stay_in_their_own_file():
         _cargo_msg("/ws/crates/server/src/main.rs", "server broke"),
         _cargo_msg("/ws/crates/core/src/lib.rs", "core real error"),
     ])
-    diags = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
+    diags, _ = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
     assert [d.message for d in diags] == ["core real error"]
 
 
@@ -421,7 +424,7 @@ def test_rr_f29_spanless_messages_are_kept():
         "message": {"level": "error",
                     "message": "linking failed", "spans": []},
     })
-    diags = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
+    diags, _ = _parse_cargo_messages(stdout, "crates/core/src/lib.rs")
     assert [d.message for d in diags] == ["linking failed"]
 
 

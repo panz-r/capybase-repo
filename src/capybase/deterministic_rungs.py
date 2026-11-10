@@ -2350,3 +2350,207 @@ def _try_deterministic_prefix_dedup(
     if _brace_imbalance_line(spliced, _lang) is not None:
         return None
     return result
+
+
+def _try_decl_signature_repair(
+    failures: list,
+    original: str,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    fault_idx: int,
+    diag: "list[str] | None" = None,
+) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
+    """TRIAL-R46 IC20 (php-0051): align a stale declaration with its
+    definition — the refactor split across its own decl/def.
+
+    The shape: git auto-merged the refactor's DEFINITIONS to one side's
+    new signatures as clean context while the conflicted DECLARATION
+    region resolved to the other side's stale prototypes (R46-0051:
+    deterministic delete_side kept current's ``const char *name``
+    declarations beside replayed's auto-merged ``const zend_string *``
+    definitions). gcc's answer names the seat exactly —
+    ``error: conflicting types for 'foo'`` AT THE DEFINITION — and the
+    definition is the truth (it is what the tree implements), so the
+    repair rewrites the nearest earlier declaration from the
+    definition's own signature prefix. One line, verbatim-side content,
+    diagnostic-driven; the blockdedup that chased 0051 instead DELETED
+    two live bodies and the case escalated.
+
+    RR43-18/19/20/27 (RF-895) hardened the classification (see
+    _decl_def_signature_repair's law text): the anchor must be a real
+    definition in THIS file, the declaration candidate a real prototype
+    at file scope on MASKED text, and the GNU split head resolved.
+    ``diag`` (optional) receives the decline reason — the beam's
+    tried-marking gates blockdedup on the engaged class (RR43-27).
+
+    Returns the fault unit as a whole-file unit carrying the repaired
+    buffer, or None (not the shape / nothing to do). Re-validated by the
+    caller's rung gate like every deterministic rung.
+    """
+    if fault_idx < 0 or fault_idx >= len(accepted):
+        if diag is not None:
+            diag.append("no_fault_unit")
+        return None
+    unit, _old_cand = accepted[fault_idx]
+    if not is_c_family(unit.language):
+        if diag is not None:
+            diag.append("not_c_family")
+        return None
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    if "conflicting types" not in msgs:
+        if diag is not None:
+            diag.append("not_conflict_class")
+        return None
+    try:
+        spliced = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001 - splice may fail on bad spans
+        if diag is not None:
+            diag.append("splice_failed")
+        return None
+    from capybase.verification import _decl_def_signature_repair
+    _why: list[str] = []
+    out = _decl_def_signature_repair(
+        spliced, msgs, unit.language,
+        path=getattr(unit, "path", None), decline=_why)
+    if out is None:
+        if diag is not None:
+            diag.append(_why[0] if _why else "declined")
+        return None
+    new_text, info = out
+    if new_text == spliced:
+        return None
+    wf_unit = unit.model_copy(
+        update={"marker_span": None, "unit_kind": "whole_file"})
+    wf_cand = CandidateResolution(
+        candidate_id=(getattr(_old_cand, "candidate_id", unit.unit_id)
+                      or unit.unit_id) + ":declsig",
+        unit_id=unit.unit_id,
+        model_name="deterministic",
+        resolved_text=new_text,
+        prompt_version="deterministic_decl_signature_repair",
+        provenance="deterministic_decl_signature_repair",
+        self_reported_confidence=0.0,
+        explanation=(
+            f"IC20 decl/def signature coherence: rewrote {info['symbol']}'s "
+            f"declaration (line {info['decl_line']}) from its definition "
+            f"(line {info['def_line']})"),
+    )
+    return [(wf_unit, wf_cand)]
+
+
+def _parameter_coherence_decline_reason(
+    failures: list,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+) -> str | None:
+    """IC22: the decline reason for the journal (the house law — a
+    silent decline is an unattributable band). Returns None when the
+    rung SHOULD fire (the caller proceeds)."""
+    import re as _re_ic22d
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    m = _re_ic22d.search(
+        r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?\s+was not declared in this scope",
+        msgs)
+    if not m:
+        return "not_the_not_declared_class"
+    sym = m.group(1)
+    decl_re = _re_ic22d.compile(
+        rf"\(\s*[^;{{}}]*\b\w+(?:\s+[&*]+|\s+)\**{sym}\b\s*(?:,|\))")
+    hit = False
+    for unit, cand in accepted:
+        if unit.marker_span is None:
+            continue
+        cur_d = bool(decl_re.search(unit.current.text or ""))
+        rep_d = bool(decl_re.search(unit.replayed.text or ""))
+        if cur_d == rep_d:
+            continue
+        if sym in (cand.resolved_text or ""):
+            return f"symbol_present_in_resolved:{unit.unit_id}"
+        hit = True
+    return None if hit else "no_side_declares_the_symbol"
+
+
+def _try_parameter_coherence_repair(
+    failures: list,
+    original: str,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    fault_idx: int,
+) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
+    """TRIAL-R48 IC22 (duckdb-0121): when a merge drops a side's
+    function PARAMETER, surgically restore the declaring side's region.
+
+    The shape: the conflict block IS the signature region; the body's
+    uses of the parameter survived as git-merged context; the unit's
+    resolution (a model merge, 0121's plain_llm) dropped the parameter
+    and PASSED unit validation (the body sits outside the unit); the
+    composed buffer fails ``'X' was not declared``; every repair seat
+    correctly declines — symbol_inject cannot inject a parameter, and
+    the whole-file side swaps take the ENTIRE file from one side
+    (0121: current-only dies on IsEqu at 294, replayed-only on the
+    parameter at 173 — only the human's WEAVE compiles). The surgical
+    repair the swaps cannot express: find the ONE unit whose region
+    declares X as a parameter in exactly ONE side's text, and splice
+    THAT side's slice into that unit — every other unit keeps its own
+    resolution. Diagnostic-driven (the compiler names X); the rung
+    gate re-validates the composed buffer like every rung.
+    """
+    import re as _re_ic22
+    # NOTE: no fault_idx guard — the rung scans ALL units (the missing
+    # symbol's declaring unit is often NOT the attributed fault unit;
+    # 0121's replay: attribution read -1 while the declaring unit sat
+    # one index away).
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    m = (_re_ic22.search(
+        r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?\s+was not declared in this scope",
+        msgs)
+        or _re_ic22.search(
+        # the member twin (the SECOND coherence error 0121's replay
+        # exposed once the parameter was restored): 'X' is not a member
+        # of 'Y' — a member the declaring side's slice carries.
+        r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?\s+is not a member of",
+        msgs))
+    if not m:
+        return None
+    sym = m.group(1)
+    # A DECLARATION shape: `Type &X,` / `Type X)` (a parameter) or a
+    # member definition `Ret X(...)` — a bare call-site mention must
+    # not false-positive.
+    decl_re = _re_ic22.compile(
+        rf"\(\s*[^;{{}}]*\b\w+(?:\s+[&*]+|\s+)\**{sym}\b\s*(?:,|\))"
+        rf"|\b(?:static\s+)?[\w:<>&*\s]+\b{sym}\s*\(")
+    changed = False
+    out: list[tuple[ConflictUnit, CandidateResolution]] = []
+    for unit, cand in accepted:
+        if unit.marker_span is None or changed:
+            out.append((unit, cand))
+            continue
+        cur = unit.current.text or ""
+        rep = unit.replayed.text or ""
+        cur_declares = bool(decl_re.search(cur))
+        rep_declares = bool(decl_re.search(rep))
+        if cur_declares == rep_declares:
+            # absent in both (not this class) or in both (ambiguous —
+            # the diagnostic needs a different fix)
+            out.append((unit, cand))
+            continue
+        if sym in (cand.resolved_text or ""):
+            out.append((unit, cand))
+            continue
+        side_text = cur if cur_declares else rep
+        side_name = "current" if cur_declares else "replayed"
+        new_cand = cand.model_copy(update={
+            "candidate_id": (cand.candidate_id or unit.unit_id)
+            + f":paramsig-{side_name}",
+            "resolved_text": side_text,
+            "model_name": "deterministic",
+            "prompt_version": "deterministic_parameter_coherence",
+            "provenance": "deterministic_parameter_coherence",
+            "self_reported_confidence": 0.0,
+            "explanation": (
+                f"IC22 parameter coherence: '{sym}' is a parameter only "
+                f"in the {side_name} side's signature for this region; "
+                f"the merged text dropped it while the surrounding "
+                f"context still uses it — restored the {side_name} "
+                f"slice for this unit"),
+        })
+        out.append((unit, new_cand))
+        changed = True
+    return out if changed else None

@@ -695,6 +695,12 @@ class CaseResult:
     # ESCALATE (the engine gave up inside the budget) in every counter
     compiles_cargo: bool | None = None  # None when cargo didn't run
     terminal_reason: str = ""  # disjoint escalation classification
+    # RR43-26 (RF-896): the isolation ceiling's named degradation —
+    # "" (the ceiling applied), "skipped:hard_as_limit=N" (the parent's
+    # own hard RLIMIT_AS forbids it — isolation still contains crashes,
+    # the row names the degraded posture), "skipped:getrlimit
+    # unavailable".
+    isolation_ceiling: str = ""
     conflict_region_count: int = 0  # number of <<<<<<< regions (for timeout classification)
     # Side-preservation fractions (the WORKING classification): share of each
     # side's changed-line content the resolved output preserves — added/
@@ -985,15 +991,35 @@ def _engine_session_completed(flights_dir, case_id, live_root=None) -> bool:
                 "*/.rebase-agent/sessions/*/journal.jsonl"),
                 key=lambda p: p.stat().st_mtime))
     for jp in journal_paths:
-        try:
-            events = [json.loads(line)
-                      for line in jp.read_text().splitlines()
-                      if line.strip()]
-        except (OSError, json.JSONDecodeError):
+        events = _journal_events_tolerant(jp)
+        if not events:
             continue
         if any(e.get("event_type") == "candidate_accepted" for e in events):
             return True
     return False
+
+
+def _journal_events_tolerant(jp) -> "list[dict] | None":
+    """RR43-35 (RF-900): the grace-gate journal seats' shared loader —
+    RF-862's ``journal_lines`` line grid plus a PER-LINE tolerant
+    json.loads. One torn line (a worker mid-write partial tail, a torn
+    multi-byte tail — journal_lines already errors="replace"s the
+    decode) costs ONE event, never the WHOLE journal: the all-or-
+    nothing comprehension these seats used discarded every event on a
+    single torn line, so an accepted case read "no completion signal"
+    and the S28-137 grace flipped on one fragment. None = unreadable
+    (the caller folds the journal as absent, the historical shape)."""
+    from capybase.journal import journal_lines
+    lines = journal_lines(jp)
+    if lines is None:
+        return None
+    events: list[dict] = []
+    for line in lines:
+        try:
+            events.append(json.loads(line))
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return events
 
 
 def _post_accept_activity(journal_paths) -> str:
@@ -1012,11 +1038,8 @@ def _post_accept_activity(journal_paths) -> str:
         "comment_model_call",
     )
     for jp in journal_paths:
-        try:
-            events = [json.loads(line)
-                      for line in jp.read_text().splitlines()
-                      if line.strip()]
-        except (OSError, json.JSONDecodeError):
+        events = _journal_events_tolerant(jp)
+        if not events:
             continue
         last_accept = max(
             (i for i, e in enumerate(events)
@@ -5940,6 +5963,222 @@ def _stale_worktree_dirs() -> list[str]:
             for d in glob.glob(os.path.join(root, p + "*"))]
 
 
+#: TRIAL-R46 IC19: per-case process isolation for multi-case runs (see
+#: the loop seat's law text). On by default; env-off restores the
+#: in-process posture. The AS ceiling is virtual-memory — python arenas
+#: over-reserve, so 16G sits far above every recorded legit session
+#: (peaks < 2G vm) and far below the firehose class (12-22G REAL).
+_PER_CASE_ISOLATION = os.environ.get("CAPYBASE_CASE_ISOLATION", "1") != "0"
+
+
+def _parse_as_limit(raw, default: int) -> int:
+    """RR43-26 (RF-896): the tolerant size parser for
+    CAPYBASE_CASE_AS_LIMIT — plain bytes or a K/M/G/T suffix
+    (case-insensitive, optional B). The old bare ``int()`` CRASHED THE
+    IMPORT on ``16G``; garbage now reads the default with a printed
+    warning, never bricking the launch."""
+    s = str(raw).strip().upper()
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)B?", s)
+    if not m:
+        if str(raw).strip():
+            print(f"[CAPYBASE_CASE_AS_LIMIT={raw!r} unparseable — "
+                  f"using the default ceiling] ", end=" ")
+        return default
+    mult = {"": 1, "K": 1024, "M": 1024 ** 2,
+            "G": 1024 ** 3, "T": 1024 ** 4}[m.group(2)]
+    return int(float(m.group(1)) * mult)
+
+
+_CASE_AS_LIMIT = _parse_as_limit(
+    os.environ.get("CAPYBASE_CASE_AS_LIMIT", ""),
+    16 * 1024 ** 3)
+
+
+def _case_ceiling_status() -> "tuple[bool, str]":
+    """RR43-26 (RF-896): can this parent apply the isolation ceiling?
+
+    A parent already running under a hard RLIMIT_AS below the ceiling
+    (the post-OOM defensive ``ulimit -v`` / systemd ``LimitAS``
+    posture) can never raise it — ``setrlimit`` in ``preexec_fn``
+    raises, the spawn dies, and EVERY case reads SETUP_FAILED blaming
+    the memory ceiling. The pre-check reads the parent's own limits:
+    when they forbid the ceiling, isolation still runs (it contains
+    crashes) but WITHOUT the ceiling, and the named marker rides the
+    row (``isolation_ceiling``) so the census can see the degraded
+    posture. Returns ``(applicable, marker)``; ``marker == ""`` when
+    the ceiling applies (or is disabled by the operator, not degraded).
+    """
+    import resource as _res_ccs
+    if _CASE_AS_LIMIT <= 0:
+        return False, ""  # operator-disabled — not a degradation
+    try:
+        _soft, hard = _res_ccs.getrlimit(_res_ccs.RLIMIT_AS)
+    except (OSError, ValueError):
+        return False, "skipped:getrlimit unavailable"
+    if hard != _res_ccs.RLIM_INFINITY and hard < _CASE_AS_LIMIT:
+        return False, f"skipped:hard_as_limit={hard}"
+    return True, ""
+
+
+def _child_argv_posture(argv: "list[str] | None" = None) -> list[str]:
+    """RR43-23 (RF-896): the child inherits the parent's FULL argv
+    posture — every flag the operator actually passed rides verbatim
+    (``--model/--base-url/--api-key/--profile``, the embeddings and
+    systemone overrides, ``--relaxed-floor``, ``--no-source-portfolio``,
+    and the REPEAT PROTOCOL: the child is this script with one case,
+    so forwarded ``--repeat-nonpass/--repeat-all`` run the majority
+    bookkeeping natively and the parent's row is the majority-kept
+    row). Dropped, because the child must not inherit them:
+    ``--out``/``--case`` (the child's own ride the cmd), ``--limit``/
+    ``--skip-existing`` (parent-level selection/resume), and
+    ``--census``/``--classify-only`` (parent-level modes — a forwarded
+    ``--census`` would make the child print and exit without running
+    the case)."""
+    if argv is None:
+        argv = sys.argv[1:]
+    drop_with_value = {"--out", "--case", "--limit", "--census"}
+    drop_flags = {"--skip-existing", "--classify-only"}
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in drop_with_value:
+            i += 2
+            continue
+        if a in drop_flags:
+            i += 1
+            continue
+        if "=" in a and a.split("=", 1)[0] in drop_with_value:
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out
+
+
+def _child_wall_s(args) -> "int | None":
+    """RR43-25 (RF-896): the parent's wait — the child's OWN legal wall
+    plus spawn overhead, or None (uncapped) when ``--case-timeout 0``.
+
+    The old ``case_timeout + 900`` sat INSIDE the child's own legal
+    grace (the S28-137 scoring grace extends the in-process wall to
+    ``case_timeout + max(300, case_timeout//2)`` — 3450s at the default
+    2300), so the parent SIGKILLed exactly the slow-scoring class
+    mid-grace and the synthetic rc=-9 read like a kernel OOM; and
+    ``--case-timeout 0`` (documented "0 = no cap") became a 900s kill.
+    Repeats multiply the child's wall (each attempt draws its own
+    budget); 600s of spawn/telemetry overhead covers the fork itself.
+    """
+    raw = getattr(args, "case_timeout", 2300)
+    case_to = 2300 if raw is None else int(raw)
+    if case_to <= 0:
+        return None  # the operator uncapped the case — the parent too
+    repeat_n = max(int(getattr(args, "repeat_all", 1) or 1),
+                   int(getattr(args, "repeat_nonpass", 1) or 1))
+    grace = max(300, case_to // 2)
+    return repeat_n * (case_to + grace) + 600
+
+
+def _infra_lost_row(case: Case, wall_s: float, death: str) -> "CaseResult":
+    """RR43-22 (RF-896): THE dead-child infra row — the shape every
+    infra-aware consumer keys on. Verdict ESCALATE + terminal_reason
+    INFRA_LOST (never a verdict-as-reason: the old verdict=SETUP_FAILED
+    landed in the summary's ORACLE_DIVERGENT bucket and, with
+    terminal_reason unset, INSIDE the real-conflict denominator and
+    derive_priors — every infra-aware consumer missed it). Stamped
+    (S30-127's construction-site law) and carrying the REAL wall clock
+    (elapsed=0.0 was the S28-169 blindness the in-process seats fixed).
+    The INFRA_LOST class also queues the case for re-score — php-0059
+    itself proved the class winnable once the architecture stopped
+    killing it."""
+    _death_txt = (
+        "the parent's own wall expired (RR43-25 — not a memory death)"
+        if death == "timeout" else
+        f"spawn failure ({death[6:]} — RR43-24)"
+        if death.startswith("spawn:") else
+        "memory ceiling or crash")
+    r = _stamp_row(CaseResult(
+        id=case.id, language=case.language, dataset=case.dataset,
+        verdict="ESCALATE", escalated=True,
+        terminal_reason="INFRA_LOST",
+        conflict_region_count=case.marker_original.count("<<<<<<<"),
+        reason=("case child died before writing a result "
+                f"({_death_txt} — TRIAL-R46 IC19 per-case isolation)")))
+    r.matches_oracle = 0.0
+    r.elapsed = wall_s
+    return r
+
+
+def _run_case_isolated_child(
+        case: Case, args) -> "tuple[CaseResult | None, str]":
+    """IC19: run ONE case in a child process under an RLIMIT_AS ceiling.
+
+    The child re-execs this script with the parent's FULL argv posture
+    (RR43-23) minus the parent-level selectors, plus ``--case <id>``,
+    a temp ``--out``, and ``CAPYBASE_CASE_CHILD=1``; its stdout streams
+    to ours so the log's per-case verdict lines are unchanged. Returns
+    ``(row, death_note)`` — the row is None when the child died before
+    writing (the memory ceiling's MemoryError, a crash, the parent's
+    own wall) and ``death_note`` names the death class ("" for a
+    healthy child, "timeout" for the parent wall, "spawn:TypeName" for
+    a spawn failure — RR43-25: the synthetic rc=-9 must never read
+    like a kernel OOM).
+    """
+    import resource as _res_ic
+    import subprocess as _sp_ic
+    import sys as _sys_ic
+    import tempfile as _tf_ic
+
+    child_out = Path(_tf_ic.mkdtemp(prefix="capy-case-out-")) / "row.json"
+    cmd = ([_sys_ic.executable, str(Path(__file__).resolve())]
+           + _child_argv_posture()
+           + ["--case", case.id, "--out", str(child_out)])
+    env = {**os.environ, "CAPYBASE_CASE_CHILD": "1"}
+    ceiling_ok, _marker = _case_ceiling_status()
+
+    def _ceiling():
+        # RR43-26 belt: a preexec_fn exception kills the spawn with
+        # SubprocessError — swallow (the child runs uncapped; the
+        # parent's pre-check makes this the rare unknown class).
+        if _CASE_AS_LIMIT > 0:
+            try:
+                _res_ic.setrlimit(
+                    _res_ic.RLIMIT_AS,
+                    (_CASE_AS_LIMIT, _CASE_AS_LIMIT))
+            except (OSError, ValueError):
+                pass
+
+    death = ""
+    try:
+        proc = _sp_ic.run(
+            cmd, env=env,
+            preexec_fn=(_ceiling if ceiling_ok else None),
+            timeout=_child_wall_s(args))
+        rc = proc.returncode
+    except _sp_ic.TimeoutExpired:
+        rc = -9
+        death = "timeout"  # the PARENT's wall, not a kernel OOM
+    except Exception as exc:  # noqa: BLE001 — spawn failure is the row's
+        print(f"[isolation spawn failed: {type(exc).__name__}] ", end=" ")
+        rc = -1
+        death = f"spawn:{type(exc).__name__}"
+    try:
+        if child_out.exists():
+            row = json.loads(child_out.read_text())
+            rows = row if isinstance(row, list) else [row]
+            if rows and isinstance(rows[0], dict):
+                return CaseResult(**{
+                    k: v for k, v in rows[-1].items()
+                    if k in CaseResult.__dataclass_fields__}), death
+    except Exception:  # noqa: BLE001 — a corrupt row reads as a lost child
+        pass
+    finally:
+        shutil.rmtree(child_out.parent, ignore_errors=True)
+    if rc != 0:
+        print(f"[child rc={rc}] ", end=" ")
+    return None, death
+
+
 def main():
     # Kill stale compiler/ccache processes from previous runs before starting.
     _kill_stale_build_processes()
@@ -6276,6 +6515,81 @@ def main():
             skipped += 1
             continue
         print(f"[{i}/{len(cases)}] {case.id} ({case.language}/{case.dataset}) ...", end=" ", flush=True)
+        # TRIAL-R46 IC19: PER-CASE PROCESS ISOLATION for multi-case runs.
+        # php-0059's runner phase allocated 22.5GB anon in C calls that
+        # HOLD THE GIL (no in-process tripwire can sample them — two
+        # faulthandler watchers proved it), the kernel OOM-killer took
+        # the whole run AND the desktop session with it, twice. The
+        # child re-execs this script with --case <id> under an
+        # RLIMIT_AS ceiling (default 16G, far above every legit session's
+        # footprint and far below the firehose): a blowup dies INSIDE
+        # the child as MemoryError — one infra row, the run continues,
+        # the box is never at risk. Children mark themselves via
+        # CAPYBASE_CASE_CHILD so the isolation never recurses;
+        # CAPYBASE_CASE_ISOLATION=0 restores the in-process posture.
+        # RR43-22..26 (RF-896), the review's parity batch: single-case
+        # runs never isolate (len(cases) > 1 — the invocation IS the
+        # case); the child inherits the FULL argv posture; and the
+        # dead-child row is an honest infra row — verdict ESCALATE +
+        # terminal_reason INFRA_LOST (the vocabulary member, never a
+        # verdict-as-reason: SETUP_FAILED-as-verdict landed in the
+        # summary's ORACLE_DIVERGENT bucket and, with terminal_reason
+        # unset, INSIDE the real-conflict denominator — every infra-
+        # aware consumer missed it), stamped and carrying the real wall
+        # clock and the ceiling's degradation marker.
+        if (_PER_CASE_ISOLATION and len(cases) > 1
+                and os.environ.get("CAPYBASE_CASE_CHILD") != "1"):
+            _ceiling_ok, _ceiling_marker = _case_ceiling_status()
+            _iso_t0 = time.monotonic()
+            r, _death = _run_case_isolated_child(case, args)
+            _iso_wall = time.monotonic() - _iso_t0
+            if r is None:
+                # RR43-22: the honest infra row — verdict ESCALATE +
+                # terminal_reason INFRA_LOST, stamped, real wall clock
+                # (elapsed=0.0 was the S28-169 blindness the in-process
+                # seats fixed).
+                r = _infra_lost_row(case, _iso_wall, _death)
+            verdict = r.verdict
+            if not _ceiling_ok and _ceiling_marker:
+                r.isolation_ceiling = _ceiling_marker
+            print(f"{verdict}  {r.elapsed:.0f}s  sim={r.matches_oracle:.2f}"
+                  f"  {r.reason[:60]}")
+            if verdict == "PASS":
+                pass_ct += 1
+            elif verdict == "WORKING":
+                working_ct += 1
+            elif verdict == "NEAR_MATCH":
+                near_ct += 1
+            elif verdict in ("ESCALATE", "ESCALATE_TOOLCHAIN"):
+                escalate_ct += 1
+            elif verdict == "GATE_UNAVAILABLE":
+                gate_ct += 1
+            else:
+                wrong_ct += 1
+            if not r.stability:
+                r.stability = "single-run"
+            results.append(r)
+            out.write_text(json.dumps([r.__dict__ for r in results], indent=2))
+            if flights_dir is not None:
+                manifest_path = flights_dir / "manifest.json"
+                manifest: list = []
+                if manifest_path.exists():
+                    try:
+                        manifest = json.loads(manifest_path.read_text())
+                    except Exception:
+                        manifest = []
+                manifest = [m for m in manifest
+                            if m.get("case_id") != r.id]
+                manifest.append({
+                    "case_id": r.id, "session_id": r.session_id,
+                    "language": r.language, "dataset": r.dataset,
+                    "verdict": verdict, "elapsed": round(r.elapsed, 1),
+                    "matches_oracle": round(r.matches_oracle or 0.0, 3),
+                    "escalated": r.escalated,
+                    "reason": r.reason[:200],
+                })
+                manifest_path.write_text(json.dumps(manifest, indent=1))
+            continue
         # Run with a per-case wall-clock cap so one hard case (endless CEGIS
         # retries) can't stall the whole run. Implemented via a watchdog thread
         # that interrupts the worker. If the cap fires, treat as an escalate.

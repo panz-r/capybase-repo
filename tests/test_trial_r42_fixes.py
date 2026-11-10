@@ -715,22 +715,33 @@ def test_ic7b_policy_only_failures_never_dispatch_a_model_draw(monkeypatch):
 
 
 def test_ic7b_policy_left_alone_by_the_seed_subset_never_dispatches(monkeypatch):
-    # The S30-195 seed routing drops a real failure sited on the unit's
-    # BOUNDARY line (exact-bounds law: not this unit's to own) but always
-    # keeps the site-less policy note — pre-fix the draw went out seeded
-    # with ['coherence', 'splice_coherence'] and the real failure gone.
+    # The S30-195 seed routing keeps the site-less policy note; the
+    # IC7b core law stands — the note ALONE never draws a model call.
+    # The old companion assertion (a boundary-sited duplicate_definition
+    # also never dispatches) is SUPERSEDED by TRIAL-R46 IC21b's
+    # reporting-offset tolerance: in this single-unit file the seam
+    # echo at the boundary is the merge's to own (no other unit's range
+    # claims it), so the seed legally rides and the draw legally fires
+    # (pinned from the other side in test_trial_r46_fixes).
     orch, calls = _wf_orch(monkeypatch)
     pol = SimpleNamespace(validator="coherence", message=_R1_POLICY,
                           severity="error", detail={})
+    out = orch._whole_file_repair(
+        "src/q.rs", _wf_accepted(), "fn a() {}\n", [pol])
+    assert calls == [], calls
+    assert out is None
+    # IC21b: the boundary duplicate now rides the seed (single unit, no
+    # other owner) — exactly one dispatch, carrying the real failure
+    orch2, calls2 = _wf_orch(monkeypatch)
     boundary = SimpleNamespace(
         validator="duplicate_definition",
         message="line 2: method 'try_get' defined more than once in the "
                 "same scope (at lines 1, 2)",
         severity="error", detail={})
-    out = orch._whole_file_repair(
+    orch2._whole_file_repair(
         "src/q.rs", _wf_accepted(), "fn a() {}\n", [pol, boundary])
-    assert calls == [], calls
-    assert out is None
+    assert len(calls2) == 1, calls2
+    assert "duplicate_definition" in calls2[0]
 
 
 def test_ic7b_control_a_real_seeded_failure_still_dispatches(monkeypatch):

@@ -61,6 +61,67 @@ from capybase.conflict_model import ConflictUnit
 # climbing takes over (near-optimal in practice, bounded cost).
 EXHAUSTIVE_THRESHOLD = 1024
 
+# TRIAL-R44 IC17 (php-history-0024, the split sub-unit class): the
+# replace-shape containment guard. A lopsided split's fragmented base
+# degrades to "" even when the parent block is a modification conflict
+# (the old version vs its rewrite), so BOTH empty-base scope guards read
+# "addition" and the interleave space keeps both versions — the
+# Frankenstein concatenation: the classref block duplicated, the stale
+# copy's ``if (...) {`` unclosed (its closers live outside the fragment),
+# brace COUNT unchanged so no counter sees it, and gcc reports the
+# nesting damage 500 lines downstream. The missing scope fact is in the
+# SIDES: when one side's content is largely CONTAINED in the other's
+# (normalized lines; the old version's skeleton survives inside the
+# rewrite), the pair is replace-shaped whatever the degraded base
+# claims — the union of two versions is a duplicate definition, not a
+# combination. Calibrated over every selection file's corpus sweep
+# (68 sbcr accepts): zero existing wins carry containment ≥ this.
+REPLACE_SHAPE_CONTAINMENT = 0.80
+REPLACE_SHAPE_MIN_LINES = 4
+
+#: Structural punctuation that is coincidence at any conflict seam, not
+#: content — excluded from the containment signal's numerator AND
+#: denominator so shared ``}`` / ``return;`` lines can't fake a replace
+#: shape (the calibration's accepts share these freely).
+_REPLACE_SHAPE_DELIMS = frozenset({
+    "{", "}", "};", ")", ");", "else", "} else {", "return;", "break;",
+    "continue;", "return",
+})
+
+
+def _content_lines(text: str) -> list[str]:
+    """The replace-shape signal's grain: non-blank lines, whitespace
+    collapsed (the split's sides carry the same code at different
+    indentation — raw comparison saw 0.07 where the content matched 0.88),
+    delimiter-only lines dropped."""
+    return [
+        s
+        for s in (" ".join(ln.split()) for ln in (text or "").split("\n"))
+        if s and s not in _REPLACE_SHAPE_DELIMS
+    ]
+
+
+def _replace_shaped(ours: str, theirs: str) -> bool:
+    """TRIAL-R44 IC17: are these two block versions near-duplicates — one
+    side's content largely contained in the other's (≥
+    REPLACE_SHAPE_CONTAINMENT of its content lines present verbatim in the
+    other side, over at least REPLACE_SHAPE_MIN_LINES lines)? True
+    additions are disjoint by construction, so the guard is silent for
+    them (corpus-sweep calibration: all 68 accepts at 0.00)."""
+    a, b = _content_lines(ours), _content_lines(theirs)
+    if not a or not b:
+        return False
+    sb = set(b)
+    a_in = sum(1 for ln in a if ln in sb)
+    sa = set(a)
+    b_in = sum(1 for ln in b if ln in sa)
+    return (
+        (len(a) >= REPLACE_SHAPE_MIN_LINES
+         and a_in / len(a) >= REPLACE_SHAPE_CONTAINMENT)
+        or (len(b) >= REPLACE_SHAPE_MIN_LINES
+            and b_in / len(b) >= REPLACE_SHAPE_CONTAINMENT)
+    )
+
 
 def _search_blocks(
     ours: list[str], theirs: list[str], *, floor: float,
@@ -517,8 +578,14 @@ def _refined_block_search(
             # Modification conflict (shared base lines the sides changed) —
             # the same scope guard as the raw path, applied per block: the
             # interleave space is unsafe here (a contradictory last-wins
-            # concatenation can outrank either side), so decline and let the
-            # raw path's gate / the LLM handle it.
+            # concatenation can outrank either side), so decline and let
+            # the raw path's gate / the LLM handle it.
+            return None
+        # TRIAL-R44 IC17: the replace-shape guard, per block. With the
+        # degraded empty base the block IS the whole sides (no skeleton
+        # context to separate versions), so this is the exact seat where
+        # the old-version/new-version pair reads add/add.
+        if _replace_shaped(b.ours, b.theirs):
             return None
         # RR38-62: the PHYSICAL axis — splitlines tore at U+2028 and
         # the "\n".join below rewrote the separator into a literal
@@ -654,6 +721,16 @@ def resolve_by_combination_search(
         return CombinationResolution(
             text=None, fitness=0.0,
             skip_reason="modification conflict (non-empty base)",
+        )
+    # TRIAL-R44 IC17: the same scope fact the base guard encodes, read
+    # from the SIDES when the base has been degraded to empty (the split
+    # sub-unit class). Fitness 0.0 keeps the ordered-splice ambiguity
+    # band cold — its verbatim chunk materialization could re-duplicate
+    # the same pair SBCR just refused.
+    if _replace_shaped(unit.current.text or "", unit.replayed.text or ""):
+        return CombinationResolution(
+            text=None, fitness=0.0,
+            skip_reason="replace-shaped sides (near-duplicate versions)",
         )
     best, best_fit = _search_blocks(
         ours_raw, theirs_raw, floor=floor,

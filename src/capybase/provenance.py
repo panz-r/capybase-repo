@@ -76,6 +76,8 @@ ResolutionProvenance = Literal[
     "deterministic_preprocessor_repair",
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
+    "deterministic_decl_signature_repair",
+    "deterministic_parameter_coherence",
     "deterministic_include_local_dedup",
     "deterministic_use_dedup",
     "deterministic_source_current_only",
@@ -145,6 +147,8 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_preprocessor_repair",
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
+    "deterministic_decl_signature_repair",
+    "deterministic_parameter_coherence",
     "deterministic_include_local_dedup",
     "deterministic_use_dedup",
     "deterministic_source_current_only",
@@ -221,6 +225,14 @@ PROVENANCE_LABELS: dict[str, str] = {
         "model_copy update dict whose syntax the source-scan missed)"),
     "deterministic_symbol_injection": "deterministic symbol injection (C1)",
     "deterministic_block_dedup": "identical-block dedup (S28-206: splice echo removal)",
+    "deterministic_decl_signature_repair": (
+        "decl/def signature coherence (TRIAL-R46 IC20: the stale"
+        " declaration rewritten from its definition — php-0051's split"
+        " refactor)"),
+    "deterministic_parameter_coherence": (
+        "parameter coherence (TRIAL-R48 IC22: the side whose signature"
+        " declares the missing parameter restored for the signature"
+        " unit — duckdb-0121's dropped uint32_t &alloc_size)"),
     "deterministic_include_local_dedup": (
         "include-vs-local adjudication (S30-157: the cross-file duplicate "
         "class — the added include dropped, local definitions kept)"),

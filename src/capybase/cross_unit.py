@@ -440,27 +440,92 @@ def _failure_site_lines(f):
             sites.append((ln, msg))
     return sites
 
-def _repair_seed_subset(failures, composed_range):
+#: TRIAL-R46 IC21b: the seed's PROXIMITY tolerance — compilers report a
+#: defective construct's error at its USE site, routinely a handful of
+#: lines past the merged text (duckdb-0099: the merge's composed range
+#: was ONE line, [19,19]; gcc's "no match for operator=" landed at 23
+#: and "'result' was not declared" at 22 — both within 4 lines, both
+#: dropped by the exact-bounds law, the seed came back empty, and the
+#: exhausted merge's model round never ran: repair_seed_declined
+#: out_of_region_failures -> tier-1 shipped one side). A site within
+#: this many lines OUTSIDE the range rides the seed — the exact-bounds
+#: law still governs BOUNDARY ownership between adjacent units (a
+#: tolerant site strictly inside ANOTHER unit's range never rides
+#: here; it belongs to that unit's own seed).
+_SEED_PROXIMITY_TOLERANCE = 6
+
+
+def _repair_seed_subset(failures, composed_range, other_ranges=None,
+                        tolerance=_SEED_PROXIMITY_TOLERANCE):
     """FU-S30-SEATS-1: the seed SUBSET, per failure object.
 
-    A failure RIDES when every parseable site is in-range, or when it
-    has NO parseable site (unclassifiable is not context-owned — the
-    _failure_lines_out_of_span philosophy); is DROPPED when every site
-    is out-of-range (the context-owned latch owns it downstream); and
-    is SPLIT into a synthesized in-region sub-failure when MIXED — the
-    model sees the fixable error, the out-of-region riders stay with
-    the latch. Site classification uses the SAME exact-bounds
-    convention as _repair_seed_in_range (a boundary line is not this
-    unit's to own). Returns (seed_list, {"split": n, "dropped": n})."""
+    A failure RIDES when every parseable site is in-range (or within
+    the PROXIMITY tolerance of it — IC21b's reporting-offset law,
+    guarded against other units' strict ranges via ``other_ranges``),
+    or when it has NO parseable site (unclassifiable is not
+    context-owned — the _failure_lines_out_of_span philosophy); is
+    DROPPED when every site is out-of-range (the context-owned latch
+    owns it downstream); and is SPLIT into a synthesized in-region
+    sub-failure when MIXED — the model sees the fixable error, the
+    out-of-region riders stay with the latch. Site classification
+    otherwise uses the SAME exact-bounds convention as
+    _repair_seed_in_range (a boundary line is not this unit's to own).
+    Returns (seed_list, {"split": n, "dropped": n, "proximal": n})."""
     lo, hi = composed_range
+    others = [r for r in (other_ranges or []) if r]
     seed: list = []
-    n_split = n_dropped = 0
+    n_split = n_dropped = n_prox = 0
+
+    def _claimed_by_other(l):
+        return any(olo <= l <= ohi for olo, ohi in others)
+
     for f in failures or []:
         sites = _failure_site_lines(f)
         if not sites:
             seed.append(f)
             continue
         ins = [(l, t) for l, t in sites if lo <= l <= hi]
+        prox = [
+            (l, t) for l, t in sites
+            if (lo - tolerance <= l < lo or hi < l <= hi + tolerance)
+            and not _claimed_by_other(l)
+        ]
+        if not ins and prox:
+            # IC21b: the failure rides on the reporting-offset law —
+            # journaled as proximal so downstream censuses can split
+            # exact-in-range from tolerance-in-range.
+            n_prox += 1
+            if len(prox) == len(sites):
+                seed.append(f)
+                continue
+            # RR43-42 (RF-901): a MIXED ride (proximal sites + foreign
+            # ones — a sibling-owned deep site or a far-out-of-
+            # tolerance one) carries ONLY the proximal texts, exactly
+            # as the split branch strips its out-of-region riders: the
+            # whole failure's new_errors would hand the model feedback
+            # about content its composed buffer never contained (the
+            # duckdb-0002 mis-seed shape the S30-195 routing exists to
+            # prevent — suspected_validator_error protests and a
+            # wasted round on an unfixable side pick).
+            seen_p: set[str] = set()
+            texts_p: list[str] = []
+            for _l, t in prox:
+                if t not in seen_p:
+                    seen_p.add(t)
+                    texts_p.append(t)
+            detail_p = getattr(f, "detail", None)
+            new_detail_p = (dict(detail_p)
+                            if isinstance(detail_p, dict) else {})
+            new_detail_p["new_errors"] = texts_p
+            prefix_p = (getattr(f, "message", "") or "").split(":", 1)[0] \
+                or "error"
+            seed.append(VerificationFailure(
+                validator=getattr(f, "validator", "syntax") or "syntax",
+                severity=getattr(f, "severity", "error") or "error",
+                message=(f"{prefix_p}: {len(texts_p)} proximal error(s): "
+                         + "; ".join(t[:100] for t in texts_p[:3])),
+                detail=new_detail_p))
+            continue
         if not ins:
             n_dropped += 1
             continue
@@ -485,7 +550,8 @@ def _repair_seed_subset(failures, composed_range):
             message=(f"{prefix}: {len(texts)} in-region error(s): "
                      + "; ".join(t[:100] for t in texts[:3])),
             detail=new_detail))
-    return seed, {"split": n_split, "dropped": n_dropped}
+    return seed, {"split": n_split, "dropped": n_dropped,
+                  "proximal": n_prox}
 
 def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
     """S30-180: render BOTH ends of an arity mismatch (the callee's

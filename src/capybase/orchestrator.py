@@ -268,6 +268,9 @@ from capybase.deterministic_rungs import (  # noqa: F401 — compat surface
     _try_deterministic_prefix_dedup,
     _try_deterministic_preprocessor_repair,
     _try_deterministic_pystring_repair,
+    _try_decl_signature_repair,
+    _parameter_coherence_decline_reason,
+    _try_parameter_coherence_repair,
     _try_duplicate_eradication_repair,
     _try_gcc_fixit_repair,
     _try_identical_block_dedup,
@@ -12901,6 +12904,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # the model/Layer-3 path instead of re-firing the same idempotent
                 # repair until the time budget expires.
                 _det_unchanged = False
+                # TRIAL-R46 IC21: set when the count budget grants the
+                # model its turn — that round's repair skips the
+                # deterministic beam (see the grant seat).
+                _model_turn_granted = False
                 self._p2_build_checked = False  # one build-test attempt per Phase 2
                 _ts_attempted = False  # true-side portfolio: once per file
                 _wsr_attempted = False  # whole-side repair rung: once per file
@@ -13769,28 +13776,64 @@ attach_brief_advisory(prompt, _brief, _budget)
                             step_index=self.step, path=path,
                         )
                     else:
-                        if (len(_hist) >= 3 and not _und_prog(_hist[-3:])
-                                and any(_h > 0 for _h in _hist[-3:])):
+                        # TRIAL-R46 IC21 (duckdb-0099): the COUNT budget
+                        # may not starve the tiered contract's ONE model
+                        # round. A deterministic round consumed the count,
+                        # phase2 never ran, and the loop broke BEFORE the
+                        # model leg — the f1 tier-1 takeover then shipped
+                        # one side verbatim while the oracle proved a
+                        # both-sides merge existed (the flights' census:
+                        # 100 of 105 eligible takeovers ran model-less;
+                        # 8 distinct cases landed sub-0.9 on the one-side
+                        # ship). Grant exactly ONE more round when the
+                        # model leg never ran in tiered mode; the phase2
+                        # accounting consumes it and the next budget
+                        # check breaks as designed (and a granted round
+                        # that fires deterministic again leaves
+                        # wf_retries at budget+1, failing this same
+                        # condition — never two grants).
+                        # NOT tiered-gated: the starvation holds in BOTH
+                        # modes — the default posture
+                        # (max_whole_file_repair_seconds=0) has ONLY the
+                        # count budget, and the grant's own wf_retries
+                        # bound caps it at one per file.
+                        if (not _phase2_model_used
+                                and wf_retries < wf_budget + 1):
                             self.journal.emit(
-                                "whole_file_repair_no_progress",
-                                {"metric": "undeclared_identifiers",
-                                 "history": _hist[-6:]},
+                                "whole_file_repair_model_turn_granted",
+                                {"round": wf_retries, "budget": wf_budget},
                                 step_index=self.step, path=path,
                             )
-                        # The COUNT budget applies in BOTH modes —
-                        # tiered previously bypassed it (sqlite-0040:
-                        # 1,221 beam cycles inside a 200s cap, two
-                        # repairs oscillating until the time budget
-                        # died). Design v2's tiered contract is ONE
-                        # deterministic beam pass + 1 model
-                        # re-resolve. S28-74: a signature-gap budget
-                        # raise (floor 3) was REVERTED — the band's
-                        # rounds whack-a-mole NEW identifiers (0127:
-                        # tokenizer -> state -> parser_cache ->
-                        # tokenizer), 4-8x wall for zero
-                        # conversions; the raise's premise (each
-                        # round closes ~1 error) does not hold.
-                        break
+                            # The granted round belongs to the MODEL leg:
+                            # the deterministic beam must not consume it
+                            # (duckdb-0099's first grant ran symbol_inject
+                            # → context_failure → tree_absent → rename →
+                            # hunk_substitution and returned home without
+                            # the model ever being asked). One round only.
+                            _model_turn_granted = True
+                        else:
+                            if (len(_hist) >= 3 and not _und_prog(_hist[-3:])
+                                    and any(_h > 0 for _h in _hist[-3:])):
+                                self.journal.emit(
+                                    "whole_file_repair_no_progress",
+                                    {"metric": "undeclared_identifiers",
+                                     "history": _hist[-6:]},
+                                    step_index=self.step, path=path,
+                                )
+                            # The COUNT budget applies in BOTH modes —
+                            # tiered previously bypassed it (sqlite-0040:
+                            # 1,221 beam cycles inside a 200s cap, two
+                            # repairs oscillating until the time budget
+                            # died). Design v2's tiered contract is ONE
+                            # deterministic beam pass + 1 model
+                            # re-resolve. S28-74: a signature-gap budget
+                            # raise (floor 3) was REVERTED — the band's
+                            # rounds whack-a-mole NEW identifiers (0127:
+                            # tokenizer -> state -> parser_cache ->
+                            # tokenizer), 4-8x wall for zero
+                            # conversions; the raise's premise (each
+                            # round closes ~1 error) does not hold.
+                            break
                     _osc_sig = _osc.signature(file_validation.hard_failures)
                     if _osc.is_cycle(_osc_sig):
                         # A deterministic repair already ran from this exact
@@ -13951,7 +13994,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                         self._guarded_whole_file_repair(
                             path, accepted, original, file_validation.hard_failures,
                             wall_deadline=_file_wall_deadline,
-                            skip_deterministic=_det_unchanged,
+                            skip_deterministic=(
+                                _det_unchanged or _model_turn_granted),
                             accumulated_failures=_wf_failure_history,
                         )
                     )
@@ -13991,6 +14035,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # accepted_by_path final so the end-of-step outcome
                         # reconciliation sees them.
                         accepted_by_path[path] = accepted
+                    _model_turn_granted = False
+                    if getattr(self, "_phase2_model_used", False):
+                        _phase2_model_used = True
                     # Tiered budget: only count a MODEL re-resolve against the
                     # single-model-call budget. A deterministic repair (brace/
                     # preprocessor/side-consistency/etc.) returns a candidate
@@ -13999,7 +14046,17 @@ attach_brief_advisory(prompt, _brief, _budget)
                     # Without this guard, a deterministic repair that fires but
                     # doesn't fix the failure would burn the slot and the loop
                     # exits before the LLM/Layer-3 path ever runs.
-                    if _phase2_budget > 0:
+                    # TRIAL-R46 IC21: the accounting is NO LONGER
+                    # tiered-gated — in the default posture
+                    # (max_whole_file_repair_seconds=0) the flag stayed
+                    # False forever even after a model round, so the F1
+                    # eligibility check, the journal's phase2_model_used
+                    # field, and the model-turn grant all read a lie
+                    # (the flights' census: phase2_model_used=False on
+                    # 100 of 105 eligible takeovers — some of those DID
+                    # bill model rounds). The tiered BREAK at the loop
+                    # head keeps its tiered semantics; this sets truth.
+                    if True:
                         _used_model = any(
                             not str(getattr(c, "provenance", "") or "").startswith("deterministic")
                             for _u, c in accepted
@@ -17543,33 +17600,127 @@ attach_brief_advisory(
                      "reason": "already failed for this failure signature"},
                     step_index=self.step, path=path,
                 )
+            # TRIAL-R46 IC20 (php-0051): decl/def signature coherence —
+            # MUST precede blockdedup. The "conflicting types" diagnostic
+            # reads as a redefinition to the dedup (which on 0051 deleted
+            # two LIVE bodies and escalated), but its true shape is a
+            # refactor split across its own declaration/definition: git
+            # auto-merged the definitions to the new signatures while the
+            # conflicted declaration region kept the stale prototypes.
+            # The definition is the truth; rewrite the declaration from
+            # it — one line, verbatim-side content, mechanical.
+            if f"declsig:{_sig}" not in _tried:
+                _ds_diag: list[str] = []
+                det = _try_decl_signature_repair(
+                    failures, original, accepted, max(0, fault_idx),
+                    diag=_ds_diag,
+                )
+                if det is not None:
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "declsig",
+                        "deterministic_decl_signature_repair")
+                    if got is not None:
+                        return got
+                    _tried.add(f"declsig:{_sig}")
+                    self.journal.emit(
+                        "decl_signature_repair_skipped",
+                        {"reason": "failed_revalidation"},
+                        step_index=self.step, path=path,
+                    )
+                elif _ds_diag and _ds_diag[0] not in (
+                        "not_conflict_class", "not_c_family",
+                        "no_fault_unit", "splice_failed"):
+                    # RR43-27 (RF-895): the rung ENGAGED this failure
+                    # class (the conflicting-types diagnostic anchored,
+                    # then a law declined it — the multi-line php-src
+                    # parameter shape, a foreign file, a call-only
+                    # buffer). The tried-mark arms blockdedup's gate:
+                    # the destructive dedup read exactly this class as
+                    # a redefinition on 0051 and deleted two live
+                    # bodies — the surgical rung's decline does NOT
+                    # hand the class to it.
+                    _tried.add(f"declsig:{_sig}")
+                    self.journal.emit(
+                        "decl_signature_repair_skipped",
+                        {"reason": _ds_diag[0]},
+                        step_index=self.step, path=path,
+                    )
+            # TRIAL-R48 IC22 (duckdb-0121): parameter coherence — a
+            # merge that drops a side's function PARAMETER while the
+            # context body still uses it; symbol_inject cannot inject
+            # a parameter and the whole-file side swaps take the whole
+            # file (both of 0121's sides alone fail on the OTHER
+            # symbol); this rung surgically restores the declaring
+            # side's slice for the ONE signature unit.
+            if f"paramsig:{_sig}" not in _tried:
+                _pc_reason = _parameter_coherence_decline_reason(
+                    failures, accepted)
+                det = _try_parameter_coherence_repair(
+                    failures, original, accepted, max(0, fault_idx)
+                )
+                if det is None:
+                    # every decline journals (the four-replay lesson:
+                    # a silent decline on a live-only accepted state is
+                    # unattributable — the next trial reads the reason)
+                    self.journal.emit(
+                        "parameter_coherence_repair_skipped",
+                        {"reason": _pc_reason},
+                        step_index=self.step, path=path,
+                    )
+                if det is not None:
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "paramsig",
+                        "deterministic_parameter_coherence")
+                    if got is not None:
+                        return got
+                    _tried.add(f"paramsig:{_sig}")
+                    self.journal.emit(
+                        "parameter_coherence_repair_skipped",
+                        {"reason": "failed_revalidation"},
+                        step_index=self.step, path=path,
+                    )
             # S28-206 (pilot-gated): the identical-block dedup — a splice
             # ECHO duplicates a whole block byte-identically (fmt-0003's
             # TEST(...) at 299 AND 304, a cross-era fixed point) and the
             # compiler reports redefinition. Removing the later copy is a
             # pure reduction; the whole-file gate revalidates.
             if f"blockdedup:{_sig}" not in _tried:
-                det, _dd_diag = _try_identical_block_dedup(
-                    failures, original, accepted)
-                if det is not None:
-                    got = self._accept_wf_deterministic_repair(
-                        path, det, "blockdedup", "deterministic_block_dedup")
-                    if got is not None:
-                        return got
-                    _tried.add(f"blockdedup:{_sig}")
+                if f"declsig:{_sig}" in _tried:
+                    # RR43-27 (RF-895): the conflicting-types class is
+                    # declsig's — once the surgical rung engaged this
+                    # signature (fired or declined on a real law), the
+                    # destructive dedup does not get to guess on the
+                    # same class (0051: it read "conflicting types" as
+                    # a redefinition and deleted two LIVE bodies).
                     self.journal.emit(
                         "block_dedup_skipped",
-                        {"reason": "failed_revalidation"},
+                        {"reason": "declsig_owns_signature"},
                         step_index=self.step, path=path,
                     )
                 else:
-                    _tried.add(f"blockdedup:{_sig}")
-                    if _dd_diag not in ("not_redefinition", "no_named_symbol"):
+                    det, _dd_diag = _try_identical_block_dedup(
+                        failures, original, accepted)
+                    if det is not None:
+                        got = self._accept_wf_deterministic_repair(
+                            path, det, "blockdedup",
+                            "deterministic_block_dedup")
+                        if got is not None:
+                            return got
+                        _tried.add(f"blockdedup:{_sig}")
                         self.journal.emit(
                             "block_dedup_skipped",
-                            {"reason": _dd_diag},
+                            {"reason": "failed_revalidation"},
                             step_index=self.step, path=path,
                         )
+                    else:
+                        _tried.add(f"blockdedup:{_sig}")
+                        if _dd_diag not in ("not_redefinition",
+                                            "no_named_symbol"):
+                            self.journal.emit(
+                                "block_dedup_skipped",
+                                {"reason": _dd_diag},
+                                step_index=self.step, path=path,
+                            )
             # S30-157 (the user's build order): THE INCLUDE-VS-LOCAL
             # ADJUDICATION — the cross-file twin of the dedup above.
             # duckdb-0143's duplicate class: the merge ADDS a header
@@ -19528,6 +19679,25 @@ attach_brief_advisory(
             self._wf_model_resolved.add(path)
         except AttributeError:
             self._wf_model_resolved = {path}
+        # TRIAL-R46 IC21 (round 2, the duckdb-0099 third replay): the
+        # phase2 flag's truth is ENTRY, not acceptance — the replay's
+        # model leg ran FIVE CEGIS rounds (every candidate rejected:
+        # empty, empty, reframe, reduced-context, needs_human) yet the
+        # accept-accounting left the flag False, so the grant would
+        # have bought a sixth round for a model that had just
+        # escalated. The mirror is the cross-method channel (the
+        # caller's local refreshes from it after each repair call).
+        # RR43-44 (RF-902) narrowed ENTRY to ATTEMPTED: the two decline
+        # gates below (repair_seed_declined out_of_region_failures,
+        # repair_draw_declined no_content_addressable_failure) return
+        # with ZERO model calls — an entry-time flag there lied to both
+        # budget readers (the coherence reopen's single model slot
+        # suppressed in round 2; the tiered loop's early break) on a
+        # file the model never saw. The flag now sets only past the
+        # decline gates, where a call is actually attempted (either
+        # route: the marker_span region round or the direct
+        # re-resolve). _wf_model_resolved above keeps its ENTRY truth —
+        # that predicate's contract is "the model leg was entered".
         unit, _old_cand = accepted[fault_idx]
         # S30-195 Fix 2: SEED ROUTING BY COMPOSED-RANGE OWNERSHIP. The
         # fallback above may have chosen this unit (the last-unit
@@ -19555,11 +19725,23 @@ attach_brief_advisory(
                 # DROPS wholly-out ones (the context-owned latch owns
                 # them), and SPLITS mixed ones into an in-region
                 # sub-failure.
+                # IC21b: the seed rides the reporting-offset law — a
+                # diagnostic a handful of lines past the merge rides the
+                # merge's seed unless another unit's strict range owns it.
                 _seed_subset, _seed_stats = _repair_seed_subset(
-                    failures, _fr)
+                    failures, _fr,
+                    other_ranges=[
+                        r for j, r in enumerate(_composed_ranges)
+                        if r and j != fault_idx])
                 if _seed_subset:
                     _seed_base = _seed_subset
-                    if _seed_stats["split"] or _seed_stats["dropped"]:
+                    # RR43-43 (RF-901): the pure-proximal shape (0099's
+                    # own — {split: 0, dropped: 0, proximal: 1})
+                    # journaled nothing, against the subset's own
+                    # charter ("journaled as proximal so downstream
+                    # censuses can split exact from tolerant").
+                    if (_seed_stats["split"] or _seed_stats["dropped"]
+                            or _seed_stats["proximal"]):
                         self.journal.emit(
                             "repair_seed_subset",
                             {"unit": unit.unit_id,
@@ -19595,6 +19777,10 @@ attach_brief_advisory(
                 step_index=self.step, path=path,
             )
             return None
+        # RR43-44 (RF-902): past BOTH decline gates — a model call is
+        # now actually attempted (the region round or the direct
+        # re-resolve); the entry-truth flag sets here and only here.
+        self._phase2_model_used = True
         # S31F-2 (S31T8-FORENSICS, the ROOT): a marker_span=None unit's
         # re-resolve from the sides display is an INCOHERENT frame when
         # the file is large — the display is region-scale, the demand is
@@ -19866,9 +20052,32 @@ attach_brief_advisory(
         if err_line is None or not 1 <= err_line <= len(lines):
             return None
         idx = err_line - 1
-        win_start = max(0, idx - 12)
-        win_end = min(len(lines), idx + 13)
+        # TRIAL-R44 IC18: the window follows the brace depth when the
+        # error is nesting damage. A blind ±12 around the error line fed
+        # the model the SYMPTOM seat (php-0024: one unclosed `if (...) {`
+        # ~540 lines above gcc's first "invalid storage class" — the
+        # model pasted already-misplaced content over a function header).
+        # The walk finds the unmatched opener and either extends the
+        # window to it (near) or relocates to the construct's seam (far),
+        # with the opener carried as read-only context below.
+        from capybase.verification import _wf_repair_window
+        _wf_lang = getattr(accepted[fault_idx][0], "language", None)
+        (win_start, win_end, focus_idx, _opener_idx,
+         _win_mode) = _wf_repair_window(lines, _wf_lang, idx)
         excerpt = lines[win_start:win_end]
+        _opener_note = ""
+        if (_opener_idx is not None
+                and not (win_start <= _opener_idx < win_end)):
+            _opener_txt = (lines[_opener_idx].strip()
+                           if 0 <= _opener_idx < len(lines) else "")
+            _opener_note = (
+                f"\nNESTING CONTEXT: line {_opener_idx + 1} opens a "
+                f"construct that never closes before the error:\n"
+                f"  {_opener_idx + 1}: {_opener_txt}\n"
+                "The reported error is the DAMAGE that nesting causes; the "
+                "fix is the missing closer at the construct's logical end "
+                "(the window shows that region), not a change at the error "
+                "line.\n")
         # The unit's own sides, only when small enough to clarify rather
         # than swamp (a whole-file unit's sides ARE the file — skip them
         # when they would just repeat the base).
@@ -19890,12 +20099,17 @@ attach_brief_advisory(
             f"Failure diagnostics (line numbers are file coordinates):\n"
             + "\n".join(f"  - {m}" for m in err_msgs[:3])
             + f"\n\nThe failing region (lines {win_start + 1}-{win_end} of "
-            f"{len(lines)}; the error is on the line marked ERRORHERE):\n"
+            f"{len(lines)}; "
+            + ("the error is on the line marked ERRORHERE"
+               if focus_idx == idx else
+               "the line marked ERRORHERE is where the fix belongs (the "
+               "reported error is the symptom of a nesting defect)")
+            + "):\n"
             + "\n".join(
                 (f"{win_start + k + 1}: "
-                 + ("ERRORHERE> " if win_start + k == idx else "") + ln)
+                 + ("ERRORHERE> " if win_start + k == focus_idx else "") + ln)
                 for k, ln in enumerate(excerpt))
-            + "\n" + side_ctx
+            + "\n" + _opener_note + side_ctx
             + "\nHOW YOUR ANSWER IS USED: your corrected excerpt REPLACES "
             f"lines {win_start + 1}-{win_end} of the full file, and the "
             "ENTIRE file is then compiled. The rest of the file stays "
@@ -20037,6 +20251,9 @@ attach_brief_advisory(
             {"path": path, "candidate_id": wf_cand.candidate_id,
              "error_line": err_line, "window": [win_start + 1, win_end],
              "answer_shape": shape,
+             "window_mode": _win_mode,
+             "opener_line": (None if _opener_idx is None
+                             else _opener_idx + 1),
              "base_lines": len(lines)},
             step_index=self.step, path=path, unit_id=unit.unit_id,
         )

@@ -64,8 +64,43 @@ def oracle_builds_at_stop(repo: Path, case) -> tuple[str | None, str]:
     return ("ok", "") if ok else ("fail", msg[:140])
 
 
+def oracle_builds_full(repo: Path, case) -> tuple[str | None, str]:
+    """TRIAL-R46 IC16: the FULL honest oracle for C-family stops the
+    cheap compile_commands check cannot see.
+
+    The R43/R46 screens read "inconclusive" on 14 of 15 and 71 of 75
+    draws — only cmake-with-compile_commands datasets get the cheap
+    check, while php/sqlite/redis (autotools/make) never emit the file.
+    But the screen's own materialization ALREADY PREPARED the tree
+    (_materialize_conflict's C-family branch: the adaptive prepare, the
+    era patches, the soft wall), so this reuses the RUN's own oracle
+    probe — _oracle_builds writes expected_resolved into the tree and
+    runs the targeted build the resolver itself faced, with the
+    FU-PH15-2 pristine-side legs separating content-caused failures
+    from the tree's own era class. ("ok", ""), ("oracle_unbuildable",
+    first-diag) or (None, why-undecidable) — the same honesty contract
+    as the cheap check; a stop whose oracle cannot compile is
+    UNJUDGEABLE there and drops like the refusers.
+    """
+    from live_eval_realworld import (
+        _LAST_C_BUILD_DIAG, _crate_source_for, _oracle_builds,
+    )
+    try:
+        r = _oracle_builds(repo, case, _crate_source_for(case))
+    except Exception as exc:  # noqa: BLE001 — the screen never crashes
+        return None, f"probe error: {type(exc).__name__}"
+    if r is True:
+        return "ok", "oracle builds at the stop (full probe)"
+    if r is False:
+        return "oracle_unbuildable", (
+            (_LAST_C_BUILD_DIAG.get(getattr(case, "id", "")) or "")
+            [:140] or "targeted build failed")
+    return None, "probe undecidable"
+
+
 def probe(case, *, series: bool | None = None,
-          oracle_build: bool = False) -> tuple[str, str]:
+          oracle_build: bool = False,
+          oracle_build_full: bool = False) -> tuple[str, str]:
     """('ok' | 'no_conflict' | 'error', detail).
 
     THE REVIEW CATCH: the probe must MIRROR the run's materialization —
@@ -94,6 +129,13 @@ def probe(case, *, series: bool | None = None,
             if not oracle_build:
                 return "ok", ""
             b, detail = oracle_builds_at_stop(repo, case)
+            # IC16: the cheap check's inconclusive is not the end — for
+            # C-family stops the materialized tree is ALREADY PREPARED,
+            # and the run's own oracle probe (the targeted build) sees
+            # what compile_commands never will (autotools/make trees).
+            if (b is None and oracle_build_full
+                    and getattr(case, "language", "") in ("c", "cpp", "c++")):
+                b, detail = oracle_builds_full(repo, case)
             if b is None:
                 return "ok", f"oracle check skipped: {detail}"
             if b == "ok":
@@ -127,6 +169,14 @@ def main() -> int:
                          "cannot compile is unjudgeable there "
                          "(TRIAL-R43's duckdb-0127/0130 class) and is "
                          "dropped like the refusers")
+    ap.add_argument("--oracle-build-full", action="store_true",
+                    help="when the cheap oracle reads inconclusive on a "
+                         "C-family stop, run the RUN's own oracle probe "
+                         "(the targeted tree build on expected_resolved "
+                         "— the tree is already prepared by the screen's "
+                         "materialization); widens the unjudgeable-stop "
+                         "screen beyond compile_commands datasets "
+                         "(TRIAL-R46 IC16: php/sqlite/redis-class trees)")
     args = ap.parse_args()
 
     ids = [ln.strip() for ln
@@ -142,8 +192,10 @@ def main() -> int:
         if i not in cases:
             continue
         t0 = time.monotonic()
-        verdict, detail = probe(cases[i], series=args.series,
-                                oracle_build=args.oracle_build)
+        verdict, detail = probe(
+            cases[i], series=args.series,
+            oracle_build=args.oracle_build,
+            oracle_build_full=args.oracle_build_full)
         dt = time.monotonic() - t0
         mark = {"ok": "OK ", "no_conflict": "DROP",
                 "error": "DROP",

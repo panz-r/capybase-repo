@@ -690,7 +690,7 @@ def test_seed_subset_splits_the_mixed_consolidated_failure():
             "no method named `into_primitive_array` found (line 492)"],
             "tool": "cargo"})
     seed, stats = _repair_seed_subset([mixed], (489, 499))
-    assert stats == {"split": 1, "dropped": 0}
+    assert stats == {"split": 1, "dropped": 0, "proximal": 0}
     assert len(seed) == 1
     assert "in-region error(s)" in seed[0].message
     assert "into_primitive_array" in seed[0].message
@@ -717,7 +717,7 @@ def test_seed_subset_rides_drops_and_keeps_unparseable():
     unparseable = _F("linker noise with no line at all")
     seed, stats = _repair_seed_subset(
         [wholly_in, wholly_out, unparseable], (489, 499))
-    assert stats == {"split": 0, "dropped": 1}
+    assert stats == {"split": 0, "dropped": 1, "proximal": 0}
     assert seed == [wholly_in, unparseable]           # identity-preserved
 
 

@@ -45,13 +45,18 @@ def derive_priors(records: list[dict]) -> dict[str, dict]:
     """Historical pass rates per class from result records.
 
     SAFE_SKIP / SETUP_FAILED records are excluded (they carry no
-    resolution outcome). Returns ``{class: {"n": int, "pass_rate":
+    resolution outcome), and INFRA_LOST too (RR43-22/RF-896: the
+    verdict was lost to infrastructure — S28-159's recovery class and
+    IC19's dead-child row — never a resolver outcome; a PASS + one
+    dead-child row read pass_rate 0.5, poisoning the prior with the
+    machine's own failure). Returns ``{class: {"n": int, "pass_rate":
     float}}`` — pass_rate counts PASS only (WORKING is a graded
     success, not a PASS; conflating them would inflate confidence).
     """
     agg: dict[str, dict[str, int]] = {}
     for r in records:
-        if r.get("terminal_reason") in ("SAFE_SKIP", "SETUP_FAILED"):
+        if r.get("terminal_reason") in (
+                "SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST"):
             continue
         verdict = r.get("verdict")
         if not verdict:

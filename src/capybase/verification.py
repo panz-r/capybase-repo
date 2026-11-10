@@ -2442,6 +2442,283 @@ def _brace_imbalance_line(text: str, language: str | None = None) -> int | None:
     return None
 
 
+# RR-quote (the IC22 replay's lesson): gcc/clang emit CURLY quotes in
+# these diagnostics ('X' as U+2018/U+2019) under UTF-8 locales — both
+# spellings match, or none.
+#
+# RR43-21 (RF-897): the ONE-regex form carried the optional file-prefix
+# group ``(?:(?:[^\s:][^:\n]*):)?`` — on a colon-free failure line the
+# engine rescans to the line end from EVERY start offset (O(n²); the
+# reviewer measured a 200k-char message line at 43.5s per repair round,
+# ~20 minutes at 1MB — and build stderr tails ride failure messages
+# byte-capped at 64MB). The scan is now TWO-PHASE LINEAR: find the
+# invariant diagnostic CORE (a literal-first pattern — the engine's
+# literal scan runs at memmem speed), then parse THAT LINE'S head for
+# the file:line:col prefix — bounded by the line, never the message.
+_DECL_DEF_CONFLICT_CORE_RE = re.compile(
+    r"error:\s*conflicting types for "
+    r"['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?")
+_DECL_DEF_CONFLICT_HEAD_RE = re.compile(
+    r"(\d+):(\d+):\s*(?:fatal\s+)?$")
+
+
+def _decl_def_conflict_scan(msgs: str) -> "tuple[int, str, str] | None":
+    """RR43-21: the linear decl/def-conflict locator — ``(def_line,
+    symbol, diag_file)`` or None. Iterates the (few) core occurrences;
+    each head parse is bounded by ITS line (``rfind`` to the line
+    start), so a hostile colon-free megabyte costs one literal pass,
+    never a quadratic rescan. ``diag_file`` ("" when the diagnostic
+    carries no file evidence) is RR43-19's anchor — a foreign file's
+    line numbers may coincide with this unit's."""
+    for m in _DECL_DEF_CONFLICT_CORE_RE.finditer(msgs or ""):
+        head = msgs[msgs.rfind("\n", 0, m.start()) + 1: m.start()]
+        hm = _DECL_DEF_CONFLICT_HEAD_RE.search(head)
+        if hm:
+            diag_file = head[:hm.start()].rstrip(": \t")
+            return int(hm.group(1)), m.group(1), diag_file
+    return None
+
+
+def _diag_file_matches(diag_file: str, unit_path: str) -> bool:
+    """RR43-19 (RF-895): does the diagnostic's file resolve to THIS
+    unit? Suffix match in either direction (compilers report relative
+    or absolute); no file evidence on either side cannot disqualify."""
+    a = (diag_file or "").replace("\\", "/")
+    b = (unit_path or "").replace("\\", "/")
+    if a.startswith("./"):
+        a = a[2:]
+    if b.startswith("./"):
+        b = b[2:]
+    if not a or not b:
+        return True
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
+def _brace_depth_before(masked_lines: "list[str]", idx: int) -> int:
+    """RR43-18 (RF-895): the brace depth at the START of line ``idx``
+    over the MASKED buffer — 0 is file scope (a prototype's home), >= 1
+    is a statement context (a live call's home)."""
+    d = 0
+    for ln in masked_lines[:idx]:
+        d += ln.count("{") - ln.count("}")
+    return d
+
+
+def _decl_def_signature_repair(
+    text: str, msgs: str, language: str | None, *,
+    path: str | None = None,
+    decline: "list[str] | None" = None,
+) -> tuple[str, dict] | None:
+    """TRIAL-R46 IC20 (php-0051): align a stale declaration with its
+    definition when a refactor was split across its own decl/def.
+
+    The shape: git auto-merged the refactor's DEFINITIONS to one side's
+    new signatures as clean context while the conflicted DECLARATION
+    region resolved to the other side's stale prototypes — gcc answers
+    ``error: conflicting types for 'foo'; have ...`` at the DEFINITION
+    line. The definition is the truth (it is what the tree now
+    implements); the repair rewrites the nearest earlier declaration
+    line from the definition's own signature prefix verbatim and
+    appends ``;``. Mechanical, diagnostic-driven, one line.
+
+    Returns ``(new_text, {"symbol", "decl_line", "def_line"})`` or None
+    (not the shape: no conflicting-types diagnostic, non-C-family, the
+    definition's parameter list spans lines (conservative bail), no
+    earlier one-line declaration exists, or it already matches).
+
+    RR43-18/19/20/27 (RF-895) — the role-verification laws:
+    the diagnostic's file must resolve to THIS unit (a foreign file's
+    line numbers coincide freely); the anchored line must BE a
+    definition (a body brace follows the parameter list before any
+    ``;`` — a ;-terminated anchor is a prototype and the truth
+    direction becomes a coin flip); the GNU split shape walks UP to
+    the declaration head (a bare declarator ships an implicit-int
+    prototype that both -std=c11 and -std=gnu89 accept); the
+    declaration search runs on MASKED text at brace depth 0 (a comment
+    or a live call statement is lexically a prototype to the raw
+    regex — the probe's buffer had the CALL replaced by the prototype
+    and shipped, gcc rc=0, the repair deleting the evidence of its own
+    harm). ``decline`` (optional list) receives the reason string.
+    """
+    def _no(reason: str):
+        if decline is not None:
+            decline.append(reason)
+        return None
+
+    if not is_c_family(language):
+        return _no("not_c_family")
+    hit = _decl_def_conflict_scan(msgs or "")
+    if hit is None:
+        return _no("no_conflicting_types_diagnostic")
+    def_line, sym, diag_file = hit
+    if not _diag_file_matches(diag_file, (path or "")):
+        return _no("foreign_file_diagnostic")
+    lines = (text or "").split("\n")
+    if not 1 <= def_line <= len(lines):
+        return _no("diagnostic_line_out_of_range")
+    def_idx = def_line - 1
+    # RR43-27: the matchers run on MASKED text (house law 8) — the
+    # mask is length-preserving, so every index stays aligned.
+    try:
+        masked = _mask_strings_and_comments(
+            text or "", language).split("\n")
+    except Exception:  # noqa: BLE001 — masker failure falls back raw
+        masked = lines
+    if len(masked) != len(lines):
+        masked = lines
+    dline = lines[def_idx]
+    mline = masked[def_idx]
+    pm = re.search(rf"\b{re.escape(sym)}\s*\(", mline)
+    if not pm:
+        return _no("symbol_not_on_diagnostic_line")
+    # The definition's signature prefix: through the parameter list's
+    # matching close paren, ON THIS LINE (multi-line parameter lists
+    # bail — the rewrite would need the continuation lines too). The
+    # paren walk reads the MASKED line — a ';'/brace inside a string
+    # or comment no longer truncates the signature.
+    depth = 0
+    close = -1
+    for j in range(pm.end() - 1, len(mline)):
+        if mline[j] == "(":
+            depth += 1
+        elif mline[j] == ")":
+            depth -= 1
+            if depth == 0:
+                close = j
+                break
+    if close < 0:
+        return _no("split_parameter_list")
+    # RR43-19: the anchor must BE the definition — the close paren
+    # followed by the body brace (within a short window, before any
+    # ';'); a ;-terminated anchor is a prototype.
+    _tail_win = mline[close + 1:] + "".join(
+        masked[def_idx + k] for k in (1, 2)
+        if def_idx + k < len(masked))
+    if not re.sub(r"\s+", "", _tail_win).startswith("{"):
+        return _no("anchor_not_definition")
+    # RR43-20: the GNU split shape — the declarator line begins AT the
+    # symbol because the type/storage-class prefix lives on the
+    # previous line(s). Walk up while the line above plausibly
+    # continues the declaration head (no parens, no statement
+    # terminators, no control keywords, cap 3 lines).
+    first_line = def_idx
+    if not dline[:pm.start()].strip():
+        _k = def_idx - 1
+        while _k >= 0 and def_idx - _k <= 3:
+            _s = masked[_k].strip()
+            if (not _s or "(" in _s
+                    or _s.endswith((";", "{", "}", "#"))
+                    or re.match(r"^(if|for|while|switch|return|else|do)\b",
+                                _s)):
+                break
+            first_line = _k
+            _k -= 1
+        if first_line == def_idx:
+            return _no("split_definition_head_unresolved")
+        sig = " ".join(
+            lines[kk].strip() for kk in range(first_line, def_idx)
+        ) + " " + dline[: close + 1].strip()
+    else:
+        sig = dline[: close + 1].rstrip()
+    if not sig.strip():
+        return _no("empty_signature")
+    # The nearest earlier one-line DECLARATION: ``foo(...);`` with no
+    # statement separator before the parameter block (a second
+    # definition ``foo(...) {`` cannot match — no trailing ``;``).
+    # RR43-18: at brace depth 0 on the MASKED buffer — a match inside
+    # a function body is a live CALL statement, not a prototype.
+    decl_re = re.compile(rf"^[^;{{}}]*\b{re.escape(sym)}\s*\([^;]*\)\s*;\s*$")
+    for i in range(def_idx - 1, -1, -1):
+        if not decl_re.match(masked[i]):
+            continue
+        if _brace_depth_before(masked, i) > 0:
+            continue  # a statement context — a call, not a prototype
+        new_decl = sig + ";"
+        if lines[i].strip() == new_decl.strip():
+            return _no("already_coherent")  # not this shape
+        out = list(lines)
+        out[i] = new_decl
+        return "\n".join(out), {
+            "symbol": sym, "decl_line": i + 1, "def_line": def_line}
+    return _no("no_declaration_found")
+
+
+def _wf_repair_window(
+    lines: list[str], language: str | None, err_idx: int, *,
+    radius: int = 12,
+) -> tuple[int, int, int, int | None, str]:
+    """TRIAL-R44 IC18: the whole-file region repair's window.
+
+    The legacy window is a blind ±``radius`` around the ERROR line — for a
+    nesting defect that is the SYMPTOM seat, not the root: php-0024's
+    composed buffer had one ``if (...) {`` the splice left unclosed ~540
+    lines above gcc's first ``invalid storage class for function``, and the
+    model, shown only the symptom window, pasted already-misplaced content
+    over a function header. This walk reads the buffer's own brace depth:
+    the first UNMATCHED OPENER above the error line is the construct that
+    swallowed everything between — the missing closer belongs at its end.
+
+    Returns ``(win_start, win_end, focus_idx, opener_idx, mode)`` (all
+    0-based, win_end exclusive, bounded into ``lines``):
+
+    - ``"error"`` — no unmatched opener above the error (or it already
+      sits inside the default window): today's window, focus on the error.
+    - ``"opener_extended"`` — the opener is nearby (≤60 lines above):
+      the window stretches up to cover opener→error so the model sees
+      both ends of the never-closed construct.
+    - ``"seam"`` — the opener is FAR above: the window relocates to the
+      construct's seam (the first non-blank line after the opener at the
+      opener's own indentation or shallower — where the closer belongs),
+      focus on the seam line. The caller's prompt carries the opener as
+      read-only context. No seam found (the construct swallows to the
+      error) falls back to ``"error"``.
+
+    Strings/comments are masked (length-preserving) before any counting;
+    non-brace languages keep today's window (the walk finds no opener).
+    """
+    n = len(lines)
+    focus = min(max(err_idx, 0), max(0, n - 1))
+    win_start = max(0, focus - radius)
+    win_end = min(n, focus + radius + 1)
+    default = (win_start, win_end, focus, None, "error")
+    masked = _mask_strings_and_comments("\n".join(lines), language).split("\n")
+    if len(masked) != n:
+        return default
+    # Walk UP from ABOVE the error (its own line's braces belong to the
+    # nested construct itself, not the enclosing defect) accumulating
+    # closers-minus-openers; the first line whose reversed running total
+    # dips negative HOLDS an opener that nothing below (up to the error)
+    # ever closed — the innermost unmatched one.
+    depth = 0
+    opener_idx: int | None = None
+    for j in range(min(err_idx - 1, n - 1), -1, -1):
+        mline = masked[j]
+        depth += mline.count("}") - mline.count("{")
+        if depth < 0:
+            opener_idx = j
+            break
+    if opener_idx is None or opener_idx >= win_start:
+        return default
+    if err_idx - opener_idx <= 60:
+        ws = max(0, opener_idx - 4)
+        return (ws, win_end, focus, opener_idx, "opener_extended")
+    # Far opener: hunt the seam — the first non-blank line after the
+    # opener at the opener's own indentation or shallower (a sibling
+    # construct start; the never-closed construct's content is deeper).
+    def _indent(raw: str) -> int:
+        s = raw[: len(raw) - len(raw.lstrip())]
+        return len(s.expandtabs())
+    opener_indent = _indent(lines[opener_idx])
+    for j in range(opener_idx + 2, err_idx):
+        if not masked[j].strip():
+            continue
+        if _indent(lines[j]) <= opener_indent:
+            ws = max(0, j - 10)
+            we = min(n, j + 9)
+            return (ws, we, min(j, max(0, n - 1)), opener_idx, "seam")
+    return default
+
+
 def _strip_strings_comments(text: str, language: str | None = None) -> list[str]:
     """Mask string/char literals then strip line comments (language-aware).
 

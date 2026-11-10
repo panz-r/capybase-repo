@@ -241,7 +241,19 @@ class RustAnalyzerRunner:
                     target_path.unlink()
                 except OSError:
                     pass
-        diags = _parse_cargo_messages(proc.stdout, path)
+        diags, _torn = _parse_cargo_messages(proc.stdout, path)
+        # RR43-34 (RF-899): a TORN stream (U+2028/\x0c inside cargo's
+        # JSON strings splits the error's own line) parses to span-less
+        # notes while the error itself is lost — non-empty diags with
+        # zero error-severity messages is NOT a clean verdict when
+        # fragments were torn. Treat it exactly like the empty case.
+        _has_error = any(d.severity == "error" for d in diags)
+        if _torn and not _has_error and proc.returncode != 0:
+            diags.append(Diagnostic(
+                severity="error",
+                message=(f"cargo output torn ({_torn} unparseable "
+                         "fragments) — verdict withheld, not clean"),
+                line=0, column=0, code="", source="cargo"))
         # Cargo emits most errors on the JSON stream, but a fatal failure it
         # can't structurally report — notably an unparseable Cargo.toml ("newlines
         # are unsupported in inline tables"), a missing manifest, or a build-script
@@ -331,13 +343,23 @@ def _parse_cargo_messages(stdout: str, path: str) -> list[Diagnostic]:
     (linker/summary text) are file-agnostic and kept.
     """
     diags: list[Diagnostic] = []
-    for line in stdout.splitlines():
+    # RR43-34 (RF-899): split on "\n" ONLY — splitlines() also tears at
+    # U+2028/\x0c, which cargo emits RAW inside JSON strings (a source
+    # line in spans[].text). The torn fragments all fail json.loads and
+    # are skipped, but rustc's span-less failure-note still parses, so
+    # diags comes back non-empty and the caller's stderr fallback (which
+    # fires only on EMPTY diags) never runs — the compile error on the
+    # exotic-separator line vanishes and the candidate reads
+    # syntax_passed: True. Verdict-gate readers never splitlines().
+    torn_fragments = 0
+    for line in stdout.split("\n"):
         line = line.strip()
         if not line:
             continue
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
+            torn_fragments += 1
             continue
         if msg.get("reason") != "compiler-message":
             continue
@@ -375,7 +397,10 @@ def _parse_cargo_messages(stdout: str, path: str) -> list[Diagnostic]:
                 source="cargo",
             )
         )
-    return diags
+    # RR43-34 (RF-899): the torn count rides with the diagnostics — a
+    # reader whose output decides a verdict treats torn fragments as a
+    # NAMED refusal, never as success-by-default (see _check_cargo).
+    return diags, torn_fragments
 
 
 def _first_error_line(stderr: str) -> str:
@@ -598,7 +623,20 @@ def _run_clippy_at(cargo: str, cwd: str, *, deny_warnings: bool,
         # call; the docstring's "never raises" leg now holds here too.
         return Diagnostics(checked=False, tool="clippy")
     # Clippy always produces JSON regardless of exit code; parse the messages.
-    diags = _parse_cargo_messages(proc.stdout, "")
+    diags, _torn_clippy = _parse_cargo_messages(proc.stdout, "")
+    # RR43-34: the clippy twin had NO fallback at all — a torn stream
+    # read as whatever notes survived. Same law as _check_cargo: torn +
+    # no errors + a non-zero exit is a named refusal, never clean (an
+    # exit-0 run with stray non-JSON lines still reads clean — cargo's
+    # own exit code is the honest verdict when it is zero).
+    if (_torn_clippy
+            and proc.returncode != 0
+            and not any(d.severity == "error" for d in diags)):
+        diags.append(Diagnostic(
+            severity="error",
+            message=(f"clippy output torn ({_torn_clippy} unparseable "
+                     "fragments) — verdict withheld, not clean"),
+            line=0, column=0, code="", source="cargo"))
     return Diagnostics(checked=True, tool="clippy", diagnostics=diags)
 
 
