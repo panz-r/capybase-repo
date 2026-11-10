@@ -841,8 +841,17 @@ def classify_delta(baseline: ValidationEvidence | None,
             return any(q == o or q.startswith(o + "/")
                        or o.endswith("/" + q) for o in _owned)
 
-        if not baseline.diagnostics or not all(
-                _is_owned(d.path) for d in baseline.diagnostics):
+        # RR43-01 (RF-888): the gate reads the ROLE-FILTERED baseline —
+        # the raw list carries the pathless DERIVATIVE-role driver
+        # summaries (`make[2]: *** [src/...] Error 1`) that EVERY
+        # make/ninja/cmake build emits, so one summary vetoed _owned
+        # and the whole classification silently never fired for its
+        # target population (duckdb-0127 is a cmake/make build: its
+        # baseline NECESSARILY carries driver summaries — the claimed
+        # protection did not exist where it was aimed).
+        _base_roots = _root_diags(baseline.diagnostics)
+        if not _base_roots or not all(
+                _is_owned(d.path) for d in _base_roots):
             _owned = ()
     if _owned:
         _kept, _tree_owned = [], []
@@ -857,8 +866,24 @@ def classify_delta(baseline: ValidationEvidence | None,
         rep.new_diagnostics = _kept
         rep.tree_owned = len(_tree_owned)
         rep.tree_owned_paths = sorted({d.path or "?" for d in _tree_owned})
-        _tree_owned_fps = {DiagnosticFingerprint.of(d, roots)
-                           for d in _tree_owned}
+        # RR43-02 (RF-888): the tree-own arm NO LONGER suppresses the
+        # CONCLUSION. The old branding half excluded tree-owned
+        # fingerprints from CANDIDATE_REGRESSION on the inference "the
+        # baseline never reached the unowned file" — unsound for
+        # multi-TU builds: a baseline that failed in an OWNED file
+        # proves the unowned translation units were CLEAN (make
+        # continues past a failed TU), not UNREACHED, so a NEW
+        # diagnostic in an unowned file is attributable regression
+        # evidence (the p38 class — a rename in an owned header
+        # breaking an unowned includer — the causal loop's whole job)
+        # and was re-branded NO_NEW_REGRESSION, upgrading the gate to a
+        # pass. Tree-own requires UNREACHED proof; without it the
+        # unowned NEW diagnostic stays in the conclusion's evidence.
+        # The FEED half above keeps its shape regardless of
+        # reachability — the repair loop never chases a file the
+        # session cannot write, whose breakage it cannot fix (0127's
+        # wasted rounds).
+        _tree_owned_fps: set = set()
     else:
         _tree_owned_fps = set()
 
