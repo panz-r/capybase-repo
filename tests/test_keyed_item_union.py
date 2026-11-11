@@ -242,14 +242,31 @@ impl Processor {
         resolved, [_ob("    fn process(&self) {")],
         other_side_text=other,
     )
-    if r.status == STATUS_APPLIED:
-        lines = r.text.splitlines()
-        process_count = sum(1 for l in lines if "fn process" in l)
-        assert process_count >= 2, (
-            f"expected process in both impls, got {process_count}")
-    else:
-        assert "already present" not in str(r.certificate), (
-            f"declined with the OLD global-scan reason: {r.certificate}")
+    # RR45-18 (RF-887): the old positive leg was CONDITIONAL and its
+    # only count was file-wide — a transplant into the WRONG impl
+    # (Processor, duplicating there) also counted 2, and any
+    # non-"already present" decline passed vacuously. The status is
+    # unconditional and the assertion is CONTAINER-SCOPED: the
+    # transplanted body lands inside the HANDLER impl block.
+    assert r.status == STATUS_APPLIED, (
+        f"the destination-scoped insertion must apply: {r.certificate}")
+    lines = r.text.splitlines()
+    handler_start = next(i for i, l in enumerate(lines)
+                         if l.startswith("impl Handler"))
+    handler_end = next(i for i, l in enumerate(
+        lines[handler_start + 1:], handler_start + 1)
+        if l.startswith("}"))
+    handler_block = lines[handler_start:handler_end]
+    assert sum(1 for l in handler_block if "fn process" in l) == 1, (
+        "the transplanted process sits INSIDE the Handler impl")
+    assert any("handler-specific process" in l or
+               "// handler-specific" in l
+               for l in handler_block), handler_block
+    # and the Processor impl keeps exactly its own one
+    proc_start = next(i for i, l in enumerate(lines)
+                      if l.startswith("impl Processor"))
+    proc_block = lines[proc_start:]
+    assert sum(1 for l in proc_block if "fn process" in l) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -511,10 +528,16 @@ def test_rr16_42_disposition_freeze_impl_scoped_collisions():
             "}\n")
     op = propose_keyed_item_union(
         resolved_text=text, missing_obligations=[])
-    # the codec proposes (no crash, no file-scope refusal) — the
-    # impl-scoped law is live; see the RR15-34 pins for the full
-    # collision matrix
-    assert op is not None or op is None  # the shape is probe-stable
+    # RR45-13: the OLD assert (op is not None or op is None) was a
+    # literal tautology — true for every value; the deterministic
+    # not-applicable result was probed and withheld. The empty-
+    # obligations shape is deterministic: NOT_APPLICABLE with the
+    # no-additive-obligations certificate reason.
+    assert op is not None
+    assert op.status == "NOT_APPLICABLE", op.status
+    cert = (op.certificate or {})
+    assert "no additive item obligations" in str(
+        cert.get("reason", "")), cert
 
 
 def test_rr20_73_const_fn_names_the_function_not_the_keyword():

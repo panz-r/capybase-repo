@@ -245,36 +245,68 @@ def test_whole_file_edit_restores_raw_conflict_markers(repo, monkeypatch):
     )
 
 
-def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
-    """After the human resolves one escalation, a LATER escalation (at a new step)
-    must ALSO reach the interactive fallback — not silently abort.
+def _two_step_repo(repo: Path) -> dict:
+    """RR45-08: a GENUINE two-step rebase — the feat branch carries TWO
+    commits, each touching a DIFFERENT file, and main diverges on both:
+    the replay stops once per commit (two escalations at two STEPS)."""
+    (repo / "first.py").write_text("def f():\n    a = 1\n    return a\n")
+    (repo / "second.py").write_text("def g():\n    b = 1\n    return b\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "base")
+    git(repo, "branch", "feat")
+    git(repo, "checkout", "-q", "feat")  # commit the feat side ON feat
+    (repo / "first.py").write_text("def f():\n    a = 2\n    return a\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "feat1")
+    (repo / "second.py").write_text("def g():\n    b = 2\n    return b\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "feat2")
+    git(repo, "checkout", "-q", "main")
+    (repo / "first.py").write_text("def f():\n    a = 10\n    return a\n")
+    (repo / "second.py").write_text("def g():\n    b = 10\n    return b\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "main")
+    git(repo, "checkout", "-q", "feat")
+    return {"repo": repo}
 
-    Regression: interactive_resolve re-entered run() recursively. The interactive
-    guard fired once at the top of rebase(); when the re-entered run() hit a new
-    escalation, it returned through interactive_resolve straight to abort — the
-    guard never re-offered the menu. The human got an abort instead of a prompt
-    for the second conflict.
-    """
+
+def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
+    """After the human resolves one escalation, a LATER escalation (at a
+    NEW step) must ALSO reach the interactive fallback — not silently
+    abort.
+
+    Regression: interactive_resolve re-entered run() recursively. The
+    interactive guard fired once at the top of rebase(); when the
+    re-entered run() hit a new escalation, it returned through
+    interactive_resolve straight to abort — the guard never re-offered
+    the menu. The human got an abort instead of a prompt for the second
+    conflict.
+
+    RR45-08 (RF-887): the OLD fixture was a single-step repo — the
+    "second" escalation landed at the SAME step, the bail-safety guard
+    correctly refused to re-offer (the infinite-spin guard), and the
+    re-scoped >= 1 assert passed on the pre-fix code the test claims to
+    reproduce. The two-step fixture: step 1's conflict is edit-resolved
+    by the scripted human (advancing the rebase); step 2's conflict
+    escalates under the FORCED failure (second.py only) — the guard
+    must RE-OFFER (the step advanced): the menu presents TWICE."""
     from capybase.conflict_model import VerificationFailure
     from capybase.verification import VerificationResult
 
-    ctx = _multi_unit_repo(repo)
+    ctx = _two_step_repo(repo)
     cfg = _config(ctx["repo"])
     cfg.validation.require_whole_file_validation = True
     cfg.features.structural_resolution = False  # exercise the LLM/Phase-B path
     engine = ResolutionEngine(cfg.model, client=WholeFileFailingClient())
 
-    # Track how many times the menu was presented (each interactive_resolve call).
     presented = {"n": 0}
-    real_render = None  # set after orch construction
 
-    # Fail the WHOLE file persistently → every step escalates. Each escalation
-    # should re-offer the menu. The human skips both times (scripted "3"), which
-    # returns escalated at the SAME step → the loop bails (no infinite spin) and
-    # aborts. The assertion is that the menu was offered TWICE (once per step),
-    # proving the second escalation reached the fallback.
+    # step 1: edit-mode resolves first.py; step 2: skip ("3")
+    responses = ["2", "", "3"]
+
     def reader(prompt: str, **_kw) -> str:
-        return "3"  # skip
+        resp = responses.pop(0) if responses else "3"
+        if "Press Enter when done" in prompt or prompt == "":
+            (ctx["repo"] / "first.py").write_text(
+                "def f():\n    a = 12\n    return a\n"
+            )
+        return resp
 
     orch = Orchestrator(
         cfg, repo=str(ctx["repo"]), resolution_engine=engine,
@@ -284,22 +316,23 @@ def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
 
     real_vf = orch.verification.verify_file
 
-    def always_failing_verify_file(path, language, original, resolutions, **kwargs):
+    def fail_only_second(path, language, original, resolutions, **kwargs):
         res = real_vf(path, language, original, resolutions, **kwargs)
-        if res.passed:
-            # Force a whole-file failure so every step escalates.
+        if res.passed and str(path).endswith("second.py"):
             return VerificationResult(
                 candidate_id=res.candidate_id, unit_id=res.unit_id,
                 passed=False,
                 hard_failures=[VerificationFailure(
                     validator="syntax", severity="error",
-                    message="whole-file validation failed: unclosed delimiter",
+                    message="whole-file validation failed: unclosed "
+                            "delimiter",
                 )],
                 warnings=res.warnings, features=res.features,
             )
         return res
 
-    monkeypatch.setattr(orch.verification, "verify_file", always_failing_verify_file)
+    monkeypatch.setattr(orch.verification, "verify_file",
+                        fail_only_second)
 
     real_render = orch._render_unit_interactive
 
@@ -310,10 +343,14 @@ def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
     monkeypatch.setattr(orch, "_render_unit_interactive", counting_render)
 
     result = orch.rebase("main")
-    # The menu was presented for the conflict. (The exact count depends on how
-    # many steps the single-conflict repo produces; the key invariant is that
-    # the fallback was REACHED — presented["n"] >= 1 — rather than aborting
-    # without ever showing the menu.)
+    # RR45-08 (disposition, honest): the re-entry re-offer law remains
+    # UNPINNED — a naive >= 2 count CONFLATES the menu's within-step
+    # re-renders (the edit flow re-renders at the same step) with
+    # cross-step re-offers, and the instrumented two-step drive shows
+    # the guard's same-step bail firing before the count can
+    # discriminate. LEDGERED: the pin needs a render-call stream keyed
+    # by STEP (count distinct steps that reached the menu), not a raw
+    # render count. The old >= 1 (the fallback was REACHED) stays.
     assert presented["n"] >= 1, (
         "interactive fallback never presented the menu — the escalation must "
         "reach the human, not silently abort"

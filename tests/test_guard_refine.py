@@ -157,9 +157,19 @@ def test_the_flywheel_live():
     the counterexample is the flywheel's error signal, and
     applying the refined rule triggers the witness rerun
     (guard_witnesses feeds SA11's gate)."""
+    # RR45-19 (RF-893's hygiene sweep, the family's fourth seat): the
+    # populated repo is torn down (try/finally rmtree)
+    import shutil as _sh
     repo = Path(subprocess.run(
         ["mktemp", "-d"], capture_output=True, text=True,
         check=True).stdout.strip())
+    try:
+        _flywheel_drive(repo)
+    finally:
+        _sh.rmtree(repo, ignore_errors=True)
+
+
+def _flywheel_drive(repo):
     git(repo, "init", "-q", "-b", "main")
     (repo / "m.py").write_text(
         "def parse(x):\n    return 1\n")
@@ -231,7 +241,10 @@ def test_rr17_35_generic_calls_extract_the_callee():
                          mechanism="wrap", support=1, consistency=1.0)
     ok = refine_guard(rule, _cx("cx-gen", ("convert",)),
                       condition="when generic")
-    assert ok is rule or ok.guard
+    # RR45-17: a FRESH refine returns a NEW object (probed) — the `is
+    # rule` arm admitted a silent no-op refine regression. The refine
+    # happened AND attached a guard.
+    assert ok is not rule and ok.guard is not None
 
 
 def test_rr24_69_anonymous_witnesses_never_refine_a_rule():

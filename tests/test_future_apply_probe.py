@@ -115,9 +115,11 @@ def test_future_apply_probe_applies_cleanly(repo: Path):
         future_commits=future_commits,
     )
     assert result.probed is True
-    # The rename patch may or may not apply depending on exact context; the test
-    # just confirms the probe ran and produced a definitive result.
-    assert isinstance(result.applies, bool)
+    # RR45-16: the discriminating verdict was probed at HEAD
+    # (applies=True, "applies cleanly") and withheld — the re-scoped
+    # form survived a false-negative regression of the applies verdict.
+    assert result.applies is True
+    assert "applies cleanly" in (result.reason or "")
     assert result.future_commit_subject == "Rename parse to load_config"
 
 
