@@ -928,3 +928,126 @@ def test_rr44_15_long_prose_never_displaces_the_entity_list():
     assert len(out) == 1
     assert out[0].detail and out[0].detail.get("dropped_units") == \
         [("function", "foo")]  # the CARRIER survived
+
+
+# ---------------------------------------------------------------------------
+# RR44-17 — the scanner's bounds law (RF-905)
+# ---------------------------------------------------------------------------
+
+def test_rr44_17_digit_run_head_is_linear():
+    """A pure DIGIT-run head drove the $-anchored head search
+    quadratic (probed: 20k → 0.65s, 40k → 2.7s) — the RR43-21 pin
+    covered the colon-free-LETTERS class only. The head parse now
+    searches the line's last 256 characters: both sizes complete in
+    milliseconds and the anchor still resolves."""
+    import sys
+    import time
+    sys.path.insert(0, str(REPO / "src"))
+    from capybase.verification import _decl_def_conflict_scan
+    for n in (20000, 40000):
+        msgs = "x" + "9" * n + ":12:34: error: conflicting types for 'foo'"
+        t0 = time.perf_counter()
+        r = _decl_def_conflict_scan(msgs)
+        dt = time.perf_counter() - t0
+        assert r is not None and r[0] == 12 and r[1] == "foo"
+        assert dt < 0.5, f"digit-run {n} took {dt:.2f}s"
+
+
+def test_rr44_17_builtin_mismatch_note_never_captures():
+    """The optional-quote core's first hit on "conflicting types for
+    built-in function 'x' [-Wbuiltin-declaration-mismatch]" captured
+    sym='built' and the scan RETURNED — the true conflict on the next
+    line was never examined (the base ASCII-quote-required core
+    skipped the line). The capture now declines the -in continuation
+    and the scan reaches the real symbol."""
+    import sys
+    sys.path.insert(0, str(REPO / "src"))
+    from capybase.verification import _decl_def_conflict_scan
+    msgs = (
+        "t.c:3:6: error: conflicting types for built-in function "
+        "'log_name' [-Wbuiltin-declaration-mismatch]\n"
+        "t.c:9:1: error: conflicting types for 'log_name'; have "
+        "'void(long, int)'\n")
+    assert _decl_def_conflict_scan(msgs) == (9, "log_name", "t.c")
+    # and the plain quoted shape (the RR43-21 base) is unchanged
+    assert _decl_def_conflict_scan(
+        "src/x.c:5:1: error: conflicting types for 'cfg'") == \
+        (5, "cfg", "src/x.c")
+
+
+# ---------------------------------------------------------------------------
+# RR44-18 — the obligation swallow's non-measured sentinel (RF-910)
+# ---------------------------------------------------------------------------
+
+def test_rr44_18_sentinel_key_reads_stall_not_continue():
+    """The report's probe through the REAL key/verdict chain, 6-slot
+    lineage, prev (1,0,2,1,1,2): the honest key with obligations
+    regressed to 3 reads STALL ('obligations regressed'); the OLD
+    erased key (obligations 0) read CONTINUE — a wholly unproductive
+    repair earned another model round on a dimension never measured.
+    The sentinel (the PREVIOUS slot carried forward) also reads
+    stall-eligible: it never claims progress."""
+    import sys
+    sys.path.insert(0, str(REPO / "src"))
+    from capybase.repair_loop import LoopState
+    prev = (1, 0, 2, 1, 1, 2)
+    honest = (1, 0, 2, 1, 1, 3)
+    erased = (1, 0, 0, 1, 1, 3)
+    sentinel = (1, 0, 2, 1, 1, prev[-1])
+    st = LoopState()
+    verdicts = {
+        name: st.post_repair_verdict(key, prev)
+        for name, key in (("honest", honest), ("erased", erased),
+                          ("sentinel", sentinel))
+    }
+    assert verdicts["erased"] != verdicts["honest"], (
+        "the erased key must differ from the honest one")
+    assert verdicts["sentinel"] == verdicts["honest"], (
+        "the sentinel must read exactly like the honest stall, not the "
+        "erased continue")
+
+
+def test_rr44_18_counts_or_declines_source_law():
+    """Source law: the swallow is named (obligations_accounting_failed
+    journaled), the failed accounting carries the previous obligations
+    slot (never a silent 0), and the census row carries failed=."""
+    src = (REPO / "src" / "capybase" / "orchestrator.py").read_text()
+    seat = src.split("obl_preserved = obl_regressed = 0")[1][:4200]
+    assert "obligations_accounting_failed" in seat
+    assert "prev_key[-1] if prev_key else 0" in seat
+    assert '"failed": _obl_failed' in seat
+    # the telemetry-grade claim is gone from the seat
+    assert "telemetry-grade" not in seat
+
+
+# ---------------------------------------------------------------------------
+# RR44-19 — the cargo reader's line-shape law (RF-911)
+# ---------------------------------------------------------------------------
+
+def test_rr44_19_nonobject_json_counts_torn_never_raises():
+    """The probed hole: '42', 'null', 'true', '"proc-macro noise"'
+    lines (legal JSON-lines output) parsed fine and raised
+    AttributeError at msg.get — escaping every belt into verify_file,
+    destroying the Rust syntax verification for the unit instead of
+    the honest checked=False abstain. The reader's line contract is
+    json.loads + isinstance(dict), else counted-torn."""
+    import sys
+    sys.path.insert(0, str(REPO / "src"))
+    from capybase.adapters.lsp import _parse_cargo_messages
+    out = ('{"reason":"compiler-message","message":{"spans":[],"message":"x"}}\n'
+           "42\n"
+           "null\n"
+           "true\n"
+           '"proc-macro noise"\n')
+    diags, torn = _parse_cargo_messages(out, "src/lib.rs")
+    assert torn == 4
+    assert len(diags) >= 1  # the real compiler message survived
+
+
+def test_rr44_19_unlink_missing_ok_rider():
+    """Source law (RR43-39's reattributed residue): the tmp target's
+    unlink carries missing_ok — a concurrent clean between the probe
+    and the unlink no longer aborts the created-parents walk."""
+    src = (REPO / "src" / "capybase" / "adapters" / "lsp.py").read_text()
+    assert "target_path.unlink(missing_ok=True)" in src
+    assert "target_path.unlink()" not in src

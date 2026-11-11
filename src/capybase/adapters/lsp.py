@@ -255,7 +255,12 @@ class RustAnalyzerRunner:
                 # (bottom-up; a non-empty dir — another file landed in
                 # it during the run — stops the walk).
                 try:
-                    target_path.unlink()
+                    # RR43-39's residue (RR44-19's rider): missing_ok —
+                    # a concurrent clean/prune between the exists probe
+                    # and here aborted the parents walk and leaked the
+                    # created src/new/deep/ tree, the exact leftover
+                    # the fix targeted, one exception earlier.
+                    target_path.unlink(missing_ok=True)
                     # the collection is deepest-first — bottom-up walk
                     for _cp in _created_parents:
                         if _cp.is_dir() and not any(_cp.iterdir()):
@@ -382,6 +387,17 @@ def _parse_cargo_messages(stdout: str, path: str) -> list[Diagnostic]:
         try:
             msg = json.loads(line)
         except json.JSONDecodeError:
+            torn_fragments += 1
+            continue
+        # RR44-19 (RF-911, the line-shape law): a VALID-JSON NON-OBJECT
+        # line (42, null, true, "proc-macro noise" — legal JSON-lines
+        # output) parsed fine and raised AttributeError at msg.get,
+        # escaping check() and _run_cargo_syntax_check into verify_file
+        # with no belt anywhere on the path — the whole Rust syntax
+        # verification for the unit died as a raised exception instead
+        # of the honest checked=False abstain. Counted-torn, never a
+        # raise (the canonical reader's shape law).
+        if not isinstance(msg, dict):
             torn_fragments += 1
             continue
         if msg.get("reason") != "compiler-message":

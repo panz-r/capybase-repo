@@ -2457,7 +2457,13 @@ def _brace_imbalance_line(text: str, language: str | None = None) -> int | None:
 # the file:line:col prefix — bounded by the line, never the message.
 _DECL_DEF_CONFLICT_CORE_RE = re.compile(
     r"error:\s*conflicting types for "
-    r"['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?")
+    # RR44-17 (RF-905): the optional-quote capture skips the
+    # "built-in function" WARNING shape — the first hit on
+    # "conflicting types for built-in function 'x'
+    # [-Wbuiltin-declaration-mismatch]" captured sym='built' and the
+    # scan RETURNED, never examining the true conflict on the next
+    # line (the base ASCII-quote-required core skipped it).
+    r"['\"\u2018\u2019]?(\w++)(?!-?in\b)['\"\u2018\u2019]?")
 _DECL_DEF_CONFLICT_HEAD_RE = re.compile(
     r"(\d+):(\d+):\s*(?:fatal\s+)?$")
 
@@ -2469,12 +2475,22 @@ def _decl_def_conflict_scan(msgs: str) -> "tuple[int, str, str] | None":
     start), so a hostile colon-free megabyte costs one literal pass,
     never a quadratic rescan. ``diag_file`` ("" when the diagnostic
     carries no file evidence) is RR43-19's anchor — a foreign file's
-    line numbers may coincide with this unit's."""
+    line numbers may coincide with this unit's.
+
+    RR44-17 (RF-905, the scanner bounds law): the head parse searches
+    only the line's LAST 256 characters — the ``$``-anchored
+    ``line:col:`` tail lives there and no real path is longer; a pure
+    DIGIT-run head drove the unbounded ``search`` quadratic (20k →
+    0.65s, 40k → 2.7s, probed — the pinned colon-free-LETTERS fix
+    never covered the digit class)."""
     for m in _DECL_DEF_CONFLICT_CORE_RE.finditer(msgs or ""):
         head = msgs[msgs.rfind("\n", 0, m.start()) + 1: m.start()]
-        hm = _DECL_DEF_CONFLICT_HEAD_RE.search(head)
+        _win = head[-256:]
+        hm = _DECL_DEF_CONFLICT_HEAD_RE.search(_win)
         if hm:
-            diag_file = head[:hm.start()].rstrip(": \t")
+            diag_file = (
+                (head[:len(head) - len(_win)] if len(head) > 256
+                 else "") + _win[:hm.start()]).rstrip(": \t")
             return int(hm.group(1)), m.group(1), diag_file
     return None
 

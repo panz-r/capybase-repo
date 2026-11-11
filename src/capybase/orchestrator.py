@@ -30179,6 +30179,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # RR5-25: an UNMEASURED key never claims progress
                 # (a failed re-gate with no delta)
                 obl_preserved = obl_regressed = 0
+                _obl_failed = False
                 try:
                     for e in edits:
                         _expected = (e.after or "").strip()
@@ -30206,12 +30207,29 @@ attach_brief_advisory(prompt, _brief, _window)
                             obl_preserved += 1
                         else:
                             obl_regressed += 1
-                except Exception:  # noqa: BLE001 — telemetry-grade
-                    pass
+                except Exception:  # noqa: BLE001 — RF-910: counts-or-
+                    # declines, never a silent zero into a verdict key
+                    _obl_failed = True
+                    try:
+                        self.journal.emit(
+                            "obligations_accounting_failed",
+                            {"round": state.rounds},
+                            step_index=self.step)
+                    except Exception:  # noqa: BLE001 — journal best-effort
+                        pass
+                # RR44-18 (RF-910): a FAILED accounting carries the
+                # PREVIOUS key's obligations slot forward (the
+                # non-measured sentinel) — the old silent 0 made the
+                # key strictly SMALLER in that slot and a wholly
+                # unproductive repair earned another model round
+                # (probed through the real key/verdict chain: the
+                # erased key read CONTINUE, the honest one STALL).
                 new_key = (delta_progress_key(
                                new_delta, lineage=lineage,
                                cumulative_scope=len(cum_scope),
-                               unsatisfied_obligations=obl_regressed)
+                               unsatisfied_obligations=(
+                                   (prev_key[-1] if prev_key else 0)
+                                   if _obl_failed else obl_regressed))
                            if new_delta is not None else
                            (prev_key if not ok else
                             lineage_progress_key(persistent_roots=0,
@@ -30235,6 +30253,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     self.journal.emit("obligations_accounting", {
                         "preserved": obl_preserved,
                         "regressed": obl_regressed,
+                        "failed": _obl_failed,
                         "round": state.rounds},
                         step_index=self.step)
                 except Exception:  # noqa: BLE001 — telemetry
