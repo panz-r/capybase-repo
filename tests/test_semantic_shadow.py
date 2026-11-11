@@ -36,6 +36,9 @@ def o17():
     """S: f=1. R: f=2 (the replay-only contribution). T: g
     added. The fumble is T's tree; the fix is R's — a real
     witness and a real clean run, one probe each."""
+    # RR44-23 (RF-893's hygiene sweep): teardown — the module fixture's
+    # mktemp repo leaked per run (the RR43-17 family)
+    import shutil as _sh
     repo = Path(subprocess.run(
         ["mktemp", "-d"], capture_output=True, text=True,
         check=True).stdout.strip())
@@ -73,7 +76,9 @@ def o17():
         git_backend, [spec],
         versions={**base, BehaviorVersion.CANDIDATE:
                   base[BehaviorVersion.REPLAY]}).candidates
-    return {"witnesses": fumbled, "clean": clean}
+    out = {"witnesses": fumbled, "clean": clean}
+    _sh.rmtree(repo, ignore_errors=True)  # RR44-23
+    return out
 
 
 def test_the_verdict_table(o17):

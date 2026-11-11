@@ -202,17 +202,23 @@ def test_review_pass_seqless_rows_join_their_own_labels():
     from capybase.contribution_labels import fold_contributions
     from capybase.routing_dataset import fold_routing_dataset
     tmp = Path(tempfile.mkdtemp(prefix="review-join-"))
-    (tmp / "journal.jsonl").write_text(
-        '{"event_type": "mechanism_attempt", "session_id": "s1",'
-        ' "step_index": 0, "payload": {"mechanism": "m1",'
-        ' "fingerprint": "f1", "outcome": "solved"}}\n'
-        '{"event_type": "mechanism_attempt", "session_id": "s1",'
-        ' "step_index": 1, "payload": {"mechanism": "m2",'
-        ' "fingerprint": "f2", "outcome": "solved"}}\n')
-    ds_rows = fold_routing_dataset([tmp])["rows"]
-    lab_rows = fold_contributions([tmp])["rows"]
-    assert all("step" in r for r in lab_rows)   # the label side keys
-    merged_e2e = merge_labeled(ds_rows, lab_rows)
-    # both rows join their own step-keyed label slot — the JOIN
-    # resolves (pre-review-fix: every row keyed (s1, None))
-    assert len(merged_e2e) == 2
+    # RR44-23 (RF-893's hygiene sweep): teardown — the mktemp repo
+    # leaked per run
+    import shutil as _sh
+    try:
+            (tmp / "journal.jsonl").write_text(
+                '{"event_type": "mechanism_attempt", "session_id": "s1",'
+                ' "step_index": 0, "payload": {"mechanism": "m1",'
+                ' "fingerprint": "f1", "outcome": "solved"}}\n'
+                '{"event_type": "mechanism_attempt", "session_id": "s1",'
+                ' "step_index": 1, "payload": {"mechanism": "m2",'
+                ' "fingerprint": "f2", "outcome": "solved"}}\n')
+            ds_rows = fold_routing_dataset([tmp])["rows"]
+            lab_rows = fold_contributions([tmp])["rows"]
+            assert all("step" in r for r in lab_rows)   # the label side keys
+            merged_e2e = merge_labeled(ds_rows, lab_rows)
+            # both rows join their own step-keyed label slot — the JOIN
+            # resolves (pre-review-fix: every row keyed (s1, None))
+            assert len(merged_e2e) == 2
+    finally:
+        _sh.rmtree(tmp, ignore_errors=True)

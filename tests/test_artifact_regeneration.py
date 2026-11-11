@@ -42,6 +42,11 @@ class _FakeOrch:
         self.config.features.artifact_regeneration = flag
         self.journal = _Journal()
         self.repo = Path(tempfile.mkdtemp(prefix="regen-"))
+        # RR44-23 (RF-893's hygiene sweep): the fake's repos (>=10 per
+        # suite pass) leaked — finalized with the instance
+        import shutil as _sh, weakref
+        weakref.finalize(self, _sh.rmtree, self.repo,
+                         ignore_errors=True)
         self.git = _Git(repo=self.repo)
         # the rung's staging reads `git status --porcelain` — a real
         # (fresh) repo, per the conftest's discipline
