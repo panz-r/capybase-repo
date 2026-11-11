@@ -60,7 +60,12 @@ def totals() -> None:
         import collections
         v = collections.Counter(c["verdict"] for c in cs)
         era = v["ESCALATE_TOOLCHAIN"]
-        safe = sum(1 for c in cs if c.get("terminal_reason") == "SAFE_SKIP")
+        # RR45-04 (RF-917): the whole infra vocabulary via the shared
+        # predicate — the SAFE_SKIP-only cut let SETUP_FAILED and
+        # INFRA_LOST rows deflate the adjusted rate (probed: 1/3 = 33%
+        # where the law scores 1/1 = 100%).
+        from harvest_infra import is_infra_row
+        safe = sum(1 for c in cs if is_infra_row(c))
         p_ = v["PASS"]
         rows.append((lang, len(cs), p_, era, safe))
     if not rows:

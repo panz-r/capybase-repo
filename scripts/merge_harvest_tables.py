@@ -68,9 +68,14 @@ def main() -> int:
     # S29-131: SAFE_SKIP is a terminal_reason, never a verdict (the
     # verdict chain reads ESCALATE for those rows) — the denominator
     # must exclude by terminal reason or the skipped rows stay counted.
-    safe_skips = sum(1 for r in merged
-                     if r.get("terminal_reason") == "SAFE_SKIP")
-    real = total - safe_skips
+    # RR45-04 (RF-917): the WHOLE infra vocabulary, via the shared
+    # predicate — the SAFE_SKIP-only cut left SETUP_FAILED and
+    # INFRA_LOST rows in the real-conflict denominator (probed: 1/3 =
+    # 33.3% where the harness's own law scores 1/1 = 100%).
+    from harvest_infra import INFRA_TERMINAL_REASONS, is_infra_row
+    infra_counts = Counter(
+        r.get("terminal_reason") for r in merged if is_infra_row(r))
+    real = total - sum(infra_counts.values())
     pw = sum(counts.get(v, 0) for v in ("PASS", "WORKING"))
     print(f"merged rows: {total} (identical re-runs: {identical})")
     if verdictless:
@@ -86,9 +91,11 @@ def main() -> int:
     for v, n in sorted(counts.items(), key=lambda kv: (str(kv[0]), kv[1])):
         if v not in ORDER:
             print(f"  {v:18s} {n:5d}")
-    if safe_skips:
-        print(f"  (SAFE_SKIP rows excluded from the denominator: "
-              f"{safe_skips})")
+    if sum(infra_counts.values()):
+        # RR45-04: the exclusion names itself (law 5's count-and-name)
+        print("  (infra rows excluded from the denominator: "
+              + ", ".join(f"{k}={v}" for k, v in sorted(
+                  infra_counts.items()) if v) + ")")
     if real:
         print(f"real-conflict PASS: {counts.get('PASS', 0)}/{real} "
               f"= {counts.get('PASS', 0) / real:.1%}")

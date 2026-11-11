@@ -1071,6 +1071,48 @@ def _post_accept_activity(journal_paths) -> str:
     return "scoring"
 
 
+def _ship_gate_unproven_census(events) -> bool:
+    """RR45-05 (RF-878, the no-inline-reimplementation law): the S28-232
+    ship-gate census, EXTRACTED from the scoring tail so the test suite
+    drives the PRODUCTION census (the old test re-derived the scoring
+    inline — max/any/the language gate in the test body — and the only
+    production contact was attribute semantics: any regression in this
+    logic left the local re-derivation untouched and green). True when
+    the row shipped unproven: a build_probe PASS never follows the last
+    candidate_accepted (the fmt-0003 pattern — acceptance at seq 29 on
+    a red last probe, then strangers' probes dominated the escalation
+    reason). Callers gate on language + escalated BEFORE calling; None
+    last-acceptance leaves the flag untouched (returns False — the
+    census has no opinion, the row keeps its default)."""
+    _last_accept_seq = max(
+        (getattr(e, "seq", -1) for e in events
+         if getattr(e, "event_type", None) == "candidate_accepted"),
+        default=None)
+    if _last_accept_seq is None:
+        return False
+    _proved_after = any(
+        getattr(e, "event_type", None) == "build_probe"
+        and (getattr(e, "payload", None) or {}).get("outcome") == "pass"
+        and getattr(e, "seq", -1) > _last_accept_seq
+        for e in events)
+    return not _proved_after
+
+
+#: RR45-01 (RF-914, the structured-outcome mint-consume law): the
+#: INFRA_LOST mints' stable reason prefixes — the classifier knows the
+#: vocabulary BY THE MINT'S OWN PREFIX (the producer-consumer identity
+#: law, RF-903's: a law enforced at the consumer is written against
+#: the producer's shapes). _mark_tree_unbuildable's row REACHES the
+#: run loop's re-derivation (the isolated-child branch continues
+#: before it; the IC-A return does not) and read OTHER → ESCALATE →
+#: the real-conflict denominator — the R50-EXPERIMENT arm's purpose
+#: defeated on its own motivating shape.
+_INFRA_LOST_REASON_PREFIXES = (
+    "tree unbuildable by construction",      # _mark_tree_unbuildable
+    "case child died before writing a result",  # _infra_lost_row (belt)
+)
+
+
 def _classify_terminal_reason(
     reason: str, *, elapsed_s: float | None = None,
     budget_s: float | None = None,
@@ -1104,6 +1146,10 @@ def _classify_terminal_reason(
       OTHER               — uncategorized
     """
     r = (reason or "").lower()
+    # RR45-01 (RF-914): the INFRA_LOST vocabulary arm — FIRST, ahead of
+    # every prose arm (the prefixes are unambiguous mint markers).
+    if r.startswith(_INFRA_LOST_REASON_PREFIXES):
+        return "INFRA_LOST"
     # S28-202: the timeout-evidence gate for every TIMEOUT_* decision
     # below — explicit wall language, or the run actually approached
     # the budget. Computed once; None (no elapsed recorded) keeps the
@@ -5622,17 +5668,8 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # on a red last probe, then strangers' probes dominated the
         # escalation reason).
         if (case.language in ("c", "cpp", "c++") and res.escalated):
-            _last_accept_seq = max(
-                (getattr(e, "seq", -1) for e in _session_events
-                 if getattr(e, "event_type", None) == "candidate_accepted"),
-                default=None)
-            if _last_accept_seq is not None:
-                _proved_after = any(
-                    getattr(e, "event_type", None) == "build_probe"
-                    and (getattr(e, "payload", None) or {}).get("outcome") == "pass"
-                    and getattr(e, "seq", -1) > _last_accept_seq
-                    for e in _session_events)
-                res.ship_gate_unproven = not _proved_after
+            res.ship_gate_unproven = _ship_gate_unproven_census(
+                _session_events)
         for _e in _session_events:
             if getattr(_e, "event_type", None) == "acceptance_trust":
                 _p = getattr(_e, "payload", None) or {}

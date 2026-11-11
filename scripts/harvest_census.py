@@ -70,6 +70,11 @@ def _iter_journals(flights_dir: str):
                         d = json.loads(ln)
                     except json.JSONDecodeError:
                         continue
+                    # RR45-03 (RF-916): the shape law — a valid-JSON
+                    # non-object line yielded (case_id, None) and the
+                    # unbelted consumers crashed mid-run.
+                    if not isinstance(d, dict):
+                        continue
                     yield case_id, d
         except OSError:
             continue

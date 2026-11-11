@@ -11586,11 +11586,23 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # call/use position (sym( / sym. / sym->) is compile
             # dependence; a bare word mention is an unverified
             # reference, never "must keep these compiling".
+            # RR45-02 (RF-915, the content law): earned on the line's
+            # CONTENT — git grep -n lines ride a `path:lineno:` prefix,
+            # and the OLD whole-line test matched `Catalog.` inside
+            # `src/Catalog.cpp` (probed: a comment-only line in a
+            # symbol-named file earned the strong framing on its path
+            # alone — the dominant real-tree naming convention). Strip
+            # the prefix: everything up to the SECOND colon is location.
+            def _grep_content(l: str) -> str:
+                parts = l.split(":", 2)
+                return parts[2] if len(parts) == 3 else l
+
             _use_re = _re_ic2.compile(
                 r"\b(?:"
                 + "|".join(_re_ic2.escape(s) for s in chosen)
                 + r")\s*(?:\(|\.|->)")
-            call_lines = [l for l in lines if _use_re.search(l)]
+            call_lines = [l for l in lines
+                          if _use_re.search(_grep_content(l))]
             if call_lines:
                 head = ("HOW THE TREE USES THIS HEADER (call sites of "
                         "the conflicted symbols; your resolution must "

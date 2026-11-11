@@ -216,45 +216,42 @@ def test_operator_eq_pattern_captured():
 
 
 def test_ship_gate_unproven_census(monkeypatch):
-    """S28-232: escalated c/cpp rows with no passing probe after the
-    last acceptance carry ship_gate_unproven=True — the fmt-0003
-    pattern on every row, computable from the journal events."""
+    """S28-232 + RR45-05 (RF-878): escalated c/cpp rows with no passing
+    probe after the last acceptance carry ship_gate_unproven=True —
+    driven through the PRODUCTION census (the old body re-derived the
+    scoring inline; any production regression left the local copy
+    green)."""
     from types import SimpleNamespace as NS
 
     def _ev(seq, etype, outcome=None):
         return NS(seq=seq, event_type=etype,
                   payload=({"outcome": outcome} if outcome else {}))
 
-    case = NS(id="c1", language="cpp")
-    res = _M.CaseResult(id="c1", language="cpp", dataset="d")
-    res.escalated = True
     events = [
         _ev(10, "build_probe", "fail"),
         _ev(20, "candidate_accepted"),
         _ev(30, "build_probe", "fail"),   # strangers' probes after accept
         _ev(40, "build_probe", "fail"),
     ]
-    last_accept = max((e.seq for e in events
-                       if e.event_type == "candidate_accepted"), default=None)
-    proved = any(e.event_type == "build_probe"
-                 and (e.payload or {}).get("outcome") == "pass"
-                 and e.seq > last_accept for e in events)
-    ship_unproven = (case.language in ("c", "cpp", "c++")
-                     and res.escalated and last_accept is not None
-                     and not proved)
-    assert ship_unproven is True
-
+    # the fmt-0003 pattern: shipped UNPROVEN (no passing probe after
+    # the last acceptance)
+    assert _M._ship_gate_unproven_census(events) is True
     # a passing probe after acceptance disproves it
     events.append(_ev(50, "build_probe", "pass"))
-    proved = any(e.event_type == "build_probe"
-                 and (e.payload or {}).get("outcome") == "pass"
-                 and e.seq > last_accept for e in events)
-    assert proved is True
-
+    assert _M._ship_gate_unproven_census(events) is False
+    # the boundary: a passing probe BEFORE the acceptance proves nothing
+    events2 = [
+        _ev(10, "build_probe", "pass"),
+        _ev(20, "candidate_accepted"),
+        _ev(30, "build_probe", "fail"),
+    ]
+    assert _M._ship_gate_unproven_census(events2) is True
+    # no acceptance at all: the census has no opinion (flag untouched)
+    assert _M._ship_gate_unproven_census([_ev(5, "build_probe", "fail")]) is False
     # the field serializes with the row
+    res = _M.CaseResult(id="c1", language="cpp", dataset="d")
     res.ship_gate_unproven = True
     assert res.__dict__["ship_gate_unproven"] is True
-
 
 def test_source_pin_beam_skip_census():
     """S28-233: the beam-skip census emit exists and precedes the

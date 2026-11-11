@@ -99,9 +99,17 @@ def _load_journal(session_dir: Path) -> list[dict]:
     from capybase.journal import journal_lines
     for line in (journal_lines(jp) or []):
         try:
-            events.append(json.loads(line))
+            d = json.loads(line)
         except json.JSONDecodeError:
             continue  # tolerant: a torn tail line never aborts the funnel
+        # RR45-03 (RF-916, the JSON-lines shape sweep): a VALID-JSON
+        # NON-object line (null, 42 — proc-macro/build-script prints)
+        # parsed fine and the sort's e.get raised AttributeError — one
+        # hostile line killed the whole funnel CLI sweep. Counted-skip,
+        # the canonical reader's law (RF-911/RR44-14's).
+        if not isinstance(d, dict):
+            continue
+        events.append(d)
     return sorted(events, key=lambda e: e.get("seq", 0))
 
 

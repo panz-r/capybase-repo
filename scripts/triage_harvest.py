@@ -28,6 +28,14 @@ def _categorize(r: dict) -> str:
     v = r.get("verdict") or "?"
     reason = (r.get("reason") or "") + " " + (r.get("terminal_reason") or "")
     rl = reason.lower()
+    # RR45-04 (RF-917): infra terminal reasons are the environment's
+    # class — routed BEFORE any keyword match (the dead-child prose
+    # ("memory ceiling", "case child died") and the tree-unbuildable
+    # mint match no keyword list and read "investigate" — the defect
+    # work list filling with infrastructure).
+    from harvest_infra import is_infra_row
+    if is_infra_row(r):
+        return "environmental"
     if v == "ESCALATE_TOOLCHAIN" or r.get("toolchain_dead"):
         return "era-dead"
     if v == "GATE_UNAVAILABLE":
