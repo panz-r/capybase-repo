@@ -144,7 +144,12 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
     }
     last_regate_seq = -1
     for e in events:
+        # RR44-12: a non-string event_type (None/int — torn or
+        # hand-written journals) coerces to the unknown string; the
+        # old code fell through, RR43-49's bucket raised TypeError.
         et = e.get("event_type", "")
+        if not isinstance(et, str):
+            et = str(et)
         p = _payload(e)
         seq = e.get("seq", 0)
         if et == "tests_finished":
@@ -322,12 +327,22 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                      "head": (p.get("reason") or p.get("line")
                               or p.get("cmd") or "")})
             elif _RESULT_NAME_RE.search(et):
-                # RR43-49: the quarantine bucket — visible, bounded
-                # (the census reads it as "the vocabulary owes a
-                # ruling on this name"), never a silent drop.
-                if len(fun["quarantine"]) < 32:
+                # RR43-49: the quarantine bucket — visible (the census
+                # reads it as "the vocabulary owes a ruling on this
+                # name"), never a silent drop.
+                # RR44-12 (RF-867/887's law): DEDUP+COUNT, not a bare
+                # cap — 40 foo_declined events filled the 32-slot list
+                # and the 41st DISTINCT name (bar_rescued) never landed:
+                # cap-without-flag, the exact disease the bucket was
+                # built to catch. Distinct names carry first-seen seq
+                # and a count.
+                for q in fun["quarantine"]:
+                    if q["event"] == et:
+                        q["n"] += 1
+                        break
+                else:
                     fun["quarantine"].append(
-                        {"event": et, "seq": seq})
+                        {"event": et, "seq": seq, "n": 1})
         # a re-gate is any tests_finished AFTER a repair round began
         if (et == "tests_finished" and fun["model_repair"]["rounds"]
                 and not p.get("passed")):
@@ -491,6 +506,9 @@ def _render(fun: dict, row: dict | None) -> str:
     if mr["stalled"] or mr["rolled_back_files"]:
         out.append(f"   [stall] stalled={mr['stalled']} "
                    f"rolled_back={mr['rolled_back_files']}")
+    if fun["quarantine"]:
+        out.append("   [quarantine] " + ", ".join(
+            f"{q['event']}x{q['n']}" for q in fun["quarantine"]))
     out.append(f"   candidate_changed={fun['candidate_changed']}")
     out.append(f"   TERMINAL: {fun['terminal_stage']}"
                + (f" — {fun['terminal_reason'][:120]}"

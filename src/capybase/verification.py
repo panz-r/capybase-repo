@@ -2479,11 +2479,62 @@ def _decl_def_conflict_scan(msgs: str) -> "tuple[int, str, str] | None":
     return None
 
 
+#: RR44-01 (RF-903): tempfile.mkstemp's own name shape — "tmp" + eight
+#: alphanumerics (no underscore; the suffix is the unit's language
+#: extension). Tight enough that a repo file named tmp_parser.c can
+#: never match, loose enough for TMPDIR relocation.
+_CC_STANDALONE_TMP_RE = re.compile(
+    r"(?:^|[/\\])tmp[A-Za-z0-9]{8}\."
+    r"(?:c|cc|cpp|cxx|h|hpp|hh|hxx)$", re.IGNORECASE)
+
+
+def _resolve_diag_file(diag_file: str, unit_path: str) -> str:
+    """RR44-01 (RF-903): normalize the diagnostic's file against the
+    shapes the harness's OWN producers mint, so the matcher validates
+    against the producer corpus rather than one of its four forms.
+
+    The four whole-file C failure producers emit:
+    - route A — ``_first_error_line`` path-strips the temp file to the
+      literal ``<file>:`` placeholder (BY CONSTRUCTION the conflict
+      file's own copy compiled — the placeholder IS this unit);
+    - route A′ — the S28-345 preflight wraps the standalone's message
+      in ``build: preflight syntax failure (…)`` prose (S28-349 already
+      rewrote the tmp stem to the unit path — the real path rides after
+      the wrap's open paren);
+    - route C — ``_compile_ccs`` emits the raw ``/tmp/tmpXXXXXXXX.c``
+      standalone-copy path (the copy IS the unit's text);
+    - route B — the full build's raw relative/absolute path (the only
+      form RR43-19's gate accepted — the rung was dead on the other
+      three routes, ``foreign_file_diagnostic`` on the harness's own
+      diagnostics).
+    A GENUINE foreign file (``inc/x.h`` vs ``main/t.c``) survives every
+    normalization and still declines."""
+    a = (diag_file or "").strip()
+    if not a:
+        return a
+    # route A′: the preflight prose wrap — take the path after the LAST
+    # open paren (the wrap opens once; a path containing parens is
+    # exotic enough to fall through unchanged and decline honestly)
+    if "(" in a:
+        a = a.rsplit("(", 1)[-1].strip()
+    # route A: the path-stripped placeholder — the unit's own copy
+    if a == "<file>":
+        return unit_path or a
+    # route C: the standalone compile's mkstemp copy — the unit's text
+    if _CC_STANDALONE_TMP_RE.search(a.replace("\\", "/")):
+        return unit_path or a
+    return a
+
+
 def _diag_file_matches(diag_file: str, unit_path: str) -> bool:
     """RR43-19 (RF-895): does the diagnostic's file resolve to THIS
     unit? Suffix match in either direction (compilers report relative
-    or absolute); no file evidence on either side cannot disqualify."""
-    a = (diag_file or "").replace("\\", "/")
+    or absolute); no file evidence on either side cannot disqualify.
+    RR44-01 (RF-903): the diagnostic's file is first normalized through
+    ``_resolve_diag_file`` — the harness's own placeholder, prose-wrap,
+    and standalone-copy shapes resolve to the unit BY CONSTRUCTION."""
+    a = _resolve_diag_file(diag_file or "", unit_path or "").replace(
+        "\\", "/")
     b = (unit_path or "").replace("\\", "/")
     if a.startswith("./"):
         a = a[2:]
@@ -2502,6 +2553,31 @@ def _brace_depth_before(masked_lines: "list[str]", idx: int) -> int:
     for ln in masked_lines[:idx]:
         d += ln.count("{") - ln.count("}")
     return d
+
+
+def _pp_continuation(masked_lines: "list[str]", idx: int,
+                     cap: int = 64) -> bool:
+    """RR44-02 (RF-904): True when line ``idx`` continues a
+    preprocessor directive — a chain of backslash continuations
+    reaching a ``#``-line. ``\\``-continued ``#define`` bodies put
+    call-shaped text on lines that do NOT start with ``#``; the
+    declaration matcher must skip those too. A chain that runs past
+    ``cap`` lines reads as a continuation (the conservative decline —
+    a 64-line backslash chain in real C is one giant macro, never a
+    prototype)."""
+    if idx <= 0:
+        return False  # no predecessor — the file's first line
+    j = idx
+    steps = 0
+    while j > 0 and steps < cap:
+        prev = masked_lines[j - 1].rstrip()
+        if not prev.endswith("\\"):
+            return False
+        if prev.lstrip().startswith("#"):
+            return True
+        j -= 1
+        steps += 1
+    return True
 
 
 def _decl_def_signature_repair(
@@ -2609,8 +2685,19 @@ def _decl_def_signature_repair(
     # terminators, no control keywords, no PREPROCESSOR lines — an
     # `#include <stdio.h>` directly above an implicit-int declarator
     # would otherwise ride the walked-up signature — cap 3 lines).
+    # RR44-07 (RF-895's riders): a declarator-line prefix of ONLY
+    # pointer stars / calling-convention tokens (`int`newline
+    # `*log_name(...)`) is the same split shape — the type lives above
+    # and the star belongs to the declarator; without this arm the
+    # walk skipped and the rewrite emitted the TYPELESS
+    # `*log_name(...)` prototype (gcc accepts it — RR43-20's harm one
+    # sibling over). A pointer head with no resolvable prefix line
+    # declines by name instead.
+    _ptr_head = bool(re.match(
+        r"^[\*\s]+(?:__\w+\s+|\brestrict\b\s+)*$",
+        dline[:pm.start()])) and bool(dline[:pm.start()].strip())
     first_line = def_idx
-    if not dline[:pm.start()].strip():
+    if not dline[:pm.start()].strip() or _ptr_head:
         _k = def_idx - 1
         while _k >= 0 and def_idx - _k <= 3:
             _s = masked[_k].strip()
@@ -2622,9 +2709,15 @@ def _decl_def_signature_repair(
             first_line = _k
             _k -= 1
         if first_line == def_idx:
-            return _no("split_definition_head_unresolved")
+            return _no("pointer_head_unresolved" if _ptr_head
+                       else "split_definition_head_unresolved")
+        # RR44-07: a `//` comment on a head line must not join into the
+        # rewritten declaration (the probed `int  // returns the level`
+        # head shipped `int // returns the level log_name(...)` — the
+        # gate rejects, but the revalidation and tried-mark were spent)
         sig = " ".join(
-            lines[kk].strip() for kk in range(first_line, def_idx)
+            re.sub(r"//.*$", "", lines[kk]).strip()
+            for kk in range(first_line, def_idx)
         ) + " " + dline[: close + 1].strip()
     else:
         sig = dline[: close + 1].rstrip()
@@ -2639,9 +2732,31 @@ def _decl_def_signature_repair(
     for i in range(def_idx - 1, -1, -1):
         if not decl_re.match(masked[i]):
             continue
+        # RR44-02 (RF-904, the line-role composition law): a
+        # preprocessor line — or a backslash CONTINUATION of one — is
+        # never a rewrite target. A #define BODY (``#define LOG(x)
+        # log_name(x, 1);``) sits textually at brace depth 0 exactly
+        # like a prototype; rewriting it into the declaration deletes
+        # the live call at every expansion site (the RR43-18 harm
+        # through its sibling shape — probed: the macro's body line
+        # was rewritten and the buffer went rc=1 → rc=0). The head
+        # walk (RR43-20's GNU `#`-line guard) covers the definition
+        # side; this is the declaration matcher's own guard.
+        if masked[i].lstrip().startswith("#") or _pp_continuation(
+                masked, i):
+            continue
         if _brace_depth_before(masked, i) > 0:
             continue  # a statement context — a call, not a prototype
         new_decl = sig + ";"
+        # RR44-07: the declaration's own ATTRIBUTE decorations ride the
+        # rewrite — `__attribute__((weak))` is codegen (visibility/
+        # linkage semantics the def may simply not restate), not part
+        # of the conflicting TYPE; dropping it silently flipped the
+        # symbol's binding. Storage classes do NOT ride: static/extern
+        # IS the linkage conflict and the definition is the truth.
+        _attrs = re.findall(r"__attribute__\s*\(\(.*?\)\)", lines[i])
+        if _attrs:
+            new_decl = " ".join(_attrs) + " " + new_decl
         if lines[i].strip() == new_decl.strip():
             return _no("already_coherent")  # not this shape
         out = list(lines)

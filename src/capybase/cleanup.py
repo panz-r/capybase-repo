@@ -48,6 +48,7 @@ Safety:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -98,15 +99,18 @@ def _git_common_dir(repo: Path) -> Path | None:
     try:
         r = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, timeout=30,
-            # RR43-36 (RF-881): a linked worktree under a non-UTF-8
-            # path strict-decoded here and the RECOVERY tool died on
-            # the hostile-path class.
-            errors="replace",
+            capture_output=True, timeout=30,
             stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         return None
-    rel = r.stdout.strip() if r.returncode == 0 else ""
+    # RR44-10 (RF-881's round-trip form): path-valued git output is
+    # decoded with os.fsdecode-on-bytes, NEVER errors="replace" — the
+    # replace-mangling mapped the linked worktree's real path to
+    # U+FFFD soup, is_dir() failed, and the audit listed the REAL main
+    # worktree as an owned worktree to remove (RR43-36 traded the
+    # crash for a wrong inventory; os.fsdecode round-trips the bytes).
+    rel = (os.fsdecode(r.stdout).strip()
+           if r.returncode == 0 else "")
     if not rel:
         return None
     gd = Path(rel) if Path(rel).is_absolute() else repo / rel
@@ -270,8 +274,14 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
                 continue
             gitdir_file = admin / "gitdir"
             try:
-                wt_path = gitdir_file.read_text(encoding="utf-8").strip()
-            except OSError:
+                # RR44-10 (RF-881's round-trip form): read BYTES and
+                # os.fsdecode — a non-UTF-8 worktree path raised
+                # UnicodeDecodeError past this belt (``except OSError``
+                # alone does not catch it — it's a ValueError), crashing
+                # the recovery tool from the main worktree.
+                wt_path = os.fsdecode(
+                    gitdir_file.read_bytes()).strip()
+            except (OSError, UnicodeError):
                 continue
             if not wt_path:
                 continue

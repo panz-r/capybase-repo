@@ -1002,15 +1002,24 @@ def _engine_session_completed(flights_dir, case_id, live_root=None) -> bool:
 
 
 def _journal_events_tolerant(jp) -> "list[dict] | None":
-    """RR43-35 (RF-900): the grace-gate journal seats' shared loader —
-    RF-862's ``journal_lines`` line grid plus a PER-LINE tolerant
-    json.loads. One torn line (a worker mid-write partial tail, a torn
-    multi-byte tail — journal_lines already errors="replace"s the
-    decode) costs ONE event, never the WHOLE journal: the all-or-
-    nothing comprehension these seats used discarded every event on a
-    single torn line, so an accepted case read "no completion signal"
-    and the S28-137 grace flipped on one fragment. None = unreadable
-    (the caller folds the journal as absent, the historical shape)."""
+    """RR43-35 (RF-900): the grace-gate journal seats' shared loader.
+    One torn line (a worker mid-write partial tail, a torn multi-byte
+    tail) costs ONE event, never the WHOLE journal: the all-or-nothing
+    comprehension these seats used discarded every event on a single
+    torn line, so an accepted case read "no completion signal" and the
+    S28-137 grace flipped on one fragment. None = unreadable (the
+    caller folds the journal as absent, the historical shape).
+
+    RR44-14 (RF-900's completion): the canonical reader's SHAPE LAW —
+    ``json.loads`` + ``isinstance(dict)`` — applied here. The
+    hand-rolled per-line loads caught decode errors but not VALID-JSON
+    NON-OBJECT lines: a ``null`` line parsed fine and raised
+    AttributeError at the consumers' ``.get`` (the wall check, main
+    thread). A full reroute through ``iter_journal_events`` was tried
+    and REVERTED: the iterator narrows the event shape (payload-keyed
+    projection) while these seats consume RAW envelope dicts — the
+    payload-less envelopes of the grace fixtures are legal journals;
+    the shape law is the completion, not the re-plumb."""
     from capybase.journal import journal_lines
     lines = journal_lines(jp)
     if lines is None:
@@ -1018,9 +1027,12 @@ def _journal_events_tolerant(jp) -> "list[dict] | None":
     events: list[dict] = []
     for line in lines:
         try:
-            events.append(json.loads(line))
+            d = json.loads(line)
         except (json.JSONDecodeError, ValueError):
             continue
+        if not isinstance(d, dict):
+            continue  # the canonical shape law: non-objects skip
+        events.append(d)
     return events
 
 
@@ -7133,6 +7145,13 @@ def main():
     _excluded = ("SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")
     real_conflicts = [
         r for r in results if r.terminal_reason not in _excluded]
+    # RR44-03 (RF-906): the measurement close-out is LIVE again — the
+    # real-conflict rates, the terminal-reason census, the INFRA_LOST
+    # re-score queue (RR43-22's fix depends on it), the final results
+    # write, the repeat-flip queue, and the SUBSET RUN warning. The
+    # dead-tail detector (statements after a top-level return) is
+    # pinned module-wide in tests/test_rr44_phase1.py.
+    _emit_run_summary(results, args, dropped)
 
 def _verdict_fold(rows):
     """S30-142: the per-group verdict partition for the summary tables.
@@ -7165,6 +7184,24 @@ def _verdict_fold(rows):
              for ds in datasets}
     return by_lang, by_ds
 
+
+def _emit_run_summary(results: list, args, dropped) -> None:
+    """RR44-03 (RF-906): the measurement close-out — RESURRECTED from
+    the dead tail. S30-142's ``def _verdict_fold`` insertion left the
+    24 statements after its ``return`` unreachable inside the function
+    body (main's last live statement was the unused ``real_conflicts``
+    assignment): the real-conflict PASS rates, the terminal-reason
+    census, the ``re-score-queue.json`` write (RR43-22's INFRA_LOST
+    fix DEPENDS on it — "the INFRA_LOST class also queues the case for
+    re-score" was untrue at HEAD, and ``--skip-existing`` then treated
+    every dead-child row as done, the case leaving the measurement
+    permanently), the final results write, ``repeat-flip-queue.json``,
+    and the SUBSET RUN warning were all silently absent. This function
+    is the verbatim tail, called from main once the run's rows exist.
+    """
+    _excluded = ("SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")
+    real_conflicts = [
+        r for r in results if r.terminal_reason not in _excluded]
     real_pass = sum(1 for r in real_conflicts if r.verdict == "PASS")
     real_work = sum(1 for r in real_conflicts if r.verdict == "WORKING")
     safe_skip_ct = sum(1 for r in results if r.terminal_reason == "SAFE_SKIP")
@@ -7182,11 +7219,13 @@ def _verdict_fold(rows):
         print(f"INFRA_LOST re-score queue ({len(lost_ids)}): "
               f"{', '.join(lost_ids)}")
         try:
-            (out.parent / "re-score-queue.json").write_text(json.dumps({
-                "reason": "INFRA_LOST: first-run content (sim >= 0.80) lost "
-                          "to a setup failure; re-score these cases",
-                "cases": lost_ids,
-            }, indent=2))
+            (Path(args.out).parent / "re-score-queue.json").write_text(
+                json.dumps({
+                    "reason": "INFRA_LOST: first-run content (sim >= 0.80) "
+                              "lost to a setup failure; re-score these "
+                              "cases",
+                    "cases": lost_ids,
+                }, indent=2))
         except Exception:  # noqa: BLE001 — queue is best-effort
             pass
     if real_conflicts:

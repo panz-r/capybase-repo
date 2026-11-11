@@ -95,12 +95,24 @@ def _verdict_census(results: list[dict]) -> dict:
         by_ds.setdefault(ds, {})
         v = r.get("verdict") or "?"
         by_ds[ds][v] = by_ds[ds].get(v, 0) + 1
+    # RR44-09 (RF-907, law 5's count-and-name): the exclusion reports
+    # itself — an infra row still shows as its VERDICT in the verdict
+    # table (ESCALATE — indistinguishable from a resolver escalation),
+    # so without this count a systematic spawn failure or a too-low
+    # ceiling reads as a small clean denominator and a high rate,
+    # silently.
+    excluded_by_reason: dict[str, int] = {}
+    for r in results:
+        tr = r.get("terminal_reason")
+        if tr in _excluded:
+            excluded_by_reason[tr] = excluded_by_reason.get(tr, 0) + 1
     return {
         "verdicts": counts,
         "real_conflicts": len(real),
         "real_pass": passed,
         "real_pass_rate": round(passed / len(real), 4) if real else None,
         "by_dataset": by_ds,
+        "excluded_by_reason": excluded_by_reason,
     }
 
 
@@ -303,6 +315,12 @@ def main() -> int:
     print(f"  verdicts: {v['verdicts']}")
     print(f"  real-conflict PASS rate: {v['real_pass']}/{v['real_conflicts']}"
           f" = {v['real_pass_rate']}")
+    if v.get("excluded_by_reason"):
+        # RR44-09: the exclusion names itself — an infra row shows as
+        # its VERDICT in the table above; this line is the only thing
+        # distinguishing "small clean denominator" from "systematic
+        # spawn failure / too-low ceiling".
+        print(f"  excluded by terminal_reason: {v['excluded_by_reason']}")
     e = report["era_census"]
     print(f"== era census: {len(e['escale_toolchain_cases'])} toolchain-dead, "
           f"{e['probed_declined']} probed-declined, "

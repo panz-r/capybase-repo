@@ -320,10 +320,14 @@ def test_ic21_the_model_turn_grant_and_beam_skip():
     # first replay's grant was eaten by symbol_inject before the model)
     assert "skip_deterministic=(\n                                _det_unchanged or _model_turn_granted)," in src
     # one round only: cleared right after the repair call returns
-    # (the FIRST occurrence is the per-file init — index the second)
+    # (the FIRST occurrence is the per-file init — index the second);
+    # RR44-04 (RF-908): the composition writer that followed is GONE —
+    # the seat now clears the grant and refreshes the local from the
+    # attempt-seat mirror (the only True-writer)
     c1 = src.index("_model_turn_granted = False")
     ci = src.index("_model_turn_granted = False", c1 + 10)
-    assert src[ci:ci + 400].index("# Tiered budget:") > 0
+    assert 'if getattr(self, "_phase2_model_used", False):' \
+           in src[ci:ci + 400]
 
 
 def test_ic21_the_phase2_accounting_is_mode_honest():

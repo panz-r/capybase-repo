@@ -854,16 +854,30 @@ def classify_delta(baseline: ValidationEvidence | None,
                 _is_owned(d.path) for d in _base_roots):
             _owned = ()
     if _owned:
-        _kept, _tree_owned = [], []
+        # RR44-05 (RF-909, the report-consistency law): tree-own is an
+        # AUDIT ANNOTATION, never a feed filter. RR43-02 un-suppressed
+        # the CONCLUSION (below) but left the FEED filtering — on the
+        # p38 class (every NEW root diagnostic in an UNOWNED file) the
+        # report carried conclusion=CANDIDATE_REGRESSION with
+        # new_diagnostics=[], root_new_diagnostics=[], new_families=[]
+        # (the two are properties over the list): the authority
+        # override armed with an empty set, and _try_causal_repair hit
+        # `if not roots or not cmd: return False` — a SILENT decline
+        # (no journal event, against the house law) on the class the
+        # RR43-02 comment itself calls "the causal loop's whole job".
+        # The old feed rationale ("the repair loop never chases a file
+        # the session cannot write" — 0127's wasted rounds) is
+        # superseded by R50-IC1's ONE-CHANCE LAW: an unowned file gets
+        # ONE plan, a second touch rejects the whole plan before any
+        # write — the churn disease is contained at the plan gate, not
+        # by starving the feed (starving it also blinded the p38
+        # golden's designed cross-file repair: caller.py is UNOWNED).
+        _tree_owned = []
         for d in rep.new_diagnostics:
             _p = (d.path or "").rstrip("/")
-            if (not _p
-                    or any(_p == o or _p.startswith(o + "/")
-                           or o.endswith("/" + _p) for o in _owned)):
-                _kept.append(d)
-            else:
+            if (_p and not any(_p == o or _p.startswith(o + "/")
+                               or o.endswith("/" + _p) for o in _owned)):
                 _tree_owned.append(d)
-        rep.new_diagnostics = _kept
         rep.tree_owned = len(_tree_owned)
         rep.tree_owned_paths = sorted({d.path or "?" for d in _tree_owned})
         # RR43-02 (RF-888): the tree-own arm NO LONGER suppresses the
@@ -879,10 +893,6 @@ def classify_delta(baseline: ValidationEvidence | None,
         # and was re-branded NO_NEW_REGRESSION, upgrading the gate to a
         # pass. Tree-own requires UNREACHED proof; without it the
         # unowned NEW diagnostic stays in the conclusion's evidence.
-        # The FEED half above keeps its shape regardless of
-        # reachability — the repair loop never chases a file the
-        # session cannot write, whose breakage it cannot fix (0127's
-        # wasted rounds).
         _tree_owned_fps: set = set()
     else:
         _tree_owned_fps = set()

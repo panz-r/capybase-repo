@@ -763,6 +763,29 @@ def _invalidate_pycache(repo_root: "str | Path", path: str) -> None:
 #: the header extensions whose units get the blind-CEGIS retry cap
 _HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx", ".H")
 
+#: RR44-06 (RF-909's prompt-content truth law): the header caller
+#: note's identifier stoplist, lowercased — C/C++ keywords and the
+#: ubiquitous std/common type names. The raw-region first-six was 4/6
+#: keywords and common words ('void', 'const', 'context', 'string'),
+#: and the un-word-boundary alternation greped them subtrees-wide
+#: (O(10^5) lines on duckdb-class trees, per conflict unit).
+_HEADER_NOTE_STOPLIST = frozenset({
+    "auto", "bool", "break", "case", "catch", "char", "class", "const",
+    "constexpr", "continue", "default", "delete", "do", "double",
+    "else", "enum", "explicit", "extern", "false", "float", "for",
+    "friend", "goto", "if", "inline", "int", "long", "mutable",
+    "namespace", "new", "noexcept", "nullptr", "operator", "override",
+    "private", "protected", "public", "register", "return", "short",
+    "signed", "sizeof", "static", "struct", "switch", "template",
+    "this", "throw", "true", "try", "typedef", "typename", "union",
+    "unsigned", "using", "virtual", "void", "volatile", "while",
+    # common types/idioms that are never the conflicted API surface
+    "string", "context", "size_t", "ssize_t", "int8_t", "int16_t",
+    "uint8_t", "uint16_t", "uint32_t", "int32_t", "uint64_t",
+    "int64_t", "self", "value", "error", "result", "data", "size",
+    "name", "type", "state",
+})
+
 #: the sbcr unreachable-code guard's two patterns (clickhouse-0041)
 _SBCR_TERMINATOR_RE = re.compile(r"^\s*(return|throw|break|continue|goto)\b")
 _SBCR_SAFE_NEXT_RE = re.compile(
@@ -11508,39 +11531,81 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         can see its call sites at RESOLVE time, not just at gate time.
         Idempotent (the first stash wins); a no-op for non-headers or
         when nothing greps. Belt-wrapped — advisory, never
-        load-bearing."""
+        load-bearing.
+
+        RR44-06 (RF-909's prompt-content truth law): the extraction is
+        MASKED and keyword-filtered (the raw-region first-six was 4/6
+        keywords and common words — 'void|const' greps subtrees), the
+        grep is WORD-BOUNDARY with a per-file match cap, and the note's
+        framing is EARNED: "must keep these compiling" only when a
+        matched line shows a symbol at a CALL/USE position (``sym(``
+        or ``sym.``/``sym->``); bare mentions degrade honestly to
+        "references (unverified)"."""
         if "header_caller_note" in (unit.structural_metadata or {}):
             return
         if not (path or "").endswith(_HEADER_SUFFIXES):
             return
         try:
             import re as _re_ic2
+            from capybase.verification import (
+                _mask_strings_and_comments as _mask_ic2)
             region = "\n".join(filter(None, (
                 getattr(getattr(unit, s, None), "text", "") or ""
                 for s in ("base", "current", "replayed"))))
             if not region.strip():
                 return
+            # RR44-06: MASK first (strings/comments never carry API
+            # surface), then drop keywords/common types — the probe's
+            # duckdb-shaped region extracted ['void', 'Parser',
+            # 'ClientContext', 'context', 'const', 'string'], 4 of 6
+            # noise that then greped O(10^5) subtree lines.
+            try:
+                masked_region = _mask_ic2(region, unit.language or "cpp")
+            except Exception:  # noqa: BLE001 — masking is best-effort
+                masked_region = region
             syms: list[str] = []
-            for m in _re_ic2.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", region):
+            for m in _re_ic2.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}",
+                                     masked_region):
+                if m.lower() in _HEADER_NOTE_STOPLIST:
+                    continue
                 if m not in syms:
                     syms.append(m)
             if not syms:
                 return
-            pattern = "|".join(_re_ic2.escape(s) for s in syms[:6])
+            chosen = syms[:6]
+            pattern = "|".join(_re_ic2.escape(s) for s in chosen)
             out = self.git._run_ok(
-                ["grep", "-n", "-E", pattern, "--",
+                ["grep", "-n", "-w", "-E", "-m", "2", pattern, "--",
                  "*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hpp", "*.hh"],
                 what="header caller grep")
             lines = [l for l in out.split("\n") if l
                      and not l.startswith(path + ":")][:8]
             if not lines:
                 return
+            # RR44-06: the framing is EARNED per line — a symbol at a
+            # call/use position (sym( / sym. / sym->) is compile
+            # dependence; a bare word mention is an unverified
+            # reference, never "must keep these compiling".
+            _use_re = _re_ic2.compile(
+                r"\b(?:"
+                + "|".join(_re_ic2.escape(s) for s in chosen)
+                + r")\s*(?:\(|\.|->)")
+            call_lines = [l for l in lines if _use_re.search(l)]
+            if call_lines:
+                head = ("HOW THE TREE USES THIS HEADER (call sites of "
+                        "the conflicted symbols; your resolution must "
+                        "keep these compiling — files you cannot edit "
+                        "depend on this API):")
+                shown = call_lines
+            else:
+                head = ("HOW THE TREE REFERENCES THIS HEADER (word "
+                        "mentions of the conflicted symbols in the "
+                        "tree's sources — references, UNVERIFIED as "
+                        "compile dependence):")
+                shown = lines
             unit.structural_metadata["header_caller_note"] = (
-                "HOW THE TREE USES THIS HEADER (call sites of the "
-                "conflicted symbols; your resolution must keep these "
-                "compiling — files you cannot edit depend on this "
-                "API):\n" + "\n".join(
-                    f"  {l[:140]}" for l in lines))
+                head + "\n" + "\n".join(
+                    f"  {l[:140]}" for l in shown))
         except Exception:  # noqa: BLE001 — advisory, never load-bearing
             return
 
@@ -14121,34 +14186,24 @@ attach_brief_advisory(prompt, _brief, _budget)
                     _model_turn_granted = False
                     if getattr(self, "_phase2_model_used", False):
                         _phase2_model_used = True
-                    # Tiered budget: only count a MODEL re-resolve against the
-                    # single-model-call budget. A deterministic repair (brace/
-                    # preprocessor/side-consistency/etc.) returns a candidate
-                    # whose provenance starts with "deterministic" — it cost no
-                    # model calls, so it must NOT consume the tiered slot.
-                    # Without this guard, a deterministic repair that fires but
-                    # doesn't fix the failure would burn the slot and the loop
-                    # exits before the LLM/Layer-3 path ever runs.
-                    # TRIAL-R46 IC21: the accounting is NO LONGER
-                    # tiered-gated — in the default posture
-                    # (max_whole_file_repair_seconds=0) the flag stayed
-                    # False forever even after a model round, so the F1
-                    # eligibility check, the journal's phase2_model_used
-                    # field, and the model-turn grant all read a lie
-                    # (the flights' census: phase2_model_used=False on
-                    # 100 of 105 eligible takeovers — some of those DID
-                    # bill model rounds). The tiered BREAK at the loop
-                    # head keeps its tiered semantics; this sets truth.
-                    if True:
-                        _used_model = any(
-                            not str(getattr(c, "provenance", "") or "").startswith("deterministic")
-                            for _u, c in accepted
-                        )
-                        if _used_model:
-                            _phase2_model_used = True
-                            # RR29-46: the self-mirror of the local
-                            # (the four getattr readers).
-                            self._phase2_model_used = True
+                    # RR44-04 (RF-908, RF-902's completion): the
+                    # accept-accounting writer is GONE. It keyed on the
+                    # accepted list's provenance COMPOSITION — which
+                    # carries PHASE-1 candidates (the initial resolve's
+                    # llm_merge/plain_llm entries) and the zero-call
+                    # side-fallback's {side}_only products — so a
+                    # zero-call decline round on a mixed file set
+                    # _phase2_model_used and suppressed the coherence
+                    # reopen's single model slot and the tiered break
+                    # on a file the phase-2 model never saw. TRIAL-R46
+                    # IC21's purpose (the census lie: phase2_model_used
+                    # False on takeovers that DID bill rounds) is fully
+                    # served by RR43-44's ATTEMPT-seat mirror — the
+                    # only writer, past both decline gates where a call
+                    # is actually attempted (the region round and the
+                    # direct re-resolve both sit below it); this seat
+                    # keeps only the cross-method refresh of the local
+                    # from the mirror (RR29-46's four getattr readers).
                     _osc.record(accepted, _osc_sig)
                 if file_validation is None or not file_validation.passed:
                     # Final deterministic repair attempt: the cheap O(n)
@@ -17712,16 +17767,25 @@ attach_brief_advisory(
                     )
                 elif _ds_diag and _ds_diag[0] not in (
                         "not_conflict_class", "not_c_family",
-                        "no_fault_unit", "splice_failed"):
+                        "no_fault_unit", "splice_failed",
+                        "foreign_file_diagnostic"):
                     # RR43-27 (RF-895): the rung ENGAGED this failure
                     # class (the conflicting-types diagnostic anchored,
                     # then a law declined it — the multi-line php-src
-                    # parameter shape, a foreign file, a call-only
-                    # buffer). The tried-mark arms blockdedup's gate:
-                    # the destructive dedup read exactly this class as
-                    # a redefinition on 0051 and deleted two live
-                    # bodies — the surgical rung's decline does NOT
-                    # hand the class to it.
+                    # parameter shape, a call-only buffer). The
+                    # tried-mark arms blockdedup's gate: the destructive
+                    # dedup read exactly this class as a redefinition on
+                    # 0051 and deleted two live bodies — the surgical
+                    # rung's decline does NOT hand the class to it.
+                    # RR44-01 (RF-903): a foreign_file_diagnostic
+                    # decline no longer engages — with the matcher
+                    # normalizing the harness's own placeholder/wrap/
+                    # copy shapes (RF-903's _resolve_diag_file), a
+                    # surviving foreign-file decline means the
+                    # diagnostic genuinely names ANOTHER file: the rung
+                    # never engaged THIS unit's class, so blockdedup
+                    # keeps its chance (its own redefinition scan will
+                    # decline naturally on a foreign error class).
                     _tried.add(f"declsig:{_sig}")
                     self.journal.emit(
                         "decl_signature_repair_skipped",

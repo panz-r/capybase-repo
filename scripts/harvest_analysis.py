@@ -486,6 +486,15 @@ def classify_resolution_distance(row: dict, *,
         out["status"] = "ERA_DEAD"
     elif (row.get("toolchain_dead")
           or verdict in ("SETUP_FAILED", "ESCALATE_TOOLCHAIN")
+          # RR44-08 (RF-907, the terminal_reason consumer law): the
+          # verdict/reason prefixes never matched RR43-22's INFRA_LOST
+          # row (verdict=ESCALATE, reason "case child died before
+          # writing a result (…)") — every OOM, parent-wall, and
+          # spawn-failure row landed ACTIONABLE at the worst distance,
+          # filling the work list with infrastructure. terminal_reason
+          # is the row's own infra vocabulary — read it directly.
+          or str(row.get("terminal_reason") or "") in (
+              "SETUP_FAILED", "INFRA_LOST", "SAFE_SKIP")
           or cls in ("setup_failed", "no_tree", "prepare_failed",
                      "no_gate", "cargo_infra")
           # the runner's own infrastructure prefixes (its reason

@@ -145,12 +145,24 @@ def _apply_operations(texts, operations):
     empty means the application was clean."""
     reasons: list[str] = []
     per_file: dict[str, list] = {}
+    # RR44-11 (RF-894's completion): the full per-file op set with
+    # declared indices, for the created-chain fit check — the validator
+    # must count prior deltas in the APPLY order (ascending, stable on
+    # equal starts), not the declared order: an order-permuted chain
+    # ((1,0)[a,b,c] + (3,3)[X] + (1,2)[q]) validated clean in declared
+    # order while the applier's ascending replay shrank the file under
+    # X's original-coordinate span and it landed as a clamp-append
+    # (['q','c','X'] — probed).
+    _all_by_file: dict[str, list] = {}
+    for _i, _op in enumerate(operations):
+        _all_by_file.setdefault(_op.file, []).append(
+            (_i, _op.span, _op))
     # RR27-05: files a prior operation CREATED in this batch — a
     # multi-part new file (header at (1,0), body appended at (2,1))
     # read its SECOND operation as "not in the target tree" and a
     # perfectly valid plan died in simulation.
     created_files: set[str] = set()
-    for op in operations:
+    for i, op in enumerate(operations):
         # RR16-26: a NEW FILE is a pure insertion at line 1 of a file
         # absent from the target tree — the only shape that can create
         # one (any other span on an absent file stays structurally
@@ -194,10 +206,16 @@ def _apply_operations(texts, operations):
             # insertion-only count let a mid-chain replace-past-EOF
             # validate ("reasons=[]") and then APPEND in the
             # application — a silently mis-shaped landing.
+            # RR44-11: the prior set is the APPLY order (ascending,
+            # stable on equal starts — the applier's created-chain
+            # sort), computed from the FULL per-file set: the declared
+            # order's `a <= lo` admitted a LATER-declared SMALLER-start
+            # op's shrink only when it happened to sit earlier in the
+            # list (the permuted sibling RR43-12 fixed).
             _n_lines += sum(
                 len(op_.content) - (b - a + 1 if b >= a else 0)
-                for (a, b), op_ in per_file.get(op.file, [])
-                if a <= lo)
+                for j, (a, b), op_ in _all_by_file.get(op.file, [])
+                if (a, j) < (lo, i))
         if (lo < 1 or hi > _n_lines
                 or (lo > hi and not _is_insertion)
                 or (_is_insertion and lo > _n_lines + 1)):

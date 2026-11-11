@@ -107,7 +107,7 @@ def test_r49_sim_identity_the_complementary_metrics_saw_it():
 # ---------------------------------------------------------------------------
 
 def _mk_unit(m_orch, path="src/inc/physical_operator_type.hpp",
-             region="enum PhysicalOperatorType {\n  OP_SCAN,\n  OP_GET_ENTRY,\n};\n"):
+             region="PhysicalOperatorType GetEntry(Retriever &retriever);\n"):
     from capybase.conflict_model import ConflictSide, ConflictUnit
     S = lambda l, t: ConflictSide(label=l, text=t)
     return ConflictUnit(

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -78,17 +79,20 @@ def fixup_surface(clone: Path, merge_sha: str,
         r = subprocess.run(
             ["git", "-C", str(clone), "diff", "--name-only", "-z",
              parent, merge_sha, "--", ".", f":(exclude){conflict_path}"],
-            capture_output=True, text=True,
-            # RR43-10 (RF-881): a non-UTF-8 filename raised
-            # UnicodeDecodeError OUT of subprocess.run itself (the
-            # fix's raise wraps only rc != 0) and killed the whole
-            # audit artifact mid-loop.
-            errors="replace")
+            capture_output=True)
         if r.returncode != 0:
             raise AuditGitError(
                 f"git diff {parent[:16]}..{merge_sha[:12]} failed "
-                f"(rc {r.returncode}): {(r.stderr or '').strip()[:160]}")
-        return {p for p in r.stdout.split("\0") if p}
+                f"(rc {r.returncode}): "
+                f"{os.fsdecode(r.stderr).strip()[:160]}")
+        # RR44-13 (RF-881's round-trip form, the RR44-10 pair): the
+        # path-valued output is fsdecoded on BYTES, never
+        # errors="replace"-mangled — replace maps a\xff and a\xfe to
+        # the SAME a\ufffd, so two DISTINCT files collapsed into a
+        # false fixup surface feeding the S30-233 arm/disarm audit
+        # (probed: both sides read {'a\ufffd'}, surface {'a\ufffd'},
+        # the true intersection empty).
+        return {os.fsdecode(p) for p in r.stdout.split(b"\0") if p}
     vs1, vs2 = changed(f"{merge_sha}^1"), changed(f"{merge_sha}^2")
     return vs1, vs2, vs1 & vs2
 

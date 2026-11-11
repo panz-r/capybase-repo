@@ -64,10 +64,16 @@ def test_rr43_01_make_summary_baseline_still_tree_owns():
     # the arm FIRED: the unowned new diagnostic is tree-owned
     assert rep.tree_owned == 1
     assert rep.tree_owned_paths == ["src/elsewhere.cpp"]
-    # and the feed keeps only owned/pathless diagnostics (0127's
-    # repair-loop protection)
-    assert all((d.path or "").startswith("src/conflict.cpp")
-               for d in rep.new_diagnostics) or not rep.new_diagnostics
+    # RR44-05 (RF-909, the report-consistency law) SUPERSEDED the old
+    # filtered-feed tail of this pin: tree-own is an AUDIT annotation,
+    # never a feed filter — the unowned NEW diagnostic STAYS in the
+    # feed (0127's repair-loop protection now lives in R50-IC1's
+    # one-chance law at the plan gate, and the p38 class needs the
+    # feed). The conclusion stays CANDIDATE_REGRESSION — consistent
+    # with the evidence.
+    from capybase.causal_validation import ValidationConclusion
+    assert rep.conclusion is ValidationConclusion.CANDIDATE_REGRESSION
+    assert any(d.path == "src/elsewhere.cpp" for d in rep.new_diagnostics)
 
 
 def test_rr43_01_pathless_root_diagnostic_still_vetoes():

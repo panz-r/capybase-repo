@@ -136,7 +136,12 @@ def _dedupe_critic_warnings(
         # retry prompt most needs. K=1000: any carrier with entities
         # outranks any prose-only warning; message length breaks ties
         # within each class.
-        return ((len(du) * 1000) if du else 0) + len(w.message)
+        # RR44-15: the prose term is CAPPED at the carrier constant —
+        # VerificationWarning.message has no length bound, and prose
+        # past ~1,000 characters out-weighed the K=1000 carrier head
+        # start (probed: 1500-char prose displaced the entity list).
+        # min() makes the carrier STRICTLY dominant, as K intended.
+        return ((len(du) * 1000) if du else 0) + min(len(w.message), 1000)
 
     # Greedy equivalence merge: for each pair at cosine ≥ 0.90, drop the less
     # specific. Survivors are those never dropped.
