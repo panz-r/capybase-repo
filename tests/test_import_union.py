@@ -327,12 +327,15 @@ class TestProposeImportUnion:
 
     def test_glob_source_skipped(self):
         """A glob import (``use foo::*;``) is not parseable → the obligation is
-        skipped (NOT_APPLICABLE), never auto-unioned."""
+        skipped (NOT_APPLICABLE), never auto-unioned. The seat's real
+        pin lives at test_glob_union_declined below; this shadow's
+        `or "*" == "*"` disjunct (born 70717cb6, RR44-16) was constant
+        True — a glob-inserting regression passed it — and is deleted."""
         resolved = "use foo::Bar;\nfn main(){}"
         missing = [_ob("use foo::*;")]
         r = propose_import_union(resolved, missing)
         assert r.status == STATUS_NOT_APPLICABLE
-        assert "*" not in r.text or "*" == "*"  # no glob added
+        assert "*" not in r.text  # no glob added (unqualified, RR44-16)
 
     # --- pub / visibility ---
 
