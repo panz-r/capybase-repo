@@ -132,8 +132,13 @@ def test_apply_delete_blanks_comment_preserves_code():
 
 
 def test_apply_raises_if_code_changed():
-    """If a plan accidentally changes executable code, the invariant catches it
-    and raises ApplyError."""
+    """RR44-30 (RF-887/913): the D2 hard invariant — the plan cannot
+    corrupt executable code — now BEHAVIORALLY driven. The old body
+    was triple-defused (no assert in the try, `except ApplyError:
+    pass`, and a FALSE premise: the coordinator probed the exact input
+    and apply_comment_plan does NOT raise — the code-injecting rewrite
+    is comment-wrapped, skipped=[]); deleting the raise site kept the
+    suite green."""
     from capybase.comment_reconciler import (
         build_comment_ledger, select_comment_frontier,
         CommentPlan, CommentAction, apply_comment_plan, ApplyError,
@@ -144,19 +149,34 @@ def test_apply_raises_if_code_changed():
     frontier = select_comment_frontier(ledger)
     resolved_entries = [e for e in frontier if e.version == "resolved"]
     lid = resolved_entries[0].lineage_id
-    # A rewrite that tries to inject code into the comment position.
-    plan = CommentPlan(actions=[
-        CommentAction(lineage_id=lid, operation="rewrite",
-                      text="comment\n    let y = 2; // injected", confidence=0.5),
+    # (a) a plan whose offsets target CODE (a frontier computed
+    # against a DIFFERENT text — the coordinator's probe: NO rewrite
+    # TEXT can alter the stream, the applier comment-wraps every line;
+    # the corruption the invariant exists to catch is OFFSET-shaped) —
+    # the splice deletes `let x = 1;` and the invariant raises, the
+    # caller's text untouched (the revert is the raise itself).
+    other = "let z = 9;\nfn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
+    stale_frontier = select_comment_frontier(
+        build_comment_ledger(other, other, resolved, other, "rust"))
+    stale_lid = [e for e in stale_frontier
+                 if e.version == "resolved"][0].lineage_id
+    plan_bad = CommentPlan(actions=[
+        CommentAction(lineage_id=stale_lid, operation="rewrite",
+                      text="rewritten comment", confidence=0.5),
     ])
-    try:
-        result, _sk = apply_comment_plan(resolved, frontier, plan, "rust")
-        # If it didn't raise, verify the code IS still preserved (the invariant
-        # might pass if the injected code's tokens happen to match — unlikely but
-        # the invariant is the safety net).
-    except ApplyError:
-        pass  # expected — the invariant caught the code change
-
+    import pytest as _pytest
+    with _pytest.raises(ApplyError):
+        apply_comment_plan(resolved, stale_frontier, plan_bad, "rust")
+    assert "let x = 1;" in resolved  # the caller's text untouched
+    # (b) the companion: the COMMENT-WRAPPED rewrite (the old test's
+    # exact text) passes cleanly — the invariant has no false positive.
+    plan_ok = CommentPlan(actions=[
+        CommentAction(lineage_id=lid, operation="rewrite",
+                      text="comment\n    let y = 2; // injected",
+                      confidence=0.5),
+    ])
+    result, _sk = apply_comment_plan(resolved, frontier, plan_ok, "rust")
+    assert "let x = 1;" in result  # the executable stream preserved
 
 def test_apply_keep_is_noop():
     """A keep action leaves the text unchanged."""

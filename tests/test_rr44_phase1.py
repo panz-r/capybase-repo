@@ -1051,3 +1051,53 @@ def test_rr44_19_unlink_missing_ok_rider():
     src = (REPO / "src" / "capybase" / "adapters" / "lsp.py").read_text()
     assert "target_path.unlink(missing_ok=True)" in src
     assert "target_path.unlink()" not in src
+
+
+# ---------------------------------------------------------------------------
+# RR44-29 — the churn guard's surgical witness (RF-913)
+# ---------------------------------------------------------------------------
+
+def test_rr44_29_guard_semantics_survive_both_surgeries():
+    """The report's two surgery shapes, both of which passed EVERY
+    shipped pin: (a) `_churned = list(_unowned)` — a COMPLETE
+    ownership-only regression (every unowned SECOND touch rejected
+    regardless of history — the p38-breaking first cut); (b) a
+    silently-disabled churn leg (`and False`) — the law dead with the
+    suite green. This pin parses the REAL guard's AST: the churn
+    membership test (`f in _causal_unowned_tried`) must gate the
+    comprehension, the reject must key on _churned with the
+    unowned_path_churn reason, the tried-set update must exist, and no
+    constant-False may defuse the guard. VERIFIED BY REAL SOURCE
+    SURGERY: both mutations of this file's own guard block fail it."""
+    import ast
+    import inspect
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._try_causal_repair)
+    import textwrap
+    tree = ast.parse(textwrap.dedent(src))
+    # the comprehension assigning _churned
+    churn_assigns = [
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.Assign)
+        and getattr(n.targets[0], "id", "") == "_churned"]
+    assert churn_assigns, "the churn-membership assignment must exist"
+    comp = churn_assigns[0].value
+    assert isinstance(comp, ast.ListComp), (
+        "an ownership-only regression (list(_unowned)) removes the "
+        "comprehension — the p38-breaking first cut")
+    # the membership test gates it — with no constant defusal
+    ifs = comp.generators[0].ifs
+    assert ifs, "the comprehension must filter"
+    flat = ast.unparse(ifs[0]) if len(ifs) == 1 else \
+        " and ".join(ast.unparse(i) for i in ifs)
+    assert "_causal_unowned_tried" in flat, (
+        "the filter must key on the TRIED set, not bare ownership")
+    assert "False" not in flat and "True" not in flat, (
+        "no constant may defuse the churn leg")
+    # the reject keys on _churned with the named reason
+    assert "unowned_path_churn" in src
+    reject = src.split("unowned_path_churn")[0][-200:]
+    assert "if _churned" in reject, (
+        "the reject must key on the CHURNED set (never bare _unowned)")
+    # the tried-set update precedes the write path
+    assert "_causal_unowned_tried.update(_unowned)" in src

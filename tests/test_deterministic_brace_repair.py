@@ -135,42 +135,35 @@ def test_det_repair_defers_on_balanced_splice():
 
 
 def test_det_repair_defers_on_structural_error():
-    """A } embedded in a line with real code (no brace-only line to remove) is
-    structural → defer to LLM.
-
-    The deterministic repair only acts on brace-only lines to avoid corrupting
-    real code. Here the resolved text merges a one-liner ``fn`` whose closing
-    ``}`` is on the same line as the body — there's no standalone ``}`` to
-    remove, so the repair must defer."""
+    """RR44-31 (RF-887): the defer contract on a GENUINELY glued
+    imbalance line. The old fixture's spliced buffer carried a
+    standalone trailing `}` (the imbalance landed THERE, cleaned == "}",
+    the outcome assert's guard was always skipped) and the repair
+    FIRED with a structural garble (`fn main() {\n    foo() } bar()\n`
+    — the legitimate suffix closer removed, fn main() closed mid-line,
+    bar() orphaned: token-balanced, structurally wrong). The new
+    fixture puts BOTH surplus closers ON the code line (foo() } } bar()
+    — the imbalance line itself), so the defer is the only legal
+    outcome and the assert is unconditional."""
     worktree = (
-        "fn main() {\n<<<<<<< HEAD\n    x\n=======\n    y\n>>>>>>> feat\n}\n"
+        "fn main() {\n<<<<<<< HEAD\n    x\n=======\n    y\n>>>>>>> feat\n"
     )
     unit = _unit(worktree=worktree, marker_span=(1, 5), uid="u:1")
-    # Resolved text: a one-liner fn that closes inline, plus a stray standalone }
-    # that shares a line with code — the repair can't safely touch it.
-    bad = _cand("u:1", "    foo() } bar()")  # two } on one line with code
+    bad = _cand("u:1", "    foo() } } bar()")  # glued: code + two closers
     accepted = [(unit, bad)]
     spliced = _resolved_buffer(worktree, accepted)
     imb = _brace_imbalance_line(spliced)
-    if imb is None:
-        return  # balanced by coincidence; skip
-    failures = [_brace_failure(imb + 1)]
-    result, diag = _try_deterministic_brace_repair(failures, worktree, accepted, 0)
-    # The stray } is on a code line (foo() } bar()) — not brace-only → defer.
-    # But if the imbalance happens to be a standalone trailing }, the repair may
-    # succeed. Only assert defer when the divergence line has real code.
-    spliced_lines = spliced.split("\n")
+    assert imb is not None, "the glued pair must imbalance the buffer"
     from capybase.verification import _strip_strings_comments
-    div_line = spliced_lines[imb] if imb < len(spliced_lines) else ""
-    cleaned = _strip_strings_comments(div_line)[0] if div_line else ""
-    if cleaned.strip() != "}":
-        assert result is None, "structural brace error should defer to LLM"
-
-
-# ---------------------------------------------------------------------------
-# _try_balance_braces: trailing-} fallback (splice artifact on code line)
-# ---------------------------------------------------------------------------
-
+    div_line = spliced.split("\n")[imb]
+    cleaned = _strip_strings_comments(div_line)[0]
+    assert cleaned.strip() != "}", "the imbalance line is GLUED, not standalone"
+    failures = [_brace_failure(imb + 1)]
+    result, diag = _try_deterministic_brace_repair(
+        failures, worktree, accepted, 0)
+    assert result is None, (
+        "a glued brace line (code + closers) must defer to the LLM, "
+        "never a deterministic splice")
 
 def test_balance_removes_trailing_brace_from_code_line():
     """When the extra } is glued to the end of a code line (e.g. ``int x = 1;}``),
