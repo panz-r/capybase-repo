@@ -595,13 +595,16 @@ def test_ic12b_tree_owned_diagnostics_never_drive_the_repair_feed():
                        owned_paths=owned)
     assert r.tree_owned == 2, r.tree_owned
     assert r.tree_owned_paths == ["src/parser/parser.cpp"]
-    assert all((d.path or "") != "src/parser/parser.cpp"
+    # RR44-05 (RF-909, the report-consistency law) SUPERSEDES the old
+    # filtered-feed assertion above (this family was missed in RR44-05's
+    # family run — named in the followup): tree-own is an AUDIT
+    # annotation (asserted above), never a feed filter — the unowned
+    # NEW diagnostics STAY in the feed (0127's repair-loop protection
+    # now lives in R50-IC1's one-chance law at the plan gate; the p38
+    # class needs the feed), and the conclusion agrees with the
+    # evidence (RR43-02's un-suppression, unchanged).
+    assert any(d.path == "src/parser/parser.cpp"
                for d in r.new_diagnostics), r.new_diagnostics
-    # RR43-02 (RF-888) SUPERSEDES the old NO_NEW_REGRESSION claim:
-    # tree-own requires UNREACHED proof, and a failing OWNED baseline
-    # proves the unowned TUs CLEAN (make continues) — the conclusion
-    # stays conservative (never upgrades a pass on unowned news) while
-    # the FEED assertions above keep 0127's repair-loop protection
     assert r.conclusion is ValidationConclusion.CANDIDATE_REGRESSION
     # control: with no owned_paths the behavior is today's (both files'
     # deltas count; the parser errors are new)

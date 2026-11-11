@@ -150,7 +150,8 @@ def test_rr44_02_macro_body_never_rewritten():
 
 
 def test_rr44_02_backslash_continuation_declines():
-    """The continuation sibling: a \-continued #define puts call-shaped
+    """The continuation sibling: a backslash-continued #define puts
+    call-shaped
     text on lines that do NOT start with '#' (the directive's LAST
     body line — the one without a trailing backslash — matches decl_re
     exactly like a prototype) — the chain guard skips those too."""
@@ -1101,3 +1102,21 @@ def test_rr44_29_guard_semantics_survive_both_surgeries():
         "the reject must key on the CHURNED set (never bare _unowned)")
     # the tried-set update precedes the write path
     assert "_causal_unowned_tried.update(_unowned)" in src
+
+
+def test_rr44_07_nested_paren_attributes_balance():
+    """The review pass's catch: the non-greedy attribute regex clipped
+    the closing paren on nested-paren arguments —
+    __attribute__((visibility("default"))) emitted ...("default"))
+    (malformed; a wasted gate round). _decl_attributes balances."""
+    buf = "\n".join((
+        '__attribute__((visibility("default"))) void log_name(const char *n);',
+        "void log_name(int a) { }",
+        "",
+    ))
+    out, why = _rr44_07(buf, 2)
+    assert out is not None and not why
+    first = out[0].splitlines()[0]
+    assert first == (
+        '__attribute__((visibility("default"))) '
+        'void log_name(int a);')

@@ -90,7 +90,10 @@ def test_rr43_10_hostile_name_audit_completes(tmp_path, monkeypatch):
 
     class _P:
         returncode = 0
-        stdout = "ma\udcffin.rs\u0000other.rs\u0000"
+        # RR44-13: the real call is capture-BYTES (no text=True);
+        # the hostile name rides raw bytes (b"\xff"), fsdecoded by
+        # the callee
+        stdout = b"ma\xffin.rs\x00other.rs\x00"
         stderr = ""
 
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: _P())

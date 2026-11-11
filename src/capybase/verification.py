@@ -2571,6 +2571,37 @@ def _brace_depth_before(masked_lines: "list[str]", idx: int) -> int:
     return d
 
 
+def _decl_attributes(line: str) -> "list[str]":
+    """RR44-07 (review pass): the declaration line's ``__attribute__``
+    decorations with BALANCED parens — the non-greedy regex clipped
+    the closing paren on nested-paren arguments
+    (``__attribute__((visibility("default")))`` emitted
+    ``...("default"))`` — a malformed declaration the gate then
+    rejected: conservative, but a wasted revalidation and tried-mark,
+    the exact class the rider targets)."""
+    attrs: list[str] = []
+    i = line.find("__attribute__")
+    while i >= 0:
+        j = line.find("(", i)
+        if j < 0:
+            break
+        depth = 0
+        k = j
+        while k < len(line):
+            if line[k] == "(":
+                depth += 1
+            elif line[k] == ")":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        if depth != 0:
+            break  # unbalanced — leave the rest of the line alone
+        attrs.append(line[i:k + 1])
+        i = line.find("__attribute__", k + 1)
+    return attrs
+
+
 def _pp_continuation(masked_lines: "list[str]", idx: int,
                      cap: int = 64) -> bool:
     """RR44-02 (RF-904): True when line ``idx`` continues a
@@ -2770,7 +2801,7 @@ def _decl_def_signature_repair(
         # of the conflicting TYPE; dropping it silently flipped the
         # symbol's binding. Storage classes do NOT ride: static/extern
         # IS the linkage conflict and the definition is the truth.
-        _attrs = re.findall(r"__attribute__\s*\(\(.*?\)\)", lines[i])
+        _attrs = _decl_attributes(lines[i])
         if _attrs:
             new_decl = " ".join(_attrs) + " " + new_decl
         if lines[i].strip() == new_decl.strip():
