@@ -78,7 +78,15 @@ def test_duplicate_delete_declines_when_not_base_verbatim():
     # the modified copy is not base-verbatim; the verbatim one qualifies
     # only if a parent deleted it — here replayed deleted helper entirely:
     # verbatim copy IS absent from replayed → deletes the verbatim copy.
+    # RR45-07 (RF-887, the sibling's discrimination standard): count==1
+    # alone cannot distinguish WHICH copy was deleted — a change-losing
+    # regression (the MODIFIED copy deleted, the verbatim one kept)
+    # also counts one. The MODIFIED copy must SURVIVE (the sibling
+    # seat's "the NEW definition must survive") and the base-verbatim
+    # body must be GONE.
     assert out is not None and out[0].count("int helper(") == 1
+    assert "x + 2" in out[0], "the MODIFIED copy must survive"
+    assert "x + 1;" not in out[0], "the base-verbatim copy must be gone"
 
 
 def test_symbol_decls_collects_declaration_lines():
