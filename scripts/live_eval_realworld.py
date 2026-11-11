@@ -925,7 +925,9 @@ class CaseResult:
     # FU-PH15-2: "" (default — the oracle probe's failure is content-
     # caused, GU's honest discriminator) or "side_shared" (a pristine
     # side reproduces the oracle's errors; oracle_builds read None and
-    # the GU doors closed).
+    # the GU doors closed) or "excused_sibling_only" (R50-EXPERIMENT
+    # IC-B: the oracle's gate FAILED but the sibling_only excuse passed
+    # it — not evidence the tree builds, so oracle_builds read None).
     oracle_probe_cause: str = ""
     # S28-243.2 (queue item 6): the era-header pre-screen's door — the
     # conflict file's TU needs APIs absent from the tree AND the oracle's
@@ -3170,6 +3172,13 @@ def _classify_case(case: "Case") -> dict:
             rec["class"] = "era_dead"
             rec["sig_count"] = len(_p.get("current", {}).get("sig") or [])
             return rec
+        if _probe.get("tree_unbuildable"):
+            # R50-EXPERIMENT IC-A: the oracle-dead class rides the
+            # classifier's record beside era_dead (the tree, not the
+            # toolchain, died — the model is never consulted).
+            rec["class"] = "tree_unbuildable"
+            rec["keys"] = _probe.get("unbuildable_keys") or []
+            return rec
         if _probe_rcs and all(rc == 0 for rc in _probe_rcs):
             rec["class"] = "builds"
         elif (case.language == "rust"
@@ -3221,7 +3230,37 @@ def _classify_case(case: "Case") -> dict:
         _CLASSIFY_LIVE.discard(td)
 
 
-def _cargo_dep_source_errors(output: str) -> bool:
+#: R50-EXPERIMENT IC-C: the gcc error-location grammar — a location line
+#: is `path:line:col: error:` with the path RELATIVE for in-tree sources
+#: (gcc runs from the build dir) and ABSOLUTE for system/toolchain
+#: headers. Vendored in-tree roots are tree code but never first-party
+#: API surface; the first-party class excludes them (conservative).
+_CC_LOCATION_ERROR_RE = re.compile(
+    r"^\s*(\S+?):\d+:\d+:\s*(?:fatal\s+)?error:")
+_CC_VENDORED_ROOTS = ("third_party/", "vendor/", "deps/", "ext/")
+
+
+def _cc_first_party_errors(output: str) -> bool:
+    """R50-EXPERIMENT IC-A: True when at least one gcc error location
+    names an IN-TREE, non-vendored path — the tree's own first-party
+    code failed to compile. gcc prints tree sources relative to the
+    invocation cwd (``../../../src/parser/parser.cpp``) and out-of-tree
+    headers absolute (``/usr/include/...``); the leading ``../`` walk is
+    stripped before the root check. 0122's oracle leg carries exactly
+    this shape (a relative ``src/parser/parser.cpp:283:40`` error) —
+    first-party by construction, the tree's own defect."""
+    for ln in (output or "").splitlines():
+        m = _CC_LOCATION_ERROR_RE.match(ln)
+        if not m:
+            continue
+        path = re.sub(r"^(?:\.\./|\./)+", "", m.group(1))
+        if (path and not path.startswith("/")
+                and not path.startswith(_CC_VENDORED_ROOTS)):
+            return True
+    return False
+
+
+def _cargo_dep_source_errors(output: str, language: str = "rust") -> bool:
     """S29-118: True when EVERY error location in the gate output is
     OUT-OF-TREE — cargo prints workspace members relative to the
     invocation root (the materialized repo) and everything else
@@ -3233,7 +3272,25 @@ def _cargo_dep_source_errors(output: str) -> bool:
     content-independent BY CONSTRUCTION, and the two-judge machinery
     (rust_gate_suspect -> rust-analyzer) is the designed handler —
     delta-2 proved such rows PASS. No `-->` locations at all reads
-    False (conservative: era-dead stays possible)."""
+    False (conservative: era-dead stays possible).
+
+    R50-EXPERIMENT IC-C: the ``-->`` grammar is RUST'S — gcc never
+    emits it, so the unconditional read made EVERY failing C-family
+    probe triple dep_errors=True (the no-locations flip), permanently
+    vetoing the strict class for c/cpp/c++ gates (it could only ever
+    fire for rust; 0122's row carries the mislabel). The C-family leg
+    uses gcc's own grammar: ``path:line:col: error:`` — relative paths
+    are in-tree (the tree's own code compiled and failed → False),
+    all-absolute means only system/vendored headers were reached
+    (True), and no locations at all keeps the S29-132 doctrine (a
+    non-compilation failure never compiled tree code → True)."""
+    if language in ("c", "cpp", "c++"):
+        locs = [m.group(1)
+                for ln in (output or "").splitlines()
+                if (m := _CC_LOCATION_ERROR_RE.match(ln))]
+        if not locs:
+            return True
+        return all(p.startswith("/") for p in locs)
     locs = [ln.split("-->", 1)[1].strip()
             for ln in (output or "").splitlines() if "-->" in ln]
     if not locs:
@@ -3311,11 +3368,20 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                 probes[name] = {
                     "rc": proc.returncode,
                     "sig": _compile_error_signature(out, case.language, conflict_path=case.path),
-                    "dep_errors": _cargo_dep_source_errors(out),
+                    "dep_errors": _cargo_dep_source_errors(
+                        out, case.language),
                 }
-                if (name == "oracle" and proc.returncode != 0
-                        and case.language in ("c", "cpp", "c++")):
-                    probes[name]["errors"] = _cc_error_keys(out)[:60]
+                if case.language in ("c", "cpp", "c++"):
+                    # R50-EXPERIMENT IC-A: the all-file error keys (the
+                    # sig keeps only the conflict file's — a sibling
+                    # failure reads sig=[]) and, for the oracle leg, the
+                    # first-party location class. The oracle-dead arm's
+                    # inputs, captured at the leg's own output.
+                    probes[name]["cc_keys"] = _cc_error_keys(out)[:60]
+                    if name == "oracle" and proc.returncode != 0:
+                        probes[name]["errors"] = probes[name]["cc_keys"]
+                        probes[name]["first_party"] = (
+                            _cc_first_party_errors(out))
             except Exception as exc:  # noqa: BLE001 — probe is best-effort
                 probes[name] = {
                     "rc": None, "sig": [], "dep_errors": False,
@@ -3444,9 +3510,39 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
             and _target_sigs["oracle"] == _target_sigs["current"]
             and _target_sigs["current"] == _target_sigs["replayed"]):
         dead = True
+    # R50-EXPERIMENT IC-A — THE ORACLE-DEAD ARM: all three texts fail
+    # the gate AND the oracle's own all-file error keys are a SUBSET of
+    # both sides' keys AND at least one oracle error location is
+    # FIRST-PARTY (in-tree, non-vendored). The failure then exists
+    # INDEPENDENT of the conflict file's content — no resolution can
+    # pass the gate, the oracle included — and the row is
+    # infrastructure, never a resolver ESCALATE (0122: the armed
+    # pre-merge baseline faithfully carried a transiently-broken
+    # upstream parent — parser.cpp on the new API, the header member
+    # was the human MERGE's fixup, stripped by design — so all three
+    # probe legs died at src/parser/parser.cpp:283 identically while
+    # the sig (conflict-file-scoped) read empty and the strict class
+    # declined). The subset form (not set equality) also catches the
+    # composite shape — sibling failure shared by all three PLUS
+    # per-leg conflict-file errors — while DECLINING when the oracle's
+    # text changes the failure set (the content matters: a resolution
+    # could still fix it — 0110's header-caller class keeps its
+    # resolver row). An rc=None leg (probe wall) disarms the arm —
+    # undecidable is not dead (0110's own probe shape).
+    _o_keys = set(probes["oracle"].get("cc_keys") or [])
+    tree_unbuildable = bool(
+        case.language in ("c", "cpp", "c++")
+        and _o_keys
+        and all(probes[k]["rc"] not in (0, None)
+                for k in ("current", "replayed", "oracle"))
+        and _o_keys <= (set(probes["current"].get("cc_keys") or [])
+                        & set(probes["replayed"].get("cc_keys") or []))
+        and probes["oracle"].get("first_party"))
     return {"toolchain_dead": dead, "gate": gate, "probes": probes,
             "environmental": _environmental,
-            "conflict_target_probe": target_probe}
+            "conflict_target_probe": target_probe,
+            "tree_unbuildable": tree_unbuildable,
+            "unbuildable_keys": sorted(_o_keys)[:3]}
 
 
 def _mark_toolchain_dead(res: "CaseResult", probe: dict, t0: float) -> "CaseResult":
@@ -3458,6 +3554,33 @@ def _mark_toolchain_dead(res: "CaseResult", probe: dict, t0: float) -> "CaseResu
         "toolchain-era: both pristine sides and the oracle fail the gate "
         f"with identical compile errors ({probe.get('gate', '')})"
     )
+    return res
+
+
+def _mark_tree_unbuildable(res: "CaseResult", probe: dict,
+                           t0: float) -> "CaseResult":
+    """R50-EXPERIMENT IC-A: the oracle-dead row — verdict ESCALATE +
+    terminal_reason INFRA_LOST (the RR43-22 shape every infra-aware
+    consumer keys on; never a verdict-as-terminal). The tree's own
+    first-party code fails the gate under ALL THREE probe texts (the
+    oracle included) with the same errors — the failure is independent
+    of the conflict file, no resolution can pass, and the model was
+    never consulted. The toolchain itself is FINE (toolchain_dead stays
+    False — the ESCALATE_TOOLCHAIN verdict is a different class): what
+    died is the tree, most typically the armed pre-merge baseline
+    faithfully carrying a transiently-broken upstream parent whose
+    human-merge fixup the S30-233 baseline strips by design."""
+    res.elapsed = time.time() - t0
+    res.escalated = True
+    res.terminal_reason = "INFRA_LOST"
+    res.toolchain_probe = probe
+    keys = "; ".join(probe.get("unbuildable_keys") or []) or "n/a"
+    res.reason = (
+        "tree unbuildable by construction: all three probe texts (both "
+        "sides and the oracle) fail the gate with the same first-party "
+        f"compile errors ({keys} at {probe.get('gate', '')}) — the "
+        "tree's own code fails independent of the conflict file; the "
+        "resolver was never consulted (R50-EXPERIMENT IC-A)")
     return res
 
 
@@ -3896,6 +4019,26 @@ def _oracle_builds_uncached(repo: Path, case: Case, crate_source: Path | None,
             # rescue a full-tree False (redis-0032: the oracle's TU
             # compiles clean while jemalloc-era noise failed the full
             # build — the GU rescue misfed on a content defect).
+            #
+            # R50-EXPERIMENT IC-B: an EXCUSED pass is not evidence the
+            # tree builds. _c_builds's sibling_only excuse (all error
+            # lines name files other than the conflict file → "the merge
+            # compiled fine; the failure is pre-existing infrastructure")
+            # is right for SCORING a candidate, but read as oracle_builds
+            # it HIDES tree-level unbuildability: 0122's oracle probe
+            # "passed" in 2.2s through the excuse (the build died at
+            # src/parser/parser.cpp on every text) while the toolchain
+            # probe's raw rc=2 triple said the opposite — the row read
+            # oracle_builds=True and every GATE_UNAVAILABLE door closed.
+            # The honest value is None (undecidable — this probe's gate
+            # never compiled the tree clean) with the cause stamped; a
+            # GENUINE rc-0 pass clears the excuse marker (the "absent
+            # after an rc-0 build" law) and still reads True (0110's
+            # 805s real pass keeps its oracle_builds=True and its
+            # resolver ESCALATE).
+            if _C_BUILD_EXCUSE.get(case.id) == "sibling_only":
+                _ORACLE_PROBE_CAUSE[case.id] = "excused_sibling_only"
+                return None
             return True
         if case.language == "rust" and crate_source is not None:
             from capybase.adapters import lsp as lsp_mod
@@ -5172,6 +5315,11 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     _cached_probe = _TOOLCHAIN_PROBE_CACHE.get(case.id)
     if _cached_probe is not None and _cached_probe.get("toolchain_dead"):
         return _mark_toolchain_dead(res, _cached_probe, t0)
+    # R50-EXPERIMENT IC-A: the oracle-dead skip rides the same
+    # cross-repeat cache branch as toolchain-dead (the probe triple and
+    # its verdict are content-invariant across repeats by construction).
+    if _cached_probe is not None and _cached_probe.get("tree_unbuildable"):
+        return _mark_tree_unbuildable(res, _cached_probe, t0)
     owns_td = td is None
     if owns_td:
         # Worktrees live on the TMPFS (/tmp): fast builds, wiped on
@@ -5268,13 +5416,24 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 repo, case, has_crate=crate_source is not None)
             _harness_builds[-1]["outcome"] = (
                 "dead" if (_cached_probe or {}).get("toolchain_dead")
-                else ("declined" if _cached_probe is not None else "skipped"))
+                else ("unbuildable" if (_cached_probe or {}).get(
+                    "tree_unbuildable")
+                else ("declined" if _cached_probe is not None
+                      else "skipped")))
             _TOOLCHAIN_PROBE_CACHE[case.id] = _cached_probe
         if _cached_probe is not None and _cached_probe.get("toolchain_dead"):
             # S28-171(1) review: carry the probe's own instrumentation —
             # the early return precedes the scoring block's assignment.
             res.harness_builds = _harness_builds or None
             return _mark_toolchain_dead(res, _cached_probe, t0)
+        if _cached_probe is not None and _cached_probe.get(
+                "tree_unbuildable"):
+            # R50-EXPERIMENT IC-A: the oracle-dead row — infra-class,
+            # the resolver never consulted (0122: the pre-merge baseline
+            # carried a transiently-broken upstream parent; six causal
+            # rounds and a wrong ESCALATE were the old outcome).
+            res.harness_builds = _harness_builds or None
+            return _mark_tree_unbuildable(res, _cached_probe, t0)
         if _cached_probe is not None:
             # Declined classification — still recorded for the audit trail
             # (the harvest census reads per-case probe outcomes).
