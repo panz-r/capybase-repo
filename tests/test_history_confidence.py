@@ -184,8 +184,10 @@ def test_augmenting_when_diff_detection_and_above_threshold():
     assert conf.is_augmenting
 
 
-def test_not_augmenting_when_only_subject_heuristic():
-    """A lone subject-heuristic match is weak — below the augment threshold."""
+def test_heuristic_augments_but_scores_below_diff():
+    """RR44-21: renamed — the body pins the INTENDED contract (a lone
+    subject-heuristic match IS augmenting, just weaker than a diff
+    detection); the old name/docstring claimed the opposite decline."""
     conf = history_confidence_for(_full_ctx(detection="heuristic"))
     # 0.2+0.2 + 0.2*0.5(region medium) + 0.2*0.35(heuristic) + 0 = 0.57
     # That's above 0.4, so is_augmenting by score... but heuristic IS a real

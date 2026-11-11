@@ -101,13 +101,18 @@ def test_engine_declines_when_no_destination():
 
 def test_engine_blocked_on_validity_failure():
     codec = LineAppendCodec("[dependencies]")
-    # The codec's validity check: brackets must balance. Craft input
-    # where the append breaks balance (an unclosed section below).
-    text = "[dependencies]\ntokio = \"1\"\n[unclosed\n"
+    # RR44-22: VALID pre-edit text whose append breaks balance — the
+    # old input ("[unclosed") was invalid PRE-edit, so the decline
+    # fired at the pre-edit check and the post-edit validity leg
+    # (merge_keyed_collection :278, backing all five union mechanisms)
+    # was never exercised: deleting :278 kept the old test green.
+    # The closing "]" on the next line makes the pre-edit text VALID;
+    # the append lands BEFORE it and the result goes UNBALANCED.
+    text = "[dependencies]\ntokio = \"1\"\n[unclosed\n]\n"
     result = merge_keyed_collection(
-        codec, text, [Obligation("serde = \"1\"")])
-    # The existing text already fails validity OR the edit can't fix it.
-    assert result.status in (PrimitiveStatus.BLOCKED, PrimitiveStatus.NOT_APPLICABLE)
+        codec, text, [Obligation("serde = [unclosed")])
+    # the post-edit validity leg is the ONLY thing that can decline now
+    assert result.status is PrimitiveStatus.BLOCKED
 
 
 def test_engine_never_raises():

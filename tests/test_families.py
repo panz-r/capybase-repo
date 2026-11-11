@@ -567,12 +567,25 @@ def test_pattern_match_disciplines():
     assert nt == "connect('a', 5432)\nnoise\n" and ch == (1,)
 
 
-def test_pattern_noop_declines():
+def test_pattern_mints_and_applies_a_real_rename():
+    # RR44-24: RENAMED — this seat always pinned a SUCCESSFUL rename
+    # application; the old noop-decline name claimed the opposite law
+    # (pinned nowhere for the minter until now).
     from capybase.families import (
         CALL_RENAME, apply_pattern, pattern_from_family)
     pat = pattern_from_family(_fam(CALL_RENAME, "old(x)", "new(x)", "old"))
     assert pat is not None
     assert apply_pattern("old(x)\n", pat)[0] == "new(x)\n"
+
+
+def test_pattern_identity_family_never_mints():
+    """RR44-24 (RF-912): the minter declines o == n after the strip —
+    the identity belt apply_family (:654) and the miner already carry;
+    a hand-built or coincidental identical pair cannot mint an
+    identity pattern past them."""
+    from capybase.families import CALL_RENAME, pattern_from_family
+    assert pattern_from_family(
+        _fam(CALL_RENAME, "old(x)", "old(x)", "old")) is None
 
 
 def test_pattern_never_renames_definition_parameters():

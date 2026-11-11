@@ -389,6 +389,14 @@ def test_conflict_summary_mode_strips_blocks():
 
     # FULL has the most content; NONE has the least.
     assert len(prompt_full) >= len(prompt_intent) >= len(prompt_none)
+    # RR44-25: the length chain alone cannot fail for the docstring's
+    # contract (probed: NONE keeping side_intent passes at equality,
+    # the whole axis dead passes) — the NEGATIVE content assertions:
+    # NONE strips BOTH blocks, INTENT_ONLY keeps side_intent but
+    # strips struct_ctx.
+    assert "STRUCTURAL CONTEXT" not in prompt_none
+    assert "STRUCTURAL CONTEXT" not in prompt_intent
+    assert "STRUCTURAL CONTEXT" in prompt_full
     # The sides always appear regardless of summary mode.
     assert "CURRENT_UPSTREAM_SIDE body" in prompt_none
 

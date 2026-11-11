@@ -861,6 +861,13 @@ def pattern_from_family(family: TransformationFamily, *,
     k, o, n = family.kind, family.old.strip(), family.new.strip()
     if k == IMPORT_UPDATE:
         return None
+    # RR44-24 (RF-912, apply_family's law at its third layer): an
+    # IDENTITY family (o == n after the strip) never mints — the miner
+    # mines nothing from an identical edit, but a hand-built family or
+    # a coincidental identical changed-line pair reached the minter
+    # and materialized an identity pattern.
+    if o == n:
+        return None
     built: tuple[str, str] | None = None
 
     if k in (ARGUMENT_ADDITION, DEFAULT_ARG_INTRODUCTION,
