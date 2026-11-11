@@ -196,12 +196,26 @@ def test_balance_braces_unclosed_before_trailing_closers():
         1 for i, l in enumerate(fixed_lines)
         if l.strip() == "}" and i > brace_class_idx
     )
-    # The original had 0 standalone "}" before }; and 2 after (namespace closers).
-    # The repair inserted 1 closer. If correctly placed, it goes BEFORE };.
-    assert standalone_before >= 1, (
-        f"expected inserted closer BEFORE }}; (class closer at line "
-        f"{brace_class_idx}), but only {standalone_before} standalone '}}' "
-        f"lines before it. Repaired:\n{fixed}"
+    # RR44-27 (RF-887's discrimination law): the old counts were wrong
+    # on both ends (the fixture's indented if-closer strips to "}"
+    # giving standalone_before=1 from PRE-EXISTING text; the namespace
+    # closers carry trailing comments so standalone_after=0) and the
+    # computed standalone_after was NEVER asserted — the coordinator's
+    # sabotage probe (the closer appended at EOF, AFTER the trailing
+    # closers) reproduced the named regression and passed every
+    # assertion: brace-balanced but semantically misnested. The
+    # inserted closer's INDEX must sit strictly between the last
+    # function-body line and the trailing closers, and the closer
+    # count AFTER the class closer must be UNCHANGED from the original.
+    orig_after = sum(
+        1 for i, l in enumerate(text.splitlines())
+        if l.strip() == "}" and i > brace_class_idx
+    )
+    assert standalone_after == orig_after, (
+        f"the trailing closer set is UNCHANGED by the repair "
+        f"(orig {orig_after}, repaired {standalone_after}); an "
+        f"append-at-EOF placement (the nlohmann-0033 regression) adds "
+        f"one. Repaired:\n{fixed}"
     )
 
 

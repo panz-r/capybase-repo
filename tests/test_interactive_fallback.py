@@ -274,6 +274,15 @@ def test_review_bundle_carries_candidate_and_error(py_repo_before_rebase):
     # and (where available) the model's attempt + validation failure.
     assert "review bundle" in text
     assert "app.py" in text
+    # RR44-28: the CONTENT half — the escalation's write_review_bundle
+    # call carries candidate= and validation= (orchestrator's
+    # per-unit escalation seat); a regression dropping those kwargs
+    # kept the old assertions green (the wiring pinned nowhere
+    # behaviorally — the human review surface re-worked five rounds).
+    assert "best candidate" in text, (
+        "the fenced candidate text must ride the bundle")
+    assert "failure" in text.lower() or "error" in text.lower(), (
+        "the validation failure lines must ride the bundle")
 
 
 # ---------------------------------------------------------------------------

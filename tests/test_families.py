@@ -334,12 +334,18 @@ def test_import_family_scope_requires_the_symbol_reference():
     g2 = _graph(texts, {}, [edit], [diag])
     cluster = extract_repair_cluster(
         g2, "D0:caller.py:ToolKit", candidate_texts=texts)
-    if cluster is not None:
-        apps = acr(cluster, graph=g2, candidate_texts=texts,
-                   target_texts={}, diagnostics=[diag])
-        files = {a.file for a in apps if a.mechanism ==
-                 "family_import_update"}
-        assert "bystander.py" not in files
+    # RR44-26: UNCONDITIONAL + two-directional — the old `if cluster is
+    # not None:` guard let a cluster-extraction regression silently
+    # skip the whole pin, and the lone negative assert passed vacuously
+    # when the mechanism was silenced (files empty).
+    assert cluster is not None, "the cluster must extract (loop-level law)"
+    apps = acr(cluster, graph=g2, candidate_texts=texts,
+               target_texts={}, diagnostics=[diag])
+    files = {a.file for a in apps if a.mechanism ==
+             "family_import_update"}
+    assert "caller.py" in files, (
+        "the import-family mechanism must APPLY to the caller")
+    assert "bystander.py" not in files
 
 
 def test_applier_import_update_replaces_stale_or_injects():
