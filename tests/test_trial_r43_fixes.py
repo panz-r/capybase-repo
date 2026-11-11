@@ -597,7 +597,12 @@ def test_ic12b_tree_owned_diagnostics_never_drive_the_repair_feed():
     assert r.tree_owned_paths == ["src/parser/parser.cpp"]
     assert all((d.path or "") != "src/parser/parser.cpp"
                for d in r.new_diagnostics), r.new_diagnostics
-    assert r.conclusion is ValidationConclusion.NO_NEW_REGRESSION, r.note
+    # RR43-02 (RF-888) SUPERSEDES the old NO_NEW_REGRESSION claim:
+    # tree-own requires UNREACHED proof, and a failing OWNED baseline
+    # proves the unowned TUs CLEAN (make continues) — the conclusion
+    # stays conservative (never upgrades a pass on unowned news) while
+    # the FEED assertions above keep 0127's repair-loop protection
+    assert r.conclusion is ValidationConclusion.CANDIDATE_REGRESSION
     # control: with no owned_paths the behavior is today's (both files'
     # deltas count; the parser errors are new)
     r2 = classify_delta(_ev(base, ValidatorOutcome.FAIL),
@@ -676,9 +681,15 @@ def test_ic6b_the_prefallback_composed_buffer_is_stashed(tmp_path):
     name = _stash_prefallback_snapshot(j, "src/a.cpp", unit.original_worktree_text,
                                        [(unit, cand)])
     assert name.startswith("pre-side-fallback-src__a.cpp.") and name.endswith(".txt")
-    # the stashed text is exactly the composed buffer the fallback
-    # supersedes (the splice of the accepted candidates)
-    assert j.stored[name] == _resolved_buffer(
+    # the stashed payload is exactly the composed buffer the fallback
+    # supersedes (the splice of the accepted candidates). RR43-05's
+    # review fix hands write_artifact BYTES (surrogateescape
+    # round-trips hostile text; the str path strict-encodes inside
+    # write_artifact and died for exactly that class) — the pin decodes
+    # back and compares.
+    _payload = j.stored[name]
+    assert isinstance(_payload, bytes)
+    assert _payload.decode("utf-8", "surrogateescape") == _resolved_buffer(
         unit.original_worktree_text, [(unit, cand)])
     # and the fallback seat actually calls it before superseding: the
     # AST of the branch (the RR42-20 pattern — a dropped call stays

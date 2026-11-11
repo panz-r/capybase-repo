@@ -817,6 +817,7 @@ _C_BUILD_RUNNERS = re.compile(
     r"^(?:cc|gcc|gcc-[-\w]+|clang|clang\+\+|clang\+\+-[-\w]+"
     r"|g\+\+|g\+\+-[-\w]+"
     r"|c\+\+|cl|clang-cl|make|gmake|ninja|cmake|meson|nmake|scons"
+    r"|configure|autoreconf"
     r"|sh|bash|dash|zsh|env)$")
 
 
@@ -856,11 +857,15 @@ def _stash_prefallback_snapshot(journal, path, original, accepted) -> str:
         # best-effort except returned "", and the event carried
         # superseded_buffer="" precisely for the hostile-text class the
         # evidence channel exists to name. The hash is
-        # content-addressing, not round-tripping.
+        # content-addressing, not round-tripping (replace); the
+        # ARTIFACT carries the original bytes (surrogateescape
+        # round-trips them — write_artifact strict-encodes str, so the
+        # bytes are handed over directly).
         _key = _hl_pfb.sha256(
             _buf.encode("utf-8", "replace")).hexdigest()[:16]
         _name = f"pre-side-fallback-{path.replace('/', '__')}.{_key}.txt"
-        journal.store_snapshot(_name, _buf)
+        journal.store_snapshot(
+            _name, _buf.encode("utf-8", "surrogateescape"))
         return _name
     except Exception:  # noqa: BLE001 — evidence, never load-bearing
         return ""

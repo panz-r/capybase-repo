@@ -2588,25 +2588,33 @@ def _decl_def_signature_repair(
                 break
     if close < 0:
         return _no("split_parameter_list")
-    # RR43-19: the anchor must BE the definition — the close paren
-    # followed by the body brace (within a short window, before any
-    # ';'); a ;-terminated anchor is a prototype.
+    # RR43-19: the anchor must BE the definition — a body brace before
+    # any ';' in the short window after the close paren; a ;-terminated
+    # anchor is a prototype. The first-of-{;} scan (not a startswith
+    # on the stripped tail) admits the legal in-between shapes — C++
+    # constructor initializer lists (`Foo::Foo(int x) : x_(x) {`),
+    # attribute suffixes (`__attribute__((unused)) {`), and trailing
+    # specifiers (`const noexcept {`) are all definitions.
     _tail_win = mline[close + 1:] + "".join(
         masked[def_idx + k] for k in (1, 2)
         if def_idx + k < len(masked))
-    if not re.sub(r"\s+", "", _tail_win).startswith("{"):
+    _brace = _tail_win.find("{")
+    _semi = _tail_win.find(";")
+    if _brace < 0 or (0 <= _semi < _brace):
         return _no("anchor_not_definition")
     # RR43-20: the GNU split shape — the declarator line begins AT the
     # symbol because the type/storage-class prefix lives on the
     # previous line(s). Walk up while the line above plausibly
     # continues the declaration head (no parens, no statement
-    # terminators, no control keywords, cap 3 lines).
+    # terminators, no control keywords, no PREPROCESSOR lines — an
+    # `#include <stdio.h>` directly above an implicit-int declarator
+    # would otherwise ride the walked-up signature — cap 3 lines).
     first_line = def_idx
     if not dline[:pm.start()].strip():
         _k = def_idx - 1
         while _k >= 0 and def_idx - _k <= 3:
             _s = masked[_k].strip()
-            if (not _s or "(" in _s
+            if (not _s or "(" in _s or _s.startswith("#")
                     or _s.endswith((";", "{", "}", "#"))
                     or re.match(r"^(if|for|while|switch|return|else|do)\b",
                                 _s)):

@@ -261,3 +261,43 @@ def test_rr43_27_rung_diag_channel_names_the_decline():
 class _F:
     def __init__(self, message):
         self.message = message
+
+
+def test_rr43_review_anchor_admits_the_cpp_definition_shapes():
+    """The review of the P1a landing caught the anchor check
+    over-tight: `startswith("{")` on the stripped tail declined three
+    LEGAL definition shapes (C++ constructor initializer lists,
+    __attribute__ suffixes, trailing `const` specifiers) — the law is
+    "a body brace before any ';' in the window", a first-of-{;}
+    scan."""
+    R = _R()
+    def fires(defline):
+        text = ("void log_name(const char *n);\n" + defline + "\n{\n}\n")
+        return R(text,
+                 "t.cpp:2:6: error: conflicting types for 'log_name'",
+                 "c++", path="t.cpp") is not None
+    assert fires("log_name::log_name(int x) : x_(x) {")   # ctor init list
+    assert fires("void log_name(long n) __attribute__((unused)) {")
+    assert fires("void log_name(long n) const {")
+    assert fires("void log_name(long name, int lvl) {")   # the 0051 shape
+    assert not fires("void log_name(int a);")             # prototype
+    assert not fires("void log_name(int a) const;")       # const DECL
+
+
+def test_rr43_review_gnu_walk_never_swallows_preprocessor_lines():
+    """The review's second catch: the GNU head walk prepended an
+    `#include <stdio.h>` line sitting directly above an implicit-int
+    declarator — the rewritten declaration carried the include
+    verbatim. A preprocessor line is never a declaration head."""
+    R = _R()
+    text = ("void log_name(const char *n);\n"
+            "#include <stdio.h>\n"
+            "log_name(long n)\n"
+            "{\n}\n")
+    out = R(text, "t.c:3:1: error: conflicting types for 'log_name'",
+            "c", path="t.c")
+    # either declines (no resolvable head) or the signature carries NO
+    # include text — never the swallowed form
+    if out is not None:
+        assert "#include" not in out[0].split("\n")[0]
+        assert "<stdio.h>" not in out[0].split("\n")[0]

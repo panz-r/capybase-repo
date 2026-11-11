@@ -86,7 +86,12 @@ def test_rr43_05_surrogate_buffer_still_snapshots():
     name = orch._stash_prefallback_snapshot(_J(), "a/b.c", hostile, [])
     assert name, "the surrogate buffer must still snapshot"
     assert name.startswith("pre-side-fallback-")
-    assert _J.stored[name] == hostile  # the buffer itself rides intact
+    # RR43-review: the artifact carries BYTES (surrogateescape
+    # round-trips the original — write_artifact strict-encodes str, so
+    # a str payload would die at the write for exactly this class)
+    payload = _J.stored[name]
+    assert isinstance(payload, bytes)
+    assert payload.decode("utf-8", "surrogateescape") == hostile
 
 
 # ---------------------------------------------------------------------------

@@ -188,6 +188,11 @@ class RustAnalyzerRunner:
         target_path = Path(repo_root) / path
         original: bytes | None = None
         created = not target_path.exists()
+        # RR43-39: bound BEFORE the try — the finally references it on
+        # the created path; an exception between the exists() probe and
+        # the walk (a hostile parent path) must not turn cleanup into a
+        # NameError that masks the honest checked=False decline.
+        _created_parents: list[Path] = []
         try:
             # RR39-08: read_bytes INSIDE the belt — a directory at the
             # target path raised IsADirectoryError OUTSIDE it (and a
@@ -204,7 +209,6 @@ class RustAnalyzerRunner:
             # happens. RR43-39: the parents THIS mkdir creates are
             # remembered so the created file's cleanup removes them
             # too (the unlink alone left src/new/deep/ behind).
-            _created_parents: list[Path] = []
             if not target_path.parent.exists():
                 _pp = target_path.parent
                 while not _pp.exists():
