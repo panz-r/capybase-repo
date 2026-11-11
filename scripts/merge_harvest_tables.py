@@ -87,7 +87,13 @@ def main() -> int:
     # predicate — the SAFE_SKIP-only cut left SETUP_FAILED and
     # INFRA_LOST rows in the real-conflict denominator (probed: 1/3 =
     # 33.3% where the harness's own law scores 1/1 = 100%).
-    from harvest_infra import INFRA_TERMINAL_REASONS, is_infra_row
+    import sys as _sys
+    from pathlib import Path as _P
+    _sp = _P(__file__).resolve().parent
+    if str(_sp) not in _sys.path:
+        _sys.path.insert(0, str(_sp))
+    from harvest_infra import (
+        INFRA_TERMINAL_REASONS, is_infra_row)
     infra_counts = Counter(
         r.get("terminal_reason") for r in merged if is_infra_row(r))
     real = total - sum(infra_counts.values())

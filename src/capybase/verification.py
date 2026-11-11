@@ -2583,7 +2583,10 @@ def _decl_attributes(line: str) -> "list[str]":
     # the MASKED line — an unbalanced paren inside an attribute STRING
     # (section("foo(") / alias("foo)")) shifted depth: the attribute
     # silently DROPPED or truncated into a malformed declaration.
-    masked = _mask_strings_and_comments(line, "cpp")
+    try:
+        masked = _mask_strings_and_comments(line, "cpp")
+    except Exception:  # noqa: BLE001 — the repair's own masker-fallback
+        masked = line   # law: a masker failure falls back raw
     attrs: list[str] = []
     i = masked.find("__attribute__")
     while i >= 0:

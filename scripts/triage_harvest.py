@@ -33,6 +33,11 @@ def _categorize(r: dict) -> str:
     # ("memory ceiling", "case child died") and the tree-unbuildable
     # mint match no keyword list and read "investigate" — the defect
     # work list filling with infrastructure).
+    import sys as _sys
+    from pathlib import Path as _P
+    _sp = _P(__file__).resolve().parent
+    if str(_sp) not in _sys.path:
+        _sys.path.insert(0, str(_sp))
     from harvest_infra import is_infra_row
     if is_infra_row(r):
         return "environmental"

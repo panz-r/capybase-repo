@@ -64,13 +64,20 @@ def totals() -> None:
         # predicate — the SAFE_SKIP-only cut let SETUP_FAILED and
         # INFRA_LOST rows deflate the adjusted rate (probed: 1/3 = 33%
         # where the law scores 1/1 = 100%).
+        import sys as _sys
+        from pathlib import Path as _P
+        _sp = _P(__file__).resolve().parent
+        if str(_sp) not in _sys.path:
+            _sys.path.insert(0, str(_sp))
         from harvest_infra import is_infra_row
         safe = sum(1 for c in cs if is_infra_row(c))
         p_ = v["PASS"]
         rows.append((lang, len(cs), p_, era, safe))
     if not rows:
         return
-    print("\n=== uniform-formula totals (PASS/(cases-era-SAFE_SKIP)) ===")
+    # RR45-04 review pass: the label matches the formula — the
+    # denominator now excludes the whole INFRA vocabulary
+    print("\n=== uniform-formula totals (PASS/(cases-era-INFRA)) ===")
     T = [0, 0, 0, 0]
     for lang, n, p_, era, safe in rows:
         for i, x in enumerate((n, p_, era, safe)):

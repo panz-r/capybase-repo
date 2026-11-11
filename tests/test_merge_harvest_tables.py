@@ -81,7 +81,8 @@ def test_denominator_excludes_safe_skip_by_terminal_reason(tmp_path,
     sys.argv = ["merge", "--base", str(bf), "--out", str(out)]
     _M.main()
     captured = capfd.readouterr().out
-    assert "SAFE_SKIP rows excluded from the denominator: 1" in captured
+    # RR45-04 (RF-917): the exclusion names itself by terminal reason
+    assert "infra rows excluded from the denominator: SAFE_SKIP=1"         in captured
     assert "real-conflict PASS: 1/2" in captured
 
 
