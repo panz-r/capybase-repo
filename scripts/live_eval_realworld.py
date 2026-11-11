@@ -4577,6 +4577,35 @@ def _preserve_timeout_flight(flights_dir, case_id, live_journals):
         return None
 
 
+def _content_blame_note(res, runner_vacuous: bool,
+                        oracle_vacuous: bool) -> str:
+    """R49-IC1 (the triaged disposition): the UNPROVEN annotation's
+    text. The verdict softening (GU/WORKING when the scoring build
+    passed the same fingerprint) was DECLINED at triage — the divergent
+    scoring pass is typically an EXCUSED build (sibling_only: the
+    conflict file is a header, the targeted build never compiles its
+    blast radius — duckdb-history-0110: one deleted header line broke
+    catalog.cpp, an unowned caller, under the full build the oracle
+    passes; the R43-IC1 door already encodes this exact lesson). The
+    honest improvement is the NOTE'S SCOPE: an auditor reading "passed
+    the scoring build" concluded two equal-strength builds disagreed;
+    the excused scope names the asymmetry (the full gate sees strictly
+    more)."""
+    _vac = []
+    if runner_vacuous:
+        _vac.append("the runner pass is vacuous (<150ms)")
+    if oracle_vacuous:
+        _vac.append("the oracle probe pass is vacuous (<150ms)")
+    _scope = (
+        f"scoring-pass scope: {res.compiles_scope}"
+        + (f" (excused: {res.compiles_excused})"
+           if getattr(res, "compiles_excused", None) else ""))
+    return (" — CONTENT BLAME UNPROVEN: the same content fingerprint "
+            "passed the scoring build (gate/probe divergence"
+            + ("; " + "; ".join(_vac) if _vac else "")
+            + "; " + _scope + "; see gate_divergence_suspect)")
+
+
 def _verdict_chain(r: "CaseResult") -> str:
     """The pure per-run verdict chain (module-level so tests can pin it).
 
@@ -5725,17 +5754,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     if (res.escalated and res.gate_divergence_suspect
             and "compiler authority" in (res.reason or "")):
         res.content_blame_unproven = True
-        _vac_note = []
-        if _rv:
-            _vac_note.append("the runner pass is vacuous (<150ms)")
-        if _ov:
-            _vac_note.append("the oracle probe pass is vacuous (<150ms)")
-        res.reason = (
-            (res.reason or "")
-            + " — CONTENT BLAME UNPROVEN: the same content fingerprint "
-              "passed the scoring build (gate/probe divergence"
-            + ("; " + "; ".join(_vac_note) if _vac_note else "")
-            + "; see gate_divergence_suspect)")
+        res.reason += _content_blame_note(res, _rv, _ov)
     res.matches_oracle = _token_jaccard(content, case.expected_resolved) if content else 0.0
     res.region_divergence = (
         _region_divergence(content, case.expected_resolved,

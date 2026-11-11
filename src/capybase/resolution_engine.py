@@ -2073,6 +2073,12 @@ def _resolve_prompt_parts(
     # class loses.
     file_era_ctx = (unit.structural_metadata or {}).get(
         "era_file_note", "") if unit.structural_metadata else ""
+    # R49-IC2: the header's caller context rides every carrier (the
+    # S28-237 doctrine) — the API-shaping choice must see its call
+    # sites at RESOLVE time (duckdb-0110: one header line off broke an
+    # unowned caller the session can never repair).
+    header_caller_ctx = (unit.structural_metadata or {}).get(
+        "header_caller_note", "") if unit.structural_metadata else ""
     # TRIAL-R43 IC10: the era notes are withheld when the failures carry
     # a real-TU API-mismatch diagnostic (fresh resolves have no failures
     # and keep the notes)
@@ -2082,6 +2088,8 @@ def _resolve_prompt_parts(
     if file_era_ctx:
         file_era_ctx = (f"{file_era_ctx}\n"
                         if not file_era_ctx.endswith("\n\n") else file_era_ctx)
+    if header_caller_ctx:
+        header_caller_ctx += "\n"
     # Shared Resolution Context: when this unit is an entity-split sub-unit, the
     # resolved text of upstream sibling sub-units (fed by the orchestrator).
     src_block = _sibling_resolutions_block(unit)
@@ -2123,7 +2131,7 @@ def _resolve_prompt_parts(
     # is data_block's.
     sides_text = (
         f"{func_ctx}{src_block}"
-        f"{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}{_sides}"
+        f"{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}{header_caller_ctx}{_sides}"
         "Surrounding file context:\n\n\n"
     )
     anchor_t, siblings_t, deps_t, few_shot_t, primary_t, history_t, obls_t, intent_t, nm_t, trims, skeleton_block = _fit_to_budget(
@@ -2149,7 +2157,7 @@ def _resolve_prompt_parts(
     # The skeleton block (global entity names for oversized files) is prepended
     # so the model has global awareness before the local conflict.
     data_block = (
-        f"{skeleton_block}{func_ctx}{src_block}{obls_t}{anchor_t}{siblings_t}{deps_t}{history_t}{intent_t}{few_shot_t}{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}"
+        f"{skeleton_block}{func_ctx}{src_block}{obls_t}{anchor_t}{siblings_t}{deps_t}{history_t}{intent_t}{few_shot_t}{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}{header_caller_ctx}"
         f"{_sides}"
         f"{nm_t}"
         f"Surrounding file context:\n{primary_t}\n\n"
@@ -2970,6 +2978,8 @@ def retry_prompt_with_trims(
         "era_file_note", "") if unit.structural_metadata else ""
     if _file_era_r and _era_note_withheld(failures):
         _file_era_r = ""
+    _header_caller_r = (unit.structural_metadata or {}).get(
+        "header_caller_note", "") if unit.structural_metadata else ""
     _anti_reroll_r = _anti_reroll_note(anti_reroll_repeats)
     prompt = f"""Your previous merge attempt was rejected. Fix it.
 
@@ -2980,6 +2990,7 @@ def retry_prompt_with_trims(
 {_decl_guard}
 {_side_note_r}
 {_file_era_r}
+{_header_caller_r}
 {_seam_note}
 {_anti_reroll_r}
 Address every failure above; do not repeat the mistake.
@@ -3686,6 +3697,8 @@ def build_repair_prompt(
     # evidence for a wrong-era buffer).
     _file_era_t = (unit.structural_metadata or {}).get(
         "era_file_note", "") if unit.structural_metadata else ""
+    _header_caller_t = (unit.structural_metadata or {}).get(
+        "header_caller_note", "") if unit.structural_metadata else ""
     # RR43-09 (RF-892): IC10's withholding law applied at the THIRD
     # carrier — this prompt embeds the note ungated while
     # _resolve_prompt_parts and retry_prompt_with_trims gate it, and
@@ -3890,6 +3903,7 @@ YOUR PREVIOUS ATTEMPT (needs fixing):
 {_side_note}
 {_side_pref}
 {_file_era_t}
+{_header_caller_t}
 {_seam_note}
 {_anti_reroll_note(anti_reroll_repeats)}
 HOW YOUR CODE IS TESTED: your snippet is spliced back into the full file and the

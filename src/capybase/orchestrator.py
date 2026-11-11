@@ -11476,6 +11476,56 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         if evd and evd.get("vote") in ("current", "replayed"):
             unit.structural_metadata["era_file_note"] = _file_era_note(evd)
 
+    def _stash_header_caller_note(self, path: str, unit) -> None:
+        """R49-IC2: the header's CALLER CONTEXT, stashed onto the unit.
+
+        duckdb-history-0110 (TRIAL-R49): the model resolved a HEADER
+        conflict one line off from the human; the miss changed the API
+        shape and an UNOWNED caller (catalog.cpp) failed overload
+        resolution under the full build — the p38 class. The session
+        can never repair the unowned caller (by design), so the FIRST
+        resolution is the only shot: this note shows the model how the
+        tree's own sources USE the conflicted symbols (bounded git
+        grep over the region's identifiers), so an API-shaping choice
+        can see its call sites at RESOLVE time, not just at gate time.
+        Idempotent (the first stash wins); a no-op for non-headers or
+        when nothing greps. Belt-wrapped — advisory, never
+        load-bearing."""
+        if "header_caller_note" in (unit.structural_metadata or {}):
+            return
+        if not (path or "").endswith(_HEADER_SUFFIXES):
+            return
+        try:
+            import re as _re_ic2
+            region = "\n".join(filter(None, (
+                getattr(getattr(unit, s, None), "text", "") or ""
+                for s in ("base", "current", "replayed"))))
+            if not region.strip():
+                return
+            syms: list[str] = []
+            for m in _re_ic2.findall(r"[A-Za-z_][A-Za-z0-9_]{3,}", region):
+                if m not in syms:
+                    syms.append(m)
+            if not syms:
+                return
+            pattern = "|".join(_re_ic2.escape(s) for s in syms[:6])
+            out = self.git._run_ok(
+                ["grep", "-n", "-E", pattern, "--",
+                 "*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hpp", "*.hh"],
+                what="header caller grep")
+            lines = [l for l in out.split("\n") if l
+                     and not l.startswith(path + ":")][:8]
+            if not lines:
+                return
+            unit.structural_metadata["header_caller_note"] = (
+                "HOW THE TREE USES THIS HEADER (call sites of the "
+                "conflicted symbols; your resolution must keep these "
+                "compiling — files you cannot edit depend on this "
+                "API):\n" + "\n".join(
+                    f"  {l[:140]}" for l in lines))
+        except Exception:  # noqa: BLE001 — advisory, never load-bearing
+            return
+
     def _try_coherence_reopen(
         self, path, language, original, units, accepted, buffer,
         wall_deadline=None,
@@ -12479,6 +12529,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                 try:
                     self._stash_file_era_note(path, unit)
                 except Exception:  # noqa: BLE001 — S28-372: advisory
+                    pass
+                # R49-IC2: the header caller note — same stash doctrine
+                # (persists on the unit into the whole-file repair leg)
+                try:
+                    self._stash_header_caller_note(path, unit)
+                except Exception:  # noqa: BLE001 — advisory
                     pass
                 outcome = self._resolve_unit(
                     unit, wall_deadline=_file_wall_deadline,
