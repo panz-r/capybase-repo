@@ -464,6 +464,13 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # sweep — the session reclaims its refs/capybase/spec/
         # <sid>/ namespace at journal construction (pre-crash
         # orphans deleted; every outcome counted, never blocks)
+        # RR43-49: the _shadow_emit wrapper's patch-map/replay-plan
+        # shadow-pass telemetry — real session-journal events (the
+        # wrapper is a pass-through), staged by plan_funnel's own
+        # vocabulary, not the repair funnel's stages
+        "patch_map_error", "patch_map_rescued",
+        "patch_map_partial_declined",
+        "replay_plan_error", "replay_plan_rescue_declined",
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"
@@ -476,6 +483,82 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
     assert missing == [], (
         f"result-pattern events missing from the funnel vocabulary (and "
         f"not allowlisted): {missing}")
+    # RR43-49 (RF-887): the THREE BLIND CHANNELS the plain
+    # `journal.emit("name")` scan cannot see. (1) ALIAS emissions —
+    # deterministic_rungs' passed-in `journal("name", ...)` callables
+    # and orchestrator's `_shadow_emit("name", ...)` wrapper (a thin
+    # pass-through to the real journal): the names are quoted literals
+    # AT EMIT-SHAPED CALL SITES, so the scan widens to any
+    # emit(/journal( caller. (2) The F-STRING emits' static suffix
+    # classes (the {rung_label}_revalidation_error family) — each
+    # class registered here, with the funnel's quarantine bucket the
+    # staging for unknown INSTANCES. (3) Future emitters ride (1).
+    alias_quoted = sorted({
+        m for _m in (
+            "orchestrator", "test_execution", "reporting", "interactive",
+            "whole_file_sides", "adjudication_prompts",
+            "deterministic_rungs", "takeover", "era_votes",
+            "whole_file_outcomes", "cross_unit",
+            "model_profiles", "critic_dedup", "micro_ops",
+            "dup_definition_evidence", "diagnostic_text",
+            "edit_patterns", "marker_sides", "unit_outcomes")
+        for m in re.findall(
+            r'(?:emit|journal)\(\s*\n?\s*"([a-z_0-9]+)"',
+            (Path(__file__).resolve().parent.parent
+             / "src" / "capybase" / f"{_m}.py").read_text())})
+    missing_alias = [
+        e for e in alias_quoted
+        if result_pat.search(e)
+        and e not in af._FUNNEL_EVENTS
+        and e not in NON_FUNNEL_ALLOWLIST]
+    assert missing_alias == [], (
+        f"alias-channel result-pattern events missing from the funnel "
+        f"vocabulary (and not allowlisted): {missing_alias}")
+    # the dynamic f-string suffix classes: extracted from the emit
+    # sites' static tails; each must be registered here (the funnel's
+    # quarantine is their staging, so an unknown INSTANCE is visible —
+    # but an unknown CLASS is a new blind channel)
+    fstring_suffixes = sorted({
+        (fstr.split("}")[-1] or None)
+        for _m in ("orchestrator", "test_execution", "reporting",
+                   "interactive", "whole_file_sides",
+                   "adjudication_prompts", "deterministic_rungs",
+                   "takeover", "era_votes", "whole_file_outcomes",
+                   "cross_unit", "model_profiles", "critic_dedup",
+                   "micro_ops", "dup_definition_evidence",
+                   "diagnostic_text", "edit_patterns", "marker_sides",
+                   "unit_outcomes")
+        for fstr in re.findall(
+            r'emit\(\s*\n?\s*f"([^"]*)"',
+            (Path(__file__).resolve().parent.parent
+             / "src" / "capybase" / f"{_m}.py").read_text())
+        if "{" in fstr} - {None})
+    KNOWN_DYNAMIC_SUFFIX_CLASSES = {
+        "_revalidation_error", "_failed_revalidation"}
+    unknown = [s for s in fstring_suffixes
+               if s not in KNOWN_DYNAMIC_SUFFIX_CLASSES]
+    assert unknown == [], (
+        f"unknown dynamic-name suffix classes at emit sites: {unknown} "
+        f"— teach the guard or the quarantine")
+    assert fstring_suffixes, "the f-string scan must find the known sites"
+
+
+def test_rr43_49_the_quarantine_stages_unknown_result_names():
+    """The funnel never again silently drops an unknown result-pattern
+    event: the f-string-derived rung name (rung_*_revalidation_error)
+    and a new mechanism's decline land in the NAMED quarantine bucket —
+    visible to the census, bounded (32), never staged as a rung."""
+    events = [
+        _ev(1, "rung_sbcr_revalidation_error", error="TypeError"),
+        _ev(2, "some_new_mechanism_declined", reason="x"),
+        _ev(3, "plain_telemetry_event"),
+    ]
+    fun = _f.build_funnel("synthetic-rr43-49", events)
+    names = [q["event"] for q in fun["quarantine"]]
+    assert "rung_sbcr_revalidation_error" in names
+    assert "some_new_mechanism_declined" in names
+    assert "plain_telemetry_event" not in names
+    assert len(fun["quarantine"]) <= 32
 
 
 def test_stage_rollback_annotates_the_deterministic_node():

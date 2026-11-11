@@ -384,15 +384,38 @@ def test_last_cascade_rung_wins(repo):
 
 
 def test_deferred_core_child_does_not_inherit_stash():
-    """The stash belongs to the exact unit instance. The only generic copy
-    of structural_metadata in the orchestrator is the deferred-core child
-    build — pinned to strip the key."""
-    parent = _unit(True)
-    child_meta = dict(parent.structural_metadata)
-    child_meta.pop("_deterministic_near_miss", None)  # the site's contract
-    # and the engine renders nothing for a child built from that meta:
-    child = _unit(False)
-    child.structural_metadata = child_meta
+    """RR43-32 (RF-887): the stash belongs to the exact unit instance.
+    The old test popped the key ITSELF (re-implementing the production
+    strip at orchestrator.py's core_meta build) — deleting the strip
+    left the suite green. This drive runs the REAL
+    _resolve_deferred_core on a stashed parent (with _resolve_unit
+    captured) and asserts the child the pipeline actually resolved
+    carries no stash — the child would otherwise render the parent's
+    whole-unit draft as its own near-miss block."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    captured: list = []
+    orch = Orchestrator.__new__(Orchestrator)
+
+    def _fake_resolve_unit(child):
+        captured.append(child)
+        return NS(accepted=NS(resolved_text="    return 7"))
+
+    orch._resolve_unit = _fake_resolve_unit
+    parent = _unit(True)                      # carries the stash
+    cand = NS(resolved_text=(
+        "def f():\n    return 0\n    return 9\n"))
+    out = orch._resolve_deferred_core(
+        parent, cand, core_base="    pass",
+        core_cur="    return 0", core_rep="    return 9")
+    assert out is not None                    # the splice happened
+    assert captured, "the child unit reached _resolve_unit"
+    child = captured[0]
+    assert "_deterministic_near_miss" not in (
+        child.structural_metadata or {}), (
+        "the production strip must remove the parent's stash")
+    # and the engine renders nothing for the stripped child
     assert _near_miss_block(child) == ""
 
 

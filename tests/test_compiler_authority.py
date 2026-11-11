@@ -455,8 +455,11 @@ def test_rr4_17_pre_continue_stash_spares_union_resolved(tmp_path):
     orch._step_conflict_paths = ("src/resolved.c",)
     result = _result(())                      # the transport shape: empty channel
     dirty = ["src/resolved.c", "config.h.in"]  # resolution + build artifact
-    spared = set(orch._step_merged_paths(result))
-    stash = [f for f in dirty if f not in spared]
+    # RR43-47 (RF-878): the PRODUCTION filter (extracted as
+    # _continue_stash_files) — the old test computed the same set
+    # algebra inline, so an inverted or drifted production filter
+    # (or its advisory swallow stashing everything) was invisible
+    stash = orch._continue_stash_files(result, dirty)
     assert stash == ["config.h.in"]           # only the artifact is stashed
 
 
@@ -477,30 +480,61 @@ def test_rr4_18_causal_repair_and_validation_read_the_union():
             f"{name} still reads the bare result channel")
 
 
+class _CaptureAbort(Exception):
+    """Stops _try_causal_repair right after the graph's candidate set
+    is observable (the snapshot capture) — the loop's rounds are not
+    this test's subject."""
+
+
 def test_rr4_18_transport_step_paths_reach_the_causal_context(tmp_path):
-    """RR4-18 CONTRACT (fails pre-fix at the wiring; the classification
-    through the real helper): on a transport-shaped step (empty result
-    channel) the causal machinery's path context still carries the
-    step's merged files — the graph's candidate set and the gate
-    analysis's merged_paths are FED, not starved."""
+    """RR4-18 CONTRACT — RR43-46 (RF-887) re-authored: the old test
+    computed the union IN THE TEST (set algebra that cannot fail once
+    the helper assert holds) and never invoked _try_causal_repair, so
+    a starved feed (the exact defect RR4-18 fixed) stayed green. This
+    drive runs the REAL _try_causal_repair on a transport-shaped step
+    (empty result channel) and asserts the graph's candidate set —
+    captured at the snapshot the loop actually takes — carries the
+    step's merged files ∪ the root diagnostics' paths, not diag-only.
+    """
+    from capybase.causal_validation import Diagnostic
+
     orch = _union_stub(tmp_path, units_state={"src/merged.c": []})
     orch._step_conflict_paths = ("src/merged.c",)
-    merged = list(orch._step_merged_paths(_result(())))
-    assert merged == ["src/merged.c"]
-    # the graph's path set is the union ∪ diag paths — not diag-only
-    diag = ["src/diag.c"]
-    assert sorted(set(merged) | set(diag)) == ["src/diag.c", "src/merged.c"]
+    orch._last_gate_cmd = "make -j4"
+    orch._last_causal_delta = SimpleNamespace(
+        root_new_diagnostics=[
+            Diagnostic(tool="gcc", message="error: 'x' undeclared",
+                       path="src/diag.c", symbol="x")])
+    captured: list[list[str]] = []
+
+    def _snap(paths):
+        captured.append(list(paths))
+        raise _CaptureAbort()
+
+    orch._snapshot_candidate_state = _snap
+    try:
+        orch._try_causal_repair(_result(()))
+    except _CaptureAbort:
+        pass
+    assert captured, "the causal loop reached its graph snapshot"
+    assert captured[0] == ["src/diag.c", "src/merged.c"], captured[0]
 
 
 def test_rr4_17_run_reads_the_union_at_the_stash_site():
     """WIRING (the RR3 getsource precedent, targeted at the site): the
     continue-stash block inside run() classifies through the union —
-    the bare `set(result.units_by_path.keys())` read is gone."""
+    the bare `set(result.units_by_path.keys())` read is gone.
+    RR43-47: the filter is now the NAMED _continue_stash_files helper
+    (extracted so the law is drivable) — the site calls it, and the
+    helper carries the union read."""
     import inspect
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator._run_inner)  # RR29-61 seam
-    assert "self._step_merged_paths(result)" in src
+    assert "self._continue_stash_files(" in src
+    assert "dirty_tracked_files()" in src
     assert "set(result.units_by_path.keys())" not in src
+    helper = inspect.getsource(Orchestrator._continue_stash_files)
+    assert "self._step_merged_paths(result)" in helper
 
 
 def test_rr3_review_stale_prior_step_path_breaks_no_count(tmp_path):

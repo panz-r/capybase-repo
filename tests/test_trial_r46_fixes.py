@@ -192,7 +192,12 @@ def test_ic19_isolation_on_by_default_and_env_off(monkeypatch):
         "_lerw_ic19", Path("scripts/live_eval_realworld.py"))
     m = importlib.util.module_from_spec(spec)
     sys.modules["_lerw_ic19"] = m
-    spec.loader.exec_module(m)
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        # RR43-28 residual: dataclass creation requires the
+        # registration — pop it after (the leak was the point)
+        sys.modules.pop("_lerw_ic19", None)
     assert m._PER_CASE_ISOLATION is True
     # RR43-28 (RF-887): the REAL env-off leg — the old test read the
     # ambient env and never exercised the documented off switch
@@ -201,7 +206,10 @@ def test_ic19_isolation_on_by_default_and_env_off(monkeypatch):
         "_lerw_ic19_off", Path("scripts/live_eval_realworld.py"))
     m2 = importlib.util.module_from_spec(spec2)
     sys.modules["_lerw_ic19_off"] = m2
-    spec2.loader.exec_module(m2)
+    try:
+        spec2.loader.exec_module(m2)
+    finally:
+        sys.modules.pop("_lerw_ic19_off", None)
     assert m2._PER_CASE_ISOLATION is False
     # the ceiling default: 16G, far above every legit session, far below
     # the 22.5G firehose
@@ -229,7 +237,10 @@ def test_ic19_child_invocation_shape(monkeypatch, tmp_path):
         "_lerw_ic19b", Path("scripts/live_eval_realworld.py"))
     m = importlib.util.module_from_spec(spec)
     sys.modules["_lerw_ic19b"] = m
-    spec.loader.exec_module(m)
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop("_lerw_ic19b", None)
 
     seen = {}
 

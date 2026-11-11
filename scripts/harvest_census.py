@@ -80,7 +80,14 @@ def _verdict_census(results: list[dict]) -> dict:
     for r in results:
         counts[r.get("verdict") or "?"] = counts.get(
             r.get("verdict") or "?", 0) + 1
-    real = [r for r in results if r.get("terminal_reason") != "SAFE_SKIP"]
+    # the harness's own real-conflict law: SAFE_SKIP (no real
+    # conflict), SETUP_FAILED and INFRA_LOST (infrastructure — never a
+    # resolver outcome) leave the denominator. The census previously
+    # excluded SAFE_SKIP alone, so infra rows rode the headline rate
+    # (the clickhouse-0003 doctrine the harness summary enforces).
+    _excluded = ("SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")
+    real = [r for r in results
+            if r.get("terminal_reason") not in _excluded]
     passed = sum(1 for r in real if r.get("verdict") == "PASS")
     by_ds: dict[str, dict[str, int]] = {}
     for r in results:

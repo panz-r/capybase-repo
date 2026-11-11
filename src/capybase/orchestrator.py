@@ -11218,22 +11218,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # stderr-only journal). Stash the non-resolution dirty files
             # (recoverable; what a human would run) before continuing.
             try:
-                # RR4-17: the union law, not the result channel alone —
-                # rescue/transport arms produce fresh StepResults whose
-                # units_by_path is EMPTY (the paths live in the unit-loop
-                # accumulation and _step_conflict_paths), so the old
-                # units_by_path-only set classified EVERY dirty file as
-                # non-resolution and stashed the step's own resolutions
-                # away (the continue then shipped without them). Full
-                # union deliberately NOT step_scoped: this is a MEMBERSHIP
-                # filter over a freshly-evaluated dirty list — a stale
-                # extra entry is inert (that file is not dirty), while a
-                # missing resolved path loses the resolution.
-                _resolved_paths = set(self._step_merged_paths(result))
-                _dirty = [
-                    f for f in self.git.dirty_tracked_files()
-                    if f not in _resolved_paths
-                ]
+                _dirty = self._continue_stash_files(
+                    result, self.git.dirty_tracked_files())
             except Exception:  # noqa: BLE001 — staleness check is advisory
                 _dirty = []
             if _dirty:
@@ -29572,6 +29558,26 @@ attach_brief_advisory(prompt, _brief, _window)
             {"touched": touched[:8],
              "tree": (tree or "")[:12]},
             step_index=self.step)
+
+    def _continue_stash_files(self, result, dirty) -> "list[str]":
+        """RR4-17's membership filter, NAMED (RR43-47/RF-878): the
+        files the pre-continue stash takes — every dirty file NOT in
+        the union law's resolution set. The union, not the result
+        channel alone: rescue/transport arms produce fresh StepResults
+        whose units_by_path is EMPTY (the paths live in the unit-loop
+        accumulation and _step_conflict_paths), so a channel-only set
+        classified EVERY dirty file as non-resolution and stashed the
+        step's own resolutions away (the continue then shipped without
+        them). Full union deliberately NOT step_scoped: this is a
+        MEMBERSHIP filter over a freshly-evaluated dirty list — a
+        stale extra entry is inert (that file is not dirty), while a
+        missing resolved path loses the resolution. Extracted from
+        run()'s inline block so the exclusion law is drivable (the old
+        test re-implemented the filter inline; a drifted or inverted
+        production filter shipped resolutions away while the test
+        stayed green)."""
+        _resolved_paths = set(self._step_merged_paths(result))
+        return [f for f in dirty if f not in _resolved_paths]
 
     def _try_causal_repair(self, result) -> bool:
         """P37 (S29-235): the bounded causal CEGIS loop — the cluster-

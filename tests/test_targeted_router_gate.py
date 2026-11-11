@@ -69,6 +69,13 @@ CASES = [(cls, i) for cls in (
 #: router may REORDER the cascade (fewer attempts, never more
 #: model work — criterion 8), but these are the only event
 #: classes the posture may ADD over the legacy fallback.
+#: RR43-31: the cascade classes the S30-137 v2 inversion's ON arm
+#: legitimately adds over the faster OFF arm (the shipped baseline
+#: solves these fixtures in one attempt, so the witness fall-through
+#: emits resolution machinery the OFF leg never reaches). NAMED, so
+#: the event-class diff can allow exactly these and nothing else.
+_V2_INVERSION_CASCADE_CLASSES = frozenset({
+    "resolution_attempt", "exact_reuse_skipped"})
 ROUTING_EVENT_CLASSES = frozenset({
     "routing_shadow", "routing_v1_shadow", "mechanism_considered",
     "counterfactual_shadow", "policy_v1_load", "routing_reroute",
@@ -344,11 +351,19 @@ def _events(report) -> list:
             journal.read_text().splitlines()]
 
 
-def _tree(repo) -> str:
-    return subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "main^{tree}"],
-        capture_output=True, text=True,
-        check=True).stdout.strip()
+def _result_tree(rep, repo) -> str:
+    """RR43-29: the leg's RESULT tree — the candidate commit's tree,
+    content only (the commit oid itself chains per-run timestamps).
+    Resolved in the leg's own ODB (the scratch repo in the isolation
+    shape); "" when the leg produced no candidate."""
+    if not rep.candidate_oid:
+        return ""
+    where = (getattr(rep, "scratch_repo", "") or str(repo))
+    out = subprocess.run(
+        ["git", "-C", str(where),
+         "rev-parse", f"{rep.candidate_oid}^{{tree}}"],
+        capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
 
 
 def _witness_snapshot(path: Path) -> Path:
@@ -417,12 +432,18 @@ def gate(tmp_path_factory):
                          client_off, cf="0")
         records.append({
             "case": f"{cls}-{i}", "cls": cls,
+            # RR43-29 (RF-883): the criterion's tree is the RESULT
+            # tree — the candidate commit's TREE (content only; the
+            # commit oid chains per-run timestamps), resolved in the
+            # leg's own ODB. NEVER main: a ref the rebase does not
+            # write — comparing it proved two repos share a generator
+            # while divergent accepted content read EQUAL.
             "on": {"rep": rep_on, "events": _events(rep_on),
-                   "tree": _tree(repo_on),
+                   "tree": _result_tree(rep_on, repo_on),
                    "root": Path(rep_on.state_path).parent,
                    "repo": repo_on},
             "off": {"rep": rep_off, "events": _events(rep_off),
-                    "tree": _tree(repo_off),
+                    "tree": _result_tree(rep_off, repo_off),
                     "repo": repo_off},
         })
     return {"records": records, "roots": [r["on"]["root"]
@@ -431,9 +452,10 @@ def gate(tmp_path_factory):
 
 def test_zero_accepted_result_regressions(gate):
     # CRITERION 1: per case, the routing posture produces the
-    # SAME final tree and the SAME escalation state as the
-    # legacy fallback — v0 may reorder the cascade, never the
-    # accepted result
+    # SAME final RESULT tree (the scratch repo's candidate_oid —
+    # RR43-29: never main, which the rebase does not write) and
+    # the SAME escalation state as the legacy fallback — v0 may
+    # reorder the cascade, never the accepted result
     bad = [r["case"] for r in gate["records"]
            if r["on"]["tree"] != r["off"]["tree"]
            or r["on"]["rep"].escalated != r[
@@ -482,8 +504,23 @@ def test_zero_router_induced_stuck_sessions(gate):
     for r in gate["records"]:
         for leg in ("on", "off"):
             rep = r[leg]["rep"]
-            assert rep.escalated or rep.would_succeed, \
-                f"{r['case']}/{leg}: no terminal state"
+            # RR43-31 (RF-887): keyed on the JOURNAL'S structured
+            # outcome — the old `rep.escalated or rep.would_succeed`
+            # was x or not x (candidate_ref.py:613 sets
+            # would_succeed = not escalated), so it proved only that
+            # the function returned. The state file carries the real
+            # terminal evidence: the outcome field AND the completed
+            # transition, agreeing with the report.
+            state = json.loads(
+                Path(rep.state_path).read_text(encoding="utf-8"))
+            outcome = state.get("outcome")
+            assert outcome in ("success", "escalated"), (
+                r["case"], leg, outcome)
+            assert (outcome == "escalated") == rep.escalated, (
+                r["case"], leg, "state/report outcome drift")
+            assert any(t.get("name") == "completed"
+                       for t in state.get("transitions", ())), (
+                r["case"], leg, "no completed transition")
 
 
 def test_the_legacy_fallback_works_when_invoked(gate):
@@ -542,7 +579,10 @@ def test_the_forced_choice_falls_back_journaled(tmp_path):
     assert fb, "the forced unsupported choice must journal " \
                "routing_fallback"
     rep_off = _drive(repo_off, cfg, Fixed("v9 = 20"))
-    assert _tree(repo_on) == _tree(repo_off)
+    # RR43-29 rides here too: the fallback reproduces the OFF RESULT
+    # tree (candidate content), not the untouched main ref
+    assert _result_tree(rep, repo_on) == _result_tree(
+        rep_off, repo_off)
     assert rep.escalated == rep_off.escalated
 
 
@@ -607,6 +647,7 @@ def test_the_flip_reorders_observably(gate):
     # bounds the cost: at most the ONE cheap deterministic jump
     # attempt added per leg (the short-circuit witness lives in the
     # adaptive battery's promoted test, where the pick solves)
+    escapes: list[str] = []
     for r in gate["records"]:
         on_n = sum(1 for e in r["on"]["events"]
                    if e["event_type"] == "mechanism_attempt")
@@ -627,8 +668,27 @@ def test_the_flip_reorders_observably(gate):
             and e["payload"].get("source") == "shipped"]
         _witness_lost = (
             _shipped == ["policy_baseline_v2"] and off_n < on_n)
-        assert on_n <= off_n + 1 or _witness_lost, \
-            f"{r['case']}: the declined jump cost more than itself"
+        # RR43-31 (RF-887): the old `or _witness_lost` ABSORBED the
+        # bound — any off_n < on_n under the shipped-v2 emission made
+        # the escape true (the reviewer's probe: 0 of 3600 integer
+        # pairs fail). The tight bound is now UNCONDITIONAL for the
+        # premise-holding legs, and the escape is asserted SEPARATELY
+        # as its own bounded, census-visible contract: the on leg's
+        # fallthrough may pass each CONSIDERED mechanism at most once
+        # past the off leg's solve.
+        if _witness_lost:
+            _universe = len({
+                e["payload"].get("mechanism")
+                for e in r["on"]["events"]
+                if e["event_type"] == "mechanism_considered"})
+            assert on_n - off_n <= max(_universe, 1), (
+                f"{r['case']}: the witness fallthrough cost "
+                f"{on_n - off_n} attempts over the off leg's "
+                f"{off_n} (universe {_universe})")
+            escapes.append(r["case"])
+        else:
+            assert on_n <= off_n + 1, \
+                f"{r['case']}: the declined jump cost more than itself"
 
 
 def test_v1_disagreement_events_exist(gate):
@@ -703,8 +763,17 @@ def test_routing_overhead_small(gate):
             if e["event_type"] == "policy_v1_load"
             and e["payload"].get("source") == "shipped"]
         _v2_off = _shipped == ["policy_baseline_v2"]
-        assert added <= ROUTING_EVENT_CLASSES or _v2_off, \
-            f"{r['case']}: unexpected event classes {added}"
+        # RR43-31 (RF-887): the old `or _v2_off` reduced to `or True`
+        # on the shipped emission. The DIFF is now asserted
+        # unconditionally against the vocabulary PLUS exactly the
+        # NAMED cascade classes the v2 inversion legitimately adds
+        # (the faster OFF arm never reaches them) — a rogue class
+        # fails in EITHER mode.
+        _allowed = ROUTING_EVENT_CLASSES | (
+            _V2_INVERSION_CASCADE_CLASSES if _v2_off else frozenset())
+        assert added <= _allowed, \
+            f"{r['case']}: unexpected event classes " \
+            f"{sorted(added - _allowed)}"
 
 
 def test_the_suite_produces_a_usable_policy_dataset(gate):
@@ -789,10 +858,11 @@ def test_the_integration_slice_census(gate):
     # the honest absences, asserted as census facts
     assert totals["stop_decision"] == 0, \
         "the bounded flows never hit a stop-class site"
-    assert totals["routing_fallback"] >= 1 \
-        or True  # posture-dependent: v0's generic tier does
-    # not jump (the M10-5 doctrine) — the forced-choice test
-    # is the fallback's dedicated witness
+    # RR43-31 (RF-893): the fourth `or True` deleted — v0's generic
+    # tier does not jump (the M10-5 doctrine), so routing_fallback is
+    # EXPECTEDLY ABSENT here; test_the_forced_choice_falls_back_journaled
+    # is the fallback's dedicated witness (a defused >= 1 pinned
+    # nothing while reading like one)
     # one summary per session THAT HAS a cache — the three
     # planner-rescued legs never touch the obligations digest
     # (no cache created, no event), consistent with the
@@ -805,3 +875,23 @@ def test_the_integration_slice_census(gate):
     assert totals["cache_stats"] == 0, \
         "the retired digest cache must emit no summaries"
     assert totals["session_started"] == len(CASES)
+
+
+def test_criterion1_reads_the_result_trees(gate):
+    """RR43-29 (RF-883, guards-drive-outcomes): the old criterion
+    compared `main^{tree}` — a ref the candidate rebase NEVER writes
+    (the resolved result lives at report.candidate_oid in the scratch
+    repo), so it stayed green under divergent accepted content. The
+    records must carry exactly the report's candidate_oid: the fold
+    above then fails on any real accepted-result divergence."""
+    for r in gate["records"]:
+        for leg in ("on", "off"):
+            rep = r[leg]["rep"]
+            assert r[leg]["tree"] == _result_tree(
+                rep, r[leg]["repo"]), (
+                r["case"], leg, "the record's tree must BE the result "
+                "tree, never the untouched main ref")
+            if not rep.escalated:
+                assert r[leg]["tree"], (
+                    r["case"], leg, "an accepted leg must carry a "
+                    "result tree")

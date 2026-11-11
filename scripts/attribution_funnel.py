@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -37,6 +38,14 @@ from pathlib import Path
 #: family (arms/beam/rungs) is first-class since S30-12: a beam
 #: conversion is a DETERMINISTIC-RESCUE attribution — neither model
 #: variance nor drift — and the paired comparison must split it.
+#: RR43-49: a RESULT-pattern event name (the vocabulary pin's own
+#: classes) — an unknown name matching this stages into the quarantine
+#: bucket instead of vanishing.
+_RESULT_NAME_RE = re.compile(
+    r"_(?:applied|declined|rescued|engaged|injected|retargeted|"
+    r"succeeded|error|failed_revalidation|revalidation_error)$")
+
+
 _FUNNEL_EVENTS = {
     "tests_started", "tests_finished", "compiler_authority_override",
     "causal_validation", "causal_authority_override", "causal_gate_continue",
@@ -122,6 +131,12 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
         "unit_variants": {"injected": [], "freeze_declined": []},
         "typed_plan": {"engaged": [], "applied": [], "declined": []},
         "rung_events": [],
+        # RR43-49: the NAMED quarantine — an event whose name carries
+        # a result pattern but is unknown to the vocabulary (an
+        # alias-forwarded decline, an f-string-derived rung name, a
+        # new mechanism) stages HERE instead of silently unstaged (the
+        # funnel went blind to new mechanisms' events three times).
+        "quarantine": [],
         "candidate_changed": False,
         "terminal_stage": "",
         "terminal_reason": "",
@@ -306,6 +321,13 @@ def build_funnel(case_id: str, events: list[dict]) -> dict:
                     {"event": et,
                      "head": (p.get("reason") or p.get("line")
                               or p.get("cmd") or "")})
+            elif _RESULT_NAME_RE.search(et):
+                # RR43-49: the quarantine bucket — visible, bounded
+                # (the census reads it as "the vocabulary owes a
+                # ruling on this name"), never a silent drop.
+                if len(fun["quarantine"]) < 32:
+                    fun["quarantine"].append(
+                        {"event": et, "seq": seq})
         # a re-gate is any tests_finished AFTER a repair round began
         if (et == "tests_finished" and fun["model_repair"]["rounds"]
                 and not p.get("passed")):
