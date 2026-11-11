@@ -379,9 +379,15 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     for name in ("rebase-merge", "rebase-apply"):
         r = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--git-path", name],
-            capture_output=True, text=True, timeout=30,
-            errors="replace")  # RR43-36 (RF-881)
-        rel = r.stdout.strip() if r.returncode == 0 else ""
+            capture_output=True, timeout=30)
+        # RR45-10 (RF-881's round-trip form — the family's THIRD seat;
+        # RR44-10 fixed the two with teeth): path-valued output is
+        # fsdecoded on BYTES, never replace-mangled — the mangled rel
+        # never .exists() and a hostile-path repo mid-rebase could
+        # never be auto-attributed/aborted (conservative refusal; the
+        # family annotation claimed more than landed).
+        rel = (os.fsdecode(r.stdout).strip()
+               if r.returncode == 0 else "")
         if not rel:
             continue
         p = Path(rel) if Path(rel).is_absolute() else repo / rel

@@ -2579,18 +2579,23 @@ def _decl_attributes(line: str) -> "list[str]":
     ``...("default"))`` — a malformed declaration the gate then
     rejected: conservative, but a wasted revalidation and tried-mark,
     the exact class the rider targets)."""
+    # RR45-09 (RF-904's rider, house law 8): the paren walk runs over
+    # the MASKED line — an unbalanced paren inside an attribute STRING
+    # (section("foo(") / alias("foo)")) shifted depth: the attribute
+    # silently DROPPED or truncated into a malformed declaration.
+    masked = _mask_strings_and_comments(line, "cpp")
     attrs: list[str] = []
-    i = line.find("__attribute__")
+    i = masked.find("__attribute__")
     while i >= 0:
-        j = line.find("(", i)
+        j = masked.find("(", i)
         if j < 0:
             break
         depth = 0
         k = j
-        while k < len(line):
-            if line[k] == "(":
+        while k < len(masked):
+            if masked[k] == "(":
                 depth += 1
-            elif line[k] == ")":
+            elif masked[k] == ")":
                 depth -= 1
                 if depth == 0:
                     break
@@ -2624,7 +2629,12 @@ def _pp_continuation(masked_lines: "list[str]", idx: int,
             return True
         j -= 1
         steps += 1
-    return True
+    # RR45-12: the BOF exit — a chain that reaches top-of-file without
+    # ever finding a #-line has NO directive root (probed: ["int a; \\",
+    # "int b;"] read True and the matcher declined a genuine prototype —
+    # a lost repair). Only the cap exhaustion keeps the conservative
+    # True (a 64+-line chain is one giant macro).
+    return steps >= cap
 
 
 def _decl_def_signature_repair(

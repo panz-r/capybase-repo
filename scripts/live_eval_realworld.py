@@ -3435,7 +3435,20 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                     # failure reads sig=[]) and, for the oracle leg, the
                     # first-party location class. The oracle-dead arm's
                     # inputs, captured at the leg's own output.
-                    probes[name]["cc_keys"] = _cc_error_keys(out)[:60]
+                    # RR45-11/15 (RF-920, the cut-consumer sweep): the
+                    # FULL key set is computed ONCE — the [:60] cut was
+                    # display in its old life but now feeds TWO PROOFS
+                    # (the oracle-dead containment and, via the errors
+                    # alias, _oracle_exempt_pairs' calibration
+                    # exemption list): >60 distinct keys with divergence
+                    # past the sorted boundary misrouted rows to
+                    # INFRA_LOST (probed with real gcc keys — 70 keys,
+                    # the 10 oracle-only past the cut: containment True
+                    # under the cut, False on the full set) and dropped
+                    # oracle-only tail keys from the exemption list (a
+                    # lost repair, one consumer further). Display-only
+                    # consumers apply their own bound.
+                    probes[name]["cc_keys"] = _cc_error_keys(out)
                     if name == "oracle" and proc.returncode != 0:
                         probes[name]["errors"] = probes[name]["cc_keys"]
                         probes[name]["first_party"] = (

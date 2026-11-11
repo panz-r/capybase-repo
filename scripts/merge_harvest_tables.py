@@ -35,7 +35,22 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
 
-    rows = {r["id"]: r for r in _load(args.base)}
+    # RR45-14 (RF-919, the verdict-guard table-scope law): the
+    # verdict-less belt covers EVERY input table — the base channel is
+    # the same shape (a prior results export or a prior merged table:
+    # CaseResult.verdict defaults to ""), and the base load's no-check
+    # dict-build let a verdict-less base row enter the census and the
+    # denominator unfiltered (probed: 1/2 = 50.0% where the law scores
+    # 1/1; the blank verdict key fell out of ORDER into the stray-
+    # verdict block, rc=0 — a silently poisoned rate riding the merged
+    # table written to disk).
+    base_verdictless = 0
+    rows = {}
+    for r in _load(args.base):
+        if not bool(r.get("verdict")):
+            base_verdictless += 1
+            continue
+        rows[r["id"]] = r
     changed: Counter = Counter()
     identical = 0
     verdictless = 0
@@ -80,6 +95,8 @@ def main() -> int:
     print(f"merged rows: {total} (identical re-runs: {identical})")
     if verdictless:
         print(f"  (verdict-less layer rows skipped: {verdictless})")
+    if base_verdictless:
+        print(f"  (verdict-less BASE rows skipped: {base_verdictless})")
     print("verdict changes:")
     for ch, n in sorted(changed.items(), key=lambda kv: -kv[1]):
         print(f"  {ch:34s} {n:4d}")
