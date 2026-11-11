@@ -274,8 +274,21 @@ def test_fingerprint_carries_the_semantics_component():
 
 def test_scoring_tail_memo_requires_the_oracle_leg():
     """The S28-268 synthesized write gates on res.oracle_builds being
-    FALSE (pinned at the condition level — an escalated row whose
-    oracle BUILDS is an honest resolver failure and must never poison
-    the memo)."""
+    FALSE. RR45-06: the OLD source grep was satisfied by the literal's
+    OTHER occurrence (the S28-144 oracle_equivalent flag, 6k lines
+    away) — deleting the memo gate's conjunct (the exact S30-186
+    regression that poisoned 14 memo kills) stayed green. The pin now
+    anchors the MEMO GATE'S OWN If-node by AST: the write gate is the
+    only If whose test names BOTH _ERA_PRESCREEN and oracle_builds."""
+    import ast
     src = Path(_M.__file__).read_text()
-    assert "res.oracle_builds is False" in src
+    tree = ast.parse(src)
+    gates = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If):
+            t = ast.unparse(node.test)
+            if "_ERA_PRESCREEN" in t and "oracle_builds" in t:
+                gates.append(t)
+    assert len(gates) == 1, (
+        f"expected exactly one era-memo write gate; found {len(gates)}")
+    assert "res.oracle_builds is False" in gates[0]
