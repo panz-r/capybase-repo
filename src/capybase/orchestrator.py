@@ -11172,12 +11172,30 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     test_ok = True
                 else:
                     result.escalated = True
-                    result.reason = (
-                        "pre-continue tests failed"
-                        if self.config.tests.required
-                        else "compiler authority: pre-continue build failed with "
-                             "errors attributed to a merged file"
-                    )
+                    if self.config.tests.required:
+                        result.reason = "pre-continue tests failed"
+                    elif getattr(self,
+                                 "_last_tests_compiler_indictment", False):
+                        result.reason = (
+                            "compiler authority: pre-continue build failed "
+                            "with errors attributed to a merged file")
+                    else:
+                        # R50-IC2 (the reason/evidence agreement): the
+                        # old STATIC text claimed "attributed to a
+                        # merged file" on every fall-through —
+                        # duckdb-0122 escalated with an EMPTY
+                        # attributed list on its own row (all six
+                        # rounds declined attribution:
+                        # file_absent_or_no_markers) while the reason
+                        # asserted the opposite. The reason now names
+                        # the class the evidence supports: an
+                        # UNATTRIBUTED build failure the repair ladder
+                        # (micro-CEGIS, causal, context-fault,
+                        # stall-frame) declined to fix.
+                        result.reason = (
+                            "pre-continue build failed with UNATTRIBUTED "
+                            "errors (no merged file blamed; the repair "
+                            "ladder declined)")
                     break
             # RP14: the ACCEPTED replays feed the flywheel — the
             # acceptance is 'the step did not escalate', not 'the
@@ -29693,6 +29711,8 @@ attach_brief_advisory(prompt, _brief, _window)
             | {d.path for d in roots if d.path})
         _initial_snapshot = self._snapshot_candidate_state(_initial_paths)
         _causal_applied_files: set[str] = set()
+        # R50-IC1: the unowned files that already used their ONE chance
+        _causal_unowned_tried: set[str] = set()
 
         def _restore_initial_if_applied() -> None:
             # guarded: a decline BEFORE any apply restores nothing (the
@@ -29994,6 +30014,38 @@ attach_brief_advisory(prompt, _brief, _window)
                         step_index=self.step)
                     _restore_initial_if_applied()
                     return False
+                # R50-IC1 (THE CHURN GUARD): an unowned file gets ONE
+                # chance. The p38 golden is the design law — the causal
+                # loop's whole job includes repairing an unowned includer
+                # a merged rename broke (caller.py, a REAL diagnostic,
+                # one edit, re-gate clean). duckdb-0122 is the disease —
+                # the symbol-rename runn rewrote src/parser/parser.cpp
+                # (an unowned sibling whose error the harness's OWN
+                # phase2 classifier had already marked environmental)
+                # SIX times, churning GetTokenizer -> get_tokenizer ->
+                # GetTokenizer with zero root progress (the R43-0127
+                # disease): each round's guess stayed fingerprint-novel
+                # while the roots never moved. A SECOND plan touching a
+                # file whose first chance already failed the re-gate is
+                # rejected whole (P57's doctrine) — one unowned edit is
+                # a repair, a second is a churn.
+                _owned_paths = set(self._step_merged_paths(result))
+                _unowned = sorted({
+                    a.file for a in plan.operations
+                    if a.file not in _owned_paths})
+                _churned = [f for f in _unowned
+                            if f in _causal_unowned_tried]
+                if _churned:
+                    self.journal.emit(
+                        "causal_repair_plan_rejected",
+                        {"round": state.rounds + 1,
+                         "reasons": [f"unowned_path_churn: {f}" for f in
+                                     _churned[:3]],
+                         "unowned": _churned[:5]},
+                        step_index=self.step)
+                    _restore_initial_if_applied()
+                    return False
+                _causal_unowned_tried.update(_unowned)
                 projected = dict(cand_texts)
                 for a in applications:
                     projected[a.file] = a.new_text
