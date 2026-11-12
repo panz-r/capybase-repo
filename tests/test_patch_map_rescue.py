@@ -284,7 +284,8 @@ def test_multi_conflict_series_records_the_rescued_commit(tmp_path):
     git(repo, "commit", "-qm", "feat: c -> C2")
     first = git(repo, "rev-parse", "HEAD").stdout.strip()
     # commit 2: rewrites e — main ALSO rewrites e (differently): a value
-    # conflict the transport must refuse (target_diverged)
+    # conflict the transport must refuse (one_sided_boundary —
+    # the boundary edit is one-sided; RR47-42's probed reason)
     (repo / "f.py").write_text("a\nb\nC2\nd\nE2\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "feat: e -> E2")
@@ -323,8 +324,12 @@ def test_multi_conflict_series_records_the_rescued_commit(tmp_path):
                    for e in skipped)
     # commit 2: the honest skip, then the resolver
     assert [e["payload"]["commit"] for e in skipped] == [second]
-    assert skipped[0]["payload"]["reason"] in ("target_diverged",
-                                               "one_sided_boundary")
+    # RR47-42: the LIVE refusal reason, probed byte-exact — the
+    # fixture's own comment named target_diverged, but this shape
+    # (main deleted line b; the topic's commit-2 edit rides a
+    # one-sided boundary) mints one_sided_boundary; the
+    # disjunction's target_diverged leg was dead in this fixture
+    assert skipped[0]["payload"]["reason"] == "one_sided_boundary"
     # only commit 2 drew candidates (1 draw + the repair loop's possible
     # retry — per-unit counts vary; the transportable commit drew NONE,
     # which the rescued/skip ordering above pins)

@@ -35,8 +35,20 @@ from pathlib import Path
 
 
 def _load_results(path: str) -> list[dict]:
+    # RR47-38 (RF-928): a foreign shape used to fail OPEN (silent []
+    # — nothing distinguished "no PASS rows" from "wrong file").
+    # The named refusal: an unrecognized shape names the file and
+    # exits non-zero; a bare list passes as-is.
+    import sys as _sys
     rows = json.loads(Path(path).read_text())
-    return rows if isinstance(rows, list) else rows.get("results", rows.get("rows", []))
+    if isinstance(rows, list):
+        return rows
+    if isinstance(rows, dict) and ("results" in rows or "rows" in rows):
+        return rows.get("results") or rows.get("rows") or []
+    print(f"[intake] unrecognized results shape in {path}: "
+          f"{type(rows).__name__} without results/rows keys",
+          file=_sys.stderr)
+    raise SystemExit(2)
 
 
 def _find_journal(flights: Path, case_id: str, session_id: str) -> Path | None:
@@ -59,6 +71,7 @@ def _census_case(journal: Path) -> dict:
     endgame: Counter = Counter()
     validation_reused = 0
     tests_open: dict[str, list[float]] = {}
+    _malformed_events = 0  # RR47-38: named skips
     # RR41-29 (RF-862): the shared physical-line reader
     from capybase.journal import journal_lines
     for line in (journal_lines(journal) or []):
@@ -77,13 +90,19 @@ def _census_case(journal: Path) -> dict:
         elif t == "tests_started":
             cmd = str(p.get("command") or "")
             if "--build" in cmd or "make" in cmd:
-                tests_open.setdefault(str(p.get("label")), []).append(_parse_ts(e["timestamp"]))
+                tests_open.setdefault(str(p.get("label")), []).append(_parse_ts(e.get("timestamp")) if e.get("timestamp") is not None else None)
         elif t == "tests_finished":
             starts = tests_open.get(str(p.get("label")))
-            if starts:
-                dur = _parse_ts(e["timestamp"]) - starts.pop(0)
+            _end_ts = e.get("timestamp")
+            if starts and _end_ts is not None and starts[0] is not None:
+                dur = _parse_ts(_end_ts) - starts.pop(0)
                 test_builds.append({"label": p.get("label"), "duration_s": dur,
                                     "passed": p.get("passed"), "rc": p.get("returncode")})
+            elif starts:
+                # RR47-38: the malformed pair is skipped COUNTED, not a
+                # KeyError killing the whole census
+                starts.pop(0)
+                _malformed_events += 1
         elif t in ("wholesale_winner_floor", "side_collapse_probe",
                    "deletion_respect_swap_probe", "majority_side_rescue",
                    "f1_tier2_side_build_declined", "phase2_build_fallback_full"):
@@ -146,11 +165,12 @@ def main() -> int:
     out_rows.sort(key=lambda c: -c["wall"])
 
     n = len(out_rows)
+    print(f"population: {n} rows (journals missing: {missing}; "
+          f"malformed events: {_malformed_events})")
     if n:
         walls = [c["wall"] for c in out_rows]
         builds = [c["build_seconds"] for c in out_rows]
         shares = [c["build_share"] for c in out_rows if c["build_share"] is not None]
-        print(f"population: {n} rows (journals missing: {missing})")
         print(f"wall s:      sum={sum(walls):.0f}  median={statistics.median(walls):.0f}  max={max(walls):.0f}")
         print(f"build s:     sum={sum(builds):.0f}  median={statistics.median(builds):.0f}  max={max(builds):.0f}"
               f"  share-of-wall median={statistics.median(shares):.0%}  max={max(shares):.0%}")

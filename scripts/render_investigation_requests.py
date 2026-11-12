@@ -47,10 +47,17 @@ def marker_blocks(marker_text: str):
     out, i = [], 0
     while i < len(lines):
         if lines[i].startswith("<<<<<<<"):
-            j = next(x for x in range(i + 1, len(lines))
-                     if lines[x].startswith("======="))
-            k = next(x for x in range(j + 1, len(lines))
-                     if lines[x].startswith(">>>>>>>"))
+            # RR47-37: a truncated marker block raised bare
+            # StopIteration — the named error instead
+            try:
+                j = next(x for x in range(i + 1, len(lines))
+                         if lines[x].startswith("======="))
+                k = next(x for x in range(j + 1, len(lines))
+                         if lines[x].startswith(">>>>>>>"))
+            except StopIteration:
+                raise ValueError(
+                    f"truncated marker block at line {i} — no "
+                    f"=======/>>>>>>> partner") from None
             out.append((lines[i + 1:j], lines[j + 1:k],
                         lines[max(0, i - 3):i], i))
             i = k + 1
@@ -103,12 +110,17 @@ def assert_no_merge_ref(repo: Path, merge_sha: str) -> None:
     # cat-file -e is the existence check: rev-parse --verify accepts
     # any well-formed full sha WITHOUT requiring the object to exist
     r = subprocess.run(["git", "-C", str(repo), "cat-file", "-e",
-                        merge_sha], capture_output=True)
+                        merge_sha], capture_output=True, timeout=60)
     if r.returncode != 0:
         return  # object not even present (flattened tar extract)
-    anc = subprocess.run(["git", "-C", str(repo), "branch", "-a",
-                          "--contains", merge_sha],
-                         capture_output=True, text=True)
+    # RR47-37: `branch -a --contains` sees BRANCHES only — a TAG
+    # reaching the merge passed the guard (probed by the round). The
+    # canonical belt is for-each-ref --contains (every ref class);
+    # both calls timeouted now.
+    anc = subprocess.run(["git", "-C", str(repo), "for-each-ref",
+                          "--contains", merge_sha,
+                          "--format=%(refname)"],
+                         capture_output=True, text=True, timeout=60)
     assert not anc.stdout.strip(), (
         f"oracle leak: refs reach the merge commit: {anc.stdout!r}")
 
@@ -176,7 +188,13 @@ def render(case_id: str, mode: str, out_dir: Path) -> dict:
             "replayed_head": rep[0].strip() if rep else "",
             "bodies": rec.bodies,
         })
-    (out_dir / f"{case_id}-{mode}.json").write_text(json.dumps(result, indent=1))
+    # RR47-37: atomic (tmp+rename) — a mid-render crash used to leave
+    # the PRIOR run's exhibit on disk wearing the same name
+    import os as _os_r
+    _dst = out_dir / f"{case_id}-{mode}.json"
+    _tmp = _dst.with_suffix(".json.tmp")
+    _tmp.write_text(json.dumps(result, indent=1))
+    _os_r.replace(_tmp, _dst)
     return result
 
 

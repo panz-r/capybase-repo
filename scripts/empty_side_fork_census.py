@@ -36,12 +36,22 @@ def _merge_file_diff3(cur: str, base: str, rep: str) -> str | None:
         d = Path(td)
         for name, text in (("c", cur), ("b", base), ("r", rep)):
             (d / name).write_text(text, encoding="utf-8")
-        out = subprocess.run(
-            ["git", "merge-file", "--diff3", "-p",
-             "-L", "current", "-L", "base", "-L", "replayed",
-             str(d / "c"), str(d / "b"), str(d / "r")],
-            capture_output=True, text=True)
-        if out.returncode < 0:  # >0 = conflict count (expected)
+        # RR47-40 (RF-938): the production twin's TWO belts — the
+        # 30s timeout and the stdout guard (rc>0 WITH stdout parses;
+        # a usage/internal error rides rc 129/255 with EMPTY stdout —
+        # the old copy folded those into the "conflict count" arm and
+        # misattributed them as "not conflicted")
+        try:
+            out = subprocess.run(
+                ["git", "merge-file", "--diff3", "-p",
+                 "-L", "current", "-L", "base", "-L", "replayed",
+                 str(d / "c"), str(d / "b"), str(d / "r")],
+                capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            continue
+        if out.returncode < 0 or (out.returncode > 0
+                                  and not out.stdout.strip()):
+            continue  # usage/internal error — not a conflict count
             return None
         return out.stdout
 
@@ -157,8 +167,14 @@ def main() -> int:
                             (0.9, 1.01))})
         by_ds = Counter(r["dataset"] for r in forks)
         print("datasets:", dict(by_ds.most_common(10)))
-        out = Path("/tmp/s31-fork-census.json")
-        out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+        # RR47-40: flag-configured + atomic (the fixed /tmp path was
+        # clobber-prone and non-atomic)
+        import os as _os_f
+        out = Path(os.environ.get("CAPYBASE_FORK_CENSUS_OUT",
+                                  "/tmp/s31-fork-census.json"))
+        _tmp_f = out.with_suffix(".json.tmp")
+        _tmp_f.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+        _os_f.replace(_tmp_f, out)
         print(f"rows -> {out}")
     # the near-miss bands for context: shapes the gate excludes
     near = [r for r in rows if not r["fork"]

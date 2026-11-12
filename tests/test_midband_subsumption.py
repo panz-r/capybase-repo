@@ -242,7 +242,21 @@ def test_adjudicate_garbage_json_is_keep():
 class _FakeGit:
     def __init__(self, stages: dict[int, str]):
         self._stages = stages
-        self.repo = "/tmp/fake-repo"
+        # RR47-41 (RR46-18's class): a real per-process empty repo —
+        # the old "/tmp/fake-repo" literal flowed into REAL
+        # `git -C /tmp/fake-repo` subprocesses via the advisory
+        # gather_winner_tree (portability/collision; failures were
+        # swallowed, no assertion depended on them)
+        import subprocess as _sp
+        import tempfile as _tf
+        global _FAKE_REPO
+        try:
+            _FAKE_REPO
+        except NameError:
+            _FAKE_REPO = _tf.mkdtemp(prefix="midband-fake-")
+            _sp.run(["git", "-C", _FAKE_REPO, "init", "-q", "-b", "main"],
+                    capture_output=True)
+        self.repo = _FAKE_REPO
 
     def read_stage_blob(self, path: str, stage: int) -> bytes:
         if stage not in self._stages:
@@ -477,10 +491,23 @@ def test_floor_respects_flag_off():
 def test_floor_declines_unbalanced_winner():
     # Never floor to a side that can't even pass brace balance — the one
     # sanity check the fast path's full verification would have caught.
-    orch = _wiring_orchestrator(_KeepEngine())
+    # RR47-41 (RF-936, the round's probed control shape): the unbalanced
+    # text is now the STAGE blob — the wiring's _FakeGit stages stayed
+    # mid-band, the floor preferred the stages, and the decline fired
+    # at the BAND gate before the brace guard was ever reached
+    # (probed: guard neutered to always-True -> still None; the test
+    # could not fail if the guard were deleted).
     bad_cur = _CUR_W + "\nint unbalanced(int x {;\n"
+    orch = _wiring_orchestrator(_KeepEngine(), _BASE_W, bad_cur, _REP_W)
     units = _units(1, base=_BASE_W, cur=bad_cur, rep=_REP_W)
     assert orch._wholesale_winner_floor("f.c", "c", units, buffer=_REP_W) is None
+    # the balanced control FIRES through the same wiring (the guard is
+    # the only difference)
+    orch_ok = _wiring_orchestrator(_KeepEngine(), _BASE_W, _CUR_W, _REP_W)
+    units_ok = _units(1, base=_BASE_W, cur=_CUR_W, rep=_REP_W)
+    fired = orch_ok._wholesale_winner_floor(
+        "f.c", "c", units_ok, buffer=_REP_W)
+    assert fired is not None, "the balanced control must FIRE"
 
 
 def test_floor_uses_merge_stages_not_unit_sides():

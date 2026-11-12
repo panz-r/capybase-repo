@@ -39,19 +39,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from capybase.merge_intent import full_file_context  # noqa: E402
 
 
-def _token_jaccard(a: str, b: str) -> float:
-    """The eval harness's similarity metric (live_eval_realworld._token_jaccard).
-
-    Duplicated here so the calibration measures the SAME quantity the PASS
-    verdict uses."""
-
-    def toks(t: str) -> set[str]:
-        return set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+", t))
-
-    ta, tb = toks(a), toks(b)
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / len(ta | tb)
+# RR47-35 (RF-938, the single-source-twin law): this was a COPY whose
+# only drift belt was a docstring asserting IDENTITY with the PASS
+# verdict's metric — and it had already drifted THREE ways (regex
+# tokenization vs whitespace-split; either-empty -> 0.0 vs both-empty
+# -> 1.0; probed by the round on the exact near-verbatim shape the
+# band census exists for: 1.0000 vs 0.8571 — the committed P6
+# conclusion was derived from the wrong quantity). The twin is
+# IMPORTED now; a drift here is impossible by construction.
+from live_eval_realworld import _token_jaccard  # noqa: E402
 
 
 def _side_churn_split(base: str, side: str) -> tuple[int, int]:
@@ -70,19 +66,24 @@ def _side_churn_split(base: str, side: str) -> tuple[int, int]:
 
 
 def _diff_shape(a: str, b: str) -> tuple[int, int]:
-    """(hunk_count, changed_lines) of the unified diff a→b."""
+    """(hunk_count, changed_lines) of the unified diff a→b.
+
+    RR47-35: the old prefix test (``startswith(("---", ...))``)
+    SWALLOWED deleted lines whose content begins '--' (they render
+    '---...' like the file header) — the P6 concentration gate read
+    the undercount. The file headers are skipped BY POSITION (the
+    first two lines; a prefix cannot distinguish them), '@@' counts
+    hunks, every +/- line counts (in_hunk was dead — deleted)."""
     hunks = changed = 0
-    in_hunk = False
-    for ln in difflib.unified_diff(
-            a.splitlines(), b.splitlines(), lineterm="", n=0):
-        if ln.startswith(("---", "+++", "@@", "--- ")):
-            if ln.startswith("@@"):
-                hunks += 1
-                in_hunk = False
+    for idx, ln in enumerate(difflib.unified_diff(
+            a.splitlines(), b.splitlines(), lineterm="", n=0)):
+        if idx < 2:
+            continue          # the ---/+++ file headers
+        if ln.startswith("@@"):
+            hunks += 1
             continue
         if ln[:1] in ("+", "-"):
             changed += 1
-            in_hunk = True
     return hunks, changed
 
 

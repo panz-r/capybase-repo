@@ -49,6 +49,13 @@ def _glob_one(pattern, base):
 
 def main():
     results = _load_json(RESULTS)
+    # RR47-39 (law-5 count-and-name): five silent skip classes used to
+    # drop cases behind an "Aggregate (N convergence cases)" header
+    # that mislabeled SURVIVORS as the population — every skip is
+    # counted and named now.
+    skips: dict[str, int] = {}
+    def _skip(cls: str) -> None:
+        skips[cls] = skips.get(cls, 0) + 1
     # Find all convergence cases that had preservation_heuristic in their risk reasons.
     rows = []
     for entry in results:
@@ -61,6 +68,7 @@ def main():
                 session_dir = sd
                 break
         if not session_dir:
+            _skip("no session dir")
             continue
         # Check if preservation_heuristic fired.
         has_pres = False
@@ -73,17 +81,20 @@ def main():
                     has_pres = True
                     break
         if not has_pres:
+            _skip("no preservation_heuristic event")
             continue
 
         # Load the case data + the model's candidate.
         case_path = Path(f"extracted-testdata/realworld/{case_id}.json")
         if not case_path.exists():
+            _skip("case json missing")
             continue
         case = _load_json(case_path)
 
         # Find the model's first response (the candidate that triggered preservation).
         resp_dir = session_dir / "responses"
         if not resp_dir.is_dir():
+            _skip("no responses dir")
             continue
         resps = sorted(resp_dir.glob("*.txt"))
         resolved_text = ""
@@ -97,6 +108,7 @@ def main():
             except Exception:
                 continue
         if not resolved_text:
+            _skip("no parseable response")
             continue
 
         # Determine which side was copied.
@@ -137,11 +149,6 @@ def main():
 
         # Run the new change-accounting.
         base_text = case.get("base") or ""
-        if copied_side == "current":
-            other_cur, other_rep = case.get("current") or "", case.get("replayed") or ""
-        else:
-            other_cur, other_rep = case.get("replayed") or "", case.get("current") or ""
-
         missing = derive_missing_obligations(base_text, case.get("current") or "",
                                              case.get("replayed") or "", copied_text)
         deferred = derive_deferred_comments(base_text, case.get("current") or "",
@@ -190,7 +197,9 @@ def main():
         by_result[pres] += 1
         by_predicted[pred.split(" (")[0]] += 1
 
-    print(f"\n=== Aggregate ({len(rows)} convergence cases) ===")
+    print(f"\n=== Aggregate ({len(rows)} of {len(results)} convergence "
+          f"candidates survived; skips: "
+          f"{dict(sorted(skips.items())) or 'none'} ===")
     print("By preservation result:")
     for k, v in by_result.most_common():
         print(f"  {k:20s} {v}")

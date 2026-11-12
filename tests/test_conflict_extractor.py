@@ -504,8 +504,11 @@ def test_rr15_25_absent_worktree_classifies_via_stage_blobs(tmp_path):
     ex.git = GitBackend(repo)
     assert ex._is_text_path("f.txt") is True
     # control: a genuinely binary stage blob still declines
+    # (RR47-42: the announced assert targeted the ABSENT path — the
+    # staged g.bin was never read; the real control asserted now)
     (repo / "g.bin").write_bytes(b"\x00\x01\x02bin")
-    st = g("add", "g.bin")
+    g("add", "g.bin")
+    assert ex._is_text_path("g.bin") is False
     assert ex._is_text_path("nonexistent-absent.txt") is False
 
 

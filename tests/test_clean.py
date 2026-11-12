@@ -17,10 +17,27 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import os
+
 import pytest
 
 from capybase.cleanup import clean_capybase_state
 from capybase.git_backend import GitBackend
+
+
+@pytest.fixture(autouse=True)
+def _sweep_worktree_scratch():
+    """RR47-42: test_clean's five mkdtemp worktrees relied on the
+    behavior-under-test for their OWN teardown — a failing clean left
+    the capybase-* dir in /tmp. The autouse sweep owns teardown now
+    (idempotent when the behavior cleaned up)."""
+    import glob
+    import shutil
+    import tempfile
+    yield
+    for d in glob.glob(os.path.join(tempfile.gettempdir(),
+                                    "capybase-*")):
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def _repo(tmp_path: Path) -> Path:

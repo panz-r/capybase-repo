@@ -436,7 +436,9 @@ def test_journal_nan_wall_degrades_to_unknown(tmp_path):
     # None + the cost-weight refusal) — superseded by the producer's
     # fix, exactly as the recorded residual intended.
     ts = rep["trained_snapshot"]
-    assert ts["nonfinite_costs"] >= 1
+    # RR47-42: exact count — the fixture holds exactly ONE poisoned
+    # row; >= 1 admitted an over-counting counter
+    assert ts["nonfinite_costs"] == 1
     # the born-clean artifact: train_snapshot directly (the report
     # nests the audit only) — docs_union (its only row carried the
     # NaN wall) has no entry; the healthy mechanism's p90 is honest
@@ -444,7 +446,7 @@ def test_journal_nan_wall_degrades_to_unknown(tmp_path):
     snap, _audit = _ts([tmp_path])
     assert "docs_union" not in snap["mechanisms"]
     assert snap["mechanisms"]["list_union"]["p90_wall_ms"] == 7
-    assert _audit["trained_nonfinite_costs"] >= 1
+    assert _audit["trained_nonfinite_costs"] == 1  # RR47-42
     rendered = render_report(rep)
     assert "NaN" not in rendered and "Infinity" not in rendered
     json.loads(rendered, parse_constant=lambda s: (_ for _ in

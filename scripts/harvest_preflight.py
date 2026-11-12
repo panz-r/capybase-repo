@@ -39,9 +39,13 @@ def check_tmp_space(min_gb: float = TMP_MIN_FREE_GB) -> dict:
 
 def check_tmp_inodes(
         min_free: int = TMP_MIN_FREE_INODES) -> dict:
-    r = subprocess.run(["df", "-i", "/tmp"],
-                       capture_output=True, text=True,
-                       timeout=15)
+    try:
+        r = subprocess.run(["df", "-i", "/tmp"],
+                           capture_output=True, text=True,
+                           timeout=15)
+    except subprocess.TimeoutExpired:
+        return {"check": "tmp_inodes", "pass": False,
+                "error": "df -i timed out"}
     try:
         free = int(r.stdout.splitlines()[1].split()[3])
     except (IndexError, ValueError):
@@ -52,9 +56,11 @@ def check_tmp_inodes(
 
 
 def check_corpus(corpus_dir) -> dict:
-    from corpus_manifest import (
-        build_corpus_manifest, manifest_stamp)
+    # RR47-36: the import sat OUTSIDE the try — an ImportError (a
+    # broken install) escaped the named-refusal contract
     try:
+        from corpus_manifest import (
+            build_corpus_manifest, manifest_stamp)
         m = build_corpus_manifest(corpus_dir, "v2")
     except (ValueError, OSError) as exc:
         # S30-128b: OSError too — an unreadable case file is the
@@ -74,8 +80,8 @@ def check_provider(provider: str, config_dir=None) -> dict:
     probe (the AGENTS law; the sprint-18 false diagnosis).
     config_dir: an explicit config root (the ambient resolution
     by default; tests sandbox it)."""
-    from capybase.provider_config import resolve_provider
     try:
+        from capybase.provider_config import resolve_provider
         rp = resolve_provider(provider=provider,
                               config_dir=config_dir)
     except Exception as exc:  # noqa: BLE001 — the named refusal
@@ -91,12 +97,24 @@ def check_provider(provider: str, config_dir=None) -> dict:
 
 
 def check_toolchain() -> dict:
+    # RR47-36 (RF-928, the named-refusal law): a genuinely ABSENT tool
+    # raised FileNotFoundError — a raw traceback BEFORE any check line
+    # printed, no refusal, no --json snapshot (probed with a poisoned
+    # PATH; the "absent" arm was dead for the actual absent case).
+    # The absent tool IS the recorded value; the timeout is named too.
     versions = {}
     for tool in ("git", "gcc", "g++", "cargo", "rustc",
                  "ccache"):
-        r = subprocess.run([tool, "--version"],
-                           capture_output=True, text=True,
-                           timeout=15)
+        try:
+            r = subprocess.run([tool, "--version"],
+                               capture_output=True, text=True,
+                               timeout=15)
+        except FileNotFoundError:
+            versions[tool] = "absent"
+            continue
+        except subprocess.TimeoutExpired:
+            versions[tool] = "unresponsive"
+            continue
         versions[tool] = (r.stdout.splitlines()[0].strip()
                           if r.returncode == 0 and r.stdout
                           else "absent")
