@@ -136,6 +136,37 @@ deferred until more of it accumulates.
 `scripts/calibrate_near_verbatim.py`, 674 cases, the eval's own token
 jaccard:
 
+**RE-DERIVATION (2026-11-12, RR47-35's metric fix — the figures below
+were computed with a DRIFTED copy of the metric: regex tokenization
+instead of whitespace-split, either-empty→0.0 instead of
+both-empty→1.0; the copy inflated similarity — probed 1.0000 vs
+0.8571 on the exact near-verbatim shape. The tool now imports the
+PASS verdict's own function verbatim. Re-run on the CURRENT corpus
+(1571 cases — grown from 674; shares, not counts, are the comparison
+basis, and even those confound corpus growth with the metric fix):**
+
+- ≥0.99 to one side: **76.1%** (was 81.6%) — the band SHRANK under
+  the honest metric; ≥0.95: 92.2%.
+- Woven (both <0.95): **7.8%** (was 4.2%) — nearly double.
+- Churn still does not separate the ≥0.95 band: wholesale 638 / mid
+  452 / symmetric 358.
+- Concentration: of the 1196-member ≥0.99 band, 676 verbatim + 283
+  concentrated (≤2 hunks, ≤20 lines) — 237 non-verbatim band members
+  are NOT concentrated, and the sharpest exhibits are j_best = 1.000
+  with thousands of changed lines (duckdb-0062: 15 hunks, 6613
+  changed lines at j=1.000 — the whitespace-token SET is identical
+  while the text differs massively: reordering/repetition are
+  invisible to set-jaccard at ANY cutoff).
+- Deletion-carveout premise: 57 pure-deletion-side cases (3.6%);
+  oracle ≈ other side **59.6%** (was 56%) — the premise and the
+  unit-level-truth census requirement stand unchanged.
+
+**Q4 verdict RE-AFFIRMED, strengthened: no special fast-path on
+jaccard** — the honest metric widens the woven class, the band still
+carries j=1.000-large-residual members, and any future path needs
+exactly the concentration filter + compiler gate + adjudication the
+original verdict named. The original figures follow as history:**
+
 - 81.6% of oracles are ≥0.99 to one side, but "woven" (both <0.95) is
   only 4.2% — jaccard saturates on large files; the near-verbatim band
   does NOT separate one-side-plus-a-thread from dominated woven merges.
