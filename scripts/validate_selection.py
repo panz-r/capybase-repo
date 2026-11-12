@@ -98,9 +98,102 @@ def oracle_builds_full(repo: Path, case) -> tuple[str | None, str]:
     return None, "probe undecidable"
 
 
+def tree_builds_at_all(repo: Path, case, crate_source) -> tuple[str | None, str]:
+    """R54-IC1: does the TREE build under ANY resolution text?
+
+    TRIAL-R54's duckdb-history-0149: the screen's seats ask only "does
+    the ORACLE TEXT compile (its own TU)?" — the cheap seat is decisive
+    on compile_commands datasets and never even reaches the full seat,
+    and BOTH seats are oracle-text-scoped. The runtime's three-text
+    toolchain probe asks the tree question BEFORE the session (all three
+    texts fail the full gate identically, first-party, in non-conflict
+    TUs → tree_unbuildable → INFRA_LOST, the resolver never consulted),
+    so the class costs 56s at runtime but a whole trial slot — the case
+    screened "ok 7.4s" and burned 1/15 of R54. This seat reuses the
+    RUN's own probe verbatim (single-sourced, the IC16 precedent): the
+    drop fires only on the probe's POSITIVE tree_unbuildable; a None
+    probe (no gate), a skipped probe (prepare loop), or walled legs
+    (rc=None disarms the arm by construction) read INCONCLUSIVE and the
+    case is kept — the screen's honesty contract, never a blind drop.
+    C-family only: the runtime's oracle-dead arm is C-family by law
+    (rust's era class rides toolchain_dead, a different verdict), so a
+    rust tree probe could never drop here and is not run.
+
+    THE COLD-TREE ENVELOPE (the live smokes' law — three runs, three
+    lessons): the runtime's probe legs ride warm corpus worktrees
+    (~16s/leg); the screen's temp tree is COLD, and a cold build of a
+    big tree cannot finish inside the runtime's 600s/900s walls — the
+    walled leg reads rc=None, the arm disarms BY LAW (undecidable is
+    not dead), and the seat keeps a tree it could have convicted
+    (duckdb-0149 armed: legs current=None oracle=2 replayed=2 serial;
+    current=2 oracle=None replayed=None after only the run wall was
+    raised — the PHASE wall swallowed the cold legs mid-build). The
+    screen is a ONE-SHOT build verifier with no model session and no
+    majority repeats to bound, so the seat carries its own envelope:
+    CAPYBASE_SCREEN_TREE_RUN_WALL / CAPYBASE_SCREEN_TREE_PHASE_WALL
+    (defaults 1800s/5400s) raise the probe's walls for THIS call only,
+    restored after. An explicit CAPYBASE_TOOLCHAIN_PROBE_* env pin
+    keeps absolute precedence (the operator pinned the runtime's walls;
+    the screen respects the pin), and the parallel-build invitation
+    stands: CAPYBASE_BUILD_JOBS for the screen's one-shot (the serial
+    law is a model-session OOM law, not a build-correctness law).
+    """
+    import os
+    import live_eval_realworld as _lerw
+    from live_eval_realworld import _toolchain_era_probe
+
+    def _screen_wall(env_pin: str, screen_env: str, default: int) -> int:
+        if env_pin in os.environ:  # the operator's runtime pin wins
+            return int(os.environ[env_pin])
+        return max(default, int(os.environ.get(screen_env, str(default))))
+
+    _walls = (
+        _screen_wall("CAPYBASE_TOOLCHAIN_PROBE_RUN_WALL",
+                     "CAPYBASE_SCREEN_TREE_RUN_WALL", 1800),
+        _screen_wall("CAPYBASE_TOOLCHAIN_PROBE_PHASE_WALL",
+                     "CAPYBASE_SCREEN_TREE_PHASE_WALL", 5400),
+    )
+    _saved_walls = (_lerw._TOOLCHAIN_PROBE_RUN_WALL,
+                    _lerw._TOOLCHAIN_PROBE_PHASE_WALL)
+    _lerw._TOOLCHAIN_PROBE_RUN_WALL, \
+        _lerw._TOOLCHAIN_PROBE_PHASE_WALL = _walls
+    try:
+        probe = _toolchain_era_probe(
+            repo, case, has_crate=crate_source is not None)
+    except Exception as exc:  # noqa: BLE001 — the screen never crashes
+        return None, f"probe error: {type(exc).__name__}"
+    finally:
+        _lerw._TOOLCHAIN_PROBE_RUN_WALL, \
+            _lerw._TOOLCHAIN_PROBE_PHASE_WALL = _saved_walls
+    if probe is None:
+        return None, "no usable gate"
+    if probe.get("skipped"):
+        return None, f"probe skipped: {probe.get('skipped')}"
+    if probe.get("tree_unbuildable"):
+        keys = "; ".join(probe.get("unbuildable_keys") or [])[:100]
+        return ("tree_unbuildable",
+                keys or "all three texts fail the gate identically "
+                        "(first-party, non-conflict TUs)")
+    _legs = ", ".join(
+        f"{k}={p.get('rc')}"
+        + (f" [{' '.join((p.get('cc_keys') or [])[:2])}]"
+           if p.get("cc_keys") else "")
+        for k, p in sorted((probe.get("probes") or {}).items()))
+    if _legs and all(
+            p.get("rc") == 0
+            for p in (probe.get("probes") or {}).values()):
+        return "ok", "all three texts build"
+    # the decline names its legs (rc None = walled — undecidable, kept;
+    # mixed rcs = content-dependent failures, the case still runs)
+    return "ok", (f"tree kept: probe declined the unbuildable class "
+                  f"(legs {_legs})" if _legs else
+                  "tree kept: probe declined the unbuildable class")
+
+
 def probe(case, *, series: bool | None = None,
           oracle_build: bool = False,
-          oracle_build_full: bool = False) -> tuple[str, str]:
+          oracle_build_full: bool = False,
+          tree_build: bool = False) -> tuple[str, str]:
     """('ok' | 'no_conflict' | 'error', detail).
 
     THE REVIEW CATCH: the probe must MIRROR the run's materialization —
@@ -118,10 +211,11 @@ def probe(case, *, series: bool | None = None,
         with tempfile.TemporaryDirectory(prefix="selval-") as td:
             repo = Path(td) / "r"
             repo.mkdir()
+            _crate = _crate_source_for(case)
             try:
                 _materialize_case(
                     case, repo,
-                    crate_source=_crate_source_for(case))
+                    crate_source=_crate)
             except _NoConflictError as exc:
                 return "no_conflict", str(exc)[:120]
             except Exception as exc:  # noqa: BLE001 — the probe's class
@@ -136,11 +230,27 @@ def probe(case, *, series: bool | None = None,
             if (b is None and oracle_build_full
                     and getattr(case, "language", "") in ("c", "cpp", "c++")):
                 b, detail = oracle_builds_full(repo, case)
+            if b is not None and b != "ok":
+                return "oracle_unbuildable", detail
+            # R54-IC1: the tree question — an oracle text that compiles
+            # (or a skipped oracle check) still says NOTHING about the
+            # full gate's tree health. Only a case the screen would
+            # otherwise KEEP pays the three-probe cost (a dropping case
+            # already dropped); C-family only (the runtime arm's law).
+            _tree_detail = ""
+            if (tree_build and b in (None, "ok")
+                    and getattr(case, "language", "")
+                    in ("c", "cpp", "c++")):
+                t, tdetail = tree_builds_at_all(repo, case, _crate)
+                if t == "tree_unbuildable":
+                    return "tree_unbuildable", tdetail
+                if t == "ok":
+                    _tree_detail = tdetail
             if b is None:
                 return "ok", f"oracle check skipped: {detail}"
-            if b == "ok":
-                return "ok", "oracle compiles at the stop"
-            return "oracle_unbuildable", detail
+            if _tree_detail:
+                return "ok", f"oracle compiles at the stop; {_tree_detail}"
+            return "ok", "oracle compiles at the stop"
     finally:
         if series is not None:
             if prev is None:
@@ -177,7 +287,46 @@ def main() -> int:
                          "materialization); widens the unjudgeable-stop "
                          "screen beyond compile_commands datasets "
                          "(TRIAL-R46 IC16: php/sqlite/redis-class trees)")
+    ap.add_argument("--tree-build", action="store_true",
+                    help="for C-family stops the screen would KEEP, run "
+                         "the RUN's own three-text toolchain probe and "
+                         "drop the oracle-dead tree class at selection "
+                         "(TRIAL-R54 IC1: duckdb-0149 screened 'oracle "
+                         "compiles' in 7.4s while the runtime's probe "
+                         "read the tree unbuildable in 48.1s — both "
+                         "oracle seats are text-scoped and never ask "
+                         "whether the TREE builds; such a case burns a "
+                         "trial slot to mint INFRA_LOST); implies "
+                         "--oracle-build (the layered-seat contract). "
+                         "The screen's tree is COLD: the seat carries "
+                         "its own one-shot walls (CAPYBASE_SCREEN_TREE_"
+                         "RUN_WALL/PHASE_WALL, 1800s/5400s — an "
+                         "explicit CAPYBASE_TOOLCHAIN_PROBE_* pin wins); "
+                         "arm CAPYBASE_BUILD_JOBS for the cold big-tree "
+                         "first leg or it walls serially")
     args = ap.parse_args()
+    if args.tree_build and not args.oracle_build:
+        # the layered-seat contract: the tree seat asks its question
+        # about stops the screen would KEEP — the keep/drop context
+        # only exists under the oracle path, so the flag implies its
+        # parent rather than running dark (the IC16 precedent's shape)
+        args.oracle_build = True
+
+    # R54-IC1 (the arming banner): every screen to date ran with the
+    # series flag UNARMED while the trials ran ARMED — the screen's
+    # trees carried the merge-tree baseline (the human's fixups
+    # PRESENT) where the runs' armed fallback strips them (S30-233's
+    # pre-merge baseline), so "oracle compiles at the stop" answered a
+    # question the run never asks (TRIAL-R54's duckdb-0149: screen ok
+    # on the unarmed tree, runtime INFRA_LOST on the armed one). The
+    # screen still inherits the env by contract; it now SAYS which
+    # arming it is mirroring so a mismatched invocation is visible.
+    import os as _os
+    _armed = bool(_os.environ.get("CAPYBASE_SERIES_MATERIALIZATION"))
+    if args.series is None:
+        print(f"[arming] series materialization: "
+              f"{'ARMED (env)' if _armed else 'unarmed (env unset)'}"
+              f" — pass --series to mirror an armed run")
 
     ids = [ln.strip() for ln
            in Path(args.selection).read_text().splitlines() if ln.strip()]
@@ -195,11 +344,13 @@ def main() -> int:
         verdict, detail = probe(
             cases[i], series=args.series,
             oracle_build=args.oracle_build,
-            oracle_build_full=args.oracle_build_full)
+            oracle_build_full=args.oracle_build_full,
+            tree_build=args.tree_build)
         dt = time.monotonic() - t0
         mark = {"ok": "OK ", "no_conflict": "DROP",
                 "error": "DROP",
-                "oracle_unbuildable": "DROP"}[verdict]
+                "oracle_unbuildable": "DROP",
+                "tree_unbuildable": "DROP"}[verdict]
         print(f"  {mark} {i:42s} {dt:5.1f}s {verdict}"
               + (f" — {detail}" if detail else ""))
         if verdict == "ok":
@@ -207,7 +358,8 @@ def main() -> int:
         else:
             dropped.append((i, verdict, detail))
     print(f"\n{len(ok)} ok, {len(dropped)} dropped "
-          f"(no_conflict/error — the SAFE_SKIP class, pre-filtered)")
+          f"(no_conflict/error — the SAFE_SKIP class, pre-filtered; "
+          f"oracle/tree_unbuildable — the unjudgeable-stop class)")
     if args.rewrite:
         Path(args.rewrite).write_text("\n".join(ok) + "\n")
         print(f"validated selection -> {args.rewrite}")
