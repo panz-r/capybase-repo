@@ -73,3 +73,95 @@ def test_phase2_timeout_probe_needs_no_state_machine():
     bs = BuildStateTracker()
     for name in _REMOVED_API:
         assert not hasattr(bs, name), name
+
+
+# --- R53-IC2: the add_add consult's confidence bar -------------------------
+
+def _add_add_drive(monkeypatch, tmp_path, choice, probabilities):
+    """The consult through the real seat: canned decision outcome,
+    the RR30 family's world/orch/stash harness."""
+    from types import SimpleNamespace as _NS
+    from tests.test_composition_guard_r31 import _orch
+    from tests.test_r35_f1 import STRUCTURAL, _add_add_world, _stash
+    import capybase.decisions as _dec
+    from capybase.composition_guard import add_add_consult
+    unit, cand = _add_add_world()
+    orch = _orch(tmp_path, "r53ic2")
+    orch.config.features.add_add_consult = True
+    _stash(orch)
+
+    def _fake_ask(client, question, unit_key=None):
+        return _NS(ok=True, answer=_NS(choice=choice,
+                                       probabilities=probabilities))
+    monkeypatch.setattr(_dec, "ask_question", _fake_ask)
+    return add_add_consult(orch, "new.py", [(unit, cand)], STRUCTURAL)
+
+
+def test_r53_ic2_coin_flip_take_declines(monkeypatch, tmp_path):
+    """THE R53 DRIVER (cython-0110): the seat chose take_current_file
+    at p=0.5086 — a coin flip — and the wholesale take dropped the
+    loser's construction (loser-preservation .23 vs the human's both-
+    sides merge; NEAR_MATCH .853). Below the bar the take declines to
+    the default path, exactly like prusaslier-0044's abstention."""
+    out, kind, payload = _add_add_drive(
+        monkeypatch, tmp_path, "take_current_file",
+        {"take_current_file": 0.5086, "take_replayed_file": 0.4023,
+         "NONE_OF_THE_ABOVE": 0.0891})
+    assert out is None and kind == "add_add_consult_declined"
+    assert payload["action"] == "kept_structural_low_confidence"
+    assert payload["take_probability"] == 0.5086
+
+
+def test_r53_ic2_confident_take_still_takes(monkeypatch, tmp_path):
+    """A supermajority choice keeps the wholesale take — the bar
+    guards coin flips, not the seat's authority (the corpus census:
+    add/add is a one-side take in ~92% of cases)."""
+    from tests.test_r35_f1 import STRUCTURAL
+    out, kind, payload = _add_add_drive(
+        monkeypatch, tmp_path, "take_current_file",
+        {"take_current_file": 0.84, "take_replayed_file": 0.10,
+         "NONE_OF_THE_ABOVE": 0.06})
+    assert out is not None and out != STRUCTURAL or payload[
+        "action"] == "wholesale_current"
+    assert kind == "add_add_file_taken"
+
+
+def test_r53_ic2_bar_edge_and_no_probabilities_law(monkeypatch, tmp_path):
+    """At-or-above the bar takes (>= 0.60); probabilities=None keeps
+    the choice-governs law (RR30-28's control — the client sent no
+    confidence signal, none is invented)."""
+    from tests.test_r35_f1 import STRUCTURAL
+    out, kind, _ = _add_add_drive(
+        monkeypatch, tmp_path, "take_replayed_file",
+        {"take_replayed_file": 0.60, "take_current_file": 0.30,
+         "NONE_OF_THE_ABOVE": 0.10})
+    assert kind == "add_add_file_taken"
+    out2, kind2, payload2 = _add_add_drive(
+        monkeypatch, tmp_path, "take_replayed_file", None)
+    assert kind2 == "add_add_file_taken"
+    assert payload2["action"] == "wholesale_replayed"
+
+
+def test_r53_ic2_probability_wall_is_finite():
+    """RF-723's law at the new seat (the RR36 census caught the bare
+    float() at the gate): the decision model's probability record is
+    not first-party — a "nan" take-probability must wall to 0.0 and
+    DECLINE (NaN < bar compares False; the coin-flip take would have
+    sailed through as 'confident' — the _safe_conf disease)."""
+    from capybase.numeric import finite_float
+    assert finite_float("nan", default=0.0) == 0.0
+    assert finite_float(None, default=0.0) == 0.0
+    assert finite_float("junk", default=0.0) == 0.0
+    assert finite_float(True, default=0.0) == 0.0
+    assert finite_float(0.84) == 0.84
+
+
+def test_r53_ic2_nan_probability_declines_the_take(monkeypatch, tmp_path):
+    """The nan arm through the real seat: choice names a side, the
+    probability is nan — the bar reads 0.0 and declines."""
+    out, kind, payload = _add_add_drive(
+        monkeypatch, tmp_path, "take_current_file",
+        {"take_current_file": float("nan")})
+    assert out is None and kind == "add_add_consult_declined"
+    assert payload["action"] == "kept_structural_low_confidence"
+    assert payload["take_probability"] == 0.0

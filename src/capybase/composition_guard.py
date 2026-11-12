@@ -34,6 +34,14 @@ from capybase.merge_intent import FULL_FILE_DOMINANCE_FRACTION
 _DOMINANCE_FRACTION = FULL_FILE_DOMINANCE_FRACTION
 _LOSSY_BAR = 0.5
 
+#: R53-IC2: a wholesale add/add take needs at least this much of the
+#: decision mass — below it the choice is a coin flip between the two
+#: constructions (TRIAL-R53's cython-0110 took one at 0.5086 and
+#: dropped the loser's content the human merge kept; the same trial's
+#: prusaslier-0044 declined a flat distribution and passed on the
+#: default path). At-or-above takes; below declines to the default.
+_ADD_ADD_TAKE_CONFIDENCE_BAR = 0.60
+
 
 def scaffold_floor_bars(accepted) -> tuple[float | None, bool]:
     """(floor_bar, context_merge) — the floor's bar taxonomy.
@@ -569,6 +577,33 @@ def add_add_consult(orch, path, accepted, buffer):
         if payload.get("choice") == opt:
             wholesale = (sides.get(s) or "").strip() and sides.get(s)
             if wholesale and wholesale != buffer:
+                # R53-IC2 (TRIAL-R53's cython-0110): a wholesale take
+                # is DESTRUCTIVE (the other construction is discarded)
+                # — it needs a confident choice, not a coin flip. The
+                # probed harm: the consult took take_current_file at
+                # p=0.5086 on an add/add test file; the human merge
+                # kept BOTH sides (loser-preservation 0.23, NEAR_MATCH
+                # .853). The contrast evidence in the same trial:
+                # prusaslier-0044's consult read a flat distribution,
+                # the seat DECLINED (NONE_OF_THE_ABOVE), the default
+                # path ran — PASS. Below the bar the take declines to
+                # the default path exactly like an abstention.
+                # probabilities=None keeps the choice-governs law (the
+                # client sent no confidence signal to check).
+                _probs = payload.get("probabilities") or None
+                if _probs is not None:
+                    # RF-723's law (the RR36 census caught this seat at
+                    # the gate): _probs is the DECISION MODEL's record,
+                    # not first-party — a "nan" probability would read
+                    # NaN < bar as False and sail through as confident
+                    # (the _safe_conf disease). finite_float walls it:
+                    # nan/junk -> 0.0 -> the coin-flip decline.
+                    from capybase.numeric import finite_float
+                    _p = finite_float(_probs.get(opt), default=0.0)
+                    if _p < _ADD_ADD_TAKE_CONFIDENCE_BAR:
+                        payload["action"] = "kept_structural_low_confidence"
+                        payload["take_probability"] = round(_p, 4)
+                        return (None, "add_add_consult_declined", payload)
                 payload["action"] = f"wholesale_{s}"
                 return (wholesale, "add_add_file_taken", payload)
             payload["action"] = f"already_{s}"
