@@ -121,11 +121,20 @@ def main():
         if not resp_dir.is_dir():
             _skip("no responses dir")
             continue
-        resps = sorted(resp_dir.glob("*.txt"))
+        # RR48-23: the candidate is the BASE response of the first
+        # attempt — the writer's convention is {unit}.attempt{N}.txt
+        # for the base and .r{seq}.txt for repair rounds (journal.py
+        # :173/:183), and the old sorted glob let repair rounds sort
+        # BEFORE the base file ('r' < 't', probed), so "the first
+        # response" could be another round's
+        base_files = sorted(resp_dir.glob("*.attempt1.txt"))
+        if not base_files:
+            _skip("no base response file")
+            continue
         resolved_text = ""
-        for rp in resps:
+        for bf in base_files:
             try:
-                d = _load_json(rp)
+                d = _load_json(bf)
                 rt = (d.get("resolved_text") or "").strip()
                 if rt:
                     resolved_text = rt

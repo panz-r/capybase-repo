@@ -246,6 +246,17 @@ headers can't be compiled standalone without their includes), so CEGIS retries
 are pointless. But this means any header-file validation failure escalates
 immediately with no retry path.
 
+> **DISPOSITION UPDATE (RR48-35, round 48):** the cap described above is
+> GONE — `_unit_retry_budget` (`orchestrator.py`) returns **1** retry for
+> header paths (not 0), annotated for exactly this case: "nlohmann-0034's
+> correct resolution escalated when a header's first candidate was
+> risk-rejected and the informed second attempt never ran." Item 2 below
+> ("Allow 1 retry for header files — ~1 line") LANDED; do not re-propose.
+> (The companion "headers skip the per-unit gcc gate" claim still holds;
+> item 1's multi-brace rung also landed, conservatively —
+> `_try_deterministic_brace_repair` in `deterministic_rungs.py` — with
+> the 3-missing-brace shape noted as not proven covered.)
+
 **What would help:**
 - Allow 1 retry for header files (the whole-file build gate can still validate)
 - Better per-unit validation for headers (wrap in a synthetic TU for gcc)

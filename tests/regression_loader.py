@@ -90,6 +90,20 @@ def load_regression_cases() -> list[RegressionCase]:
             raise ValueError(
                 f"{f.name}: set expected_resolved OR expected_escalated, not both"
             )
+        # RR48-27: the vocabularies validated beside the required
+        # fields — a typo'd "determinstic" silently took the LLM path
+        # at the dispatch (the fixture's whole point inverted with no
+        # signal)
+        _via = d.get("expected_via")
+        if _via is not None and _via not in ("deterministic", "llm"):
+            raise ValueError(
+                f"{f.name}: expected_via {_via!r} not in the dispatch "
+                f"vocabulary (deterministic | llm)")
+        _ct = d.get("conflict_type", "UU")
+        if _ct not in ("UU", "AA", "DU", "UD", "AU", "UA"):
+            raise ValueError(
+                f"{f.name}: conflict_type {_ct!r} not a known git "
+                f"unmerged-stage class")
         cases.append(
             RegressionCase(
                 id=d.get("id", f.stem),

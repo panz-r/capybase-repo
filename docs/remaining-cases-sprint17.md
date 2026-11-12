@@ -104,6 +104,12 @@ Nine stale tests fixed; two were real bugs found underneath:
 - **tokio-0109/0110**: the cargo false-rejection is gone (abstain on
   unchecked baseline); both remain honest ESCALATEs in the repair path at
   sim 0.92/0.999 — capability limits, no longer gate victims.
+  *(RR48-36 attribution update: the "capability limits" reading above is
+  superseded — the rows were later shown contamination-shaped, then
+  re-read under D7 as un-passable-under-toolchain, and the class is now
+  codified as the `toolchain_dead` preflight (live_eval_realworld.py,
+  "the tokio-0109 class", S20.2). This sentence was the last place
+  carrying the old attribution.*
 - **C++ trio**: protobuf-0055/0065 (ORACLE_DIVERGENT ×3, sim 1.000/0.996)
   and fmt-0003 (ESCALATE ×3, sibling-splice) — all with `oracle_builds=True`:
   real micro-defects invisible to set-based similarity, correctly NOT

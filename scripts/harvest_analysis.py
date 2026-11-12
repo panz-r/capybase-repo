@@ -493,7 +493,11 @@ def classify_resolution_distance(row: dict, *,
     bounded unit without its id — the auditable layer carries what
     the reason omitted; the source is recorded, never blended."""
     verdict = str(row.get("verdict") or "?")
-    reason = str(row.get("reason") or "")
+    # RR48-15: the mint (_classify_terminal_reason) lowercases its
+    # input before every prefix match — the consumer didn't, so a
+    # mixed-case mint read ACTIONABLE at the work list. The
+    # normalization single-sources here.
+    reason = str(row.get("reason") or "").lower()
     out = {"distance": None, "status": "ACTIONABLE",
            "verdict": verdict, "reasons": [],
            "id": row.get("id"), "dataset": row.get("dataset")}

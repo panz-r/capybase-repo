@@ -84,9 +84,10 @@ def _prune_orphan_worktrees() -> int:
     itself now — a silent pass is how the dead call survived a review.
     """
     removed = 0
+    _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+    _inserted = _scripts not in sys.path
     try:
-        _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
-        if _scripts not in sys.path:
+        if _inserted:
             sys.path.insert(0, _scripts)
         from live_eval_scenarios import CLONES_NEW
         from corpus._realworld_cargo import cleanup_orphan_worktrees
@@ -104,6 +105,11 @@ def _prune_orphan_worktrees() -> int:
                     break
     except Exception as exc:  # noqa: BLE001 — pruning never blocks a run
         print(f"[prune] skipped: {type(exc).__name__}: {str(exc)[:120]}")
+    finally:
+        if _inserted:
+            # RR48-13: the insert is restored — sys.path[0] pollution
+            # across the corpus run
+            sys.path.remove(_scripts)
     return removed
 
 
@@ -146,6 +152,16 @@ def main() -> int:
         print("no session data present — export via "
               "scripts/export-session-testdata.py (corpus/README.md)")
         return 0
+    # RR48-26: the scenarios subset's own no-data posture — the other
+    # seats NAME their fetch-first refusal; this one was a bare green
+    # no-op ("corpus: 0 cases (scenarios)", exit 0, silent)
+    if subset == "scenarios":
+        from corpus.rebase_scenario_loader import SCENARIO_DIR
+        if not any(SCENARIO_DIR.glob("*.json")):
+            print("no scenario data present — mine via "
+                  "scripts/mine_rebase_scenarios.py (the clones must "
+                  "exist under the registry's roots)")
+            return 0
 
     from corpus import checks
     failures: list[tuple[str, str]] = []

@@ -116,16 +116,23 @@ These taxonomy cells are **not** covered and are tracked as future work:
   Rust repos. **Registered real-world sources** (in
   `scripts/fetch_mergeconflict_datasets.py` `DATASETS` + `realworld_loader.py`
   `_GIT_HISTORY_CLONE_SUBDIR`): `serde-history`, `sea-orm-history`,
-  `clap-history`, `tokio-history` (Rust), and `pydantic-history` (Python).
+  `clap-history`, `tokio-history` (Rust). (RR48-34: `pydantic-history`
+  dropped from this list — it has ZERO hits in fetch's `DATASETS`; it
+  survives only in the corpus mirror map
+  `corpus/rebase_scenario_loader.py`, the RR46-22 divergence — do not
+  re-advertise it here until it is actually registered in the fetch
+  script.)
   **Two mining modes**, both gitignored + clean-skip-when-empty (CI inert on a
   fresh clone): (1) **single-file** 3-way conflicts via
-  `fetch_mergeconflict_datasets.py` (mines one merge's conflicted file; what the
-  existing `test_realworld_conflicts.py` consumes); (2) **multi-commit rebase
+  `fetch_mergeconflict_datasets.py` (mines one merge's conflicted file;
+  consumed by the corpus package's checks — `corpus/checks.py` +
+  `corpus/realworld_loader.py`, driven by `corpus/run.py`); (2)
+  **multi-commit rebase
   scenarios** via `mine_rebase_scenarios.py` / `fetch_... --rebase-scenarios` —
   a source branch of N commits replayed onto a target with conflicts at specific
   steps, the data shape that exercises the history-aware mechanisms (conflict
-  chains, future probes, branch intent). Consumed by
-  `test_rebase_scenarios.py` via `rebase_scenario_loader.py`. Run
+  chains, future probes, branch intent). Consumed via
+  `corpus/rebase_scenario_loader.py` (`corpus/run.py scenarios`). Run
   `python scripts/fetch_mergeconflict_datasets.py --dataset <id>
   --rebase-scenarios` to clone+mine in one shot.
 - **Multi-commit real-world oracle**: mined scenarios assert *infrastructure
@@ -140,8 +147,11 @@ These taxonomy cells are **not** covered and are tracked as future work:
   `conflicting_derives`, but custom proc-macro bodies aren't).
 - **MIRI / property-based equivalence**: no UB detection or `proptest`
   semantic-equivalence checks (compile + test are the only oracles).
-- **`rustfmt --check` formatter gate**: not implemented; formatting is not a
-  verification dimension today.
+- **`rustfmt --check` formatter gate**: not implemented as a STYLE gate —
+  formatting is not a verification dimension today. (RR48-34: rustfmt DOES
+  play a verification role — it is the dependency-free PARSE floor when
+  cargo cannot compile, `_rust_parse_floor` in `verification.py`; the
+  "no verification role" reading of the old line was false.)
 
 ## Maintenance notes
 

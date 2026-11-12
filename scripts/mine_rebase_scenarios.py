@@ -603,6 +603,7 @@ def process(
              "php": (".php",)}
     ext = _EXTS.get(language)
     written = 0
+    _pending: list = []
     for scenario in mined:
         # Language filter on the conflict paths.
         if ext is not None and not any(s.path.endswith(ext) for s in scenario.conflict_steps):
@@ -620,13 +621,23 @@ def process(
             merge_oid=scenario.merge_oid,
             inner_merges_in_source=scenario.inner_merges_in_source,
         )
+        # RR48-13 (the disk-full tail): the write loop is TWO-PHASE —
+        # every tmp lands first, then every replace. A crash mid-loop
+        # used to leave a HALF-REPLACED dataset (some new, some
+        # missing — the clear already ran); now the tmp set is the
+        # only thing a crash can leave, and the next run's own clear
+        # sweeps it (a .tmp never parses as a scenario).
         out = SCENARIO_DIR / f"{scenario_id}.json"
         _tmp = out.with_suffix(".json.tmp")
         _tmp.write_text(json.dumps(full.to_dict(), ensure_ascii=False, indent=2))
+        _pending.append((scenario_id, _tmp, out,
+                         len(full.source_commits),
+                         len(full.conflict_steps)))
+        written += 1
+    for scenario_id, _tmp, out, n_commits, n_steps in _pending:
         _os.replace(_tmp, out)   # RR46-40: atomic — no torn scenario JSON
         _log.info("[wrote] %s (%d commits, %d conflict steps)",
-                  scenario_id, len(full.source_commits), len(full.conflict_steps))
-        written += 1
+                  scenario_id, n_commits, n_steps)
     _log.info("mined %s: %d scenarios", dataset.id, written)
     return written
 

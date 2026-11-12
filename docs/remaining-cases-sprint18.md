@@ -243,9 +243,13 @@ not a considered refusal — the small arm keeps the strict exclusion.
 
 ## Remaining after sprint 18
 
-- Live majority-of-3 validation batch (endpoint down): WS1 trio + PASS
-  controls (protobuf-0061/0067/0071, fmt-0002/0004/0006), axum-0017,
-  tokio-0037/0046, sea-orm-0027. Script: `/tmp/capybase-live/s18/run_ws1_val.sh`.
+- *(RR48-37: the old first bullet — "Live majority-of-3 validation
+  batch (endpoint down): WS1 trio + … axum-0017, tokio-0037/0046,
+  sea-orm-0027" — was deleted: it repeated the "endpoint down"
+  diagnosis the header above retracts as a measurement error (the
+  diagnosis AGENTS.md's model-endpoint law bans) and listed as
+  pending exactly the cases the outcomes table above reports
+  verdicts for.)*
 - The xfailed r10 span-intersection gap (mechanical_reapply anchor scoping).
 - The micro-patch's build re-verification is once-per-session
   (`_p2_build_checked`); if live runs show repaired-but-still-broken builds,

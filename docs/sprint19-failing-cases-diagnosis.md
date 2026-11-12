@@ -138,9 +138,14 @@ conservative accept (`orchestrator.py:13329-13331`). Post-fix, an outage
 escalates at resolution before any buffer exists, so the guard is never
 starved during outage windows. Residual: if resolution *succeeds* but the
 adjudication call *alone* dies, accept-on-null still ships.
-`_adjudicate_subsumption` (`orchestrator.py:13705-13757`) makes **one**
-`raw_complete` call with **no technical retry** — any exception → None →
-accept. The WS4 calibration chose accept-on-null to avoid false
+*(RR48-38 letter update: the original text here read "one `raw_complete`
+call with no technical retry" — stale since sprint-24 cycle-C: the
+adjudication is now self-consistency, 3 samples agreement-weighted, and
+a failure journals `midband_subsumption_adjudication_failed`.)*
+`_adjudicate_subsumption` (`orchestrator.py`) has **no technical retry
+ladder** — any RAISING transport call still aborts the adjudication
+wholesale → None → conservative accept (D6 never landed as designed).
+The WS4 calibration chose accept-on-null to avoid false
 escalations; that reasoning covers "no endpoint / unparseable", not
 "endpoint answered every other call this session and this one timed out".
 

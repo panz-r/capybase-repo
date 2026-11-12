@@ -155,8 +155,11 @@ Implemented in `scripts/live_eval_realworld.py`:
   tests-passing one-sided merge is WORKING) OR (leg 2, M12-5b/S30-243)
   both sides' preservation ≥ 0.50 (WORKING_PRESERVATION_MIN) AND the
   windowed scaffold share ≥ 0.70 (the scaffold bar's history 0.90 →
-  0.80 → 0.70, both earlier bars superseded). A row meeting neither
-  stays NEAR_MATCH/ORACLE_DIVERGENT.
+  0.80 → 0.70, both earlier bars superseded; RR48-28's carve-out: a
+  whole-file conflict has NO windowed scaffold to judge —
+  `scaffold_share=None` rides the floor's PASS side, so a 0.55-
+  preservation whole-file row clears leg 2 without meeting 0.70). A
+  row meeting neither stays NEAR_MATCH/ORACLE_DIVERGENT.
 - NEAR_MATCH keeps its meaning (sub-bar, not preservation-explained:
   defensible but imperfect). Summary reporting gains WORKING counts and a
   PASS+WORKING real-conflict rate.
