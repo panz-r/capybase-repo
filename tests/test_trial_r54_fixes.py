@@ -33,11 +33,25 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _load(name: str, rel: str):
+    """RR48-17: the exec'd module is POPPED from sys.modules in
+    finally — the six _r54_selval_* names and the CANONICAL
+    live_eval_realworld (any later import binds this instance instead
+    of the real one) never leak across the session."""
     import importlib.util
+    _canonical = rel.rsplit("/", 1)[-1][:-3]
+    _had = sys.modules.get(_canonical)
     spec = importlib.util.spec_from_file_location(name, REPO / rel)
     m = importlib.util.module_from_spec(spec)
     sys.modules[name] = m
-    spec.loader.exec_module(m)
+    sys.modules[_canonical] = m   # the exec may import siblings
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop(name, None)
+        if _had is None:
+            sys.modules.pop(_canonical, None)
+        else:
+            sys.modules[_canonical] = _had
     return m
 
 
@@ -339,8 +353,11 @@ def test_ic1_the_flag_wires_through_main(monkeypatch, tmp_path):
     out = tmp_path / "validated.txt"
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):
-        sys.argv = ["validate_selection.py", str(sel),
-                    "--rewrite", str(out), "--oracle-build", "--tree-build"]
+        # RR48-17: argv via monkeypatch (the direct assignment leaked
+        # pytest's argv mutation across the session)
+        monkeypatch.setattr(sys, "argv", [
+            "validate_selection.py", str(sel),
+            "--rewrite", str(out), "--oracle-build", "--tree-build"])
         rc = vs.main()
     assert rc == 0
     assert seen["tree_build"] is True

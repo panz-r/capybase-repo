@@ -289,7 +289,10 @@ def test_large_block_uses_hill_climbing_and_returns_union(monkeypatch):
     # full union, counting CONTENT lines (the blank separators ride)
     assert len([l for l in r.text.splitlines() if l.strip()]) == 16
     assert r.fitness > 0.6
-    assert calls["hill"] >= 1, calls
+    # RR48-14: both directions — hill engaged AND exhaustive declined
+    # by the threshold (a both-strategies routing regression passed
+    # the one-sided hill >= 1)
+    assert calls["hill"] >= 1 and calls["exhaustive"] == 0, calls
 
 
 def test_hill_climbing_is_reproducible_with_seed():
@@ -337,6 +340,20 @@ def test_stagnation_bounded_by_max_iterations_too():
     ours = "\n".join(f"o{i}" for i in range(8))
     theirs = "\n".join(f"t{i}" for i in range(8))
     # max_iterations=1 → at most one evaluation; must return promptly.
+    # RR48-14: the budget is a HARD CEILING, not just a hang guard —
+    # one evaluation cannot beat a generous budget's search on the
+    # same seed (budget monotonicity; the old assert was type-only)
+    from capybase.sbcr import _search_blocks
+    import random as _rand
+    _, fit_tiny = _search_blocks(
+        ours.splitlines(), theirs.splitlines(), floor=0.0,
+        max_iterations=1, stagnation_limit=10000, max_time=3.0,
+        rng=_rand.Random(1))
+    _, fit_wide = _search_blocks(
+        ours.splitlines(), theirs.splitlines(), floor=0.0,
+        max_iterations=500, stagnation_limit=10000, max_time=3.0,
+        rng=_rand.Random(1))
+    assert fit_wide >= fit_tiny, (fit_tiny, fit_wide)
     r = resolve_by_combination_search(
         _unit(ours, theirs), seed=1, max_iterations=1, stagnation_limit=10000
     )

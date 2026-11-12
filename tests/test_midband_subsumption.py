@@ -256,6 +256,15 @@ class _FakeGit:
             _FAKE_REPO = _tf.mkdtemp(prefix="midband-fake-")
             _sp.run(["git", "-C", _FAKE_REPO, "init", "-q", "-b", "main"],
                     capture_output=True)
+            # RR48-24: the per-process repo is swept at exit (one
+            # midband-fake-* dir leaked per test process, never
+            # cleaned — the audit accumulated 8)
+            import atexit as _ae
+
+            def _rm_fake():
+                import shutil as _sh
+                _sh.rmtree(_FAKE_REPO, ignore_errors=True)
+            _ae.register(_rm_fake)
         self.repo = _FAKE_REPO
 
     def read_stage_blob(self, path: str, stage: int) -> bytes:

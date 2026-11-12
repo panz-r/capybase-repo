@@ -27,6 +27,7 @@ from capybase.backward_feed import (
     MAPPABLE_EVOLUTION,
     _THE_ASK,
     admit_candidate,
+    admission_over_trajectory,
     derive_constraints,
     model_task_package,
     violated_constraints,
@@ -204,35 +205,33 @@ def test_an_unstamped_counterexample_never_packages(tmp_path):
 
 
 def test_admission_gates_the_explicit_replay(tmp_path):
-    """THE COMPOSITION GUARD: admission decides BEFORE the explicit
-    replay — the eliminated candidate never reaches
-    ExplicitReplayMode, the admitted one does."""
-    from capybase.explicit_replay import ExplicitReplayMode
+    """RR48-08 (RF-942): the old body was the test's own if-statement
+    (it never called replay on the eliminated arm — RR46-69's named
+    self-enacted tautology; ExplicitReplayMode has zero production
+    constructors). Driven through the MODULE'S OWN composed entry
+    point now (admission_over_trajectory — S30-112's registered
+    composition), asserting the real law: a trajectory that MAINTAINS
+    every constraint's entity admits; one that touches nothing
+    eliminates — the maintains-map evidence class decides."""
     plan, dmap, shas, ce, fabric = _series(tmp_path)
     constraints = derive_constraints(ce, dmap=dmap)
-
-    def _stages(realization):
-        return {
-            "patch_map_transport": lambda ctx: None,
-            "replay_planner": lambda ctx: None,
-            "deterministic_portfolio": lambda ctx: None,
-            "repair_or_model": lambda ctx: ctx.update(
-                {"realization": realization}),
-        }
-
-    mode = ExplicitReplayMode(
-        _stages("valid:keeps-foo-mappable"),
-        lambda r, c: r.startswith("valid:"))
-    admitted = admit_candidate(True, [])
-    eliminated = admit_candidate(
-        True, violated_constraints(constraints, {}))
-    replayed = []
-    if admitted.decision == ADMITTED:
-        replayed = mode.replay_segment(plan, 0, 0)
-    assert len(replayed) == 1 and replayed[0].locally_valid
-    # the eliminated candidate: no replay is even constructed
+    assert constraints, "the fixture minted no constraints"
+    # the trajectory's evidence: touched_files hold BARE paths, texts
+    # is keyed by bare path (RR-N-31's decomposition) — the fixture's
+    # file a.py touched, with the symbol's name word-matched in its
+    # text (both evidence classes supplied).
+    admitted = admission_over_trajectory(
+        ce, ["a.py"], texts={"a.py": "def foo(): return 1\n"},
+        local_verdict=True)
+    assert admitted.decision == ADMITTED, (
+        f"the maintaining trajectory eliminated: {admitted}")
+    assert admitted.locally_valid is True
+    # the eliminated arm: the trajectory touched NOTHING (every
+    # entity unmaintained — the path evidence absent)
+    eliminated = admission_over_trajectory(
+        ce, [], texts=None, local_verdict=True)
     assert eliminated.decision == ELIMINATED
-    assert eliminated.locally_valid is True   # never flipped
+    assert eliminated.locally_valid is True   # the gate never flips it
 
 
 def test_admission_over_trajectory_the_composition():

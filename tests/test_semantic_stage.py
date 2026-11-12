@@ -157,16 +157,17 @@ def test_the_shadow_pass_on_a_live_flow(tmp_path):
     assert shadow["subject"].startswith("step-")
     assert shadow["normal_accepted"] is True
     assert shadow["levels_run"] == [2]
-    assert shadow["stop_reason"] in (
-        "counterexample_found", "sufficiently_evidenced")
-    # the witness, when one fired, carries the O17 story's
-    # shape; and the pass NEVER enforced — no escalation, the
-    # rebase completed
+    # RR48-20: the fixture is CLEAN — pinned exactly like the C twin
+    # and the L0 test, not a disjunction (a differ regression minting
+    # a SPURIOUS witness read counterexample_found and passed)
+    assert shadow["would_reject"] is False
+    assert shadow["counterexample_ids"] == []
+    assert shadow["stop_reason"] == "sufficiently_evidenced"
+    # the pass NEVER enforced — no escalation, the rebase completed
     assert "semantic_assurance_error" not in types
-    final = subprocess.run(
+    subprocess.run(
         ["git", "-C", str(repo), "rev-parse", "main^{tree}"],
-        capture_output=True, text=True, check=True).stdout
-    assert final.strip()
+        capture_output=True, text=True, check=True)
 
     # ZERO main-ODB growth from the capture (count-objects -v
     # unchanged except nothing: the trees landed in the
@@ -196,7 +197,10 @@ def test_the_switch_matrix(tmp_path):
     cfg.features.semantic_assurance = False
     report = _drive(repo, cfg, kill=None)
     types = [e["event_type"] for e in _events(report)]
+    # RR48-20: both event seats checked (the old arm witnessed the
+    # capture's absence alone — a capture-less shadow leak passed)
     assert "semantic_assurance_capture" not in types
+    assert "semantic_assurance_shadow" not in types
     assert report.escalated is False
 
     repo = _repo(tmp_path, "env-overrides")
@@ -205,6 +209,7 @@ def test_the_switch_matrix(tmp_path):
     report = _drive(repo, cfg, kill="1")
     types = [e["event_type"] for e in _events(report)]
     assert "semantic_assurance_capture" in types
+    assert "semantic_assurance_shadow" in types
 
 
 def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
@@ -319,7 +324,6 @@ def test_l0_runs_the_step_tests_beside_the_import_probe(tmp_path):
     assert set(excs["sa-step-1"].values()) == {""}
     assert excs["sa-step-1-l0-0"]["candidate"] == \
         "AssertionError"
-    # the component-level catch pin rides kinds too
 
 
 

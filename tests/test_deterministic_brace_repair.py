@@ -660,6 +660,9 @@ def test_boundary_echo_strip_declines_on_unbalanced_result():
     unit = _unit(worktree=worktree, marker_span=(1, 5), uid="u:1")
     # Echo includes `fn outer() {` — but stripping it leaves an unbalanced file
     # because the candidate's own braces don't match the surrounding context.
+    # RR48-12: the candidate's shape is load-bearing — the paired-
+    # delimiter exception reads the trailing closer; anyone normalizing
+    # the fixture's line set re-trips which gate declines.
     cand = _cand("u:1", "fn outer() {\n    inner2()\n    closer();\n}")
     accepted = [(unit, cand)]
     # RR46-12: the decline leg ARMED. The safety gate is the production

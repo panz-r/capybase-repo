@@ -326,6 +326,9 @@ def test_guardrail_disabled_no_suppress():
     res = _verify(client, unit, cand, cfg=cfg)
     assert res.passed is False  # not suppressed
     assert res.features["verifier_guardrail_suppressed"] is False
+    # RR48-33: the guardrail-OFF single-call law — no flag/reassess
+    # second call when both toggles are off (exactly one critic consult)
+    assert len(client.calls) == 1, len(client.calls)
 
 
 def test_reflection_disabled_no_reassessment():
@@ -492,7 +495,9 @@ def test_model_candidates_still_reach_the_critic():
     cand.provenance = "plain_llm"
     client = _FakeClient([_VERDICT_DROPS_REPLAYED])
     res = _verify(client, unit, cand)
-    assert len(client.calls) >= 1, (
-        "an LLM candidate must still be judged by the critic")
-    # (the two-phase flag/reassess outcome is covered by the Phase 2/3 tests
-    # above; here we only assert the critic was actually reached)
+    # RR48-33: the exact count (the old >= 1 admitted the reassess
+    # machinery silently vanishing) — this fixture makes exactly two
+    # calls: the flag pass and the reassess
+    assert len(client.calls) == 2, (
+        "an LLM candidate must be judged by the critic (flag + "
+        "reassess)", len(client.calls))

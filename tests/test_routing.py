@@ -102,9 +102,14 @@ def test_one_sided_change_is_simple():
 
 
 def test_classification_carries_reasons():
-    """Every classification carries human-readable reasons for the band."""
+    """Every classification carries human-readable reasons for the band
+    (RR48-19: the reason's CONTENT, not mere presence — the default
+    unit is a both-sides-changed conflict and its audit trail must say
+    so)."""
     c = classify(_unit())
     assert c.reasons, "expected non-empty reasons for a medium conflict"
+    assert all(isinstance(r, str) and r for r in c.reasons), c.reasons
+    assert any("both sides changed" in r for r in c.reasons), c.reasons
 
 
 # ---------------------------------------------------------------------------
@@ -168,15 +173,24 @@ def test_orchestrator_disjoint_unit_uses_fast_path(repo):
     )
 
 
-def test_orchestrator_routing_disabled_unchanged(conflicted_repo):
+def test_orchestrator_routing_disabled_unchanged(conflicted_repo, monkeypatch):
     """When routing.enabled is False, behavior is unchanged (no classify call,
-    no difficulty_classified journal event). Sanity check for default-off."""
+    no difficulty_classified journal event). Sanity check for default-off.
+    RR48-19: both docstring claims are DRIVEN now — a journal spy proves
+    the event never rides (and that the spy itself saw the run's
+    events, so the absence isn't vacuous), and a bombed classify proves
+    the call never happens."""
     import json
 
     from capybase.config import Config
     from capybase.orchestrator import Orchestrator
     from tests.test_orchestrator import CyclingClient
     from capybase.resolution_engine import ResolutionEngine
+
+    def _bomb(*a, **k):
+        raise AssertionError("classify ran with routing disabled")
+    import capybase.classifier as _clf
+    monkeypatch.setattr(_clf, "classify", _bomb)
 
     repo = conflicted_repo["repo"]
     payload = json.dumps(
@@ -193,8 +207,24 @@ def test_orchestrator_routing_disabled_unchanged(conflicted_repo):
         cfg, repo=str(repo), resolution_engine=engine,
         out=lambda *_a, **_k: None,
     )
+    emitted = []
+    _orig_emit = orch.journal.emit
+
+    def _spy(evt, payload=None, **kw):
+        emitted.append(evt)
+        return _orig_emit(evt, payload, **kw)
+
+    orch.journal.emit = _spy
     result = orch.run()
     assert not result.escalated, result.reason
+    # the spy SAW the run (the absence below is measured, not vacuous).
+    # Coverage note: this unit resolves via the mechanism cascade
+    # (routing_dispatch → source_portfolio) before the LLM core where
+    # the classification seat lives — the bomb+spy witness the claim
+    # on every path this run actually crosses.
+    assert emitted, "the journal spy observed no events at all"
+    assert "difficulty_classified" not in emitted, \
+        [e for e in emitted if "difficult" in e]
 
 
 # ---------------------------------------------------------------------------
@@ -589,6 +619,8 @@ def test_samples_ceiling_runs_feedback_conditioned_retries(repo):
         f"expected 2 validated iterations, got {len(client.prompts)}")
     # Iteration 1 is the fresh resolve (no failure feedback); iteration 2
     # carries the validator failure (observed failure drives the spend).
-    assert "rejected" not in client.prompts[0].lower() or \
+    # RR48-19: `and`, not `or` — the old disjunction failed only when
+    # BOTH words appeared, admitting either half of the feedback alone
+    assert "rejected" not in client.prompts[0].lower() and \
         "previous" not in client.prompts[0].lower()
     assert "previous merge attempt" in client.prompts[1]

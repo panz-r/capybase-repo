@@ -272,7 +272,10 @@ def test_det_repair_defers_on_balanced_splice():
 
 def test_attribution_reads_preprocessor_detail_key():
     """_attribute_whole_file_failure reads the preprocessor_imbalance_line
-    detail key directly (not just the message regex)."""
+    detail key directly (not just the message regex). RR48-31: the old
+    fixture carried BOTH signals (the detail key AND an "at line 3"
+    message), so `idx == 0` survived a regex-only regression — the
+    message now carries NO line, the detail key is the only signal."""
     worktree = "\n".join([
         "<<<<<<<",            # 0
         "#ifdef X",           # 1
@@ -284,8 +287,12 @@ def test_attribution_reads_preprocessor_detail_key():
         ">>>>>>>",            # 7
     ])
     unit = _unit(worktree=worktree, marker_span=(0, 7), uid="u:1")
-    # Error at line 3 (1-based) is inside the unit's span [0,7].
-    failures = [_pp_failure(3)]
+    # Error at line 3 (1-based) is inside the unit's span [0,7]; the
+    # message names no line at all
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message="splice coherence: unbalanced preprocessor directives",
+        detail={"preprocessor_imbalance_line": 3})]
     idx = _attribute_whole_file_failure(failures, [unit])
     assert idx == 0
 
@@ -314,24 +321,25 @@ def test_attribution_returns_neg1_for_outside_span_preprocessor():
 
 def test_snippet_widens_to_enclosing_conditional():
     """For a preprocessor imbalance, the splice-context snippet widens to
-    include the enclosing #if/#endif region (not just ±5 lines)."""
-    # Build a spliced buffer where the #if is far before the error line.
-    lines = ["int header(void){return 0;}"]  # 1
-    lines += [""] * 10                        # 2-11 (padding beyond ±5)
-    lines += ["#ifdef X"]                     # 12  (the enclosing #if)
-    lines += ["int guarded(void){return 1;}"] # 13
-    lines += ["#endif"]                       # 14
+    include the enclosing #if/#endif region (not just ±5 lines).
+    RR48-30: the old fixture's #if sat INSIDE the ±5 window of the
+    error (12 vs 13) — the widening claim was undiscriminated; the
+    error line now sits ≥7 lines below the #if, outside any ±5 window
+    (mirroring the forward twin's #endif-beyond-±5 shape)."""
+    lines = ["int header(void){return 0;}"]  # 1  (the unit's candidate)
+    lines += ["#ifdef X"]                    # 2  (the enclosing #if)
+    lines += [""] * 9                        # 3-11 (error ≥7 below the #if)
+    lines += ["int guarded(void){return 1;}"]  # 12 (inside the conditional)
+    lines += ["#endif"]                      # 13
     worktree = "\n".join(lines)
     unit = _unit(worktree=worktree, marker_span=(0, 0), uid="u:1")
     cand = _cand("u:1", lines[0])
     accepted = [(unit, cand)]
-    # Pretend the imbalance is at line 13 (inside the conditional).
-    failures = [_pp_failure(13)]
+    # the imbalance at line 12: a ±5 window is lines [7,17] — it does
+    # NOT include the #if at line 2; only the widening reaches it
+    failures = [_pp_failure(12)]
     snippet = _splice_context_snippet(failures, worktree, accepted)
     assert snippet != ""
-    # The widening must reach back to the #ifdef (line 12), which a ±5 window
-    # from line 13 would NOT include (12 is within ±5 here, so also check it
-    # includes the directive explicitly).
     assert "#ifdef X" in snippet
 
 

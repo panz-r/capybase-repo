@@ -546,13 +546,15 @@ def test_nothing_called_for_means_nothing_ran(world):
 def test_harness_prepare_retries_once_the_submodules_land(world, monkeypatch):
     """The harness seat: a FAILED prepare whose output demands submodules
     gets them and re-runs; the row diag records the rounds; a prepare
-    failure that demands nothing returns the original result untouched."""
-    sys.path.insert(0, str(REPO / "scripts"))
+    failure that demands nothing returns the original result untouched.
+    RR48-21: the path insert and module binding ride monkeypatch (the
+    file's only un-restored pair — both restored at teardown)."""
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "lev_submod", REPO / "scripts" / "live_eval_realworld.py")
     lev = importlib.util.module_from_spec(spec)
-    sys.modules["lev_submod"] = lev
+    monkeypatch.setitem(sys.modules, "lev_submod", lev)
     spec.loader.exec_module(lev)
     sup = world["sup"]
     monkeypatch.setattr(lev, "_SUBMODULE_CACHE", world["cache"])

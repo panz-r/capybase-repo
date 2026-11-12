@@ -454,10 +454,15 @@ def test_rr46_39_41_45_46_48_pipeline_laws():
     # mints × BOTH seats (the _entry manifest row and the
     # _synthetic_result results row) — four stamps, and a regression
     # dropping ANY one trips this.
+    # RR48-12: == 4 is a GROWTH POLICY (the trip-wire convention) —
+    # a legitimate fifth stamp false-trips this and the pin updates
+    # WITH the mint that added it
     assert batch.count('terminal_reason="SETUP_FAILED"') == 4, (
         batch.count('terminal_reason="SETUP_FAILED"'))
-    for mint in ("SCENARIO_TIMEOUT", "INFRA_HANG"):
-        assert f'"{mint}"' in batch
+    # RR48-16: the old per-mint companion substring loop was
+    # decorative (the literal exists because the mint exists); the
+    # guarded per-mint needles in test_rr47_phase0's RR47-06 pin name
+    # BOTH mints at BOTH seats and fail on regex rot
     mine = (REPO / "scripts" / "mine_rebase_scenarios.py").read_text()
     assert '"c": (".c", ".h")' in mine
     assert '"php": (".php",)' in mine
@@ -495,19 +500,170 @@ def test_rr46_40_select_scenarios_skips_torn_files(tmp_path, capsys, monkeypatch
 # ---------------------------------------------------------------- RR46-54..66
 
 def test_rr46_54_56_58_64_driver_twin_laws():
-    """The twin-drift batch, each by direct source law + the fold's
-    belt behaviorally where constructible."""
+    """The twin-drift batch. RR48-16: the pins that had NO behavioral
+    witness anywhere (RR46-55/58/63) are DRIVEN now — the three
+    _probe_endpoint / run_scenario / _critic_stats tests below this
+    block; RR46-65's reap is subsumed by RR48-03's four-exit-shape
+    drive (test_clean.py); RR46-64's _finite wall is driven at its
+    primitive. What remains here is source-law residue, each line
+    naming its status."""
     ha = (REPO / "scripts" / "harvest_analysis.py").read_text()
     assert "INFRA_TERMINAL_REASONS" in ha          # RR46-66 single-source
-    assert "_finite(mo)" in ha                     # RR46-64 nan wall
     assert "results.json is not a list" in ha      # RR46-64 shape wall
+    # (residue: the wall sits inline in an unextracted fold — the
+    # _finite primitive beside it IS driven below)
     les = (REPO / "scripts" / "live_eval_scenarios.py").read_text()
-    assert 'row["terminal_reason"] = "SAFE_SKIP"' in les         # RR46-58
     le = (REPO / "scripts" / "live_eval.py").read_text()
-    assert "GIT_CONFIG_GLOBAL" in les and "GIT_CONFIG_GLOBAL" in le  # RR46-57
-    assert "_reap_repos()" in le                                  # RR46-65
-    assert "completions probe answered" in le                     # RR46-55
-    assert "truncated at" in le                                   # RR46-63
+    # RR46-57: the les half is behaviorally witnessed by RR47-01's
+    # _git drive (the ambient-dotfile identity probe); the le half
+    # rides this substring alone — source-law residue
+    assert "GIT_CONFIG_GLOBAL" in les and "GIT_CONFIG_GLOBAL" in le
+
+
+def test_rr46_64_the_finite_wall_primitive():
+    """RR48-16 (RR46-64's nan wall, driven at its primitive): _finite
+    admits real measurements and refuses NaN/inf/bool — the bare
+    isinstance it replaced let NaN ride the arithmetic."""
+    import importlib.util
+    import math
+    spec = importlib.util.spec_from_file_location(
+        "ha_rr48_16", REPO / "scripts" / "harvest_analysis.py")
+    m = importlib.util.module_from_spec(spec)
+    import sys
+    try:
+        sys.modules["ha_rr48_16"] = m
+        spec.loader.exec_module(m)
+        assert m._finite(0.5) and m._finite(3)
+        assert not m._finite(float("nan"))
+        assert not m._finite(float("inf"))
+        assert not m._finite(True)   # a bool is not a measurement
+    finally:
+        sys.modules.pop("ha_rr48_16", None)
+
+
+def test_rr46_55_a_dead_models_route_falls_through_to_completions(
+        monkeypatch, capsys):
+    """RR48-16 (RR46-55's first behavioral witness): a /models probe
+    that dies must not veto the run — the DECISIVE probe is a minimal
+    completions POST. An endpoint that ANSWERS 4xx (auth/param class)
+    is reachable; one that cannot connect at all is UNREACHABLE —
+    driven through the real _probe_endpoint, not the log line."""
+    import importlib.util
+    import sys
+    import urllib.error
+    import urllib.request
+    from types import SimpleNamespace as NS
+    spec = importlib.util.spec_from_file_location(
+        "le_rr48_16", REPO / "scripts" / "live_eval.py")
+    L = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "le_rr48_16", L)
+    spec.loader.exec_module(L)
+    monkeypatch.setattr(L, "_require_provider", lambda: NS(
+        provider=NS(model="m", base_url="http://probe.invalid")))
+    calls = []
+
+    def fake_urlopen(req, timeout=0):
+        url = getattr(req, "full_url", req)   # /models passes a str
+        calls.append(url.rsplit("/", 1)[-1])
+        if len(calls) == 1:
+            # the /models listing route is dead on this endpoint class
+            raise urllib.error.HTTPError(url, 404, "no listing", {}, None)
+        # the completions POST ANSWERS with the auth class
+        raise urllib.error.HTTPError(url, 401, "answered", {}, None)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert L._probe_endpoint() is True
+    assert calls == ["models", "completions"]
+    assert "completions probe answered HTTP 401" in \
+        capsys.readouterr().out
+    # the control: a completions POST that cannot connect at all (no
+    # HTTP status) is genuinely unreachable — the veto the fall-through
+    # exists to preserve
+    calls.clear()
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    def dead_urlopen(req, timeout=0):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(urllib.request, "urlopen", dead_urlopen)
+    assert L._probe_endpoint() is False
+    assert "UNREACHABLE" in capsys.readouterr().out
+
+
+def test_rr46_58_the_safe_skip_mint_carries_the_twin_shape(
+        tmp_path, monkeypatch):
+    """RR48-16 (RR46-58's first behavioral witness): a clean rebase
+    mints SAFE_SKIP in the REALWORLD shape — verdict AND
+    terminal_reason — through the real run_scenario (the verdict-only
+    twin read ACTIONABLE/R4 downstream where the twin reads
+    OTHER_ENVIRONMENT)."""
+    import importlib.util
+    import sys
+    from types import SimpleNamespace as NS
+    spec = importlib.util.spec_from_file_location(
+        "les_rr48_16", REPO / "scripts" / "live_eval_scenarios.py")
+    m = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "les_rr48_16", m)
+    spec.loader.exec_module(m)
+    monkeypatch.setattr(m, "_clone_for", lambda ds: tmp_path / "clone")
+    monkeypatch.setattr(m, "_is_partial", lambda p: False)
+    monkeypatch.setattr(
+        m, "_git", lambda repo, *a, check=True: NS(returncode=0))
+    # the worktree mkdtemp lands inside tmp_path (auto-cleaned) — the
+    # monkeypatched worktree-remove never touches the real tree
+    monkeypatch.setattr(m.tempfile, "mkdtemp",
+                        lambda prefix="": str(tmp_path / "wt"))
+    sc = {"id": "s1", "dataset": "serde-history",
+          "conflict_steps": [], "target_tip_oid": "t",
+          "merge_base_oid": "m", "source_tip_oid": "s"}
+    row = m.run_scenario(sc, None)
+    assert row["verdict"] == "SAFE_SKIP"
+    assert row["terminal_reason"] == "SAFE_SKIP", row   # the twin
+    assert row["reason"] == "rebase completed cleanly (no conflict)"
+
+
+def test_rr46_63_critic_stats_names_its_truncation_and_skips_per_file(
+        tmp_path, capsys):
+    """RR48-16 (RR46-63's first behavioral witness): the critic-utility
+    fold counts a good validation, skips a torn file ALONE with its
+    name (RR47-18's per-file belt — the sorted-after files still
+    count), shape-skips a JSON-list file silently, and a validations
+    path that itself fails truncates with the exception's NAME —
+    never a silent zero."""
+    import importlib.util
+    import json
+    import sys
+    from types import SimpleNamespace as NS
+    spec = importlib.util.spec_from_file_location(
+        "le_rr48_16b", REPO / "scripts" / "live_eval.py")
+    L = importlib.util.module_from_spec(spec)
+    sys.modules["le_rr48_16b"] = L
+    try:
+        spec.loader.exec_module(L)
+        vdir = tmp_path / "validations"
+        vdir.mkdir()
+        (vdir / "a-cand.json").write_text(json.dumps({
+            "features": {"verifier_checked": True,
+                         "verifier_preserves_current": False},
+            "hard_failures": []}))
+        (vdir / "b-cand.json").write_text("{torn")
+        (vdir / "c-cand.json").write_text(json.dumps(["not", "a", "dict"]))
+        calls, flagged, useful = L._critic_stats(
+            NS(paths=NS(validations=vdir)))
+        out = capsys.readouterr().out
+        # the good file alone counted; the torn one skipped BY NAME;
+        # the list-shaped one shape-skipped (the isinstance belt)
+        assert (calls, flagged, useful) == (1, 1, 1), (calls, flagged,
+                                                       useful)
+        assert "skipped b-cand.json" in out, out
+        # the named truncation: a validations value that fails at
+        # Path() itself truncates with the exception's type — the old
+        # disease zeroed the numbers with no signal
+        L._critic_stats(NS(paths=NS(validations=12345)))
+        out2 = capsys.readouterr().out
+        assert "truncated at TypeError" in out2, out2
+    finally:
+        sys.modules.pop("le_rr48_16b", None)
 
 
 def test_rr47_12_the_nothing_measured_guard_arithmetic(capsys):
@@ -542,6 +698,14 @@ def test_rr47_12_the_nothing_measured_guard_arithmetic(capsys):
         assert m._exit_code_for([{"id": "s3", "verdict": "PASS",
                                   "terminal_reason": ""}]) == 0
         assert "infra" not in capsys.readouterr().out
+        # RR48-11 (RF-942, the wired-seat law): main() CALLS the guard
+        # — the drive above reaches only the extracted function, and
+        # reverting main's tail to `return 0` kept every pin green
+        # (the guard rotting as a dead function). The exact return
+        # shape bites that revert.
+        les_src = (REPO / "scripts" / "live_eval_scenarios.py").read_text()
+        assert "return _exit_code_for(results)" in les_src, (
+            "main() no longer wires the nothing-measured guard")
     finally:
         sys.modules.pop("les_rr47_12", None)
 

@@ -26,11 +26,20 @@ def _oid(repo, ref):
 
 @pytest.fixture
 def repo():
-    r = Path = None
+    # RR48-33: yield-fixture with teardown — the old mktemp -d shape
+    # leaked one repo per test (and carried a dead `r = Path = None`)
+    import shutil
     from pathlib import Path as _P
     r = _P(subprocess.run(
         ["mktemp", "-d"], capture_output=True, text=True,
         check=True).stdout.strip())
+    try:
+        yield from _build_repo(r)
+    finally:
+        shutil.rmtree(r, ignore_errors=True)
+
+
+def _build_repo(r):
     git(r, "init", "-q", "-b", "main")
     # S: the shared net + two capturing tests (one R will delete,
     # one T will delete)
@@ -65,8 +74,8 @@ def repo():
     git(r, "add", "-A")
     git(r, "commit", "-qm", "T")
     target = _oid(r, "HEAD")
-    return {"repo": r, "git": GitBackend(r), "source": s,
-            "replay": replay, "target": target}
+    yield {"repo": r, "git": GitBackend(r), "source": s,
+           "replay": replay, "target": target}
 
 
 def test_the_provenance_table_over_a_real_repo(repo):
@@ -158,14 +167,15 @@ def test_a_bogus_candidate_oid_reports_empty_presence(repo):
                          target_oid=repo["target"],
                          candidate_oid="0" * 40)
     assert inv.entries                      # S/R/T still discovered
-    assert not any(inv.candidate_presence.values())
+    # RR48-29: `== {}`, not `not any(...)` — the file's own docstring
+    # names the all-False NON-EMPTY dict "the lie", and not-any passes
+    # under that exact shape (the RR34-31 law is `== {}`)
+    assert inv.candidate_presence == {}
 
 
-def test_an_unreadable_version_raises():
+def test_an_unreadable_version_raises(tmp_path):
     from capybase.git_backend import GitBackend
-    import tempfile
-    from pathlib import Path as _P
-    r = _P(tempfile.mkdtemp())
+    r = tmp_path            # RR48-33: pytest-managed, not a leaked mkdtemp
     git(r, "init", "-q", "-b", "main")
     (r / "tests").mkdir()
     (r / "tests" / "test_a.py").write_text("x\n")
@@ -177,7 +187,9 @@ def test_an_unreadable_version_raises():
                        target_oid=_oid(r, "HEAD"))
 
 
-def test_the_to_dict_round_trip_shape(repo):
+def test_the_to_dict_serialization_shape(repo):
+    """RR48-33: renamed — production has `to_dict` ONLY (no from_dict),
+    so this is one-way serialization, not a round trip."""
     inv = discover_tests(repo["git"],
                          source_oid=repo["source"],
                          replay_oid=repo["replay"],

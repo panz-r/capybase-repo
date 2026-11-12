@@ -15,7 +15,6 @@ freeze pin follows it there."""
 
 import json
 import subprocess
-import tempfile
 from pathlib import Path
 
 from capybase.composition_guard import (
@@ -33,13 +32,18 @@ def _git(repo, *args):
 
 
 def _orch(tmp_path, name):
-    repo = Path(tempfile.mkdtemp(prefix=f"{name}-")) / "r"
-    repo.mkdir()
-    _git(repo, "init", "-q", "-b", "main")
-    (repo / "k.txt").write_text("x\n")
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
-         "commit", "-qm", "b")
+    # RR48-33: under the test's own tmp_path (pytest-managed teardown)
+    # — the old mkdtemp leaked one git repo per call across 11 tests.
+    # Idempotent: a second drive in ONE test (the R53 helper calls this
+    # twice) reuses the seeded repo instead of colliding at mkdir.
+    repo = tmp_path / name / "r"
+    if not (repo / ".git").is_dir():
+        repo.mkdir(parents=True)
+        _git(repo, "init", "-q", "-b", "main")
+        (repo / "k.txt").write_text("x\n")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "b")
     cfg = Config()
     cfg.model.model = "fake"
     cfg.journal.store_snapshots = False
@@ -57,14 +61,17 @@ _LABELS = dict(base="BASE", current="CURRENT_UPSTREAM_SIDE",
                replayed="REPLAYED_COMMIT_SIDE")
 
 
-def _libuv_units():
+def _libuv_units(tmp_path):
     """The REAL case's three units: sides via git merge-file --diff3
     (the extractor's own refinement source), spans over the marker
-    file — the same reconstruction the R30 forensics probe used."""
+    file — the same reconstruction the R30 forensics probe used.
+    RR48-33: under tmp_path (pytest-managed) — the old mkdtemp leaked
+    one scratch dir per call."""
     d = json.loads(
         (_ROOT / "extracted-testdata" / "realworld"
          / "libuv-history-0054.json").read_text())
-    tmp = Path(tempfile.mkdtemp(prefix="r31-libuv-"))
+    tmp = tmp_path / "libuv-sides"
+    tmp.mkdir()
     (tmp / "base").write_text(d["base"])
     (tmp / "cur").write_text(d["current"])
     (tmp / "rep").write_text(d["replayed"])
@@ -184,7 +191,7 @@ def test_r31_the_libuv_victim_falls_back_to_the_era_wholesale_take(tmp_path):
     fallback event is journaled, and the scaffold floor stays silent
     (the wholesale take preserves the clean regions verbatim).
     Pre-fix: the lossy buffer lands and no event exists."""
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, texts = _victim_accepted(d, units)
     buffer = _compose(d, units, texts)
     fb = composition_fallback(buffer, accepted, _era("current"))
@@ -211,7 +218,9 @@ def test_r31_the_libuv_victim_falls_back_to_the_era_wholesale_take(tmp_path):
     result = StepResult(step_index=1)
     orch._write_and_stage(
         "src/unix/darwin-proctitle.c", buffer, result, accepted=accepted)
-    assert result.escalated is not True
+    # RR48-33: `is False`, not `is not True` — StepResult.escalated
+    # defaults False, and the old shape also passed for never-set truthy
+    assert result.escalated is False
     evs = _events(orch, "composition_lossy_wholesale_fallback")
     assert len(evs) == 1 and evs[0]["era_vote"] == "current"
     assert _events(orch, "semantic_assurance_floor") == []
@@ -225,7 +234,7 @@ def test_r31_model_merges_are_exempt(tmp_path):
     """A synthesis that drops both sides' exact lines is the model's
     judgment call — the same lossy shape from model candidates keeps
     today's behavior (no event, the buffer lands as given)."""
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, texts = _victim_accepted(d, units, structural_model="llm-x")
     buffer = _compose(d, units, texts)
     assert composition_fallback(buffer, accepted, _era("current")) is None
@@ -244,7 +253,7 @@ def test_r31_a_union_keeps_both_sides_and_does_not_fire(tmp_path):
     """entity_disjoint's DESIGNED case — compose both sides' distinct
     entities — keeps both sides high; a mixed-take file keeps its taken
     side whole. Neither trips the 0.5/0.5 bar."""
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, _ = _victim_accepted(d, units)
     union = _compose(d, units, [
         units[0].current.text,
@@ -257,7 +266,7 @@ def test_r31_no_era_vote_means_no_replacement_and_a_journaled_note(tmp_path):
     """Without the era vote there is no designed chooser for the
     wholesale side — the buffer stands and the outcome is journaled
     for the census (an exemption is never silent)."""
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, texts = _victim_accepted(d, units)
     buffer = _compose(d, units, texts)
     fb = composition_fallback(buffer, accepted, {"vote": None})

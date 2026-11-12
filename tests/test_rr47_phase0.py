@@ -238,7 +238,9 @@ def _miner(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location(
         "miner_rr47", REPO / "scripts" / "mine_rebase_scenarios.py")
     M = importlib.util.module_from_spec(spec)
-    sys.modules["miner_rr47"] = M
+    # RR48-18: setitem (not the raw insert) — monkeypatch restores the
+    # module table at teardown like the sibling tests' finally-pops
+    monkeypatch.setitem(sys.modules, "miner_rr47", M)
     spec.loader.exec_module(M)
     ext = tmp_path / "external"
     ds_dir = ext / "somedataset"
@@ -357,17 +359,20 @@ def test_rr47_04_stage_blob_is_fail_closed_on_present_stages(
 # ---------------------------------------------------------------------------
 
 def test_rr47_05_a_list_metadata_json_no_longer_kills_the_intake(
-        tmp_path):
+        tmp_path, monkeypatch):
     """RR46-42's exact probed shape at the seat it survived: a LIST
     metadata.json parses clean and died at .get() — AttributeError on
     the primary build_corpus intake. The third seat carries the same
     isinstance belt as the journal (:103) and _gather_uv_materials
-    (:340) seats; a torn file stays skipped."""
+    (:340) seats; a torn file stays skipped. RR48-18: the assert
+    proves INTAKE, not mere no-crash — the good unit's metadata
+    actually rides the entry (a belt that over-skipped everything
+    would pass the old isinstance-only check)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "mrc_rr47", REPO / "scripts" / "micro_repair_corpus.py")
     mrc = importlib.util.module_from_spec(spec)
-    sys.modules["mrc_rr47"] = mrc
+    monkeypatch.setitem(sys.modules, "mrc_rr47", mrc)
     spec.loader.exec_module(mrc)
 
     sess = tmp_path / "session"
@@ -375,18 +380,31 @@ def test_rr47_05_a_list_metadata_json_no_longer_kills_the_intake(
     debug.mkdir(parents=True)
     (sess / "journal.jsonl").write_text(
         '{"event_type": "session_started", "payload": '
-        '{"capybase_version": "9.9"}, "seq": 1}\n')
+        '{"capybase_version": "9.9"}, "seq": 1}\n'
+        # the good unit's rung event — the intake's payload (without
+        # an attempt there is no entry, and no-crash would prove
+        # nothing about intake)
+        '{"event_type": "unit_variant_injected", "seq": 2, '
+        '"path": "src/x.py", "unit_id": "u2", "payload": {}}\n')
     # the finding's shape: a list metadata.json (clean JSON, wrong
     # shape) beside a good one and a torn one
     (debug / "metadata.json").write_text('["not", "a", "dict"]')
     (debug.parent / "u2").mkdir()
     (debug.parent / "u2" / "metadata.json").write_text(
-        '{"unit_id": "u2"}')
+        '{"unit_id": "u2", "marker_span": [3, 9]}')
     (debug.parent / "u3").mkdir()
     (debug.parent / "u3" / "metadata.json").write_text("{torn")
 
     entries = mrc._session_entries("c1", sess)
-    assert isinstance(entries, list)  # the intake survived all three
+    # the intake survived all three AND consumed them: the good unit's
+    # entry rides with its metadata bound and the fingerprint read
+    assert len(entries) == 1, entries
+    e = entries[0]
+    assert e["unit_id"] == "u2" and e["scope"] == "unit", e
+    assert e["editable_unit"] and \
+        e["editable_unit"]["marker_span"] == [3, 9], e["editable_unit"]
+    assert e["fingerprint"]["capybase_version"] == "9.9", \
+        e["fingerprint"]
 
 
 # ---------------------------------------------------------------------------
@@ -394,7 +412,8 @@ def test_rr47_05_a_list_metadata_json_no_longer_kills_the_intake(
 # unmet half) + _synthetic_result's shapeless rows
 # ---------------------------------------------------------------------------
 
-def test_rr47_06_both_synthetic_mints_carry_the_infra_class():
+def test_rr47_06_both_synthetic_mints_carry_the_infra_class(
+        tmp_path, monkeypatch):
     """Per-mint, per-context (RR47-13's count law): each synthetic
     mint — SCENARIO_TIMEOUT and INFRA_HANG — stamps
     terminal_reason=SETUP_FAILED at BOTH its manifest entry and its
@@ -404,85 +423,69 @@ def test_rr47_06_both_synthetic_mints_carry_the_infra_class():
     src = (REPO / "scripts" / "run_scenario_batch.py").read_text()
     for mint in ("SCENARIO_TIMEOUT", "INFRA_HANG"):
         # every _entry call naming the mint stamps terminal_reason
+        # (RR48-18: counted — a rotted needle matching nothing must
+        # fail the test, not pass it vacuously)
+        n_entry = 0
         for m in re.finditer(
                 rf'_entry\(\s*scenario_id,\s*out_file,\s*"{mint}"(.*?)'
                 rf'\)\n', src, re.S):
+            n_entry += 1
             assert 'terminal_reason="SETUP_FAILED"' in m.group(1), (
                 f"{mint} mint without terminal_reason: "
                 f"{m.group(0)[:120]}")
+        assert n_entry, f"the {mint} _entry needle matched nothing"
         # every _synthetic_result call for the mint passes it too (the
         # kwarg sits after the positional `attempt`)
+        n_synth = 0
         for m in re.finditer(
                 rf'_synthetic_result\(\s*out_file,\s*scenario_id,\s*'
                 rf'"{mint}"[^)]*?attempt', src, re.S):
+            n_synth += 1
             tail = src[m.end():m.end() + 120]
             assert "terminal_reason" in tail, (mint, tail[:80])
+        assert n_synth, f"the {mint} _synthetic_result needle " \
+                        "matched nothing"
     # and the row writer serializes the field
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "rsb_rr47", REPO / "scripts" / "run_scenario_batch.py")
     rsb = importlib.util.module_from_spec(spec)
-    sys.modules["rsb_rr47"] = rsb
+    monkeypatch.setitem(sys.modules, "rsb_rr47", rsb)
     spec.loader.exec_module(rsb)
     import json
-    out = REPO.parent / "tmp_rr47_row.json"
-    out = Path("/var/tmp") / "rr47_rr47_row_test.json"
-    try:
-        rsb._synthetic_result(out, "s1", "SCENARIO_TIMEOUT", "wall", 1,
-                              terminal_reason="SETUP_FAILED")
-        row = json.loads(out.read_text())[0]
-        assert row["terminal_reason"] == "SETUP_FAILED"
-        assert row["verdict"] == "SCENARIO_TIMEOUT"
-    finally:
-        out.unlink(missing_ok=True)
+    out = tmp_path / "row.json"    # RR48-18: per-test, not /var/tmp
+    rsb._synthetic_result(out, "s1", "SCENARIO_TIMEOUT", "wall", 1,
+                          terminal_reason="SETUP_FAILED")
+    row = json.loads(out.read_text())[0]
+    assert row["terminal_reason"] == "SETUP_FAILED"
+    assert row["verdict"] == "SCENARIO_TIMEOUT"
 
 
-def test_rr47_20_the_bar_reads_the_share_of_decision_mass():
-    """RR47-20: a server returning {cur: 0.62, rep: 0.62} (sum 1.2, a
-    near-tie on the raw values) used to pass the 0.60 bar as
-    "confident" — the committed law is 0.60 OF THE DECISION MASS, so
-    the chosen option's SHARE of the total reported mass rides the bar
-    (0.62/1.24 ≈ 0.50 → decline)."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "cg_rr47", REPO / "src" / "capybase" / "composition_guard.py")
-    cg = importlib.util.module_from_spec(spec)
-    sys.modules["cg_rr47"] = cg
-    spec.loader.exec_module(cg)
-    from capybase.conflict_model import (
-        ConflictSide, ConflictUnit)
-
-    def _unit():
-        return ConflictUnit(
-            session_id="s", step_index=1, path="f.py", language="python",
-            conflict_type="AA", unit_id="u", unit_kind="text_marker_block",
-            base=ConflictSide(label="BASE", text=""),
-            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="a\n"),
-            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="b\n"),
-            original_worktree_text="", marker_span=None)
-
-    class _P:
-        """A payload double carrying only what the gate reads."""
-        def __init__(self, probs, choice):
-            self._probs, self._choice = probs, choice
-        def get(self, k, default=None):
-            return {"probabilities": self._probs,
-                    "choice": self._choice}.get(k, default)
-
-    # the finding's shape: raw 0.62 both — a near-tie masquerading as
-    # confident. Drive the gate's arithmetic directly: the normalized
-    # value 0.62/1.24 = 0.5 < 0.60 declines.
-    p = _P({"current": 0.62, "replayed": 0.62}, "current")
-    from capybase.numeric import finite_float
-    _raw = finite_float(p.get("probabilities").get("current"), default=0.0)
-    _total = sum(finite_float(v, default=0.0)
-                 for v in p.get("probabilities").values())
-    assert _raw / _total < cg._ADD_ADD_TAKE_CONFIDENCE_BAR
-    # and a genuinely confident normalized joint passes
-    p2 = _P({"current": 0.75, "replayed": 0.25}, "current")
-    _raw2 = p2.get("probabilities")["current"]
-    _total2 = sum(p2.get("probabilities").values())
-    assert _raw2 / _total2 >= cg._ADD_ADD_TAKE_CONFIDENCE_BAR
+def test_rr47_20_the_bar_reads_the_share_of_decision_mass(
+        monkeypatch, tmp_path):
+    """RR48-06 (RF-942, the wired-seat law): the first landing of this
+    pin recomputed the normalized comparison INLINE over a payload
+    double that never reached production — reverting the gate to
+    raw-compare kept it green. Driven through the REAL seat now (the
+    same _add_add_drive ask_question monkeypatch the R53 family
+    uses): the sum-1.2 disease joint declines; a confident joint
+    takes."""
+    from tests.test_trial_r53_fixes import _add_add_drive
+    # the round's disease shape: {cur: 0.62, rep: 0.62} — raw 0.62
+    # passes the 0.60 bar; the normalized share 0.62/1.24 = 0.5 is a
+    # coin flip → the take declines
+    out, kind, payload = _add_add_drive(
+        monkeypatch, tmp_path, "take_current_file",
+        {"take_current_file": 0.62, "take_replayed_file": 0.62})
+    assert out is None and kind == "add_add_consult_declined", (kind, payload)
+    assert payload["action"] == "kept_structural_low_confidence"
+    assert payload["take_probability"] == 0.5, payload["take_probability"]
+    # the confident control takes through the same seat
+    out2, kind2, payload2 = _add_add_drive(
+        monkeypatch, tmp_path, "take_current_file",
+        {"take_current_file": 0.75, "take_replayed_file": 0.25})
+    assert kind2 == "add_add_file_taken" and out2 is not None
+    assert payload2["action"] == "wholesale_current"
 
 
 def test_rr47_21_the_resumed_infra_row_counts_once():
@@ -513,42 +516,43 @@ def test_rr47_21_the_resumed_infra_row_counts_once():
         sys.modules.pop("lerw_rr47", None)
 
 
-def test_rr47_22_the_adjusted_denominator_counts_each_row_once():
+def test_rr47_22_the_adjusted_denominator_counts_each_row_once(
+        tmp_path, monkeypatch, capsys):
     """The round's probe: 1 PASS + 1 ESCALATE + 1 verdict-less/
     SETUP_FAILED row read adj=100% (the row subtracted twice — once as
     verdict-less, once as infra); the law scores 1/2 = 50%. One
-    membership set owns the denominator."""
-    # the r2_landing fold is inline over files; the LAW is driven on
-    # the same arithmetic the fold now performs — capture it through a
-    # micro-replica of the fixed expressions would be a copy; instead
-    # assert the source no longer contains the double-subtraction shape
-    # AND drive the arithmetic through the real is_infra_row union law
-    src = (REPO / "scripts" / "r2_landing.py").read_text()
-    assert "n-era-safe" not in src, (
-        "the per-class-sum denominator is back (the overlap disease)")
-    assert "_excluded" in src and "ncs - excl" in src
-    import importlib.util
+    membership set owns the denominator. RR48-18: driven through the
+    REAL totals() fold now (the old pin recomputed the arithmetic
+    inline and carried a decorative `n-era-safe` needle — both
+    witnesses were invariant under the regression they guarded)."""
+    import importlib.util, json as _json, io, contextlib
     spec = importlib.util.spec_from_file_location(
-        "hi_rr47", REPO / "scripts" / "harvest_infra.py")
-    hi = importlib.util.module_from_spec(spec)
-    sys.modules["hi_rr47"] = hi
-    try:
-        spec.loader.exec_module(hi)
-        cs = [
-            {"id": "a", "verdict": "PASS"},
-            {"id": "b", "verdict": "ESCALATE"},
-            {"id": "c", "verdict": "",
-             "terminal_reason": "SETUP_FAILED"},
-        ]
-        excluded = sum(1 for c in cs
-                       if (not (c.get("verdict") or ""))
-                       or hi.is_infra_row(c)
-                       or c.get("verdict") == "ESCALATE_TOOLCHAIN")
-        assert excluded == 1, excluded
-        adj = 1 / max(1, len(cs) - excluded)
-        assert abs(adj - 0.5) < 1e-9
-    finally:
-        sys.modules.pop("hi_rr47", None)
+        "r2l_rr48", REPO / "scripts" / "r2_landing.py")
+    r2l = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "r2l_rr48", r2l)
+    spec.loader.exec_module(r2l)
+    outd = tmp_path / "s22r2"
+    outd.mkdir()
+    (outd / "r2-python.jsonl").write_text("\n".join(_json.dumps(r) for r in [
+        {"id": "a", "verdict": "PASS"},
+        {"id": "b", "verdict": "ESCALATE"},
+        # the overlap row: verdict-less AND infra — the per-class-sum
+        # disease subtracted it twice (adj=100.0%)
+        {"id": "c", "verdict": "",
+         "terminal_reason": "SETUP_FAILED"},
+    ]) + "\n")
+    monkeypatch.setattr(r2l, "OUT", outd)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        r2l.totals()
+    text = buf.getvalue()
+    # the law: 1 PASS over (3 rows - 1 excluded) = 50.0% (the :6.1%
+    # format pads, so match through the padding)
+    import re as _re
+    assert _re.search(r"adj=\s*50\.0%", text), text
+    # the double-subtraction disease reads 100.0% (raw stays 50.0% on
+    # the same line — adj is the witnessed field)
+    assert not _re.search(r"adj=\s*100\.0%", text), text
 
 
 # ---------------------------------------------------------------------------
@@ -739,3 +743,154 @@ def test_rr48_03_the_reap_fires_on_every_abnormal_exit(
         assert reaped == [1], "D: the normal exit must still reap"
     finally:
         sys.modules.pop("le_rr48", None)
+
+
+# ---------------------------------------------------------------------------
+# RR48-09 — RF-935's raise law, witnessed end-to-end (a check=False
+# regression must fail a test)
+# ---------------------------------------------------------------------------
+
+def test_rr48_09_the_rev_list_raise_is_witnessed_end_to_end(
+        tmp_path, monkeypatch):
+    """The prior witnesses were a source-formatting pin (a check=False
+    inserted before "--format" still passes) and a generator
+    monkeypatch — a check=False regression on the rev-list folds to
+    soft-zero, soft-zero still clears, and the prior-destroying path
+    re-opens with zero failing tests. The WIRED drive: _merge_commits
+    through the real _git against a broken clone RAISES, and the
+    raise lands in process() BEFORE any unlink (the prior survives)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "miner_rr48", REPO / "scripts" / "mine_rebase_scenarios.py")
+    M = importlib.util.module_from_spec(spec)
+    sys.modules["miner_rr48"] = M
+    try:
+        spec.loader.exec_module(M)
+        # a dir with .git but NOT a repository (rev-list fails rc 128)
+        broken = tmp_path / "broken"
+        (broken / ".git").mkdir(parents=True)
+        try:
+            M._merge_commits(broken, limit=5)
+            raised = False
+        except RuntimeError as exc:
+            raised = "rev-list" in str(exc) or "rc=128" in str(exc)
+        assert raised, "the failing rev-list must RAISE (check=True)"
+
+        # end-to-end: process() on the broken clone raises BEFORE the
+        # clear — the prior scenario survives (RF-935's law)
+        ext = tmp_path / "external"
+        ds = M.DATASETS["serde-history"]
+        # the REGISTRY's extract_subdir (serde, not the id stem —
+        # RR46-39's mapping) is the clone dir the run checks
+        (ext / ds.extract_subdir / ".git").mkdir(parents=True)
+        scen = tmp_path / "scenarios"
+        scen.mkdir()
+        monkeypatch.setattr(M, "EXTERNAL", ext)
+        prior = scen / f"{ds.id}-rebase-0001.json"
+        prior.write_text('{"id": "prior"}')
+        monkeypatch.setattr(M, "SCENARIO_DIR", scen)
+        try:
+            M.process(ds)
+            failed = False
+        except Exception:  # noqa: BLE001 — GitError or RuntimeError,
+            failed = True  # any hard failure class fails the run
+        assert failed, "the broken clone must fail the mining run"
+        assert prior.exists(), (
+            "RF-935 re-opened: the failed run destroyed the prior")
+    finally:
+        sys.modules.pop("miner_rr48", None)
+
+
+# ---------------------------------------------------------------------------
+# RR48-25 — the RR47-30 belts DRIVEN through the real tools (the
+# round's probe rows as the pin bodies; a surgical revert of either
+# belt line stays green under the old substring pins)
+# ---------------------------------------------------------------------------
+
+def test_rr48_25_arm_accuracy_census_belts_driven(tmp_path):
+    """Through the tool's own main(): a measured PASS row rides the
+    census; the sim-0.10 INFRA_LOST row and the verdict-less row NEVER
+    do. All three cases carry arm-bearing journals — a surgical revert
+    of either belt line pollutes the counted sessions (the pin is RED
+    under the revert, not green-by-absence)."""
+    import subprocess, json as _json
+    results = tmp_path / "results.json"
+    _json.dump([
+        {"id": "case-a", "session_id": "sess-1", "verdict": "PASS",
+         "matches_oracle": 0.99, "terminal_reason": ""},
+        {"id": "case-b", "session_id": "sess-2", "verdict": "ESCALATE",
+         "matches_oracle": 0.10, "terminal_reason": "INFRA_LOST"},
+        {"id": "case-c", "session_id": "sess-3", "verdict": "",
+         "matches_oracle": 0.99, "terminal_reason": ""},
+    ], open(results, "w"))
+    for cid in ("case-a", "case-b", "case-c"):
+        # production layout: the --flights arg is the PARENT holding
+        # one flights/ level (the census's cid regex reads the
+        # component after the first "flights/")
+        jdir = tmp_path / "flights" / cid / "sess-1"
+        jdir.mkdir(parents=True)
+        # the census keys on candidate_accepted events whose
+        # candidate_id ENDS with an arm token (_ARM_PATTERNS)
+        (jdir / "journal.jsonl").write_text(_json.dumps({
+            "event_type": "candidate_accepted",
+            "payload": {"candidate_id":
+                        "cand-1:true_side_stage:current"}}) + "\n")
+    out_json = tmp_path / "census.json"
+    r = subprocess.run(
+        [".venv/bin/python", "scripts/arm_accuracy_census.py",
+         "--results", str(results), "--flights", str(tmp_path),
+         "--json-out", str(out_json), "--min-sessions", "1"],
+        capture_output=True, text=True, cwd=str(REPO))
+    assert r.returncode == 0, r.stderr[-200:]
+    data = _json.load(open(out_json))
+    assert len(data) == 1 and \
+        data[0]["arm"] == "true_side_stage:current", data
+    # ONLY the measured PASS row's session rode the census (either
+    # belt reverted -> sessions 2 or 3, RED)
+    assert data[0]["sessions"] == 1, data
+    assert data[0]["pass"] == 1 and data[0]["good"] == 1, data
+    # the sim-0.10 infra row never entered the sub-0.80 exhibit and
+    # neither belt-skipped id appears anywhere in the output
+    assert data[0]["sub_080_cases"] == [], data
+    assert "case-b" not in r.stdout and "case-c" not in r.stdout, \
+        r.stdout[-200:]
+
+
+def test_rr48_25_harvest_bug_watch_belt_driven(tmp_path):
+    """Through the tool's own main(): an infra row and a verdict-less
+    row NEVER enter the flip census (the shared predicate at the
+    second tool). Both belt-skipped rows PASSed in the baseline — a
+    surgical revert of either belt line mints them as false FLIPs,
+    which is exactly what RR47-30's pins must catch."""
+    import subprocess, json as _json
+    baseline = tmp_path / "baseline"
+    baseline.mkdir()
+    (baseline / "r2-x.jsonl").write_text(
+        "\n".join(_json.dumps({"id": cid, "verdict": "PASS"})
+                  for cid in ("case-a", "case-b", "case-c")) + "\n")
+    results = tmp_path / "results.json"
+    _json.dump([
+        # a REAL flip: baseline PASS -> now ESCALATE, no infra shape
+        {"id": "case-a", "verdict": "ESCALATE", "terminal_reason": "",
+         "reason": "merged text diverged"},
+        # infra (terminal_reason vocabulary) — must route to the INFRA
+        # bucket, never the flips list
+        {"id": "case-b", "verdict": "ESCALATE",
+         "terminal_reason": "INFRA_LOST", "reason": "journal lost"},
+        # verdict-less — unmeasured, never a flip target
+        {"id": "case-c", "verdict": "", "terminal_reason": ""},
+    ], open(results, "w"))
+    r = subprocess.run(
+        [".venv/bin/python", "scripts/harvest_bug_watch.py",
+         "--results", str(results), "--baseline-dir", str(baseline)],
+        capture_output=True, text=True, cwd=str(REPO))
+    assert r.returncode == 0, r.stderr[-200:]
+    out = r.stdout + r.stderr
+    assert "Traceback" not in out, out[-200:]
+    # the real flip is named; the infra row routes to INFRA, the
+    # verdict-less row to the unmeasured skip — neither as a FLIP
+    assert "FLIP case-a" in out, out[-300:]
+    assert "FLIP case-b" not in out and "FLIP case-c" not in out, \
+        out[-300:]
+    assert "INFRA case-b" in out and \
+        "verdict-less (unmeasured) rows skipped: 1" in out, out[-300:]

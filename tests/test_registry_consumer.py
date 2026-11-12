@@ -185,15 +185,19 @@ def test_m1_still_wins_over_the_registry(tmp_path):
 
 
 def test_unrelated_rule_never_fires(tmp_path):
-    """The relevance gate: a rule whose literals do not name the
-    cluster's problem (symbols or messages) is not applied even though
-    its pattern matches nothing here anyway — the stage runs, produces
-    zero hypotheses, and the census sees it."""
+    """The relevance gate (the M5 doctrine — never a bystander
+    rewrite). RR48-32: the old fixture's pattern matched nothing in
+    the cluster, so hypotheses == 0 was produced equally by the
+    non-match — DELETING the production gate stayed green. The rule
+    now MATCHES the cluster's own call shape (`compute(cfg, 11)` is
+    the fixture's caller line) while its literals (cfg, 11) name
+    nothing in the root symbols or the diagnostic message: the gate
+    present -> zero hypotheses; the gate deleted -> one hypothesis
+    and an applied bystander rewrite (probed both ways)."""
     from capybase.mining import RegistryEntry
     entries = [RegistryEntry(
-        pattern_old="unrelated_thing($v2, $v5)",
-        pattern_new="unrelated_thing($v2)",
-        mechanism="model_operations", support=3, consistency=1.0)]
+        pattern_old="$v1(cfg, 11)", pattern_new="$v1(cfg)",
+        mechanism="model_operations", support=9, consistency=1.0)]
     cluster, g, texts, targets, diag = _fresh_case()
     events: list[tuple[str, dict]] = []
     apps = attempt_cluster_repairs(
