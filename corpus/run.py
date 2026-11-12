@@ -72,16 +72,49 @@ def _run_build_pool(items, max_workers: int = 2):
     return results
 
 
+def _prune_orphan_worktrees() -> int:
+    """RR47-03: RR46-27's wiring called ``cleanup_orphan_worktrees()``
+    with ZERO args — TypeError on every session start, laundered by
+    the bare ``except: pass``: the promised pruning was exactly as
+    dead as before the "wiring", now invisibly (the except that was
+    supposed to keep pruning from blocking a run also erased the
+    evidence that it never ran). The fix walks the CORPUS registry's
+    EXISTING clones (the same three roots _clone_for consults,
+    registry order) and prunes each, best-effort; the except NAMES
+    itself now — a silent pass is how the dead call survived a review.
+    """
+    removed = 0
+    try:
+        _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+        if _scripts not in sys.path:
+            sys.path.insert(0, _scripts)
+        from live_eval_scenarios import CLONES_NEW
+        from corpus._realworld_cargo import cleanup_orphan_worktrees
+        from corpus.rebase_scenario_loader import (
+            EXTERNAL_DIR, _GIT_HISTORY_CLONE_SUBDIR)
+        roots = (EXTERNAL_DIR,
+                 Path(__file__).resolve().parent.parent
+                 / "external-datasets",
+                 CLONES_NEW)
+        for subdir in _GIT_HISTORY_CLONE_SUBDIR.values():
+            for root in roots:
+                clone = root / subdir
+                if clone.exists():
+                    removed += cleanup_orphan_worktrees(clone)
+                    break
+    except Exception as exc:  # noqa: BLE001 — pruning never blocks a run
+        print(f"[prune] skipped: {type(exc).__name__}: {str(exc)[:120]}")
+    return removed
+
+
 def main() -> int:
     # RR46-27: the promised session-start pruning — Ctrl-C during the
     # 2-worker build pool accumulated orphan worktrees under /tmp (the
     # docstring promised cleanup_orphan_worktrees "at the next session
     # start"; no caller existed). Best-effort, rc-ignored.
-    try:
-        from corpus._realworld_cargo import cleanup_orphan_worktrees
-        cleanup_orphan_worktrees()
-    except Exception:  # noqa: BLE001 — pruning must never block a run
-        pass
+    _removed = _prune_orphan_worktrees()
+    if _removed:
+        print(f"[prune] removed {_removed} orphan worktree(s)")
     subset = sys.argv[1] if len(sys.argv) > 1 else "all"
     if subset == "scenarios":
         # scenario-only run: skip the realworld-case dispatch entirely
@@ -193,6 +226,12 @@ def main() -> int:
 
     print(f"\ncorpus: {ran} checks ran, {skipped} skipped, "
           f"{len(failures)} failures")
+    # RR47-28 (RR46-56's law at the corpus seat): a subset whose every
+    # check skipped measured NOTHING — the skips are named below, but
+    # the zero-coverage run still read GREEN (exit 0)
+    if ran == 0 and skipped:
+        print("corpus: every check skipped — nothing measured, exiting 1")
+        return 1
     if skip_reasons:
         print("skip census (reason -> count):")
         for reason, n in skip_reasons.most_common():

@@ -598,16 +598,26 @@ def test_post_comment_gate_passes_clean_buffer(monkeypatch):
 
 
 def test_post_comment_gate_skipped_when_buffer_unchanged():
-    """RR46-70 re-armed: the hasattr smoke replaced by the SKIP law —
-    _verify_post_comment on an UNCHANGED buffer returns the skip shape
-    (the call-site guard's own semantics, driven through the method:
-    same buffer -> not run / None-style skip, never a re-validation)."""
+    """RR47-33 (retitled to the PROVEN law — the old docstring claimed
+    "driven through the method: same buffer -> skip" while the body
+    was a getsource substring, and the unchanged-buffer skip does not
+    live in _verify_post_comment at all — it is the CALL SITE's guard:
+    an unchanged buffer means the method is not called, never
+    re-validated). The pin holds the call-site contract directly: the
+    guard precedes the call and the method receives the pre-comment
+    buffer for the revert-on-failure law."""
     from capybase.orchestrator import Orchestrator
-    assert hasattr(Orchestrator, "_verify_post_comment")
     import inspect
+    from pathlib import Path
     src = inspect.getsource(Orchestrator._verify_post_comment)
-    # the guard's shape: an unchanged buffer returns before validation
-    assert "pre_comment_buffer" in src
+    assert "pre_comment_buffer" in src          # the revert input
+    call_site = (Path(__file__).resolve().parent.parent
+                 / "src" / "capybase" / "orchestrator.py").read_text()
+    guard = "if buffer != pre_comment_buffer:"
+    assert guard in call_site, "the call-site skip guard is gone"
+    _g = call_site.index(guard)
+    _call = call_site.index("self._verify_post_comment(")
+    assert _g < _call, "the guard must precede the call (skip-first)"
 
 
 # ---------------------------------------------------------------------------

@@ -27,7 +27,13 @@ def _load_module():
     )
     mod = importlib.util.module_from_spec(spec)
     sys.modules["live_eval_realworld_toolchain"] = mod
-    spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    try:
+        spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    finally:
+        # RR47-16 (RR46-33's residue): the entry was inserted and left
+        # — sys.modules pollution across the whole suite; the module
+        # object survives via _M, the registry entry does not
+        sys.modules.pop("live_eval_realworld_toolchain", None)
     return mod
 
 
@@ -574,15 +580,14 @@ class TestDepRelax:
         assert "polars-history-0019" in _M._DEP_RELAX_DIAG
 
     def test_materialize_gate(self, tmp_path, monkeypatch):
-        """RR46-30 re-armed: the pass fires from _materialize_conflict
-        only under the flag, only on rust trees whose extraction put a
-        root manifest in the repo. The old fixture's crate had NO
-        commit — `git archive` failed, extraction was skipped BEFORE
-        the gate, the body swallowed every exception, and `assert not
-        fired` was vacuously true (deleting the production call kept it
-        green). Now: a COMMITTED crate carrying a root Cargo.toml
-        reaches the gate; the flag arms fire it; flag off does not;
-        exceptions are named, never swallowed."""
+        """RR46-30 re-armed + RR47-08 (RF-936): the stub case now
+        carries a merge_sha (the round's probed one-line achievability
+        — without it _materialize_conflict skips extraction entirely
+        and the drive never reaches the gate, so `assert not fired`
+        was vacuously true on BOTH arms and the docstring's "the flag
+        arms fire it" was false). A COMMITTED crate carrying a root
+        Cargo.toml reaches the gate END-TO-END: flag on fires the
+        relax pass; flag off stays silent."""
         import subprocess as _sp
         fired = []
 
@@ -602,27 +607,31 @@ class TestDepRelax:
                     capture_output=True)
         _git("init", "-q", "-b", "main")
         (crate / "Cargo.toml").write_text("[package]\nname = \"x\"\n")
+        (crate / "src").mkdir()
+        (crate / "src" / "lib.rs").write_text("fn a() {}\n")
         _git("add", "-A")
         _git("commit", "-qm", "root manifest")
+        # RR47-08: the extraction precondition — a merge_sha the crate
+        # can archive. Without it the gate is unreachable and every
+        # arm of this test was vacuous.
+        case.merge_sha = _sp.run(
+            ["git", "-C", str(crate), "rev-parse", "HEAD"],
+            capture_output=True, text=True,
+            env=env).stdout.strip()
 
         def _drive(flag):
             fired.clear()
             repo = tmp_path / f"repo-{flag}"
             monkeypatch.setattr(_M, "_DEP_RELAX", flag)
-            try:
-                _M._materialize_conflict(case, repo, crate_source=crate)
-            except Exception as exc:  # the rebase contract on a stub case
-                # NAMED, never swallowed: the gate may legitimately not be
-                # reached when the rebase contract itself fails — but then
-                # repo/Cargo.toml never exists either; assert that coupling
-                assert not (repo / "Cargo.toml").is_file() or fired or not flag, \
-                    (type(exc).__name__, repo.exists())
-                return type(exc).__name__
-            return None
+            _M._materialize_conflict(case, repo, crate_source=crate)
 
         _drive(True)
+        assert fired == ["tokio-history-0109"], (
+            "flag ON must fire the relax pass end-to-end through "
+            "_materialize_conflict (extraction -> root manifest -> "
+            "gate)")
         _drive(False)
-        assert not fired, "a stub case never materializes a root manifest"
+        assert not fired, "flag OFF must stay silent"
         # RR46-30: the GATE itself driven through the production helper —
         # both arms, each conjunct load-bearing (the inline fixture could
         # not reach it: the stub case's extraction never lands a root
@@ -966,7 +975,7 @@ def test_rr45t_content_blame_unproven_note():
     assert le._verdict_chain(chain_r) == "ESCALATE"
 
 
-def test_rr45t_touch_gate_failed_sources_forces_rejudge(tmp_path):
+def test_rr45t_touch_gate_failed_sources_forces_rejudge(tmp_path, monkeypatch):
     """FU-SEATS-TRIAL build-reconcile: the failing build gates' ERROR-
     NAMED sources are freshened (absolute log paths normalized against
     the repo root), so the scoring build's make must recompile exactly
@@ -976,7 +985,9 @@ def test_rr45t_touch_gate_failed_sources_forces_rejudge(tmp_path):
     import sys
     import os
     import time
-    sys.path.insert(0, "scripts")
+    # RR47-16 (RR46-35's residue): syspath_prepend restores on teardown
+    # (the bare insert was the sixth un-restored one)
+    monkeypatch.syspath_prepend("scripts")
     from live_eval_realworld import _touch_gate_failed_sources
 
     repo = tmp_path / "r"

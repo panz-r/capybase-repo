@@ -598,8 +598,20 @@ def add_add_consult(orch, path, accepted, buffer):
                     # NaN < bar as False and sail through as confident
                     # (the _safe_conf disease). finite_float walls it:
                     # nan/junk -> 0.0 -> the coin-flip decline.
+                    # RR47-20: the committed law is "0.60 OF THE
+                    # DECISION MASS" — the bar read the CHOSEN
+                    # option's RAW value, and _parse_answer enforces
+                    # per-entry range but not the SUM, so a server
+                    # returning {cur: 0.62, rep: 0.62} (sum 1.2, a
+                    # near-tie) passed as confident. Normalize-then-
+                    # compare: the chosen share of the total reported
+                    # mass rides the bar.
                     from capybase.numeric import finite_float
-                    _p = finite_float(_probs.get(opt), default=0.0)
+                    _raw = finite_float(_probs.get(opt), default=0.0)
+                    _total = sum(
+                        finite_float(v, default=0.0)
+                        for v in _probs.values())
+                    _p = (_raw / _total) if _total > 0.0 else 0.0
                     if _p < _ADD_ADD_TAKE_CONFIDENCE_BAR:
                         payload["action"] = "kept_structural_low_confidence"
                         payload["take_probability"] = round(_p, 4)

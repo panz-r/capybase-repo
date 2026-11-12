@@ -62,14 +62,16 @@ def _read_events(f: Path) -> list:
     evs = []
     try:
         with open(f, errors="replace") as fh:
-            for line in fh:
+            for lineno, line in enumerate(fh, start=1):
                 line = line.strip()
                 if not line:
                     continue
                 try:
                     evs.append(json.loads(line))
                 except json.JSONDecodeError:
-                    _UNREADABLE.append(f"{f.name}:1")
+                    # RR47-19 (RR46-77's leg): the marker was hardcoded
+                    # ":1" — every unreadable line read as line one
+                    _UNREADABLE.append(f"{f.name}:{lineno}")
     except OSError:
         _UNREADABLE.append(str(f))
     return evs
@@ -139,15 +141,25 @@ def main() -> int:
     rows = []
     for s in stalls:
         case_json = TESTDATA / f"{s['case']}.json"
-        cur = rep = None
+        sim_cur = sim_rep = None
         if case_json.is_file():
-            c = json.loads(case_json.read_text(encoding="utf-8"))
-            cur, rep = c.get("current") or "", c.get("replayed") or ""
-            oracle = c.get("expected_resolved") or ""
-            sim_cur = _side_sim(oracle, cur)
-            sim_rep = _side_sim(oracle, rep)
-        else:
-            sim_cur = sim_rep = None
+            # RR47-19 (RR46-77's leg): the file's only unwalled reader —
+            # a torn case JSON killed the whole census; count-and-name
+            # the skip, the row rides without side sims (the RR46-75 law)
+            c = None
+            try:
+                c = json.loads(case_json.read_text(encoding="utf-8"))
+                if not isinstance(c, dict):
+                    raise ValueError("not a JSON object")
+            except (json.JSONDecodeError, OSError, ValueError) as exc:
+                print(f"[case-json] unreadable {s['case']}.json: "
+                      f"{type(exc).__name__}")
+            if c is not None:
+                cur = c.get("current") or ""
+                rep = c.get("replayed") or ""
+                oracle = c.get("expected_resolved") or ""
+                sim_cur = _side_sim(oracle, cur)
+                sim_rep = _side_sim(oracle, rep)
         # the four-way partition (name-presence approximation)
         syms: list[str] = []
         for ln in s["diagnostics"]:

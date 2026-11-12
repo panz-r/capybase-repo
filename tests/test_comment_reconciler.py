@@ -932,9 +932,13 @@ def test_s31_a3_oversized_comment_prompt_windows_to_the_frontier():
     assert small in p2
 
     # the pure window: anchors kept ±K, others elided, order preserved
+    # (RR47-16: the old not-in legs targeted strings the fixture never
+    # contained — tautologies; the legs now name REAL far-away lines)
     w = _window_resolved_text(big, ["the frontier comment lives here"])
     assert "the frontier comment lives here" in w
-    assert "code line 599" not in w and "code line 3" not in w
+    assert "important_function_0(" not in w
+    assert "important_function_599(" not in w
+    assert "important_function_200(" in w  # the anchor's own neighborhood
     # no-anchor and everything-anchor degeneracies return the full text
     assert _window_resolved_text(big, ["zzz-no-such-comment"]) == big
 

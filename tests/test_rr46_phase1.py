@@ -53,16 +53,23 @@ def test_rr46_01_tally_bucket_enumerates_every_minted_verdict():
         "CASE_TIMEOUT": "timeout", "ORACLE_DIVERGENT": "wrong",
         "INFRA_LOST": "infra_lost"}
     # the driven set COVERS the mints: every verdict literal the module
-    # assigns (verdict = "..." / return "...") is in the drive
+    # assigns is in the drive.
+    # RR47-10 (RF-936): the filter allowlist here used to be
+    # element-for-element EQUAL to the assert's right side — an 11th
+    # or 13th verdict mint (the exact regression RF-921's totality law
+    # targets) was filtered out before the assert saw it; the guard
+    # was inert. The UNFILTERED minted set is asserted now — scoped to
+    # VERDICT mints (direct assignments + the chain function's own
+    # returns; the terminal-REASON classifier's vocabulary at :1192+
+    # is a different law, RR46-66's, and rides its own registers).
     src = (REPO / "scripts" / "live_eval_realworld.py").read_text()
+    chain_src = re.search(
+        r'def _verdict_chain\(.*?(?=\ndef )', src, re.S).group(0)
     minted = set(re.findall(r'verdict = "([A-Z_]+)"', src)) | set(
-        re.findall(r'return "([A-Z_]+)"', src))
-    verdict_like = {v for v in minted if v in {
-        "PASS", "WORKING", "NEAR_MATCH", "ESCALATE", "ESCALATE_TOOLCHAIN",
-        "GATE_UNAVAILABLE", "UNVERIFIED", "CASE_TIMEOUT",
-        "ORACLE_DIVERGENT", "INFRA_LOST", "SAFE_SKIP", "SETUP_FAILED"}}
-    assert verdict_like <= set(buckets) | {"SAFE_SKIP", "SETUP_FAILED"}, \
-        verdict_like - set(buckets)
+        re.findall(r'return "([A-Z_]+)"', chain_src))
+    assert minted, "no verdict literals found — the regex rotted"
+    assert minted <= set(buckets) | {"SAFE_SKIP", "SETUP_FAILED"}, \
+        minted - (set(buckets) | {"SAFE_SKIP", "SETUP_FAILED"})
     # the summary line exists and never shares the divergence label
     assert "INFRA_LOST:    {tally['infra_lost']}" in src
     assert "not a divergence" in src
@@ -388,9 +395,13 @@ def test_rr46_25_26_27_28_corpus_laws():
     src_checks = (REPO / "corpus" / "checks.py").read_text()
     assert "from corpus._realworld_build import DEFAULT_TIMEOUT as C_BUILD_TIMEOUT" in src_checks
     assert rb.DEFAULT_TIMEOUT == 600
-    # the pruning is wired at the run's session start
+    # RR47-23: the wiring-presence substring (a commented-out call
+    # passed) — the seat is DRIVEN now: test_rr47_phase0's RR47-03
+    # pins prune a REAL orphan worktree through _prune_orphan_worktrees
+    # and name the failure skip; this source law only asserts the call
+    # PASSES ITS ARGUMENT (the zero-arg shape is the finding's disease)
     src_run = (REPO / "corpus" / "run.py").read_text()
-    assert "cleanup_orphan_worktrees()" in src_run
+    assert "cleanup_orphan_worktrees(clone)" in src_run
     # the include prefix is env-overridable (local-trust hazard named)
     assert 'CAPYBASE_ERA_INCLUDE_PREFIX' in src_b
     # the cmake arm consults the era-verified entry
@@ -437,7 +448,16 @@ def test_rr46_39_41_45_46_48_pipeline_laws():
     assert m._clone_for("fmt-history") is not None
 
     batch = (REPO / "scripts" / "run_scenario_batch.py").read_text()
-    assert 'terminal_reason="SETUP_FAILED"' in batch     # both mints
+    # RR47-13 (RF-936): the count-blind substring (exactly ONE
+    # occurrence; SCENARIO_TIMEOUT rode unstamped — RR47-06) certified
+    # a half-delivered fix. The count law at the delivered state: BOTH
+    # mints × BOTH seats (the _entry manifest row and the
+    # _synthetic_result results row) — four stamps, and a regression
+    # dropping ANY one trips this.
+    assert batch.count('terminal_reason="SETUP_FAILED"') == 4, (
+        batch.count('terminal_reason="SETUP_FAILED"'))
+    for mint in ("SCENARIO_TIMEOUT", "INFRA_HANG"):
+        assert f'"{mint}"' in batch
     mine = (REPO / "scripts" / "mine_rebase_scenarios.py").read_text()
     assert '"c": (".c", ".h")' in mine
     assert '"php": (".php",)' in mine
@@ -482,8 +502,6 @@ def test_rr46_54_56_58_64_driver_twin_laws():
     assert "_finite(mo)" in ha                     # RR46-64 nan wall
     assert "results.json is not a list" in ha      # RR46-64 shape wall
     les = (REPO / "scripts" / "live_eval_scenarios.py").read_text()
-    assert '"HARNESS_UNWIRED", "SETUP_FAILED", "SAFE_SKIP", "INFRA_LOST"' in les \
-        or "HARNESS_UNWIRED\", \"SETUP_FAILED" in les            # RR46-56
     assert 'row["terminal_reason"] = "SAFE_SKIP"' in les         # RR46-58
     le = (REPO / "scripts" / "live_eval.py").read_text()
     assert "GIT_CONFIG_GLOBAL" in les and "GIT_CONFIG_GLOBAL" in le  # RR46-57
@@ -492,14 +510,77 @@ def test_rr46_54_56_58_64_driver_twin_laws():
     assert "truncated at" in le                                   # RR46-63
 
 
-def test_rr46_54_harvest_fold_belts(tmp_path, capsys):
+def test_rr47_12_the_nothing_measured_guard_arithmetic(capsys):
+    """RR47-12 (RF-936): RR46-56's pin was a subsumed disjunction whose
+    effective needle was an 8-word source fragment — the guard
+    regressing to exactly that pair (SAFE_SKIP/INFRA_LOST dropped)
+    passed. The guard is extracted and DRIVEN now: each of the four
+    infra mints ALONE makes an all-infra sweep exit 1; a mixed sweep
+    notes-and-exits 0; a measured sweep exits 0 clean."""
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        "les_rr47_12", REPO / "scripts" / "live_eval_scenarios.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["les_rr47_12"] = m
+    try:
+        spec.loader.exec_module(m)
+        for tr in ("HARNESS_UNWIRED", "SETUP_FAILED", "SAFE_SKIP",
+                   "INFRA_LOST"):
+            rows = [{"id": "s1", "verdict": "ESCALATE",
+                     "terminal_reason": tr}]
+            capsys.readouterr()
+            assert m._exit_code_for(rows) == 1, tr
+            assert "nothing measured" in capsys.readouterr().err
+        # mixed: one measured row rides, exit 0 with the note
+        mixed = rows + [{"id": "s2", "verdict": "PASS",
+                         "terminal_reason": ""}]
+        assert m._exit_code_for(mixed) == 0
+        assert "excluded from verdict denominators" in \
+            capsys.readouterr().out
+        # a measured sweep exits clean and prints no infra note
+        assert m._exit_code_for([{"id": "s3", "verdict": "PASS",
+                                  "terminal_reason": ""}]) == 0
+        assert "infra" not in capsys.readouterr().out
+    finally:
+        sys.modules.pop("les_rr47_12", None)
+
+
+def test_rr46_54_harvest_fold_belts():
     """The promotion-gate report's own fold: infra and verdict-less
     rows leave the headline pass_rate's denominator (probed at HEAD:
-    total 5 / 0.2 where the law scores 1/2 = 0.5)."""
+    total 5 / 0.2 where the law scores 1/2 = 0.5). RR47-11 (RF-936):
+    the old body was `assert callable(fold_harvest_report)` — a
+    docstring claiming the probed figures the body never constructed
+    (plus an un-restored sys.path.insert). The fold is extracted
+    (measured_rows) and the DISEASE TABLE is driven here: 5 raw rows,
+    naive 0.2, the law 1/2 = 0.5."""
+    import importlib.util
     import sys
-    sys.path.insert(0, str(REPO / "src"))
-    from capybase.harvest_metrics import fold_harvest_report
-    # the fold path exercised through harvest_metrics (the docstring's
-    # claimed reuse — now actually shared law); the belt itself is
-    # pinned at the analysis side by the source law above
-    assert callable(fold_harvest_report)
+    spec = importlib.util.spec_from_file_location(
+        "ha_rr47_11", REPO / "scripts" / "harvest_analysis.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["ha_rr47_11"] = m
+    try:
+        spec.loader.exec_module(m)
+        # the disease table: 1 pass + 1 real fail + 2 infra + 1
+        # verdict-less = 5 raw rows; the old fold scored 1/5 = 0.2
+        table = [
+            {"id": "a", "verdict": "PASS", "terminal_reason": ""},
+            {"id": "b", "verdict": "ESCALATE", "terminal_reason": ""},
+            {"id": "c", "verdict": "ESCALATE",
+             "terminal_reason": "SETUP_FAILED"},
+            {"id": "d", "verdict": "ESCALATE",
+             "terminal_reason": "INFRA_LOST"},
+            {"id": "e", "verdict": "", "terminal_reason": ""},
+        ]
+        measured = m.measured_rows(table)
+        assert len(table) == 5                      # the raw census
+        assert len(measured) == 2, measured         # the law's denominator
+        passes = sum(1 for r in measured
+                     if r.get("verdict") == "PASS")
+        assert passes == 1
+        assert round(passes / len(measured), 4) == 0.5    # the law
+        assert round(passes / len(table), 4) == 0.2  # the old disease
+    finally:
+        sys.modules.pop("ha_rr47_11", None)

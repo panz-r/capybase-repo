@@ -143,9 +143,15 @@ def test_the_anchor_verifies_over_real_ancestry(tmp_path):
 
 
 def test_a_wrong_repository_anchor_is_not_usable(tmp_path):
-    """THE IDENTITY CHECK: a merge_sha from ANOTHER repository
-    does not resolve — wrong repo / shallow clone / rewritten
-    history / missing object all read the same honest way."""
+    """THE IDENTITY CHECK (RR47-19, RR46-86's docstring leg — retitled
+    to the driven law): a merge_sha that does not resolve in THIS
+    repository reads the same honest refusal whether the sha arrived
+    from another repository, a shallow/partial clone, or a pruned
+    object store — all three are "the object is absent" at this seat's
+    check. The DRIVEN leg is the cross-repository shape (the canonical
+    instance of the absent-object class); rewritten-history divergence
+    is a DIFFERENT seat (the anchor resolves but the case's triple
+    fails to reproduce — the fallback tests below)."""
     repo, merge_sha = _source(tmp_path)
     other = Path(tempfile.mkdtemp(prefix="c0a2-other-",
                                   dir=str(tmp_path)))

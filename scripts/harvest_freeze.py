@@ -163,6 +163,40 @@ def _corpus_drift(old_corpus: dict, new_corpus: dict) -> "tuple[bool, str]":
     return False, ""
 
 
+def _td_problems(old_td: dict, new_td: dict) -> list:
+    """RR47-02 (RR46-76's re-defeat, the growth-tolerance law): the
+    verify loop compared every training-dataset key except `rows` for
+    EXACT equality — but `labeled` is a row count and
+    `dataset_sha`/`labels_sha` are shas of the full row renders, so
+    any row-adding growth moved all three -> DRIFT -> exit 1 while the
+    same run printed "corpus grew (expected during the harvest)" —
+    the 30-hour-harvest spurious drift the fix existed to kill (the
+    tolerance branch reachable only for row-free growth). The law
+    here: the counts may only GROW (each FELL is drift), and the
+    row-set shas may move ONLY when their population grew — a sha
+    that moves at flat counts is a silent content mutation at
+    constant size (the real tamper class the equality existed for);
+    growth-era tamper stays covered by the frozen-file sha check and
+    _corpus_drift's journals_sha law. The key SET is held too (a
+    schema change never rides silently)."""
+    problems: list = []
+    if set(old_td) != set(new_td):
+        problems.append("v1_training_dataset (schema)")
+        return problems
+    if new_td.get("rows", 0) < old_td.get("rows", 0):
+        problems.append("v1_training_dataset.rows (FELL)")
+    if new_td.get("labeled", 0) < old_td.get("labeled", 0):
+        problems.append("v1_training_dataset.labeled (FELL)")
+    _grew = (new_td.get("rows", 0) > old_td.get("rows", 0)
+             or new_td.get("labeled", 0) > old_td.get("labeled", 0))
+    for _k in ("dataset_sha", "labels_sha"):
+        if (new_td.get(_k) != old_td.get(_k) and not _grew):
+            problems.append(
+                f"v1_training_dataset.{_k} "
+                f"(moved without row/label growth)")
+    return problems
+
+
 def main() -> int:
     root = Path(sys.argv[1] if len(sys.argv) > 1 else
                 "/var/tmp/capybase-flights-m9-smoke")
@@ -194,7 +228,17 @@ def main() -> int:
         except json.JSONDecodeError as exc:
             print(f"  DRIFT: corrupt manifest ({exc})")
             return 1
-        old_snap_sha = _sha(snap_path.read_bytes())
+        # RR47-19 (RR46-81's unclaimed leg): the SNAPSHOT read — a
+        # tamper detector must not crash on tampered input; a missing
+        # frozen snapshot is a NAMED drift verdict (the manifest's
+        # recorded sha has nothing to match against), never a raw
+        # FileNotFoundError.
+        try:
+            old_snap_sha = _sha(snap_path.read_bytes())
+        except OSError as exc:
+            print(f"  DRIFT: frozen snapshot unreadable "
+                  f"({type(exc).__name__}: {str(exc)[:100]})")
+            return 1
         problems = []
         # the FROZEN artifacts must hold; the corpus
         # legitimately GROWS during the harvest (new flights
@@ -214,15 +258,15 @@ def main() -> int:
         # harvest)"; the tolerance branch was reachable only for
         # row-free growth). The tamper law: the FROZEN MANIFEST's
         # recorded sha must match the FROZEN FILE's bytes (below), and
-        # the training dataset's identity fields must hold while `rows`
-        # may only GROW.
+        # the training dataset's counts may only GROW with the row-set
+        # shas moving ONLY on growth (RR47-02's law — the first
+        # repair re-demanded exact equality on the row-derived shas
+        # and re-defeated itself).
         _old_td = old_man.get("v1_training_dataset") or {}
         _new_td = manifest.get("v1_training_dataset") or {}
-        if _new_td.get("rows", 0) < _old_td.get("rows", 0):
-            problems.append("v1_training_dataset (rows FELL)")
-        for _k in _old_td:
-            if _k != "rows" and _new_td.get(_k) != _old_td.get(_k):
-                problems.append(f"v1_training_dataset.{_k}")
+        # RR47-02: the extraction of the growth-tolerant law above —
+        # counts grow, shas move only on growth, schema held
+        problems.extend(_td_problems(_old_td, _new_td))
         if manifest["corpus"] != old_man.get("corpus"):
             _drift, _why = _corpus_drift(old_man["corpus"],
                                          manifest["corpus"])

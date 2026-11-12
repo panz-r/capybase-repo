@@ -367,25 +367,35 @@ def _critic_stats(orch) -> tuple[int, int, int]:
             for vf in sorted(Path(vdir).glob("*.json")):
                 if vf.name.endswith("-file.json"):
                     continue  # whole-file validation, not a critic-bearing candidate
+                # RR47-18 (RR46-63's tail): the belt is PER-FILE — the
+                # old shape caught json.loads alone and let the OUTER
+                # try own the rest, so a shape error mid-loop (a
+                # JSON-LIST file dying at d.get) aborted the loop and
+                # discarded every file sorted after it; the truncation
+                # note now names a real infrastructure failure, and a
+                # malformed file skips alone.
                 try:
                     d = json.loads(vf.read_text())
-                except Exception:
-                    continue
-                feats = d.get("features", {}) or {}
-                if feats.get("verifier_checked") is not True:
-                    continue
-                calls += 1
-                dropped = (
-                    feats.get("verifier_preserves_current") is False
-                    or feats.get("verifier_preserves_replayed") is False
-                )
-                if not dropped:
-                    continue
-                flagged += 1
-                # Useful iff the critic was the ONLY thing wrong: no hard failures
-                # from any other validator on this candidate.
-                if not d.get("hard_failures"):
-                    useful += 1
+                    if not isinstance(d, dict):
+                        continue
+                    feats = d.get("features", {}) or {}
+                    if feats.get("verifier_checked") is not True:
+                        continue
+                    calls += 1
+                    dropped = (
+                        feats.get("verifier_preserves_current") is False
+                        or feats.get("verifier_preserves_replayed") is False
+                    )
+                    if not dropped:
+                        continue
+                    flagged += 1
+                    # Useful iff the critic was the ONLY thing wrong: no
+                    # hard failures from any other validator here.
+                    if not d.get("hard_failures"):
+                        useful += 1
+                except Exception as e:  # noqa: BLE001 — per-file skip
+                    print(f"  [critic-stats] skipped {vf.name}: "
+                          f"{type(e).__name__}", flush=True)
     except Exception as e:  # noqa: BLE001
         # RR46-63: the truncation is NAMED, never silent — one mid-loop
         # raise used to zero/truncate the critic-utility numbers (the
@@ -645,8 +655,14 @@ def main() -> int:
         _print_single_summary(results)
         _dump_results(results)
         n_wrong = sum(1 for r in results if not r.correct and not r.escalated)
-        _reap_repos()
-        return 0 if n_wrong == 0 else 1
+        try:
+            return 0 if n_wrong == 0 else 1
+        finally:
+            # RR47-31: the reap fires on EVERY exit of this block — an
+            # exception in the summary/dump paths above or a Ctrl-C
+            # used to leak every repo-* dir for the run (the reap sat
+            # only on the two normal returns)
+            _reap_repos()
 
     # --- A/B multi-run: critic ON vs OFF, N runs each, interleaved ---
     print(f"\n*** A/B MODE: {ab_runs} run(s) per scenario per arm "
@@ -670,8 +686,10 @@ def main() -> int:
     # rc-keyed wrapper — _print_ab_summary counted wrong-merges and the
     # function discarded the count)
     _n_wrong_ab = sum(1 for r in results if not r.correct and not r.escalated)
-    _reap_repos()
-    return 0 if _n_wrong_ab == 0 else 1
+    try:
+        return 0 if _n_wrong_ab == 0 else 1
+    finally:
+        _reap_repos()  # RR47-31: every exit, not just the normal one
 
 
 def _print_single_summary(results: list[Result]) -> None:

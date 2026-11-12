@@ -62,6 +62,8 @@ _sp0 = _P0(__file__).resolve().parent
 if str(_sp0) not in _sys0.path:
     _sys0.path.insert(0, str(_sp0))
 from harvest_infra import INFRA_TERMINAL_REASONS  # RR46-66
+from live_eval_realworld import (  # RR47-18: minted beside their mints
+    _CLASSIFIER_INFRA_CLASSES, _SETUP_FAILED_REASON_PREFIXES)
 from capybase.harvest_metrics import fold_harvest_report  # noqa: E402
 from capybase.mechanism_attempt import attempt_fingerprint  # noqa: E402
 from capybase.policy_v1 import rank  # noqa: E402
@@ -84,6 +86,18 @@ PROGRESS = "progress"
 def _finite(v) -> bool:
     return (isinstance(v, (int, float)) and not isinstance(v, bool)
             and math.isfinite(v))
+
+
+def measured_rows(results) -> list:
+    """RR47-11 (RF-936): the RR46-54 fold extracted to its drivable
+    form — the headline pass_rate's denominator takes the two belts:
+    infra rows (harvest_infra's shared predicate, never a hand-rolled
+    vocabulary) and verdict-less rows leave BOTH the numerator and the
+    denominator. The probed disease table: 5 raw rows / naive 0.2
+    where the law scores 1/2 = 0.5."""
+    from harvest_infra import is_infra_row
+    return [r for r in results
+            if not is_infra_row(r) and (r.get("verdict") or "")]
 
 
 def _scan(root: Path, wanted: set) -> "tuple[list, int, dict]":
@@ -503,16 +517,19 @@ def classify_resolution_distance(row: dict, *,
           # matched its mint only by accident — RF-917 built
           # harvest_infra for exactly this)
           or str(row.get("terminal_reason") or "") in INFRA_TERMINAL_REASONS
-          or cls in ("setup_failed", "no_tree", "prepare_failed",
-                     "no_gate", "cargo_infra")
+          # RR47-18: the cls names and reason prefixes are IMPORTED
+          # from their mint beside _classify_case — the hand-copied
+          # snapshots had already drifted (the copy demanded
+          # "harness error:" WITH colon where the mint matches the
+          # colon-less form: a colon-less reason minted SETUP_FAILED
+          # there but read ACTIONABLE here)
+          or cls in _CLASSIFIER_INFRA_CLASSES
           # the runner's own infrastructure prefixes (its reason
-          # classifier, live_eval_realworld.py: the harness-crash and
-          # git-lock shapes sat in the ESCALATE column for weeks —
-          # and the no-conflict skip is a corpus non-case, not a
-          # resolver outcome)
-          or reason.startswith(("harness error:", "orch raised:",
-                                "setup failed",
-                                "skipped (no conflict)"))):
+          # classifier: the harness-crash and git-lock shapes sat in
+          # the ESCALATE column for weeks — and the no-conflict skip
+          # is a corpus non-case, not a resolver outcome)
+          or reason.startswith(_SETUP_FAILED_REASON_PREFIXES
+                               + ("skipped (no conflict)",))):
         out["status"] = "OTHER_ENVIRONMENT"
     elif verdict == "GATE_UNAVAILABLE":
         out["status"] = "GATE_UNAVAILABLE"
@@ -597,14 +614,12 @@ def fold_analysis(root: Path, *,
         v = str(r.get("verdict") or "?")
         by_dataset[d][v] = by_dataset[d].get(v, 0) + 1
     passes = verdicts.get("PASS", 0)
-    # RR46-54 (RF-922): the headline pass_rate's denominator takes the
-    # two belts — infra rows (the shared predicate; the file used to
-    # hand-roll its own vocabulary and never imported harvest_infra)
-    # and verdict-less rows leave BOTH numerator and denominator (the
-    # probed disease: total 5 / pass_rate 0.2 where the law scores 1/2)
-    from harvest_infra import is_infra_row
-    _measured = [r for r in results
-                 if not is_infra_row(r) and (r.get("verdict") or "")]
+    # RR46-54 (RF-922), drivable since RR47-11: the measured fold —
+    # infra rows (the shared predicate; the file used to hand-roll its
+    # own vocabulary and never imported harvest_infra) and verdict-less
+    # rows leave BOTH numerator and denominator (the probed disease:
+    # total 5 / pass_rate 0.2 where the law scores 1/2)
+    _measured = measured_rows(results)
     _passes_m = sum(1 for r in _measured if r.get("verdict") == "PASS")
 
     # -- posture stamps --

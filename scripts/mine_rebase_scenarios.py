@@ -62,6 +62,22 @@ from scripts.fetch_mergeconflict_datasets import (  # noqa: E402
 
 _log = logging.getLogger("capybase.mine_rebase_scenarios")
 
+
+class _HardMineError(RuntimeError):
+    """RR47-04: the clone-level failure class (a rebase dying outside
+    rc∈{0,1} — the blob:none lazy-fetch death; a present index stage
+    unreadable). Distinct from a merge's soft unsuitability (None): a
+    hard error means the OBJECT STORE could not serve the mining, so
+    every subsequent merge would fail the same way — the per-merge
+    ``except`` re-raises it (one dead clone must read as a FAILED run:
+    no clear, a non-zero exit — never a silent "zero scenarios" that
+    RR46-44's success-with-zero-clears law would then bless)."""
+
+
+def _proc_rc(repo: Path, *args: str) -> int:
+    """Run git, return its rc (no raise — the caller classifies)."""
+    return _git_proc(repo, *args).returncode
+
 #: Output dir for mined rebase scenarios (gitignored, clean-skip-when-empty).
 SCENARIO_DIR = REPO_ROOT / "extracted-testdata" / "rebase-scenarios"
 
@@ -291,9 +307,25 @@ def _unmerged_paths(repo: Path) -> list[str]:
 
 
 def _stage_blob(repo: Path, path: str, stage: int) -> str:
-    """The decoded text of ``path`` at unmerged ``stage`` (1=base,2=target,3=source)."""
-    raw = _git_raw(repo, "show", f":{stage}:{path}", check=False)
-    return raw.decode("utf-8", errors="replace")
+    """The decoded text of ``path`` at unmerged ``stage`` (1=base,2=target,3=source).
+
+    RR47-04 (the fabricated-empty-base fold): this used to read with
+    ``check=False`` — a PRESENT stage failing to read (a blob:none
+    clone's lazy fetch dying mid-``show``) folded to b"" and the
+    marker was built from a LIE about the base, minting a corrupt
+    scenario silently. Stage PRESENCE is decided by ``ls-files -u``
+    (an absent stage — the added-by-both no-base class — is the
+    honest empty string); a present-but-unreadable stage RAISES."""
+    listing = _git_raw(repo, "ls-files", "-u", "--", path,
+                       check=True).decode("utf-8", errors="replace")
+    stage_present = any(
+        len(line.split("\t")[0].split()) >= 3
+        and line.split("\t")[0].split()[2] == str(stage)
+        for line in listing.splitlines() if line.strip())
+    if not stage_present:
+        return ""
+    return _git_raw(repo, "show", f":{stage}:{path}",
+                    check=True).decode("utf-8", errors="replace")
 
 
 # ---------------------------------------------------------------------------
@@ -333,6 +365,12 @@ def mine_rebase_scenarios(
             if scenario is not None:
                 yield scenario
                 found += 1
+        except _HardMineError:
+            # RR47-04: the clone could not serve the mining (lazy-fetch
+            # death, unreadable stage) — re-raise: this is NOT a
+            # per-merge unsuitability, the run FAILED and must not
+            # clear the dataset's prior scenarios on its way out.
+            raise
         except Exception as exc:  # noqa: BLE001 - one bad merge must not stop the run
             # TWICE-LEARNED (shutil import; .stdout-on-str): a bug in
             # _mine_one_merge surfaces as a silent per-merge "skipped" and
@@ -386,7 +424,20 @@ def _mine_one_merge(
         # Capture the source-commit sequence BEFORE the rebase (stable OIDs).
         source_commits = gb.replayed_commit_sequence(base, source_tip)
         # Drive the rebase: replay source_tip onto the target branch.
-        _git(wt_path, "rebase", "--onto", target_tip, base, source_tip, check=False)
+        # RR47-04 (the vanished-scenario fold): rc 0 = clean replay
+        # (no scenario, legit); rc 1 = conflict stop (the mining
+        # path); ANY OTHER rc is a git-level failure (a blob:none
+        # lazy-fetch death, usage/internal error) — the old
+        # ``check=False`` let it fall through to an empty conflict
+        # capture and the merge folded to "no scenario", vanishing
+        # silently. Fail-closed with the rc named.
+        _rb_rc = _proc_rc(wt_path, "rebase", "--onto", target_tip,
+                          base, source_tip)
+        if _rb_rc not in (0, 1):
+            raise _HardMineError(
+                f"rebase --onto failed rc={_rb_rc} (lazy-fetch or "
+                f"internal failure) — the scenario cannot be mined "
+                f"honestly")
 
         conflict_steps = _capture_conflict_steps(wt_path, source_commits)
         if not conflict_steps:
@@ -520,8 +571,22 @@ def process(
     # torn file used to crash every future batch at select_scenarios
     # while the corpus loader silently skipped the same file)
     import os as _os
-    # Clear prior scenarios for this dataset (RR46-38: only AFTER the
-    # mining legs above succeeded — a failure path never reaches here)
+    # RR47-04 (RF-935, the clear-after-full-success law): the clear
+    # used to run BEFORE the mining loop — but mine_rebase_scenarios
+    # is a GENERATOR, so the raise landed on the first next(), AFTER
+    # the unlink: a broken/unfetched clone destroyed the dataset's
+    # prior scenarios and then died (probed by the round: "PRIOR
+    # SCENARIO DESTROYED: True"; RR46-38's in-code comment asserted
+    # the probed-false opposite — "a failure path never reaches
+    # here"). The generator is MATERIALIZED first: every raise path
+    # (the rev-list leg, the hard-clone class) lands before any
+    # unlink; only a fully-yielded mining run may clear.
+    mined = list(mine_rebase_scenarios(
+        clone,
+        max_scenarios=max_scenarios,
+        require_min_commits=require_min_commits,
+        require_linear=require_linear,
+    ))
     for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json"):
         old.unlink()
 
@@ -531,15 +596,14 @@ def process(
     # them), and php is a real mapping (the old None mined ALL
     # languages under --language php)
     _EXTS = {"rust": (".rs",), "python": (".py",), "c": (".c", ".h"),
-             "cpp": (".cpp", ".cc", ".cxx", ".hpp"), "php": (".php",)}
+             # RR47-27: .hh joins the loader's own cpp set
+             # (rebase_scenario_loader counts .hh as cpp — the gap
+             # silently dropped header-only scenarios)
+             "cpp": (".cpp", ".cc", ".cxx", ".hpp", ".hh"),
+             "php": (".php",)}
     ext = _EXTS.get(language)
     written = 0
-    for scenario in mine_rebase_scenarios(
-        clone,
-        max_scenarios=max_scenarios,
-        require_min_commits=require_min_commits,
-        require_linear=require_linear,
-    ):
+    for scenario in mined:
         # Language filter on the conflict paths.
         if ext is not None and not any(s.path.endswith(ext) for s in scenario.conflict_steps):
             continue

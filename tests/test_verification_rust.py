@@ -59,7 +59,9 @@ def test_compile_rust_detects_missing_field():
     )
     ok, msg = _compile_rust(src, edition="2021")
     assert ok is False
-    assert "missing field" in msg or "error" in msg
+    # RR47-26: the informative leg ALONE (the old `or "error" in msg`
+    # leg was trivially true — every rustc diagnostic begins with it)
+    assert "missing field" in msg, msg[:200]
 
 
 @skip_no_rustc
@@ -82,7 +84,8 @@ def test_compile_rust_edition_2024_rejects_bogus():
     # not silently pass. 2099 is not a valid edition.
     ok, msg = _compile_rust("pub fn x() -> u32 { 1 }\n", edition="2099")
     assert ok is False
-    assert "edition" in msg.lower() or "error" in msg.lower()
+    # RR47-26: the informative leg alone (the "error" leg subsumed it)
+    assert "edition" in msg.lower(), msg[:200]
 
 
 @skip_no_rustc

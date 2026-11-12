@@ -255,9 +255,11 @@ def test_typed_vocabulary_membership_not_order():
     appended after FREEFORM must not leak into the typed rung."""
     from capybase.repair_task import RUNG_NOTES, TYPED_KINDS
     assert "FREEFORM" in TYPED_KINDS
+    # RR47-26: the two legs below restated the local comprehension
+    # (cannot fail by construction); the LAW lives in the parse
+    # enforcement assert that follows — the construction stays as
+    # setup, the tautologies are gone
     typed_only = tuple(k for k in TYPED_KINDS if k != "FREEFORM")
-    assert "FREEFORM" not in typed_only
-    assert set(typed_only) | {"FREEFORM"} == set(TYPED_KINDS)
     # the parse enforcement agrees with the same construction
     freeform = json.dumps({"kind": "FREEFORM", "file": "f.py",
                            "code": "x\n", "rationale": "r"})

@@ -234,6 +234,11 @@ class BatchClient:
 
     def complete_many(self, messages, *, n, **kw):
         self.batch_calls += 1
+        # RR47-15: the kwargs recorded — the batched send-shape law is
+        # witnessable at its own seat (RR39-30: override-or-BASE rides,
+        # never sampling_temperature)
+        self.batch_kwargs = dict(kw)
+        self.batch_n = n
         return [
             LLMResponse(text=t, raw={"_accumulated": {"finish_reason": "stop"}})
             for t in self._responses[:n]
@@ -272,6 +277,15 @@ def test_server_side_n_sends_override_or_base_never_sampling():
     engine = ResolutionEngine(cfg, client=client)
     engine.propose(_unit(), _ctx())
     assert client.batch_calls == 1
+    # RR47-15 (RF-936): the send-shape law AT THIS SEAT, witnessed
+    # through the recorded kwargs (probed: the batched call carries
+    # temperature=BASE 0.2, max_tokens, json_mode — never
+    # sampling_temperature): RR39-30's override-or-BASE law rides the
+    # batched path too.
+    assert client.batch_kwargs.get("temperature") == 0.2, (
+        client.batch_kwargs)
+    assert "sampling_temperature" not in client.batch_kwargs
+    assert client.batch_n == 3
     # (RR46-71 review: the vestigial hasattr arm — a conditional re-run
     # of the same assert — deleted; batch_calls==1 is the observable law
     # through the kwargs-swallowing client, nothing more)

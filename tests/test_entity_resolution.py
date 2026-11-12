@@ -974,15 +974,27 @@ def test_h2_entity_disjoint_rename_plus_independent_add_no_duplicate():
     cur = "class C:\n    def bar(self):\n        return 1\n"      # rename foo->bar
     rep = "class C:\n    def foo(self):\n        return 1\n    def bar(self):\n        return 99\n"  # keeps foo + adds bar
     result = _try_entity_disjoint(_unit(base, cur, rep))
-    if result is None:
-        return  # declined — correct
-    # RR46-37: the full law — not just "not twice" (a keep-current /
-    # drop-replayed wrong merge passed): replayed's contribution
-    # (`return 99` — the independent add) must SURVIVE the merge
-    assert result.count("def bar") <= 1, (
-        f"merge produced a doubled 'def bar' (rename + independent-add collision);\n{result!r}"
-    )
-    assert "return 99" in result, f"replayed's add was silently dropped:\n{result!r}"
+    # RR47-07 (RF-936, the live-assert law): probed by the round — the
+    # strategy DECLINES on the collision fixture, so RR46-37's
+    # `if result is None: return` made the survival asserts dead code
+    # (the illusion of coverage). The DECLINE is the law here and is
+    # now asserted unconditionally: the name collision (renamed bar
+    # under canonical foo, independently-added bar under canonical
+    # bar) must never compose a malformed class.
+    assert result is None, (
+        f"the rename + independent-add collision must decline, not "
+        f"compose;\n{result!r}")
+    # the survival law at a LIVE shape (probed resolving): rename +
+    # add-of-a-DIFFERENT-name composes, and replayed's contribution
+    # (`return 99`) must SURVIVE — a keep-current/drop-replayed wrong
+    # merge would resolve here and drop it.
+    rep_live = ("class C:\n    def foo(self):\n        return 1\n"
+                "    def b(self):\n        return 99\n")
+    live = _try_entity_disjoint(_unit(base, cur, rep_live))
+    assert live is not None, "the disjoint rename+add shape must resolve"
+    assert live.count("def bar") == 1, live
+    assert "return 99" in live, (
+        f"replayed's add was silently dropped:\n{live!r}")
 
 
 # --- Finding 1 regression: refactoring_aware_merge doubled entity ---
@@ -1000,13 +1012,21 @@ def test_f1_refactoring_aware_merge_rename_plus_add_no_duplicate():
     cur = "class C:\n    def bar(self):\n        return 1\n"      # rename foo->bar
     rep = "class C:\n    def foo(self):\n        return 2\n    def bar(self):\n        return 99\n"  # modify foo + add bar
     result = _try_refactoring_aware_merge(_unit(base, cur, rep))
-    if result is None:
-        return  # declined — correct
-    # RR46-37: the full law — no doubling AND replayed's edits survive
-    assert result.count("def bar") <= 1, (
-        f"refactoring_aware merge produced a doubled 'def bar';\n{result!r}"
-    )
-    assert "return 99" in result, f"replayed's add was silently dropped:\n{result!r}"
+    # RR47-07 (RF-936): probed — this strategy DECLINES on the
+    # rename+modify+independent-add collision too; the survival
+    # asserts under `if result is None: return` were dead code. The
+    # decline is the law (the collision must never compose a doubled
+    # def bar); the survival law's LIVE witness is the rename+modify
+    # shape (no independent add), asserted here at full strength.
+    assert result is None, (
+        f"the collision shape must decline, not compose a doubled "
+        f"entity;\n{result!r}")
+    rep_live = "class C:\n    def foo(self):\n        return 99\n"
+    live = _try_refactoring_aware_merge(_unit(base, cur, rep_live))
+    assert live is not None, "rename+modify must resolve (r6's law)"
+    assert live.count("def bar") == 1, live
+    assert "return 99" in live, (
+        f"replayed's modified body was silently dropped:\n{live!r}")
 
 
 # --- Finding 1 (round 7): detect_renames_2way must take lang ---

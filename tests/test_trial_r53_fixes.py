@@ -125,8 +125,14 @@ def test_r53_ic2_confident_take_still_takes(monkeypatch, tmp_path):
         monkeypatch, tmp_path, "take_current_file",
         {"take_current_file": 0.84, "take_replayed_file": 0.10,
          "NONE_OF_THE_ABOVE": 0.06})
-    assert out is not None and out != STRUCTURAL or payload[
-        "action"] == "wholesale_current"
+    # RR47-24: the buffer-identity legs were decorative under the
+    # disjunction (C alone satisfied — a regression returning
+    # (None, "add_add_file_taken", ...) passed with the stamps intact
+    # and the buffer lost). Asserted flat: the take RETURNS a buffer,
+    # and it is not the structural no-op.
+    assert out is not None, (kind, payload)
+    assert out != STRUCTURAL
+    assert payload["action"] == "wholesale_current"
     assert kind == "add_add_file_taken"
 
 
@@ -147,8 +153,9 @@ def test_r53_ic2_bar_edge_and_no_probabilities_law(monkeypatch, tmp_path):
 
 
 def test_r53_ic2_probability_wall_is_finite():
-    """RF-723's law at the new seat (the RR36 census caught the bare
-    float() at the gate): the decision model's probability record is
+    """RF-723's law at the UTILITY (the RR36 census caught the bare
+    float(); the SEAT-level arm is driven next door by the nan
+    decline test — RF-913-compliant overall, retitled per RR47-24):
     not first-party — a "nan" take-probability must wall to 0.0 and
     DECLINE (NaN < bar compares False; the coin-flip take would have
     sailed through as 'confident' — the _safe_conf disease)."""

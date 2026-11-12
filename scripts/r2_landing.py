@@ -82,22 +82,43 @@ def totals() -> None:
         from harvest_infra import is_infra_row
         safe = sum(1 for c in cs if is_infra_row(c))
         p_ = v["PASS"]
-        rows.append((lang, len(cs) - verdictless, p_, era, safe))
+        # RR47-22: the two exclusions are NOT disjoint — a verdict-less
+        # row ALSO carrying an infra terminal_reason was subtracted
+        # twice (once from n, once from safe), inflating adj (probed by
+        # the round: 1 PASS + 1 ESCALATE + 1 verdict-less/SETUP_FAILED
+        # -> adj=100.0% where the law scores 1/2 = 50%). ONE membership
+        # set owns the adjusted denominator (era folded in too — the
+        # same overlap argument).
+        _excluded = sum(
+            1 for c in cs
+            if (not (c.get("verdict") or ""))
+            or is_infra_row(c)
+            or c.get("verdict") == "ESCALATE_TOOLCHAIN")
+        rows.append((lang, len(cs), verdictless, p_, era, safe,
+                     _excluded))
     if not rows:
         return
     # RR45-04 review pass: the label matches the formula — the
     # denominator now excludes the whole INFRA vocabulary
     print("\n=== uniform-formula totals (PASS/(cases-era-INFRA)) ===")
-    T = [0, 0, 0, 0]
-    for lang, n, p_, era, safe in rows:
-        for i, x in enumerate((n, p_, era, safe)):
+    # RR47-22: raw rides the verdict-less-adjusted n (the display's
+    # old semantics); adj's denominator is ONE membership set — the
+    # union of verdict-less, infra, and era — never a per-class sum
+    # (the classes overlap).
+    T = [0, 0, 0, 0, 0, 0, 0]
+    for lang, ncs, verdictless, p_, era, safe, excl in rows:
+        for i, x in enumerate((ncs, verdictless, p_, era, safe, excl)):
             T[i] += x
+        n = ncs - verdictless
         print(f"{lang:8s} {n:4d} PASS={p_:4d} era={era:3d} skip={safe:2d} "
-              f"raw={p_/n:6.1%} adj={p_/max(1, n-era-safe):6.1%}")
-    n, p_, era, safe = T
+              f"raw={p_/max(1, n):6.1%} "
+              f"adj={p_/max(1, ncs - excl):6.1%}")
+    ncs, verdictless, p_, era, safe, excl = T[:6]
     if rows:
+        n = ncs - verdictless
         print(f"{'TOTAL':8s} {n:4d} PASS={p_:4d} era={era:3d} skip={safe:2d} "
-              f"raw={p_/n:6.1%} adj={p_/max(1, n-era-safe):6.1%}")
+              f"raw={p_/max(1, n):6.1%} "
+              f"adj={p_/max(1, ncs - excl):6.1%}")
 
 
 def cross_tabs() -> None:

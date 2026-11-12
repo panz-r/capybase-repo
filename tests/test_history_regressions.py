@@ -636,10 +636,14 @@ def test_conflict_chain_from_real_multistep_rebase(repo: Path):
     Build a feat branch where the same region is touched across 2+ replayed
     commits. Drive run() so the orchestrator accumulates observations, then assert
     detect_conflict_chains() returns a chain with the right coordinate."""
-    # Two feat commits that BOTH conflict (two different files, each touched by
-    # main). To form a CHAIN we need the same coordinate across commits — so use
-    # ONE file edited across two feat commits where BOTH conflict with main on the
-    # same function. Use disjoint line regions so both conflict independently.
+    # Two feat commits that BOTH conflict with main on the SAME
+    # function — the chain law is a shared (path, kind, name)
+    # coordinate across 2+ distinct commit indices. RR47-19: the old
+    # fixture edited DIFFERENT functions (parse then load) — disjoint
+    # coordinates, so the detector CORRECTLY returned no chain and the
+    # docstring's "returns a chain" claim was unfalsifiable under the
+    # vacuous loop. Both commits now edit parse (2, then 3) against
+    # main's 99.
     scenario = build_multistep_rebase(
         repo,
         base_files={
@@ -648,8 +652,8 @@ def test_conflict_chain_from_real_multistep_rebase(repo: Path):
         feat_commits=[
             CommitEdit("feat: edit parse", {
                 "cfg.py": "# anchor\n\n\ndef parse():\n    return 2\n\n\ndef load():\n    return 1\n"}),
-            CommitEdit("feat: edit load", {
-                "cfg.py": "# anchor\n\n\ndef parse():\n    return 2\n\n\ndef load():\n    return 2\n"}),
+            CommitEdit("feat: edit parse again", {
+                "cfg.py": "# anchor\n\n\ndef parse():\n    return 3\n\n\ndef load():\n    return 1\n"}),
         ],
         main_commits=[
             CommitEdit("main: edit parse+load", {
@@ -681,6 +685,16 @@ def test_conflict_chain_from_real_multistep_rebase(repo: Path):
              if e.event_type == "conflict_chain_detector_error"]
     assert not _errs, "the conflict-chain detector raised (named event)"
     assert isinstance(chains.chains, list)
+    # RR47-19 (RR46-83's unclaimed leg): the chain-EXISTENCE assert —
+    # the loop below was vacuous on the empty case (the feature could
+    # regress to always-empty and this, its only real-observations
+    # test, stayed green). This fixture exists to chain: two feat
+    # commits conflicting with main on the same file's function
+    # region.
+    assert chains.chains, (
+        "the same-coordinate chain must exist — two replayed commits "
+        "conflicting with main on cfg.py; an empty chain here is the "
+        "always-empty regression, not a clean pass")
     for c in chains.chains:
         assert c.path == "cfg.py"
 

@@ -236,24 +236,60 @@ def test_high_floor_rejects_low_fitness_combinations():
 # ---------------------------------------------------------------------------
 
 
-def test_small_block_uses_exhaustive_optimal():
+def test_small_block_uses_exhaustive_optimal(monkeypatch):
     # 3+3 = 20 interleavings < threshold → exhaustive, so the result is the
     # globally optimal interleaving, not a local optimum.
+    # RR47-25: the STRATEGY is witnessed now (the old asserts never
+    # named which search ran — a routing regression to hill-climbing
+    # passed).
+    import capybase.sbcr as _S
+    calls = {"exhaustive": 0, "hill": 0}
+    _ex, _hc = _S._exhaustive_best, _S._hill_climb_best
+
+    def _spy_ex(*a, **k):
+        calls["exhaustive"] += 1
+        return _ex(*a, **k)
+
+    def _spy_hc(*a, **k):
+        calls["hill"] += 1
+        return _hc(*a, **k)
+    monkeypatch.setattr(_S, "_exhaustive_best", _spy_ex)
+    monkeypatch.setattr(_S, "_hill_climb_best", _spy_hc)
     r = resolve_by_combination_search(_unit("o1\no2\no3", "t1\nt2\nt3"))
     assert r.resolved
-    # All six lines present (a full combination).
     assert len(r.text.splitlines()) == 6
+    assert calls["exhaustive"] >= 1 and calls["hill"] == 0, calls
 
 
-def test_large_block_uses_hill_climbing_and_returns_union():
+def test_large_block_uses_hill_climbing_and_returns_union(monkeypatch):
     # 8+8 = 12870 interleavings > threshold → hill climbing. It should still
     # find a full combination (all 16 lines) given a fixed seed.
-    ours = "\n".join(f"o{i}" for i in range(8))
-    theirs = "\n".join(f"t{i}" for i in range(8))
+    # RR47-25: blank-line separated lines (ONE BLOCK EACH) — the
+    # contiguous fixture was a single block per side (space 2,
+    # EXHAUSTIVE, probed by spy: the old test never witnessed hill
+    # climbing at all).
+    ours = "\n\n".join(f"o{i}" for i in range(8))
+    theirs = "\n\n".join(f"t{i}" for i in range(8))
+    # RR47-25: the strategy witnessed — hill climbing engaged,
+    # exhaustive declined by the threshold
+    import capybase.sbcr as _S
+    calls = {"exhaustive": 0, "hill": 0}
+    _ex, _hc = _S._exhaustive_best, _S._hill_climb_best
+    monkeypatch.setattr(
+        _S, "_exhaustive_best",
+        lambda *a, **k: calls.__setitem__("exhaustive",
+                                          calls["exhaustive"] + 1)
+        or _ex(*a, **k))
+    monkeypatch.setattr(
+        _S, "_hill_climb_best",
+        lambda *a, **k: calls.__setitem__("hill", calls["hill"] + 1)
+        or _hc(*a, **k))
     r = resolve_by_combination_search(_unit(ours, theirs), seed=12345)
     assert r.resolved
-    assert len(r.text.splitlines()) == 16  # full union
+    # full union, counting CONTENT lines (the blank separators ride)
+    assert len([l for l in r.text.splitlines() if l.strip()]) == 16
     assert r.fitness > 0.6
+    assert calls["hill"] >= 1, calls
 
 
 def test_hill_climbing_is_reproducible_with_seed():
@@ -322,6 +358,20 @@ def test_stagnation_limit_is_tunable():
     assert isinstance(r.fitness, float)
     if r.resolved:
         assert r.text  # non-empty resolved text
+    # RR47-25: the BUDGET law (the old smoke had no bound check) —
+    # budget monotonicity: a generous limit's best-found fitness is
+    # never WORSE than the tight limit's on the same seed
+    from capybase.sbcr import _search_blocks
+    import random as _rand
+    _ours = [f"o{i}" for i in range(12)]
+    _theirs = [f"t{i}" for i in range(12)]
+    _, fit_tight = _search_blocks(
+        _ours, _theirs, floor=0.0, max_iterations=500,
+        stagnation_limit=4, max_time=3.0, rng=_rand.Random(42))
+    _, fit_wide = _search_blocks(
+        _ours, _theirs, floor=0.0, max_iterations=500,
+        stagnation_limit=100, max_time=3.0, rng=_rand.Random(42))
+    assert fit_wide >= fit_tight, (fit_tight, fit_wide)
 
 
 def test_exhaustive_threshold_is_sane():
@@ -492,19 +542,46 @@ class TestRefinedBlockSearch:
         assert r.skip_reason == "modification conflict (non-empty base)"
 
     def test_block_below_floor_declines_whole_refined_attempt(self):
-        # A block whose best interleave falls under the floor sends the
-        # unit back to the raw path rather than mixing modes.
-        big_base = "\n".join(f"line{i}" for i in range(20))
-        big_cur = "\n".join(f"ours{i}" for i in range(20))
-        big_rep = "\n".join(f"theirs{i}" for i in range(20))
-        # Disjoint content, no shared characters between the sides' blocks:
-        # fitness of any interleave vs the parents stays low.
-        r = resolve_by_combination_search(_unit(big_cur, big_rep, big_base))
-        # Whatever it decides, it must not produce a half-refined splice:
-        # either refined (all blocks cleared the floor) or raw-mode decline.
-        assert (not r.resolved) or r.mode in ("raw", "refined-blocks")
-        if r.resolved:
-            assert "ours0" in r.text or "theirs0" in r.text
+        # RR47-14 (RF-936): the old fixture never armed the refined
+        # path — its non-empty marker base declined at the RAW scope
+        # guard before a block was ever searched, and the sole assert
+        # was a tautology on that decline. The armed shape: a base
+        # with shared context between TWO add/add diff3 blocks (both
+        # blocks carry an EMPTY base — the per-block scope guard
+        # passes, the refined search RUNS); one block's best
+        # interleave falls under the floor and must decline the WHOLE
+        # refined attempt (never a half-refined splice), falling to
+        # the raw path's own guard.
+        base = "shared ctx\n"
+        from capybase.sbcr import _refined_block_search
+        # the control first: both blocks floor-clearing (probed
+        # 0.654) — the refined path runs AND accepts, proving the
+        # fixture reaches it
+        r = resolve_by_combination_search(_unit(
+            "def a(): return 11111\nshared ctx\ndef c(): return 3\n",
+            "def b(): return 2\nshared ctx\ndef d(): return 4\n",
+            base), seed=1, max_time=5.0)
+        assert r.resolved and r.mode == "refined-blocks", (
+            "the control must reach and accept at the refined path — "
+            f"otherwise this fixture arms nothing; got {r.skip_reason}")
+
+        # the disease: ONE below-floor block (probed best 0.589 <
+        # floor 0.60) poisons the whole attempt
+        cur = "def a(): return 11111\nshared ctx\nx = 1\nx = 1\nx = 1\nx = 1\n"
+        rep = "def b(): return 2\nshared ctx\ny = 2\n"
+        u = _unit(cur, rep, base)
+        refined = _refined_block_search(
+            u, floor=0.6, max_iterations=2000,
+            stagnation_limit=10, max_time=5.0, seed=1)
+        assert refined is None, (
+            f"one below-floor block must decline the whole refined "
+            f"attempt (the mode-mixing guard);\n{refined!r}")
+        # and the public API never ships a half-refined splice: the
+        # unit falls to the raw path, whose non-empty-base guard
+        # declines it NAMED
+        r2 = resolve_by_combination_search(u, seed=1, max_time=5.0)
+        assert not r2.resolved
+        assert r2.skip_reason == "modification conflict (non-empty base)"
 
 
 def test_rr15_47_blocks_are_atomic_in_the_interleaving():
@@ -627,18 +704,32 @@ def test_rr16_28_disposition_freeze_the_block_search_is_real():
     the search's unit is the block, flattening only at the end. The
     live probe: the RR15-47 docstring names this exact repair; this
     freeze states it under RR16-28's ID for the round's sweep."""
-    from capybase.sbcr import _search_blocks
+    from capybase.sbcr import _search_blocks, _group_into_blocks
 
     ours = ["if a {", "    do_a()", "}", "if b {", "    do_b()", "}"]
     theirs = ["if c {", "    do_c()", "}"]
+    # RR47-25: the production floor — at floor=0.0 the search accepts
+    # junk winners (the freeze's old floor), and the old assert was
+    # bare MEMBERSHIP (trivially true under the union law). The
+    # RR15-47 splits() witness, canonical blocks, at this seat now.
     res, score = _search_blocks(
-        ours, theirs, floor=0.0, max_iterations=50,
+        ours, theirs, floor=0.6, max_iterations=50,
         stagnation_limit=5, max_time=2.0, rng=__import__("random").Random(7))
     assert res is not None
-    # the winner flattens back to lines with EVERY block intact —
-    # no line of one block separated from its block mates by the
-    # other side's lines
-    assert "if a {" in res and "    do_a()" in res and "}" in res
+
+    def _splits(result, ours_, theirs_):
+        seq = tuple(result)
+        for b in list(_group_into_blocks(ours_)) + \
+                list(_group_into_blocks(theirs_)):
+            blk = tuple(b)
+            if blk not in _windows(seq, len(blk)):
+                return True
+        return False
+
+    def _windows(seq, n):
+        return {seq[i:i + n] for i in range(len(seq) - n + 1)}
+
+    assert not _splits(res, ours, theirs), res
 
 
 def test_rr18_30_stagnation_counts_restarts_not_neighbors(monkeypatch):

@@ -573,9 +573,17 @@ def run_one(scenario_id: str, provider: str, out_dir: Path,
             _synthetic_result(
                 out_file, scenario_id, "SCENARIO_TIMEOUT",
                 f"exceeded --max-scenario-seconds {max_seconds}",
-                attempt)
+                attempt, terminal_reason="SETUP_FAILED")  # RR47-06
+            # RR47-06 (RR46-45's unmet half): the wall-clock kill is
+            # infra-class — with the orchestrator stage unwired the
+            # only long-running work IS git — so the mint carries
+            # terminal_reason+infra like its INFRA_HANG twin (the
+            # old infra=False, no-terminal_reason row rode the VERDICT
+            # bucket and no terminal_reason-keyed consumer could
+            # classify it).
             return _entry(scenario_id, out_file, "SCENARIO_TIMEOUT",
-                          attempt, infra=False)
+                          attempt, infra=True,
+                          terminal_reason="SETUP_FAILED")
 
         # No result: hung (or crashed). Retry once, then INFRA_HANG.
         if attempt <= 1:
@@ -586,7 +594,7 @@ def run_one(scenario_id: str, provider: str, out_dir: Path,
             out_file, scenario_id, "INFRA_HANG",
             "journal+io+cpu flat past the hang threshold on 2 attempts "
             "(endpoint-hang signature) or repeated crash without a result",
-            attempt)
+            attempt, terminal_reason="SETUP_FAILED")  # RR47-06
         return _entry(scenario_id, out_file, "INFRA_HANG", attempt,
                       infra=True,
                       terminal_reason="SETUP_FAILED")  # RR46-45
@@ -609,10 +617,15 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _synthetic_result(out_file: Path, scenario_id: str, verdict: str,
-                      reason: str, attempts: int) -> None:
+                      reason: str, attempts: int,
+                      *, terminal_reason: str = "") -> None:
+    # RR47-06: the synthetic ROW carries terminal_reason too — the
+    # results-file consumer sees the same classification the manifest
+    # entry does (the old row wrote neither field for either mint).
     out_file.write_text(json.dumps([{
         "id": scenario_id, "verdict": verdict, "reason": reason,
         "attempts": attempts, "elapsed": None,
+        "terminal_reason": terminal_reason,
     }], indent=2))
 
 
@@ -643,8 +656,16 @@ def _entry_from_result(scenario_id: str, out_file: Path, verdict: str,
     depends on."""
     tr = str(row.get("terminal_reason") or "")
     reason = str(row.get("reason") or "")
+    # RR47-34 (RF-922 at the fifth consumer): the hand-copied tuple
+    # omitted SAFE_SKIP/INFRA_LOST while harvest_infra says both are
+    # infra — a batch of clean-rebase scenarios (terminal_reason=
+    # SAFE_SKIP, RR46-58's mint) entered manifests as measured
+    # non-infra. is_infra_row imports the whole vocabulary; the
+    # HARNESS_UNWIRED verdict-name and the harness-error prefix are
+    # this seat's own mint classes.
+    from harvest_infra import is_infra_row
     infra = (verdict == "HARNESS_UNWIRED"
-             or tr in ("SETUP_FAILED", "HARNESS_UNWIRED")
+             or is_infra_row(row)
              or reason.startswith("harness error"))
     entry = _entry(scenario_id, out_file, verdict, attempts,
                    infra=infra, terminal_reason=tr, reason=reason)
@@ -765,6 +786,16 @@ def main() -> int:
             parts.append("infra[" + ", ".join(
                 f"{v}×{n}" for v, n in sorted(infra_rows.items())) + "]")
         print("batch summary: " + ", ".join(parts), flush=True)
+        # RR47-28 (RR46-56's law at the batch seat): a batch whose
+        # every scenario died measured NOTHING — exiting 0 renders
+        # total infra death as a clean run (the zero-coverage-green
+        # shape; the scenarios twin has had this guard since RR46-56)
+        _all_infra = bool(entries) and all(
+            e.get("infra") for e in entries.values())
+        if _all_infra:
+            print(f"batch: {len(entries)} scenario(s) all infra — "
+                  "nothing measured, exiting 1", flush=True)
+            return 1
         return 0
     finally:
         release_lock(out_dir)

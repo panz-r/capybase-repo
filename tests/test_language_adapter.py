@@ -278,9 +278,15 @@ def test_alias_adapter_matches_canonical_behavior():
         assert a.comment_prefix == c.comment_prefix, (
             f"{alias} comment_prefix {a.comment_prefix!r} != {canon} {c.comment_prefix!r}"
         )
-        assert a.definition_patterns == c.definition_patterns, (
+        # RR47-17: the old compare was on the BOUND METHODS (degenerate
+        # to instance identity through the registry singleton — probed
+        # `a.definition_patterns is c.definition_patterns` True); the
+        # blueprint was one pair of parens away: CALL them, compare the
+        # returned lists, and assert the non-empty half too.
+        assert a.definition_patterns() == c.definition_patterns(), (
             f"{alias} definition_patterns != {canon}"
         )
+        assert a.definition_patterns(), f"{alias} patterns empty"
 
 
 # --- H3 regression: multi-modifier method signatures ---

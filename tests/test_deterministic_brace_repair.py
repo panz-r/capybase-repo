@@ -1224,3 +1224,30 @@ def test_rr3_14_tail_span_keeps_the_file_terminator():
     # the successor supplies it — pop stays correct
     out2 = splice_all_resolutions(orig, [((0, 1), "a\n")])
     assert out2 == "a\nold3\n", repr(out2)
+
+
+def test_boundary_echo_strip_declines_via_the_production_balance_gate():
+    """RR47-09 (RF-936): the balance-decline gate (edit_patterns.py's
+    `_brace_imbalance_line(spliced)` refusal) was unpinned REPO-WIDE —
+    the fixture above lands BALANCED (probed by the round: the no-hook
+    drive ACCEPTS), so its decline is stub-forced through the test-only
+    verify seam, and deleting the production gate kept every test
+    green. This fixture is the audit's constructed shape — the
+    candidate echoes the head AND carries an extra closer, so the
+    STRIPPED splice is genuinely unbalanced and the PRODUCTION gate is
+    the decline path (no verify_fn — the production call site's own
+    shape)."""
+    from capybase.orchestrator import _try_boundary_echo_strip
+    worktree = (
+        "fn a() {\n"
+        "<<<<<<< HEAD\n    x();\n=======\n    y();\n>>>>>>> feat\n"
+        "}\n"
+    )
+    unit = _unit(worktree=worktree, marker_span=(1, 5), uid="u:1")
+    # echoes the head line; the extra `}` survives the strip -> the
+    # spliced file has one unmatched closer -> the gate refuses
+    cand = _cand("u:1", "fn a() {\n    y();\n}\n}\n")
+    result = _try_boundary_echo_strip([], worktree, [(unit, cand)], 0)
+    assert result is None, (
+        f"an unbalanced stripped splice must decline at the PRODUCTION "
+        f"balance gate, not the verify seam;\n{result!r}")

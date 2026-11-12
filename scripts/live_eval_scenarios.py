@@ -102,7 +102,26 @@ def _clone_for(dataset: str) -> Path | None:
 def _git(wt: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     # Binary-safe: touched-file diffs can carry non-UTF-8 bytes; decode
     # with replacement so the verdict path never dies on them.
+    # RF-937 (RR47-01, the identity-block law): the hermetic shim ships
+    # VERBATIM with the identity block, copied from the law-carrying
+    # twin (live_eval_realworld._git / corpus/_gitshim). RR46-57's fix
+    # copied ONLY the two hermetic keys — and this driver's live
+    # `git rebase` at :274 CREATES COMMITS on mined clones that carry
+    # no local user config, so with GIT_CONFIG_GLOBAL=/dev/null the
+    # rebase starves of committer identity and dies rc 128 ("Committer
+    # identity unknown") for every dotfile-identity operator: the
+    # clean-rebase mint (SAFE_SKIP, the driver's only honest non-infra
+    # outcome) becomes unreachable, every scenario mints
+    # HARNESS_UNWIRED, and RR46-56's widened guard exits 1 — the driver
+    # bricked into all-infra. Hermeticity without identity is the
+    # disease; the twins pair them.
     env = {**__import__("os").environ,
+           "GIT_AUTHOR_NAME": "tester", "GIT_COMMITTER_NAME": "tester",
+           "GIT_AUTHOR_EMAIL": "t@example.com",
+           "GIT_COMMITTER_EMAIL": "t@example.com",
+           "GIT_AUTHOR_DATE": "2000-01-01T00:00:00",
+           "GIT_COMMITTER_DATE": "2000-01-01T00:00:00",
+           "GIT_PAGER": "cat",
            "GIT_CONFIG_GLOBAL": "/dev/null",   # RR46-57: hermetic
            "GIT_CONFIG_NOSYSTEM": "1"}
     r = subprocess.run(["git", "-C", str(wt), *args], capture_output=True,
@@ -337,15 +356,6 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
         row["elapsed"] = round(time.time() - t0, 1)
 
 
-def _lang_of_dataset(ds: str) -> str:
-    return {"tikv": "rust", "polars": "rust", "cython": "python",
-            "scikit-learn": "python", "php": "c", "libuv": "c",
-            "duckdb": "cpp", "prusaslicer": "cpp",
-            "axum": "rust", "clap": "rust", "sea-orm": "rust",
-            "serde": "rust", "tokio": "rust", "pydantic": "python"}.get(
-        ds.replace("-history", ""), "rust")
-
-
 _PROVIDER_NAME: str | None = None
 
 
@@ -536,14 +546,21 @@ def main() -> int:
               flush=True)
     Path(args.out).write_text(json.dumps(results, indent=2))
     print(f"results -> {args.out}")
-    # the review pass (RR41-20's own critique applied here): a sweep
-    # where every conflicted scenario is HARNESS_UNWIRED measured
-    # NOTHING — exiting 0 rendered total infra death as a clean run
-    # RR46-56: the guard covers BOTH infra mints — the s27-82 catch-mint
-    # (ESCALATE + SETUP_FAILED) counted as "measured" while the guard
-    # enumerated only HARNESS_UNWIRED: an all-infra sweep via a crash
-    # exiting 0 was the exact disease the guard was written to kill,
-    # one mint wide. An infra row is ANY row the batch layer excludes.
+    # RR46-56 (drivable since RR47-12): the nothing-measured guard —
+    # an all-infra sweep exits 1; the law lives in _exit_code_for.
+    return _exit_code_for(results)
+
+
+def _exit_code_for(results: list) -> int:
+    """RR47-12 (RF-936): the nothing-measured exit guard extracted to
+    its drivable form. RR46-56 widened the guard to BOTH infra mints
+    (the s27-82 catch-mint class); the pin that certified it collapsed
+    to an 8-word source fragment — a guard regressing to exactly that
+    pair passed. The law driven here: an infra row is ANY row the
+    batch layer excludes (the four-name vocabulary, single-source
+    candidate for a future fold into harvest_infra); an ALL-infra
+    sweep measured NOTHING and exits 1; mixed sweeps note-and-exit 0;
+    empty sweeps exit 0."""
     _infra_rows = [r for r in results if r.get("terminal_reason") in (
         "HARNESS_UNWIRED", "SETUP_FAILED", "SAFE_SKIP", "INFRA_LOST")]
     _measured = len(results) - len(_infra_rows)

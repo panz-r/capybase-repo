@@ -156,32 +156,45 @@ def entity_level_components(text: str, language: str) -> dict:
                 len(getattr(by_name[k], "body", "") or ""):
             by_name[k] = e
     ents = list(by_name.values())
-    idx = {e.name: i for i, e in enumerate(ents)}
+    # RR47-19 (RR46-78's unclaimed leg): the (kind,name) dedup above
+    # deliberately keeps same-name-different-kind entities — and the
+    # old name-only index then collapsed them anyway (the last one
+    # silently won every mention, and component sizes double-counted
+    # the loser across components). A bare mention cannot disambiguate
+    # an ambiguous name: it contributes NO edge (conservative), never
+    # a wrong one; components carry their indexes so sizes count each
+    # entity exactly once, in its own component.
+    from collections import Counter
+    _names = Counter(e.name for e in ents)
+    idx = {e.name: i for i, e in enumerate(ents)
+           if _names[e.name] == 1}
     adj = {i: set() for i in range(len(ents))}
-    for e in ents:
+    for i, e in enumerate(ents):
         body = getattr(e, "body", "") or ""
         for m in re.findall(
                 r"\b[A-Za-z_][A-Za-z0-9_]{%d,}\b" % (_MIN_NAME - 1), body):
             j = idx.get(m)
-            if j is not None and j != idx[e.name]:
-                adj[idx[e.name]].add(j)
-                adj[j].add(idx[e.name])
-    seen, comps = set(), []
+            if j is not None and j != i:
+                adj[i].add(j)
+                adj[j].add(i)
+    seen, comps, comp_idxs = set(), [], []
     for i in range(len(ents)):
         if i in seen:
             continue
-        stack, comp = [i], []
+        stack, comp, cidx = [i], [], []
         seen.add(i)
         while stack:
             k = stack.pop()
             comp.append(ents[k].name)
+            cidx.append(k)
             for j in adj[k]:
                 if j not in seen:
                     seen.add(j)
                     stack.append(j)
         comps.append(sorted(comp))
-    sizes = [sum(len(getattr(e, "body", "") or "") for e in ents
-                 if e.name in set(c)) for c in comps]
+        comp_idxs.append(cidx)
+    sizes = [sum(len(getattr(ents[k], "body", "") or "")
+                 for k in cidx) for cidx in comp_idxs]
     return {"entities": len(ents), "components": len(comps),
             "component_entities": comps, "component_bytes": sizes}
 

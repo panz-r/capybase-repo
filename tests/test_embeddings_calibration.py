@@ -211,6 +211,13 @@ def test_calibrate_threshold_separates_classes():
     # The threshold should be below the related mean and above the unrelated mean
     # (for a well-behaved model on this corpus).
     assert cal.min_similarity < cal.related.mean
+    # RR47-19 (RR46-84's unclaimed separation leg): the docstring
+    # claims TWO-SIDED separation — the second side was never driven
+    # (an accept-everything threshold — min_similarity pinned at the
+    # floor, below BOTH means — passed the one-sided check).
+    assert cal.min_similarity > cal.unrelated.mean, (
+        f"an accept-everything threshold: {cal.min_similarity} sits "
+        f"below the unrelated mean {cal.unrelated.mean}")
 
 
 def test_to_dict_roundtrip_shape():

@@ -24,7 +24,14 @@ def _load_miner():
         / "scripts" / "micro_repair_corpus.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["micro_repair_corpus"] = mod
-    spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    try:
+        spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    finally:
+        # RR47-19 (RR46-85's leg): the entry was inserted and left —
+        # sys.modules pollution across the suite (11+ sibling files
+        # share the pattern; this file now models the restored shape);
+        # the module object survives via _m, the registry entry does not
+        sys.modules.pop("micro_repair_corpus", None)
     return mod
 
 

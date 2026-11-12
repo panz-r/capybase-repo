@@ -1298,10 +1298,16 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
         return 0
 
     # Write JSON cases.
+    # RR47-29 (RR46-40's law, the third writer): tmp+rename — one torn
+    # case file is a skipped case at every future load
+    import os as _os_w
     for case in cases:
-        (TESTDATA / f"{case['id']}.json").write_text(
-            json.dumps(case, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        _dst = TESTDATA / f"{case['id']}.json"
+        _tmp_w = _dst.with_suffix(".json.tmp")
+        _tmp_w.write_text(
+            json.dumps(case, indent=2, ensure_ascii=False),
+            encoding="utf-8")
+        _os_w.replace(_tmp_w, _dst)
     wrote = len(cases)
     capped = f" (capped at {limit})" if limit and lang_hist.get(language, 0) > limit else ""
     label = language or "all-language"
@@ -1334,7 +1340,11 @@ def snapshot_case_ids(out_path: Path) -> int:
         except Exception:  # noqa: BLE001 — strays (index.json etc.) skip
             continue
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(mapping, indent=1), encoding="utf-8")
+    # RR47-29: atomic (the mine twin's shape)
+    import os as _os_s
+    _tmp_s = out_path.with_suffix(".json.tmp")
+    _tmp_s.write_text(json.dumps(mapping, indent=1), encoding="utf-8")
+    _os_s.replace(_tmp_s, out_path)
     print(f"==> snapshot: {sum(len(v) for v in mapping.values())} case id(s)"
           f" -> {out_path}")
     return len(mapping)
@@ -1433,8 +1443,14 @@ def preserve_case_ids(dataset_id: str, snapshot_path: Path,
             _ext = Path(d.get("path", "")).suffix or ".txt"
             _num = final_id.rsplit("-", 1)[1]
             d["path"] = f"conflict_{int(_num):04d}{_ext}"
-        tmp.with_name(f"{final_id}.json").write_text(
+        # RR47-29: the final write is atomic too (tmp+rename; the
+        # preserve-ids path's own tmp is the READ staging copy)
+        import os as _os_p
+        _fin = tmp.with_name(f"{final_id}.json")
+        _tmp_p = _fin.with_suffix(".json.tmp")
+        _tmp_p.write_text(
             json.dumps(d, indent=2, ensure_ascii=False), encoding="utf-8")
+        _os_p.replace(_tmp_p, _fin)
         tmp.unlink()
         if final_id in claimed_ids:
             preserved += 1
@@ -1457,8 +1473,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--list", action="store_true", help="list the dataset registry and exit")
     ap.add_argument(
         "--language", default="rust",
+        choices=["rust", "python", "c", "cpp", "php", "all"],
         help="which language's conflicts to emit (default: rust). Use 'all' to "
-             "emit every language (surveying a dataset).",
+             "emit every language (surveying a dataset). RR47-27: choices — "
+             "an unmapped value used to silently mine ALL languages (the old "
+             "php bug's shape on the unmapped tail).",
     )
     ap.add_argument(
         "--limit", type=int, default=None,

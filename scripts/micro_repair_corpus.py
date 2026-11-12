@@ -125,6 +125,14 @@ def _session_entries(case_id: str, session_dir: Path) -> list[dict]:
                 meta = json.loads(meta_path.read_text(errors="replace"))
             except (json.JSONDecodeError, OSError):
                 continue
+            # RR47-05 (RR46-42's third seat): a LIST metadata.json
+            # parses clean and then dies at .get() — the finding's
+            # exact probed AttributeError on the primary build_corpus
+            # intake ('list' object has no attribute 'get'); the same
+            # isinstance belt the journal seat (:103) and the
+            # _gather_uv_materials seat (:340) already carry.
+            if not isinstance(meta, dict):
+                continue
             uid = meta.get("unit_id") or ""
             if uid:
                 unit_meta[uid] = {

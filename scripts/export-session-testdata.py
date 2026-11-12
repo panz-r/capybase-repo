@@ -529,6 +529,16 @@ def main() -> int:
         print(f"\nDRY RUN: {len(all_cases)} case(s) (nothing written)", file=sys.stderr)
         return 0
 
+    # RR47-32 (the zero-yield residual): a NON-EMPTY source whose
+    # projection yielded ZERO cases still exited 0 and created the out
+    # dir — the no-sessions leg was fixed (rc 1) but the blueprint's
+    # other half rode green (probed with a journal-only session: the
+    # language filter or require-verified can void every projection)
+    if not all_cases:
+        print(f"0 cases projected from {len(sessions)} session(s) "
+              f"(language/--require-verified filters?) — nothing to "
+              f"export, exiting 1", file=sys.stderr)
+        return 1
     written = write_cases(all_cases, args.out)
     print(f"\nwrote {written} case(s) to {args.out}", file=sys.stderr)
     return 0

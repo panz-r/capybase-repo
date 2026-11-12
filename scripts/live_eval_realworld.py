@@ -1120,6 +1120,30 @@ _INFRA_LOST_REASON_PREFIXES = (
     "case child died before writing a result",  # _infra_lost_row (belt)
 )
 
+#: RR47-18 (RF-938's rider): the SETUP_FAILED reason prefixes, minted
+#: BESIDE the classifier that owns them — harvest_analysis's hand-copied
+#: snapshot had already DRIFTED (the copy demanded "harness error:"
+#: WITH colon where the mint matches the colon-less form too: a
+#: colon-less reason minted SETUP_FAILED here but read ACTIONABLE
+#: there). Imported, never re-copied.
+_SETUP_FAILED_REASON_PREFIXES = (
+    "setup failed",
+    "orch raised",
+    "harness error",
+)
+
+#: RR47-18 (the second hand-copied snapshot): the era-classifier's
+#: infrastructure CLS names — harvest_analysis matched this tuple
+#: by hand; minted beside _classify_case's own `rec["class"]` sites
+#: and imported by the consumer.
+_CLASSIFIER_INFRA_CLASSES = (
+    "setup_failed",     # materialization failed (harness defect)
+    "no_tree",          # no-registry datasets materialize treeless
+    "prepare_failed",   # configure never completed — gate unprobeable
+    "no_gate",          # python / crateless rust / no build command
+    "cargo_infra",      # rust dep-resolution infrastructure markers
+)
+
 
 def _classify_terminal_reason(
     reason: str, *, elapsed_s: float | None = None,
@@ -1176,17 +1200,13 @@ def _classify_terminal_reason(
     # Safety skips (not real conflicts).
     if "no conflict" in r or "skipped (no conflict)" in r:
         return "SAFE_SKIP"
-    # s27-extend-27: infrastructure/setup failures (git lock errors,
-    # materializer exceptions) are NOT resolver outcomes — clickhouse-0003
-    # sat in the ESCALATE column for weeks on a git-lock write failure.
-    # Classified distinctly so summaries stop counting infra as capability.
-    if r.startswith("setup failed"):
-        return "SETUP_FAILED"
-    # s27-72 (sixth pass): harness-level crashes ("orch raised: ...",
-    # "harness error: ...") are infrastructure, not resolver capability —
-    # they were falling to OTHER and polluting the real-conflict
-    # denominator (the clickhouse-0003 SETUP_FAILED doctrine).
-    if r.startswith("orch raised") or r.startswith("harness error"):
+    # s27-extend-27 + s27-72: infrastructure/setup failures (git lock
+    # errors, materializer exceptions) and harness-level crashes ("orch
+    # raised: ...", "harness error: ...") are NOT resolver outcomes —
+    # clickhouse-0003 sat in the ESCALATE column for weeks on a
+    # git-lock write failure; classified distinctly so summaries stop
+    # counting infra as capability.
+    if r.startswith(_SETUP_FAILED_REASON_PREFIXES):
         return "SETUP_FAILED"
     if "too large" in r or "oversized" in r:
         return "OVERSIZED"
@@ -6836,23 +6856,7 @@ def main():
     # _tally_bucket (both loops count through it). The init sums stay
     # FIELD-AWARE for the resumed rows (legacy results carry no
     # preservation fields; a verdict-sum would misread them).
-    tally = {
-        "pass": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and r.matches_oracle >= PASS_THRESHOLD),
-        "near": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and 0.80 <= r.matches_oracle < PASS_THRESHOLD),
-        # Verdict-based (not field-recomputed): resumed legacy results
-        # carry no preservation fields, and _is_working would read them
-        # as non-WORKING — the same conservative behavior the fresh
-        # loop produces.
-        "working": sum(1 for r in results if r.verdict == "WORKING" or _is_working(r)),
-        "escalate": sum(1 for r in results if r.escalated),
-        "gate": sum(1 for r in results if r.verdict == "GATE_UNAVAILABLE"),
-        "unverified": sum(1 for r in results if r.verdict == "UNVERIFIED"),
-        "timeout": sum(1 for r in results if r.verdict == "CASE_TIMEOUT"),
-        "infra_lost": sum(1 for r in results if r.verdict == "INFRA_LOST"),
-        "wrong": sum(1 for r in results
-                     if not (r.escalated or (r.marker_free and r.compiles and r.matches_oracle >= 0.80)
-                             or r.verdict == "GATE_UNAVAILABLE")),
-    }
+    tally = _init_tally(results)
     t_start = time.time()
     skipped = 0
     # Temp dirs for timed-out cases are deferred: the daemon worker thread may
@@ -7304,6 +7308,36 @@ def main():
     # dead-tail detector (statements after a top-level return) is
     # pinned module-wide in tests/test_rr44_phase1.py.
     _emit_run_summary(results, args, dropped)
+
+
+def _init_tally(results) -> dict:
+    """RR47-21: the init sums extracted to their drivable form — the
+    resumed rows' bucket arithmetic. A recovered INFRA_LOST row
+    (escalated=True, verdict="INFRA_LOST") used to hit BOTH the
+    escalate and the infra_lost predicates (probed: bucket sum 2 vs 1
+    row; the headline printed both lines for one row) — _tally_bucket's
+    precedence rules: infra_lost owns the row. Otherwise the sums stay
+    FIELD-AWARE (legacy results carry no preservation fields; a
+    verdict-sum would misread them — R51-IC3's law).
+    """
+    return {
+        "pass": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and r.matches_oracle >= PASS_THRESHOLD),
+        "near": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and 0.80 <= r.matches_oracle < PASS_THRESHOLD),
+        # Verdict-based (not field-recomputed): resumed legacy results
+        # carry no preservation fields, and _is_working would read them
+        # as non-WORKING — the same conservative behavior the fresh
+        # loop produces.
+        "working": sum(1 for r in results if r.verdict == "WORKING" or _is_working(r)),
+        "escalate": sum(1 for r in results
+                        if r.escalated and r.verdict != "INFRA_LOST"),
+        "gate": sum(1 for r in results if r.verdict == "GATE_UNAVAILABLE"),
+        "unverified": sum(1 for r in results if r.verdict == "UNVERIFIED"),
+        "timeout": sum(1 for r in results if r.verdict == "CASE_TIMEOUT"),
+        "infra_lost": sum(1 for r in results if r.verdict == "INFRA_LOST"),
+        "wrong": sum(1 for r in results
+                     if not (r.escalated or (r.marker_free and r.compiles and r.matches_oracle >= 0.80)
+                             or r.verdict == "GATE_UNAVAILABLE")),
+    }
 
 
 def _tally_bucket(verdict: str) -> str:
