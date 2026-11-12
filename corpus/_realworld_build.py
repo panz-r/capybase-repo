@@ -37,6 +37,7 @@ and record ``compiled``/errors informatively.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -276,10 +277,53 @@ C_PREPARE_COMMANDS: dict[str, str] = {
 
 
 # ---------------------------------------------------------------------------
-# Era-aware (prepare, build) resolution — the single decision shared by the
-# eval harness's build gate and the corpus oracle-build checks (moved from
+# Era-aware (prepare, build) resolution — the single decision shared by
+# the eval harness's build gate and the corpus oracle-build checks (moved from
 # scripts/live_eval_realworld.py so the two cannot drift; DEF-4 completion).
 # ---------------------------------------------------------------------------
+
+
+def harness_jobs() -> int:
+    """R51-IC4 (TRIAL-R51's order): the harness owns build parallelism.
+
+    A case tree's Makefiles decide correctness, not speed — the build
+    commands the harness mints run at the EVAL's parallelism, never at
+    the host's cpu_count. The R51 driver: ``make -j12`` minted from a
+    12-core host — twelve concurrent compilers against a
+    memory-pressured box is the OOM class (the R51 backfill screen died
+    to it), and a parallel make swallows per-file gcc diagnostics
+    (D0's blind-gate disease — sprint-23). Launch-time override:
+    ``CAPYBASE_BUILD_JOBS`` (an int >= 1); the default is 1 — serial
+    builds give deterministic attribution and bounded memory.
+    """
+    raw = os.environ.get("CAPYBASE_BUILD_JOBS", "")
+    try:
+        n = int(raw)
+    except ValueError:
+        return 1
+    return n if n >= 1 else 1
+
+
+#: Every -j/--jobs token shape a minted command can carry: ``-j12``,
+#: ``-j 12``, bare ``-j`` (make's UNLIMITED — worse than any -jN), and
+#: make/ninja's long forms ``--jobs=12`` / ``--jobs 12``. The lookbehind
+#: keeps the pattern out of longer tokens (``-Dj12``, ``--jobsfile``).
+_JOBS_TOKEN_RE = re.compile(
+    r"(?<![\w-])(?:-j(?:\s*\d+)?|--jobs(?:\s*=|\s+)\s*\d+)")
+
+
+def clamp_build_jobs(cmd: str) -> str:
+    """Rewrite every -j/--jobs token in ``cmd`` to ``-j<harness_jobs()>``.
+
+    The clamp is a no-op on commands without a jobs token (they are
+    already serial — make defaults to one job), and never touches the
+    era-verified CC/CFLAGS stack around the token (redis's C18 flags
+    ride along verbatim; only the parallelism is overridden).
+    """
+    if not cmd:
+        return cmd
+    return _JOBS_TOKEN_RE.sub(f"-j{harness_jobs()}", cmd)
+
 
 #: Per-dataset era CFLAGS (sqlite's K&R-era sources need gnu99).
 C_DATASET_CFLAGS: dict[str, str] = {
@@ -319,12 +363,27 @@ def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
                   has_makefile: bool, dataset: str,
                   default_prepare: str,
                   has_era_buildconf: bool = False) -> tuple[str, str]:
+    prepare, build = _c_build_pair_uncapped(
+        has_cmake, has_autotools, has_configure, has_makefile, dataset,
+        default_prepare, has_era_buildconf=has_era_buildconf)
+    return clamp_build_jobs(prepare), clamp_build_jobs(build)
+
+
+def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
+                           has_configure: bool, has_makefile: bool,
+                           dataset: str, default_prepare: str,
+                           has_era_buildconf: bool = False) -> tuple[str, str]:
     """The (prepare, build) decision, given a tree's build-system flags.
 
     C repos change build systems across their history (json-c moved from
     autotools to cmake). The per-dataset ``default_prepare`` is preferred,
     but when its prerequisite is absent we fall back to a working
     alternative so the build gate isn't a false rejector.
+
+    R51-IC4: whatever arm decides, BOTH returned commands leave through
+    :func:`clamp_build_jobs` — every arm's parallelism (the minted
+    ``make -j{jobs}`` AND the era-verified verbatim ``-j4`` entries)
+    is overridden to the harness's own jobs count.
 
     Detection order:
       1. cmake  — CMakeLists.txt present → cmake -B build ... / cmake --build build
@@ -350,8 +409,11 @@ def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
         # The job count is resolved in Python (not $(nproc)) because the
         # TestRunner invokes the pre_continue command WITHOUT a shell —
         # a literal -j$(nproc) argument is an invalid make option (usage
-        # text, rc=2, no attributable error lines).
-        _jobs = max(4, (_os.cpu_count() or 4))
+        # text, rc=2, no attributable error lines). R51-IC4: the count is
+        # the HARNESS's own (default 1, CAPYBASE_BUILD_JOBS at launch) —
+        # never the host's cpu_count (the -j12 OOM/diagnostic-swallow
+        # class); the wrapper clamps the returned pair regardless.
+        _jobs = harness_jobs()
         _cflags = f"{C_DATASET_CFLAGS.get(dataset, '')} " \
                   f"{dataset_include_flags(dataset)}".strip()
         # export: the ';' between autoreconf and configure would otherwise
@@ -401,7 +463,7 @@ def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
             f"test 0 -eq \"$_cb_cfg\" || (exit \"$_cb_cfg\")",
             f"make -j{_jobs}")
     if has_configure:
-        _jobs = max(4, (_os.cpu_count() or 4))
+        _jobs = harness_jobs()
         _cflags = f"{C_DATASET_CFLAGS.get(dataset, '')} " \
                   f"{dataset_include_flags(dataset)}".strip()
         _env = f"export CFLAGS='{_cflags}'; " if _cflags else ""
@@ -411,14 +473,17 @@ def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
         # A ready-Makefile tree. If the static per-dataset map carries an
         # era-VERIFIED command (redis: the C18 stack — -lm link order,
         # -fno-common, gnu99 hiredis — verified in sprint-26), use it
-        # verbatim; scaling -j to cpu_count is unverified territory for
-        # old Makefiles. (Redis 0040/0047/0048 fail DETERMINISTICALLY at
-        # any -j — gcc 15 rejects their era const/struct-drift code —
-        # honest oracle records, not build-system issues.)
+        # verbatim; scaling -j UP is unverified territory for old
+        # Makefiles, and R51-IC4 clamps it DOWN to the harness's own
+        # jobs at the wrapper anyway — the verified FLAGS ride verbatim,
+        # only the parallelism is overridden. (Redis 0040/0047/0048 fail
+        # DETERMINISTICALLY at any -j — gcc 15 rejects their era
+        # const/struct-drift code — honest oracle records, not
+        # build-system issues.)
         _verified = C_BUILD_COMMANDS.get(dataset)
         if _verified:
             return "", _verified
-        _jobs = max(4, (_os.cpu_count() or 4))
+        _jobs = harness_jobs()
         return ("", f"make -j{_jobs}")
     # Unknown build system — no whole-tree gate. The CcsSyntaxValidator
     # (gcc -fsyntax-only) still gates per-unit; brace-balance is the only

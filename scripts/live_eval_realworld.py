@@ -101,6 +101,8 @@ from corpus._realworld_build import (  # noqa: E402
     C_BUILD_COMMANDS,
     C_PREPARE_COMMANDS,
     C_TEST_COMMANDS,
+    clamp_build_jobs,
+    harness_jobs,
     resolve_c_build,
 )
 from capybase.verification import (  # noqa: E402
@@ -947,6 +949,12 @@ class CaseResult:
     # the runner build's pass (with the legacy last-probe shape as a
     # fallback arm).
     gate_divergence_suspect: bool = False
+    # R51-IC2: the stall-frame fork's coherence verdict, lifted from
+    # the session journal ("" when the fork never ran). The
+    # neither_feasible outcome is merge-independent evidence — BOTH
+    # pristine frames fail the gate identically — consumed by the
+    # verdict chain's stall-frame evidence door.
+    stall_frame_outcome: str = ""
     # FU-SEATS-TRIAL-2: the vacuous-pass census fields — a sub-150ms
     # PASS on a case with failing gates rebuilt nothing (make's
     # nothing-to-retry shape); such a pass is NOT build evidence.
@@ -1846,8 +1854,12 @@ def _post_conflict_tail(case: Case, repo: Path,
             # Resolve here (not $(nproc)): some runners invoke commands
             # without a shell, where a literal -j$(nproc) is an invalid
             # make option (usage text, rc=2, no attributable errors).
+            # R51-IC4: the harness's OWN jobs (default 1, launch-time
+            # CAPYBASE_BUILD_JOBS) — never the host's cpu_count (the
+            # TRIAL-R51 -j12 class: OOM pressure + swallowed per-file
+            # gcc diagnostics).
             default_prepare = default_prepare.format(
-                jobs=max(4, (os.cpu_count() or 4)))
+                jobs=harness_jobs())
         prepare, build_cmd = resolve_c_build(repo, case.dataset, default_prepare)
         prepare_ok = True
 
@@ -2573,9 +2585,10 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         # _DETECTED_BUILD_CMD). This handles C repos that changed build systems
         # across their history (cmake → autotools fallback). Falls back to the
         # per-dataset default from C_BUILD_COMMANDS, then "true".
-        cfg.tests.pre_continue = (_DETECTED_BUILD_CMD.get(case.id)
-                                  or C_BUILD_COMMANDS.get(case.dataset, "")
-                                  or "true")
+        cfg.tests.pre_continue = clamp_build_jobs(
+            _DETECTED_BUILD_CMD.get(case.id)
+            or C_BUILD_COMMANDS.get(case.dataset, "")
+            or "true")
     else:
         cfg.tests.pre_continue = "true"
     cfg.tests.final = cfg.tests.pre_continue
@@ -2873,7 +2886,9 @@ def _c_builds(repo: Path, case: Case,
     # Prefer the adaptively-detected build command (set by _materialize_conflict
     # via resolve_c_build), which matches whatever prepare actually ran. Falls
     # back to the static per-dataset default.
-    cmd = _DETECTED_BUILD_CMD.get(case.id) or C_BUILD_COMMANDS.get(case.dataset, "")
+    cmd = clamp_build_jobs(
+        _DETECTED_BUILD_CMD.get(case.id)
+        or C_BUILD_COMMANDS.get(case.dataset, ""))
     # S30-163b: THE GATE-THE-RESOLVER-FACED DOCTRINE, implemented. The
     # session's in-loop gate is the TARGETED per-file build
     # (_C_BUILD_TARGETS -> cc_build_target_template -> the orchestrator's
@@ -3389,8 +3404,9 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
     if case.language == "rust":
         gate = "cargo check"
     else:
-        gate = (_DETECTED_BUILD_CMD.get(case.id)
-                or C_BUILD_COMMANDS.get(case.dataset, ""))
+        gate = clamp_build_jobs(
+            _DETECTED_BUILD_CMD.get(case.id)
+            or C_BUILD_COMMANDS.get(case.dataset, ""))
     if not gate or gate == "true":
         return None
     # R34-F2: a prepare phase that loop-killed (the S30-240 configure
@@ -4682,6 +4698,25 @@ def _is_working(r: "CaseResult") -> bool:
     )
 
 
+def _lift_stall_frame_outcome(events) -> str:
+    """R51-IC2: the LAST stall_coherence_decision outcome, or "".
+
+    The stall-frame fork journals its coherence verdict (phase=probe,
+    outcome=neither_feasible when BOTH pristine frames fail the gate);
+    the row carries it so the verdict chain can consume the evidence
+    (the fork's probes are the only in-session build of the PRISTINE
+    frames — the oracle probe cannot substitute, R50-IC-B reads its
+    excused passes as None).
+    """
+    outcome = ""
+    for e in events or []:
+        if getattr(e, "event_type", None) == "stall_coherence_decision":
+            p = getattr(e, "payload", None) or {}
+            if p.get("outcome"):
+                outcome = str(p["outcome"])
+    return outcome
+
+
 def _lift_session_build_records(events) -> "tuple[list, list]":
     """S30-4a/4b: census rows + infra signatures from session events.
 
@@ -4918,6 +4953,37 @@ def _verdict_chain(r: "CaseResult") -> str:
             # missing compile evidence) — the S28-161 UNVERIFIED class at
             # the runner level, excluded from capability denominators.
             return "UNVERIFIED"
+        # R51-IC2 (the stall-frame evidence door, TRIAL-R51's
+        # sqlite-0126): the session PROVED the gate uninformative — the
+        # stall-frame fork's feasibility probes failed on BOTH pristine
+        # frames (neither_feasible: the current side's frame and the
+        # replayed side's frame fail the same gate identically, so no
+        # merge of them can be blamed for it), and the runner's own
+        # targeted build PASSED the conflict file (compiles_excused
+        # "sibling_only" — the surviving errors live in pre-broken
+        # sibling files). That is S28-144's evidence doctrine without
+        # the oracle leg (the oracle probe read None through R50-IC-B's
+        # belt — an excused pass is not oracle evidence): the gate
+        # cannot judge ANY resolution in this tree state. Ordered ahead
+        # of S28-244: GU ("the environment's class") is the more honest
+        # label than UNVERIFIED ("could not judge") when the session
+        # already proved WHICH class it is. Tight by construction: the
+        # stall outcome is merge-independent evidence, so the content
+        # guard stays the S28-144 escalation floor (sim >= 0.80, the
+        # near-match band — NOT an identity claim, RR42-37's parity)
+        # plus marker-free; rows without the excuse (no targeted pass
+        # of the conflict file) keep UNVERIFIED below.
+        if (_UNVERIFIED_RELABEL
+                and r.marker_free
+                and getattr(r, "stall_frame_outcome", "") == "neither_feasible"
+                and getattr(r, "compiles_excused", None) == "sibling_only"
+                and (r.matches_oracle or 0.0) >= 0.80):
+            r.reason = ("stall-frame both-infeasible: BOTH pristine frames "
+                        "fail the gate identically and the runner's targeted "
+                        "build passes the conflict file (sibling-only "
+                        "excuse) — the gate is uninformative in this tree "
+                        "state (R51-IC2, S28-144's evidence doctrine)")
+            return "GATE_UNAVAILABLE"
         # S28-244 (queue item 10, pilot-gated via CAPYBASE_UNVERIFIED_RELABEL):
         # escalated + the oracle probe UNDECIDABLE (None — post-S28-192(c)
         # a timeout reads None, not False) + sim >= the S28-144 floor
@@ -4974,8 +5040,11 @@ def _verdict_chain(r: "CaseResult") -> str:
         # S28-161: the checks never ran (exception path / harness crash) —
         # "unverified" must never read as the worst verdict (17 s28 rows at
         # sim >= 0.95, 8 at 1.000, were mislabeled ORACLE_DIVERGENT this
-        # way). Excluded from denominators by the results tooling; the sim
-        # stays on the row for post-hoc analysis.
+        # way). R51-IC3 corrected the old claim here: the results tooling
+        # has NO UNVERIFIED exclusion (checked — merge_harvest_tables is
+        # terminal_reason-keyed) — such rows ride the real-conflict
+        # denominator as unjudged, and the summary prints their count on
+        # its own line; the sim stays on the row for post-hoc analysis.
         verdict = "UNVERIFIED"
     else:
         verdict = "ORACLE_DIVERGENT"
@@ -5699,6 +5768,8 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         if _infra_sigs:
             res.gate_infra_abstain = True
             res.gate_infra_signatures = _infra_sigs
+        # R51-IC2: the stall-frame coherence verdict rides the row
+        res.stall_frame_outcome = _lift_stall_frame_outcome(_session_events)
         # S28-176(a): the terminal gcc diagnostic, attributed (eval-only).
         res.terminal_error_line, res.failure_head_region = (
             _terminal_error_attribution(_session_events))
@@ -5863,7 +5934,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # assignment below must not UnboundLocalError on them (the T4
         # slice caught this live: four SETUP_FAILED rows).
         _output_tests_detail = ""
-        _test_cmd = C_TEST_COMMANDS.get(case.dataset, "")
+        _test_cmd = clamp_build_jobs(C_TEST_COMMANDS.get(case.dataset, ""))
         if (_test_cmd and content and not res.escalated
                 and not _contains_markers(content)
                 and _token_jaccard(content, case.expected_resolved)
@@ -6736,17 +6807,26 @@ def main():
     client = OpenAICompatibleClient(cfg0.model)
     print(f"endpoint: {cfg0.model.base_url} model={cfg0.model.model}")
 
-    pass_ct = sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and r.matches_oracle >= PASS_THRESHOLD)
-    near_ct = sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and 0.80 <= r.matches_oracle < PASS_THRESHOLD)
-    # Verdict-based (not field-recomputed): resumed legacy results carry no
-    # preservation fields, and _is_working would read them as non-WORKING —
-    # the same conservative behavior the fresh loop produces.
-    working_ct = sum(1 for r in results if r.verdict == "WORKING" or _is_working(r))
-    escalate_ct = sum(1 for r in results if r.escalated)
-    gate_ct = sum(1 for r in results if r.verdict == "GATE_UNAVAILABLE")
-    wrong_ct = sum(1 for r in results
-                   if not (r.escalated or (r.marker_free and r.compiles and r.matches_oracle >= 0.80)
-                           or r.verdict == "GATE_UNAVAILABLE"))
+    # R51-IC3: the headline tallies live in ONE dict classified by
+    # _tally_bucket (both loops count through it). The init sums stay
+    # FIELD-AWARE for the resumed rows (legacy results carry no
+    # preservation fields; a verdict-sum would misread them).
+    tally = {
+        "pass": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and r.matches_oracle >= PASS_THRESHOLD),
+        "near": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and 0.80 <= r.matches_oracle < PASS_THRESHOLD),
+        # Verdict-based (not field-recomputed): resumed legacy results
+        # carry no preservation fields, and _is_working would read them
+        # as non-WORKING — the same conservative behavior the fresh
+        # loop produces.
+        "working": sum(1 for r in results if r.verdict == "WORKING" or _is_working(r)),
+        "escalate": sum(1 for r in results if r.escalated),
+        "gate": sum(1 for r in results if r.verdict == "GATE_UNAVAILABLE"),
+        "unverified": sum(1 for r in results if r.verdict == "UNVERIFIED"),
+        "timeout": sum(1 for r in results if r.verdict == "CASE_TIMEOUT"),
+        "wrong": sum(1 for r in results
+                     if not (r.escalated or (r.marker_free and r.compiles and r.matches_oracle >= 0.80)
+                             or r.verdict == "GATE_UNAVAILABLE")),
+    }
     t_start = time.time()
     skipped = 0
     # Temp dirs for timed-out cases are deferred: the daemon worker thread may
@@ -6816,18 +6896,7 @@ def main():
                 r.isolation_ceiling = _ceiling_marker
             print(f"{verdict}  {r.elapsed:.0f}s  sim={r.matches_oracle:.2f}"
                   f"  {r.reason[:60]}")
-            if verdict == "PASS":
-                pass_ct += 1
-            elif verdict == "WORKING":
-                working_ct += 1
-            elif verdict == "NEAR_MATCH":
-                near_ct += 1
-            elif verdict in ("ESCALATE", "ESCALATE_TOOLCHAIN"):
-                escalate_ct += 1
-            elif verdict == "GATE_UNAVAILABLE":
-                gate_ct += 1
-            else:
-                wrong_ct += 1
+            tally[_tally_bucket(verdict)] += 1
             if not r.stability:
                 r.stability = "single-run"
             results.append(r)
@@ -7077,23 +7146,10 @@ def main():
                       f"sim={r.matches_oracle:.3f} over kept {_maj} "
                       f"sim={_kept_sim:.3f}]", end=" ")
         print(f"{verdict}  {r.elapsed:.0f}s  sim={r.matches_oracle:.2f}  {r.reason[:60]}")
-        if verdict == "PASS":
-            pass_ct += 1
-        elif verdict == "WORKING":
-            working_ct += 1
-        elif verdict == "NEAR_MATCH":
-            near_ct += 1
-        elif verdict == "ESCALATE":
-            escalate_ct += 1
-        elif verdict == "GATE_UNAVAILABLE":
-            gate_ct += 1
-        elif verdict == "ESCALATE_TOOLCHAIN":
-            # s27-72 (sixth pass): the ladder had no arm — toolchain-era
-            # cases landed in wrong_ct, inflating ORACLE_DIVERGENT and
-            # disagreeing with the by-dataset tables in the same summary.
-            escalate_ct += 1
-        else:
-            wrong_ct += 1
+        # R51-IC3: one classifier for every verdict (UNVERIFIED and
+        # CASE_TIMEOUT are NOT divergence — s27-72's ESCALATE_TOOLCHAIN
+        # arm folded into the same law).
+        tally[_tally_bucket(verdict)] += 1
         r.verdict = verdict
         if not r.stability:
             r.stability = "single-run"
@@ -7147,15 +7203,27 @@ def main():
     print("REALWORLD LIVE EVAL SUMMARY")
     print("=" * 64)
     print(f"cases:    {len(results)} ({skipped} resumed, {len(results)-skipped} fresh this run)")
-    print(f"PASS:       {pass_ct}")
-    print(f"WORKING:    {working_ct}  (compiles + preserves both sides; diverged from")
+    print(f"PASS:       {tally['pass']}")
+    print(f"WORKING:    {tally['working']}  (compiles + preserves both sides; diverged from")
     print(f"              the human oracle for out-of-band reasons — near-success)")
-    print(f"NEAR_MATCH: {near_ct}  (sim 0.80–{PASS_THRESHOLD}: defensible but imperfect)")
-    print(f"ESCALATE:   {escalate_ct}")
-    print(f"ORACLE_DIVERGENT: {wrong_ct}  (sim < 0.80 or marker/brace failure)")
-    print(f"GATE_UNAVAILABLE: {gate_ct}  (gate rejection the oracle shares — "
+    print(f"NEAR_MATCH: {tally['near']}  (sim 0.80–{PASS_THRESHOLD}: defensible but imperfect)")
+    print(f"ESCALATE:   {tally['escalate']}")
+    print(f"ORACLE_DIVERGENT: {tally['wrong']}  (sim < 0.80 or marker/brace failure)")
+    print(f"GATE_UNAVAILABLE: {tally['gate']}  (gate rejection the oracle shares — "
           f"sim >= 0.95 any verdict, >= 0.80 for escalations (S28-144) — "
           f"sandbox artifact, not a resolver failure)")
+    if tally["unverified"]:
+        # R51-IC3: its own line, and the honest accounting — the row
+        # RIDES the real-conflict denominator as unjudged (the harvest
+        # tooling has no UNVERIFIED exclusion; both count it, checked
+        # at R51). The line keeps the rate's conservatism legible.
+        print(f"UNVERIFIED:    {tally['unverified']}  (the environment could "
+              f"not judge (S28-161/S28-244) — rides the real-conflict "
+              f"denominator as unjudged, not a divergence)")
+    if tally["timeout"]:
+        print(f"CASE_TIMEOUT:  {tally['timeout']}  (the case-level budget "
+              f"expired (S30-241) — the user's one timeout, not an engine "
+              f"give-up)")
     oeq_ct = sum(1 for r in results if getattr(r, "oracle_equivalent", False))
     if oeq_ct:
         print(f"  oracle-equivalent: {oeq_ct} of the GATE_UNAVAILABLE rows are "
@@ -7202,6 +7270,37 @@ def main():
     # dead-tail detector (statements after a top-level return) is
     # pinned module-wide in tests/test_rr44_phase1.py.
     _emit_run_summary(results, args, dropped)
+
+
+def _tally_bucket(verdict: str) -> str:
+    """R51-IC3: the ONE verdict -> headline-bucket classifier.
+
+    The R51 driver: two per-loop elif chains and a field-sum init each
+    carried their own else-branch, and every one of them absorbed
+    UNVERIFIED (and CASE_TIMEOUT) into wrong_ct — which prints as
+    ``ORACLE_DIVERGENT: N (sim < 0.80 or marker/brace failure)``. The
+    R51 row that exposed it was UNVERIFIED at sim=1.00, marker-free
+    (sqlite-0126: the environment could not judge). s27-72 fixed this
+    disease for ESCALATE_TOOLCHAIN one sprint earlier; this classifier
+    closes it for the remaining verdicts at every seat: both loops
+    count through here, and no seat may grow its own chain back.
+    """
+    if verdict == "PASS":
+        return "pass"
+    if verdict == "WORKING":
+        return "working"
+    if verdict == "NEAR_MATCH":
+        return "near"
+    if verdict in ("ESCALATE", "ESCALATE_TOOLCHAIN"):
+        return "escalate"
+    if verdict == "GATE_UNAVAILABLE":
+        return "gate"
+    if verdict == "UNVERIFIED":
+        return "unverified"
+    if verdict == "CASE_TIMEOUT":
+        return "timeout"
+    return "wrong"  # ORACLE_DIVERGENT — and the honest residual
+
 
 def _verdict_fold(rows):
     """S30-142: the per-group verdict partition for the summary tables.
