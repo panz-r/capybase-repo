@@ -65,12 +65,17 @@ are always-on; listed for explicitness:
 
 ## Loop budgets
 
-RR47-53 (reconciled to the LIVE knobs): the actual loop budget is
-`policy.comment_reconciliation_retries = 1` (config.py; the value
-jury_pipeline passes — the generator's own default is 1). The old
-`comment_cegis = 2` / `jury_comment_cegis = 2` /
-`code_to_comment_repair = 1` names resolved to NO knob anywhere (the
-moved spec was never reconciled with the knobs that superseded it).
+RR47-53 + RR48-05 (reconciled to the LIVE knobs): the comment
+reconciliation loop is `policy.comment_reconciliation_retries = 1`
+(the value jury_pipeline passes). The old spec's loop budgets DO
+exist under other names — RR47-53's "resolved to no knob anywhere"
+was an overclaim in the other direction (the defect originates in the
+round-47 finding itself): `future.jury_comment_cegis_budget = 2`
+(config.py:923) carries the spec's EXACT value and bounds the
+comment-counterexample re-loop route (jury_pipeline:992);
+`policy.max_comment_to_code_repair_retries = 1` (config.py:262) is
+the live code↔comment repair budget (the old name's direction
+inverted, value matching).
 
 ## Comment invariants (never relaxed by the jury)
 

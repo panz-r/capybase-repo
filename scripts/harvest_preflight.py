@@ -56,20 +56,29 @@ def check_tmp_inodes(
 
 
 def check_corpus(corpus_dir) -> dict:
-    # RR47-36: the import sat OUTSIDE the try — an ImportError (a
-    # broken install) escaped the named-refusal contract
+    # RR47-36 + RR48-04: the import sat OUTSIDE the try, then inside
+    # it against a tuple that does not admit ImportError — a fresh
+    # process still died on ModuleNotFoundError as a raw traceback
+    # (exactly the named-refusal contract violation RR47-36 named).
+    # The provider leg's shape: except Exception (a broken install is
+    # a refusal to record, never a crash).
     try:
         from corpus_manifest import (
             build_corpus_manifest, manifest_stamp)
         m = build_corpus_manifest(corpus_dir, "v2")
-    except (ValueError, OSError) as exc:
-        # S30-128b: OSError too — an unreadable case file is the
-        # NAMED refusal, never a traceback crash of the preflight
-        # itself (the corrupt-guard wraps the PARSE read; the
-        # fingerprint read was unwrapped)
+    except Exception as exc:  # noqa: BLE001 — the named refusal
+        # S30-128b: an unreadable case file is the NAMED refusal,
+        # never a traceback crash of the preflight itself
         return {"check": "corpus_manifest", "pass": False,
                 "error": f"{type(exc).__name__}: "
                          f"{str(exc)[:180]}"}
+    # RR48-10/22: an ABSENT corpus dir recorded a GREEN check
+    # (pass: True, total: 0) — the preflight's one job is the
+    # auditable record; a missing root is a named refusal
+    from pathlib import Path as _P
+    if not _P(corpus_dir).is_dir():
+        return {"check": "corpus_manifest", "pass": False,
+                "error": f"corpus dir absent: {corpus_dir}"}
     return {"check": "corpus_manifest", "pass": True,
             "stamp": manifest_stamp(m), "total": m["total"]}
 
