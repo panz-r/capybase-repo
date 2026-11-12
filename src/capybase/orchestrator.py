@@ -13587,12 +13587,21 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         else ("pass" if _build_ok else "fail"),
                                         path=path,
                                         errors=_p2_err_tail or None)
-                                    if _p2_timed_out:
-                                        # _run_raw_test's 120s cap on a
-                                        # full-tree command — same class as
-                                        # verify_file's full-build timeout.
-                                        _p2_bs.note_timeout(
-                                            "generic", _build_cmd, 120)
+                                    # R53-IC1 (duckdb-0102): the timeout's
+                                    # note_timeout call here was an S30-240
+                                    # STRAGGLER — the API was removed with
+                                    # the whole timeout state machine and
+                                    # test_build_state_machine pins its
+                                    # absence; on this rare path (a Phase-2
+                                    # build timeout) it raised
+                                    # AttributeError and burned a 27-minute
+                                    # case to INFRA_LOST at sim 0.852. The
+                                    # probe event ABOVE already journals the
+                                    # timeout class — there is nothing to
+                                    # note into a machine that no longer
+                                    # exists. (The 120s cap that produced
+                                    # the timeout is ALSO an S30-240
+                                    # straggler — removed at _run_raw_test.)
                                 _error_probe = [
                                     ln for ln in (_build_output or "").splitlines()
                                     if "error" in ln.lower()
@@ -29231,7 +29240,13 @@ attach_brief_advisory(prompt, _brief, _window)
             _run_shell_tree,
         )
         try:
-            proc = _run_shell_tree(cmd, cwd=str(self.git.repo), timeout=120)
+            # R53-IC1 (duckdb-0102): the 120s cap was an S30-240 straggler
+            # — "no project-independent cap can know whether a tree needs
+            # 3s or 3000s", and the serial-build law (R51-IC4) makes long
+            # cold builds the NORM, so a 120s bite was only a matter of
+            # draw. Unbounded per S30-240 ("production passes None"); the
+            # case-level budget is the backstop.
+            proc = _run_shell_tree(cmd, cwd=str(self.git.repo), timeout=None)
             output = (proc.stderr or "") + (proc.stdout or "")
             if proc.returncode != 0 and (
                 "No rule to make target" in output
