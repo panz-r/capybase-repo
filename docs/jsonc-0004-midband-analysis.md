@@ -153,10 +153,10 @@ Implemented in `scripts/live_eval_realworld.py`:
   EITHER (leg 1, S29-161d) the project's own output tests ACCEPT the
   merge (`output_tests is True` — no preservation requirement; a
   tests-passing one-sided merge is WORKING) OR (leg 2, M12-5b/S30-243)
-  both sides' preservation ≥ the bar AND the scaffold share ≥ 0.70
-  (the windowed judge; bar history 0.90 → 0.80 → 0.70, both earlier
-  bars superseded — the 0.50 named here was never the live value). A
-  row meeting neither stays NEAR_MATCH/ORACLE_DIVERGENT.
+  both sides' preservation ≥ 0.50 (WORKING_PRESERVATION_MIN) AND the
+  windowed scaffold share ≥ 0.70 (the scaffold bar's history 0.90 →
+  0.80 → 0.70, both earlier bars superseded). A row meeting neither
+  stays NEAR_MATCH/ORACLE_DIVERGENT.
 - NEAR_MATCH keeps its meaning (sub-bar, not preservation-explained:
   defensible but imperfect). Summary reporting gains WORKING counts and a
   PASS+WORKING real-conflict rate.
