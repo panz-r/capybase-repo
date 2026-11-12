@@ -72,14 +72,16 @@ class Mutation:
 _INT_RE = re.compile(r"\b\d+\b")
 
 
-def _bump_literal(text: str) -> str | None:
+def _bump_literal(text: str) -> tuple[str, str] | None:
     """Bump the first integer literal in ``text`` to a different valid value.
 
-    Returns None if no integer literal is present. The bump is deterministic
-    (value+1000, wrapping suffix to stay distinctive) so repeated runs are
-    stable. A value change is identity-preserving for the verifier: a correct
-    merge already absorbs a literal change, and a broken merge's error is about
-    structure/type, not the specific value.
+    Returns ``(bumped_text, original_literal)`` or None if no integer literal
+    is present. RR47-49: the annotation said ``str | None`` while the body
+    returned a tuple (dead code either way — bump_numeric_literal
+    reimplements the logic; kept with the honest shape for the docstring's
+    determinism contract). The bump is deterministic (value+1000) so
+    repeated runs are stable; a value change is identity-preserving for the
+    verifier.
     """
     m = _INT_RE.search(text)
     if m is None:
@@ -120,11 +122,16 @@ def bump_numeric_literal(c: RustConflict) -> tuple[str, str, str, str, str] | No
     if cur_match.group() != lit or rep_match.group() != lit:
         return None
     bumped = str(int(lit) + 1000)
-    b = c.base.replace(lit, bumped, 1)
-    cu = c.current.replace(lit, bumped, 1)
-    rp = c.replayed.replace(lit, bumped, 1)
-    ex = c.expected_resolved.replace(lit, bumped, 1) if lit in c.expected_resolved else c.expected_resolved
-    br = c.broken_resolved.replace(lit, bumped, 1) if lit in c.broken_resolved else c.broken_resolved
+    # RR47-49: _word_replace (the match was word-bounded; a raw
+    # str.replace would also rewrite a literal that is a PREFIX of a
+    # longer token — latent on today's table, wrong in principle)
+    b = _word_replace(c.base, lit, bumped)
+    cu = _word_replace(c.current, lit, bumped)
+    rp = _word_replace(c.replayed, lit, bumped)
+    ex = (_word_replace(c.expected_resolved, lit, bumped)
+          if lit in c.expected_resolved else c.expected_resolved)
+    br = (_word_replace(c.broken_resolved, lit, bumped)
+          if lit in c.broken_resolved else c.broken_resolved)
     return (b, cu, rp, ex, br)
 
 
@@ -246,6 +253,10 @@ def _word_replace(text: str, old: str, new: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+# RR47-49: both mutators mint verdict_invariance only — the
+# Mutation.target docstring's "no_crash" arm is never minted (the
+# catalog has no no-crash mutator today; the docstring documents the
+# FIELD's vocabulary, not this table's output)
 _MUTATORS = (
     ("bump_literal", bump_numeric_literal, "verdict_invariance"),
     ("rename_ident", rename_identifier, "verdict_invariance"),
@@ -271,7 +282,14 @@ def generate_mutations(case: RustConflict) -> list[Mutation]:
         # merges cleanly.
         try:
             build_markers(b, cu, rp)
-        except RuntimeError:
+        except RuntimeError as exc:
+            # RR47-49: distinguish the two RuntimeError classes — the
+            # merged-cleanly skip (a real "nothing to resolve") from
+            # build_markers' NAMED git-infra errors (which must
+            # PROPAGATE: an infra failure silently dropping individual
+            # mutations reads as "no mutations here")
+            if "no conflict" not in str(exc):
+                raise
             continue
         out.append(
             Mutation(

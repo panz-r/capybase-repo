@@ -149,6 +149,15 @@ def test_cc_catalog_markers_round_trip(conflict: CConflict):
     assert not contains_markers(spliced), (
         f"{conflict.id}: markers remain after splicing expected_resolved"
     )
+    # RR47-47: the gold is block-INTERIOR — splicing must not
+    # DUPLICATE context lines that live outside the block (the old
+    # gold duplicated the return statement and gcc passed it)
+    _dupes = [ln for ln in spliced.splitlines()
+              if ln.strip() and spliced.splitlines().count(ln)
+              > 1]
+    assert not _dupes, (
+        f"{conflict.id}: splicing the gold duplicated context "
+        f"lines: {_dupes[:3]}")
     # Splicing the broken resolution also leaves no markers (it's structurally a
     # valid splice — it just doesn't compile).
     spliced_broken = splice_all_resolutions(

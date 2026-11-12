@@ -132,10 +132,14 @@ CC_CONFLICTS: list[CConflict] = [
             "    return a + b;\n"
             "}\n"
         ),
+        # RR47-47: the gold is the marker block's INTERIOR ONLY —
+        # the old value included the `return a + b;` CONTEXT line
+        # (outside the block), so splicing produced a DUPLICATED
+        # return statement; gcc passes it and the accept oracle
+        # passed for the wrong reason
         expected_resolved=(
             "    int a = n + 10;\n"
-            "    int b = n + 20;\n"
-            "    return a + b;"
+            "    int b = n + 20;"
         ),
         broken_resolved=(
             "    int a = n + 10\n"      # missing semicolon

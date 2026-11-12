@@ -30,7 +30,7 @@ ordering is cheapest-first (least computation, highest confidence):
 | 2 | Structural resolver | `structural_resolver.py` | `deterministic_structural` | `features.structural_resolution` (default on) |
 | 3 | Combination search (SBCR) | `sbcr.py` | `combination_search` | `features.combination_search` (default on) |
 | 4 | Test-gated side picker | orchestrator | `test_gated_side` | `tests.required` + a specific test command |
-| 5 | Block capture | resolution_engine | `block_capture` | `enable_block_capture` (default on); modify/delete only |
+| 5 | Block capture | resolution_engine | `block_capture` | RETIRED flag (RR47-46: `enable_block_capture` no longer exists — dispatched unconditionally); modify/delete only |
 | 6 | Source-derived candidate portfolio | orchestrator | `deterministic_source_*` (current-only, replayed-only, both orders, shared+distinct) | `enable_source_portfolio` (default on) |
 | 7 | LLM resolution | resolution_engine | `plain_llm` / `history_augmented_llm` | fallback |
 
@@ -58,8 +58,9 @@ never pre-spends); after a validated failure the next iteration is
 feedback-conditioned (CEGIS repair). Self-consistency is the explicit
 batch exception (majority voting needs all N candidates in hand).
 
-**Near-miss seeding** (`near_miss`, default on — `mechanisms.
-enable_near_miss_seeding`): when the structural resolver or SBCR *produced* a
+**Near-miss seeding** (`near_miss`, default on via function
+parameter — RR47-46: the `mechanisms.enable_near_miss_seeding` knob
+is FICTIONAL, no such config exists): when the structural resolver or SBCR *produced* a
 candidate and validation rejected it, the draft + its validator diagnostic are
 stashed on the unit and may seed the first LLM attempt (fresh resolve /
 no usable LLM candidate yet) instead of being discarded. The seed is ephemeral
@@ -218,7 +219,7 @@ overlap tail (after `entity_disjoint` declined), so its cost is paid only on the
 hard cases.
 
 ### Rule 7 — `token_disjoint`
-A fine-grained token-level merge for small conflicts (≤12 lines). Tokenizes each
+A fine-grained token-level merge for conflicts up to 500 lines (TOKEN_DISJOINT_MAX_LINES — originally 12, raised to 500; above 500 the entity-splitting hand-off owns it) [RR47-44]. Tokenizes each
 side with a 4-category tokenizer (letters, digits, whitespace, symbols —
 lossless). Aligns each side against base at the token level. If the changed
 base-token spans are disjoint and there are no pure-insertion anchor collisions,
@@ -340,7 +341,7 @@ large block: the model makes a keep/delete/escalate **decision** (not a
 reproduction), and capybase splices the chosen side verbatim.
 
 **Activation conditions:**
-- `enable_block_capture` (default on).
+- block capture is dispatched UNCONDITIONALLY (RR47-46: the `enable_block_capture` flag retired after the harvest proved it always-on).
 - The conflict is classified `modify_delete` with a known deleting side.
 - The kept block is large (non-blank lines ≥ `block_capture_min_lines`).
 
@@ -449,20 +450,76 @@ Every resolution carries a provenance string stamped at the point it was
 produced. The canonical set (`provenance.py:PROVENANCE_VALUES`, in display
 order):
 
-| Provenance | Meaning |
-|---|---|
-| `deterministic_structural` | Structural resolver (rules 1–11, incl. `refactoring_aware_merge`) and step-shape/edit-pattern reuse |
-| `deterministic_brace_repair` | Whole-file post-splice brace repair |
-| `deterministic_gcc_fixit` / `deterministic_cc_repair` / `deterministic_preprocessor_repair` / `deterministic_symbol_injection` / `deterministic_use_dedup` / `deterministic_dup_eradication` / `deterministic_side_consistency_repair` / `deterministic_side_consensus_repair` | Deterministic repair beam (compiler-diagnostic, preprocessor, duplicate, and side-consistency repairs) |
-| `deterministic_source_current_only` / `_replayed_only` / `_cur_rep` / `_rep_cur` / `_shared` / `_union` | Source-derived candidate portfolio (which source lines the candidate was assembled from) |
-| `micro_patch_repair` | Micro-patch repair |
-| `exact_history_reuse` | Verbatim replay of a prior accepted resolution |
-| `combination_search` | SBCR order-preserving interleaving search |
-| `test_gated_side` | Test-gated side picker (exactly one side passed) |
-| `block_capture` | Model decided keep/delete; capybase spliced verbatim |
-| `history_augmented_llm` | LLM resolved, augmented with RAG few-shot context |
-| `plain_llm` | LLM resolved (no history augmentation) |
-| `manual` | Human provided the resolution interactively |
+RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`provenance.py:PROVENANCE_VALUES`, counted) and misclassified `deterministic_list_union` (a DISTINCT member while rule-8's text folds list_union under structural). The MEMBERSHIP is generated from the source of truth; the curated meanings for the major classes follow.
+
+| `deterministic_structural` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_empty_side` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_docs_union` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_list_union` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_deletion_respect_prune` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_dead_code_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_brace_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_pystring_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_boundary_glue` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_tree_absent_deletion` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_generated_file_side` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_gcc_fixit` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_cc_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_rename` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_expected_token` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_indented_block` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_paren_closer` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_hunk_substitution` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_gate_pass_cache` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_mismatch_closer` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_string_close` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_seam_delimiter` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_triple_quote` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_dup_eradication` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_side_consistency_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_side_consensus_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_preprocessor_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_symbol_injection` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_block_dedup` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_decl_signature_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_parameter_coherence` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_include_local_dedup` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_use_dedup` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_current_only` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_replayed_only` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_current_only_stage` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_replayed_only_stage` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_current_only_fallback` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_replayed_only_fallback` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_storage_class_relocation` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_exact` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_exact_reuse` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_near_one_sided` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_wholesale_floor_current` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_wholesale_floor_replayed` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_side_flip_adjudicated` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `model_decomposed` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `model_context_merge` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_delete_adjudicated` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_replay_adjudicated` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_cur_rep` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_rep_cur` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_shared` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `deterministic_source_union` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `exact_history_reuse` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `combination_search` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `test_gated_side` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `block_capture` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `ordered_splice` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `history_augmented_llm` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `plain_llm` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `micro_patch_repair` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `llm_whole_file_region` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `manual` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `patch_map_transport` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+| `replay_planner` | (see provenance.py — RR47-45: the membership is GENERATED, not hand-copied) |
+
+Major classes: `deterministic_structural` (the structural resolver, rules 1-11, and reuse), `deterministic_brace_repair` (post-splice brace repair), the deterministic repair beam (gcc_fixit / cc_repair / preprocessor_repair / symbol_injection / use_dedup / dup_eradication / side_consistency / side_consensus), the source-derived portfolio (`deterministic_source_*`: current_only / replayed_only / cur_rep / rep_cur / shared / union), `micro_patch_repair`, `exact_history_reuse`, `combination_search` (SBCR), `test_gated_side`, `block_capture`, `history_augmented_llm`, `plain_llm`, `manual` — plus the 52-value deterministic family's younger members (the wholesale floor, ordered_splice, patch_map_transport, replay_planner, ...).
 
 LLM candidates improved by the post-candidate obligation primitives carry the
 primitive names as suffixes on the base provenance (e.g.
@@ -507,7 +564,7 @@ A minimal re-implementation of the deterministic cascade needs:
 
 1. **Side classification** — diff each side against base to classify as
    unchanged/added/deleted/modified, then classify the conflict direction.
-2. **A structural rule engine** — the 11 rules above, tried in priority order,
+2. **A structural rule engine** — the rules above (11 documented classes; 24 distinct `rule=` names are emitted — the undocumented 13 include `mini_conflict_deterministic`, `text_additive_union`, `mechanical_reapply_merge`, `lint_transform`, `brace_union`; RR47-46), tried in priority order,
    each returning `None` on any doubt. The critical rules for coverage are
    `disjoint_edits`, `entity_disjoint` (with rename detection),
    `refactoring_aware_merge` (rename + body-modify composition), and

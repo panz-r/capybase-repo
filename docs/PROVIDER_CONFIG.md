@@ -116,8 +116,12 @@ different host or model: the provider config's `profile` field is an
 explicit selection, and an explicit selection applies even when the
 profile's recorded model name differs from the endpoint's model id
 (`apply_profile(force=True)` — a visible warning, never a silent redirect).
-The orchestrator's ambient profile loading keeps its stricter name-match
-gate; only provider-selected profiles get reuse semantics.
+RR47-43 (RF-939, the reference-doc currency law): the ambient profile
+loader is RETIRED — a documented no-op shim (`model_profiles.py`:
+"never loads a profile, never applies one, never warns"). The provider
+config's `profile` field is the ONLY calibration source: wire it
+EXPLICITLY (a run without it hard-refuses with ProviderError — the
+AGENTS.md law: profiles are never substituted or auto-created).
 
 Knob layering in the eval harnesses: the profile's knobs apply first; the
 harness's own corpus-tuned values (per-conflict `max_tokens` sizing, context

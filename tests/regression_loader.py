@@ -66,7 +66,15 @@ def load_regression_cases() -> list[RegressionCase]:
     file is a real bug, not a silent skip).
     """
     if not FIXTURES_DIR.is_dir():
-        return []
+        # RR47-48: the docstring's own law says no inert-on-empty skip
+        # — a missing/renamed fixtures dir (a build-tree export that
+        # omits fixtures) used to yield 0 collected regression tests
+        # and a GREEN suite while the whole hand-authored tree was
+        # silently voided. Raise (the law).
+        raise RuntimeError(
+            f"regression fixtures dir missing: {FIXTURES_DIR} — "
+            f"0 cases collected would void the regression tree "
+            f"silently")
     cases: list[RegressionCase] = []
     for f in sorted(FIXTURES_DIR.glob("*.json")):
         d = json.loads(f.read_text(encoding="utf-8"))
