@@ -514,49 +514,51 @@ def test_rr17_08_dual_side_findings_merge_by_path():
     from capybase.resurrection import scan_resurrections
 
     d = Path(tempfile.mkdtemp(prefix="rr17-08-"))
-    repo = d / "r"
-    repo.mkdir()
-    def git(*a):
-        return subprocess.run(["git", "-C", str(repo), *a],
-                              check=True, capture_output=True,
-                              text=True)
-    git("init", "-q", "-b", "main")
-    git("config", "user.email", "t@t")
-    git("config", "user.name", "t")
-    base = ("def useful():\n    return 1\n\n"
-            "def dead_a():\n    do_a()\n    cleanup_a()\n\n"
+    try:  # RR46-53: no /tmp leak on a failing assert
+        repo = d / "r"
+        repo.mkdir()
+        def git(*a):
+            return subprocess.run(["git", "-C", str(repo), *a],
+                                  check=True, capture_output=True,
+                                  text=True)
+        git("init", "-q", "-b", "main")
+        git("config", "user.email", "t@t")
+        git("config", "user.name", "t")
+        base = ("def useful():\n    return 1\n\n"
+                "def dead_a():\n    do_a()\n    cleanup_a()\n\n"
+                "def dead_b():\n    do_b()\n    cleanup_b()\n\n")
+        (repo / "app.py").write_text(base)
+        git("add", "-A"); git("commit", "-qm", "base")
+        base_oid = git("rev-parse", "HEAD").stdout.strip()
+        git("branch", "feat")
+        (repo / "app.py").write_text(
+            "def useful():\n    return 1\n\n"
             "def dead_b():\n    do_b()\n    cleanup_b()\n\n")
-    (repo / "app.py").write_text(base)
-    git("add", "-A"); git("commit", "-qm", "base")
-    base_oid = git("rev-parse", "HEAD").stdout.strip()
-    git("branch", "feat")
-    (repo / "app.py").write_text(
-        "def useful():\n    return 1\n\n"
-        "def dead_b():\n    do_b()\n    cleanup_b()\n\n")
-    git("add", "-A"); git("commit", "-qm", "onto: remove dead_a")
-    onto_oid = git("rev-parse", "HEAD").stdout.strip()
-    git("checkout", "-q", "feat")
-    (repo / "app.py").write_text(
-        "def useful():\n    return 1\n\n"
-        "def dead_a():\n    do_a()\n    cleanup_a()\n\n")
-    git("add", "-A"); git("commit", "-qm", "feat: remove dead_b")
-    rep_oid = git("rev-parse", "HEAD").stdout.strip()
-    (repo / "app.py").write_text(base + "# replay\n")
-    git("add", "-A"); git("commit", "-qm", "result: resurrects both")
-    res_oid = git("rev-parse", "HEAD").stdout.strip()
+        git("add", "-A"); git("commit", "-qm", "onto: remove dead_a")
+        onto_oid = git("rev-parse", "HEAD").stdout.strip()
+        git("checkout", "-q", "feat")
+        (repo / "app.py").write_text(
+            "def useful():\n    return 1\n\n"
+            "def dead_a():\n    do_a()\n    cleanup_a()\n\n")
+        git("add", "-A"); git("commit", "-qm", "feat: remove dead_b")
+        rep_oid = git("rev-parse", "HEAD").stdout.strip()
+        (repo / "app.py").write_text(base + "# replay\n")
+        git("add", "-A"); git("commit", "-qm", "result: resurrects both")
+        res_oid = git("rev-parse", "HEAD").stdout.strip()
 
-    findings = scan_resurrections(
-        GitBackend(repo), base_oid=base_oid, onto_oid=onto_oid,
-        result_oid=res_oid, replayed_oid=rep_oid)
-    # ONE finding for app.py carrying BOTH sides' resurrected blocks
-    assert [f.path for f in findings] == ["app.py"]   # pre-fix: 2x
-    assert len(findings[0].blocks) == 2
-    texts = "\n".join(b.text for b in findings[0].blocks)
-    assert "do_a()" in texts and "do_b()" in texts
-    import shutil
-    shutil.rmtree(d)
-
-
+        findings = scan_resurrections(
+            GitBackend(repo), base_oid=base_oid, onto_oid=onto_oid,
+            result_oid=res_oid, replayed_oid=rep_oid)
+        # ONE finding for app.py carrying BOTH sides' resurrected blocks
+        assert [f.path for f in findings] == ["app.py"]   # pre-fix: 2x
+        assert len(findings[0].blocks) == 2
+        texts = "\n".join(b.text for b in findings[0].blocks)
+        assert "do_a()" in texts and "do_b()" in texts
+        import shutil
+        shutil.rmtree(d)
+    finally:
+        import shutil as _sh
+        _sh.rmtree(d, ignore_errors=True)
 def test_rr18_17_the_pickaxe_needle_is_distinctive(tmp_path):
     """RR18-17 (fails pre-fix): the needle was the FIRST NON-BLANK
     line of the deleted block — a deleted helper whose body starts

@@ -95,38 +95,53 @@ def load_realworld_cases() -> list[RealWorldCase]:
     """Load every JSON case in the testdata dir, or ``[]`` if none/absent.
 
     Sorted by id for stable parametrization. Returns only well-formed cases
-    (skips a malformed JSON file with a warning rather than failing collection —
-    a single corrupt extracted file must not break the whole suite).
+    (skips a malformed file — parse, shape, or normalization — counted and
+    named, rather than failing collection: a single corrupt extracted
+    file must not break the whole suite; RR46-24 made the docstring
+    true).
     """
     if not TESTDATA_DIR.is_dir():
         return []
     cases: list[RealWorldCase] = []
+    _SKIPPED: list[str] = []  # RR46-24: counted, named skips
     for f in sorted(TESTDATA_DIR.glob("*.json")):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        # Require the fields the harness needs; skip incomplete cases silently.
-        required = ("base", "current", "replayed", "expected_resolved", "marker_original")
-        if not all(k in d for k in required):
-            continue
-        cases.append(
-            RealWorldCase(
-                id=d.get("id", f.stem),
-                path=d.get("path", f"{f.stem}.rs"),
-                language=d.get("language", "rust"),
-                base=d["base"],
-                current=d["current"],
-                replayed=d["replayed"],
-                expected_resolved=d["expected_resolved"],
-                marker_original=d["marker_original"],
-                dataset=d.get("dataset", ""),
-                license=d.get("license", ""),
-                source_url=d.get("source_url", ""),
-                merge_sha=d.get("merge_sha", ""),
-                conflict_path=d.get("conflict_path", ""),
+            # RR46-24 (RF-928): the belt wraps the WHOLE record
+            # normalization — at HEAD a JSON list crashed the collector
+            # (AttributeError on .get), and the docstring's "with a
+            # warning" was false (the skip was silent). Skips are now
+            # counted and named.
+            if not isinstance(d, dict):
+                raise TypeError(f"not a JSON object: {type(d).__name__}")
+            # Require the fields the harness needs; skip incomplete cases.
+            required = ("base", "current", "replayed", "expected_resolved", "marker_original")
+            if not all(k in d for k in required):
+                continue
+            cases.append(
+                RealWorldCase(
+                    id=d.get("id", f.stem),
+                    path=d.get("path", f"{f.stem}.rs"),
+                    language=d.get("language", "rust"),
+                    base=d["base"],
+                    current=d["current"],
+                    replayed=d["replayed"],
+                    expected_resolved=d["expected_resolved"],
+                    marker_original=d["marker_original"],
+                    dataset=d.get("dataset", ""),
+                    license=d.get("license", ""),
+                    source_url=d.get("source_url", ""),
+                    merge_sha=d.get("merge_sha", ""),
+                    conflict_path=d.get("conflict_path", ""),
+                )
             )
-        )
+        except (json.JSONDecodeError, OSError, TypeError, ValueError,
+                AttributeError) as _e:
+            _SKIPPED.append(f"{f.name}: {_e}")
+    if _SKIPPED:
+        print(f"realworld loader: {len(_SKIPPED)} malformed file(s) skipped:")
+        for _n in _SKIPPED[:10]:
+            print(f"  {_n}")
     return cases
 
 

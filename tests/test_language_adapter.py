@@ -202,7 +202,9 @@ def test_java_and_cpp_adapters_shape():
     assert cpp.source_extension == ".cpp"
 
 
-def test_ruby_still_uses_null_adapter():
+def test_ruby_uses_the_dedicated_adapter():  # RR46-50: renamed — the
+    # old name stated the REPEALED law while the body asserted the
+    # current one (RR22-25's RubyAdapter)
     """Fix #12 regression guard, EVOLVED by RR22-25: Ruby is NOT in
     the brace-language set (it's Family B, indentation-delimited) —
     that law stands; the guard's own docstring said ruby support
@@ -456,8 +458,11 @@ def test_r9_h3_no_false_positive_on_comment_or_statement():
     from capybase.adapters.structural import _find_definition_span
     # Comment line mentioning the name BEFORE the real def.
     src = "class C {\n    // remember to update the bar\n    void bar() {}\n}\n"
-    span = st = _find_definition_span(src, "bar", "java")
-    assert span is None or span[0] == 2, (
+    span = _find_definition_span(src, "bar", "java")
+    # RR46-49: the `is None` leg deleted — a total-rejection outcome
+    # passed on the ONLY seat pinning "a def after a comment is still
+    # found" (the round-33 F1 regression class); the def IS at line 2
+    assert span is not None and span[0] == 2, (
         f"comment line must not match before the real def; got {span}"
     )
     # Statement-keyword lines.

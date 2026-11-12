@@ -2264,8 +2264,7 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
         # repaired manifest — identical across them, so the rebase never
         # conflicts on it). Runs only under CAPYBASE_DEP_RELAX=1, only on
         # rust trees whose resolution is actually broken.
-        if (_DEP_RELAX and case.language == "rust"
-                and (repo / "Cargo.toml").is_file()):
+        if _dep_relax_gate(repo, case.language):
             _relax_yanked_requirements(repo, case.id)
 
         # For C cases: run the build-prepare step (e.g. ./configure) AFTER the
@@ -4826,6 +4825,25 @@ def _preserve_timeout_flight(flights_dir, case_id, live_journals):
         return None
 
 
+def _dep_relax_gate(repo: Path, language: str) -> bool:
+    """RR46-30: the yanked-requirement relaxation gate, extracted —
+    only under CAPYBASE_DEP_RELAX, only on rust trees whose
+    materialized repo carries a ROOT manifest (the resolution actually
+    lives there). One law, one seat, one witness."""
+    return bool(_DEP_RELAX and language == "rust"
+                and (repo / "Cargo.toml").is_file())
+
+
+def _content_blame_arbitration(res: "CaseResult") -> bool:
+    """RR46-29: the scoring-tail content-blame arbitration, extracted —
+    a compiler-authority escalation on content whose same fingerprint
+    passed the scoring build (gate_divergence_suspect) carries the
+    UNPROVEN note. One law, one seat, one witness."""
+    return bool(
+        res.escalated and res.gate_divergence_suspect
+        and "compiler authority" in (res.reason or ""))
+
+
 def _content_blame_note(res, runner_vacuous: bool,
                         oracle_vacuous: bool) -> str:
     """R49-IC1 (the triaged disposition): the UNPROVEN annotation's
@@ -4951,7 +4969,13 @@ def _verdict_chain(r: "CaseResult") -> str:
             # S28-170(1): the environment could not judge the merge (the
             # gate build timed out and the engine proposed FOR REVIEW on
             # missing compile evidence) — the S28-161 UNVERIFIED class at
-            # the runner level, excluded from capability denominators.
+            # the runner level. RR46-06: the old "excluded from
+            # capability denominators" claim was the false twin of the
+            # S28-161 comment R51-IC3 corrected — the results tooling
+            # has NO UNVERIFIED exclusion (terminal_reason-keyed
+            # everywhere); such rows ride the real-conflict denominator
+            # as unjudged and the summary prints their count on its
+            # own line.
             return "UNVERIFIED"
         # R51-IC2 (the stall-frame evidence door, TRIAL-R51's
         # sqlite-0126): the session PROVED the gate uninformative — the
@@ -6042,9 +6066,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
     # authority escalation on content whose SAME fingerprint passed
     # the scoring build carries the UNPROVEN note (the verdict class
     # is unchanged; GATE_UNAVAILABLE still requires a real oracle
-    # failure, never a vacuous pass).
-    if (res.escalated and res.gate_divergence_suspect
-            and "compiler authority" in (res.reason or "")):
+    # failure, never a vacuous pass). RR46-29: the condition lives in
+    # the ONE helper (the seat and the pin call the same law — the
+    # inline replication certified nothing but a test-local if).
+    if _content_blame_arbitration(res):
         res.content_blame_unproven = True
         res.reason += _content_blame_note(res, _rv, _ov)
     res.matches_oracle = _token_jaccard(content, case.expected_resolved) if content else 0.0
@@ -6823,6 +6848,7 @@ def main():
         "gate": sum(1 for r in results if r.verdict == "GATE_UNAVAILABLE"),
         "unverified": sum(1 for r in results if r.verdict == "UNVERIFIED"),
         "timeout": sum(1 for r in results if r.verdict == "CASE_TIMEOUT"),
+        "infra_lost": sum(1 for r in results if r.verdict == "INFRA_LOST"),
         "wrong": sum(1 for r in results
                      if not (r.escalated or (r.marker_free and r.compiles and r.matches_oracle >= 0.80)
                              or r.verdict == "GATE_UNAVAILABLE")),
@@ -7224,6 +7250,14 @@ def main():
         print(f"CASE_TIMEOUT:  {tally['timeout']}  (the case-level budget "
               f"expired (S30-241) — the user's one timeout, not an engine "
               f"give-up)")
+    if tally["infra_lost"]:
+        # RR46-01: the recovery mint's own line — the row is EXCLUDED
+        # from both real-conflict denominators (terminal_reason-keyed)
+        # and queued for re-score; its recovery gate guarantees
+        # sim >= 0.80, so it can never print under the divergence label.
+        print(f"INFRA_LOST:    {tally['infra_lost']}  (verdict-loss "
+              f"recovered rows (S28-159) — excluded from the denominators, "
+              f"queued for re-score; not a divergence)")
     oeq_ct = sum(1 for r in results if getattr(r, "oracle_equivalent", False))
     if oeq_ct:
         print(f"  oracle-equivalent: {oeq_ct} of the GATE_UNAVAILABLE rows are "
@@ -7299,6 +7333,16 @@ def _tally_bucket(verdict: str) -> str:
         return "unverified"
     if verdict == "CASE_TIMEOUT":
         return "timeout"
+    if verdict == "INFRA_LOST":
+        # RR46-01: the recovery mint's shadow member — _recover_infra_lost
+        # (S28-159) writes verdict="INFRA_LOST" (not the canonical
+        # ESCALATE+terminal_reason shape), and its recovery gate
+        # GUARANTEES sim >= 0.80 — the one value whose fall into "wrong"
+        # reproduced R51-IC3's label lie one value wide: the headline
+        # counted a guaranteed-high-sim row under "sim < 0.80 or
+        # marker/brace failure" while the same summary's denominator
+        # excluded it by terminal_reason.
+        return "infra_lost"
     return "wrong"  # ORACLE_DIVERGENT — and the honest residual
 
 

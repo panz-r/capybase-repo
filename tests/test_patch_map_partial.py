@@ -1110,7 +1110,7 @@ def test_rr19_39_same_name_cross_file_move_is_the_designed_moved(tmp_path):
         ["git", "-C", str(repo), "rev-parse", "main"],
         capture_output=True, text=True).stdout.strip()
     src = subprocess.run(
-        ["git", "-C", str(repo), "revparse" if False else "rev-parse", "src"],
+        ["git", "-C", str(repo), "rev-parse", "src"],
         capture_output=True, text=True).stdout.strip()
     # both sides moved validate -> the pure MOVED relation (a target
     # left at base would render MIXED(UNCHANGED|MOVED) — also correct)
@@ -1128,25 +1128,43 @@ def test_rr22_41_multi_file_ledgers_verify_through_path_scoping(tmp_path):
     ledger by_path before each call (the RR-N-32 fix whose comment
     names exactly this multi-file disease) and the fabric adapter
     receives verify_ok as a computed flag; the function's own
-    contract is 'the ledger for THIS file's text pair'. The misuse
-    shape (full ledger against one file) declines as it should; the
-    production grouping verifies every file."""
-    from capybase.patch_map.partial import verify_accounting
-    ledger, results, tt = _ledger_of(tmp_path)
-    assert len({o.path for o in ledger}) >= 1
+    contract is 'the ledger for THIS file's text pair'.
+
+    RR46-04 re-authored the fixture: the old single-path ledger
+    (`_ledger_of` builds from f.py alone) left the misuse leg's
+    `len(by_path) > 1` guard DEAD — the docstring's whole point (the
+    full-ledger-against-one-file decline) was proven by nothing, and
+    the lead assert was a `>= 1` re-scope. The three-file fixture
+    arms the guard."""
+    from capybase.patch_map.partial import (
+        construct_partial,
+        obligations_from_plan,
+        verify_accounting,
+    )
+    repo, head, tree = _mixed_repo_three_files(tmp_path / "lg41")
+    plan, mpp, tt = _plan_of(repo, head, tree)
+    res_id = next(ch.change_id for fp in plan.files
+                  for ch in fp.changes
+                  if ch.eligibility.kind.value == "blocked")
+    resolutions = {("f.py", res_id): ("y = 42",)}
+    ledger = obligations_from_plan(plan, resolutions, mpp)
+    results = construct_partial(plan, tt, resolutions)
+    # the exact path set — three ledger files, no `>= 1` re-scope
+    assert {o.path for o in ledger} == {"f.py", "g.py", "h.py"}, \
+        sorted({o.path for o in ledger})
     by_path: dict[str, list] = {}
     for o in ledger:
         by_path.setdefault(o.path, []).append(o)
+    assert len(by_path) > 1            # the misuse leg is ARMED
     # the production shape: each file against its OWN obligations
     for path, obs in by_path.items():
         if path in results:
             assert verify_accounting(results[path], tt[path], obs)
     # the misuse shape the report describes (full ledger against one
     # file) declines — cross-file contamination never verifies
-    if len(by_path) > 1:
-        some_path = next(iter(by_path))
-        assert verify_accounting(
-            results[some_path], tt[some_path], ledger) is False
+    some_path = "f.py"
+    assert verify_accounting(
+        results[some_path], tt[some_path], ledger) is False
 
 
 def test_rr24_53_target_tree_peeled_to_a_tree_oid(tmp_path):

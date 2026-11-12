@@ -152,16 +152,24 @@ def _git_env() -> dict:
     return env
 
 
-def _git(repo: Path, *args: str, check: bool = True, input_bytes: bytes | None = None) -> str:
-    """Run git in ``repo``; return stdout. Raise on failure when check=True."""
+def _git_proc(repo: Path, *args: str, input_bytes: bytes | None = None):
+    """RR46-47: the raw proc with the production trio (DEVNULL stdin —
+    a credential prompt must never hang the miner; replace-decode is
+    the callers' business; a timeout — git must not hang forever)."""
     import subprocess
-
-    proc = subprocess.run(
+    return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
         input=input_bytes,
+        stdin=subprocess.DEVNULL if input_bytes is None else None,
+        timeout=300,
         env=_git_env(),
     )
+
+
+def _git(repo: Path, *args: str, check: bool = True, input_bytes: bytes | None = None) -> str:
+    """Run git in ``repo``; return stdout. Raise on failure when check=True."""
+    proc = _git_proc(repo, *args, input_bytes=input_bytes)
     if check and proc.returncode != 0:
         raise RuntimeError(
             f"git {args[0]} failed (rc={proc.returncode}): "
@@ -185,9 +193,14 @@ def _git_raw(repo: Path, *args: str, check: bool = True) -> bytes:
 
 def _merge_commits(repo: Path, *, limit: int) -> list[str]:
     """Recent 2-parent merge commit OIDs (newest-first), capped at ``limit``."""
+    # RR46-38 (RF-929): fail-CLOSED — the fetch twin's RR42-11 fix. A
+    # failed rev-list (a broken clone) used to fold to `[]`, read as
+    # zero merges, and the clear-first writer DELETED the dataset's
+    # prior scenarios before exiting 0 (probed: written scenario
+    # destroyed, exit 0).
     out = _git(
         repo, "rev-list", "--merges", "--min-parents=2", f"--max-count={limit}",
-        "--format=%H", "HEAD", check=False,
+        "--format=%H", "HEAD",
     )
     # rev-list --format prepends "commit <oid>"; extract the bare OIDs.
     oids = []
@@ -205,13 +218,23 @@ def _parents(repo: Path, oid: str) -> list[str]:
 
 
 def _merge_base(repo: Path, a: str, b: str) -> str | None:
-    out = _git(repo, "merge-base", a, b, check=False).strip()
-    return out or None
+    # RR46-38: rc!=1 failures used to fold to "" -> None (indistinguishable
+    # from no-merge-base). rc 1 IS "no merge base" (git's contract); anything
+    # else raises.
+    proc = _git_proc(repo, "merge-base", a, b)
+    if proc.returncode == 1:
+        return None
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"merge-base failed (rc {proc.returncode}): "
+            f"{(proc.stderr or '').decode(errors='replace')[:120]}")
+    return proc.stdout.decode(errors="replace").strip() or None
 
 
 def _commit_count(repo: Path, base: str, tip: str) -> int:
     """Number of commits in ``base..tip`` (the replayed side's length)."""
-    out = _git(repo, "rev-list", "--count", f"{base}..{tip}", check=False).strip()
+    # RR46-38: fail-closed (a broken clone folded to "" -> 0)
+    out = _git(repo, "rev-list", "--count", f"{base}..{tip}").strip()
     try:
         return int(out)
     except ValueError:
@@ -493,11 +516,23 @@ def process(
         _log.warning("[skip] %s: clone not present at %s", dataset.id, clone)
         return 0
     SCENARIO_DIR.mkdir(parents=True, exist_ok=True)
-    # Clear prior scenarios for this dataset.
+    # RR46-40: the writer is ATOMIC per scenario (tmp + rename — one
+    # torn file used to crash every future batch at select_scenarios
+    # while the corpus loader silently skipped the same file)
+    import os as _os
+    # Clear prior scenarios for this dataset (RR46-38: only AFTER the
+    # mining legs above succeeded — a failure path never reaches here)
     for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json"):
         old.unlink()
 
-    ext = {"rust": ".rs", "python": ".py", "c": ".c", "cpp": ".cpp"}.get(language)
+    # RR46-46: the extension map matches the LOADER's language
+    # classification — "c" includes .h (header-only conflict scenarios
+    # count as c downstream; the old .c-only map silently dropped
+    # them), and php is a real mapping (the old None mined ALL
+    # languages under --language php)
+    _EXTS = {"rust": (".rs",), "python": (".py",), "c": (".c", ".h"),
+             "cpp": (".cpp", ".cc", ".cxx", ".hpp"), "php": (".php",)}
+    ext = _EXTS.get(language)
     written = 0
     for scenario in mine_rebase_scenarios(
         clone,
@@ -522,7 +557,9 @@ def process(
             inner_merges_in_source=scenario.inner_merges_in_source,
         )
         out = SCENARIO_DIR / f"{scenario_id}.json"
-        out.write_text(json.dumps(full.to_dict(), ensure_ascii=False, indent=2))
+        _tmp = out.with_suffix(".json.tmp")
+        _tmp.write_text(json.dumps(full.to_dict(), ensure_ascii=False, indent=2))
+        _os.replace(_tmp, out)   # RR46-40: atomic — no torn scenario JSON
         _log.info("[wrote] %s (%d commits, %d conflict steps)",
                   scenario_id, len(full.source_commits), len(full.conflict_steps))
         written += 1

@@ -64,6 +64,17 @@ def main() -> int:
         r = rows.get(cid)
         if not r:
             continue
+        # RR46-15 (RF-925): the two belts — infra rows (the INFRA_LOST
+        # class is exactly the shape that carries accepted candidates)
+        # and verdict-less rows never ride an accuracy census
+        import sys as _sys
+        from pathlib import Path as _P
+        _sp = _P(__file__).resolve().parent
+        if str(_sp) not in _sys.path:
+            _sys.path.insert(0, str(_sp))
+        from harvest_infra import is_infra_row
+        if is_infra_row(r) or not (r.get("verdict") or ""):
+            continue
         sim = r.get("matches_oracle") or 0
         verdict = r.get("verdict")
         arms = set()

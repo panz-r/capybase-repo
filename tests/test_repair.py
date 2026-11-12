@@ -164,7 +164,7 @@ def test_repair_prompt_requires_plan_before_fix():
     prompt = build_repair_prompt(_unit(), _ctx(), _candidate(), _failures())
     assert "plan" in prompt.lower()
     # Asks the model to state why + the fix per failure, then emit the code.
-    assert "why it happened" in prompt.lower() or "why" in prompt.lower()
+    assert "why" in prompt.lower()  # RR46-51: the left arm subsumed by the right
     # The JSON schema includes the plan field.
     assert '"plan"' in prompt
 
@@ -537,21 +537,15 @@ def test_normalize_identical_candidates_hash_same():
     The buggy normalizer made norm_hash differ (by erasing strings), so the
     guard fired on identical text. After the fix, clean single-line input
     has ``norm_hash == cand_hash``."""
-    import hashlib
     from capybase.orchestrator import _normalize_for_convergence
     text = 'tokio = { version = "1.28.1", features = ["full"] }'
-    cand_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-    norm_hash = hashlib.sha256(
-        _normalize_for_convergence(text, "rust").encode("utf-8")
-    ).hexdigest()[:16]
-    # For clean single-line input, normalization is identity → hashes equal.
-    # The convergence guard's ``norm_hash != cand_hash`` check then evaluates
-    # False, so convergence does NOT fire (correct — this is an exact repeat,
-    # handled by the oscillation backstop, not the cosmetic-variation check).
-    assert cand_hash == norm_hash, (
-        f"for clean input, norm should equal raw so the guard skips it:\n"
-        f"  cand={cand_hash}  norm={norm_hash}"
-    )
+    # RR46-51: the VISIBLE comparison — the old sha256 wrapper cancelled
+    # on both sides, making the convergence guard's comparison shape
+    # invisible (and the docstring described only the guard's second
+    # site). For clean single-line input normalization is IDENTITY:
+    # the guard's norm-vs-raw comparison reads equal and skips.
+    assert _normalize_for_convergence(text, "rust") == text, (
+        _normalize_for_convergence(text, "rust"))
 
 
 def test_cegis_convergence_threshold_config_exists():

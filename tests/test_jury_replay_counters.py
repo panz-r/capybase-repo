@@ -67,8 +67,6 @@ def test_rr24_76_the_invariant_counters_actually_count(tmp_path):
     # a matching fingerprint counts nothing on that leg
     from capybase.jury_replay import (_compute_fingerprint, _detect_lang,
                                       _find_one)
-    cd = _rr24_76_session(tmp_path / "ok", enforce_fp=None) \
-        if False else None
     sess2 = _rr24_76_session(tmp_path / "ok")
     fcp = _find_one("frozen_code/*.txt",
                     sess2 / "comment_artifacts")

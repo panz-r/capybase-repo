@@ -28,8 +28,14 @@ def git(repo: Path, *args: str, input_text: str | None = None, check: bool = Tru
         ["git", "-C", str(repo), *args],
         env=env,
         capture_output=True,
-        text=True,
+        # RR46-25: the production trio — DEVNULL stdin (a credential
+        # prompt must never hang the shim), replace-decode (hostile
+        # bytes in refs must not raise inside communicate), a timeout
+        # (git should never hang forever)
+        text=True, errors="replace",
+        stdin=subprocess.DEVNULL if input_text is None else None,
         input=input_text,
+        timeout=120,
     )
     if check and proc.returncode != 0:
         raise RuntimeError(

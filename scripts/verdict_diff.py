@@ -55,6 +55,28 @@ def _load(path: str) -> dict[str, dict]:
     return {r.get("id"): r for r in rs if r.get("id")}
 
 
+
+def _is_regression(new_row: dict, base_row: dict) -> bool:
+    """RR46-15 (RF-925): True ONLY for a capability flip (baseline PASS
+    -> a measured non-PASS). Infra transitions — either row's
+    terminal_reason in the infra vocabulary, either verdict-only infra
+    shape, or an unmeasured ("?") leg — are environment events, never
+    regressions (RR43-22's law on both mint shapes).
+    """
+    _infra = ("SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")
+    nv = new_row.get("verdict") or "?"
+    ov = base_row.get("verdict") or "?"
+    if nv == ov:
+        return False
+    if (new_row.get("terminal_reason") in _infra
+            or base_row.get("terminal_reason") in _infra
+            or nv in ("SAFE_SKIP", "INFRA_LOST")
+            or ov in ("SAFE_SKIP", "INFRA_LOST")
+            or nv == "?" or ov == "?"):
+        return False
+    return ov == "PASS" and nv != "PASS"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--new", required=True)
@@ -83,6 +105,7 @@ def main() -> int:
                   if (baseline[cid].get("verdict") or "?") != "?"]
     no_baseline = len(overlaps) - len(comparable)
     regressions, improvements, same, changed_other = [], [], 0, []
+    infra_transitions: list[dict] = []
     for cid in comparable:
         nv = new[cid].get("verdict") or "?"
         ov = baseline[cid].get("verdict") or "?"
@@ -97,7 +120,18 @@ def main() -> int:
             "new_reason": str(new[cid].get("reason") or "")[:110],
             "new_sim": new[cid].get("matches_oracle"),
         }
-        if ov == "PASS" and nv != "PASS":
+        # RR46-15: the classifier carries both laws (infra transitions
+        # get their own bucket; regressions are capability flips only)
+        if not _is_regression(new[cid], baseline[cid]) and (
+                nv in ("SAFE_SKIP", "INFRA_LOST")
+                or ov in ("SAFE_SKIP", "INFRA_LOST")
+                or nv == "?" or ov == "?"
+                or new[cid].get("terminal_reason") in (
+                    "SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")
+                or baseline[cid].get("terminal_reason") in (
+                    "SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST")):
+            infra_transitions.append(entry)
+        elif _is_regression(new[cid], baseline[cid]):
             regressions.append(entry)
         elif nv == "PASS" and ov != "PASS":
             improvements.append(entry)
@@ -109,6 +143,9 @@ def main() -> int:
           f"new={len(new)}, baseline={len(baseline)}) ==")
     print(f"  unchanged: {same}")
     print(f"  REGRESSIONS (PASS->non-PASS): {len(regressions)}")
+    if infra_transitions:
+        print(f"  infra transitions (never regressions): "
+              f"{len(infra_transitions)}")
     for r in regressions:
         print(f"    {r['id']}: {r['old']} -> {r['new']} "
               f"[{r['baseline_from']}] sim={r['new_sim']}")

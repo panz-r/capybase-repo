@@ -118,7 +118,12 @@ def read_manifest(out_dir: Path) -> list[dict]:
         return []
     try:
         data = json.loads(mf.read_text())
-        return data if isinstance(data, list) else []
+        # RR46-41: the ELEMENT shape too — "advisory, never fatal" was
+        # falsified by main's element access (a non-dict element raised
+        # TypeError in main after preflight)
+        if not isinstance(data, list):
+            return []
+        return [e for e in data if isinstance(e, dict)]
     except Exception:  # noqa: BLE001 — manifest is advisory, never fatal
         return []
 
@@ -583,7 +588,8 @@ def run_one(scenario_id: str, provider: str, out_dir: Path,
             "(endpoint-hang signature) or repeated crash without a result",
             attempt)
         return _entry(scenario_id, out_file, "INFRA_HANG", attempt,
-                       infra=True)
+                      infra=True,
+                      terminal_reason="SETUP_FAILED")  # RR46-45
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:

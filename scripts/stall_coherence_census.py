@@ -24,11 +24,15 @@ predicts the oracle's frame.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections import Counter
 from pathlib import Path
 
-FLIGHTS_ROOT = Path("/var/tmp/m15abc")
+# RR46-77: overridable + existence-checked (a stale root used to read
+# as a healthy "stall events: 0")
+FLIGHTS_ROOT = Path(os.environ.get(
+    "CAPYBASE_FLIGHTS_ROOT", "/var/tmp/m15abc"))
 TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
 
 
@@ -84,12 +88,21 @@ def main() -> int:
                     "verdict": row.get("verdict"),
                     "match": row.get("matches_oracle"),
                 }
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            # RR46-75: named, never a silent blanket-pass — a corrupt
+            # results file used to VANISH (the stall row read v=None and
+            # no line or field reported it)
+            print(f"[results] unreadable {rf.name}: "
+                  f"{type(exc).__name__}: {str(exc)[:100]}")
 
+    if not FLIGHTS_ROOT.is_dir():
+        raise SystemExit(
+            f"FLIGHTS_ROOT {FLIGHTS_ROOT} does not exist — set "
+            f"CAPYBASE_FLIGHTS_ROOT (a stale root is not 'zero stalls')")
     journals = sorted(
         FLIGHTS_ROOT.glob("flights*/flights/*/*/journal.jsonl"))
     stalls = []
+    _seen_case_step = set()   # RR46-77: per-case dedup (no double-count)
     for f in journals:
         case = f.parts[-3]
         evs = _read_events(f)
@@ -98,7 +111,9 @@ def main() -> int:
         stall_steps: list[tuple[int, dict]] = []
         for e in evs:
             et, p = e.get("event_type") or "", e.get("payload") or {}
-            step = e.get("step_index") or 0
+            step = e.get("step_index")
+            if step is None:
+                step = 0  # RR46-77: None-step diagnostics join at 0, named
             if et == "micro_cegis_started":
                 diag_by_step.setdefault(step, []).extend(
                     p.get("errors") or [])
@@ -108,6 +123,10 @@ def main() -> int:
             elif et == "causal_repair_stalled":
                 stall_steps.append((step, p))
         for step, payload in stall_steps:
+            _k = (case, step)
+            if _k in _seen_case_step:      # RR46-77: per-case dedup
+                continue                    # (no double-counted stalls)
+            _seen_case_step.add(_k)
             stalls.append({
                 "case": case, "step": step, "payload": payload,
                 "diagnostics": diag_by_step.get(step, [])[-40:],
@@ -184,18 +203,27 @@ def main() -> int:
               f"oracle_cur={r['oracle_sim_current']} "
               f"oracle_rep={r['oracle_sim_replayed']} frame={r['oracle_frame']}")
     if inter:
-        # the prediction check: the oracle's frame vs the partition's
-        # heavier-mass side (the frame that defines MORE failing syms)
+        # RR46-74: the comparison its comment names, actually computed —
+        # the oracle's frame vs the PARTITION'S HEAVIER-MASS SIDE (the
+        # frame owning MORE failing-only symbols). The old check counted
+        # oracle_frame in {current, replayed} as compatible outright; a
+        # literal frame-take on the LIGHTER side misclassified.
         ok = bad = unk = 0
         for r in inter:
             if r["oracle_frame"] is None:
                 unk += 1
-            elif r["oracle_frame"] == "merged":
-                bad += 1  # a frame take would NOT have matched
+                continue
+            heavy = ("current" if r["current_only"] >= r["replayed_only"]
+                     else "replayed")
+            if r["oracle_frame"] == "merged":
+                bad += 1          # a frame take would NOT have matched
+            elif r["oracle_frame"] == heavy:
+                ok += 1           # the take is the heavier frame: predicted
             else:
-                ok += 1
-        print(f"\ninterlock cases with known oracle: frame-take-compatible "
-              f"{ok}, merged (abstention class) {bad}, unknown {unk}")
+                bad += 1          # frame take on the LIGHTER side
+        print(f"\ninterlock cases with known oracle: heavier-frame-"
+              f"predicted {ok}, lighter/merged (unpredicted) {bad}, "
+              f"unknown {unk}")
 
     # S31-DESIGN3 T5: the FRAME FORK'S split tabulator — reads the
     # stall_frame_probe / stall_coherence_decision events the v3 fork

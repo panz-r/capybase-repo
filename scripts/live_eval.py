@@ -57,6 +57,12 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
     env["GIT_AUTHOR_EMAIL"] = env["GIT_COMMITTER_EMAIL"] = "t@example.com"
     env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = "2000-01-01T00:00:00"
     env["GIT_PAGER"] = "cat"
+    # RR46-57: the s27-74 hermetic shim (the realworld twin's law) —
+    # verdicts must not depend on the operator's dotfiles (an ambient
+    # merge.conflictStyle=diff3 changes the markers fed to the model
+    # AND the verdict path)
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
     proc = subprocess.run(
         ["git", "-C", str(repo), *args],
         env=env, capture_output=True, text=True,
@@ -84,11 +90,23 @@ class Scenario:
     cargo: bool = False  # whether the repo has a Cargo.toml (runs cargo gate)
 
 
+_REPOS_IN_FLIGHT: list = []   # RR46-65: the twin rmtrees; this driver leaked
+
+
 def _mk_repo() -> Path:
     d = Path(os.environ.get("CAPYBASE_LIVE_TMP", "/tmp/capybase-live")) / f"repo-{os.getpid()}-{time.time_ns()}"
     d.mkdir(parents=True, exist_ok=True)
     _git(d, "init", "-q", "-b", "main")
+    _REPOS_IN_FLIGHT.append(d)
     return d
+
+
+def _reap_repos() -> None:
+    """RR46-65: the twin's law — remove every repo this run created
+    (registered at _mk_repo; best-effort, never raises)."""
+    import shutil
+    while _REPOS_IN_FLIGHT:
+        shutil.rmtree(_REPOS_IN_FLIGHT.pop(), ignore_errors=True)
 
 
 def scenario_py_simple() -> Scenario:
@@ -368,8 +386,12 @@ def _critic_stats(orch) -> tuple[int, int, int]:
                 # from any other validator on this candidate.
                 if not d.get("hard_failures"):
                     useful += 1
-    except Exception:
-        pass
+    except Exception as e:  # noqa: BLE001
+        # RR46-63: the truncation is NAMED, never silent — one mid-loop
+        # raise used to zero/truncate the critic-utility numbers (the
+        # A/B conclusion's input) with no signal
+        print(f"  [critic-stats] truncated at {type(e).__name__}: "
+              f"{str(e)[:120]}", flush=True)
     return calls, flagged, useful
 
 
@@ -514,8 +536,38 @@ def _probe_endpoint() -> bool:
             )
         return True
     except Exception as e:
-        print(f"  UNREACHABLE: {e}", flush=True)
-        return False
+        # RR46-55: a /models failure (404 on endpoints that serve
+        # completions but not the listing route) must not veto the run —
+        # the sprint-18 false-diagnosis shape baked into a driver, and
+        # against AGENTS.md's endpoint law. The DECISIVE probe is a
+        # minimal completions POST: if THAT fails, the endpoint is
+        # genuinely unreachable.
+        print(f"  /models probe failed ({e}) — probing /chat/completions",
+              flush=True)
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                base_url + "/chat/completions",
+                data=json.dumps({
+                    "model": target_model,
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "max_tokens": 1,
+                }).encode(),
+                headers={"Content-Type": "application/json"},
+                method="POST")
+            urllib.request.urlopen(req, timeout=15)
+        except Exception as e2:
+            status = getattr(e2, "code", None)
+            if status is not None and 400 <= status < 500:
+                # the endpoint ANSWERED (auth/param class) — reachable;
+                # the real requests will fail loudly if truly broken
+                print(f"  reachable (completions probe answered "
+                      f"HTTP {status})", flush=True)
+                return True
+            print(f"  UNREACHABLE: {e2}", flush=True)
+            return False
+        print("  reachable (completions probe answered)", flush=True)
+        return True
 
 
 def _selected_builders() -> list:
@@ -593,6 +645,7 @@ def main() -> int:
         _print_single_summary(results)
         _dump_results(results)
         n_wrong = sum(1 for r in results if not r.correct and not r.escalated)
+        _reap_repos()
         return 0 if n_wrong == 0 else 1
 
     # --- A/B multi-run: critic ON vs OFF, N runs each, interleaved ---
@@ -612,7 +665,13 @@ def main() -> int:
                                           0.0, "", [], critic_arm=tag))
     _print_ab_summary(results, ab_runs)
     _dump_results(results)
-    return 0
+    # RR46-62: the A/B tail's exit law now matches single mode (the old
+    # unconditional 0 meant an A/B campaign could not fail any
+    # rc-keyed wrapper — _print_ab_summary counted wrong-merges and the
+    # function discarded the count)
+    _n_wrong_ab = sum(1 for r in results if not r.correct and not r.escalated)
+    _reap_repos()
+    return 0 if _n_wrong_ab == 0 else 1
 
 
 def _print_single_summary(results: list[Result]) -> None:

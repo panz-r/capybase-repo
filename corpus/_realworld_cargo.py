@@ -96,7 +96,8 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     """
     return subprocess.run(
         ["git", "-C", str(Path(repo).resolve()), *args],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors="replace",  # RR46-25
+        stdin=subprocess.DEVNULL, timeout=120,
     )
 
 
@@ -187,27 +188,59 @@ def cargo_check_at_worktree(
             verdict.errors = [add.stderr.strip() or "git worktree add failed"]
             return verdict
         verdict.worktree = str(wt)
+        import signal as _signal
         try:
-            proc = subprocess.run(
+            # RR46-25: Popen + the process-group kill (run()'s timeout
+            # kills only the direct child; cargo's build graph kept
+            # writing during the finally's rmtree), replace-decode,
+            # DEVNULL. Per-worktree target dir: each build is
+            # independent and is disposed with the worktree; the global
+            # cargo registry (~/.cargo) stays shared, so deps don't
+            # re-fetch.
+            _proc = subprocess.Popen(
                 [cargo, "check", "--quiet", "--message-format=json"],
-                capture_output=True, text=True,
-                timeout=timeout, cwd=str(wt),
-                # Per-worktree target dir: each build is independent and is
-                # disposed with the worktree. The global cargo registry
-                # (~/.cargo) is still shared, so deps don't re-fetch.
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, errors="replace", stdin=subprocess.DEVNULL,
+                cwd=str(wt), start_new_session=True,
                 env={**__import__("os").environ, "CARGO_TARGET_DIR": str(td / "target")},
-            )
-        except subprocess.TimeoutExpired:
-            verdict.ran = True
-            verdict.timed_out = True
+            )   # (review catch: Popen takes no timeout kwarg — the
+                # communicate(timeout=...) below owns the deadline)
+            try:
+                _out, _err = _proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                import os as _os
+                try:
+                    _os.killpg(_proc.pid, _signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                _out, _err = _proc.communicate()
+                verdict.ran = True
+                verdict.timed_out = True
+                return verdict
+        except FileNotFoundError as exc:
+            verdict.errors = [f"cargo not found: {exc}"]
             return verdict
 
-        # Production-path error detection: parse the JSON stream, then fall back
-        # to stderr for fatal failures that short-circuit before any JSON
-        # (mirrors _check_cargo at lsp.py:190-202 exactly).
-        diags = _parse_cargo_messages(proc.stdout or "", "")
-        if proc.returncode != 0 and not diags:
-            err_line = _first_error_line(proc.stderr or "")
+        # Production-path error detection: parse the JSON stream, then fall
+        # back to stderr for fatal failures that short-circuit before any
+        # JSON (mirrors _check_cargo — RR46-20: the mirror went STALE at
+        # RR43-34, which turned _parse_cargo_messages into a (diags, torn)
+        # TUPLE: the corpus consumer iterated the tuple and every completed
+        # cargo check raised AttributeError through the finally — ~313 rust
+        # checks recorded FAIL instead of a verdict. The mirror now carries
+        # BOTH halves of the production law: the unpack AND RR43-34's
+        # torn-stream refusal (torn + no error-severity + rc!=0 is a
+        # WITHHELD verdict, never compiled=True).
+        diags, _torn = _parse_cargo_messages(_out or "", "")
+        _has_error = any(d.severity == "error" for d in diags)
+        if _torn and not _has_error and _proc.returncode != 0:
+            diags.append(Diagnostic(
+                severity="error",
+                message=(f"cargo output torn ({_torn} unparseable "
+                         "fragments) — verdict withheld, not clean"),
+                line=0, column=0, code="", source="cargo"))
+        if _proc.returncode != 0 and not diags:
+            err_line = _first_error_line(_err or "")
             if err_line:
                 diags.append(Diagnostic(severity="error", message=err_line))
         errors = [d.message for d in diags if d.severity == "error"]

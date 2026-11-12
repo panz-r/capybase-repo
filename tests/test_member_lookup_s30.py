@@ -508,149 +508,157 @@ def test_the_rust_use_rung_fires_and_declines(tmp_path):
 
 
 def test_the_variant_aware_path():
-    """S30-116: THE VARIANT-AWARE RESOLVER PATH — a variant-shaped
-    definition needs its ENUM in the use line (`use ...::Enum::Sym;`;
-    the bare form dies E0432 — the S30-115b probe). The container by
-    a bounded backward scan: all variant kinds, the NEAREST enum (two
-    enums in one file), the non-variant exclusions, the bound, the
-    unreadable file, and the rung's enum-qualified emission."""
-    from capybase.member_lookup import variant_enum_name
-    from capybase.verification import _try_cross_file_use
-    repo = _rust_repo(tmp_path := __import__("pathlib").Path(
-        __import__("tempfile").mkdtemp(prefix="s30-116-")))
-    # the lookup greps git — the fixture must be a committed repo
-    _git(repo, "init", "-q", "-b", "main")
-    crate = repo / "polars-core"
-    (crate / "src/datatypes/dtype.rs").write_text(
-        "pub enum DataType {\n"
-        "    UInt64(u64),\n"
-        "    Plain,\n"
-        "    Ref { x: u8 },\n"
-        "    Multi(\n"
-        "        u64,\n"
-        "    ),\n"
-        "}\n\n"
-        "pub enum Other {\n"
-        "    V1,\n"
-        "}\n")
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
-         "commit", "-qm", "c9")
-    p = "polars-core/src/datatypes/dtype.rs"
-    assert variant_enum_name(repo, p, "UInt64") == "DataType"
-    assert variant_enum_name(repo, p, "Plain") == "DataType"
-    assert variant_enum_name(repo, p, "Ref") == "DataType"
-    assert variant_enum_name(repo, p, "Multi") == "DataType"
-    # the NEAREST backward enum — V1 belongs to Other, not DataType
-    assert variant_enum_name(repo, p, "V1") == "Other"
-    # the NON-VARIANT exclusions: the enum itself, an absent symbol
-    assert variant_enum_name(repo, p, "DataType") is None
-    assert variant_enum_name(repo, p, "Missing") is None
-    # the BOUND: a variant 210 filler lines below its enum refuses;
-    # 150 lines still finds it
-    (crate / "src/far.rs").write_text(
-        "pub enum Top {\n" + "    // filler\n" * 210 + "    V,\n}\n")
-    (crate / "src/near.rs").write_text(
-        "pub enum Top {\n" + "    // filler\n" * 150 + "    V,\n}\n")
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
-         "commit", "-qm", "c10")
-    assert variant_enum_name(
-        repo, "polars-core/src/far.rs", "V") is None
-    assert variant_enum_name(
-        repo, "polars-core/src/near.rs", "V") == "Top"
-    # the unreadable file
-    assert variant_enum_name(
-        repo, "polars-core/src/nope.rs", "V") is None
-    # THE RUNG'S EMISSION — enum-qualified (the straight-quote era
-    # message keeps the era-compat coverage; the backticked live
-    # rendering is pinned by the real-cargo E2E)
-    body = "pub fn go() { let _x = UInt64(1); }\n"
-    err = ("error[E0425]: cannot find function 'UInt64' in this "
-           "scope")
-    out = _try_cross_file_use(body, err, repo,
-                              "polars-core/src/frame.rs")
-    assert out is not None
-    assert "use crate::datatypes::dtype::DataType::UInt64;" in out
-    # and the NON-variant symbol still emits the plain form
-    err_enum = "error[E0412]: cannot find type 'F' in this scope"
-    out2 = _try_cross_file_use(
-        "pub fn g() -> F { todo!() }\n", err_enum, repo,
-        "polars-core/src/lib.rs")
-    assert out2 is not None
-    assert "use crate::frame::F;" in out2
-    # S30-116b: THE CLASSIFIER GAP — unit and struct variants are
-    # DEFINITIONS too (the probe: locate_member previously admitted
-    # only the tuple form, so these never reached the variant seat)
-    from capybase.member_lookup import locate_member
-    for sym in ("Plain", "Ref"):
-        loc = locate_member(
-            repo, "", sym,
-            conflict_path="polars-core/src/lib.rs", max_files=20)
-        defs = [x for x in loc.sites if x.role == "definition"]
-        assert defs and defs[0].path.endswith("dtype.rs"), (
-            f"{sym} must classify as a definition")
-    err_unit = "error: cannot find value 'Plain' in this scope"
-    out3 = _try_cross_file_use(
-        "pub fn go() { let _ = Plain; }\n", err_unit, repo,
-        "polars-core/src/frame.rs")
-    assert out3 is not None
-    assert "use crate::datatypes::dtype::DataType::Plain;" in out3
-    err_struct = "error: cannot find type 'Ref' in this scope"
-    out4 = _try_cross_file_use(
-        "pub fn go() -> Ref { todo!() }\n", err_struct, repo,
-        "polars-core/src/frame.rs")
-    assert out4 is not None
-    assert "use crate::datatypes::dtype::DataType::Ref;" in out4
+    import shutil
+    try:  # RR46-16: the RR44-23 shape — no /tmp leak on failure
+        """S30-116: THE VARIANT-AWARE RESOLVER PATH — a variant-shaped
+        definition needs its ENUM in the use line (`use ...::Enum::Sym;`;
+        the bare form dies E0432 — the S30-115b probe). The container by
+        a bounded backward scan: all variant kinds, the NEAREST enum (two
+        enums in one file), the non-variant exclusions, the bound, the
+        unreadable file, and the rung's enum-qualified emission."""
+        from capybase.member_lookup import variant_enum_name
+        from capybase.verification import _try_cross_file_use
+        repo = _rust_repo(scratch := __import__("pathlib").Path(
+            __import__("tempfile").mkdtemp(prefix="s30-116-")))
+        # the lookup greps git — the fixture must be a committed repo
+        _git(repo, "init", "-q", "-b", "main")
+        crate = repo / "polars-core"
+        (crate / "src/datatypes/dtype.rs").write_text(
+            "pub enum DataType {\n"
+            "    UInt64(u64),\n"
+            "    Plain,\n"
+            "    Ref { x: u8 },\n"
+            "    Multi(\n"
+            "        u64,\n"
+            "    ),\n"
+            "}\n\n"
+            "pub enum Other {\n"
+            "    V1,\n"
+            "}\n")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "c9")
+        p = "polars-core/src/datatypes/dtype.rs"
+        assert variant_enum_name(repo, p, "UInt64") == "DataType"
+        assert variant_enum_name(repo, p, "Plain") == "DataType"
+        assert variant_enum_name(repo, p, "Ref") == "DataType"
+        assert variant_enum_name(repo, p, "Multi") == "DataType"
+        # the NEAREST backward enum — V1 belongs to Other, not DataType
+        assert variant_enum_name(repo, p, "V1") == "Other"
+        # the NON-VARIANT exclusions: the enum itself, an absent symbol
+        assert variant_enum_name(repo, p, "DataType") is None
+        assert variant_enum_name(repo, p, "Missing") is None
+        # the BOUND: a variant 210 filler lines below its enum refuses;
+        # 150 lines still finds it
+        (crate / "src/far.rs").write_text(
+            "pub enum Top {\n" + "    // filler\n" * 210 + "    V,\n}\n")
+        (crate / "src/near.rs").write_text(
+            "pub enum Top {\n" + "    // filler\n" * 150 + "    V,\n}\n")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "c10")
+        assert variant_enum_name(
+            repo, "polars-core/src/far.rs", "V") is None
+        assert variant_enum_name(
+            repo, "polars-core/src/near.rs", "V") == "Top"
+        # the unreadable file
+        assert variant_enum_name(
+            repo, "polars-core/src/nope.rs", "V") is None
+        # THE RUNG'S EMISSION — enum-qualified (the straight-quote era
+        # message keeps the era-compat coverage; the backticked live
+        # rendering is pinned by the real-cargo E2E)
+        body = "pub fn go() { let _x = UInt64(1); }\n"
+        err = ("error[E0425]: cannot find function 'UInt64' in this "
+               "scope")
+        out = _try_cross_file_use(body, err, repo,
+                                  "polars-core/src/frame.rs")
+        assert out is not None
+        assert "use crate::datatypes::dtype::DataType::UInt64;" in out
+        # and the NON-variant symbol still emits the plain form
+        err_enum = "error[E0412]: cannot find type 'F' in this scope"
+        out2 = _try_cross_file_use(
+            "pub fn g() -> F { todo!() }\n", err_enum, repo,
+            "polars-core/src/lib.rs")
+        assert out2 is not None
+        assert "use crate::frame::F;" in out2
+        # S30-116b: THE CLASSIFIER GAP — unit and struct variants are
+        # DEFINITIONS too (the probe: locate_member previously admitted
+        # only the tuple form, so these never reached the variant seat)
+        from capybase.member_lookup import locate_member
+        for sym in ("Plain", "Ref"):
+            loc = locate_member(
+                repo, "", sym,
+                conflict_path="polars-core/src/lib.rs", max_files=20)
+            defs = [x for x in loc.sites if x.role == "definition"]
+            assert defs and defs[0].path.endswith("dtype.rs"), (
+                f"{sym} must classify as a definition")
+        err_unit = "error: cannot find value 'Plain' in this scope"
+        out3 = _try_cross_file_use(
+            "pub fn go() { let _ = Plain; }\n", err_unit, repo,
+            "polars-core/src/frame.rs")
+        assert out3 is not None
+        assert "use crate::datatypes::dtype::DataType::Plain;" in out3
+        err_struct = "error: cannot find type 'Ref' in this scope"
+        out4 = _try_cross_file_use(
+            "pub fn go() -> Ref { todo!() }\n", err_struct, repo,
+            "polars-core/src/frame.rs")
+        assert out4 is not None
+        assert "use crate::datatypes::dtype::DataType::Ref;" in out4
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def test_the_include_union_exact_match_boundary():
-    """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — the union
-    and the acting dedup compare over NORMALIZED inner paths in
-    EITHER bracket form ('.' segments and repeated slashes
-    collapse): an '#include <h>' suppresses the '"h"' insert, an
-    'a/./b.h' variant equals 'a/b.h'. THE SUFFIX TEMPTATION
-    REFUSED, pinned: a shorter path sharing a suffix ('util.h'
-    vs 'src/util.h') is NOT equal — the INCLUDE-default (a
-    redundant but compiling insert) stays the safe direction."""
-    from capybase.member_lookup import (
-        ACTION_ALREADY,
-        ACTION_INCLUDE,
-        apply_include_rows,
-        cross_file_plan,
-        locate_member,
-    )
-    repo = _repo(tmp_path := __import__("pathlib").Path(
-        __import__("tempfile").mkdtemp(prefix="s30-123-")))
-    (repo / "widget.h").write_text(
-        "class GetParseResult {\npublic:\n    int run();\n};\n")
-    sha = _commit(repo)
-    loc = locate_member(repo, sha, "GetParseResult")
-    # the ANGLE form in a side -> ALREADY (bracket-blind compare)
-    plan = cross_file_plan(
-        loc, "#include <widget.h>\nint main() {}\n")
-    assert plan.rows[0].action == ACTION_ALREADY
-    # a '.'-segment variant in a side -> ALREADY (normalized)
-    plan2 = cross_file_plan(
-        loc, '#include "./widget.h"\nint main() {}\n')
-    assert plan2.rows[0].action == ACTION_ALREADY
-    # THE SUFFIX TEMPTATION REFUSED: a bare basename (a DIFFERENT
-    # path — possibly a different header) is NOT equal -> INCLUDE
-    plan3 = cross_file_plan(
-        loc, '#include "widget.h.old"\nint main() {}\n',
-        '#include "get/widget.h"\nint other() {}\n')
-    assert plan3.rows[0].action == ACTION_INCLUDE
-    # the acting dedup: the angle form present -> no '"h"' insert
-    assert apply_include_rows(
-        "#include <widget.h>\nint main() {}\n", ["widget.h"]) is None
-    # the '.'-segment variant present -> no insert
-    assert apply_include_rows(
-        '#include "./widget.h"\nint main() {}\n',
-        ["widget.h"]) is None
-    # the plain case still inserts (the unchanged behavior)
-    out = apply_include_rows(
-        '#include "other.h"\nint main() {}\n', ["widget.h"])
-    assert out is not None and '#include "widget.h"' in out
+    import shutil
+    try:  # RR46-16: the RR44-23 shape — no /tmp leak on failure
+        """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — the union
+        and the acting dedup compare over NORMALIZED inner paths in
+        EITHER bracket form ('.' segments and repeated slashes
+        collapse): an '#include <h>' suppresses the '"h"' insert, an
+        'a/./b.h' variant equals 'a/b.h'. THE SUFFIX TEMPTATION
+        REFUSED, pinned: a shorter path sharing a suffix ('util.h'
+        vs 'src/util.h') is NOT equal — the INCLUDE-default (a
+        redundant but compiling insert) stays the safe direction."""
+        from capybase.member_lookup import (
+            ACTION_ALREADY,
+            ACTION_INCLUDE,
+            apply_include_rows,
+            cross_file_plan,
+            locate_member,
+        )
+        repo = _repo(scratch := __import__("pathlib").Path(
+            __import__("tempfile").mkdtemp(prefix="s30-123-")))
+        (repo / "widget.h").write_text(
+            "class GetParseResult {\npublic:\n    int run();\n};\n")
+        sha = _commit(repo)
+        loc = locate_member(repo, sha, "GetParseResult")
+        # the ANGLE form in a side -> ALREADY (bracket-blind compare)
+        plan = cross_file_plan(
+            loc, "#include <widget.h>\nint main() {}\n")
+        assert plan.rows[0].action == ACTION_ALREADY
+        # a '.'-segment variant in a side -> ALREADY (normalized)
+        plan2 = cross_file_plan(
+            loc, '#include "./widget.h"\nint main() {}\n')
+        assert plan2.rows[0].action == ACTION_ALREADY
+        # THE SUFFIX TEMPTATION REFUSED: a bare basename (a DIFFERENT
+        # path — possibly a different header) is NOT equal -> INCLUDE
+        plan3 = cross_file_plan(
+            loc, '#include "widget.h.old"\nint main() {}\n',
+            '#include "get/widget.h"\nint other() {}\n')
+        assert plan3.rows[0].action == ACTION_INCLUDE
+        # the acting dedup: the angle form present -> no '"h"' insert
+        assert apply_include_rows(
+            "#include <widget.h>\nint main() {}\n", ["widget.h"]) is None
+        # the '.'-segment variant present -> no insert
+        assert apply_include_rows(
+            '#include "./widget.h"\nint main() {}\n',
+            ["widget.h"]) is None
+        # the plain case still inserts (the unchanged behavior)
+        out = apply_include_rows(
+            '#include "other.h"\nint main() {}\n', ["widget.h"])
+        assert out is not None and '#include "widget.h"' in out
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def test_the_normalization_edges_are_decisions():

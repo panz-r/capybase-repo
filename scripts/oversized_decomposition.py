@@ -47,23 +47,34 @@ class _Git:
 
 def _git(repo, *a):
     subprocess.run(["git", "-C", str(repo), *a], check=True,
-                   capture_output=True)
+                   capture_output=True,
+                   stdin=subprocess.DEVNULL, timeout=120,   # RR46-78
+                   errors="replace")
 
 
-def _case_units(cid: str):
+def _case_units(cid: str, _cache={}):
+    # RR46-78: memoized — the caller ran this TWICE per case (two full
+    # git repos + extractions for one result)
+    if cid in _cache:
+        return _cache[cid]
     d = json.loads((_TD / f"{cid}.json").read_text())
     cp = d.get("conflict_path") or "x.cpp"
-    repo = Path(tempfile.mkdtemp(prefix=f"decomp-{cid}-"))
-    _git(repo, "init", "-q", "-b", "main")
-    (repo / cp).parent.mkdir(parents=True, exist_ok=True)
-    (repo / cp).write_text(d["marker_original"])
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
-         "commit", "-qm", "m")
-    units = ConflictExtractor(_Git(repo)).extract_file_units(
-        cp, 1, "s")
     import shutil
-    shutil.rmtree(repo, ignore_errors=True)  # the /tmp hygiene law
+    repo = Path(tempfile.mkdtemp(prefix=f"decomp-{cid}-"))
+    try:  # RR46-78: the rmtree rides a finally — any git/extractor
+        # raise used to leak the decomp-* worktree (the comment cited
+        # the hygiene law from OUTSIDE the try)
+        _git(repo, "init", "-q", "-b", "main")
+        (repo / cp).parent.mkdir(parents=True, exist_ok=True)
+        (repo / cp).write_text(d["marker_original"])
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "m")
+        units = ConflictExtractor(_Git(repo)).extract_file_units(
+            cp, 1, "s")
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+    _cache[cid] = (d, units)
     return d, units
 
 

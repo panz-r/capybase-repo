@@ -258,7 +258,12 @@ def test_server_side_n_sampling_one_request():
     assert client.complete_calls == 0
 
 
-def test_server_side_n_uses_sampling_temperature():
+def test_server_side_n_sends_override_or_base_never_sampling():
+    """RR46-67: renamed + the real law — the batch client swallows
+    kwargs (no temperature is observable through it), and RR39-30's law
+    (pinned at :156-171) says production sends override-or-BASE, never
+    sampling_temperature. What THIS seat pins: one batched call carries
+    all three samples (server-side N), the batch path engaged at all."""
     client = BatchClient(['{"resolved_text": "x"}'] * 3)
     cfg = ModelConfig(
         samples=3, parallel_samples=True,
@@ -267,6 +272,9 @@ def test_server_side_n_uses_sampling_temperature():
     engine = ResolutionEngine(cfg, client=client)
     engine.propose(_unit(), _ctx())
     assert client.batch_calls == 1
+    # (RR46-71 review: the vestigial hasattr arm — a conditional re-run
+    # of the same assert — deleted; batch_calls==1 is the observable law
+    # through the kwargs-swallowing client, nothing more)
 
 
 def test_server_side_n_falls_back_when_request_fails():
@@ -611,7 +619,9 @@ def test_parse_plans_returns_none_for_malformed():
 
 def test_code_prompt_with_plan_prepends_constraint():
     """With a plan, the 'Implement THIS plan exactly' block appears and carries
-    the plan's steps. Without, byte-identical to the original."""
+    the plan's steps. Without, the block is ABSENT (the legacy shape;
+    RR46-71: byte-identity was overclaimed while only marker-absence
+    was asserted)."""
     unit = _unit()
     ctx = _ctx()
     intents = {"current_side_intent": ["a"], "replayed_commit_intent": ["b"]}

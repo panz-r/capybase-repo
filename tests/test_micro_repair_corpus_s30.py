@@ -106,7 +106,7 @@ def test_unit_scoped_declined_entry_shape(tmp_path):
     assert (atts[("typed_plan", "declined")]["reroll_returns"] == 1)
     assert e["fingerprint"] == {"policy_head": "/p/v1.json",
                                 "capybase_version": "0.1.0"}
-    assert e["entry_id"].endswith("a.py:1:0") or "a.py" in e["entry_id"]
+    assert "a.py" in e["entry_id"]  # RR46-85: the subsumed endswith arm dropped
 
 
 def test_file_scoped_converted_entry_shape(tmp_path):
@@ -744,7 +744,10 @@ def test_beam_minimizer_shrinks_the_divergence_shape(tmp_path):
     r = _m.minimize_beam_entry(entries[0], sd)
     assert r["verdict"] == "minimized", r
     assert r["standalone"] == "reproduced"
-    assert r["fixture_lines"] <= r["original_lines"]
+    # RR46-85: `<=` admitted a NO-SHRINK minimizer (fixture ==
+    # original); the minimizer's contract is a STRICT shrink on this
+    # fixture (probed: the beam drops the unrelated lines)
+    assert r["fixture_lines"] < r["original_lines"], r
     fx = r["fixture"]
     # the standalone replay needs no flight
     assert _m.replay_beam_fixture(fx)["verdict"] == "reproduced"

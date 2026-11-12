@@ -43,7 +43,11 @@ def test_removed_timeout_api_has_zero_src_references():
     removed API in production code is a latent crash on an untested
     path (RED at HEAD: orchestrator.py's note_timeout call)."""
     offenders: dict[str, list[str]] = {}
-    for py in sorted(SRC.glob("*.py")):
+    for py in sorted(SRC.rglob("*.py")):   # RR46-72: recursive — the
+        # docstring claims all of src/; the old top-level glob never
+        # saw the three subpackages (36 files)
+        if py.name == "__init__.py" and py.parent != SRC:
+            continue
         for i, line in enumerate(py.read_text().splitlines(), 1):
             code = line.split("#", 1)[0]
             for name in _REMOVED_API:

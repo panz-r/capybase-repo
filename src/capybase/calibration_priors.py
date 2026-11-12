@@ -55,12 +55,17 @@ def derive_priors(records: list[dict]) -> dict[str, dict]:
     """
     agg: dict[str, dict[str, int]] = {}
     for r in records:
+        # RR46-15 (RF-925): both infra shapes skip — the canonical
+        # terminal_reason mint AND the verdict-only shapes (the scenario
+        # twins mint verdict-only SAFE_SKIP; _recover_infra_lost's
+        # verdict-as-reason is belt-and-braces with its terminal_reason)
         if r.get("terminal_reason") in (
-                "SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST"):
+                "SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST") or \
+                r.get("verdict") in ("SAFE_SKIP", "INFRA_LOST"):
             continue
         verdict = r.get("verdict")
         if not verdict:
-            continue
+            continue  # RR46-15: verdict-less = unmeasured, never a failure
         key = _class_key(r)
         if key is None:
             continue

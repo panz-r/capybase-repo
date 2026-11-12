@@ -203,15 +203,32 @@ def _is_skip(rec: dict) -> bool:
     classifier emits SETUP_FAILED for harness crashes (s27-72); INFRA_LOST
     is S28-159's verdict-loss class (setup failure AFTER scoreable content
     existed — queued for re-score, never a capability row); the scenario
-    harness's verdicts carry no terminal_reason at all."""
-    if rec.get("terminal_reason") in ("SAFE_SKIP", "SETUP_FAILED",
-                                      "INFRA_LOST"):
+    harness's verdicts carry no terminal_reason at all.
+
+    RR46-14: the UNVERIFIED verdict arm is GONE — the R51-IC3-corrected
+    law decided such rows RIDE the denominator as unjudged (the tooling
+    is terminal_reason-keyed everywhere; UNVERIFIED carries OTHER, not
+    an infra reason). This tool — the README table's builder — was
+    still embodying the losing side of a decided question (probed: the
+    sim-1.0 UNVERIFIED row absent from total while the driver's own
+    summary counts it); the unjudged count now prints on its own line.
+
+    RR46-13 (RF-922): a verdict-LESS row (CaseResult.verdict's ""
+    default — the infra-crashed shard export class) skips too, with
+    its own count-and-name line: unmeasured rows never ride a
+    capability denominator."""
+    import sys as _sys
+    from pathlib import Path as _P
+    _sp = _P(__file__).resolve().parent
+    if str(_sp) not in _sys.path:
+        _sys.path.insert(0, str(_sp))
+    from harvest_infra import INFRA_TERMINAL_REASONS
+    if rec.get("terminal_reason") in INFRA_TERMINAL_REASONS:
         return True
-    # UNVERIFIED (S28-161): the marker/compile checks never ran — a
-    # measurement hole, never a capability row (17 s28 rows at sim >= 0.95
-    # were mislabeled ORACLE_DIVERGENT before this class existed).
-    return rec.get("verdict") in ("SAFE_SKIP", "ALL_ABSENT", "ORACLE_HOLE",
-                                  "INFRA_LOST", "UNVERIFIED")
+    v = rec.get("verdict") or ""
+    # "" (verdict-less), the scenario harness's no-terminal_reason
+    # verdicts stay skips; UNVERIFIED deliberately RIDES
+    return v in ("", "SAFE_SKIP", "ALL_ABSENT", "ORACLE_HOLE")
 
 
 def _row_mechanism(rec: dict, flights_root: Path | None) -> str | None:
@@ -309,8 +326,11 @@ def main() -> None:
     # terminal_reason=SAFE_SKIP) leaves the denominator, matching the
     # README convention (676 loaded − 16 skips = 660).
     total = passes = working = era = gate_dead = 0
+    verdictless = unjudged = 0          # RR46-13/14: count-and-name
     for lang, rows in by_lang.items():
         for row in rows:
+            if not (row.get("verdict") or ""):
+                verdictless += 1        # the belt's own census
             if _is_skip(row):
                 continue
             total += 1
@@ -318,10 +338,17 @@ def main() -> None:
                 passes += 1
             elif row["verdict"] == "WORKING":
                 working += 1
+            elif row["verdict"] == "UNVERIFIED":
+                unjudged += 1           # rides the denominator (RR46-14)
             if row.get("toolchain_dead"):
                 era += 1
             if row["verdict"] == "GATE_UNAVAILABLE":
                 gate_dead += 1
+    if verdictless:
+        print(f"verdict-less rows skipped: {verdictless}")
+    if unjudged:
+        print(f"unjudged (UNVERIFIED) rows riding the denominators: "
+              f"{unjudged}")
     denom_adj = total - era - gate_dead
 
     # Per-language table (README rows). llm = whole-process model

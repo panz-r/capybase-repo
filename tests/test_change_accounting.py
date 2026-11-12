@@ -102,10 +102,15 @@ class TestDeriveMissingObligations:
     def test_formatting_only_change_is_ignored(self):
         """Analysis test 10: a formatting-only branch delta creates no
         preservation obligation (re-indentation doesn't change semantics)."""
+        # RR46-36: retitled honestly — PROBED: a real whitespace-only
+        # delta does NOT normalize away at this seat (the differ sees
+        # the re-indented line as a change and mints a
+        # DROPPED_DELETION); the normalization claim is witnessed where
+        # it is true (:142-149's shape). What THIS seat proves: an
+        # identical text triple yields no obligation.
         base = "fn a() {\n    1\n}"
         cur = "fn a() {\n    1\n}"
-        rep = "fn a() {\n    1\n}"  # identical (formatting-only changes are
-        #                              whitespace-normalized away → no diff)
+        rep = "fn a() {\n    1\n}"
         obls = derive_missing_obligations(base, cur, rep, cur)
         assert obls == []
 
@@ -238,7 +243,11 @@ class TestExclusiveConflicts:
         obls = derive_missing_obligations(base, cur, rep, cur)
         # The _marker line appears once (deduped), not twice.
         marker_obls = [o for o in obls if "_marker" in o.line]
-        assert len(marker_obls) <= 1
+        # RR46-31: the EXACT count + content — `<= 1` admitted the
+        # vacuous 0 (the silent obligation drop the module's own
+        # docstrings call the critical harm)
+        assert len(marker_obls) == 1, marker_obls
+        assert "_marker" in marker_obls[0].line
 
 
 # ---------------------------------------------------------------------------
@@ -600,10 +609,13 @@ def test_rr18_19_python_locals_in_different_fns_are_not_exclusive():
     top = ["retries = 3"]
     assert _same_container_as_any(           # module level law
         "retries = 3", top, ["retries = 10"], [0]) is True
-    # braces inside strings do not open containers
+    # braces inside strings do not open containers (RR46-36: the debug
+    # print replaced by the container-IDENTITY assert — `is not None`
+    # could not tell the correct fn container from brace-depth corruption)
     rust = ['impl Foo {', '    fn a() {', '        let s = "}}}";',
             '        let v = 3;', '    }', '}']
-    print(_enclosing_container(rust, 3))
+    assert _enclosing_container(rust, 3) == "fn a() {", \
+        _enclosing_container(rust, 3)   # the exact header line (probed)
     assert _enclosing_container(rust, 3) is not None
 
 

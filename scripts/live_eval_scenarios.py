@@ -70,6 +70,27 @@ def _is_partial(clone: Path) -> bool:
 
 
 def _clone_for(dataset: str) -> Path | None:
+    """RR46-39: single-sourced through the CORPUS registry (the 26-entry
+    clone map with the fetch's own extract_subdir values) — the old stem
+    rule derived `jsonc`/`fmt` where the fetch mints `json-c`/`fmtlib-fmt`
+    (probed: clone None for both → run_scenario crashed into a
+    SETUP_FAILED mint; the batch preflight silently skipped the
+    auto-prepare). Both roots are consulted, registry order first."""
+    import sys as _sys
+    from pathlib import Path as _P
+    _sp = _P(__file__).resolve().parent.parent / "corpus"
+    if str(_sp) not in _sys.path:
+        _sys.path.insert(0, str(_sp))
+    from rebase_scenario_loader import (
+        EXTERNAL_DIR as _CORPUS_EXTERNAL, _GIT_HISTORY_CLONE_SUBDIR)
+    subdir = _GIT_HISTORY_CLONE_SUBDIR.get(dataset)
+    if subdir:
+        for root in (CLONES_REPO, _CORPUS_EXTERNAL, CLONES_NEW):
+            c = root / subdir
+            if c.exists():
+                return c
+        return None
+    # unregistered id: the legacy stem rule (best-effort)
     stem = dataset.replace("-history", "")
     if stem in _SUBDIR:
         c = CLONES_NEW / _SUBDIR[stem]
@@ -81,7 +102,11 @@ def _clone_for(dataset: str) -> Path | None:
 def _git(wt: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
     # Binary-safe: touched-file diffs can carry non-UTF-8 bytes; decode
     # with replacement so the verdict path never dies on them.
-    r = subprocess.run(["git", "-C", str(wt), *args], capture_output=True)
+    env = {**__import__("os").environ,
+           "GIT_CONFIG_GLOBAL": "/dev/null",   # RR46-57: hermetic
+           "GIT_CONFIG_NOSYSTEM": "1"}
+    r = subprocess.run(["git", "-C", str(wt), *args], capture_output=True,
+                       env=env)
     r.stdout = r.stdout.decode("utf-8", "replace")
     r.stderr = r.stderr.decode("utf-8", "replace")
     if check and r.returncode != 0:
@@ -250,6 +275,11 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
                  sc["merge_base_oid"], sc["source_tip_oid"], check=False)
         if r.returncode == 0:
             row["verdict"] = "SAFE_SKIP"
+            # RR46-58: the realworld shape (verdict + terminal_reason) —
+            # the verdict-only twin read ACTIONABLE/R4 downstream where
+            # the realworld shape reads OTHER_ENVIRONMENT (a third infra
+            # vocabulary, closed)
+            row["terminal_reason"] = "SAFE_SKIP"
             row["reason"] = "rebase completed cleanly (no conflict)"
             return row
         # 2) RR41-19: THE ORCHESTRATOR STAGE IS UNWIRED. S30-139
@@ -293,9 +323,17 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
             # RR41-19: the crash-preservation copy (s27-72's sixth
             # pass) died with the orchestrator stage — nothing runs
             # inside the worktree to preserve
-            _git(clone, "worktree", "remove", "--force", str(wt), check=False)
-        _git(clone, "worktree", "prune", check=False)
-        _git(clone, "branch", "-D", branch, check=False)
+            if clone is None:
+                # RR46-65: the clone-None path — `git -C None` failed
+                # silently and every such scenario leaked its capy-scen-*
+                # mkdtemp worktree (the RR46-39 class); rmtree directly
+                import shutil as _sh
+                _sh.rmtree(wt, ignore_errors=True)
+            else:
+                _git(clone, "worktree", "remove", "--force", str(wt),
+                     check=False)
+                _git(clone, "worktree", "prune", check=False)
+                _git(clone, "branch", "-D", branch, check=False)
         row["elapsed"] = round(time.time() - t0, 1)
 
 
@@ -319,8 +357,20 @@ def select_scenarios(scenario_ids: list[str], dataset: str | None,
     """
     sel = []
     idset = set(scenario_ids)
+    _torn = 0
     for f in sorted(SCENARIO_DIR.glob("*-rebase-*.json")):
-        d = json.loads(f.read_text())
+        try:
+            d = json.loads(f.read_text())
+            if not isinstance(d, dict):
+                raise TypeError("not a JSON object")
+        except Exception as exc:  # noqa: BLE001
+            # RR46-40: one torn scenario JSON used to crash EVERY future
+            # batch here (while the corpus loader silently skipped the
+            # same file — the two consumers disagreed on one corrupt
+            # file). Counted and named, never fatal.
+            print(f"[select] skipping torn scenario {f.name}: {exc}")
+            _torn += 1
+            continue
         if idset and d["id"] not in idset:
             continue
         if dataset and d["dataset"] != dataset:
@@ -489,17 +539,22 @@ def main() -> int:
     # the review pass (RR41-20's own critique applied here): a sweep
     # where every conflicted scenario is HARNESS_UNWIRED measured
     # NOTHING — exiting 0 rendered total infra death as a clean run
-    _unwired = sum(1 for r in results
-                   if r.get("terminal_reason") == "HARNESS_UNWIRED")
-    _measured = sum(1 for r in results
-                    if r.get("terminal_reason") != "HARNESS_UNWIRED")
-    if _unwired and not _measured:
-        print(f"{_unwired} scenario(s) HARNESS_UNWIRED — nothing "
-              "measured, exiting 1", file=sys.stderr)
+    # RR46-56: the guard covers BOTH infra mints — the s27-82 catch-mint
+    # (ESCALATE + SETUP_FAILED) counted as "measured" while the guard
+    # enumerated only HARNESS_UNWIRED: an all-infra sweep via a crash
+    # exiting 0 was the exact disease the guard was written to kill,
+    # one mint wide. An infra row is ANY row the batch layer excludes.
+    _infra_rows = [r for r in results if r.get("terminal_reason") in (
+        "HARNESS_UNWIRED", "SETUP_FAILED", "SAFE_SKIP", "INFRA_LOST")]
+    _measured = len(results) - len(_infra_rows)
+    if _infra_rows and not _measured:
+        print(f"{len(_infra_rows)} scenario(s) infra "
+              f"({', '.join(sorted({r.get('terminal_reason') for r in _infra_rows}))})"
+              " — nothing measured, exiting 1", file=sys.stderr)
         return 1
-    if _unwired:
-        print(f"note: {_unwired} scenario(s) HARNESS_UNWIRED (infra, "
-              "excluded from verdict denominators)")
+    if _infra_rows and _measured:
+        print(f"note: {len(_infra_rows)} scenario(s) infra "
+              "(excluded from verdict denominators)")
     return 0
 
 

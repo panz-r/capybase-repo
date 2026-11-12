@@ -22,9 +22,15 @@ from pathlib import Path
 
 
 def _pass_rate(verdicts: list[str]) -> float:
-    if not verdicts:
+    """RR46-15 (RF-925): the belted rate — verdict-less ("") and the
+    infra verdict shapes leave BOTH numerator and denominator (an
+    infra-crashed row never deflates an arm's rate; probed at HEAD:
+    ["PASS", "", "INFRA_LOST"] read 0.333 where the law scores 1.0)."""
+    measured = [v for v in verdicts
+                if v and v not in ("SAFE_SKIP", "INFRA_LOST")]
+    if not measured:
         return 0.0
-    return sum(1 for v in verdicts if v == "PASS") / len(verdicts)
+    return sum(1 for v in measured if v == "PASS") / len(measured)
 
 
 def main() -> None:

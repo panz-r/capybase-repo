@@ -60,7 +60,8 @@ _RUNG_OUTCOMES = {
 }
 
 _HEAD_LINES = 40
-_REASONS = ("reason", "family", "changed_lines", "region", "own_line",
+_REASONS = ("retry_count",  # RR46-43: the minted key its own verifier consumes
+            "reason", "family", "changed_lines", "region", "own_line",
             "empty_returns", "reroll_returns", "variants_tried",
             "failures", "note", "arm")
 
@@ -98,7 +99,10 @@ def _session_entries(case_id: str, session_dir: Path) -> list[dict]:
     from capybase.journal import journal_lines
     for line in (journal_lines(jpath) or []):
         try:
-            events.append(json.loads(line))
+            _e = json.loads(line)
+            if not isinstance(_e, dict):       # RR46-42: a bare `5` line
+                continue                        # killed the whole build
+            events.append(_e)
         except json.JSONDecodeError:
             continue
 
@@ -333,6 +337,8 @@ def _gather_uv_materials(entry: dict, session_dir: Path) -> dict | None:
         for mp in debug_root.rglob("metadata.json"):
             try:
                 m = json.loads(mp.read_text(errors="replace"))
+                if not isinstance(m, dict):     # RR46-42: a list metadata
+                    continue                    # killed the whole build
             except (json.JSONDecodeError, OSError):
                 continue
             if m.get("unit_id") == entry["unit_id"]:

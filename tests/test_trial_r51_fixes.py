@@ -16,6 +16,7 @@ era-verified CC/CFLAGS stacks ride verbatim.
 from __future__ import annotations
 
 import ast
+import json
 import stat as stat_mod
 from pathlib import Path
 
@@ -143,15 +144,35 @@ def test_verified_map_flags_ride_parallelism_overridden(
         assert era_flag in build, build
 
 
+def test_clamp_is_placeholder_safe(monkeypatch):
+    """RR46-03 (the negative-space pin law): a rewriting transform
+    asserts the ABSENCE of the untouched residue — the old pin's
+    substring asserts ('-j1' in / '-j12' not in) were BOTH TRUE on the
+    mangled ``-j1{jobs}`` string, certifying a broken command as
+    law-abiding. An unresolved template is the formatter's business:
+    the clamp leaves it byte-identical."""
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
+    for cmd in (
+            "cmake -B build -S . && make -j{jobs} >/dev/null 2>&1",
+            "make -j{jobs}", "./configure && make -j{jobs}"):
+        assert clamp_build_jobs(cmd) == cmd, cmd
+
+
 def test_cmake_prepare_jobs_template_clamped(tmp_path, monkeypatch):
     """A {jobs}-templated default prepare leaving the cmake arm is
-    clamped too (the {jobs} placeholder must not resolve to the host's
-    cpu_count and survive)."""
+    clamped too. PRODUCTION ORDER (the live driver formats the template
+    at the {jobs} seat BEFORE resolve_c_build; the cmake arm returns
+    default_prepare verbatim): the pin formats with harness_jobs() then
+    resolves — no {jobs} residue (RR46-03's negative space), the
+    resolved -j clamped to the harness's count."""
     monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
     tree = _make_tree(tmp_path, cmake=True)
+    from corpus._realworld_build import harness_jobs
+    templated = "cmake -B build -S . && make -j{jobs} >/dev/null 2>&1"
     prepare, build = resolve_c_build(
         tree, "x-history",
-        "cmake -B build -S . && make -j{jobs} >/dev/null 2>&1")
+        templated.format(jobs=harness_jobs()))
+    assert "{jobs}" not in prepare, (prepare, build)
     assert "-j1" in prepare and "-j12" not in prepare, (prepare, build)
 
 
@@ -357,3 +378,41 @@ def test_stall_door_stays_tight(monkeypatch):
     r_mf = _r51_row(m, marker_free=False)
     assert m._verdict_chain(r_mf) == "UNVERIFIED"
     assert "stall-frame" not in r_mf.reason
+
+
+def test_unverified_rows_ride_the_merge_denominator(tmp_path):
+    """RR46-09: the behavioral witness the prose pin lacked — the
+    R51-IC3 denominator law (UNVERIFIED rides as unjudged; the tooling
+    has NO exclusion) driven through the REAL merge CLI: an
+    UNVERIFIED-verdict row (terminal_reason OTHER) stays in the merged
+    table AND the denominator; only the verdict-LESS row skips."""
+    import importlib.util
+    import subprocess
+    import sys
+    from types import SimpleNamespace
+    m = _lerw()
+    rows = [
+        {"id": "pass-1", "language": "c", "dataset": "d1",
+         "verdict": "PASS", "terminal_reason": ""},
+        {"id": "unv-1", "language": "c", "dataset": "d1",
+         "verdict": "UNVERIFIED", "terminal_reason": "OTHER"},
+        {"id": "verdictless-1", "language": "c", "dataset": "d1",
+         "verdict": "", "terminal_reason": ""},
+    ]
+    base = tmp_path / "base.json"
+    layer = tmp_path / "layer.json"
+    base.write_text(json.dumps(rows[:1]))
+    layer.write_text(json.dumps(rows[1:]))
+    out = tmp_path / "merged.json"
+    r = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "merge_harvest_tables.py"),
+         "--base", str(base), "--layer", str(layer), "--out", str(out)],
+        capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    merged = json.loads(out.read_text())
+    ids = {row["id"] for row in merged}
+    assert "unv-1" in ids          # UNVERIFIED stays — no exclusion
+    assert "verdictless-1" not in ids   # the belt's skip
+    assert "verdict-less layer rows skipped: 1" in r.stdout
+    # the UNVERIFIED row RIDES the denominator: 1/2, not 1/1
+    assert "real-conflict PASS: 1/2 = 50.0%" in r.stdout

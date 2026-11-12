@@ -123,7 +123,8 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     """Run a git command in ``repo`` (mirrors _realworld_cargo._git)."""
     return subprocess.run(
         ["git", "-C", str(Path(repo).resolve()), *args],
-        capture_output=True, text=True,
+        capture_output=True, text=True, errors="replace",  # RR46-25
+        stdin=subprocess.DEVNULL, timeout=120,
     )
 
 
@@ -173,29 +174,43 @@ def run_command_at_worktree(
             # Create the build subdir if the caller wants an out-of-tree build
             # in a fresh worktree (the checkout won't have it).
             (wt / cwd_suffix).mkdir(parents=True, exist_ok=True)
+
+        import signal as _signal
         try:
-            proc = subprocess.run(
+            _proc = subprocess.Popen(
                 command, shell=True,
-                capture_output=True, text=True,
-                timeout=timeout, cwd=cwd, env=run_env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, errors="replace", stdin=subprocess.DEVNULL,
+                cwd=cwd, env=run_env, start_new_session=True,
             )
-        except subprocess.TimeoutExpired:
-            verdict.ran = True
-            verdict.timed_out = True
-            return verdict
+            try:
+                _out, _err = _proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                # RR46-25: the PROCESS-GROUP kill — run()'s timeout kills
+                # only the shell; orphaned make/cc children kept writing
+                # while the finally's rmtree deleted the tree under them
+                import os as _os
+                try:
+                    _os.killpg(_proc.pid, _signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                _out, _err = _proc.communicate()
+                verdict.ran = True
+                verdict.timed_out = True
+                return verdict
         except FileNotFoundError as exc:
             # The shell or command binary is absent — the command didn't engage.
             verdict.errors = [f"command not found: {exc}"]
             return verdict
 
         verdict.ran = True
-        verdict.compiled = proc.returncode == 0
+        verdict.compiled = _proc.returncode == 0
         # First 5 non-empty stderr lines as the error summary (C compilers and
         # make emit the actionable diagnostics on stderr). Keep it bounded so a
         # verbose build doesn't bloat the test output.
         if not verdict.compiled:
             err_lines = [
-                ln for ln in (proc.stderr or "").splitlines() if ln.strip()
+                ln for ln in (_err or "").splitlines() if ln.strip()
             ]
             verdict.errors = err_lines[:5]
         return verdict
@@ -307,9 +322,15 @@ def harness_jobs() -> int:
 #: Every -j/--jobs token shape a minted command can carry: ``-j12``,
 #: ``-j 12``, bare ``-j`` (make's UNLIMITED — worse than any -jN), and
 #: make/ninja's long forms ``--jobs=12`` / ``--jobs 12``. The lookbehind
-#: keeps the pattern out of longer tokens (``-Dj12``, ``--jobsfile``).
+#: keeps the pattern out of longer tokens (``-Dj12``, ``--jobsfile``);
+#: the lookahead (RR46-03) makes the bare ``-j`` arm placeholder-safe —
+#: a ``-j`` immediately followed by a non-digit/non-space (``-j{jobs}``)
+#: is an UNRESOLVED TEMPLATE, not a jobs token: rewriting it mangles the
+#: command to ``-j1{jobs}`` and make receives a goal named ``{jobs}``.
+#: Templates are the formatter's business; the clamp runs on resolved
+#: commands.
 _JOBS_TOKEN_RE = re.compile(
-    r"(?<![\w-])(?:-j(?:\s*\d+)?|--jobs(?:\s*=|\s+)\s*\d+)")
+    r"(?<![\w-])(?:-j(?![^\s\d])(?:\s*\d+)?|--jobs(?:\s*=|\s+)\s*\d+)")
 
 
 def clamp_build_jobs(cmd: str) -> str:
@@ -337,7 +358,13 @@ C_DATASET_CFLAGS: dict[str, str] = {
 #: fetch — lives there, not here); this module only READS the prefix.
 #: Empty when the extraction isn't available (those cases stay era-dead
 #: honestly).
-DATASET_INCLUDE_PREFIX = Path("/tmp/capybase-era-includes")
+#: RR46-28: the include prefix is env-overridable — the fixed /tmp path
+#: is a local-trust hazard (a planted tcl.h on a multi-user box compiles
+#: into oracle builds); CAPYBASE_ERA_INCLUDE_PREFIX points the passive
+#: reader at the run's own trusted root (the eval's eager extractor
+#: writes there). Default unchanged: the extractor/live contract.
+DATASET_INCLUDE_PREFIX = Path(__import__("os").environ.get(
+    "CAPYBASE_ERA_INCLUDE_PREFIX", "/tmp/capybase-era-includes"))
 DATASET_EXTRA_INCLUDES: dict[str, list[str]] = {
     "sqlite-history": ["tcl8.6"],  # -> DATASET_INCLUDE_PREFIX/tcl8.6
 }
@@ -398,6 +425,14 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
         # Default prepare is cmake; use it. Build with cmake --build.
         if default_prepare and "cmake" in default_prepare:
             return default_prepare, "cmake --build build"
+        # RR46-28: consult C_BUILD_COMMANDS' era-verified entry (the
+        # jsonc -Wno-error override was unreachable here — a cmake-era
+        # jsonc oracle build recorded false oracle-dead while the eval
+        # gate's own fallback honored the entry; the two seats diverged)
+        _verified = C_BUILD_COMMANDS.get(dataset)
+        if _verified and "cmake" in _verified:
+            return ("cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                    _verified)
         return ("cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5",
                 "cmake --build build")
     if has_autotools:

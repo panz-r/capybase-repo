@@ -103,9 +103,12 @@ def _era_c_build_command(clone: Path, sha: str, dataset: str) -> str:
     default_prepare = C_PREPARE_COMMANDS.get(dataset, "")
     if "{jobs}" in default_prepare:
         # Resolve here (not $(nproc)): the chained command runs through a
-        # shell, but keep the form identical to the eval's resolution.
-        import os as _os
-        default_prepare = default_prepare.format(jobs=max(4, _os.cpu_count() or 4))
+        # shell. RR46-07: the eval's resolution IS harness_jobs() — the
+        # old max(4, cpu_count) here was an R51-IC4 straggler (belted
+        # at the output by resolve_c_build_at_sha's clamped wrapper,
+        # but the stale mint sat outside every pin's file scope).
+        from ._realworld_build import harness_jobs
+        default_prepare = default_prepare.format(jobs=harness_jobs())
     prepare, build = resolve_c_build_at_sha(clone, sha, dataset, default_prepare)
     if build == "true":
         return ""  # unknown build system — no whole-tree oracle build
@@ -205,7 +208,9 @@ def check_session_python_floor_engages(case, tmp: Path):
         return skip("language != python")
     blocks = parse_marker_blocks(case.marker_original)
     assert blocks, f"{case.id}: marker did not parse"
-    spans_and_texts = [(blocks[0].span(), case.accepted_resolution)]
+    # RR46-21: span is a PROPERTY (parsers.py) — the call paren was a
+    # TypeError away from live on every python session case
+    spans_and_texts = [(blocks[0].span, case.accepted_resolution)]
     eng = _engine()
     res = eng.verify_file(
         case.path, case.language, case.marker_original, spans_and_texts,
@@ -256,7 +261,9 @@ def _scenario_to_plan(scenario):
 
 def _scenario_clone(scenario):
     from corpus.rebase_scenario_loader import git_history_repo_path
-    clone = git_history_repo_path(scenario.dataset)
+    # RR46-22: the minted clone_subdir rides first (registry fallback)
+    clone = git_history_repo_path(
+        scenario.dataset, getattr(scenario, "clone_subdir", "") or "")
     if not (clone / ".git").exists():
         return None
     return clone
@@ -385,9 +392,12 @@ def check_scenario_source_tip_builds_c(scenario, _tmp: Path):
     cmd = _era_c_build_command(clone, scenario.source_tip_oid, scenario.dataset)
     if not cmd:
         return skip("no build system detected at this commit")
-    from corpus._realworld_cargo import DEFAULT_TIMEOUT
+    # RR46-26: the C tip-build runs on the C policy constant (600s) —
+    # the cargo constant (300s) was a copy-paste from the rust check;
+    # slow sqlite-class tip builds recorded false TIMEOUT
+    from corpus._realworld_build import DEFAULT_TIMEOUT as C_BUILD_TIMEOUT
     verdict = run_command_at_worktree(
-        clone, scenario.source_tip_oid, cmd, timeout=DEFAULT_TIMEOUT)
+        clone, scenario.source_tip_oid, cmd, timeout=C_BUILD_TIMEOUT)
     assert verdict.ran, f"build did not run for {scenario.id}: {verdict.errors}"
     if not verdict.compiled:
         print(f"  {scenario.id}: source tip did not build ({cmd}): "

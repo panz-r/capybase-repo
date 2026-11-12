@@ -424,7 +424,9 @@ def extract(dataset: Dataset) -> Path:
     print(f"  [extract] {archive.name} -> {dest}")
     with tempfile.TemporaryDirectory(dir=EXTERNAL) as td:
         with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(td)  # noqa: S202 (trusted open dataset)
+            # RR46-48: the filter PINNED (PEP 706 'data' — the default
+            # is fully-trusted on <=3.13 for an EXTERNAL download)
+            tar.extractall(td, filter="data")  # noqa: S202
         # The tarball's top-level dir may differ from extract_subdir; rename.
         extracted_top = [p for p in Path(td).iterdir() if p.is_dir()]
         if len(extracted_top) == 1 and not dest.exists():
@@ -459,7 +461,10 @@ def clone_repo(dataset: Dataset) -> Path:
         ["git", "clone", "--quiet", "--filter=blob:none", "--no-checkout",
          dataset.url, str(dest)],
         check=True, capture_output=True,
-    )
+        stdin=subprocess.DEVNULL,   # RR46-47's own seat (the review
+        timeout=3600,               # pass catch: _git was belted, the
+    )                               # CLONE itself was not — a credential
+    # prompt hung here unbounded; 3600s matches the refetch prepare
     print(f"  [done] cloned to {dest}")
     return dest
 
@@ -683,6 +688,11 @@ def _git(repo: Path, *args: str, binary: bool = False) -> subprocess.CompletedPr
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True, text=not binary, env=env,
+        # RR46-47: the production trio's remaining legs — DEVNULL (a
+        # credential prompt must never hang the miner) and a timeout (a
+        # blob:none `git show` lazy-fetches over the network; that must
+        # not run unbounded)
+        stdin=subprocess.DEVNULL, timeout=600,
         **({} if binary else {"errors": "replace"}),
     )
 
@@ -1271,6 +1281,14 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
         for why, count in filtered.most_common():
             print(f"    {why:24s} {count:6d}")
 
+    # RR46-44: the clear runs on the ZERO-YIELD path too — a successful
+    # mine that found nothing means the dataset no longer provides these
+    # cases; retaining them was the mirror image of the mine twin's
+    # destroy-on-failure (the two miners implemented OPPOSITE staleness
+    # laws). Failures never reach here (they raise, RR42-11).
+    TESTDATA.mkdir(parents=True, exist_ok=True)
+    for old in TESTDATA.glob(f"{dataset.id}-*.json"):
+        old.unlink()
     if not cases:
         label = language or "any language"
         print(f"  [result] no {label} conflicts found in {dataset.id}")
@@ -1280,10 +1298,6 @@ def process(dataset: Dataset, *, language: str | None = "rust", limit: int | Non
         return 0
 
     # Write JSON cases.
-    TESTDATA.mkdir(parents=True, exist_ok=True)
-    # Clear prior cases for this dataset so re-runs don't accumulate stale ones.
-    for old in TESTDATA.glob(f"{dataset.id}-*.json"):
-        old.unlink()
     for case in cases:
         (TESTDATA / f"{case['id']}.json").write_text(
             json.dumps(case, indent=2, ensure_ascii=False), encoding="utf-8"

@@ -87,13 +87,14 @@ def test_sha_probe_agrees_with_dir_probe(tmp_path: Path):
     assert "autoreconf" in sha_pair[0]  # configure.ac wins over pre-configured
 
 
-def test_ready_makefile_prefers_verified_map(tmp_path: Path):
+def test_ready_makefile_prefers_verified_map(tmp_path: Path, monkeypatch):
     """A ready-Makefile dataset with a C_BUILD_COMMANDS entry uses it
     verbatim EXCEPT the parallelism (the era-verified stack rides
     verbatim; R51-IC4 supersedes the old -j4-verbatim assertion — the
     harness owns jobs, never the host's cpu_count and never the table's
     baked -j4)."""
     tree = _make_tree(tmp_path, makefile=True)
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)  # RR46-19
     _, build = resolve_c_build(tree, "redis-history",
                                C_PREPARE_COMMANDS["redis-history"])
     # the verified FLAGS, at the harness's own serial default

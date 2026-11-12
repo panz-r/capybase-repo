@@ -108,7 +108,11 @@ def main() -> int:
     if args.conformal:
         out = _fit_conformal(X, y, feature_keys, dataset, store, args.alpha)
     else:
-        out = _fit_logistic(X, y, feature_keys, dataset, store, args.threshold)
+        out = _fit_logistic(X, y, feature_keys, dataset, store,
+                            args.threshold, tecp_alpha=args.alpha)
+    if out is None:   # RR46-79: a single-class store is a named skip
+        print("nothing fitted — no output written")
+        return 1
 
     out_path = Path(args.out)
     if not out_path.is_absolute():
@@ -119,10 +123,16 @@ def main() -> int:
     return 0
 
 
-def _fit_logistic(X, y, feature_keys, dataset, store, threshold_override):
+def _fit_logistic(X, y, feature_keys, dataset, store, threshold_override,
+                  tecp_alpha=0.1):
     """Fit a logistic regression with F1-tuned threshold."""
     from sklearn.linear_model import LogisticRegression
 
+    if len(set(y)) < 2:   # RR46-79: a single-class store (all-accepted
+        # or all-failed) used to crash with a raw sklearn traceback
+        print(f"[fit] single-class store for {dataset} — nothing to "
+              f"fit (all label {'1' if y and y[0] else '0'}); skipped")
+        return None
     model = LogisticRegression(max_iter=1000, class_weight="balanced")
     model.fit(X, y)
     threshold = threshold_override
@@ -151,7 +161,8 @@ def _fit_logistic(X, y, feature_keys, dataset, store, threshold_override):
     }
     # TECP entropy threshold is computed from raw experience features, not the
     # feature matrix, so it needs the store. Emitted on both model kinds.
-    out["tecp_entropy_threshold"] = _tecp_entropy_threshold(store, 0.1)
+    out["tecp_entropy_threshold"] = _tecp_entropy_threshold(
+        store, tecp_alpha)   # RR46-79: --alpha honored (was 0.1 hard)
     return out
 
 
@@ -207,7 +218,18 @@ def _fit_conformal(X, y, feature_keys, dataset, store, alpha):
     from sklearn.linear_model import LogisticRegression
 
     n = len(y)
-    # Split: first half for training, second half for calibration.
+    if len(set(y)) < 2:   # RR46-79: the named refusal (not a crash)
+        print(f"[fit] single-class store for conformal — skipped")
+        return None
+    # Split: SHUFFLED (RR46-79 — the old oldest-first split put exactly
+    # the NEWEST half into calibration; under temporal drift the
+    # "coverage guarantee" was measured on data the model never trains
+    # toward by construction). Deterministic seed for reproducibility.
+    import random as _random
+    _idx = list(range(n))
+    _random.Random(20261112).shuffle(_idx)
+    X = [X[i] for i in _idx]
+    y = [y[i] for i in _idx]
     split = max(1, n // 2)
     X_train, X_cal = X[:split], X[split:]
     y_train, y_cal = y[:split], y[split:]

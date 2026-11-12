@@ -58,46 +58,57 @@ class SessionCase:
 def load_session_cases() -> list[SessionCase]:
     """Load every JSON case in the sessions dir, or ``[]`` if none/absent.
 
-    Sorted by id for stable parametrization. Skips malformed/incomplete files
-    silently (a single corrupt file must not break collection), matching
+    Sorted by id for stable parametrization. Skips malformed files
+    (parse/shape/normalization — counted and named, RR46-24), matching
     ``realworld_loader.load_realworld_cases``.
     """
     if not TESTDATA_DIR.is_dir():
         return []
     cases: list[SessionCase] = []
+    _SKIPPED: list[str] = []  # RR46-24
     for f in sorted(TESTDATA_DIR.glob("*.json")):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        required = (
-            "current",
-            "replayed",
-            "marker_original",
-            "accepted_resolution",
-        )
-        if not all(k in d for k in required):
-            continue
-        cases.append(
-            SessionCase(
-                id=d.get("id", f.stem),
-                session_id=d.get("session_id", ""),
-                path=d.get("path", f"{f.stem}.rs"),
-                language=d.get("language", ""),
-                base=d.get("base", ""),
-                current=d["current"],
-                replayed=d["replayed"],
-                marker_original=d["marker_original"],
-                accepted_resolution=d["accepted_resolution"],
-                file_validation_passed=bool(d.get("file_validation_passed", False)),
-                attempts=int(d.get("attempts", 0)),
-                needs_human=bool(d.get("needs_human", False)),
-                prompt_version=d.get("prompt_version", ""),
-                model=d.get("model", ""),
-                provenance=d.get("provenance", {}),
-                is_placeholder_resolution=bool(d.get("is_placeholder_resolution", False)),
+            # RR46-24 (RF-928): the whole-record belt — a JSON list or a
+            # non-int attempts crashed the collector at HEAD; skips are
+            # counted and named.
+            if not isinstance(d, dict):
+                raise TypeError(f"not a JSON object: {type(d).__name__}")
+            required = (
+                "current",
+                "replayed",
+                "marker_original",
+                "accepted_resolution",
             )
-        )
+            if not all(k in d for k in required):
+                continue
+            cases.append(
+                SessionCase(
+                    id=d.get("id", f.stem),
+                    session_id=d.get("session_id", ""),
+                    path=d.get("path", f"{f.stem}.rs"),
+                    language=d.get("language", ""),
+                    base=d.get("base", ""),
+                    current=d["current"],
+                    replayed=d["replayed"],
+                    marker_original=d["marker_original"],
+                    accepted_resolution=d["accepted_resolution"],
+                    file_validation_passed=bool(d.get("file_validation_passed", False)),
+                    attempts=int(d.get("attempts", 0)),
+                    needs_human=bool(d.get("needs_human", False)),
+                    prompt_version=d.get("prompt_version", ""),
+                    model=d.get("model", ""),
+                    provenance=d.get("provenance", {}),
+                    is_placeholder_resolution=bool(d.get("is_placeholder_resolution", False)),
+                )
+            )
+        except (json.JSONDecodeError, OSError, TypeError, ValueError,
+                AttributeError) as _e:
+            _SKIPPED.append(f"{f.name}: {_e}")
+    if _SKIPPED:
+        print(f'session loader: {len(_SKIPPED)} malformed file(s) skipped:')
+        for _n in _SKIPPED[:10]:
+            print(f'  {_n}')
     return cases
 
 

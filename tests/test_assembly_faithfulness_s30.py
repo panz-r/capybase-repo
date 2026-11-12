@@ -137,7 +137,8 @@ class _FakeStageGit:
     """read_stage_blob-backed sides for _true_stage_sides."""
 
     def __init__(self, base, cur, rep):
-        self.repo = "/tmp/does-not-exist"
+        # RR46-71: the inert /tmp/does-not-exist stub attribute deleted
+        # (never read — read_stage_blob serves from _blobs)
         self._blobs = {1: base, 2: cur, 3: rep}
 
     def read_stage_blob(self, path, stage):
@@ -754,7 +755,9 @@ def test_whole_side_prompt_carries_the_composed_failure_basis():
     directive. prusaslicer-0089's endorsement reasoned over the
     REPLAYED side's standalone duplicate instead of the composed
     buffer's failure: the wrong comparison basis. Absent composed
-    failures → the prompt is byte-identical to legacy."""
+    failures → the prompt carries NO composed block (the legacy shape;
+    RR46-71: the old docstring overclaimed byte-identity while only the
+    block's ABSENCE was asserted)."""
     from capybase.orchestrator import _whole_side_repair_prompt_both
     base = "int f() { return 1; }\n"
     sides = {
@@ -771,7 +774,8 @@ def test_whole_side_prompt_carries_the_composed_failure_basis():
     # the composed block PRECEDES the sides' standalone block
     assert p.index("merge UNDER ADJUDICATION") < p.index(
         "REPLAYED side itself fails")
-    # legacy shape: no composed evidence → byte-identical prompt
+    # legacy shape: no composed evidence → the composed block is ABSENT
+    # (RR46-71: asserted as the block's absence, per the retitled law)
     p2 = _whole_side_repair_prompt_both(
         "f.c", "c", base, sides,
         side_failures={"replayed": ["duplicate method `load`"]})

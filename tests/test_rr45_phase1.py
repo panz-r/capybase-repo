@@ -218,7 +218,10 @@ _ROWS_45_04 = [
 def test_rr45_04_shared_predicate_law():
     import sys
     sys.path.insert(0, str(REPO / "scripts"))
-    from harvest_infra import is_infra_row
+    try:  # RR46-08: restore what you mutate
+        from harvest_infra import is_infra_row
+    finally:
+        sys.path.pop(0)
     assert [is_infra_row(r) for r in _ROWS_45_04] == \
         [False, True, True, True]
 
@@ -265,6 +268,7 @@ def test_rr45_04_r2_landing_adjusted_rate(tmp_path):
         m.OUT = out_dir  # AFTER exec: the top-level rebinds it
     finally:
         sys.modules.pop("r2_rr45", None)
+        sys.path.pop(0)  # RR46-08: the exec needed scripts/ only here
     import io
     from contextlib import redirect_stdout
     buf = io.StringIO()
@@ -289,6 +293,7 @@ def test_rr45_04_triage_routes_infra_environmental():
         spec.loader.exec_module(m)
     finally:
         sys.modules.pop("tri_rr45", None)
+        sys.path.pop(0)  # RR46-08
     infra = _ROWS_45_04[3]
     assert m._categorize(infra) == "environmental"
     wall = dict(infra, reason="case child died before writing a result "
@@ -355,8 +360,11 @@ def test_rr45_10_hostile_path_rebase_state_resolves(tmp_path):
     import sys
     import tempfile
     sys.path.insert(0, str(REPO / "src"))
-    from capybase.cleanup import _try_abort_capybase_rebase
-    from capybase.git_backend import GitBackend
+    try:  # RR46-08
+        from capybase.cleanup import _try_abort_capybase_rebase
+        from capybase.git_backend import GitBackend
+    finally:
+        sys.path.pop(0)
     base = Path(tempfile.mkdtemp())  # byte-transparent tmpfs
     try:
         hostile = base / os.fsdecode(b"h\xff\xfe")
@@ -459,18 +467,23 @@ def test_rr45_11_full_key_set_bounds_the_containment_proof():
     target.write_text("<<<<<<<\n")
     m._DETECTED_BUILD_CMD[case.id] = "cmake --build build"
     m._run_shell_tree = fake
-    probe = m._toolchain_era_probe(repo, case, has_crate=True)
-    # the full-set law: the oracle's extra keys break containment —
-    # the arm DECLINES (a resolution could fix the oracle-only errors)
-    assert probe["tree_unbuildable"] is False
-    # and the arms' inputs carry the FULL sets (the cut's second
-    # consumer, RR45-15: the calibration exemption alias)
-    assert len(probe["probes"]["oracle"]["cc_keys"]) == 70
-    assert len(probe["probes"]["current"]["cc_keys"]) == 60
-    assert probe["probes"]["oracle"]["errors"] == \
-        probe["probes"]["oracle"]["cc_keys"]
+    # RR46-11: the sibling test_rr45_10's shape — the teardown rides a
+    # finally so a failing assert cannot leak the mkdtemp scratch.
     import shutil
-    shutil.rmtree(repo.parent)
+    try:
+        probe = m._toolchain_era_probe(repo, case, has_crate=True)
+        # the full-set law: the oracle's extra keys break containment —
+        # the arm DECLINES (a resolution could fix the oracle-only
+        # errors)
+        assert probe["tree_unbuildable"] is False
+        # and the arms' inputs carry the FULL sets (the cut's second
+        # consumer, RR45-15: the calibration exemption alias)
+        assert len(probe["probes"]["oracle"]["cc_keys"]) == 70
+        assert len(probe["probes"]["current"]["cc_keys"]) == 60
+        assert probe["probes"]["oracle"]["errors"] == \
+            probe["probes"]["oracle"]["cc_keys"]
+    finally:
+        shutil.rmtree(repo.parent)
 
 
 # ---------------------------------------------------------------------------
@@ -486,7 +499,10 @@ def test_rr45_12_bof_chain_without_directive_is_not_continuation():
     conservative True."""
     import sys
     sys.path.insert(0, str(REPO / "src"))
-    from capybase.verification import _pp_continuation
+    try:  # RR46-08
+        from capybase.verification import _pp_continuation
+    finally:
+        sys.path.pop(0)
     assert _pp_continuation(["int a; \\", "int b;"], 1) is False
     # the four documented laws unchanged
     assert _pp_continuation(["x;", "#define A \\", "b;"], 2) is True

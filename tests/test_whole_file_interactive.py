@@ -278,14 +278,20 @@ def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
     the menu. The human got an abort instead of a prompt for the second
     conflict.
 
-    RR45-08 (RF-887): the OLD fixture was a single-step repo — the
-    "second" escalation landed at the SAME step, the bail-safety guard
-    correctly refused to re-offer (the infinite-spin guard), and the
-    re-scoped >= 1 assert passed on the pre-fix code the test claims to
-    reproduce. The two-step fixture: step 1's conflict is edit-resolved
-    by the scripted human (advancing the rebase); step 2's conflict
-    escalates under the FORCED failure (second.py only) — the guard
-    must RE-OFFER (the step advanced): the menu presents TWICE."""
+    RR45-08 -> RR46-05 (the discriminating drive, no longer withheld):
+    the old fixture forced only second.py — step 1's scripted candidate
+    PASSED real whole-file validation, the drive escalated ONCE, and
+    the >= 1 assert could not see the re-entry re-offer law it named
+    (the ledger's conflation rationale was refuted by probe: renders
+    fire once per escalation ENTRY and the paste/edit re-offer loops
+    re-run _interactive_menu WITHOUT re-rendering). Forcing validation
+    to fail ALWAYS (both files, every call) yields renders at TWO
+    DISTINCT REBASE STEPS — step 1's menu is edit-resolved by the
+    scripted human (the rebase advances), the later step's menu is
+    skipped — with every scripted response consumed in order. A
+    regression (the guard never re-offering after the first menu)
+    renders at one step only and fails this pin. The render stream is
+    keyed by REBASE STEP (the ledger's own design), not raw count."""
     from capybase.conflict_model import VerificationFailure
     from capybase.verification import VerificationResult
 
@@ -296,6 +302,7 @@ def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
     engine = ResolutionEngine(cfg.model, client=WholeFileFailingClient())
 
     presented = {"n": 0}
+    renders: list[tuple[int, str]] = []
 
     # step 1: edit-mode resolves first.py; step 2: skip ("3")
     responses = ["2", "", "3"]
@@ -316,42 +323,39 @@ def test_second_escalation_also_reaches_interactive_fallback(repo, monkeypatch):
 
     real_vf = orch.verification.verify_file
 
-    def fail_only_second(path, language, original, resolutions, **kwargs):
+    def fail_always(path, language, original, resolutions, **kwargs):
         res = real_vf(path, language, original, resolutions, **kwargs)
-        if res.passed and str(path).endswith("second.py"):
-            return VerificationResult(
-                candidate_id=res.candidate_id, unit_id=res.unit_id,
-                passed=False,
-                hard_failures=[VerificationFailure(
-                    validator="syntax", severity="error",
-                    message="whole-file validation failed: unclosed "
-                            "delimiter",
-                )],
-                warnings=res.warnings, features=res.features,
-            )
-        return res
+        if not res.passed:
+            return res
+        return VerificationResult(
+            candidate_id=res.candidate_id, unit_id=res.unit_id,
+            passed=False,
+            hard_failures=[VerificationFailure(
+                validator="syntax", severity="error",
+                message="whole-file validation failed: unclosed "
+                        "delimiter",
+            )],
+            warnings=res.warnings, features=res.features,
+        )
 
-    monkeypatch.setattr(orch.verification, "verify_file",
-                        fail_only_second)
+    monkeypatch.setattr(orch.verification, "verify_file", fail_always)
 
     real_render = orch._render_unit_interactive
 
-    def counting_render(unit, prior_outcomes):
+    def step_keyed_render(unit, prior_outcomes):
         presented["n"] += 1
+        renders.append((orch.step, str(getattr(unit, "path", "?"))))
         return real_render(unit, prior_outcomes)
 
-    monkeypatch.setattr(orch, "_render_unit_interactive", counting_render)
+    monkeypatch.setattr(orch, "_render_unit_interactive", step_keyed_render)
 
     result = orch.rebase("main")
-    # RR45-08 (disposition, honest): the re-entry re-offer law remains
-    # UNPINNED — a naive >= 2 count CONFLATES the menu's within-step
-    # re-renders (the edit flow re-renders at the same step) with
-    # cross-step re-offers, and the instrumented two-step drive shows
-    # the guard's same-step bail firing before the count can
-    # discriminate. LEDGERED: the pin needs a render-call stream keyed
-    # by STEP (count distinct steps that reached the menu), not a raw
-    # render count. The old >= 1 (the fallback was REACHED) stays.
-    assert presented["n"] >= 1, (
-        "interactive fallback never presented the menu — the escalation must "
-        "reach the human, not silently abort"
-    )
+    # THE RE-ENTRY RE-OFFER LAW, DISCRIMINATING (RR46-05): the menu
+    # presented at TWO DISTINCT REBASE STEPS (probed at this head:
+    # [(1, first.py), (3, second.py)] — a regression that never
+    # re-offers renders at one step only and fails), and the scripted
+    # human's responses were consumed in order (none left).
+    steps_that_reached_the_menu = {step for step, _ in renders}
+    assert len(steps_that_reached_the_menu) >= 2, renders
+    assert not responses, (
+        f"scripted responses left unconsumed: {responses}")

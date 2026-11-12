@@ -528,17 +528,44 @@ def test_clean_model_keeps_l2_fit():
             return out
 
     cal = calibrate_thresholds(_CleanSeparationClient(), embeddings_model="embed")
-    # All identical vectors → cosines all 1.0 → no separation → fit dropped.
-    # The provenance fields still take valid default values.
-    assert cal.fit_loss in ("l2", "huber")
+    # RR46-82: the honest law on THIS fixture (probed: identical
+    # vectors degenerate to an L2 fit, not a drop — the comment's
+    # "fit dropped" claim was wrong too); the old `in ("l2", "huber")`
+    # assert could not fail short of inventing a loss name. The
+    # NEGATIVE leg of the refit trigger: a clean model is NEVER
+    # Huber-refit.
+    assert cal.fit_loss == "l2", cal.fit_loss
+
+    # the discriminating clean case: REAL separation, small residuals —
+    # L2 kept, never Huber
+    class _RealSeparationClient:
+        def embed(self, texts):
+            if isinstance(texts, str):
+                texts = [texts]
+            out = []
+            for t in texts:
+                # keyword axis: related queries share the token
+                v = 1.0 if ("capybase" in t or "merge" in t) else 0.0
+                out.append([v, 1.0 - v])
+            return out
+
+    cal2 = calibrate_thresholds(_RealSeparationClient(),
+                                embeddings_model="embed")
+    assert cal2.fit_loss in ("l2", None), cal2.fit_loss
+    assert cal2.fit_loss != "huber", "a clean model must not Huber-refit"
 
 
 def test_zones_remain_ordered_on_separated_model():
     """Regardless of MAD vs percentile path, green >= amber >= red holds on a
     well-separated model (the zone invariant downstream code relies on)."""
     cal = calibrate_thresholds(_DomainFakeClient(), embeddings_model="embed")
-    if cal.has_isotonic_fit:
-        assert cal.green_threshold >= cal.amber_threshold >= cal.red_threshold
+    # RR46-84: the arm is ASSERTED (the old `if has_isotonic_fit` ran
+    # zero assertions when fixture drift dropped the fit — silent
+    # pass); the sibling pin proves the fit on this fixture today
+    assert cal.has_isotonic_fit, (
+        "fixture drift: the DomainFakeClient no longer produces an "
+        "isotonic fit — fix the fixture, do not skip the zone law")
+    assert cal.green_threshold >= cal.amber_threshold >= cal.red_threshold
 
 
 # ---------------------------------------------------------------------------

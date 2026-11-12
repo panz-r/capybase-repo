@@ -73,6 +73,15 @@ def _run_build_pool(items, max_workers: int = 2):
 
 
 def main() -> int:
+    # RR46-27: the promised session-start pruning — Ctrl-C during the
+    # 2-worker build pool accumulated orphan worktrees under /tmp (the
+    # docstring promised cleanup_orphan_worktrees "at the next session
+    # start"; no caller existed). Best-effort, rc-ignored.
+    try:
+        from corpus._realworld_cargo import cleanup_orphan_worktrees
+        cleanup_orphan_worktrees()
+    except Exception:  # noqa: BLE001 — pruning must never block a run
+        pass
     subset = sys.argv[1] if len(sys.argv) > 1 else "all"
     if subset == "scenarios":
         # scenario-only run: skip the realworld-case dispatch entirely
@@ -82,8 +91,27 @@ def main() -> int:
         if subset != "all":
             cases = [c for c in cases if c.language == subset]
     print(f"corpus: {len(cases)} cases ({subset})")
-    if not cases and subset != "scenarios":
-        print("no data present — fetch via scripts/fetch_mergeconflict_datasets.py (corpus/README.md)")
+    # RR46-23: the early return must respect the SUBSET's own data
+    # sources — `sessions` never populates `cases` (no realworld case
+    # has language "sessions"), so the old gate fired first and the
+    # natural invocation was a green no-op pointing at the WRONG
+    # fetcher. Each subset's emptiness is judged against its own
+    # loader, with its own fetcher named.
+    if subset in ("sessions", "python", "all"):
+        from corpus.session_loader import load_session_cases
+        _sess = load_session_cases()
+    else:
+        _sess = []
+    if not cases and subset not in ("scenarios", "sessions"):
+        if subset in ("python", "all") and _sess:
+            pass  # sessions are present — not "no data"
+        else:
+            print("no data present — fetch via "
+                  "scripts/fetch_mergeconflict_datasets.py (corpus/README.md)")
+            return 0
+    if subset == "sessions" and not _sess:
+        print("no session data present — export via "
+              "scripts/export-session-testdata.py (corpus/README.md)")
         return 0
 
     from corpus import checks
@@ -114,7 +142,8 @@ def main() -> int:
 
     # Session cases (extracted-testdata/sessions — no clones needed)
     from corpus.session_loader import load_session_cases
-    session_cases = load_session_cases()
+    session_cases = _sess if subset in ("sessions", "python", "all") \
+        else load_session_cases()
     if subset in ("all", "python", "sessions"):
         sess_fns = [
             ("marker_parses", checks.check_session_marker_parses),
@@ -131,11 +160,12 @@ def main() -> int:
 
     # Rebase scenarios (mined multi-commit history; clones needed)
     if subset in ("all", "scenarios", "rust", "c"):
-        try:
-            from corpus.rebase_scenario_loader import load_rebase_scenarios
-            scenarios = load_rebase_scenarios()
-        except Exception:  # noqa: BLE001 — no mined data
-            scenarios = []
+        # RR46-24: the blanket except is GONE — the loader itself now
+        # counts-and-names malformed files (fail-closed like its
+        # siblings; the swallow made a loader regression read as "no
+        # mined data" — silent green with zero scenario coverage)
+        from corpus.rebase_scenario_loader import load_rebase_scenarios
+        scenarios = load_rebase_scenarios()
         if scenarios:
             print(f"corpus: {len(scenarios)} rebase scenarios")
             for scenario in scenarios:

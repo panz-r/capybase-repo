@@ -356,7 +356,10 @@ def _span_file_matches(span_file: str, target: str) -> bool:
     return sf == tf or sf.endswith("/" + tf) or tf.endswith("/" + sf)
 
 
-def _parse_cargo_messages(stdout: str, path: str) -> list[Diagnostic]:
+def _parse_cargo_messages(stdout: str, path: str) -> tuple[list[Diagnostic], int]:
+    """RR46-20: the return is a (diagnostics, torn_fragments) TUPLE since
+    RR43-34 — the stale `list[Diagnostic]` annotation was the trap that
+    made the corpus caller's miss silent."""
     """Parse cargo's ``--message-format=json`` lines into diagnostics.
 
     cargo emits one JSON object per line; compiler messages have

@@ -61,6 +61,7 @@ def main() -> int:
     baseline = _load_baseline(args.baseline_dir)
 
     flips: list[dict] = []
+    unmeasured: list[str] = []
     infra_errors: list[dict] = []
     new_passes: list[dict] = []
     still_pending = 0
@@ -72,6 +73,26 @@ def main() -> int:
         v = c.get("verdict", "")
         b = baseline.get(cid)
         bv = (b or {}).get("verdict", "?")
+        # RR46-15 (RF-925): infra routing by the SHARED PREDICATE — the
+        # terminal_reason is the harness's own closed vocabulary; the
+        # old prose keywords ("timeout"/"setup failed" substrings)
+        # missed every INFRA_LOST row and the tool's infrastructure
+        # bucket read 0 while the flips list absorbed them.
+        import sys as _sys
+        from pathlib import Path as _P
+        _sp = _P(__file__).resolve().parent
+        if str(_sp) not in _sys.path:
+            _sys.path.insert(0, str(_sp))
+        from harvest_infra import is_infra_row
+        if is_infra_row(c):
+            infra_errors.append(
+                {"id": cid, "verdict": v,
+                 "reason": (c.get("terminal_reason") or "") + " (infrastructure)"})
+            continue
+        if not v:
+            # RR46-15: verdict-less = unmeasured — never a flip target
+            unmeasured.append(cid)
+            continue
         if v in _GOOD:
             if bv not in _GOOD and b is not None:
                 new_passes.append({"id": cid, "was": bv, "now": v})
@@ -100,6 +121,8 @@ def main() -> int:
     print(f"== harvest bug watch: {done} results vs "
           f"{len(baseline)} baseline rows ==")
     print(f"  flips (baseline PASS/WORKING → now not): {len(flips)}")
+    if unmeasured:
+        print(f"  verdict-less (unmeasured) rows skipped: {len(unmeasured)}")
     for f in flips:
         print(f"    FLIP {f['id']}: {f['was']} -> {f['now']} "
               f"repeats={f['repeats']}")

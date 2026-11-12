@@ -500,8 +500,10 @@ def test_load_rejects_invalid_profile_on_disk(tmp_path: Path):
 
 
 def test_apply_profile_noops_when_profile_is_none(tmp_path: Path):
-    """End-to-end: the ABSENT-profile path (load returned None for a
-    missing file) must not change the ModelConfig knobs."""
+    """RR46-86 retitled: the None-profile NO-OP (the apply-side law —
+    no file or load is involved here despite the old docstring's
+    "end-to-end missing file" claim; the identical call is pinned at
+    :264-268 — this seat adds the knob-preservation detail)."""
     from capybase.config import ModelConfig
 
     cfg = ModelConfig(model="vibethink", max_tokens=8192)

@@ -635,8 +635,12 @@ def test_polars_block_lands_in_the_measured_band():
     from capybase.decision_seats import measure_conflict_shape
     # the real case's block, reconstructed from the case JSON's sides
     import json
-    c = json.load(open(
-        "/w/capybase/extracted-testdata/realworld/polars-history-0015.json"))
+    # RR46-18: checkout-relative (the absolute path broke any other
+    # clone location) + the handle closed
+    case_path = Path(__file__).resolve().parents[1] / (
+        "extracted-testdata/realworld/polars-history-0015.json")
+    with open(case_path) as _fh:
+        c = json.load(_fh)
     mo = c["marker_original"].splitlines(keepends=True)
     i = next(k for k, l in enumerate(mo) if l.startswith("<<<<<<<"))
     j = next(k for k in range(i + 1, len(mo))
@@ -993,5 +997,9 @@ def test_rr23_28_non_finite_probabilities_fail_closed_at_the_guard():
     assert boundary_margin_ok({"A": 0.5, "B": 0.45}) is False  # thin
     assert boundary_margin_ok(
         {"A": 0.65, "B": 0.25}, chosen_key="B") is False  # trailing
-    # all-finite sanity (math.isfinite over every entry)
-    assert all(math.isfinite(v) for v in {"A": 0.9, "B": 0.1}.values())
+    # RR46-17: the literal-finite tautology replaced by the guard's
+    # own law — non-finite probabilities FAIL CLOSED (RR23-27's twin at
+    # the guard; nan compares False everywhere, so a vacuous pass would
+    # certify a nan leader)
+    assert boundary_margin_ok({"A": float("nan"), "B": 0.1}) is False
+    assert boundary_margin_ok({"A": float("inf"), "B": 0.1}) is False

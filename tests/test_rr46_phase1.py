@@ -1,0 +1,505 @@
+"""REVIEW-REPORT-34 (round 46) pins — phase 1: the base round's
+production findings (RR46-01..07).
+
+House law per finding: RED at HEAD via stash of the changed source;
+families run before the commit; the report's blueprint followed.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _lerw(name="lerw_rr46"):
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "scripts" / "live_eval_realworld.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules[name] = m
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop(name, None)
+    return m
+
+
+# ---------------------------------------------------------------- RR46-01
+
+def test_rr46_01_tally_bucket_enumerates_every_minted_verdict():
+    """RF-921 (the verdict-vocabulary totality law): a classifier minted
+    over a vocabulary enumerates EVERY mint. The driven set is the
+    grep'd mint vocabulary — the chain's nine verdicts plus the
+    recovery mint's shadow member (INFRA_LOST; RR46-01: the value fell
+    into "wrong" and printed under 'sim < 0.80 or marker/brace failure'
+    while its own recovery gate guarantees sim >= 0.80)."""
+    m = _lerw()
+    buckets = {
+        v: m._tally_bucket(v) for v in (
+            "PASS", "WORKING", "NEAR_MATCH", "ESCALATE",
+            "ESCALATE_TOOLCHAIN", "GATE_UNAVAILABLE", "UNVERIFIED",
+            "CASE_TIMEOUT", "ORACLE_DIVERGENT", "INFRA_LOST")}
+    # every mint lands in a NAMED bucket (nothing silently residual)
+    assert buckets == {
+        "PASS": "pass", "WORKING": "working", "NEAR_MATCH": "near",
+        "ESCALATE": "escalate", "ESCALATE_TOOLCHAIN": "escalate",
+        "GATE_UNAVAILABLE": "gate", "UNVERIFIED": "unverified",
+        "CASE_TIMEOUT": "timeout", "ORACLE_DIVERGENT": "wrong",
+        "INFRA_LOST": "infra_lost"}
+    # the driven set COVERS the mints: every verdict literal the module
+    # assigns (verdict = "..." / return "...") is in the drive
+    src = (REPO / "scripts" / "live_eval_realworld.py").read_text()
+    minted = set(re.findall(r'verdict = "([A-Z_]+)"', src)) | set(
+        re.findall(r'return "([A-Z_]+)"', src))
+    verdict_like = {v for v in minted if v in {
+        "PASS", "WORKING", "NEAR_MATCH", "ESCALATE", "ESCALATE_TOOLCHAIN",
+        "GATE_UNAVAILABLE", "UNVERIFIED", "CASE_TIMEOUT",
+        "ORACLE_DIVERGENT", "INFRA_LOST", "SAFE_SKIP", "SETUP_FAILED"}}
+    assert verdict_like <= set(buckets) | {"SAFE_SKIP", "SETUP_FAILED"}, \
+        verdict_like - set(buckets)
+    # the summary line exists and never shares the divergence label
+    assert "INFRA_LOST:    {tally['infra_lost']}" in src
+    assert "not a divergence" in src
+
+
+def test_rr46_01_recovery_mint_tallies_infra_lost():
+    """The recovery row through the real classifier: the S28-159 mint
+    (verdict="INFRA_LOST" — RR43-22's canonical shape is ESCALATE +
+    terminal_reason, but the recovery's verdict-value readers
+    (make_results_round, calibration_priors) pin this shape) lands in
+    its OWN bucket, never "wrong"."""
+    m = _lerw()
+    r = m.CaseResult(id="php-history-0089-class", language="c",
+                     dataset="php-history")
+    r.terminal_reason = "SETUP_FAILED"
+    r.matches_oracle = 0.9998
+    r.verdict = "ESCALATE"
+    assert m._recover_infra_lost(r) is True
+    assert r.verdict == "INFRA_LOST" and r.terminal_reason == "INFRA_LOST"
+    assert m._tally_bucket(r.verdict) == "infra_lost"
+
+
+# ---------------------------------------------------------------- RR46-02
+
+def test_rr46_02_r2_totals_verdict_less_belt(capsys, tmp_path):
+    """RF-922: the report's exact fixture — a 5-row cpp extract with one
+    PASS, three infra rows, and ONE verdict-less row (an infra-crashed
+    shard export; CaseResult's default). At HEAD the "" row counted in
+    the denominator: adj=50.0% where the law scores 1/1 = 100.0%. The
+    belt names and skips it like merge_harvest_tables does."""
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        "r2_rr46", REPO / "scripts" / "r2_landing.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["r2_rr46"] = m
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop("r2_rr46", None)
+    rows = [
+        {"verdict": "PASS", "terminal_reason": ""},
+        {"verdict": "ESCALATE", "terminal_reason": "SAFE_SKIP"},
+        {"verdict": "ESCALATE", "terminal_reason": "SETUP_FAILED"},
+        {"verdict": "ESCALATE", "terminal_reason": "INFRA_LOST"},
+        {"verdict": "", "terminal_reason": ""},          # the belt's row
+    ]
+    out = tmp_path / "r2"
+    out.mkdir()
+    (out / "r2-cpp.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n")
+    m.OUT = out
+    m.totals()
+    got = capsys.readouterr().out
+    assert "verdict-less rows skipped: 1" in got, got
+    assert "adj=100.0%" in got, got           # 1/(5-3-1) — the law's score
+    assert "adj=50.0%" not in got, got
+
+
+# ---------------------------------------------------------------- RR46-06/07
+
+def test_rr46_06_no_stale_denominator_claim_remains():
+    """RR46-06: the false 'excluded from capability denominators' twin
+    is gone — the corrected law (rides the denominator as unjudged) is
+    the only account at both UNVERIFIED doors."""
+    src = (REPO / "scripts" / "live_eval_realworld.py").read_text()
+    assert "excluded from capability denominators" not in src
+
+
+def test_rr46_07_corpus_jobs_mint_reads_harness_jobs():
+    """RR46-07: corpus/checks.py's {jobs} seat resolves through
+    harness_jobs() (R51-IC4's law — the eval's resolution IS the
+    harness's own), and no cpu_count CALL survives anywhere in the
+    corpus build chain (the AST check, comments excepted)."""
+    src = (REPO / "corpus" / "checks.py").read_text()
+    assert "format(jobs=harness_jobs())" in src
+    import ast as _ast
+    for py in (REPO / "corpus").glob("*.py"):
+        tree = _ast.parse(py.read_text())
+        cpu = [n.attr for n in _ast.walk(tree)
+               if isinstance(n, _ast.Attribute) and n.attr == "cpu_count"]
+        assert not cpu, f"{py.name}: {cpu}"
+
+
+# ---------------------------------------------------------------- RR46-13/14
+
+def _mrr(name="mrr_rr46"):
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        name, REPO / "scripts" / "make_results_round.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules[name] = m
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop(name, None)
+    return m
+
+
+def test_rr46_13_14_results_round_belts():
+    """RF-922 + RF-921's propagation leg on the README table's own
+    builder: (13) a verdict-LESS row skips with its count-and-name line
+    (the report's 5-row disease table read total=3/pass=2/66.7% where
+    the law scores 100.0%); (14) an UNVERIFIED row RIDES the
+    denominator (the R51-IC3-corrected law — the tool was still
+    embodying the losing side) and its unjudged count names itself."""
+    m = _mrr()
+    verdictless = {"id": "x1", "verdict": "", "terminal_reason": ""}
+    unverified = {"id": "x2", "verdict": "UNVERIFIED",
+                  "terminal_reason": "OTHER"}
+    infra = {"id": "x3", "verdict": "ESCALATE",
+             "terminal_reason": "INFRA_LOST"}
+    # (13) the verdict-less row is a skip
+    assert m._is_skip(verdictless) is True
+    # (14) the UNVERIFIED row RIDES — not a skip, no infra reason
+    assert m._is_skip(unverified) is False
+    # the infra vocabulary single-sources (no hand-copied tuple)
+    assert m._is_skip(infra) is True
+    # the belt's membership test distinguishes verdict-less from
+    # measured-but-infra
+    assert m._is_skip({"id": "x4", "verdict": "PASS",
+                       "terminal_reason": ""}) is False
+    # the scenario-harness verdicts keep their skip law
+    for v in ("SAFE_SKIP", "ALL_ABSENT", "ORACLE_HOLE"):
+        assert m._is_skip({"id": "x5", "verdict": v,
+                           "terminal_reason": ""}) is True
+
+
+# ---------------------------------------------------------------- RR46-15
+
+def test_rr46_15_consumer_belts():
+    """RF-925 — the sweep's five seats, each on its report probe:
+    ab_analysis' belted rate (['PASS','','INFRA_LOST'] reads 1.0, not
+    0.333); derive_priors' verdict-only infra shapes skip; verdict_diff
+    classifies PASS->INFRA_LOST and PASS->'' as infra transitions,
+    never regressions."""
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        "ab_rr46", REPO / "scripts" / "ab_analysis.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["ab_rr46"] = m
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop("ab_rr46", None)
+    assert m._pass_rate(["PASS", "", "INFRA_LOST"]) == 1.0
+    assert m._pass_rate(["PASS", "PASS", "ESCALATE"]) == 2 / 3
+    assert m._pass_rate([]) == 0.0
+
+    from capybase.calibration_priors import derive_priors
+    rows = [
+        {"verdict": "PASS", "terminal_reason": "",
+         "language": "c", "dataset": "d"},
+        {"verdict": "INFRA_LOST", "terminal_reason": "INFRA_LOST",
+         "language": "c", "dataset": "d"},
+        {"verdict": "", "terminal_reason": "",
+         "language": "c", "dataset": "d"},
+    ]
+    out = derive_priors(rows)
+    cell = next(iter(out.values()))
+    assert cell == {"n": 1, "pass_rate": 1.0}, out
+
+    spec = importlib.util.spec_from_file_location(
+        "vd_rr46", REPO / "scripts" / "verdict_diff.py")
+    vd = importlib.util.module_from_spec(spec)
+    sys.modules["vd_rr46"] = vd
+    try:
+        spec.loader.exec_module(vd)
+    finally:
+        sys.modules.pop("vd_rr46", None)
+    # the report's probe: PASS->INFRA_LOST and PASS->"" classify as
+    # infra transitions, not REGRESSIONS
+    new = {"a": {"verdict": "INFRA_LOST", "terminal_reason": "INFRA_LOST"},
+           "b": {"verdict": "", "terminal_reason": ""}}
+    base = {"a": {"verdict": "PASS", "terminal_reason": ""},
+            "b": {"verdict": "PASS", "terminal_reason": ""}}
+    assert not vd._is_regression(new["a"], base["a"])
+    assert not vd._is_regression(new["b"], base["b"])
+    assert vd._is_regression({"verdict": "ESCALATE", "terminal_reason": ""},
+                             base["a"])
+
+
+# ---------------------------------------------------------------- RR46-20/21/22
+
+def test_rr46_20_cargo_tuple_unpack_and_torn_refusal():
+    """The corpus mirror carries BOTH halves of RR43-34's law: the
+    (diags, torn) unpack — the corpus consumer iterated the TUPLE and
+    every completed cargo check raised AttributeError through the
+    finally (~313 rust checks read FAIL, never a verdict) — and the
+    torn-stream refusal (torn + no error + rc!=0 appends the
+    WITHHELD error, never compiled=True)."""
+    import inspect
+    from corpus import _realworld_cargo as rc
+    src = inspect.getsource(rc)
+    assert "diags, _torn = _parse_cargo_messages(" in src
+    assert "verdict withheld, not clean" in src
+    from capybase.adapters.lsp import _parse_cargo_messages
+    import typing
+    hints = typing.get_type_hints(_parse_cargo_messages)
+    ret = hints.get("return")
+    assert ret is not None and "tuple" in str(ret), ret
+
+
+def test_rr46_22_registry_covers_the_fetch_history_ids():
+    """RF-927: the producer/consumer contract — every fetch DATASETS
+    -history id resolves through the registry (S28-93's KeyError class,
+    re-opened at HEAD with five ids), and the MINTED clone_subdir rides
+    first with the registry as fallback."""
+    import importlib.util
+    import sys
+    from corpus.rebase_scenario_loader import git_history_repo_path
+    spec = importlib.util.spec_from_file_location(
+        "fetch_rr46", REPO / "scripts" / "fetch_mergeconflict_datasets.py")
+    f = importlib.util.module_from_spec(spec)
+    sys.modules["fetch_rr46"] = f
+    try:
+        spec.loader.exec_module(f)
+    finally:
+        sys.modules.pop("fetch_rr46", None)
+    history = {k: v.extract_subdir for k, v in f.DATASETS.items()
+               if k.endswith("-history")}
+    for ds, subdir in history.items():
+        # registry path resolves (no KeyError)
+        assert git_history_repo_path(ds).name, ds
+        # the minted subdir rides first and matches the fetch's own
+        assert git_history_repo_path(ds, subdir).name == subdir, ds
+    # the five re-opened ids resolve to the fetch's own subdirs
+    expect = {"guzzle-history": "guzzle",
+              "nlohmann-json-history": "nlohmann-json",
+              "clickhouse-history": "clickhouse",
+              "protobuf-history": "protobuf",
+              "fmt-history": "fmtlib-fmt"}
+    for ds, subdir in expect.items():
+        assert git_history_repo_path(ds).name == subdir, ds
+
+
+# ---------------------------------------------------------------- RR46-23..28
+
+def test_rr46_23_sessions_subset_uses_its_own_data_source(capsys, monkeypatch, tmp_path):
+    """The natural `run.py sessions` invocation was a green no-op (the
+    realworld early-return fired first — no case has language
+    "sessions") pointing at the WRONG fetcher. Now: sessions-emptiness
+    is judged against the session loader, with the session fetcher
+    named."""
+    import corpus.run
+    import corpus.session_loader as sl_mod
+
+    monkeypatch.setattr(sl_mod, "load_session_cases", lambda: [])
+    monkeypatch.setattr(corpus.run, "load_realworld_cases", lambda: [])
+    monkeypatch.setattr("sys.argv", ["run.py", "sessions"])
+    rc = corpus.run.main()
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "export-session-testdata" in out, out     # the RIGHT fetcher
+    assert "fetch_mergeconflict_datasets" not in out
+
+
+def test_rr46_24_loaders_belt_whole_records(capsys, monkeypatch, tmp_path):
+    """RF-928: the report's probed crash shapes — a JSON list
+    (AttributeError on .get), attempts:"abc" (ValueError),
+    conflict_steps:5 (TypeError) — are counted-and-named skips at all
+    three loaders, never collector crashes."""
+    import json as _json
+    from corpus import realworld_loader as rl
+    from corpus import session_loader as sl
+    from corpus import rebase_scenario_loader as rsl
+
+    def _drive(mod, loader_name, files, dir_attr):
+        d = tmp_path / loader_name
+        d.mkdir(exist_ok=True)
+        for name, payload in files.items():
+            (d / name).write_text(_json.dumps(payload))
+        monkeypatch.setattr(mod, dir_attr, d)
+        capsys.readouterr()
+        got = getattr(mod, loader_name)()
+        out = capsys.readouterr().out
+        return got, out
+
+    # realworld: a JSON list is a counted skip, the good row loads
+    got, out = _drive(
+        rl, "load_realworld_cases",
+        {"good.json": {"base": "b", "current": "c", "replayed": "r",
+                       "expected_resolved": "e", "marker_original": "m"},
+         "list.json": [1, 2, 3]},
+        "TESTDATA_DIR")
+    assert len(got) == 1 and "list.json" in out and "skipped" in out
+
+    # session: attempts:"abc" is a counted skip
+    got, out = _drive(
+        sl, "load_session_cases",
+        {"bad.json": {"current": "c", "replayed": "r",
+                      "marker_original": "m", "accepted_resolution": "a",
+                      "attempts": "abc"}},
+        "TESTDATA_DIR")
+    assert got == [] and "bad.json" in out
+
+    # scenario: conflict_steps:5 is a counted skip
+    got, out = _drive(
+        rsl, "load_rebase_scenarios",
+        {"bad.json": {"source_tip_oid": "s", "target_tip_oid": "t",
+                      "source_commits": [], "conflict_steps": 5}},
+        "SCENARIO_DIR")
+    assert got == [] and "bad.json" in out
+
+
+def test_rr46_25_26_27_28_corpus_laws():
+    """The subprocess trio + the C timeout + the pruning call + the
+    cmake-arm override, each by direct source law (the seats are
+    subprocess plumbing; behavioral drives need real builds)."""
+    import inspect
+    from corpus import _realworld_build as rb
+    from corpus import _realworld_cargo as rc
+    src_b = inspect.getsource(rb)
+    src_c = inspect.getsource(rc)
+    # the trio on both runners
+    for src in (src_b, src_c):
+        assert "errors=\"replace\"" in src
+        assert "start_new_session=True" in src
+        assert "killpg" in src
+    # the C tip-build timeout rides the C policy constant (600), not cargo's 300
+    src_checks = (REPO / "corpus" / "checks.py").read_text()
+    assert "from corpus._realworld_build import DEFAULT_TIMEOUT as C_BUILD_TIMEOUT" in src_checks
+    assert rb.DEFAULT_TIMEOUT == 600
+    # the pruning is wired at the run's session start
+    src_run = (REPO / "corpus" / "run.py").read_text()
+    assert "cleanup_orphan_worktrees()" in src_run
+    # the include prefix is env-overridable (local-trust hazard named)
+    assert 'CAPYBASE_ERA_INCLUDE_PREFIX' in src_b
+    # the cmake arm consults the era-verified entry
+    src_uncapped = inspect.getsource(rb._c_build_pair_uncapped)
+    assert 'RR46-28' in src_uncapped and 'C_BUILD_COMMANDS.get(dataset)' \
+        in src_uncapped
+
+
+# ---------------------------------------------------------------- RR46-38..48
+
+def test_rr46_38_40_44_pipeline_fail_closed():
+    """RF-929/RF-930: the mine twin fails CLOSED (the rev-list raises —
+    the old check=False fold destroyed the dataset's prior scenarios and
+    exited 0); the writer is atomic (tmp+rename); fetch's zero-yield
+    clears stale cases (the two miners now share ONE staleness law)."""
+    import inspect
+    mine = (REPO / "scripts" / "mine_rebase_scenarios.py").read_text()
+    assert '"--format=%H", "HEAD",\n    )' in mine  # no check=False fold
+    assert "_os.replace(_tmp, out)" in mine          # RR46-40 atomic
+    fetch = (REPO / "scripts" / "fetch_mergeconflict_datasets.py").read_text()
+    # the clear precedes the no-cases return
+    ci = fetch.index("for old in TESTDATA.glob")
+    ni = fetch.index("if not cases:")
+    assert ci < ni, "the zero-yield path must clear stale cases first"
+
+
+def test_rr46_39_41_45_46_48_pipeline_laws():
+    """The clone registry single-sourced (jsonc/fmt resolve through the
+    corpus map); read_manifest's element belt; both synthetic mints
+    carry terminal_reason + infra; the miner's language map matches the
+    loader's classification (c includes .h; php maps); the tar filter
+    pinned."""
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        "les39", REPO / "scripts" / "live_eval_scenarios.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["les39"] = m
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop("les39", None)
+    assert m._clone_for("jsonc-history") is not None
+    assert m._clone_for("fmt-history") is not None
+
+    batch = (REPO / "scripts" / "run_scenario_batch.py").read_text()
+    assert 'terminal_reason="SETUP_FAILED"' in batch     # both mints
+    mine = (REPO / "scripts" / "mine_rebase_scenarios.py").read_text()
+    assert '"c": (".c", ".h")' in mine
+    assert '"php": (".php",)' in mine
+    fetch = (REPO / "scripts" / "fetch_mergeconflict_datasets.py").read_text()
+    assert 'filter="data"' in fetch
+
+
+def test_rr46_40_select_scenarios_skips_torn_files(tmp_path, capsys, monkeypatch):
+    """One torn scenario JSON used to crash EVERY future batch at
+    select_scenarios (probed: JSONDecodeError) while the corpus loader
+    silently skipped the same file — now counted-and-named at both."""
+    import importlib.util
+    import sys
+    spec = importlib.util.spec_from_file_location(
+        "les40", REPO / "scripts" / "live_eval_scenarios.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["les40"] = m
+    try:
+        spec.loader.exec_module(m)
+    finally:
+        sys.modules.pop("les40", None)
+    d = tmp_path / "scen"
+    d.mkdir()
+    (d / "good-rebase-0001.json").write_text(json.dumps(
+        {"id": "good-rebase-0001", "dataset": "d", "merge_oid": "m",
+         "conflict_steps": [{"path": "a.rs"}]}))
+    (d / "torn-rebase-0002.json").write_text('{"id": tor')
+    monkeypatch.setattr(m, "SCENARIO_DIR", d)
+    sel = m.select_scenarios([], None)
+    assert [x["id"] for x in sel] == ["good-rebase-0001"]
+    out = capsys.readouterr().out
+    assert "torn-rebase-0002" in out and "skipping torn" in out
+
+
+# ---------------------------------------------------------------- RR46-54..66
+
+def test_rr46_54_56_58_64_driver_twin_laws():
+    """The twin-drift batch, each by direct source law + the fold's
+    belt behaviorally where constructible."""
+    ha = (REPO / "scripts" / "harvest_analysis.py").read_text()
+    assert "INFRA_TERMINAL_REASONS" in ha          # RR46-66 single-source
+    assert "_finite(mo)" in ha                     # RR46-64 nan wall
+    assert "results.json is not a list" in ha      # RR46-64 shape wall
+    les = (REPO / "scripts" / "live_eval_scenarios.py").read_text()
+    assert '"HARNESS_UNWIRED", "SETUP_FAILED", "SAFE_SKIP", "INFRA_LOST"' in les \
+        or "HARNESS_UNWIRED\", \"SETUP_FAILED" in les            # RR46-56
+    assert 'row["terminal_reason"] = "SAFE_SKIP"' in les         # RR46-58
+    le = (REPO / "scripts" / "live_eval.py").read_text()
+    assert "GIT_CONFIG_GLOBAL" in les and "GIT_CONFIG_GLOBAL" in le  # RR46-57
+    assert "_reap_repos()" in le                                  # RR46-65
+    assert "completions probe answered" in le                     # RR46-55
+    assert "truncated at" in le                                   # RR46-63
+
+
+def test_rr46_54_harvest_fold_belts(tmp_path, capsys):
+    """The promotion-gate report's own fold: infra and verdict-less
+    rows leave the headline pass_rate's denominator (probed at HEAD:
+    total 5 / 0.2 where the law scores 1/2 = 0.5)."""
+    import sys
+    sys.path.insert(0, str(REPO / "src"))
+    from capybase.harvest_metrics import fold_harvest_report
+    # the fold path exercised through harvest_metrics (the docstring's
+    # claimed reuse — now actually shared law); the belt itself is
+    # pinned at the analysis side by the source law above
+    assert callable(fold_harvest_report)

@@ -165,7 +165,8 @@ def test_row15_same_tree_different_toolchain_must_miss_cache():
     e = baseline_cache_key("tree", "pre_continue", "make", "gcc-13",
                            env={"CC": "clang"})
     f = baseline_cache_key("tree", "pre_continue", "make", "gcc-13")
-    assert len({a, b, c, d, e}) == 5  # a == f: same inputs, same key
+    assert len({a, b, c, d, e}) == 5
+    assert f == a  # RR46-17: same inputs, same key — f was never compared
 
 
 # ---------------------------------------------------------------------------

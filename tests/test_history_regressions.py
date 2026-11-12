@@ -669,11 +669,18 @@ def test_conflict_chain_from_real_multistep_rebase(repo: Path):
     # text); what matters is the observations accumulated across the steps.
     # After run(), detect_conflict_chains reads the accumulated observations.
     chains = orch.detect_conflict_chains()
-    # We replayed 2 commits touching cfg.py; if both conflicted (or the same region
-    # appeared across commits), a chain should form. At minimum, the detector runs
-    # against real observations without error.
+    # RR46-83: the real assertions — the old body's `isinstance(list)`
+    # + vacuous loop passed on the EMPTY case, and production swallowed
+    # the detector's exceptions (the feature could regress to
+    # always-empty with zero signal). Now: observations WERE accumulated
+    # (the detector's input is non-empty), the detector ran without the
+    # named error event, and any chain references the only file touched.
+    assert orch._conflict_observations, \
+        "no observations accumulated — the drive measures nothing"
+    _errs = [e.event_type for e in orch.journal.read_events()
+             if e.event_type == "conflict_chain_detector_error"]
+    assert not _errs, "the conflict-chain detector raised (named event)"
     assert isinstance(chains.chains, list)
-    # If a chain formed, it must reference cfg.py (the only file touched).
     for c in chains.chains:
         assert c.path == "cfg.py"
 

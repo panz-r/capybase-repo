@@ -56,6 +56,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import sys as _sys0
+from pathlib import Path as _P0
+_sp0 = _P0(__file__).resolve().parent
+if str(_sp0) not in _sys0.path:
+    _sys0.path.insert(0, str(_sp0))
+from harvest_infra import INFRA_TERMINAL_REASONS  # RR46-66
 from capybase.harvest_metrics import fold_harvest_report  # noqa: E402
 from capybase.mechanism_attempt import attempt_fingerprint  # noqa: E402
 from capybase.policy_v1 import rank  # noqa: E402
@@ -493,8 +499,10 @@ def classify_resolution_distance(row: dict, *,
           # spawn-failure row landed ACTIONABLE at the worst distance,
           # filling the work list with infrastructure. terminal_reason
           # is the row's own infra vocabulary — read it directly.
-          or str(row.get("terminal_reason") or "") in (
-              "SETUP_FAILED", "INFRA_LOST", "SAFE_SKIP")
+          # RR46-66: the shared vocabulary (the hand-copied tuple
+          # matched its mint only by accident — RF-917 built
+          # harvest_infra for exactly this)
+          or str(row.get("terminal_reason") or "") in INFRA_TERMINAL_REASONS
           or cls in ("setup_failed", "no_tree", "prepare_failed",
                      "no_gate", "cargo_infra")
           # the runner's own infrastructure prefixes (its reason
@@ -572,10 +580,16 @@ def fold_analysis(root: Path, *,
 
     # -- verdicts (results.json; the runner's own census) --
     results = json.loads((root / "results.json").read_text())
+    # RR46-64: the shape wall — a non-list results file raised a raw
+    # AttributeError at the element access
+    if not isinstance(results, list):
+        print(f"results.json is not a list ({type(results).__name__}) — "
+              "no verdict fold", file=sys.stderr)
+        results = []
     case_verdicts = {str(r.get("id")): str(r.get("verdict") or "?")
-                     for r in results}
+                     for r in results if isinstance(r, dict)}
     verdicts = _census(str(r.get("verdict") or "?")
-                       for r in results)
+                       for r in results if isinstance(r, dict))
     by_dataset: dict = {}
     for r in results:
         d = str(r.get("dataset") or "?")
@@ -583,6 +597,15 @@ def fold_analysis(root: Path, *,
         v = str(r.get("verdict") or "?")
         by_dataset[d][v] = by_dataset[d].get(v, 0) + 1
     passes = verdicts.get("PASS", 0)
+    # RR46-54 (RF-922): the headline pass_rate's denominator takes the
+    # two belts — infra rows (the shared predicate; the file used to
+    # hand-roll its own vocabulary and never imported harvest_infra)
+    # and verdict-less rows leave BOTH numerator and denominator (the
+    # probed disease: total 5 / pass_rate 0.2 where the law scores 1/2)
+    from harvest_infra import is_infra_row
+    _measured = [r for r in results
+                 if not is_infra_row(r) and (r.get("verdict") or "")]
+    _passes_m = sum(1 for r in _measured if r.get("verdict") == "PASS")
 
     # -- posture stamps --
     manifests: dict = {}
@@ -736,9 +759,9 @@ def fold_analysis(root: Path, *,
                 mc_lean_by_verdict.items())),
         },
         "verdicts": {
-            "total": len(results), "census": verdicts,
-            "pass_rate": round(passes / len(results), 4)
-            if results else None,
+            "total": len(_measured), "census": verdicts,
+            "pass_rate": round(_passes_m / len(_measured), 4)
+            if _measured else None,
             "by_dataset": {d: dict(sorted(c.items(),
                                           key=lambda kv: -kv[1]))
                            for d, c in sorted(by_dataset.items())},
@@ -1015,7 +1038,10 @@ def fold_paired_intersection(s29_rows, corpus_dir) -> dict:
         v = row.get("verdict") or "MISSING"
         verdicts[v] = verdicts.get(v, 0) + 1
         mo = row.get("matches_oracle")
-        if isinstance(mo, (int, float)):
+        # RR46-64: _finite, not bare isinstance — NaN rendered into the
+        # text report ('mean matches_oracle: nan') and made --json raise
+        # ValueError AFTER printing
+        if _finite(mo):
             sims.append(float(mo))
     return {
         "mode": "paired_intersection",

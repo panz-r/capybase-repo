@@ -65,7 +65,12 @@ def test_enumerate_python_class_methods():
 
 @needs_ts
 def test_enumerate_returns_none_for_unparseable():
-    ents = S.enumerate_entities("", "python")
+    # RR46-37: UNPARSEABLE input, not empty (the old fixture asserted
+    # the empty-string case under the unparseable name). PROBED: the
+    # extractor is regex-lenient — even "def broken(:" yields a
+    # function entity; the honest no-entity witness is garbage with no
+    # entity SHAPE at all
+    ents = S.enumerate_entities("@@@ ??? ### !!!", "python")
     assert ents == []
 
 
@@ -226,6 +231,14 @@ def test_one_side_adds_other_modifies_same_entity_declines():
     assert result.rule == "entity_disjoint"
     assert "def b" in result.text
     assert "return 99" in result.text  # rep's modification of 'a' applied
+    # RR46-37: the docstring's DECLINE leg, now driven — both sides
+    # modify the SAME added entity ('b'): not disjoint, never a merge
+    rep_same = ("class C:\n    def a(self):\n        return 1\n"
+                "    def b(self):\n        return 42\n")
+    cur_same = ("class C:\n    def a(self):\n        return 1\n"
+                "    def b(self):\n        return 2\n")
+    r2 = resolve_structurally(_unit(base, cur_same, rep_same))
+    assert r2.rule != "entity_disjoint", r2.rule
 
 
 @needs_ts
@@ -288,10 +301,14 @@ def test_no_entities_touched_declines():
     rule (identical_sides) handles it; entity_disjoint declines the empty case."""
     base = "class C:\n    def a(self):\n        return 1"
     result = resolve_structurally(_unit(base, base + "\n# comment", base + "\n# other"))
-    # Both sides differ only by trailing comment — not an entity change. The line
-    # rules or entity rule decline; we don't assert which, just that it doesn't
-    # produce a wrong entity merge.
-    assert result.text is None or "def a" in result.text
+    # RR46-37: the near-vacuous `or "def a" in result.text` leg deleted
+    # ("def a" is in ALL THREE sides — almost any resolution passed).
+    # The docstring's law: comment-only deltas are NOT entity changes;
+    # a resolution may exist via the line rules, but it must preserve
+    # the entity body byte-exactly (the sides differ only by trailing
+    # comment — any body change is a wrong merge).
+    if result.text is not None:
+        assert "def a(self):\n        return 1" in result.text, result.text
 
 
 # ---------------------------------------------------------------------------
@@ -959,10 +976,13 @@ def test_h2_entity_disjoint_rename_plus_independent_add_no_duplicate():
     result = _try_entity_disjoint(_unit(base, cur, rep))
     if result is None:
         return  # declined — correct
-    # If it resolved, there must NOT be two def bar.
+    # RR46-37: the full law — not just "not twice" (a keep-current /
+    # drop-replayed wrong merge passed): replayed's contribution
+    # (`return 99` — the independent add) must SURVIVE the merge
     assert result.count("def bar") <= 1, (
         f"merge produced a doubled 'def bar' (rename + independent-add collision);\n{result!r}"
     )
+    assert "return 99" in result, f"replayed's add was silently dropped:\n{result!r}"
 
 
 # --- Finding 1 regression: refactoring_aware_merge doubled entity ---
@@ -982,9 +1002,11 @@ def test_f1_refactoring_aware_merge_rename_plus_add_no_duplicate():
     result = _try_refactoring_aware_merge(_unit(base, cur, rep))
     if result is None:
         return  # declined — correct
+    # RR46-37: the full law — no doubling AND replayed's edits survive
     assert result.count("def bar") <= 1, (
         f"refactoring_aware merge produced a doubled 'def bar';\n{result!r}"
     )
+    assert "return 99" in result, f"replayed's add was silently dropped:\n{result!r}"
 
 
 # --- Finding 1 (round 7): detect_renames_2way must take lang ---

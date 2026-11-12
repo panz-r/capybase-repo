@@ -58,7 +58,17 @@ def totals() -> None:
             continue
         cs = [json.loads(l) for l in open(p) if l.strip()]
         import collections
-        v = collections.Counter(c["verdict"] for c in cs)
+        # RR46-02 (RF-922): the verdict-less belt — RR45-14's disease
+        # one consumer over. A shard export's infra-crashed row carries
+        # verdict "" (CaseResult's default; the KEY always exists), and
+        # an unmeasured row must leave the adjusted denominator the same
+        # way an infra terminal_reason does (probed at HEAD: a 5-row
+        # extract with one "" verdict read adj=50.0% where the law
+        # scores 100.0%).
+        verdictless = sum(1 for c in cs if not (c.get("verdict") or ""))
+        v = collections.Counter(c.get("verdict") or "" for c in cs)
+        if verdictless:
+            print(f"[{lang}] verdict-less rows skipped: {verdictless}")
         era = v["ESCALATE_TOOLCHAIN"]
         # RR45-04 (RF-917): the whole infra vocabulary via the shared
         # predicate — the SAFE_SKIP-only cut let SETUP_FAILED and
@@ -72,7 +82,7 @@ def totals() -> None:
         from harvest_infra import is_infra_row
         safe = sum(1 for c in cs if is_infra_row(c))
         p_ = v["PASS"]
-        rows.append((lang, len(cs), p_, era, safe))
+        rows.append((lang, len(cs) - verdictless, p_, era, safe))
     if not rows:
         return
     # RR45-04 review pass: the label matches the formula — the

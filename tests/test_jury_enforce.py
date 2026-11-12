@@ -307,9 +307,14 @@ class TestFailClosed:
             router.chair.route = original  # type: ignore[assignment]
 
     def test_caller_wrapping_exception_routes_to_human_review_pattern(self):
-        """The orchestrator's fail-closed pattern: wrap the router in try/except
-        and treat any exception as human_review (never accept). This documents
-        the contract the caller must enforce."""
+        """RR46-69 re-authored: the OLD body pre-assigned
+        route="human_review", re-assigned the same value in the except
+        leg, and the exploding fixture meant the real-assignment line
+        never ran — the assert could not fail (self-enacted tautology),
+        and the production call site has NO try/except (the exception
+        PROPAGATES — probed). The honest law: an aggregator explosion
+        propagates out of route(); wrapping it is the CALLER's
+        documented pattern (fail-closed at the caller, never accept)."""
         ledger = _ledger()
         claim = _claim()
         packet = _packet(claim, ledger)
@@ -323,24 +328,25 @@ class TestFailClosed:
             raise RuntimeError("aggregator blew up")
         router.chair.route = _exploding  # type: ignore[assignment]
         try:
-            # The orchestrator's pattern: exception → treat as human_review.
+            # PRODUCTION reality: route() propagates the exception —
+            # the caller's wrap is what makes it fail-closed
+            with pytest.raises(RuntimeError, match="aggregator blew up"):
+                router.route(claim, _v(evidence_ids=[ev.id]),
+                             _v(evidence_ids=[src.id], juror="provenance"),
+                             packet, ctx)
+            # the CALLER's pattern (documented contract): wrap + route to
+            # human_review, never accept — driven as the contract itself
             route = "human_review"  # fail-closed default
             try:
-                out = router.route(claim, _v(evidence_ids=[ev.id]),
-                                   _v(evidence_ids=[src.id], juror="provenance"),
-                                   packet, ctx)
-                route = out.route
+                router.route(claim, _v(evidence_ids=[ev.id]),
+                             _v(evidence_ids=[src.id], juror="provenance"),
+                             packet, ctx)
+                route = "never_reached"
             except Exception:
                 route = "human_review"
             assert route == "human_review"
-            assert route != "accept"
         finally:
             router.chair.route = original  # type: ignore[assignment]
-
-
-# ---------------------------------------------------------------------------
-# code_reopen quorum gate (the brief's preserve-the-evidence-quorum rule)
-# ---------------------------------------------------------------------------
 
 
 class TestCodeReopenQuorum:

@@ -565,10 +565,11 @@ def test_frontier_fast_path_delete_for_attached_node_deleted():
     # it's not deleted. But if there were a comment on bar, it would be a
     # fast-path delete. This test fixture has no comment on bar, so the
     # fast_path_actions should be empty and the frontier empty (unchanged).
-    # (This is a smoke test — the delete fast path is exercised more precisely
-    # in test_frontier_delete_when_comment_anchor_only_in_source_versions.)
-    assert hasattr(result, "entries")
-    assert hasattr(result, "fast_path_actions")
+    # (RR46-35: retitled honestly — this fixture has NO comment on the
+    # deleted entity, so the delete fast path never fires here; the
+    # precise witness is the sibling test below. What THIS seat pins:
+    # the no-delete floor — an empty fast_path_actions, not a crash.)
+    assert result.fast_path_actions == [], result.fast_path_actions
 
 
 def test_frontier_delete_when_comment_anchor_only_in_source_versions():
@@ -613,11 +614,12 @@ def test_ledger_populates_changed_with_code():
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
     foo_entries = [e for e in ledger if "docs" in e.text]
     assert foo_entries, "no entry found"
-    # At least one entry should have changed_with_code=True (the body differs).
-    # NOTE: this depends on entities being available; without entities the anchor
-    # is empty and changed_with_code can't be computed. The test confirms the
-    # field exists and is populated when possible.
-    assert all(hasattr(e, "changed_with_code") for e in foo_entries)
+    # RR46-35: the field's LAW asserted, not its existence — this
+    # fixture has no entity anchors, so changed_with_code is
+    # deterministically False (no anchor → no evidence of change); the
+    # True leg (body differs WITH entities) is witnessed by rr24_40
+    assert all(e.changed_with_code is False for e in foo_entries), \
+        [e.changed_with_code for e in foo_entries]
 
 
 def test_ledger_changed_with_code_false_when_body_identical():
@@ -647,11 +649,14 @@ def test_ledger_has_referenced_identifiers_field():
     for e in ledger:
         assert hasattr(e, "referenced_identifiers")
         assert isinstance(e.referenced_identifiers, list)
-    # The comment mentions MAX_RETRIES → it should be in referenced_identifiers.
+    # The comment mentions MAX_RETRIES → it must be in
+    # referenced_identifiers (RR46-35: the `if` guard skipped the whole
+    # assert when the ledger missed the comment — the fixture's ledger
+    # carries it deterministically)
     uses_entries = [e for e in ledger if "MAX_RETRIES" in e.text]
-    if uses_entries:
-        assert any("MAX_RETRIES" in e.referenced_identifiers
-                   for e in uses_entries), "MAX_RETRIES not captured"
+    assert uses_entries, "the fixture lost its MAX_RETRIES comment"
+    assert any("MAX_RETRIES" in e.referenced_identifiers
+               for e in uses_entries), "MAX_RETRIES not captured"
 
 
 def test_ledger_rename_bridging():
@@ -667,10 +672,12 @@ def test_ledger_rename_bridging():
     # need rename detection. The test confirms the lineage bridging happens for
     # identical-text comments regardless of anchor.
     docs_entries = [e for e in ledger if "docs" in e.text]
-    if docs_entries:
-        lineages = {e.lineage_id for e in docs_entries}
-        # At least the text-identical comments bridge into one lineage.
-        assert len(lineages) <= 2  # may be 1 (bridged) or 2 (one per anchor)
+    # RR46-32: the EXACT law — the fixture is deterministic at HEAD and
+    # bridges; `<= 2` under the `if` guard accepted both the bridged and
+    # the no-bridge split (any grouping behavior passed)
+    assert docs_entries, "the fixture lost its docs entries"
+    lineages = {e.lineage_id for e in docs_entries}
+    assert len(lineages) == 1, docs_entries  # bridged across the rename
 
 
 # ---------------------------------------------------------------------------

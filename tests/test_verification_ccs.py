@@ -1216,8 +1216,6 @@ def test_stage2_exact_window_defers_adjacent_boundary_error(
     rng = v._last_candidate_range
     # find the error line: the use sits just OUTSIDE the range
     from capybase.verification import _real_semantics_check
-    out = _real_semantics_check(repo, v._last_spliced, None, None) \
-        if False else None
     route, failed, msg, err_line = _real_semantics_check(
         repo, "src/x.cpp", v._last_spliced, "cpp")
     assert failed is True and err_line is not None

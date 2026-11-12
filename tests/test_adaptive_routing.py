@@ -1009,8 +1009,7 @@ def test_the_session_envelope_stamps_version_and_cache_stats(
     per state-key computation)."""
     import capybase as _cb
 
-    repo = _value_repo_audit(tmp_path) if False else \
-        _authors_repo(tmp_path, "envelope")
+    repo = _authors_repo(tmp_path, "envelope")
     cfg = _config(tmp_path)
     r = _drive(repo, cfg)
     evs = _events(r)

@@ -613,7 +613,6 @@ def test_rr17_62_the_census_runs_one_diff_not_one_per_ordinal():
         def get_opcodes(self):
             return self._m.get_opcodes()
 
-    se.difflib = type(se.difflib) if False else se.difflib
     import difflib as _dl
     real_module = se.difflib
 

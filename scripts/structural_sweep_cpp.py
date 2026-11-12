@@ -40,8 +40,9 @@ def _load_cpp_cases():
     cases = []
     for f in sorted(TESTDATA.glob("*.json")):
         try:
-            d = json.loads(f.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            d = json.loads(f.read_text(encoding="utf-8",
+                                       errors="replace"))  # RR46-80
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
             continue
         if d.get("language") != "cpp":
             continue
@@ -60,32 +61,50 @@ def _diff3_refine(base_text, cur_text, rep_text):
     # surrogate in a side (UnicodeEncodeError at the temp write, or
     # UnicodeDecodeError on output), and the case then vanished
     # silently (see _build_units)
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
-                                     delete=False,
-                                     errors="replace") as bf:
-        bf.write(base_text); base_path = bf.name
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
-                                     delete=False,
-                                     errors="replace") as cf:
-        cf.write(cur_text); cur_path = cf.name
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
-                                     delete=False,
-                                     errors="replace") as rf:
-        rf.write(rep_text); rep_path = rf.name
-    try:
+    _tmp_paths = []   # RR46-80: ONE try/finally owns the whole chain
+    try:              # — a mid-chain raise used to leak the earlier
+        # temps (and the old finally could NameError on unbound paths)
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+                                         delete=False,
+                                         errors="replace") as bf:
+            bf.write(base_text); base_path = bf.name
+        _tmp_paths.append(base_path)
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+                                         delete=False,
+                                         errors="replace") as cf:
+            cf.write(cur_text); cur_path = cf.name
+        _tmp_paths.append(cur_path)
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+                                         delete=False,
+                                         errors="replace") as rf:
+            rf.write(rep_text); rep_path = rf.name
+        _tmp_paths.append(rep_path)
         proc = subprocess.run(
-            ["git", "merge-file", "-p", "--diff3", cur_path, base_path, rep_path],
+            ["git", "merge-file", "-p", "--diff3",
+             cur_path, base_path, rep_path],
             capture_output=True, timeout=5,
             stdin=subprocess.DEVNULL,
         )
     finally:
-        for p in (base_path, cur_path, rep_path):
-            os.unlink(p)
+        for p in _tmp_paths:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
 
     if proc.returncode not in (0, 1):
         return None  # error
 
-    # Parse diff3 output: <<<<<<< cur ======= ||||| base >>>>>>> rep
+    # Parse diff3 output in GIT'S REAL ORDER (RR46-73, probed live):
+    #   <<<<<<< cur
+    #   ||||||| base
+    #   =======
+    #   rep
+    #   >>>>>>> rep-file
+    # The old parser expected ======= BEFORE ||||||| — the base block
+    # was swallowed into current, base was ALWAYS "", and diff3_refined
+    # never engaged (the census measured the un-refined pipeline in
+    # both modes with fail_reason silent).
     lines = proc.stdout.decode("utf-8", errors="replace").split("\n")
     hunks = []
     i = 0
@@ -93,39 +112,29 @@ def _diff3_refine(base_text, cur_text, rep_text):
         if lines[i].startswith("<<<<<<<"):
             i += 1
             cur_h = []
-            while i < len(lines) and not lines[i].startswith("======="):
+            while i < len(lines) and not (
+                    lines[i].startswith("|||||||")
+                    or lines[i].startswith("=======")):
                 cur_h.append(lines[i])
                 i += 1
-            i += 1  # skip =======
-            # Check for ||||| (diff3 base)
+            base_h = []
             if i < len(lines) and lines[i].startswith("|||||||"):
-                i += 1  # skip |||||
-                base_h = []
-                while i < len(lines) and not lines[i].startswith(">>>>>>>"):
+                i += 1  # skip |||||||
+                while i < len(lines) and not lines[i].startswith("======="):
                     base_h.append(lines[i])
                     i += 1
-                i += 1  # skip >>>>>>>
-                rep_h = []
-                while i < len(lines) and not lines[i].startswith("<<<<<<<"):
-                    rep_h.append(lines[i])
-                    i += 1
-                hunks.append({
-                    "current": "\n".join(cur_h),
-                    "base": "\n".join(base_h),
-                    "replayed": "\n".join(rep_h),
-                })
-            else:
-                # No diff3 base — just cur then rep
-                rep_h = []
-                while i < len(lines) and not lines[i].startswith(">>>>>>>"):
-                    rep_h.append(lines[i])
-                    i += 1
-                i += 1  # skip >>>>>>>
-                hunks.append({
-                    "current": "\n".join(cur_h),
-                    "base": "",
-                    "replayed": "\n".join(rep_h),
-                })
+            if i < len(lines) and lines[i].startswith("======="):
+                i += 1  # skip =======
+            rep_h = []
+            while i < len(lines) and not lines[i].startswith(">>>>>>>"):
+                rep_h.append(lines[i])
+                i += 1
+            i += 1  # skip >>>>>>>
+            hunks.append({
+                "current": "\n".join(cur_h),
+                "base": "\n".join(base_h),
+                "replayed": "\n".join(rep_h),
+            })
         else:
             i += 1
     return hunks
@@ -269,7 +278,11 @@ def main():
     for rule, count in census.most_common():
         pct = count / total * 100
         print(f"  {rule:30s} {count:4d}  ({pct:.1f}%)")
-    print(f"\n  resolved: {resolved}/{total} = {resolved/total*100:.1f}%")
+    if total == 0:   # RR46-80: no ZeroDivision on an empty corpus
+        print("\n  resolved: no corpus cases scanned")
+    else:
+        print(f"\n  resolved: {resolved}/{total} = "
+              f"{resolved/total*100:.1f}%")
 
     if args.out:
         out = Path(args.out)

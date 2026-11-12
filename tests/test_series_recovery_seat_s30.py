@@ -498,8 +498,7 @@ def test_the_adoption_seat_adopts_atomically(tmp_path):
     invalidations + resume-normal."""
     # the s30-81 fixture: upstream L1@1, t1 @3, t2 (focal) @1;
     # the anticipating alternative vanishes the focal conflict
-    alt_buf = "L1\nl2\nALT3\nl4\n" if False else \
-        "l1Y\nl2\nl3X\nl4\n"
+    alt_buf = "l1Y\nl2\nl3X\nl4\n"
     repo, orch, t1 = _armed_for_adoption(tmp_path, alt_buf)
     old_tip = _git(repo, "rev-parse", "topic").stdout.strip()
     orch._series_recovery_consider(_result())
@@ -592,9 +591,7 @@ def test_the_adoption_seat_refuses_a_tampered_prefix(tmp_path):
 
 
 def test_the_adoption_seat_declines_without_a_snapshot(tmp_path):
-    repo, _orch_unused, t1 = _series_repo(tmp_path), None, None
-    repo, t1 = _series_repo.__wrapped__(tmp_path) if False else \
-        _series_repo(tmp_path)
+    repo, t1 = _series_repo(tmp_path)
     orch = _orch(repo)      # NO freeze armed
     orch.config.future.enable_speculative_probe = True
     from capybase.counterfactual_probe import CounterfactualOutcome
@@ -674,7 +671,6 @@ def test_the_forecast_never_reads_low_mid_series(tmp_path):
     assert r.returncode != 0            # stopped AT t1 (position 0)
     orch = _orch(repo)
     orch.config.future.enable_series_recovery = True
-    orch._freeze_escalation_snapshot(_result()) if False else None
     # the forecast block runs regardless of points/disposition —
     # call the consideration with nothing else armed
     orch._series_recovery_consider(_result())

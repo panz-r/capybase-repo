@@ -240,7 +240,10 @@ def _read_jsonl(path: Path) -> list[dict]:
         line = line.strip()
         if line:
             try:
-                out.append(json.loads(line))
+                _e = json.loads(line)
+                if not isinstance(_e, dict):   # RR46-59: a non-dict line
+                    continue                    # killed the WHOLE export
+                out.append(_e)
             except json.JSONDecodeError:
                 continue
     return out
@@ -298,7 +301,11 @@ def project_session(session_dir: Path, require_verified: bool = False) -> list[S
             if cid:
                 accepted[uid] = cid
         elif et == "file_validated" and path:
-            file_validated[path] = {
+            # RR46-60: keyed by (path, unit) — the event is per-unit
+            # (the unit's gate run); a path-only key was last-wins and a
+            # later gate retroactively flipped earlier units' flags
+            _fk = (path, uid) if uid else path
+            file_validated[_fk] = {
                 "passed": bool(pl.get("passed")),
                 "features": pl.get("features", {}) if isinstance(pl.get("features"), dict) else {},
             }
@@ -326,11 +333,19 @@ def project_session(session_dir: Path, require_verified: bool = False) -> list[S
                 file=sys.stderr,
             )
             continue
-        candidate = json.loads(cand_path.read_text(encoding="utf-8"))
+        try:
+            candidate = json.loads(cand_path.read_text(encoding="utf-8"))
+            if not isinstance(candidate, dict):   # RR46-59: one torn
+                continue                           # candidate must not
+        except (json.JSONDecodeError, OSError):    # kill ALL sessions
+            continue
         resolved = candidate.get("resolved_text", "")
 
-        # File validation for this path.
-        fv = file_validated.get(path, {})
+        # File validation for THIS unit (RR46-60: the old path-keyed
+        # last-wins let a later gate retroactively flip earlier units'
+        # flags in multi-unit-per-file sessions — the common case;
+        # --require-verified misclassified them)
+        fv = file_validated.get((path, uid), {}) or file_validated.get(path, {})
         file_passed = fv.get("passed", False)
         if require_verified and not file_passed:
             print(
@@ -422,12 +437,15 @@ def case_to_jsonable(c: SessionCase) -> dict:
 def write_cases(cases: list[SessionCase], out_dir: Path) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = 0
+    import os as _os
     for c in cases:
         target = out_dir / f"{c.id}.json"
-        target.write_text(
+        _tmp = target.with_suffix(".json.tmp")
+        _tmp.write_text(
             json.dumps(case_to_jsonable(c), indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
+        _os.replace(_tmp, target)   # RR46-61: atomic — no torn case file
         written += 1
     return written
 
@@ -487,7 +505,12 @@ def main() -> int:
     else:
         sessions = _find_sessions(args.repo.resolve())
         if not sessions:
-            print(f"no sessions found under {args.repo}/.rebase-agent/sessions/", file=sys.stderr)
+            # RR46-61: a wrong --repo was a GREEN no-op (rc 0, "wrote 0",
+            # output dir created — indistinguishable from "no sessions
+            # yet"); an empty corpus refresh must NOT read as success
+            print(f"no sessions found under {args.repo}/.rebase-agent/sessions/",
+                  file=sys.stderr)
+            return 1
 
     all_cases: list[SessionCase] = []
     for s in sessions:

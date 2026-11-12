@@ -341,7 +341,11 @@ def test_rf868_residue_gone_and_all_unwired_sweep_exits_nonzero():
                  "from capybase.resolution_engine import "
                  "ResolutionEngine",
                  "contains_markers",
-                 "import shutil",
+                 # RR46-65 SUPERSEDES the shutil entry: the twin-parity
+                 # cleanup (rmtree on the clone-None path) legitimately
+                 # uses `import shutil as _sh` INSIDE the finally — the
+                 # old law pinned the deleted orchestrator stage's
+                 # module-level residue; the new inline use is the fix
                  "_flights_copied",
                  "def _lang_of_path"):
         assert dead not in src, dead

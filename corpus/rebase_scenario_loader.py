@@ -57,6 +57,16 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     "prusaslicer-history": "prusaslicer",
     "scikit-learn-history": "scikit-learn",
     "tikv-history": "tikv",
+    # RR46-22: S28-93's KeyError class re-opened — the fetch registry
+    # carries five -history ids this table never got (a default re-mine
+    # mints their scenarios and every _scenario_clone KeyErrors 5x per
+    # scenario). The subdirs are the fetch script's own extract_subdir
+    # values (single-sourced there).
+    "guzzle-history": "guzzle",
+    "nlohmann-json-history": "nlohmann-json",
+    "clickhouse-history": "clickhouse",
+    "protobuf-history": "protobuf",
+    "fmt-history": "fmtlib-fmt",
 }
 
 
@@ -105,13 +115,19 @@ class RebaseScenarioCase:
         return "unknown"
 
 
-def git_history_repo_path(dataset_id: str) -> Path:
+def git_history_repo_path(dataset_id: str,
+                           clone_subdir: str = "") -> Path:
     """The clone path for a git-history dataset id.
 
-    Raises ``KeyError`` for an unknown id (a programming error, not a runtime
-    skip).
+    RR46-22: the MINED ``clone_subdir`` (the miner writes
+    ``dataset.extract_subdir`` into every scenario) is consumed FIRST —
+    the producer's own value, not a static table that can drift; the
+    registry is the fallback for legacy scenarios that predate the
+    mint. Raises ``KeyError`` only when NEITHER names a location (a
+    programming error, not a runtime skip).
     """
-    return EXTERNAL_DIR / _GIT_HISTORY_CLONE_SUBDIR[dataset_id]
+    subdir = clone_subdir or _GIT_HISTORY_CLONE_SUBDIR[dataset_id]
+    return EXTERNAL_DIR / subdir
 
 
 def load_rebase_scenarios() -> list[RebaseScenarioCase]:
@@ -124,44 +140,56 @@ def load_rebase_scenarios() -> list[RebaseScenarioCase]:
     if not SCENARIO_DIR.is_dir():
         return []
     scenarios: list[RebaseScenarioCase] = []
+    _SKIPPED: list[str] = []  # RR46-24: counted, named skips
     for f in sorted(SCENARIO_DIR.glob("*.json")):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        # Require the fields the harness needs; skip incomplete cases silently.
-        required = ("source_tip_oid", "target_tip_oid", "source_commits",
-                    "conflict_steps")
-        if not all(k in d for k in required):
-            continue
-        if not d.get("conflict_steps"):
-            continue  # a scenario with no conflicts exercises nothing
-        steps = [
-            ConflictStepCase(
-                step=s.get("step", 0),
-                path=s.get("path", ""),
-                replayed_commit_oid=s.get("replayed_commit_oid", ""),
-                base=s.get("base", ""),
-                current=s.get("current", ""),
-                replayed=s.get("replayed", ""),
-                marker_text=s.get("marker_text", ""),
+            # RR46-24 (RF-928): the whole-record belt — at HEAD a JSON
+            # list or a non-list conflict_steps crashed the collector;
+            # the skip is counted and named.
+            if not isinstance(d, dict):
+                raise TypeError(f"not a JSON object: {type(d).__name__}")
+            required = ("source_tip_oid", "target_tip_oid", "source_commits",
+                        "conflict_steps")
+            if not all(k in d for k in required):
+                continue
+            if not d.get("conflict_steps"):
+                continue  # a scenario with no conflicts exercises nothing
+            if not isinstance(d["conflict_steps"], list):
+                raise TypeError("conflict_steps is not a list")
+            steps = [
+                ConflictStepCase(
+                    step=s.get("step", 0),
+                    path=s.get("path", ""),
+                    replayed_commit_oid=s.get("replayed_commit_oid", ""),
+                    base=s.get("base", ""),
+                    current=s.get("current", ""),
+                    replayed=s.get("replayed", ""),
+                    marker_text=s.get("marker_text", ""),
+                )
+                for s in d["conflict_steps"]
+            ]
+            scenarios.append(
+                RebaseScenarioCase(
+                    id=d.get("id", f.stem),
+                    dataset=d.get("dataset", ""),
+                    source_tip_oid=d["source_tip_oid"],
+                    target_tip_oid=d["target_tip_oid"],
+                    merge_base_oid=d.get("merge_base_oid", ""),
+                    source_commits=d["source_commits"],
+                    conflict_steps=steps,
+                    license=d.get("license", ""),
+                    source_url=d.get("source_url", ""),
+                    clone_subdir=d.get("clone_subdir", ""),
+                )
             )
-            for s in d["conflict_steps"]
-        ]
-        scenarios.append(
-            RebaseScenarioCase(
-                id=d.get("id", f.stem),
-                dataset=d.get("dataset", ""),
-                source_tip_oid=d["source_tip_oid"],
-                target_tip_oid=d["target_tip_oid"],
-                merge_base_oid=d.get("merge_base_oid", ""),
-                source_commits=d["source_commits"],
-                conflict_steps=steps,
-                license=d.get("license", ""),
-                source_url=d.get("source_url", ""),
-                clone_subdir=d.get("clone_subdir", ""),
-            )
-        )
+        except (json.JSONDecodeError, OSError, TypeError, ValueError,
+                AttributeError) as _e:
+            _SKIPPED.append(f"{f.name}: {_e}")
+    if _SKIPPED:
+        print(f"scenario loader: {len(_SKIPPED)} malformed file(s) skipped:")
+        for _n in _SKIPPED[:10]:
+            print(f"  {_n}")
     return scenarios
 
 

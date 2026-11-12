@@ -54,8 +54,11 @@ def test_build_commit_symbols_captures_nested_method_definitions():
     # The class IS captured (top-level).
     assert ("class", "Foo") in syms.defines
     # The nested method MUST also be captured (the bug: it wasn't).
+    # RR46-52: the old `any(k == "method" ...)` leg tested the same
+    # thing twice (both filter to the kind AND the name); the intent —
+    # the NAME-only fallback — is asserted directly
     assert ("method", "method") in syms.defines or any(
-        k == "method" for k, n in syms.defines if n == "method"
+        n == "method" for _k, n in syms.defines
     ), f"nested method invisible to cross-commit guardian: {syms.defines}"
 
 

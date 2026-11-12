@@ -55,7 +55,6 @@ def test_llm_missing_flag_none_value_is_absent():
     # must be treated as absent so the journal fallback still runs (the
     # bug that zeroed the whole column during the reproduction gate).
     idx = {"x": [None]}  # placeholder replaced below
-    tmp = pytest.AdvancedPath if False else None
     import tempfile
     with tempfile.TemporaryDirectory() as td:
         j = Path(td) / "x" / "sess1" / "journal.jsonl"

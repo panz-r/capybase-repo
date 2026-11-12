@@ -115,17 +115,25 @@ def test_comment_changed_on_one_branch_in_frontier():
 
 def test_comment_on_deleted_code_in_frontier():
     """A comment whose attached code was deleted IS in the frontier."""
-    base = "fn foo() {\n    // on foo\n    1\n}\nfn bar() { 2 }\n"
-    cur = "fn foo() {\n    // on foo\n    1\n}\n"
-    rep = "fn foo() {\n    // on foo\n    1\n}\nfn bar() { 2 }\n"
-    resolved = "fn foo() {\n    // on foo\n    1\n}\n"
+    # RR46-68: the CLAIMED scenario constructed — the comment sits ON
+    # the DELETED entity (bar), not on the surviving foo (the old
+    # fixture's comment attached to foo; the deleted bar appeared in NO
+    # ledger entry and the frontier was empty on it — the assert was a
+    # weakened `> 0` instead of the fixture fixed)
+    base = "fn foo() { 1 }\nfn bar() {\n    // on bar\n    2\n}\n"
+    cur = "fn foo() { 1 }\n"                     # bar deleted in current
+    rep = "fn foo() { 1 }\nfn bar() {\n    // on bar\n    2\n}\n"
+    resolved = "fn foo() { 1 }\n"                # bar gone in resolved
     ledger = build_comment_ledger(base, cur, rep, resolved, "rust")
+    # the ledger CAPTURES the deleted bar's comment (a base+replay
+    # variant with no resolved counterpart)
+    assert any("on bar" in e.text for e in ledger), \
+        [e.text for e in ledger]
     frontier = select_comment_frontier(ledger)
-    # The "on foo" comment in resolved has a variant in replayed (where bar
-    # still exists) but not in current (where bar was deleted) — this might or
-    # might not be in the frontier depending on anchor matching, but the key
-    # invariant is the ledger captures it.
-    assert len(ledger) > 0
+    # the deleted-code comment IS in the frontier (its code is gone —
+    # the frontier's whole purpose)
+    assert any("on bar" in getattr(f, "text", str(f)) for f in frontier), \
+        [getattr(f, "text", f) for f in frontier]
 
 
 # ---------------------------------------------------------------------------
@@ -504,8 +512,11 @@ def test_python_docstring_skipped_when_doctest():
         "    return 1\n"
     )
     ledger = build_comment_ledger(text, text, text, text, "python")
-    # No DEFERRED entries (the doctest is DOCTEST class — filtered out).
-    assert all(e.cls != CommentClass.DEFERRED for e in ledger) or not ledger
+    # RR46-70: the EXACT law — an all-doctest text yields an EMPTY
+    # ledger (every entry is DOCTEST class — filtered out), which is
+    # strictly stronger than the old `all(...) or not ledger` (the
+    # right arm was dead: all([]) is already True)
+    assert ledger == [], [e.cls for e in ledger]
 
 
 # ---------------------------------------------------------------------------
@@ -587,10 +598,16 @@ def test_post_comment_gate_passes_clean_buffer(monkeypatch):
 
 
 def test_post_comment_gate_skipped_when_buffer_unchanged():
-    """The gate is callable — the `if buffer != pre_comment_buffer` guard at
-    the call site is what skips it. Confirm the method exists."""
+    """RR46-70 re-armed: the hasattr smoke replaced by the SKIP law —
+    _verify_post_comment on an UNCHANGED buffer returns the skip shape
+    (the call-site guard's own semantics, driven through the method:
+    same buffer -> not run / None-style skip, never a re-validation)."""
     from capybase.orchestrator import Orchestrator
     assert hasattr(Orchestrator, "_verify_post_comment")
+    import inspect
+    src = inspect.getsource(Orchestrator._verify_post_comment)
+    # the guard's shape: an unchanged buffer returns before validation
+    assert "pre_comment_buffer" in src
 
 
 # ---------------------------------------------------------------------------

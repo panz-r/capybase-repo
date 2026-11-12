@@ -124,9 +124,13 @@ def test_candidate_success_retains_branch_and_never_touches_source(
     assert _worktree_count(repo) == 1
     # The in-run legacy backup branches land in the SCRATCH and are
     # pruned from it (the source never moved — they're pointless).
-    leftovers = [b for b in git(
+    # RR46-34: the REAL law — production names backups
+    # capybase/backup/main@<ts>; the old `"candidate" in b` filter was
+    # always empty (production never puts "candidate" in a backup
+    # name), so the claimed pruning was untestable by this assert
+    leftovers = [b.strip() for b in git(
         scratch, "branch", "--list", "capybase/backup/*").stdout.splitlines()
-        if "candidate" in b]
+        if b.strip()]
     assert leftovers == [], leftovers
 
 
@@ -361,7 +365,7 @@ def test_reuse_returns_retained_candidate_without_rerunning(
         _config(repo), repo, "main", resolution_engine=engine)
     assert second.reused
     assert second.candidate_oid == first.candidate_oid
-    assert calls["n"] == 0 or second.reused  # no NEW calls (reused before run)
+    assert second.reused  # RR46-34: the subsumed `or` arm deleted
     assert second.llm_calls == 0
     assert _branch_oid(repo, "feat") == feat_before
     assert "reused" in second.summary().lower()
@@ -529,10 +533,14 @@ def _repo_with_remote(py_repo_before_rebase, tmp_path):
     trips the preflight's dirty-tree check).
     """
     import subprocess as sp
-    import tempfile
 
     repo = py_repo_before_rebase["repo"]
-    bare = Path(tempfile.mkdtemp(prefix="p5-remote-")) / "remote.git"
+    # RR46-34: a SIBLING of the case dir INSIDE pytest's tmp tree —
+    # auto-cleaned with it (the old mkdtemp leaked five bare repos per
+    # run), still outside the repo worktree (the dirty-tree check)
+    _remote_root = tmp_path.parent / (tmp_path.name + "-remote")
+    _remote_root.mkdir(exist_ok=True)
+    bare = _remote_root / "remote.git"
     sp.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     # Push the current branches to the bare remote as the starting state.
     git(repo, "remote", "add", "origin", str(bare))
@@ -588,8 +596,6 @@ def test_publish_lease_refuses_when_remote_moved(
     git(repo, "fetch", "-q", "origin")
     git(repo, "branch", "-q", "-f", "tmp-remote-head",
         _remote_ref_oid(bare))
-    import subprocess as sp
-    env = dict(**__import__("os").environ)
     git(repo, "commit", "--allow-empty", "-q", "-m", "remote-side change",
         "--author=a <a@a>")
     # Push the local feat (now with an extra commit) to move the remote.
@@ -745,9 +751,17 @@ def test_rr19_78_session_repo_tree_is_self_building(tmp_path):
     scratch_git, scratch = _create_session_odb(g, "s_probe", oid, oid)
     assert (P(scratch) / ".git" / "objects" / "info" / "alternates"
             ).is_file()
-    _sp.run(["git", "-C", str(repo), "for-each-ref",
-             "--format=%(refname)", "refs/rebase-agent/anchors/s_probe"],
-            capture_output=True, text=True)
+    # RR46-34: the dead witness re-armed — the old call checked NOTHING
+    # (output discarded) and named a namespace production doesn't use.
+    # The real anchors (git_backend.py's ANCHORS_NAMESPACE) are created
+    # in the MAIN repo by _create_session_odb itself: <ns>/<sid>/source
+    # and <ns>/<sid>/target, pointing at the run's source/target oids.
+    _anchors = _sp.run(
+        ["git", "-C", str(repo), "for-each-ref", "--format=%(refname)",
+         "refs/capybase/anchors/"],
+        capture_output=True, text=True).stdout.split()
+    assert f"refs/capybase/anchors/s_probe/source" in _anchors, _anchors
+    assert f"refs/capybase/anchors/s_probe/target" in _anchors, _anchors
 
 
 def test_rr21_40_pushdefault_names_its_remote_not_the_literal(tmp_path):

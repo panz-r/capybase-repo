@@ -471,6 +471,10 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "patch_map_error", "patch_map_rescued",
         "patch_map_partial_declined",
         "replay_plan_error", "replay_plan_rescue_declined",
+        # RR46-83: the conflict-chain detector's NAMED advisory error —
+        # journal-visible so the detector can't regress to always-empty
+        # silently; an advisory telemetry event, never a funnel stage
+        "conflict_chain_detector_error",
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

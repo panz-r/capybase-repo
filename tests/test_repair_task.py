@@ -705,8 +705,10 @@ def test_rr8_40_tmpfile_normalization_all_extensions_and_dirs():
               "/tmp/tmpC.rs:4:5: error[E0425]: not found",
               "/tmp/tmpD.py:2:8: error: invalid syntax",
               "/var/folders/9q/tmpE.tsx:1:1: error: Y"):
-        assert f(c) == c.split(":", 1)[1].join(["<file>:", ""]) or f(c).startswith(
-            "<file>:"), f"{c} -> {f(c)!r}"
+        # RR46-17: the full-equality form — the old `or startswith` arm
+        # subsumed this (a normalization mangling the coordinates after
+        # <file>: still passed)
+        assert f(c) == "<file>:" + c.split(":", 1)[1], f"{c} -> {f(c)!r}"
     # cross-directory and cross-extension equality (the excusing law)
     assert f("/tmp/a.c:3:1: error: X") == f("/var/tmp/b.c:3:1: error: X")
     assert l("/tmp/a.rs:4:5: error: X") == l("/var/tmp/b.rs:4:5: error: X")
@@ -734,7 +736,11 @@ def test_rr9_41_balance_sanity_never_crashes_and_masks():
     assert out2 is None or "return 0" not in (out2 or "")
     # a brace inside a string literal never counts toward depth
     out3 = f('void w(void) {\n    const char *p = "{";\n', "c")
-    assert out3 is not None and out3.count("{") == 2  # fn + literal, depth real
+    # RR46-17: the DISCRIMINATING witness — the literal's brace never
+    # counts toward depth, so exactly ONE closer is appended (if string
+    # masking regressed, depth reads 2 and two closers appear)
+    assert out3 is not None and out3.count("{") == 2
+    assert out3.count("}") == 1, out3
 
 
 def test_rr13_05_member_injection_anchors():
@@ -944,9 +950,11 @@ def test_rr17_57_tied_identifiers_break_deterministically():
     # the alphabetically-first tie ('config') anchors the options
     assert any("config = load()" in ln for ln in lines_used)
     # and the ordering is a pure function of the tokens themselves
-    toks = {"value", "items", "config", "result"}
-    order = sorted(toks, key=lambda t: (-len(t), t))
-    assert order[0] == "config"          # not set-order dependent
+    # RR46-17: the own-lambda tautology replaced — the ORDER law is
+    # asserted on the production OUTPUT (the options list is ordered:
+    # the tie-anchor's line rides FIRST), not on a hand-copied key
+    ordered_lines = [ln for _p, _ln, ln in opts]
+    assert "config = load()" in ordered_lines[0], ordered_lines
 
 
 def test_rr24_22_call_rewrites_respect_line_scoping():

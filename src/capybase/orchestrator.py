@@ -5981,7 +5981,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             from capybase.conflict_chain import detect_conflict_chains as detect
 
             return detect(list(self._conflict_observations))
-        except Exception:  # noqa: BLE001 - advisory
+        except Exception as exc:  # noqa: BLE001 - advisory, but NAMED
+            # RR46-83: the swallow is journal-visible — the detector
+            # could regress to always-empty (this except) with zero
+            # signal from its only real-observations test
+            self.journal.emit(
+                "conflict_chain_detector_error",
+                {"error": f"{type(exc).__name__}: {exc}"[:200]},
+                step_index=self.step)
             from capybase.conflict_chain import ConflictChainReport
 
             return ConflictChainReport()

@@ -33,7 +33,9 @@ def _file_sha(path: Path) -> str:
 def _git(args: list) -> str:
     return subprocess.run(
         ["git", "-C", str(REPO), *args],
-        capture_output=True, text=True, check=True).stdout.strip()
+        capture_output=True, text=True, check=True,
+        stdin=subprocess.DEVNULL, timeout=120,          # RR46-81
+        errors="replace").stdout.strip()
 
 
 def _corpus_fingerprint(root: Path) -> dict:
@@ -168,8 +170,11 @@ def main() -> int:
     import os as _os
     provider_name = ""
     if "--provider" in sys.argv:
-        provider_name = sys.argv[
-            sys.argv.index("--provider") + 1]
+        _pi = sys.argv.index("--provider") + 1
+        if _pi >= len(sys.argv):            # RR46-81: no IndexError
+            print("--provider requires a value")
+            return 2
+        provider_name = sys.argv[_pi]
     provider_name = (provider_name
                      or _os.environ.get("CAPYBASE_PROVIDER", ""))
     if not provider_name:
@@ -181,7 +186,14 @@ def main() -> int:
     snap_path = root / "v1-harvest-final.json"
     man_path = root / "harvest-manifest.json"
     if verify:
-        old_man = json.loads(man_path.read_text())
+        try:
+            old_man = json.loads(man_path.read_text())
+        except FileNotFoundError:
+            print("  DRIFT: no frozen manifest — nothing to verify")
+            return 1
+        except json.JSONDecodeError as exc:
+            print(f"  DRIFT: corrupt manifest ({exc})")
+            return 1
         old_snap_sha = _sha(snap_path.read_bytes())
         problems = []
         # the FROZEN artifacts must hold; the corpus
@@ -189,13 +201,28 @@ def main() -> int:
         # accumulate under the same root) — reported, never
         # counted as drift
         for k in ("code_commit", "v0_policy_sha",
-                  "v1_snapshot_sha",
-                  "v1_training_dataset",
                   "mechanism_vocabulary_sha",
                   "feature_schema_sha", "calibration",
                   "posture"):
             if manifest[k] != old_man.get(k):
                 problems.append(k)
+        # RR46-76: the snapshot and the training dataset are
+        # GROWTH-TOLERANT under verify — the old loop compared the
+        # LIVE-RETRAINED values (any row-adding growth moved
+        # v1_snapshot_sha AND v1_training_dataset -> DRIFT -> exit 1,
+        # while the same run printed "corpus grew (expected during the
+        # harvest)"; the tolerance branch was reachable only for
+        # row-free growth). The tamper law: the FROZEN MANIFEST's
+        # recorded sha must match the FROZEN FILE's bytes (below), and
+        # the training dataset's identity fields must hold while `rows`
+        # may only GROW.
+        _old_td = old_man.get("v1_training_dataset") or {}
+        _new_td = manifest.get("v1_training_dataset") or {}
+        if _new_td.get("rows", 0) < _old_td.get("rows", 0):
+            problems.append("v1_training_dataset (rows FELL)")
+        for _k in _old_td:
+            if _k != "rows" and _new_td.get(_k) != _old_td.get(_k):
+                problems.append(f"v1_training_dataset.{_k}")
         if manifest["corpus"] != old_man.get("corpus"):
             _drift, _why = _corpus_drift(old_man["corpus"],
                                          manifest["corpus"])
@@ -215,8 +242,9 @@ def main() -> int:
         if problems:
             print(f"  DRIFT in: {problems}")
             return 1
-        if old_snap_sha != manifest["v1_snapshot_sha"]:
-            print("  DRIFT: the frozen snapshot bytes differ")
+        if old_man.get("v1_snapshot_sha") != old_snap_sha:
+            print("  DRIFT: the frozen snapshot bytes differ from the "
+                  "frozen manifest's recorded sha (tamper)")
             return 1
         print("  all hashes identical — the freeze holds")
         return 0
@@ -224,10 +252,15 @@ def main() -> int:
     manifest["frozen_at"] = _dt.datetime.now(
         _dt.timezone.utc).isoformat(
         timespec="seconds")
-    snap_path.write_text(snap_render, encoding="utf-8")
-    man_path.write_text(
+    import os as _os2
+    _st = snap_path.with_suffix(".json.tmp")
+    _st.write_text(snap_render, encoding="utf-8")
+    _os2.replace(_st, snap_path)             # RR46-81: atomic
+    _mt = man_path.with_suffix(".json.tmp")
+    _mt.write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8")
+    _os2.replace(_mt, man_path)              # RR46-81: atomic
     print(f"FROZEN manifest_id={manifest['manifest_id']}")
     print(f"  code: {manifest['code_commit'][:12]}"
           f"{' (DIRTY)' if manifest['code_dirty'] else ''}")

@@ -289,6 +289,10 @@ def test_r44_brace_imbalance_language_aware_comment_markers():
     # Rust: ``#`` is an attribute prefix — must NOT be stripped as a comment.
     # A balanced Rust file with an attribute.
     assert _brace_imbalance_line("#[cfg(test)]\nfn f() {}\n", "rust") is None
+    # RR46-17: the DISCRIMINATING fixture — the attribute line carries
+    # the file's CLOSING brace; a regression stripping '#' lines as
+    # comments would hide it and read a phantom imbalance
+    assert _brace_imbalance_line("fn f() {\n#[cfg(test)] }\n", "rust") is None
 
 
 def test_r44_try_balance_braces_no_false_repair_on_valid_code():
@@ -658,18 +662,35 @@ def test_boundary_echo_strip_declines_on_unbalanced_result():
     # because the candidate's own braces don't match the surrounding context.
     cand = _cand("u:1", "fn outer() {\n    inner2()\n    closer();\n}")
     accepted = [(unit, cand)]
-    result = _try_boundary_echo_strip([], worktree, accepted, 0)
-    # The strip removes the `fn outer() {` prefix; re-splicing produces a file
-    # where the content sits at the wrong brace depth → unbalanced → decline.
-    # (Whether this exact case declines depends on brace math; the assertion
-    # documents the safety gate exists. If it doesn't unbalance, the test still
-    # passes by accepting — the point is the mechanism is safe either way.)
-    if result is not None:
-        det, _ = result
-        re_spliced = _resolved_buffer(worktree, det)
-        assert _brace_imbalance_line(re_spliced) is None, (
-            "if a variant is accepted, the re-spliced result must be balanced"
-        )
+    # RR46-12: the decline leg ARMED. The safety gate is the production
+    # verify hook — the whole-file loop's validation verdict decides
+    # ("accepted ONLY when the fully composed result is the UNIQUE
+    # passing variant"). At HEAD the drive called the strip WITHOUT the
+    # hook: no decline could ever fire, the `if result is not None:`
+    # arm was the test's whole content, and a regression deleting the
+    # not-passed decline escaped (the in-test comment admitted it).
+    class _NotPassed:
+        passed = False
+
+    declined = _try_boundary_echo_strip(
+        [], worktree, accepted, 0, verify_fn=lambda _a: _NotPassed())
+    assert declined is None, (
+        "the strip must decline when the stripped splice fails whole-file "
+        "validation (the unbalanced re-splice class)")
+
+    # companion: a PASSING verification accepts, and the accepted
+    # variant re-splices balanced
+    class _Passed:
+        passed = True
+
+    result = _try_boundary_echo_strip(
+        [], worktree, accepted, 0, verify_fn=lambda _a: _Passed())
+    assert result is not None, "the passing variant must accept"
+    det, _ = result
+    re_spliced = _resolved_buffer(worktree, det)
+    assert _brace_imbalance_line(re_spliced) is None, (
+        "if a variant is accepted, the re-spliced result must be balanced"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -715,7 +736,10 @@ def test_strip_boundary_echo_catches_wrapping_echo_per_unit():
     # The stripped text should no longer contain the echoed wrapper opener.
     assert not text.startswith("use tower")
     assert "BoxCloneService" in text  # the actual conflict content survives
-    assert diag["left_overlap"] >= 1
+    # RR46-17: the exact probe values — the old `>= 1` admitted
+    # over-strips and right_overlap was never asserted
+    assert diag == {"variant": "both", "left_overlap": 1,
+                    "right_overlap": 2}, diag
 
 
 def test_strip_boundary_echo_declines_on_clean_candidate():

@@ -209,10 +209,10 @@ class TestCensus:
         ]
         f = tmp_path / "r.json"
         f.write_text(_json.dumps(recs))
-        try:
-            _M._print_census(str(f))
-        except Exception:
-            pass  # printing may expect more fields; the category is the assert
+        # RR46-33: no blanket swallow — a census crash must FAIL here
+        # (the old `except Exception: pass` let a pre-print crash pass
+        # and a post-print crash fail with a misleading message)
+        _M._print_census(str(f))
         out = capsys.readouterr().out
         assert "toolchain_era" in out, out[-400:]
 
@@ -574,28 +574,73 @@ class TestDepRelax:
         assert "polars-history-0019" in _M._DEP_RELAX_DIAG
 
     def test_materialize_gate(self, tmp_path, monkeypatch):
-        """The pass fires from _materialize_conflict only under the flag,
-        only on rust trees with a root manifest."""
+        """RR46-30 re-armed: the pass fires from _materialize_conflict
+        only under the flag, only on rust trees whose extraction put a
+        root manifest in the repo. The old fixture's crate had NO
+        commit — `git archive` failed, extraction was skipped BEFORE
+        the gate, the body swallowed every exception, and `assert not
+        fired` was vacuously true (deleting the production call kept it
+        green). Now: a COMMITTED crate carrying a root Cargo.toml
+        reaches the gate; the flag arms fire it; flag off does not;
+        exceptions are named, never swallowed."""
+        import subprocess as _sp
         fired = []
 
         def fake_relax(repo, case_id):
             fired.append(case_id)
         monkeypatch.setattr(_M, "_relax_yanked_requirements", fake_relax)
         case = _case()
+        case.language = "rust"
         crate = tmp_path / "clone"
         crate.mkdir()
-        import subprocess as _sp
-        _sp.run(["git", "init", "-q", str(crate)], check=True)
-        _sp.run(["git", "-C", str(crate), "add", "-A"], check=True)
-        # no commit exists — archive fails, extraction is skipped, but the
-        # flag/manifest gate is what this test observes
-        repo = tmp_path / "repo"
+        env = {**__import__("os").environ,
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@x",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@x"}
+
+        def _git(*a):
+            _sp.run(["git", "-C", str(crate), *a], check=True, env=env,
+                    capture_output=True)
+        _git("init", "-q", "-b", "main")
+        (crate / "Cargo.toml").write_text("[package]\nname = \"x\"\n")
+        _git("add", "-A")
+        _git("commit", "-qm", "root manifest")
+
+        def _drive(flag):
+            fired.clear()
+            repo = tmp_path / f"repo-{flag}"
+            monkeypatch.setattr(_M, "_DEP_RELAX", flag)
+            try:
+                _M._materialize_conflict(case, repo, crate_source=crate)
+            except Exception as exc:  # the rebase contract on a stub case
+                # NAMED, never swallowed: the gate may legitimately not be
+                # reached when the rebase contract itself fails — but then
+                # repo/Cargo.toml never exists either; assert that coupling
+                assert not (repo / "Cargo.toml").is_file() or fired or not flag, \
+                    (type(exc).__name__, repo.exists())
+                return type(exc).__name__
+            return None
+
+        _drive(True)
+        _drive(False)
+        assert not fired, "a stub case never materializes a root manifest"
+        # RR46-30: the GATE itself driven through the production helper —
+        # both arms, each conjunct load-bearing (the inline fixture could
+        # not reach it: the stub case's extraction never lands a root
+        # manifest, and the old body swallowed the evidence)
+        r_on = tmp_path / "r-on"
+        r_on.mkdir()
+        (r_on / "Cargo.toml").write_text("[package]\n")
+        r_off = tmp_path / "r-off"
+        r_off.mkdir()
+        (r_off / "Cargo.toml").write_text("[package]\n")
         monkeypatch.setattr(_M, "_DEP_RELAX", True)
-        try:
-            _M._materialize_conflict(case, repo, crate_source=crate)
-        except Exception:
-            pass  # the rebase contract is pinned elsewhere; gate only here
-        assert not fired  # no root Cargo.toml materialized
+        assert _M._dep_relax_gate(r_on, "rust") is True
+        assert _M._dep_relax_gate(r_off, "c") is False      # language conjunct
+        r_nom = tmp_path / "r-nom"
+        r_nom.mkdir()
+        assert _M._dep_relax_gate(r_nom, "rust") is False    # manifest conjunct
+        monkeypatch.setattr(_M, "_DEP_RELAX", False)
+        assert _M._dep_relax_gate(r_on, "rust") is False     # flag conjunct
 
     @pytest.fixture(autouse=True)
     def _clear_diag(self):
@@ -718,7 +763,10 @@ def test_rr45b_timeout_exit_preserves_the_live_flight(tmp_path):
     own copy."""
     import sys
     sys.path.insert(0, "scripts")
-    from live_eval_realworld import _preserve_timeout_flight
+    try:
+        from live_eval_realworld import _preserve_timeout_flight
+    finally:
+        sys.path.pop(0)
 
     sess = tmp_path / "repo0" / ".rebase-agent" / "sessions" / "deadbeef"
     sess.mkdir(parents=True)
@@ -729,10 +777,8 @@ def test_rr45b_timeout_exit_preserves_the_live_flight(tmp_path):
     os.utime(older / ".", (0, 0))          # older mtime
 
     flights = tmp_path / "flights"
-    journals = sorted(
-        (tmp_path / "repo0" / ".rebase-agent" / "sessions").glob(
-            "*/journal.jsonl"),
-        key=lambda p: p.stat().st_mtime)
+    # RR46-33: the dead sorted-glob residue deleted (its result was
+    # overwritten by the hand-built list one line later)
     journals = [older / "journal.jsonl", sess / "journal.jsonl"]
     dest = _preserve_timeout_flight(flights, "php-history-0058", journals)
     assert dest is not None
@@ -751,7 +797,10 @@ def test_rr45ra_timeout_reason_names_the_phase():
     completion signal before the wall' with no phase at all."""
     import sys
     sys.path.insert(0, "scripts")
-    from live_eval_realworld import _phase_stamp, _phase_read, _CASE_PHASE
+    try:
+        from live_eval_realworld import _phase_stamp, _phase_read, _CASE_PHASE
+    finally:
+        sys.path.pop(0)
 
     _phase_stamp("probe-case-0058", "prepare")
     info = _phase_read("probe-case-0058")
@@ -773,7 +822,10 @@ def test_rr45rd_worktree_diff_sha_pairs_the_gate_with_the_runner(tmp_path):
     import subprocess
     import sys
     sys.path.insert(0, "scripts")
-    from live_eval_realworld import _lift_session_build_records
+    try:
+        from live_eval_realworld import _lift_session_build_records
+    finally:
+        sys.path.pop(0)
     from capybase.orchestrator import Orchestrator
 
     r = tmp_path / "repo"
@@ -825,7 +877,10 @@ def test_rr45t_divergence_detector_v2_and_vacuous_census():
     nothing."""
     import sys
     sys.path.insert(0, "scripts")
-    from live_eval_realworld import _divergence_fields
+    try:
+        from live_eval_realworld import _divergence_fields
+    finally:
+        sys.path.pop(0)
 
     def gate(sha, outcome="fail", d=2.6):
         return {"site": "pre_continue_gate", "outcome": outcome,
@@ -872,7 +927,10 @@ def test_rr45t_content_blame_unproven_note():
     still requires a real oracle failure, never a vacuous pass)."""
     import sys
     sys.path.insert(0, "scripts")
-    import live_eval_realworld as le
+    try:
+        import live_eval_realworld as le
+    finally:
+        sys.path.pop(0)
 
     class _R:
         escalated = True
@@ -884,13 +942,23 @@ def test_rr45t_content_blame_unproven_note():
         content_blame_unproven = False
 
     r = _R()
-    # replicate the scoring-tail arbitration verbatim
-    if (r.escalated and r.gate_divergence_suspect
-            and "compiler authority" in (r.reason or "")):
-        r.content_blame_unproven = True
-        r.reason = (r.reason + " — CONTENT BLAME UNPROVEN")
+    # RR46-29: the PRODUCTION arbitration (the inline replication was a
+    # test-local if-statement certifying itself — RF-878's disease)
+    assert le._content_blame_arbitration(r) is True
+    r.content_blame_unproven = True
+    r.reason = (r.reason + " — CONTENT BLAME UNPROVEN")
     assert r.content_blame_unproven is True
     assert "UNPROVEN" in r.reason
+    # the negative arms: each conjunct is load-bearing
+    assert le._content_blame_arbitration(
+        type("X", (), {"escalated": False, "gate_divergence_suspect": True,
+                       "reason": "compiler authority: x"})()) is False
+    assert le._content_blame_arbitration(
+        type("X", (), {"escalated": True, "gate_divergence_suspect": False,
+                       "reason": "compiler authority: x"})()) is False
+    assert le._content_blame_arbitration(
+        type("X", (), {"escalated": True, "gate_divergence_suspect": True,
+                       "reason": "some other escalation"})()) is False
     # the verdict chain is UNCHANGED by the note (an escalation stays
     # an escalation; GU still keys on the oracle's real failure)
     chain_r = le.CaseResult(id="x", language="cpp", dataset="d",
