@@ -119,7 +119,7 @@ def test_rr40_09_mixed_model_and_structural_file_is_exempt(
     from capybase.composition_guard import composition_fallback
     from tests.test_composition_guard_r31 import (
         _compose, _era, _libuv_units, _victim_accepted)
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, texts = _victim_accepted(d, units)
     buffer = _compose(d, units, texts)
     assert composition_fallback(
@@ -143,7 +143,7 @@ def test_rr40_09_write_and_stage_threads_the_configured_model(
     from capybase.orchestrator import StepResult
     from tests.test_composition_guard_r31 import (
         _compose, _era, _events, _libuv_units, _orch, _victim_accepted)
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, texts = _victim_accepted(d, units)
     buffer = _compose(d, units, texts)
     orch = _orch(tmp_path, "rr40-09")

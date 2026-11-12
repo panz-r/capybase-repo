@@ -259,7 +259,7 @@ def test_rr40_09_llm_provenances_exempt_the_file(monkeypatch, tmp_path):
     from capybase.composition_guard import composition_fallback
     from tests.test_composition_guard_r31 import (
         _compose, _era, _libuv_units, _victim_accepted)
-    d, units = _libuv_units()
+    d, units = _libuv_units(tmp_path)
     accepted, texts = _victim_accepted(d, units)
     buffer = _compose(d, units, texts)
     for mn, prov in (("decomposed_resolve", "model_decomposed"),
