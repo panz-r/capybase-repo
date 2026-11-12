@@ -643,53 +643,52 @@ def main() -> int:
         ab_runs = 1
     ab_mode = ab_runs > 1
 
+    # RR48-03 (RF-942, the wired-seat law): ONE try/finally around
+    # the WHOLE post-registration body — RR47-31's finally wrapped only
+    # the two return statements, so the run loops (where Ctrl-C lands
+    # in a minutes-per-scenario live eval) and the summary/dump paths
+    # sat OUTSIDE it and still leaked every repo-* dir (probed by the
+    # round on all four shapes; the old comment asserted the opposite
+    # of what the block owned).
     results: list[Result] = []
-    if not ab_mode:
-        for b in builders:
-            try:
-                results.append(run_scenario(b, Path("/tmp/capybase-live")))
-            except Exception as e:
-                print(f"  SCENARIO SETUP FAILED: {type(e).__name__}: {e}", flush=True)
-                results.append(Result(getattr(b, "__name__", "?"), False, True,
-                                      f"setup error: {e}", 0.0, "", []))
-        _print_single_summary(results)
-        _dump_results(results)
-        n_wrong = sum(1 for r in results if not r.correct and not r.escalated)
-        try:
-            return 0 if n_wrong == 0 else 1
-        finally:
-            # RR47-31: the reap fires on EVERY exit of this block — an
-            # exception in the summary/dump paths above or a Ctrl-C
-            # used to leak every repo-* dir for the run (the reap sat
-            # only on the two normal returns)
-            _reap_repos()
-
-    # --- A/B multi-run: critic ON vs OFF, N runs each, interleaved ---
-    print(f"\n*** A/B MODE: {ab_runs} run(s) per scenario per arm "
-          f"(critic ON vs OFF) ***", flush=True)
-    for b in builders:
-        name = b.__name__.replace("scenario_", "")
-        for i in range(ab_runs):
-            for arm in (True, False):  # alternate arms to spread load/time variance
-                tag = "on" if arm else "off"
-                print(f"\n##### {name} run {i+1}/{ab_runs} critic={tag} #####", flush=True)
-                try:
-                    results.append(run_scenario(b, Path("/tmp/capybase-live"), critic_enabled=arm))
-                except Exception as e:
-                    print(f"  RUN FAILED: {type(e).__name__}: {e}", flush=True)
-                    results.append(Result(name, False, True, f"run error: {e}",
-                                          0.0, "", [], critic_arm=tag))
-    _print_ab_summary(results, ab_runs)
-    _dump_results(results)
-    # RR46-62: the A/B tail's exit law now matches single mode (the old
-    # unconditional 0 meant an A/B campaign could not fail any
-    # rc-keyed wrapper — _print_ab_summary counted wrong-merges and the
-    # function discarded the count)
-    _n_wrong_ab = sum(1 for r in results if not r.correct and not r.escalated)
     try:
+        if not ab_mode:
+            for b in builders:
+                try:
+                    results.append(run_scenario(b, Path("/tmp/capybase-live")))
+                except Exception as e:
+                    print(f"  SCENARIO SETUP FAILED: {type(e).__name__}: {e}", flush=True)
+                    results.append(Result(getattr(b, "__name__", "?"), False, True,
+                                          f"setup error: {e}", 0.0, "", []))
+            _print_single_summary(results)
+            _dump_results(results)
+            n_wrong = sum(1 for r in results if not r.correct and not r.escalated)
+            return 0 if n_wrong == 0 else 1
+
+        # --- A/B multi-run: critic ON vs OFF, N runs each ---
+        print(f"\n*** A/B MODE: {ab_runs} run(s) per scenario per arm "
+              f"(critic ON vs OFF) ***", flush=True)
+        for b in builders:
+            name = b.__name__.replace("scenario_", "")
+            for i in range(ab_runs):
+                for arm in (True, False):  # alternate to spread load/time variance
+                    tag = "on" if arm else "off"
+                    print(f"\n##### {name} run {i+1}/{ab_runs} critic={tag} #####", flush=True)
+                    try:
+                        results.append(run_scenario(b, Path("/tmp/capybase-live"), critic_enabled=arm))
+                    except Exception as e:
+                        print(f"  RUN FAILED: {type(e).__name__}: {e}", flush=True)
+                        results.append(Result(name, False, True, f"run error: {e}",
+                                              0.0, "", [], critic_arm=tag))
+        _print_ab_summary(results, ab_runs)
+        _dump_results(results)
+        # RR46-62: the A/B tail's exit law matches single mode
+        _n_wrong_ab = sum(1 for r in results if not r.correct and not r.escalated)
         return 0 if _n_wrong_ab == 0 else 1
     finally:
-        _reap_repos()  # RR47-31: every exit, not just the normal one
+        # RR47-31 + RR48-03: the reap fires on EVERY exit of the whole
+        # body — normal, summary/dump exception, or Ctrl-C mid-run
+        _reap_repos()
 
 
 def _print_single_summary(results: list[Result]) -> None:

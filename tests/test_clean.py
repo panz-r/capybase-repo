@@ -30,14 +30,22 @@ def _sweep_worktree_scratch():
     """RR47-42: test_clean's five mkdtemp worktrees relied on the
     behavior-under-test for their OWN teardown — a failing clean left
     the capybase-* dir in /tmp. The autouse sweep owns teardown now
-    (idempotent when the behavior cleaned up)."""
+    (idempotent when the behavior cleaned up).
+    RR48-02 (RF-941, the owned-prefix teardown law): the sweep matches
+    ONLY the exact prefixes THIS module mints — the first landing
+    globbed /tmp/capybase-*, which matches /tmp/capybase-live (the
+    live harness's results root) and any concurrent session's
+    capybase-lookahead/causal/futureprobe worktrees: a data-loss
+    sweep, the AGENTS.md scratch law inverted by this very fixture."""
     import glob
     import shutil
     import tempfile
     yield
-    for d in glob.glob(os.path.join(tempfile.gettempdir(),
-                                    "capybase-*")):
-        shutil.rmtree(d, ignore_errors=True)
+    for prefix in ("capybase-candidate-", "capybase-dryrun-",
+                   "capybase-wt-"):
+        for d in glob.glob(os.path.join(tempfile.gettempdir(),
+                                        prefix + "*")):
+            shutil.rmtree(d, ignore_errors=True)
 
 
 def _repo(tmp_path: Path) -> Path:

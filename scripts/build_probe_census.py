@@ -114,6 +114,10 @@ def _census_case(journal: Path) -> dict:
         sum(float(p.get("duration_s") or 0) for p in side_probes) + \
         sum(b["duration_s"] for b in test_builds)
     return {
+        # RR48-01: the count rides the dict — main's population print
+        # referenced this local without it (NameError on EVERY run;
+        # the RR47-38 fix bricked the tool it fixed)
+        "malformed_events": _malformed_events,
         "build_probes": len(probes),
         "probe_seconds": round(sum(float(p.get("duration_s") or 0) for p in probes), 1),
         "probe_timeouts": sum(1 for p in probes if p.get("outcome") == "timeout"),
@@ -165,8 +169,11 @@ def main() -> int:
     out_rows.sort(key=lambda c: -c["wall"])
 
     n = len(out_rows)
+    # RR48-01: summed over the census rows (the per-case local never
+    # escapes _census_case)
+    _malformed = sum(c.get("malformed_events", 0) for c in out_rows)
     print(f"population: {n} rows (journals missing: {missing}; "
-          f"malformed events: {_malformed_events})")
+          f"malformed events: {_malformed})")
     if n:
         walls = [c["wall"] for c in out_rows]
         builds = [c["build_seconds"] for c in out_rows]

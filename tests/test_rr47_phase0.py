@@ -658,3 +658,84 @@ def test_rr47_28b_the_all_infra_batch_exits_one():
         assert "e.get(\"infra\") for e in entries.values()" not in src
     finally:
         sys.modules.pop("rsb_rr47c", None)
+
+
+# ---------------------------------------------------------------------------
+# RR48-03 — the whole-body reap (the four probed shapes as the pin)
+# ---------------------------------------------------------------------------
+
+def test_rr48_03_the_reap_fires_on_every_abnormal_exit(
+        tmp_path, monkeypatch, capsys):
+    """The round's four probes through the real main(): (A) a summary
+    RuntimeError, (B) Ctrl-C in the single-mode run loop, (C) Ctrl-C
+    in the A/B loop, (D) normal exit — the first three LEAKED their
+    repo-* dirs at RR47-31's landing (the finally wrapped only the
+    returns); the whole-body finally reaps on all four."""
+    import importlib.util
+    from types import SimpleNamespace
+    spec = importlib.util.spec_from_file_location(
+        "le_rr48", REPO / "scripts" / "live_eval.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["le_rr48"] = m
+    try:
+        spec.loader.exec_module(m)
+        reaped = []
+        monkeypatch.setattr(sys, "argv", ["live_eval.py"])
+        monkeypatch.setattr(m, "_reap_repos", lambda: reaped.append(1))
+        monkeypatch.setattr(m, "resolve_provider",
+                            lambda **k: SimpleNamespace(
+                                provider=SimpleNamespace(
+                                    describe=lambda: "p")))
+        monkeypatch.setattr(
+            m, "apply_to_config",
+            lambda cfg, p: (cfg, None,
+                            {"profile_model": "x", "profile_path": "y",
+                             "sections": [], "prompt_layout": "z"}))
+        monkeypatch.setattr(m, "_selected_builders",
+                            lambda: [lambda: None])
+        monkeypatch.setattr(m, "_probe_endpoint", lambda: True)
+        monkeypatch.setattr(m, "run_scenario",
+                            lambda b, root, **k: SimpleNamespace())
+        monkeypatch.setattr(m, "_dump_results", lambda r: None)
+
+        def _crash(r=None, runs=None):
+            raise RuntimeError("summary boom")
+        # A: summary RuntimeError (single mode)
+        monkeypatch.setattr(m, "_print_single_summary", _crash)
+        try:
+            m.main()
+        except RuntimeError:
+            pass  # the crash escapes; the finally reaps on the way out
+        assert reaped == [1], "A: the summary crash leaked the repos"
+        # B: Ctrl-C mid-run-loop (single mode)
+        reaped.clear()
+
+        def _interrupt(b, root, **k):
+            raise KeyboardInterrupt
+        monkeypatch.setattr(m, "_print_single_summary", lambda r: None)
+        monkeypatch.setattr(m, "run_scenario", _interrupt)
+        try:
+            m.main()
+        except KeyboardInterrupt:
+            pass
+        assert reaped == [1], "B: Ctrl-C in the run loop leaked"
+        # C: Ctrl-C in the A/B loop
+        reaped.clear()
+        monkeypatch.setattr(m, "run_scenario", _interrupt)
+        monkeypatch.setenv("CAPYBASE_AB_RUNS", "2")
+        try:
+            m.main()
+        except KeyboardInterrupt:
+            pass
+        assert reaped == [1], "C: Ctrl-C in the A/B loop leaked"
+        # D: normal exit still reaps
+        reaped.clear()
+        monkeypatch.delenv("CAPYBASE_AB_RUNS")
+        monkeypatch.setattr(m, "run_scenario",
+                            lambda b, root, **k: SimpleNamespace(
+                                correct=True, escalated=False))
+        monkeypatch.setattr(m, "_print_ab_summary", lambda r, n: None)
+        m.main()
+        assert reaped == [1], "D: the normal exit must still reap"
+    finally:
+        sys.modules.pop("le_rr48", None)
