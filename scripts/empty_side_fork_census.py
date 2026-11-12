@@ -48,11 +48,10 @@ def _merge_file_diff3(cur: str, base: str, rep: str) -> str | None:
                  str(d / "c"), str(d / "b"), str(d / "r")],
                 capture_output=True, text=True, timeout=30)
         except subprocess.TimeoutExpired:
-            continue
+            return None
         if out.returncode < 0 or (out.returncode > 0
                                   and not out.stdout.strip()):
-            continue  # usage/internal error — not a conflict count
-            return None
+            return None  # usage/internal error — not a conflict count
         return out.stdout
 
 

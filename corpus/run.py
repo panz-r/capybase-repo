@@ -192,6 +192,7 @@ def main() -> int:
                     record(_run_check(fn, case, Path(td)), f"{case.id}:{name}")
 
     # Rebase scenarios (mined multi-commit history; clones needed)
+    scenarios: list = []   # RR47-28: the zero-coverage guard reads it
     if subset in ("all", "scenarios", "rust", "c"):
         # RR46-24: the blanket except is GONE — the loader itself now
         # counts-and-names malformed files (fail-closed like its
@@ -232,6 +233,17 @@ def main() -> int:
     if ran == 0 and skipped:
         print("corpus: every check skipped — nothing measured, exiting 1")
         return 1
+    # RR47-28's scenarios shape (caught in the review pass): every
+    # scenario FILE malformed — the loader names its skips but the
+    # run still exited green with zero coverage
+    if (ran == 0 and subset in ("all", "scenarios", "rust", "c")
+            and not scenarios):
+        from corpus.rebase_scenario_loader import SCENARIO_DIR
+        if any(SCENARIO_DIR.glob("*.json")):
+            print("corpus: every scenario file skipped by the loader "
+                  "(malformed — names above) — nothing measured, "
+                  "exiting 1")
+            return 1
     if skip_reasons:
         print("skip census (reason -> count):")
         for reason, n in skip_reasons.most_common():

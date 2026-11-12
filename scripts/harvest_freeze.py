@@ -268,16 +268,25 @@ def main() -> int:
         # counts grow, shas move only on growth, schema held
         problems.extend(_td_problems(_old_td, _new_td))
         if manifest["corpus"] != old_man.get("corpus"):
-            _drift, _why = _corpus_drift(old_man["corpus"],
-                                         manifest["corpus"])
-            if _drift:
-                problems.append("corpus")
-                print(f"  DRIFT in: corpus — {_why}")
+            # RR47-19 (the KeyError shape, caught in the review pass):
+            # a frozen manifest WITHOUT the corpus key crashed the
+            # tamper detector at old_man["corpus"] — a named drift
+            # instead, never a raw KeyError
+            _old_corpus = old_man.get("corpus")
+            if _old_corpus is None:
+                problems.append("corpus (absent in the frozen "
+                                "manifest — schema drift)")
             else:
-                print(f"  corpus grew: "
-                      f"{old_man['corpus']['case_dirs']} -> "
-                      f"{manifest['corpus']['case_dirs']} case "
-                      f"dirs (expected during the harvest)")
+                _drift, _why = _corpus_drift(_old_corpus,
+                                             manifest["corpus"])
+                if _drift:
+                    problems.append("corpus")
+                    print(f"  DRIFT in: corpus — {_why}")
+                else:
+                    print(f"  corpus grew: "
+                          f"{_old_corpus['case_dirs']} -> "
+                          f"{manifest['corpus']['case_dirs']} case "
+                          f"dirs (expected during the harvest)")
         print(f"VERIFY manifest_id={manifest['manifest_id']}"
               f" (frozen {old_man['manifest_id']})")
         print(f"  snapshot sha: {old_snap_sha[:16]} vs "

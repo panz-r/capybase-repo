@@ -48,7 +48,21 @@ def _glob_one(pattern, base):
 
 
 def main():
-    results = _load_json(RESULTS)
+    # RR47-39 (the intake walls the finding named FIRST): the results
+    # load, the flight-dir iteration, the per-line journal parse (its
+    # sibling census walls the identical read), and the bare id read
+    # are walled — a missing/corrupt any-of-them is a NAMED refusal
+    # or a counted skip, never a traceback that kills the aggregate.
+    try:
+        results = _load_json(RESULTS)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(
+            f"results unreadable ({RESULTS}): "
+            f"{type(exc).__name__}: {str(exc)[:120]}") from None
+    if not isinstance(results, list):
+        raise SystemExit(
+            f"results unreadable ({RESULTS}): not a list "
+            f"({type(results).__name__})")
     # RR47-39 (law-5 count-and-name): five silent skip classes used to
     # drop cases behind an "Aggregate (N convergence cases)" header
     # that mislabeled SURVIVORS as the population — every skip is
@@ -59,14 +73,22 @@ def main():
     # Find all convergence cases that had preservation_heuristic in their risk reasons.
     rows = []
     for entry in results:
+        if not isinstance(entry, dict):
+            _skip("non-dict results row")
+            continue
         if not (entry.get("escalated") and "convergence" in (entry.get("reason") or "")):
             continue
-        case_id = entry["id"]
+        case_id = entry.get("id") or ""
+        if not case_id:
+            _skip("row without id")
+            continue
         session_dir = None
-        for sd in (FLIGHTS / case_id).iterdir():
-            if (sd / "journal.jsonl").exists():
-                session_dir = sd
-                break
+        _flight_dir = FLIGHTS / case_id
+        if _flight_dir.is_dir():       # RR47-39: iterdir raised on absent
+            for sd in _flight_dir.iterdir():
+                if (sd / "journal.jsonl").exists():
+                    session_dir = sd
+                    break
         if not session_dir:
             _skip("no session dir")
             continue
@@ -75,7 +97,10 @@ def main():
         # RR41-29 (RF-862): the shared physical-line reader
         from capybase.journal import journal_lines
         for line in (journal_lines(session_dir / "journal.jsonl") or []):
-            ev = json.loads(line)
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue      # RR47-39: the sibling census walls this too
             if ev.get("event_type") == "risk_decision":
                 if any("preservation_heuristic" in r for r in ev.get("payload", {}).get("reasons", [])):
                     has_pres = True

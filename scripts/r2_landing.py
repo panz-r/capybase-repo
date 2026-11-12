@@ -105,7 +105,7 @@ def totals() -> None:
     # old semantics); adj's denominator is ONE membership set — the
     # union of verdict-less, infra, and era — never a per-class sum
     # (the classes overlap).
-    T = [0, 0, 0, 0, 0, 0, 0]
+    T = [0, 0, 0, 0, 0, 0]
     for lang, ncs, verdictless, p_, era, safe, excl in rows:
         for i, x in enumerate((ncs, verdictless, p_, era, safe, excl)):
             T[i] += x

@@ -662,7 +662,14 @@ def _entry_from_result(scenario_id: str, out_file: Path, verdict: str,
     # SAFE_SKIP, RR46-58's mint) entered manifests as measured
     # non-infra. is_infra_row imports the whole vocabulary; the
     # HARNESS_UNWIRED verdict-name and the harness-error prefix are
-    # this seat's own mint classes.
+    # this seat's own mint classes. (The scripts-dir path insert is
+    # the r2_landing pattern — spec-loaded copies of this module in
+    # tests lack scripts/ on sys.path.)
+    import sys as _sys
+    from pathlib import Path as _P
+    _sp = _P(__file__).resolve().parent
+    if str(_sp) not in _sys.path:
+        _sys.path.insert(0, str(_sp))
     from harvest_infra import is_infra_row
     infra = (verdict == "HARNESS_UNWIRED"
              or is_infra_row(row)
@@ -791,7 +798,7 @@ def main() -> int:
         # total infra death as a clean run (the zero-coverage-green
         # shape; the scenarios twin has had this guard since RR46-56)
         _all_infra = bool(entries) and all(
-            e.get("infra") for e in entries.values())
+            e.get("infra_hangs") for e in entries.values())
         if _all_infra:
             print(f"batch: {len(entries)} scenario(s) all infra — "
                   "nothing measured, exiting 1", flush=True)

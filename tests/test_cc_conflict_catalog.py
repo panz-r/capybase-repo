@@ -149,14 +149,19 @@ def test_cc_catalog_markers_round_trip(conflict: CConflict):
     assert not contains_markers(spliced), (
         f"{conflict.id}: markers remain after splicing expected_resolved"
     )
-    # RR47-47: the gold is block-INTERIOR — splicing must not
-    # DUPLICATE context lines that live outside the block (the old
-    # gold duplicated the return statement and gcc passed it)
-    _dupes = [ln for ln in spliced.splitlines()
-              if ln.strip() and spliced.splitlines().count(ln)
-              > 1]
+    # RR47-47: the gold is block-INTERIOR — a gold line that ALSO
+    # survives as context outside the block arrives TWICE in the
+    # spliced file (the old gold carried the `return a + b;` context
+    # line; the duplicated statement compiled and the accept oracle
+    # passed for the wrong reason). The scan excludes structural
+    # lines (a legit fixture repeats braces); STATEMENT lines must be
+    # unique — the single-return semantic the round's blueprint named.
+    _lines = spliced.splitlines()
+    _dupes = [ln for ln in _lines
+              if ln.strip() and ln.strip() not in ("{", "}", "});")
+              and _lines.count(ln) > 1]
     assert not _dupes, (
-        f"{conflict.id}: splicing the gold duplicated context "
+        f"{conflict.id}: splicing the gold duplicated statement "
         f"lines: {_dupes[:3]}")
     # Splicing the broken resolution also leaves no markers (it's structurally a
     # valid splice — it just doesn't compile).

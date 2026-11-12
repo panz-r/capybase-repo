@@ -616,3 +616,45 @@ def test_rr47_30_harvest_bug_watch_infra_routing():
         assert 'tr in ("SAFE_SKIP"' not in src  # no hand-copied tuple
     finally:
         sys.modules.pop("hbw_rr47", None)
+
+
+def test_rr47_28b_the_all_infra_batch_exits_one():
+    """RR47-28's batch-seat guard, DRIVEN (the review pass caught the
+    first landing reading e.get('infra') — the entry key is
+    infra_hangs, so the guard was dead code: all(None) is False and
+    an all-infra batch kept exiting 0, the exact zero-coverage-green
+    disease). The law at the entry arithmetic the tail consumes."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "rsb_rr47c", REPO / "scripts" / "run_scenario_batch.py")
+    B = importlib.util.module_from_spec(spec)
+    sys.modules["rsb_rr47c"] = B
+    try:
+        spec.loader.exec_module(B)
+        from pathlib import Path as _P
+        # the guard's own expression over real-shaped entries: an
+        # all-infra manifest (every entry infra_hangs=True) reads
+        # all-infra; one measured row breaks it
+        all_infra = {sid: B._entry(sid, _P("/tmp/o.json"), v, 1,
+                                   infra=True,
+                                   terminal_reason="SETUP_FAILED")
+                     for sid, v in (("s1", "INFRA_HANG"),
+                                    ("s2", "HARNESS_UNWIRED"))}
+        assert all(e["infra_hangs"] for e in all_infra.values())
+        _all_infra = bool(all_infra) and all(
+            e.get("infra_hangs") for e in all_infra.values())
+        assert _all_infra, "the all-infra batch must trip the guard"
+        mixed = dict(all_infra)
+        mixed["s3"] = B._entry("s3", _P("/tmp/o.json"), "PASS", 1,
+                               infra=False, terminal_reason="")
+        assert not all(e.get("infra_hangs")
+                       for e in mixed.values()), (
+            "a measured row must break the all-infra guard")
+        # and the source reads the RIGHT key (the dead-code shape
+        # can never return: e.get('infra') on an infra_hangs-keyed
+        # entry reads None)
+        src = (REPO / "scripts" / "run_scenario_batch.py").read_text()
+        assert "e.get(\"infra_hangs\") for e in entries.values()" in src
+        assert "e.get(\"infra\") for e in entries.values()" not in src
+    finally:
+        sys.modules.pop("rsb_rr47c", None)

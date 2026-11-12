@@ -235,7 +235,10 @@ def test_rr41_26_one_corrupt_line_keeps_the_flights_events():
                  + json.dumps(good) + "\n")
     evs = S._read_events(j)
     assert len(evs) == 2                    # both good lines survive
-    assert S._UNREADABLE == ["journal.jsonl:1"]
+    # RR47-19: the marker names the REAL line number (the corrupt line
+    # is line 2 of this fixture — the old hardcoded ":1" was the
+    # finding's disease, every unreadable line read as line one)
+    assert S._UNREADABLE == ["journal.jsonl:2"]
     # both journal legs ride the tolerant reader (source-level)
     src = (REPO / "scripts/stall_coherence_census.py").read_text()
     assert "evs = [json.loads(l) for l in open(" not in src

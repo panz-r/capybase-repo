@@ -270,10 +270,17 @@ def main() -> int:
     else:
         print("\nFRAME-FORK armed stalls: none recorded yet "
               "(the v3 fork's first live run reports here)")
-    out = Path("/tmp/s31-stall-census.json")
-    out.write_text(json.dumps(
+    # RR47-19 (RR46-77's third leg, caught in the review pass):
+    # flag-configured + atomic (the fixed /tmp path was clobber-prone
+    # and non-atomic — the fork census got this fix, this twin didn't)
+    import os as _os_c
+    out = Path(os.environ.get("CAPYBASE_STALL_CENSUS_OUT",
+                              "/tmp/s31-stall-census.json"))
+    _tmp_c = out.with_suffix(".json.tmp")
+    _tmp_c.write_text(json.dumps(
         {"stalls": rows, "unreadable_journal_lines": len(_UNREADABLE)},
         indent=1), encoding="utf-8")
+    _os_c.replace(_tmp_c, out)
     print(f"rows -> {out}")
     return 0
 
