@@ -1,5 +1,7 @@
 # Design: Multi-Conflict Independent CEGIS for Oversized C Files
 
+> **SUPERSEDED** by `oversized-splitting-design-v3.md` (RR47-52) — this document is historical.
+
 ## Problem
 
 33 of 35 sqlite cases timeout at the 900s case cap. The conflict marker

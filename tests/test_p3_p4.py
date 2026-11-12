@@ -69,23 +69,46 @@ def test_dependent_insertion_declines():
         "def main():",
         "    return None",
     ])
-    inserter = "\n".join([  # adds a method referencing the deleted class
+    # RR47-56 (RF-936): the old inserter MODIFIED a line (`return 1`
+    # -> `return 2`), so the PURITY guard declined before the named
+    # dependent-name gate was ever reached — the `if out is not None:`
+    # body was dead (probed by the round; deleting the entire
+    # dependent-name check would not have failed this test). The
+    # fixture is a PURE insertion now: existing lines unchanged, one
+    # added method whose body REFERENCES the deleted block's name.
+    inserter = "\n".join([
         "class Handler:",
         "    def process(self):",
-        "        return 2",  # modified line inside the block
+        "        return 1",  # UNCHANGED — the purity guard passes
         "    def cleanup(self):",
         "        pass",
+        "    def close(self):",
+        "        return Handler()",  # the insertion's dependency
         "",
         "def main():",
         "    return Handler()",
     ])
     out = _try_insertion_within_deletion(base, deleter, inserter)
-    # The inserter MODIFIED the block, not just inserted inside it —
-    # the rule requires pure insertion inside the deletion span.
-    # Either None (declined) or the text is acceptable; the key is
-    # no crash and no invented content.
-    if out is not None:
-        assert "Handler" in out  # if it produced text, it kept the class
+    assert out is None, (
+        f"the dependent insertion must decline at the named gate — "
+        f"the spliced result would reference the deleted block's "
+        f"name;\n{out!r}")
+    # the control: a pure insertion referencing NOTHING deleted
+    # resolves (the gate is the only difference)
+    independent = "\n".join([
+        "class Handler:",
+        "    def process(self):",
+        "        return 1",
+        "    def cleanup(self):",
+        "        pass",
+        "    def note(self):",
+        "        return 42",
+        "",
+        "def main():",
+        "    return Handler()",
+    ])
+    ok = _try_insertion_within_deletion(base, deleter, independent)
+    assert ok is not None and "def note" in ok, ok
 
 
 def test_no_deletion_declines():
@@ -232,12 +255,33 @@ def test_extreme_asymmetry_wiring():
         language="python", original_worktree_text=base,
         structural_metadata={}, marker_span=(0, 86))]
 
-    from capybase.orchestrator import _shared_context_duplicate_definitions
-    # verify the shape is extreme-asymmetric
+    # RR47-55 (RF-936): the wiring was built and NEVER INVOKED — the
+    # claimed extreme_asymmetry_gate emission had no witness (events
+    # stayed empty forever; this is the ONLY test in tests/ naming the
+    # mechanism). The portfolio IS invoked now: with both sides
+    # DECLINING verification (the honest decline arm — the deep accept
+    # machinery needs session wiring this fixture doesn't model), the
+    # method completes cleanly and the audit trail fires IN ORDER.
     from capybase.merge_intent import full_file_context
     ctx = full_file_context(base, cur, rep)
     assert ctx["churn_ratio"] >= 0.95
     assert ctx["asymmetry_side"] is not None
+    # the verification stub flips to decline (see above)
+    orch.verification = SimpleNamespace(
+        verify_file=lambda *a, **kw: SimpleNamespace(passed=False))
+    out = orch._try_true_side_portfolio(
+        "f.py", "python", base, units, per_unit_buffer=cur,
+        phase1_fast_path=True)
+    assert out is None  # both sides declined — the honest decline arm
+    names = [e[0] for e in events]
+    assert "extreme_asymmetry_gate" in names, names
+    payload = [e[1] for e in events
+               if e[0] == "extreme_asymmetry_gate"][0]
+    assert payload["winner"] == "current"
+    assert payload["cur_lines"] == 1907 and payload["rep_lines"] == 87
+    assert payload["churn_ratio"] >= 0.95
+    assert "phase1_fast_path_gate" in names
+    assert "true_side_portfolio_declined" in names
 
 
 class TestMacroArmOverloadNotDuplicate:

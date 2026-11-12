@@ -1,5 +1,7 @@
 # Design: Tiered Verification for Oversized C Files (v2)
 
+> **SUPERSEDED** by `oversized-splitting-design-v3.md` (RR47-52) — this document is historical.
+
 Revised from v1 incorporating reviewer feedback on cross-unit dependencies,
 deadline allocation, header handling, and targeted build extraction.
 

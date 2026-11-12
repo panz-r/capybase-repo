@@ -10,13 +10,24 @@ within. Nothing safety-relevant is implicit.
 
 ## Mode + scope
 
-The canary is PYTHON-ONLY, restricted to the eligibility classes
-represented in the shadow corpus (the datasets below). Other languages /
-datasets stay in shadow/off regardless of `jury_mode`.
+RR47-50 (RF-940, the envelope-enforceability law): the enforcing
+gate (`future.jury_eligible_languages`, config.py) is LANGUAGE-ONLY —
+the config's own comment says it "knows the file's language but not
+its dataset origin". A dataset restriction is therefore UNENFORCEABLE
+by construction: `jury_mode="enforce"` covers EVERY python case in
+the corpus (five datasets, including scikit-learn/cython — 206 cases
+never shadow-validated). The honest envelope is the enforceable
+dimension:
 
 - canary_mode: `enforce` (the mode the canary runs in when enabled)
-- canary_language: `python`
-- canary_datasets: `flask-history`, `requests-history`, `zenodo-hdiff`
+- canary_language: `python` — the ONLY scoping the runtime gate can
+  express
+- shadow-validated datasets: `flask-history`, `requests-history`,
+  `zenodo-hdiff` — the classes the canary was VALIDATED on. Enforce
+  runs OUTSIDE this triple at the operator's risk: pre-shadow the
+  additional datasets or add a dataset gate to the config before
+  broadening (the loader's case-id → dataset mapping exists; the
+  gate's dataset-blindness is a recorded limitation, not a promise).
 
 ## Repository allowlist controls
 
@@ -31,8 +42,10 @@ are always-on; listed for explicitness:
 - `py_compile`
 - `ast_preserved`
 - `splice_scope`
-- `whole_file_syntax`
-- `executable_token_equality`
+- (RR47-53: `whole_file_syntax` / `executable_token_equality` are
+  descriptive names — the checks exist in code under other
+  identifiers; the two unresolved names are recorded, not invented
+  into the config)
 
 ## Jury requirements (conditions for a valid enforcement decision)
 
@@ -52,9 +65,12 @@ are always-on; listed for explicitness:
 
 ## Loop budgets
 
-- `comment_cegis = 2`
-- `jury_comment_cegis = 2`
-- `code_to_comment_repair = 1`
+RR47-53 (reconciled to the LIVE knobs): the actual loop budget is
+`policy.comment_reconciliation_retries = 1` (config.py; the value
+jury_pipeline passes — the generator's own default is 1). The old
+`comment_cegis = 2` / `jury_comment_cegis = 2` /
+`code_to_comment_repair = 1` names resolved to NO knob anywhere (the
+moved spec was never reconciled with the knobs that superseded it).
 
 ## Comment invariants (never relaxed by the jury)
 
@@ -73,8 +89,9 @@ silent suppression.
 ## Flight recorder
 
 Every enforced decision is reconstructable without re-running the model:
-`jury_verdict` + `jury_enforce_decision` artifacts (`enabled`,
-`persist_decision_records`, `persist_verdicts` — all true).
+`jury_verdict` + `jury_enforce_decision` artifacts. RR47-53: the old
+flag names (`persist_decision_records`, `persist_verdicts`) exist
+nowhere — persistence is UNCONDITIONAL in jury_pipeline (no knob).
 
 ## Kill switch
 

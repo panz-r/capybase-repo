@@ -109,4 +109,4 @@ same case id as the s19 D7 resurrection-backstop specimen.
 | c | 205 | 87 | 42.4% (era-heavy: sqlite 90 era-dead) |
 | rust | 194 | 157 | 80.9% |
 | cpp | 167 | 102 | 61.1% (era-heavy: nlohmann 38 era-dead) |
-| **total** | **677** | **440** | **67.4%** (raw) / **89.1%** (era-adjusted) |
+| **total** | **677** | **440** | **65.0%** (raw) / **88.9%** (era-adjusted) — RR47-54: the old row said 67.4%/89.1%, counting the 16 SAFE_SKIPs as passes and a 15-vs-16 SAFE_SKIP ambiguity; the doc's own uniform formula (§16-19) gives 440/677 and 440/495 |
