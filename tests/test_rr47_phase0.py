@@ -517,7 +517,7 @@ def test_rr47_21_the_resumed_infra_row_counts_once():
 
 
 def test_rr47_22_the_adjusted_denominator_counts_each_row_once(
-        tmp_path, monkeypatch, capsys):
+        tmp_path, monkeypatch):
     """The round's probe: 1 PASS + 1 ESCALATE + 1 verdict-less/
     SETUP_FAILED row read adj=100% (the row subtracted twice — once as
     verdict-less, once as infra); the law scores 1/2 = 50%. One

@@ -334,8 +334,8 @@ def test_char_ratio_is_maximal():
     greedy ratio everywhere and STRICTLY greater where difflib undercounts.
     RR48-21: the old case ("ababab"/"bababa") passes at EQUALITY — the
     maximal claim was unwitnessed; this probed pair is a real difflib
-    undercount (LCS = 4 of 15 chars -> 0.667; difflib's greedy blocks
-    match 4 of 15... match 0.533), pinned strictly."""
+    undercount (true LCS 5 of 15 chars -> 0.667; difflib's greedy
+    blocks match only 4 -> 0.533), pinned strictly."""
     import difflib
     a = "abaababba"
     b = "bbbbab"

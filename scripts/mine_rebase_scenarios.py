@@ -589,6 +589,12 @@ def process(
     ))
     for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json"):
         old.unlink()
+    # RR48-13 review pass: the two-phase writer's claim is that "the
+    # next run's own clear sweeps" a crashed run's stale .json.tmp —
+    # the clear must actually glob it (the .json loop above never
+    # matched a .tmp suffix; the comment overclaimed until this line)
+    for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json.tmp"):
+        old.unlink()
 
     # RR46-46: the extension map matches the LOADER's language
     # classification — "c" includes .h (header-only conflict scenarios
