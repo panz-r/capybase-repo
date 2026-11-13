@@ -367,13 +367,13 @@ def test_mutation_duplicate_addition_detected():
 
 
 def test_mutation_wrong_identifier_substitution_blocked():
-    """mechanical_reapply_merge should NOT substitute one identifier for another
-    when the anchor is ambiguous (appears multiple times in the semantic text).
-    This is the clickhouse-0024 defect pattern."""
+    """mechanical_reapply_merge should NOT substitute one identifier for
+    another when the anchor is ambiguous (appears multiple times in the
+    semantic text). This is the clickhouse-0024 defect pattern."""
     # Base has one line with `column`. Semantic side (cur) rewrites it into
     # multiple lines where `column` appears in TWO different contexts.
     # Mechanical side (rep) wants to rename `column` → `inner_ref`.
-    # The substitution is ambiguous → mechanical_reapply should decline.
+    # The substitution is ambiguous → mechanical_reapply must decline.
     base = "auto column = make_column(ctx);"
     cur = (
         "auto column = make_column_v2(ctx);\n"
@@ -382,34 +382,36 @@ def test_mutation_wrong_identifier_substitution_blocked():
     )
     rep = "auto inner_ref = make_column(ctx);"
     r = resolve_structurally(_unit(base, cur, rep))
-    # RR50-07: the old `rule == "mechanical_reapply_merge"` guard NEVER
-    # armed (probed: the ambiguous-anchor shape resolves via
-    # entity_disjoint — the substitution-context decline is witnessed
-    # by the rule's absence); the line-legibility teeth ride
-    # unconditionally under the observed rule
-    assert r.resolved, "the disjoint-entities shape resolves"
-    assert r.rule == "entity_disjoint", r.rule
-    assert r.rule != "mechanical_reapply_merge", (
-        "the ambiguous-anchor substitution must decline")
-    out_lines = [l.strip() for l in r.text.split("\n") if l.strip()]
-    for line in out_lines:
-        # Each line should be recognizably from a side's own text
-        assert "inner_ref" in line or "column" in line or "process" in line, (
-            f"garbled line: {line!r}"
-        )
-    # RR51-09 presence teeth: the legibility loop above cannot catch a
-    # DROPPED line (every line it sees is legible). The observed output
-    # (probed at this head) rides rep's rename and cur's FIRST line:
-    assert "auto inner_ref = make_column(ctx);" in r.text, r.text
-    assert "auto column = make_column_v2(ctx);" in r.text, r.text
-    # ...and LOSES cur's column_ref/process pair entirely — REGISTERED-
-    # OPEN: the statement slicer enumerates NONE of cur's lines 2-3 as
-    # units (probed: parse_file yields no unit for either line), so the
-    # entity rebuild has no channel for them; an enumeration-gap
-    # question for the resolver's next audit, NOT enshrined as intended
-    # semantics. The absence assert below trips when that audit lands,
-    # forcing the re-pin (the count==2 precedent).
-    assert "process(" not in r.text, r.text
+    # THE THIRD ANTICIPATED RE-PIN (RR52-05): the lineage —
+    # pre-RR50-07 the `rule == "mechanical_reapply_merge"` guard never
+    # armed; RR50-07 pinned the observed entity_disjoint disposition
+    # (with the both-variants + dropped-lines change-points, the
+    # REGISTERED-OPEN notes of RR51-09); RR52-05's token-level pairing
+    # now pairs make_column→make_column_v2 as a RENAME (the
+    # version-suffix family), so entity_disjoint declines the
+    # both-modified statement and the shape fell THROUGH to
+    # mechanical_reapply — which FIRED with a HALF-APPLIED rename
+    # (probed: `auto inner_ref = make_column_v2(ctx);` beside a still-
+    # `column->get_ref()` use — a broken reference in an ACCEPTED
+    # merge, the exact disease this test has always named). The
+    # ambiguous-anchor guard (anchor sequence occurring more than once
+    # in the semantic side: skip + journal, the mixed_ops precedent)
+    # lands with it: the rule declines the whole shape now — the
+    # test's OWN LAW finally holds, and the honest disposition for a
+    # genuine both-modified conflict is the deterministic DECLINE (the
+    # LLM sees both sides).
+    assert r.resolved is False, (
+        f"the ambiguous-anchor shape must decline, got {r.rule!r}")
+    assert r.rule is None, r.rule
+    from capybase.structural_resolver import _try_mechanical_reapply_merge
+    declines = []
+    helper = _try_mechanical_reapply_merge(
+        base, rep, cur, declines=declines, lang="cpp")
+    assert helper is None, (
+        f"the ambiguous-anchor substitution must decline the rule: "
+        f"{helper!r}")
+    assert any(e == "mechanical_reapply_ambiguous_anchor_skipped"
+               for e, _p in declines), declines
 
 
 def test_mutation_resurrected_code_shape_declines():
@@ -571,3 +573,26 @@ def test_rr51_03_unrelated_statements_do_not_pair():
     assert r.resolved, r.rule
     assert r.text.count("x = f();") == 1, r.text
     assert r.text.count("y = g();") == 1 and r.text.count("z = h();") == 1, r.text
+
+
+# ---------------------------------------------------------------------------
+# RR52-05 — the version-suffix rename family pairs at token level
+# ---------------------------------------------------------------------------
+
+def test_rr52_05_version_suffix_rename_composes():
+    """RR52-05: leg 1b's char-level peel required the differing middle
+    to be identifier-INITIAL — the version-suffix family
+    (compute_v1→compute_v2, sha1→sha256, prefix/suffix extensions)
+    all declined and the RR51-03 both-variants merge persisted for the
+    most common real-world rename shape (probed at HEAD: v1 count 1
+    AND v2 count 1 in an accepted entity_disjoint). Token-level run
+    alignment pairs them: the rename composes — v2 once, v1 GONE,
+    cur's addition rides."""
+    base = "int limit = compute_v1(x);\nint other = 0;"
+    cur = base + "\nint extra = 1;"
+    rep = "int limit = compute_v2(x);\nint other = 0;"
+    r = resolve_structurally(_unit(base, cur, rep))
+    assert r.resolved, r.rule
+    assert r.text.count("compute_v2(x);") == 1, r.text
+    assert "compute_v1" not in r.text, r.text
+    assert "int extra = 1;" in r.text and "int other = 0;" in r.text, r.text

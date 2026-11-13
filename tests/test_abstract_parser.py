@@ -4295,6 +4295,24 @@ def test_rr51_03_one_liner_ident_substitution_pairs():
         [mk("alpha", "fn alpha() { x }")], [mk("omega", "fn omega() { x }")],
         lang="rust")
     assert ("function", "omega") in renames, renames
+    # RR52-05: the version-suffix family the char-level peel missed
+    # (digit-initial or empty middles declined) — token-level run
+    # alignment pairs all four shapes (probed at HEAD: all declined,
+    # the both-variants merge persisted end-to-end).
+    for old_name, new_name, old_stmt, new_stmt in [
+        ("compute_v1", "compute_v2",
+         "int limit = compute_v1(x);", "int limit = compute_v2(x);"),
+        ("sha1", "sha256",
+         "int digest = sha1(x);", "int digest = sha256(x);"),
+        ("compute", "compute_fast",
+         "int limit = compute(x);", "int limit = compute_fast(x);"),
+        ("get_value", "get",
+         "int v = get_value(x);", "int v = get(x);"),
+    ]:
+        rn, _ = detect_renames_2way(
+            [mk(old_name, old_stmt)], [mk(new_name, new_stmt)], lang="cpp")
+        assert rn == {("function", new_name): ("function", old_name)}, (
+            old_stmt, rn)
     # Numeric middles are NOT identifiers: no pairing.
     renames, _ = detect_renames_2way(
         [mk("f", "int limit = f(1);")], [mk("g", "int limit = g(2);")],

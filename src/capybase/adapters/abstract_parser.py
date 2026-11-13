@@ -4489,34 +4489,48 @@ def name_similarity(a: str | None, b: str | None) -> float:
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*\Z")
 
+#: RR52-05: the one-liner substitution pairing runs at TOKEN level —
+#: word runs (\w+) and non-word runs alternating.
+_RUN_RE = re.compile(r"\w+|\W+")
+
 
 def _single_ident_substitution(a: str, b: str) -> bool:
     """Do two normalized one-liner bodies differ by exactly ONE identifier
-    substitution (RR51-03)?
+    substitution (RR51-03, RR52-05)?
 
-    The maximal common prefix and suffix are peeled off; what remains in the
-    middle must be a single identifier on BOTH sides (``[A-Za-z_]\\w*``,
-    different). This is the statement-slicer rename shape: the slicer keys
-    bodyless "functions" on the CALLEE (``int limit = compute();`` → a
-    ``function`` named ``compute``), so a callee rename rewrites exactly one
-    identifier inside an otherwise identical one-line body. Numeric or
-    multi-token middles (``1`` vs ``2``, ``x = f`` vs ``y = g``) decline —
-    a pure identifier rename is the only thing this confirms.
+    Both bodies split into runs (``\\w+`` word runs alternating with
+    non-word runs); the run SEQUENCES must align (equal length) with
+    exactly ONE differing position, and both values there must be
+    identifiers (``[A-Za-z_]\\w*``, different). This is the
+    statement-slicer rename shape: the slicer keys bodyless
+    "functions" on the CALLEE (``int limit = compute();`` → a
+    ``function`` named ``compute``), so a callee rename rewrites
+    exactly one identifier inside an otherwise identical one-line
+    body. RR52-05: the ORIGINAL char-level peel (maximal common
+    prefix/suffix) required the differing middle to start at an
+    identifier-INITIAL character — so the version-suffix family
+    (``compute_v1``→``compute_v2``, ``sha1``→``sha256``,
+    ``compute``→``compute_fast``, ``get_value``→``get``) all declined
+    (digit-initial or empty middles) and the both-variants merge
+    persisted for the most common real-world rename shape (probed
+    end-to-end). Token-level run alignment pairs all of them —
+    ``compute_v1`` and ``compute_v2`` are single word runs differing
+    at one position — while the negative laws keep their teeth:
+    numeric middles (``1`` vs ``2``) are not identifiers, and
+    multi-token deltas (``x = f`` vs ``y = g``) differ at more than
+    one position.
     """
     if a == b:
         return False
-    p = 0
-    m = min(len(a), len(b))
-    while p < m and a[p] == b[p]:
-        p += 1
-    s = 0
-    while s < m - p and a[len(a) - 1 - s] == b[len(b) - 1 - s]:
-        s += 1
-    old_mid, new_mid = a[p: len(a) - s], b[p: len(b) - s]
-    if not old_mid or not new_mid:
+    ta, tb = _RUN_RE.findall(a), _RUN_RE.findall(b)
+    if len(ta) != len(tb):
         return False
-    return bool(_IDENTIFIER_RE.match(old_mid)
-                and _IDENTIFIER_RE.match(new_mid))
+    diffs = [i for i in range(len(ta)) if ta[i] != tb[i]]
+    if len(diffs) != 1:
+        return False
+    i = diffs[0]
+    return bool(_IDENTIFIER_RE.match(ta[i])
+                and _IDENTIFIER_RE.match(tb[i]))
 
 
 def detect_renames_2way(

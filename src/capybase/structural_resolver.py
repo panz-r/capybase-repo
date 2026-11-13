@@ -315,11 +315,19 @@ def _try_lint_vs_refactor(
     # the other side verbatim and silently dropped it (the standing
     # one_sided_change-respects-python-indentation law)
     def _indent_only(side: str) -> bool:
+        # RR52-02: the delta must be whitespace-ONLY — equality with
+        # ALL whitespace removed, not the old lstrip-joined compare
+        # (pure LEADING deltas only). An indent move plus ONE
+        # intra-line space (`start()` → `start( )`) defeated the old
+        # guard, routed lint, and the rule shipped the unchanged
+        # side's indentation — the scope move dropped, the exact
+        # outcome the Phase-0b commit claimed closed. (The finding's
+        # literal `" ".join(...)` blueprint fails its own probe — the
+        # intra-paren space survives as a join separator; `""`-join
+        # is the precise whitespace-only semantics.)
         if (lang or "").strip().lower() not in _INDENTATION_SEMANTIC:
             return False
-        return "".join(
-            ln.lstrip() for ln in side.split("\n")
-        ) == "".join(ln.lstrip() for ln in base.split("\n"))
+        return "".join(side.split()) == "".join(base.split())
 
     cur_is_lint = (cur_changed and _lint_match(cur_n)
                    and not _indent_only(current))
@@ -666,7 +674,8 @@ def _resolve_structurally_core(
         # rewrite_vs_edit (the substitution anchors may not survive the rewrite).
         if _shape != "rewrite_vs_edit":
             merged = _try_mechanical_reapply_merge(
-                base, current, replayed, declines=declines)
+                base, current, replayed, declines=declines,
+                lang=getattr(unit, "language", None))
             if merged is not None:
                 return StructuralResolution(rule="mechanical_reapply_merge", text=merged)
 
@@ -1814,9 +1823,76 @@ def _is_mechanical_side(
     return True
 
 
+def _token_seq_carried(needle: list, hay: list) -> bool:
+    """Does the inserted token SEQUENCE appear contiguously in the
+    semantic side's tokens (whitespace-insensitive)?
+
+    RR52-03: the old carried test was bag-of-words membership
+    (``_t not in sem_toks`` — a token ANYWHERE made the insertion
+    "carried"), so an inserted ``x++;`` escaped the decline whenever
+    ``x`` occurred anywhere in the rewrite — the statement still
+    vanished, journal-only. "Carried" means the rewrite re-expresses
+    the inserted content: the whole token run, in order, adjacent
+    (pure-whitespace tokens stripped on both sides — a re-spaced
+    duplicate still counts).
+    """
+    n = [t for t in needle if t.strip()]
+    h = [t for t in hay if t.strip()]
+    ln, lh = len(n), len(h)
+    if ln == 0 or ln > lh:
+        return False
+    return any(h[i:i + ln] == n for i in range(lh - ln + 1))
+
+
+def _insertion_declines_mechanical_reapply(
+    raw: str, repl_tokens: list, sem_toks: list, lang: str | None,
+) -> bool:
+    """RR52-01/03/06: does a skipped pure-insertion's content DECLINE
+    the whole mechanical_reapply rule?
+
+    The law (RR51-18's, completed across the language classes):
+    a skipped insertion that carries statement content the semantic
+    side LACKS must decline — never a silent drop. Three legs:
+
+    1. COMMENT-ONLY insertions never decline (RR52-06): classified on
+       the RAW inserted text by LINE — the tokenizer's disjoint
+       symbol/word runs made the old token-level marker clause
+       provably dead (a token carrying ``//`` never carries ``\\w``),
+       and its observable was over-conservative: a pure ``//qux;``
+       comment DECLINED the whole rule.
+    2. CARRIED insertions never decline (RR52-03): the token
+       SEQUENCE appears contiguously in the semantic side — the
+       rewrite re-expresses the content, the skip loses nothing.
+    3. STATEMENT-GRADE novelty declines — per language class
+       (RR52-01, RF-949): the old gate required ``;`` in a token,
+       structurally inert for every ``_INDENTATION_SEMANTIC``
+       language (none uses ``;``) — the silent statement drop
+       persisted there in ACCEPTED merges (probed end-to-end in
+       Python). For terminator languages the ``;`` stays the
+       statement-grade signal (and keeps the clickhouse-0024
+       wrap doctrine — a terminator-free wrap never declines);
+       for terminator-free languages a NOVEL word-bearing sequence
+       is the signal — content the rewrite lacks is statement
+       content in a line-delimited language.
+    """
+    lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+    if lines and all(
+            ln.startswith(("//", "/*", "*", "#")) for ln in lines):
+        return False  # comment-only — the rewrite's drop stands
+    if _token_seq_carried(repl_tokens, sem_toks):
+        return False  # carried — the rewrite re-expresses it
+    words = [t for t in repl_tokens if t.strip() and re.search(r"\w", t)]
+    if not words:
+        return False  # pure punctuation (the wrap class) — no content
+    if (lang or "").strip().lower() in _INDENTATION_SEMANTIC:
+        return True   # terminator-free: novel content IS the signal
+    return any(";" in t for t in repl_tokens)
+
+
 def _try_mechanical_reapply_merge(
     base: str, current: str, replayed: str,
     declines: "list | None" = None,
+    lang: str | None = None,
 ) -> str | None:
     """Merge a wholesale rewrite with a set of small mechanical substitutions.
 
@@ -1909,33 +1985,49 @@ def _try_mechanical_reapply_merge(
     # entries stay valid.
     for i1, i2, repl in sorted(mech_ops, key=lambda op: -op[0]):
         if i1 == i2:
-            # RR51-18: the pure-insertion skip is design-documented
-            # (the rewrite's decision to drop that content stands —
-            # clickhouse-0024's cast-insertion precedent) but was
-            # never journaled and is invisible to every validator
-            # (intent_coverage is entity-granular; a dropped statement
-            # changes no entity and adds no word token). Journal every
-            # skip on the declines channel. DECLINE the whole rule
-            # only for STATEMENT-GRADE insertions: a skipped insertion
-            # that carries its own terminator (`;` — a complete
-            # construct, probed: the mechanical side's statement
-            # silently vanished) whose word content the semantic side
-            # lacks. Terminator-free wraps (the cast-insertion class)
-            # keep the design doctrine — the rewrite's drop stands.
+            # RR51-18 + RR52-01/03/06: the pure-insertion skip is
+            # design-documented (the rewrite's decision to drop that
+            # content stands — clickhouse-0024's cast-insertion
+            # precedent) but was never journaled and is invisible to
+            # every validator (intent_coverage is entity-granular; a
+            # dropped statement changes no entity and adds no word
+            # token). Journal every skip on the declines channel.
+            # DECLINE the whole rule for statement-grade novelty —
+            # the completed law lives in
+            # _insertion_declines_mechanical_reapply (comment-only by
+            # raw line, sequence-contiguous carried, and the
+            # language-class statement-grade signal: `;` for
+            # terminator languages, novel word content alone for the
+            # terminator-free class where no token ever carries `;`).
             if declines is not None:
                 declines.append((
                     "mechanical_reapply_insertion_skipped",
                     {"inserted": "".join(repl)[:80]}))
-            if (
-                any(";" in _t for _t in repl)
-                and any(
-                    _t for _t in repl
-                    if re.search(r"\w", _t)
-                    and not _t.lstrip().startswith(("//", "/*", "*", "#"))
-                    and _t not in sem_toks)
-            ):
+            if _insertion_declines_mechanical_reapply(
+                    "".join(repl), repl, sem_toks, lang):
                 return None
             continue  # pure insertion — no base anchor to scope to
+        # RR52-05's collateral guard (the ambiguous-anchor law the
+        # clickhouse-0024 pin has always named, unreachable before the
+        # version-suffix pairing routed this shape here): a
+        # substitution op whose base anchor sequence occurs MORE THAN
+        # ONCE in the semantic side must NOT graft — the alignment
+        # picks ONE occurrence and half-applies the rename (probed:
+        # `auto inner_ref = make_column_v2(ctx);` beside a still-
+        # `column->get_ref()` use — a broken reference in an ACCEPTED
+        # merge). Skip + journal (the RR51-18 visibility law); the
+        # safe ops still apply.
+        _anchor = bt[i1:i2]
+        _span = i2 - i1
+        _n_matches = sum(
+            1 for _k in range(len(sem_toks) - _span + 1)
+            if sem_toks[_k:_k + _span] == _anchor)
+        if _anchor and _n_matches > 1:
+            if declines is not None:
+                declines.append((
+                    "mechanical_reapply_ambiguous_anchor_skipped",
+                    {"anchor": "".join(_anchor)[:60]}))
+            continue
         sem_pos = [_pos_map.get(_i) for _i in range(i1, i2)]
         if any(_p is None for _p in sem_pos):
             continue  # anchor region didn't survive the rewrite — skip

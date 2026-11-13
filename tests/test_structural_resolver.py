@@ -2958,6 +2958,135 @@ def test_rr51_18_wrap_insertion_skip_journaled_rule_still_fires():
                for e, _p in declines), declines
 
 
+# ---------------------------------------------------------------------------
+# RR52-01/03/06 — the insertion-decline law completed across language
+# classes (RF-949: a language-conditioned guard is pinned in every class
+# it claims to protect)
+# ---------------------------------------------------------------------------
+
+def test_rr52_01_python_statement_insertion_declines():
+    """RR52-01 (HIGH): the RR51-18 decline's `;`-gate was structurally
+    inert for every _INDENTATION_SEMANTIC language (none uses `;`) —
+    probed at HEAD: a novel `audit()` insertion vanished from an
+    ACCEPTED mechanical_reapply_merge in Python, journal-only. The
+    language now threads into the rule; for the terminator-free class
+    a NOVEL word-bearing sequence alone arms the decline. Helper-level
+    pin + the end-to-end disposition (the shape declines to the LLM,
+    never silently resolves)."""
+    base = ("def f(x):\n    value = x + 1\n    check(value)\n"
+            "    return value\n")
+    cur = ("def f(x):\n    val = x + 1\n    audit()\n"
+           "    check(value)\n    return value\n")
+    rep = ("def f(x):\n    value = compute(x) + 1\n    log(value)\n"
+           "    verify(value)\n    return value\n")
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="python")
+    assert result is None, (
+        f"the novel audit() statement must decline the rule: {result!r}")
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               for e, _p in declines), declines
+    # end-to-end: the unit declines deterministically (the LLM sees
+    # both sides) — never a silently-resolved drop
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    def _u(b, c, r):
+        def s(l, t): return ConflictSide(label=l, text=t)
+        return ConflictUnit(session_id="s", step_index=0, path="t.py",
+                            unit_id="u", language="python",
+                            base=s("BASE", b),
+                            current=s("CURRENT_UPSTREAM_SIDE", c),
+                            replayed=s("REPLAYED_COMMIT_SIDE", r),
+                            original_worktree_text=b)
+    res = resolve_structurally(_u(base, cur, rep))
+    assert res.resolved is False and res.rule is None, (
+        f"the shape must decline deterministically, got {res.rule!r}")
+
+
+def test_rr52_01_yaml_second_terminator_free_class():
+    """RF-949's per-class discipline: a second terminator-free language
+    (yaml) arms the decline on the same novel-sequence leg — the
+    `- lint` insertion is novel word content the rewrite lacks."""
+    base = "target: main\nsteps:\n    - build\n    - test\n"
+    cur = "target: main\nsteps:\n    - build\n    - lint\n    - test\n"
+    rep = "target: all\nsteps:\n    - build\n    - package\n    - verify\n"
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="yaml")
+    assert result is None, (
+        f"the novel `- lint` step must decline the rule: {result!r}")
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               for e, _p in declines), declines
+
+
+def test_rr52_03_bag_of_words_insertion_declines():
+    """RR52-03: the carried test was bag-of-words (`_t not in sem_toks`
+    — membership ANYWHERE), so an inserted `x++;` escaped whenever `x`
+    occurred anywhere in the rewrite (probed at HEAD: fired, x++
+    dropped, journal-only). Carried now means the whole token
+    SEQUENCE appears contiguously: `x` followed by `++;` is nowhere in
+    the rewrite — novel, `;`-bearing, declined."""
+    base = ("void f() {\n    assert(x and y);\n    char c = get_char();\n"
+            "    cursor++;\n    int len = 0;\n    buffer[len] = c;\n"
+            "    return c;\n}")
+    cur = base.replace("return c;", "return ch;") + "\nx++;"
+    rep = ("void f() {\n    assert(x and y);\n    int byte = read_stream();\n"
+           "    advance_pos();\n    int count = byte + 1;\n"
+           "    store(byte, count);\n    return c;\n}")
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="cpp")
+    assert result is None, (
+        f"x++ (x occurs elsewhere, but never as `x ++;`) must decline: "
+        f"{result!r}")
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               for e, _p in declines), declines
+
+
+def test_rr52_03_carried_sequence_still_fires():
+    """The positive leg of the sequence test: an insertion whose FULL
+    token sequence appears verbatim in the semantic rewrite
+    (`flush();`) is CARRIED — the skip loses nothing, the rule fires,
+    the journal records it. No over-decline."""
+    base = ("void f() {\n    assert(x and y);\n    char c = get_char();\n"
+            "    cursor++;\n    int len = 0;\n    buffer[len] = c;\n"
+            "    return c;\n}")
+    rep = ("void f() {\n    assert(x and y);\n    int byte = read_stream();\n"
+           "    advance_pos();\n    int count = byte + 1;\n    flush();\n"
+           "    return c;\n}")
+    cur = base.replace("return c;", "return ch;") + "\nflush();"
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="cpp")
+    assert result is not None, "a carried insertion must not decline the rule"
+    assert "return ch;" in result
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               for e, _p in declines), declines
+
+
+def test_rr52_06_comment_only_insertion_journals_but_fires():
+    """RR52-06: the old token-level comment-marker clause was provably
+    dead (the tokenizer's disjoint symbol/word runs) and its
+    observable was over-conservative — a pure `//qux;` comment
+    insertion DECLINED the whole rule. Comment-only insertions are
+    classified on the RAW text by line now: journal-only, the rule
+    fires."""
+    base = ("void f() {\n    assert(x and y);\n    char c = get_char();\n"
+            "    cursor++;\n    int len = 0;\n    buffer[len] = c;\n"
+            "    return c;\n}")
+    cur = base.replace("return c;", "return ch;") + "\n//qux;"
+    rep = ("void f() {\n    assert(x and y);\n    int byte = read_stream();\n"
+           "    advance_pos();\n    int count = byte + 1;\n"
+           "    store(byte, count);\n    return c;\n}")
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="cpp")
+    assert result is not None, (
+        "a comment-only insertion must not decline the rule")
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               and p.get("inserted", "").startswith("\n//")
+               for e, p in declines), declines
+
+
 def test_rr51_13_python_scope_move_is_not_read_as_unchanged():
     """RR51-13 (RF-948): _try_partial_disjoint_merge's ladders called
     one-arg _normalize — in Python a whitespace-only zone change IS a
@@ -2994,6 +3123,24 @@ def test_rr51_13_lint_rule_never_takes_the_unchanged_side_in_python():
     result = _try_lint_vs_refactor(base, current, replayed, lang="python")
     assert result is None, (
         f"an indentation-only python change is NOT lint: {result!r}")
+
+
+def test_rr52_02_indent_move_plus_intra_line_space_still_not_lint():
+    """RR52-02: the RR51-13 guard compared lstrip-joined text — pure
+    LEADING-whitespace deltas only. An indent move plus ONE intra-line
+    space (`start()` → `start( )`) defeated it (probed at HEAD: the
+    rule shipped replayed wholesale, the scope move dropped — the
+    exact forbidden outcome the Phase-0b commit claimed closed). The
+    guard is a full whitespace-ONLY equality now (all whitespace
+    removed on both sides); the mixed shape defers like the pure one."""
+    from capybase.structural_resolver import _try_lint_vs_refactor
+    base = "if ready:\n    start()\nstop()"
+    current = "if ready:\n    start( )\n    stop()"  # move + re-space
+    replayed = base + "\nfinish()"
+    result = _try_lint_vs_refactor(base, current, replayed, lang="python")
+    assert result is None, (
+        f"a whitespace-only python delta is NOT lint, mixed or pure: "
+        f"{result!r}")
 
 
 def test_rr51_13_brace_language_lint_still_fires():
