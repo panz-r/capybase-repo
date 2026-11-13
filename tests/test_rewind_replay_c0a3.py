@@ -149,11 +149,19 @@ def test_not_a_stopped_rebase_fails_closed(tmp_path):
     assert "not a rebase stopped in conflict" in result.reason
 
 
-def test_the_resolves_cleanly_class_is_named(tmp_path):
-    """A stop whose re-drive merges CLEANLY (here: the upstream
-    branch moved to a non-overlapping commit underneath the stop)
-    is the NAMED refusal, not a fake reproduction — the round
-    trip's vanishing-conflict class."""
+def test_round_trip_determinism_branch_moves_change_nothing(tmp_path):
+    """RR51-04 (the re-titled determinism pin): the old name claimed
+    the resolves-cleanly REFUSAL class while the body asserted the
+    determinism branch — the vanishing-conflict refusal was covered
+    nowhere (its production branch driven by no test; see the
+    companion pin below). This is the pin the body always was: under
+    OID semantics (RR16-18) the replay targets the immutable onto
+    OID captured before the abort — moving the upstream BRANCH
+    mid-stop changes nothing, the stop reproduces EXACTLY. The old
+    pre-OID "clean re-drive" class (the replay chasing the movable
+    NAME "upstream") no longer exists; the honest vanishing shape —
+    the onto itself now containing the resolution — is pinned in
+    test_the_resolves_cleanly_refusal_is_pinned."""
     repo = Path(tempfile.mkdtemp(prefix="c0a3-vc-",
                                  dir=str(tmp_path)))
     _git(repo, "init", "-q", "-b", "main")
@@ -189,6 +197,79 @@ def test_the_resolves_cleanly_class_is_named(tmp_path):
     assert result.ok is True            # the stop reproduces exactly
     assert result.reason == ("the round trip reproduced the "
                              "stopped state")
+
+
+def test_the_resolves_cleanly_refusal_is_pinned(tmp_path):
+    """RR51-04: the vanishing-conflict class — the round trip's
+    re-drive completes WITHOUT stopping (rc 0), so the stop fails to
+    reproduce because there is nothing to reproduce. The production
+    branch naming it ("the replay resolved cleanly — the conflict
+    did not reproduce", ok False) was driven by NO test (the old
+    test by that class's name asserted the determinism branch).
+
+    The honest shape under OID semantics (probed): the onto OID the
+    round trip captures is whatever .git/rebase-merge/onto holds —
+    point it, mid-stop, at a RESOLUTION MERGE (a commit with BOTH
+    the original onto and the topic tip as parents, carrying the
+    resolved tree — built by pure plumbing so the conflicted index
+    and worktree stay intact for the capture). The re-drive then
+    finds the topic's change already in the onto's ancestry:
+    nothing to replay, the rebase completes cleanly, and the round
+    trip reports the NAMED refusal, never a fake reproduction."""
+    repo = Path(tempfile.mkdtemp(prefix="c0a3-clean-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+    commit("a.py", "l1\nl2\nl3\nl4\nl5\nl6\n", "base")
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "U1\nl2\nl3\nl4\nl5\nl6\n", "u1")
+    _git(repo, "checkout", "-q", "-b", "topic", "main")
+    commit("a.py", "T1\nl2\nl3\nl4\nl5\nl6\n", "t1")
+    r = _git(repo, "rebase", "upstream", check=False)
+    assert r.returncode != 0                # stopped in conflict
+    assert capture_stopped_state(repo) is not None
+
+    onto_oid = _git(repo, "rev-parse", "upstream").stdout.strip()
+    tip_oid = _git(repo, "rev-parse", "topic").stdout.strip()
+    # The resolution merge, via a THROWAWAY index (GIT_INDEX_FILE):
+    # u1's tree + the resolved a.py — the conflicted index the
+    # capture reads is never touched.
+    import os
+    import subprocess as _sp
+    blob = _sp.run(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input="U1-T1\nl2\nl3\nl4\nl5\nl6\n", capture_output=True,
+        text=True, check=True).stdout.strip()
+    env = dict(os.environ, GIT_INDEX_FILE=str(repo / ".git" / "rr-idx"))
+    _sp.run(["git", "-C", str(repo), "read-tree", onto_oid],
+            capture_output=True, check=True, env=env)
+    _sp.run(["git", "-C", str(repo), "update-index",
+             "--cacheinfo", f"100644,{blob},a.py"],
+            capture_output=True, check=True, env=env)
+    tree = _sp.run(["git", "-C", str(repo), "write-tree"],
+                   capture_output=True, text=True, check=True,
+                   env=env).stdout.strip()
+    res = _sp.run(
+        ["git", "-C", str(repo), "-c", "user.email=t@t",
+         "-c", "user.name=t", "commit-tree", tree,
+         "-p", onto_oid, "-p", tip_oid, "-m", "resolution"],
+        capture_output=True, text=True, check=True).stdout.strip()
+    (repo / ".git" / "rr-idx").unlink(missing_ok=True)
+    # Redirect the stop's recorded onto (the channel RR16-18 reads)
+    # at the resolution merge — the conflict itself stays staged.
+    gm = _git(repo, "rev-parse", "--git-path", "rebase-merge")
+    onto_path = repo / gm.stdout.strip() / "onto"
+    onto_path.write_text(res + "\n")
+    result = rewind_round_trip(repo)
+    assert result.before is not None     # the capture still saw the stop
+    assert result.ok is False            # a refusal, NEVER ok=True
+    assert result.reason == ("the replay resolved cleanly — the "
+                             "conflict did not reproduce"), result.reason
 
 
 def test_the_delete_class_stage_law(tmp_path):

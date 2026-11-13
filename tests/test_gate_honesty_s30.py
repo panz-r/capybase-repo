@@ -342,24 +342,26 @@ def test_phase2_error_line_filter_admits_infra_lines():
     classifier never saw it and the block synthesized a file-level
     failure for the repair loop. The filter now admits infra lines so
     they reach the classifier (and the existing environmental-accept
-    disposition fires)."""
-    from capybase.verification import _is_build_infra_error_line
+    disposition fires). RR51-05: the pin drives the PRODUCTION
+    helper (verification's _phase2_error_lines — the named form of
+    the orchestrator seat's admission comprehension), not a local
+    byte-identical copy: drift in the seat now trips this pin."""
+    from capybase.verification import _phase2_error_lines
 
-    def _phase2_filter(output: str, path: str) -> list:
-        return [
-            ln for ln in output.splitlines()
-            if "error" in ln.lower()
-            and (".c" in ln.lower() or _is_build_infra_error_line(ln, path))
-        ][:5]
-
-    picked = _phase2_filter(_LIBTOOL_DEATH, "ext/standard/url.c")
+    picked = _phase2_error_lines(_LIBTOOL_DEATH, "ext/standard/url.c")
     assert picked == [_LIBTOOL_DEATH.splitlines()[0]]
     # A real compile failure still picks its gcc line (unchanged).
-    picked2 = _phase2_filter(
+    picked2 = _phase2_error_lines(
         "main.c:12:5: error: use of undeclared identifier 'x'\n"
         "make: *** [Makefile:8: main.o] Error 1\n", "main.c")
     assert picked2 == [
         "main.c:12:5: error: use of undeclared identifier 'x'"]
+    # The [:5] cap is part of the admission law (the classifier's
+    # input stays bounded).
+    picked3 = _phase2_error_lines(
+        "\n".join(f"main.c:{i}:5: error: x" for i in range(20)),
+        "main.c")
+    assert picked3 == [f"main.c:{i}:5: error: x" for i in range(5)]
 
 
 # ---------------------------------------------------------------------------

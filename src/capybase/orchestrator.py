@@ -13641,15 +13641,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # feedback). They now ride through, the
                                     # classifier marks them environmental,
                                     # and the existing accept path fires.
+                                    # RR51-05: the admission comprehension
+                                    # is factored into verification's
+                                    # _phase2_error_lines — the S30 pin
+                                    # drives the SAME helper, not a local
+                                    # copy of this seat.
                                     from capybase.verification import (
-                                        _is_build_infra_error_line as _p2_infra_ln,
+                                        _phase2_error_lines,
                                     )
-                                    _error_lines = [
-                                        ln for ln in _build_output.splitlines()
-                                        if "error" in ln.lower()
-                                        and (".c" in ln.lower()
-                                             or _p2_infra_ln(ln, path))
-                                    ][:5]
+                                    _error_lines = _phase2_error_lines(
+                                        _build_output, path)
                                     _merge_lines, _env_ct = (
                                         _classify_build_error_lines(
                                             _error_lines, path)
