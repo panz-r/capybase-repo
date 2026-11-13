@@ -504,7 +504,10 @@ def test_rr46_54_56_58_64_driver_twin_laws():
     witness anywhere (RR46-55/58/63) are DRIVEN now — the three
     _probe_endpoint / run_scenario / _critic_stats tests below this
     block; RR46-65's reap is subsumed by RR48-03's four-exit-shape
-    drive (test_clean.py); RR46-64's _finite wall is driven at its
+    drive (test_rr47_phase0's test_rr48_03_the_reap_fires_on_every_
+    abnormal_exit — RR49-08: the pointer wrongly named test_clean.py,
+    whose sweep change is RR48-02's separate fix); RR46-64's _finite
+    wall is driven at its
     primitive. What remains here is source-law residue, each line
     naming its status."""
     ha = (REPO / "scripts" / "harvest_analysis.py").read_text()
@@ -580,7 +583,6 @@ def test_rr46_55_a_dead_models_route_falls_through_to_completions(
     # HTTP status) is genuinely unreachable — the veto the fall-through
     # exists to preserve
     calls.clear()
-    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
 
     def dead_urlopen(req, timeout=0):
         raise OSError("connection refused")
@@ -626,8 +628,12 @@ def test_rr46_63_critic_stats_names_its_truncation_and_skips_per_file(
         tmp_path, capsys):
     """RR48-16 (RR46-63's first behavioral witness): the critic-utility
     fold counts a good validation, skips a torn file ALONE with its
-    name (RR47-18's per-file belt — the sorted-after files still
-    count), shape-skips a JSON-list file silently, and a validations
+    name (RR47-18's per-file belt — the loop survives past the torn
+    file), shape-skips a JSON-list file silently (RR49-08: the old
+    "sorted-after files still count" leg overclaimed — this fixture's
+    post-torn file is the LIST-shaped one, which shape-skips, so a
+    counted post-torn witness never existed here; the loop-survival
+    leg is what the torn file's NAMED skip proves), and a validations
     path that itself fails truncates with the exception's NAME —
     never a silent zero."""
     import importlib.util

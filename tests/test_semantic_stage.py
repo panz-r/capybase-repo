@@ -74,6 +74,12 @@ def _drive(repo, cfg, *, kill=None):
     os.environ.pop("CAPYBASE_REPLAY_PLANNER", None)
     if kill is not None:
         os.environ["CAPYBASE_SEMANTIC_ASSURANCE"] = kill
+    else:
+        # RR49-06: an INHERITED assurance flag would silently flip
+        # every kill=None drive to the off-ramp — popped so the
+        # ambient environment cannot steer this file's A/B (the
+        # restore below puts the operator's value back)
+        os.environ.pop("CAPYBASE_SEMANTIC_ASSURANCE", None)
     try:
         return run_candidate_rebase(
             cfg, repo, "main",
@@ -165,9 +171,6 @@ def test_the_shadow_pass_on_a_live_flow(tmp_path):
     assert shadow["stop_reason"] == "sufficiently_evidenced"
     # the pass NEVER enforced — no escalation, the rebase completed
     assert "semantic_assurance_error" not in types
-    subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "main^{tree}"],
-        capture_output=True, text=True, check=True)
 
     # ZERO main-ODB growth from the capture (count-objects -v
     # unchanged except nothing: the trees landed in the

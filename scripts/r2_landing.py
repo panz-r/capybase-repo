@@ -74,12 +74,21 @@ def totals() -> None:
         # predicate — the SAFE_SKIP-only cut let SETUP_FAILED and
         # INFRA_LOST rows deflate the adjusted rate (probed: 1/3 = 33%
         # where the law scores 1/1 = 100%).
+        # RR49-09: the scripts/ insert is RESTORED in finally (the
+        # corpus/run.py twin of this disease was fixed by RR48-13 —
+        # this seat polluted sys.path[0] for the whole process, and
+        # the campaign's own RR47-22 pin triggers it per run)
         import sys as _sys
         from pathlib import Path as _P
         _sp = _P(__file__).resolve().parent
-        if str(_sp) not in _sys.path:
-            _sys.path.insert(0, str(_sp))
-        from harvest_infra import is_infra_row
+        _inserted = str(_sp) not in _sys.path
+        try:
+            if _inserted:
+                _sys.path.insert(0, str(_sp))
+            from harvest_infra import is_infra_row
+        finally:
+            if _inserted:
+                _sys.path.remove(str(_sp))
         safe = sum(1 for c in cs if is_infra_row(c))
         p_ = v["PASS"]
         # RR47-22: the two exclusions are NOT disjoint — a verdict-less

@@ -6,8 +6,10 @@ Validates that :class:`HistogramMatcher`:
    (strictly increasing on both axes) — the LCS invariants.
 2. Exposes the difflib API surface (``get_opcodes``, ``get_matching_blocks``,
    ``ratio``) with the correct shapes and conventions.
-3. Anchors on the **rarest** common element — diverging from a naive Myers diff
-   exactly where the research predicts (repeated common lines + a unique anchor).
+3. Finds the true LCS on repeat-heavy shapes where difflib's greedy matching
+   is non-maximal (RR49-05: the doc's old "anchors on the rarest common
+   element" phrasing named an implementation detail no test witnesses — the
+   pinned law is the maximality it produces, vs difflib's greedy).
 4. Agrees with ``git diff --histogram`` on the set of matched lines for a
    realistic fixture (the reference implementation).
 """
@@ -64,7 +66,13 @@ def test_lcs_invariants_on_random_inputs():
         a = [rng.choice(vocab) for _ in range(rng.randint(0, 25))]
         b = [rng.choice(vocab) for _ in range(rng.randint(0, 25))]
         m = line_matcher(a, b)
-        _assert_valid_lcs(a, b, m.get_matching_blocks() and _pairs_from_blocks(m))
+        # RR49-05: the direct call — the old `get_matching_blocks()
+        # and _pairs_from_blocks(m)` left operand was evaluated and
+        # discarded (the blocks list always carries difflib's
+        # zero-length terminator, so it was never falsy), and if the
+        # terminator convention ever broke the `and` would yield []
+        # for every input without a word said
+        _assert_valid_lcs(a, b, _pairs_from_blocks(m))
 
 
 def _pairs_from_blocks(m: HistogramMatcher):
@@ -169,13 +177,13 @@ def test_token_list_inputs():
 # ---------------------------------------------------------------------------
 
 
-def test_anchors_on_rarest_element():
-    """Histogram diff's rarest-element anchoring produces intuitive alignments.
-    Here the maximal LCS is the 4 blanks (length 4); matching 'unique' would
-    yield only length 3. The matcher correctly finds the MAXIMAL LCS — the
-    correctness property — regardless of which element it 'anchors' on. This
-    test pins that the result is maximal (vs difflib's greedy, which can be
-    non-maximal on such cases)."""
+def test_maximality_beats_the_intuitive_anchor():
+    """RR49-05 (retitled from test_anchors_on_rarest_element — the old
+    name claimed the rarest-element anchoring law this body never
+    witnesses): on the classic anchor-intuition shape the maximal LCS
+    is the 4 blanks; matching 'unique' would yield only length 3. The
+    pinned law is MAXIMALITY — the matcher sacrifices the intuitively
+    appealing unique anchor for the longer common subsequence."""
     a = ["blank", "blank", "blank", "unique", "blank"]
     b = ["blank", "unique", "blank", "blank", "blank"]
     m = line_matcher(a, b)

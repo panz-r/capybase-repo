@@ -339,8 +339,13 @@ def test_admission_rename_aware_maintains():
         cx, {"other.rs"}, renames={"src/old.py": "src/new.py"})
     assert f.decision == ELIMINATED
     # the cycle guard terminates (a pathological self-looping map)
-    admission_over_trajectory(
+    # RR49-07: the bounded witness, not the bare call — termination
+    # plus the DECISION (a self-looping rename map maintains nothing:
+    # every touched name resolves into the loop, no entity outside it
+    # is maintained, so the guard's exit is the honest ELIMINATED)
+    g = admission_over_trajectory(
         cx, {"x.py"}, renames={"x.py": "y.py", "y.py": "x.py"})
+    assert g.decision == ELIMINATED, g.decision
 
 
 def test_series_rename_links_the_composition():
