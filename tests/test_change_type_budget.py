@@ -70,16 +70,20 @@ def test_budget_factor_neutral_when_role_absent():
     assert r._effective_budget({}) == 2
 
 
-def test_bugfix_budget_capped_at_2x():
+def test_bugfix_budget_capped_at_2x(monkeypatch):
     """The bugfix factor can't unboundedly extend the loop: capped at 2× base.
-    With base=5, ×1.5=7.5 → int 7, but cap is 2×5=10, so 7 (under cap). With a
-    large base the cap protects latency."""
+    With base=5, ×1.5=7.5 → int 7 (under the 2×5=10 cap).
+    RR49-18: the cap is ARMED now — the old second leg (base=10,
+    1.5×10=15 <= 20) could never reach the cap through the factor
+    table (its largest factor is 1.5), so `<= 20` was untestable at
+    the chosen values; a driven 3.0 factor makes the min() bind and
+    the budget pins at EXACTLY 2×base."""
     r = RiskEngine(max_retries_per_unit=5)
     assert r._effective_budget({"commit_change_type": "bugfix"}) == 7  # 5*1.5=7.5→7
     r2 = RiskEngine(max_retries_per_unit=10)
-    # 10*1.5=15 → capped at 2×10=20 → 15 (under cap). Confirm the cap exists by
-    # checking it never exceeds 2×base.
-    assert r2._effective_budget({"commit_change_type": "bugfix"}) <= 20
+    monkeypatch.setattr(r2, "_change_type_budget_factor", lambda feats: 3.0)
+    assert r2._effective_budget({}) == 20, \
+        "a 3x factor (30 raw) must cap at exactly 2x base (20)"
 
 
 def test_change_type_factor_applies_to_critic_budget():

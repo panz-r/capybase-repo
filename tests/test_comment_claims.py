@@ -158,9 +158,13 @@ def test_parse_atomized_claims_falls_back_to_heuristics():
     ]}'''
     claims = parse_atomized_claims(raw, "LC1")
     assert len(claims) == 1
-    # Heuristic fallbacks.
-    assert claims[0].kind in ("error_behavior", "implementation_description")
-    assert claims[0].modality in ("universal", "existential")
+    # Heuristic fallbacks — deterministic for this fixture (probed:
+    # "Retries all errors three times" detects error_behavior /
+    # universal); pinned exactly, not allowlisted (RR49-13: a
+    # keyword-order regression minting a third verdict passed the
+    # two-value sets)
+    assert claims[0].kind == "error_behavior"
+    assert claims[0].modality == "universal"
     assert claims[0].origin == "origin_uncertain"
 
 
@@ -266,10 +270,12 @@ def test_rr16_48_disposition_freeze_the_documented_07_line():
     src = "always retry the request before logging an error"
     mid = "always retry the request when the service is unavailable"
     assert classify_claim_origin(mid, [src]) == "origin_uncertain"
-    # 6 of 7 tokens shared (J=6/8=0.75) -> the paraphrase tier
-    high = "always retry the request before logging a warning now"
-    # (control only: the documented line's exact pins live in the
-    # RR15-36 set — 0.67 and 6/7 shapes)
+    # RR49-13: the old prepared control (J=0.7 exactly) was amputated
+    # — built, never asserted, and never firing the tier it gestured
+    # at (0.7 reads uncertain). The firing shape: 9 of 10 tokens
+    # shared ("retries" stems with "retry") → the paraphrase tier
+    high = "always retries the request before logging an error"
+    assert classify_claim_origin(high, [src]) == "inherited_paraphrase"
 
 
 def test_rr21_04_merge_detection_is_coverage_based_not_jaccard_gated():

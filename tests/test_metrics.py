@@ -121,7 +121,11 @@ def test_mechanism_with_no_data_omitted_from_table(tmp_path):
     store = _store(tmp_path, [_exp("accepted", "plain_llm")])
     report = compute_metrics(store)
     table = report.render_table()
-    assert "plain_llm" in table.lower() or "LLM" in table
+    # RR49-13: the old first leg ("plain_llm" in table) was dead — the
+    # render emits the human label "LLM" only; pinned exactly, with
+    # the raw provenance's absence the two-sided control
+    assert "LLM" in table
+    assert "plain_llm" not in table.lower()
     assert "deterministic" not in table.lower()  # no data → omitted
 
 
@@ -276,7 +280,10 @@ def test_rf20_reject_rate_mirror():
     s = MechanismStats(provenance="p", accepted=2, rejected=6, escalated=2)
     assert s.accept_rate == 0.2
     assert s.reject_rate == 0.6
-    assert s.accept_rate + s.reject_rate <= 1.0
+    # (RR49-13: the old `accept_rate + reject_rate <= 1.0` line was
+    # algebraically always true — accepted/total + rejected/total with
+    # total = accepted+rejected+escalated can never exceed 1; the
+    # exact pins above carry the seat)
     z = MechanismStats(provenance="p")
     assert z.reject_rate == 0.0
 

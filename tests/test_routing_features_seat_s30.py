@@ -27,13 +27,16 @@ def _git(repo, *a):
 
 
 def _orch(tmp_path, flag=True):
-    repo = Path(tempfile.mkdtemp(prefix="s30-74-")) / "r"
-    repo.mkdir()
-    _git(repo, "init", "-q", "-b", "main")
-    (repo / "k.txt").write_text("x\n")
-    _git(repo, "add", "-A")
-    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
-         "commit", "-qm", "b")
+    # RR49-17: under the test's own tmp_path (the old mkdtemp leaked
+    # one repo per test; idempotent for a second drive in one test)
+    repo = tmp_path / "r"
+    if not (repo / ".git").is_dir():
+        repo.mkdir(parents=True)
+        _git(repo, "init", "-q", "-b", "main")
+        (repo / "k.txt").write_text("x\n")
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "b")
     cfg = Config()
     cfg.model.model = "fake"
     cfg.future.enable_routing_features = flag

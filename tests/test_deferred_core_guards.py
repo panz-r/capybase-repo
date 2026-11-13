@@ -47,11 +47,15 @@ def test_mini_conflict_still_fires_on_healthy_shape():
     res = resolve_structurally(_mkunit(_BASE, _CUR, _REP))
     assert res is not None
     assert res.rule in ("mini_conflict", "partial_disjoint_merge")
-    if res.deferred_core is not None:
-        core_b, core_c, core_r = res.deferred_core
-        # The healthy core is non-degenerate and strictly smaller.
-        assert core_c.strip() or core_r.strip()
-        assert len(core_c.splitlines()) < len(_CUR.splitlines())
+    # RR49-18: the arm is TAKEN (probed: this shape emits a core) —
+    # the old `if res.deferred_core is not None` guard could
+    # never-arm silently
+    assert res.deferred_core is not None, \
+        "the healthy shape must emit a deferred core"
+    core_b, core_c, core_r = res.deferred_core
+    # The healthy core is non-degenerate and strictly smaller.
+    assert core_c.strip() or core_r.strip()
+    assert len(core_c.splitlines()) < len(_CUR.splitlines())
 
 
 def test_mini_conflict_declines_at_depth_cap():
@@ -75,10 +79,17 @@ def test_degenerate_core_emission_declined():
     # indices, so the base-indexed slices produce empty/degenerate cores.
     # Whatever the rule does, it must not emit a deferred core with no
     # resolvable content.
+    # RR49-18: the observed disposition pinned (probed: this shape
+    # emits NO deferred core — the old `if res.deferred_core is not
+    # None` arm never armed); a change to a core-emitting rule here
+    # is now a visible change-point, not a silent pass
     base_t = "\n".join([f"b{i}" for i in range(15)])
     cur_t = "\n".join([f"c{i}" for i in range(6)])   # much shorter
     rep_t = "\n".join([f"r{i}" for i in range(7)])
     res = resolve_structurally(_mkunit(base_t, cur_t, rep_t))
+    assert res is None or res.deferred_core is None, (
+        "the degenerate shape must not emit a deferred core: "
+        f"{None if res is None else res.deferred_core}")
     if res is not None and res.deferred_core is not None:
         core_b, core_c, core_r = res.deferred_core
         assert core_c.strip() or core_r.strip(), (

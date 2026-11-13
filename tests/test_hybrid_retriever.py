@@ -158,9 +158,13 @@ def test_dbsf_normalizes_disparate_scales(tmp_path):
     hyb = HybridRetriever(lex, emb, fusion="dbsf")
 
     scored = hyb.retrieve_scored("match strong", k=5)
-    assert len(scored) >= 1
+    # RR49-13: exact — the 2-example corpus must return BOTH (the old
+    # >= 1 tolerated half the corpus silently lost), with the fused
+    # scores inside the claimed [0,1] band on BOTH sides (probed:
+    # 1.0 and 0.5 for the strong/weak pair under this fusion)
+    assert len(scored) == 2, scored
     for s, _ in scored:
-        assert isinstance(s, float) and s >= 0.0
+        assert isinstance(s, float) and 0.0 <= s <= 1.0, s
 
 
 def test_dbsf_robust_to_a_single_extreme_score(tmp_path):
@@ -193,7 +197,9 @@ def test_dbsf_robust_to_a_single_extreme_score(tmp_path):
     # retain distinct, mid-band normalized values.
     clustered = [norm[_example_key(_ex(b))] for b in ("a", "b", "c", "d")]
     assert all(0.0 < v < 1.0 for v in clustered)
-    assert len(set(round(v, 3) for v in clustered)) >= 2  # not all identical
+    # RR49-13: exact — all FOUR clustered values distinct at round-3
+    # (probed: 1/3, 1/2, 2/3, 2/5 — the old >= 2 let three collapse)
+    assert len(set(round(v, 3) for v in clustered)) == 4, clustered
 
 
 def test_dbsf_equal_scores_get_neutral_weight(tmp_path):

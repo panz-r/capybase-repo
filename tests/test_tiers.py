@@ -116,6 +116,10 @@ def test_unconstrained_problem_expands_and_re_extracts():
     cluster = extract_repair_cluster(g, "D0:leaf.py:run",
                                      candidate_texts=texts)
     unconstrained = cluster is None or not cluster.edits
+    # RR49-18: the arm is TAKEN (probed: the tier-1 extraction finds
+    # no edits on this shape) — pinned, so the fallback leg can never
+    # silently disarm
+    assert unconstrained, "the fixture must leave the problem unconstrained"
     if unconstrained and g.expanded_tier < TIER_INCLUDES:
         g.ensure_include_tier()
         cluster = extract_repair_cluster(g, "D0:leaf.py:run",

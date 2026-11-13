@@ -47,7 +47,7 @@ def test_r30f1_lexer_reports_the_unclosed_string_opener():
 
 # ---------------------------------------------------------------- rung
 
-def test_r30f1_unterminated_string_repairs(r=0):
+def test_r30f1_unterminated_string_repairs():  # RR49-18: dead r=0 param dropped
     """R30-F1 (fails pre-fix): the splice dropped the line-end closer
     of a one-line string — the masked view swallowed everything below
     the opener (zero visible quotes), the parity scan found nothing,
@@ -115,7 +115,7 @@ def test_r30f1_rust_string_shape_repairs():
     assert out.split("\n")[1] == '    let s = "unclosed;"'
 
 
-def test_r30f1_beam_gates_demand_own_bytes():
+def test_r30f1_beam_gates_demand_own_bytes(tmp_path):
     """R30-F1's gate-caught interaction, frozen: verify_file's
     coherence repair passes the broken python string shape WITH the
     coherence_repair_applied feature — a verdict earned by repaired
@@ -123,13 +123,14 @@ def test_r30f1_beam_gates_demand_own_bytes():
     pre-check reads the feature and falls through to the rungs (the
     string_close candidate CARRIES the repair) instead of returning
     the defective substrate on the borrowed pass."""
-    import tempfile
     import sys
     from pathlib import Path
-    sys.path.insert(0, "tests")
+    sys.path.insert(0, str(Path(__file__).resolve().parent))  # RR49-18: absolute
     from test_last_mile_beam_m12 import _orch, _substrate
     from capybase.verification import VerificationFailure
-    orch = _orch(Path(tempfile.mkdtemp()), "r30f1-beam")
+    # RR49-17: the test's own tmp_path (the old tempfile.mkdtemp
+    # leaked one repo per run)
+    orch = _orch(tmp_path, "r30f1-beam")
     broken = 'def f(x):\n    y = "oops\n    return y\n'
     sub = _substrate("a.py", "python", broken, broken,
                      (broken, broken, broken))

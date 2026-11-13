@@ -29,9 +29,15 @@ def _load_module():
     return mod
 
 
-def _unit(base_lines, cur_lines, rep_lines, flag="1"):
+def _unit(base_lines, cur_lines, rep_lines, flag="1", *, monkeypatch=None):
+    """RR49-17: the env flag rides monkeypatch when available (the
+    old raw os.environ assignment leaked the flag into the session —
+    popped in only one of four tests)."""
     import os
-    os.environ["CAPYBASE_SIDE_PREFERENCE_NOTE"] = flag
+    if monkeypatch is not None:
+        monkeypatch.setenv("CAPYBASE_SIDE_PREFERENCE_NOTE", flag)
+    else:
+        os.environ["CAPYBASE_SIDE_PREFERENCE_NOTE"] = flag
     base = "\n".join(f"b{i}" for i in range(base_lines))
     cur = "\n".join(f"c{i}" for i in range(cur_lines))
     rep = "\n".join(f"r{i}" for i in range(rep_lines))
@@ -48,8 +54,7 @@ def test_libuv_shape_prefers_current(monkeypatch):
     base = "\n".join(f"b{i}" for i in range(820))
     cur = base.replace("b0", "b0-edited")  # a small edit, most lines shared
     rep = "\n".join(f"r{i}" for i in range(299))  # a full replacement
-    import os
-    os.environ["CAPYBASE_SIDE_PREFERENCE_NOTE"] = "1"
+    monkeypatch.setenv("CAPYBASE_SIDE_PREFERENCE_NOTE", "1")  # RR49-17
     u = SimpleNamespace(
         structural_metadata={"whole_file_sides": {
             "base": base, "current": cur, "replayed": rep}})
@@ -59,28 +64,27 @@ def test_libuv_shape_prefers_current(monkeypatch):
 
 def test_symmetric_churn_declines(monkeypatch):
     mod = _load_module()
-    u = _unit(100, 140, 135)
+    u = _unit(100, 140, 135, monkeypatch=monkeypatch)
     assert mod._side_preference_note(u) == ""
 
 
 def test_non_fragment_high_churn_declines(monkeypatch):
     """High-churn side at full length: genuine intent, no note."""
     mod = _load_module()
-    u = _unit(100, 180, 90)
+    u = _unit(100, 180, 90, monkeypatch=monkeypatch)
     assert mod._side_preference_note(u) == ""
 
 
 def test_flag_off_declines(monkeypatch):
     mod = _load_module()
     monkeypatch.setenv("CAPYBASE_SIDE_PREFERENCE_NOTE", "0")
-    u = _unit(820, 790, 299)
+    u = _unit(820, 790, 299, flag="0", monkeypatch=monkeypatch)
     assert mod._side_preference_note(u) == ""
 
 
-def test_missing_stash_declines():
+def test_missing_stash_declines(monkeypatch):
     mod = _load_module()
-    import os
-    os.environ["CAPYBASE_SIDE_PREFERENCE_NOTE"] = "1"
+    # RR49-17: monkeypatch instead of the raw set + manual pop
+    monkeypatch.setenv("CAPYBASE_SIDE_PREFERENCE_NOTE", "1")
     u = SimpleNamespace(structural_metadata={})
     assert mod._side_preference_note(u) == ""
-    os.environ.pop("CAPYBASE_SIDE_PREFERENCE_NOTE")

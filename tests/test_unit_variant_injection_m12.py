@@ -78,13 +78,11 @@ def test_injection_repairs_before_the_next_draw(conflicted_repo):
 
 
 
-def test_freeze_declines_out_of_region_repairs():
+def test_freeze_declines_out_of_region_repairs(tmp_path):
     """THE FREEZE (M12-1's law, first live use): a variant whose changed
     line falls OUTSIDE the unit's region (in the surrounding original)
     declines whole — journaled with the changed lines and the region."""
     import subprocess
-    import tempfile
-    from pathlib import Path
     from types import SimpleNamespace
 
     from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
@@ -92,8 +90,9 @@ def test_freeze_declines_out_of_region_repairs():
     from capybase.config import Config
     from tests.conftest import git
 
-    td = tempfile.mkdtemp()
-    repo = Path(td) / "r"
+    # RR49-17: the test's own tmp_path (the old mkdtemp leaked one
+    # repo per run)
+    repo = tmp_path / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "k.txt").write_text("x\n")

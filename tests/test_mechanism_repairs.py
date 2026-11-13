@@ -68,19 +68,20 @@ def test_produces_whole_file_candidate():
     )
     ctx.unit = _Unit()
     result = m.engage(ctx)
-    # The mechanism produces a whole-file candidate when the verification
-    # helpers complete; the contract is the provenance + shape on success.
-    if result is not None:
-        cand = result.metadata["candidate"]
-        # RR26-03 evolution: the mechanism's OWN tag (langs.py
-        # carries a dedicated safety calibration for it); the old
-        # symbol-injection stamp misattributed relocations to C1
-        assert cand.provenance == \
-            "deterministic_storage_class_relocation"
-        assert cand.prompt_version == "deterministic_storage_class_relocation"
-        wf = result.metadata["unit"]
-        assert wf.unit_kind == "whole_file"
-        assert wf.marker_span is None
+    # RR49-18: the arm is TAKEN (probed: this fixture engages) — the
+    # old `if result is not None` guard could never-arm silently; a
+    # regression to None now fails loudly at the first assert below
+    assert result is not None, "the storage-class fixture must engage"
+    cand = result.metadata["candidate"]
+    # RR26-03 evolution: the mechanism's OWN tag (langs.py
+    # carries a dedicated safety calibration for it); the old
+    # symbol-injection stamp misattributed relocations to C1
+    assert cand.provenance == \
+        "deterministic_storage_class_relocation"
+    assert cand.prompt_version == "deterministic_storage_class_relocation"
+    wf = result.metadata["unit"]
+    assert wf.unit_kind == "whole_file"
+    assert wf.marker_span is None
 
 
 def test_rr19_68_context_shape_and_no_repeat_guard(tmp_path):
