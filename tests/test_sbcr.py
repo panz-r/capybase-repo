@@ -334,25 +334,53 @@ def test_stagnation_default_is_reproducible():
     assert r1.fitness == r2.fitness
 
 
-def test_stagnation_bounded_by_max_iterations_too():
+def test_stagnation_bounded_by_max_iterations_too(monkeypatch):
     """Even with a generous stagnation limit, max_iterations is still a hard
-    ceiling. A tiny budget returns a result (or declines) without hanging."""
+    ceiling. A tiny budget returns a result (or declines) without hanging.
+    RR49-01: the RR48-14 monotonicity witness was VACUOUS — the
+    contiguous 8+8 fixture is ONE block per side (interleaving space
+    2 ≤ EXHAUSTIVE_THRESHOLD), so both drives took the EXHAUSTIVE
+    branch, which never reads max_iterations (probed: {hill: 0,
+    exhaustive: 2}, fit_wide == fit_tiny identically). The
+    blank-line-separated fixture reaches the HILL branch (7+7 blocks,
+    space C(14,7) = 3432 > 1024) where the budget binds, with a
+    fitness-evaluation spy keyed to it."""
     ours = "\n".join(f"o{i}" for i in range(8))
     theirs = "\n".join(f"t{i}" for i in range(8))
     # max_iterations=1 → at most one evaluation; must return promptly.
-    # RR48-14: the budget is a HARD CEILING, not just a hang guard —
-    # one evaluation cannot beat a generous budget's search on the
-    # same seed (budget monotonicity; the old assert was type-only)
-    from capybase.sbcr import _search_blocks
+    # the HILL-branch fixture: blank lines split each side into 7
+    # blocks of 2 lines (the interleaving space exceeds the exhaustive
+    # threshold, so _search_blocks takes the budget-reading branch)
+    hill_ours = "\n\n".join(f"o{i}a()\no{i}b();" for i in range(7))
+    hill_theirs = "\n\n".join(f"t{i}a()\nt{i}b();" for i in range(7))
+    from capybase import sbcr as _sb
     import random as _rand
-    _, fit_tiny = _search_blocks(
-        ours.splitlines(), theirs.splitlines(), floor=0.0,
+    calls = {"n": 0}
+    _real_fitness = _sb.fitness
+
+    def _counting_fitness(cand, o, t):
+        calls["n"] += 1
+        return _real_fitness(cand, o, t)
+
+    monkeypatch.setattr(_sb, "fitness", _counting_fitness)
+    _, fit_tiny = _sb._search_blocks(
+        hill_ours.splitlines(), hill_theirs.splitlines(), floor=0.0,
         max_iterations=1, stagnation_limit=10000, max_time=3.0,
         rng=_rand.Random(1))
-    _, fit_wide = _search_blocks(
-        ours.splitlines(), theirs.splitlines(), floor=0.0,
-        max_iterations=500, stagnation_limit=10000, max_time=3.0,
+    # the ceiling BINDS: one budget unit = exactly one fitness eval
+    # (the outer loop consumes the first eval, the inner climb's
+    # `iters < max_iterations` gate refuses to open)
+    assert calls["n"] == 1, calls["n"]
+    calls["n"] = 0
+    _, fit_wide = _sb._search_blocks(
+        hill_ours.splitlines(), hill_theirs.splitlines(), floor=0.0,
+        max_iterations=500, stagnation_limit=10000, max_time=0.3,
         rng=_rand.Random(1))
+    # the wide budget searched far more of the same space (a ceiling
+    # regression makes these counts equal) ...
+    assert calls["n"] > 1, calls["n"]
+    # ... and on the SHARED seed the wide run's first eval is the
+    # tiny run's eval, so its best is at least the tiny one's
     assert fit_wide >= fit_tiny, (fit_tiny, fit_wide)
     r = resolve_by_combination_search(
         _unit(ours, theirs), seed=1, max_iterations=1, stagnation_limit=10000

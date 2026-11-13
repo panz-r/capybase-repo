@@ -173,16 +173,44 @@ def test_orchestrator_disjoint_unit_uses_fast_path(repo):
     )
 
 
-def test_orchestrator_routing_disabled_unchanged(conflicted_repo, monkeypatch):
-    """When routing.enabled is False, behavior is unchanged (no classify call,
-    no difficulty_classified journal event). Sanity check for default-off.
-    RR48-19: both docstring claims are DRIVEN now — a journal spy proves
-    the event never rides (and that the spy itself saw the run's
-    events, so the absence isn't vacuous), and a bombed classify proves
-    the call never happens."""
+def _cascade_off_cfg():
+    """RR49-02: the pre-LLM cascade layers OFF so the unit crosses the
+    LLM-core classification seat (:23594) — the RR48-19 repair spied a
+    run whose unit resolved via routing_dispatch → source_portfolio
+    BEFORE that seat, so neither the bomb nor the emit-absence could
+    fire on any reachable path (the coverage note conceded it)."""
     import json
 
     from capybase.config import Config
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    # the samples_complex test's own recipe (its :276-283 block): kill
+    # the deterministic pre-LLM layers so the conflict reaches the LLM
+    # path where the classification seat lives
+    cfg.features.structural_resolution = False
+    cfg.features.combination_search = False
+    cfg.future.enable_source_portfolio = False
+    cfg.features.llm_critic = False
+    cfg.validation.require_whole_file_validation = False
+    cfg.validation.reject_if_drops_a_side = False
+    cfg.validation.reject_if_drops_referenced_symbol = False
+    cfg.validation.enable_per_unit_syntax_check = False
+    return cfg
+
+
+def test_orchestrator_routing_disabled_unchanged(conflicted_repo, monkeypatch):
+    """When routing.enabled is False, behavior is unchanged (no classify call,
+    no difficulty_classified journal event) — driven with the cascade layers
+    OFF so the classification seat is actually CROSSED (RR49-02: the RR48-19
+    repair spied a cascade-resolved run where neither leg could fire; the
+    reachable advisory wrapper at _classification_band swallows the bomb, so
+    the LLM-core seat — whose lazy import is unguarded — is the one that
+    arms)."""
+    import json
+
     from capybase.orchestrator import Orchestrator
     from tests.test_orchestrator import CyclingClient
     from capybase.resolution_engine import ResolutionEngine
@@ -196,11 +224,7 @@ def test_orchestrator_routing_disabled_unchanged(conflicted_repo, monkeypatch):
     payload = json.dumps(
         {"resolved_text": "    return 'hi' + 'howdy'", "explanation": "m"}
     )
-    cfg = Config()
-    cfg.model.model = "fake"
-    cfg.tests.required = False
-    cfg.tests.pre_continue = "true"
-    cfg.tests.final = "true"
+    cfg = _cascade_off_cfg()
     # routing.enabled stays False (default).
     engine = ResolutionEngine(cfg.model, client=CyclingClient([payload]))
     orch = Orchestrator(
@@ -217,14 +241,58 @@ def test_orchestrator_routing_disabled_unchanged(conflicted_repo, monkeypatch):
     orch.journal.emit = _spy
     result = orch.run()
     assert not result.escalated, result.reason
-    # the spy SAW the run (the absence below is measured, not vacuous).
-    # Coverage note: this unit resolves via the mechanism cascade
-    # (routing_dispatch → source_portfolio) before the LLM core where
-    # the classification seat lives — the bomb+spy witness the claim
-    # on every path this run actually crosses.
+    # the seat was CROSSED (the run resolved through the LLM core —
+    # witness: a candidate generation event) and the spy saw the run
+    assert any("candidate" in e for e in emitted), \
+        "the cascade-off arm never reached the LLM core"
     assert emitted, "the journal spy observed no events at all"
     assert "difficulty_classified" not in emitted, \
         [e for e in emitted if "difficult" in e]
+
+
+def test_orchestrator_routing_enabled_emits_difficulty_classified(
+        conflicted_repo):
+    """RR49-02's twin: with routing.enabled the classify seat DOES fire and
+    the difficulty_classified event rides (the emit was unwitnessed
+    suite-wide — deleting orchestrator's emit line kept every test green).
+    Same cascade-off shape as the disabled twin, so the two differ in
+    exactly the flag under test."""
+    import json
+
+    from capybase.orchestrator import Orchestrator
+    from tests.test_orchestrator import CyclingClient
+    from capybase.resolution_engine import ResolutionEngine
+
+    repo = conflicted_repo["repo"]
+    payload = json.dumps(
+        {"resolved_text": "    return 'hi' + 'howdy'", "explanation": "m"}
+    )
+    cfg = _cascade_off_cfg()
+    cfg.routing.enabled = True
+    engine = ResolutionEngine(cfg.model, client=CyclingClient([payload]))
+    orch = Orchestrator(
+        cfg, repo=str(repo), resolution_engine=engine,
+        out=lambda *_a, **_k: None,
+    )
+    events = []
+    _orig_emit = orch.journal.emit
+
+    def _spy(evt, payload=None, **kw):
+        events.append((evt, payload or {}))
+        return _orig_emit(evt, payload, **kw)
+
+    orch.journal.emit = _spy
+    result = orch.run()
+    assert not result.escalated, result.reason
+    classified = [p for e, p in events
+                  if e == "difficulty_classified"]
+    assert classified, "routing ON never emitted difficulty_classified"
+    # the payload carries the classifier's full audit shape (this
+    # fixture's unit: both sides changed the same line inside a
+    # function definition → hard band, complex difficulty)
+    c = classified[0]
+    assert c["difficulty"] == "complex" and c["band"] == "hard", c
+    assert any("both sides changed" in r for r in c["reasons"]), c
 
 
 # ---------------------------------------------------------------------------

@@ -580,16 +580,23 @@ def test_the_c_conflict_shadows_s29_377(tmp_path):
             else:
                 os.environ[k] = v
     assert report2.escalated is False
-    import subprocess
-    a = subprocess.run(["git", "-C", str(repo),
-                        "rev-parse", "main^{tree}"],
-                       capture_output=True, text=True,
-                       check=True).stdout
-    b = subprocess.run(["git", "-C", str(repo2),
-                        "rev-parse", "main^{tree}"],
-                       capture_output=True, text=True,
-                       check=True).stdout
-    assert a == b
+    # RR49-03: the parity carrier is the RESOLUTION CONTENT — each
+    # run's rebased candidate tip's TREE in its own isolation scratch
+    # (run_candidate_rebase never touches the user-side main, so the
+    # old main^{tree} comparison read two identical seed trees and a
+    # shadow-enforce regression could not fail it)
+    def _tree(scratch, oid):
+        out = subprocess.run(
+            ["git", "-C", scratch, "rev-parse", f"{oid}^{{tree}}"],
+            capture_output=True, text=True, check=True).stdout.strip()
+        assert out, (scratch, oid)
+        return out
+
+    assert report.candidate_oid and report2.candidate_oid, (
+        report.candidate_oid, report2.candidate_oid)
+    assert _tree(report.scratch_repo,
+                 report.candidate_oid) == _tree(
+        report2.scratch_repo, report2.candidate_oid)
 
 
 def test_the_rust_conflict_declines_named_s29_377(tmp_path):
