@@ -181,10 +181,8 @@ def test_contradictory_conflict_declined_falls_to_model(repo: Path):
     assert not sbcr_events
     # The model WAS called (SBCR declined, source portfolio disabled).
     assert client.calls > 0
-    # No combination_resolved event: SBCR declined before proposing (scope guard).
-    sbcr_events = [e for e in orch.journal.read_events()
-                   if e.event_type == "combination_resolved"]
-    assert not sbcr_events
+    # (RR51-09: the "No combination_resolved event" assert+comment block
+    # appeared twice verbatim above — the duplicate removed.)
     # The accepted candidate came from the model, not SBCR.
     accepted = [e for e in orch.journal.read_events()
                 if e.event_type == "candidate_accepted"]

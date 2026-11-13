@@ -188,9 +188,11 @@ def _cascade_off_cfg():
     cfg.tests.required = False
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
-    # the samples_complex test's own recipe (its :276-283 block): kill
-    # the deterministic pre-LLM layers so the conflict reaches the LLM
-    # path where the classification seat lives
+    # the samples_complex test's own recipe (its :351 block — RR51-09:
+    # the old :276-283 ref pointed at the Orchestrator/spy setup; the
+    # recipe it names lives here): kill the deterministic pre-LLM
+    # layers so the conflict reaches the LLM path where the
+    # classification seat lives
     cfg.features.structural_resolution = False
     cfg.features.combination_search = False
     cfg.future.enable_source_portfolio = False

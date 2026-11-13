@@ -67,6 +67,11 @@ def test_the_corpus_check(tmp_path):
     afile.write_text("x")
     n = check_corpus(afile)
     assert not n["pass"] and "not a directory" in n["error"], n
+    # RR51-09: the ABSENT leg — un-pinned since 394a8da5 (the Phase-2
+    # item delivered the empty and non-dir legs only); a path that
+    # exists NOWHERE gets the absent wording, its own named refusal
+    gone = check_corpus(tmp_path / "never-created-corpus")
+    assert not gone["pass"] and "absent" in gone["error"], gone
 
 
 def test_the_provider_check_refuses_named():

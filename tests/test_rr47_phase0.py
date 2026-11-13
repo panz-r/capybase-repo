@@ -163,8 +163,10 @@ def test_rr47_02_growth_moves_the_row_shas_without_drift():
     assert any("labeled (FELL)" in p for p in
                H._td_problems(old, dict(old, labeled=89)))
 
-    # growth in ONE count excuses the shas (label-only growth moves
-    # labels_sha at flat ds rows — not drift)
+    # growth in a sha's OWN population excuses THAT sha only (RR51-09:
+    # "the shas" was plural-stale under the RR50 per-sha tightening —
+    # label-only growth moves labels_sha at flat ds rows, not drift;
+    # a dataset_sha movement at flat rows still flags, see above/below)
     assert H._td_problems(
         old, dict(old, labeled=95, labels_sha="yyy")) == []
 

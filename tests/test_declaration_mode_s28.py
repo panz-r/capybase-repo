@@ -132,7 +132,11 @@ def test_declaration_mode_fires_under_flag(monkeypatch):
 
 def test_not_declared_class_skips_line_replace_under_flag(monkeypatch):
     """Under the flag a not-declared failure never takes the use-site
-    swap — the whack-a-mole mode (S28-197's core correction)."""
+    swap — the whack-a-mole mode (S28-197's core correction). RR51-09
+    (§5.1): the lone negative leg was fully subsumed (the :392 test
+    asserts it AND more on the identical fixture) and a dead flag-path
+    (nothing fires, kinds == []) passed it — the positive leg is its
+    own teeth now."""
     import capybase.orchestrator as orch_mod
     orch = _orch(flag=True, sides=SIDES)
     monkeypatch.setattr(
@@ -143,6 +147,7 @@ def test_not_declared_class_skips_line_replace_under_flag(monkeypatch):
     kinds = [p.get("kind") for e, p in orch.journal.events
              if e == "symbol_inject_applied"]
     assert "line_replace" not in kinds
+    assert kinds == ["declaration_local"], kinds
 
 
 # ---------------------------------------------------------------------------

@@ -165,7 +165,11 @@ def test_the_ladder_routes_by_the_profile(tmp_path, monkeypatch):
              "old_text": "beta = 2", "new_text": "beta = 20"}]}),
     }
     inner = _Scripted(scripted)
-    client.complete = inner.complete  # the probe sees the scripted asks
+    # (RR51-09 §5.1: a `client.complete = inner.complete` binding here
+    # was DEAD — overwritten by the wrapper below before any call; the
+    # wrapper delegates to inner.complete directly. Removed: the dead
+    # binding invited "restoring" the probe table onto the repair ask,
+    # breaking the probe/repair isolation this test exists to pin.)
     # the repair ask must NOT be answered by the probe table: wrap
     def complete(messages, *, model, temperature, max_tokens,
                  json_mode):

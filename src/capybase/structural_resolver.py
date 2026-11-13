@@ -3416,7 +3416,9 @@ def _try_insertion_union(base: str, current: str, replayed: str) -> str | None:
     # If the output is larger than that, the rule kept extra (deleted) content
     # alongside the new — a sign the entity-splitting made a sub-unit look like
     # pure insertion when the whole conflict had deletions. Decline so the LLM
-    # handles it. (Catches the nlohmann-0020 defect where deleted code was
+    # handles it. (Catches the nlohmann-0020 defect where deleted code
+    # was re-emitted beside the replacements — RR51-09: the
+    # parenthetical never closed, its predicate lost mid-sentence.)
     # Line-explosion guard: if any normalized line appears MORE times in the
     # output than in any side (base/current/replayed), the rule duplicated
     # content beyond what either side contains. This catches cases where

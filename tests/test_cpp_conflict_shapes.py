@@ -173,8 +173,11 @@ def test_convergent_addition_deduplicates_identical_lines():
     )
 
 
-def test_insertion_union_merges_distinct_additions():
-    """Both sides add DIFFERENT lines at the same anchor."""
+def test_entity_disjoint_merges_distinct_additions():
+    """Both sides add DIFFERENT lines at the same anchor. RR51-09: the
+    old name claimed insertion_union while the body (correctly, per
+    RR50-07's probing) pins entity_disjoint — retitled to the rule the
+    asserts name; prose residue, not an inversion."""
     base = "class A {};"
     cur = "class A {};\nvoid foo();"
     rep = "class A {};\nvoid bar();"
@@ -249,7 +252,10 @@ def test_switch_case_returns_are_valid():
 
 
 # ---------------------------------------------------------------------------
-# 8. Silent line drop — token_disjoint guard
+# 8. Silent line drop — the per-line rules' no-drop law
+# (RR51-09: the banner claimed "token_disjoint guard" over a body whose
+# observed rule is disjoint_edits — the same miniature of the inversion
+# the review pass fixed in the test's own NAME)
 # ---------------------------------------------------------------------------
 
 
@@ -345,7 +351,9 @@ def test_mutation_silent_line_drop_rejected():
 
 def test_mutation_duplicate_addition_detected():
     """If both sides add the same declaration, the merge should not produce
-    two copies. convergent_addition or insertion_union should deduplicate."""
+    two copies. RR51-09: the docstring offered "convergent_addition or
+    insertion_union should deduplicate" — the observed rule on this shape
+    is identical_sides (probed, asserted below); the prose now names it."""
     base = "void existing();"
     cur = "void existing();\nvoid added();"
     rep = "void existing();\nvoid added();"
@@ -389,6 +397,19 @@ def test_mutation_wrong_identifier_substitution_blocked():
         assert "inner_ref" in line or "column" in line or "process" in line, (
             f"garbled line: {line!r}"
         )
+    # RR51-09 presence teeth: the legibility loop above cannot catch a
+    # DROPPED line (every line it sees is legible). The observed output
+    # (probed at this head) rides rep's rename and cur's FIRST line:
+    assert "auto inner_ref = make_column(ctx);" in r.text, r.text
+    assert "auto column = make_column_v2(ctx);" in r.text, r.text
+    # ...and LOSES cur's column_ref/process pair entirely — REGISTERED-
+    # OPEN: the statement slicer enumerates NONE of cur's lines 2-3 as
+    # units (probed: parse_file yields no unit for either line), so the
+    # entity rebuild has no channel for them; an enumeration-gap
+    # question for the resolver's next audit, NOT enshrined as intended
+    # semantics. The absence assert below trips when that audit lands,
+    # forcing the re-pin (the count==2 precedent).
+    assert "process(" not in r.text, r.text
 
 
 def test_mutation_resurrected_code_shape_declines():
