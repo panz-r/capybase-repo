@@ -2873,3 +2873,136 @@ def test_rr24_34_none_structural_metadata_survives_all_read_sites():
     deep = u.model_copy(update={
         "structural_metadata": {"deferred_core_depth": 3}})
     assert _deferred_core_depth(deep) == 3
+
+
+def test_rr51_18_statement_insertion_skip_is_journaled_and_declined():
+    """RR51-18: the pure-insertion skip (i1==i2 — no base anchor) was
+    design-documented (the rewrite's drop stands) but never journaled
+    and invisible to every validator. Now: every skip rides the
+    declines channel, and a STATEMENT-GRADE insertion (carries its own
+    `;`, content the semantic side lacks — probed: the mechanical
+    side's statement silently vanished from the accepted merge)
+    declines the whole rule. Terminator-free wraps (the cast-insertion
+    class, clickhouse-0024's precedent — pinned by
+    test_mechanical_reapply_partial_application_mixed_ops) keep the
+    design doctrine."""
+    base = (
+        "void f() {\n"
+        "    assert(x and y);\n"
+        "    char c = get_char();\n"
+        "    cursor++;\n"
+        "    int len = 0;\n"
+        "    buffer[len] = c;\n"
+        "    return c;\n"
+        "}"
+    )
+    # the mechanical side ALSO inserts a small statement (within the
+    # 4-token mechanical op cap; the distinctive callee is absent
+    # from the semantic side)
+    cur = base.replace("return c;", "return ch;") + "\ntelemetry();"
+    rep = (
+        "void f() {\n"
+        "    assert(x and y);\n"
+        "    int byte = read_stream();\n"
+        "    advance_pos();\n"
+        "    int count = byte + 1;\n"
+        "    store(byte, count);\n"
+        "    return c;\n"
+        "}"
+    )
+    declines = []
+    result = _try_mechanical_reapply_merge(base, cur, rep, declines=declines)
+    # the statement-grade insertion declines the rule (the content
+    # would otherwise silently vanish) and the skip is JOURNALED
+    assert result is None, (
+        f"a dropped statement must decline the rule: {result!r}")
+    kinds = [e for e, _p in declines]
+    assert "mechanical_reapply_insertion_skipped" in kinds, declines
+
+
+def test_rr51_18_wrap_insertion_skip_journaled_rule_still_fires():
+    """The wrap class keeps the doctrine: a terminator-free insertion
+    (cast-wrapping content around a surviving anchor) is skipped,
+    journaled, and the rule still fires with its substitutions."""
+    # the mixed_ops shape (clickhouse-0024's precedent): a mechanical
+    # cast-wrap + API rename against a genuine multi-line rewrite —
+    # the counterparty is semantic, so the rule fires
+    base = (
+        "void process(int* cursor) {\n"
+        "    cursor->update(value);\n"
+        "    result = cursor->get();\n"
+        "    cursor->commit());\n"
+        "}\n"
+    )
+    cur = (
+        "void process(int* cursor) {\n"
+        "    cursor->update_safe(value);\n"
+        "    result = static_pointer_cast<Node>(cursor)->get();\n"
+        "    cursor->commit()));\n"
+        "}\n"
+    )
+    rep = (
+        "void process(Iterator it) {\n"
+        "    for (auto& val : it) {\n"
+        "        val.update(value);\n"
+        "        result = val.get();\n"
+        "        val.commit());\n"
+        "    }\n"
+        "}\n"
+    )
+    declines = []
+    result = _try_mechanical_reapply_merge(base, cur, rep, declines=declines)
+    assert result is not None, "the wrap class must keep resolving"
+    assert "Iterator" in result
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               for e, _p in declines), declines
+
+
+def test_rr51_13_python_scope_move_is_not_read_as_unchanged():
+    """RR51-13 (RF-948): _try_partial_disjoint_merge's ladders called
+    one-arg _normalize — in Python a whitespace-only zone change IS a
+    semantic change, but the full collapse read it as "unchanged" and
+    the zone ladder shipped the other side as a one-sided pick (probed:
+    current's dedent of g(a) out of the if silently dropped in a
+    COMPLETE resolution). With lang threaded, both sides' diffs
+    register and the overlap resolves by the rule's DOCUMENTED
+    conservative default (the current side) — never by misreading a
+    side as unchanged."""
+    base = "def f(x):\n    if x:\n        g(a)\n    return a"
+    cur = "def f(x):\n    if x:\n    g(a)\n    return a"      # dedent: scope move
+    rep = "def f(x):\n    if x:\n      g(b)\n    return a"    # re-indent + edit
+    result = _try_partial_disjoint_merge(
+        base, cur, rep, lang="python")
+    assert result is not None
+    text = getattr(result, "text", result)
+    # current's scope move rides; replayed's deeper re-indent does not
+    # silently win as a "one-sided" pick
+    assert "\n    g(a)\n" in text, text
+    assert "g(b)" not in text, text
+
+
+def test_rr51_13_lint_rule_never_takes_the_unchanged_side_in_python():
+    """The lint threading's other half: _try_lint_vs_refactor carried
+    lang but ignored it at its changed-ness compares — an
+    indentation-only Python change classified as lint and the branch
+    returned the UNCHANGED side verbatim (the standing law's exact
+    forbidden outcome). The indent-only guard closes it."""
+    from capybase.structural_resolver import _try_lint_vs_refactor
+    base = "if ready:\n    start()\nstop()"
+    current = "if ready:\n    start()\n        stop()"  # scope move
+    replayed = base                                       # conceded
+    result = _try_lint_vs_refactor(base, current, replayed, lang="python")
+    assert result is None, (
+        f"an indentation-only python change is NOT lint: {result!r}")
+
+
+def test_rr51_13_brace_language_lint_still_fires():
+    """The guard is scoped to indentation-semantic languages: in C++ a
+    whitespace-only change IS lint (indentation is style there) and the
+    rule keeps taking the semantic side verbatim."""
+    from capybase.structural_resolver import _try_lint_vs_refactor
+    base = "int  compute( int  x );"
+    current = "int compute(int x);"          # pure formatting
+    replayed = "long compute(int x) { return 0; }"  # semantic
+    result = _try_lint_vs_refactor(base, current, replayed, lang="cpp")
+    assert result == replayed

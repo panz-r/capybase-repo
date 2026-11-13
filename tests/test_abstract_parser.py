@@ -4270,6 +4270,56 @@ def test_r37_trivial_body_renames_require_substantial_content():
     assert not renames, f"trivial-body stubs falsely paired; got {renames}"
 
 
+def test_rr51_03_one_liner_ident_substitution_pairs():
+    """RR51-03: the one-liner pairing leg's full boundary, pinned at the
+    canonical core. For opener-less one-liners the header/body split
+    folds the WHOLE statement into the header (entity_body_content is
+    EMPTY — probed), so the exact-content leg can never pair a renamed
+    statement; the union then kept both variants. Leg 1b pairs a
+    ONE-IDENTIFIER substitution between substantial (≥
+    _RENAME_SUBSTANTIAL_BODY_MIN normalized chars) single-line bodies —
+    and nothing else: numeric middles, multi-token middles, trivial
+    bodies, and multi-line bodies all decline."""
+    from capybase.adapters.abstract_parser import (
+        StructuralUnit, detect_renames_2way)
+    def mk(name, body):
+        return StructuralUnit(kind="function", name=name, body=body, span=(0, 1),
+                              fingerprint=ap.unit_body_fingerprint(body, lang="cpp"))
+    # THE pairing: one identifier substituted inside an identical scaffold.
+    base = [mk("old_compute", "int limit = old_compute(x);")]
+    side = [mk("new_compute", "int limit = new_compute(x);")]
+    renames, removed = detect_renames_2way(base, side, lang="cpp")
+    assert renames == {("function", "new_compute"): ("function", "old_compute")}, renames
+    assert removed == {("function", "old_compute")}, removed
+    # The definition-grade one-liner the substantial-content gate used to
+    # decline (content ``x`` < 8): identical scaffold, name-only diff, pairs.
+    renames, _ = detect_renames_2way(
+        [mk("alpha", "fn alpha() { x }")], [mk("omega", "fn omega() { x }")],
+        lang="rust")
+    assert ("function", "omega") in renames, renames
+    # Numeric middles are NOT identifiers: no pairing.
+    renames, _ = detect_renames_2way(
+        [mk("f", "int limit = f(1);")], [mk("g", "int limit = g(2);")],
+        lang="cpp")
+    assert not renames, renames
+    # Multi-token middles (x = f / y = g): no pairing.
+    renames, _ = detect_renames_2way(
+        [mk("f", "x = f();")], [mk("g", "y = g();")], lang="cpp")
+    assert not renames, renames
+    # Trivial scaffold (5 normalized chars < 8): the r36/r37 stub law
+    # still holds — substantial bodies only.
+    renames, _ = detect_renames_2way(
+        [mk("f", "f(x);")], [mk("g", "g(x);")], lang="cpp")
+    assert not renames, renames
+    # Multi-line bodies stay on the exact/fuzzy legs: an internal
+    # one-identifier rename inside a multi-line body does NOT pair
+    # here (conservative — the finding's blueprint scopes to one-liners).
+    renames, _ = detect_renames_2way(
+        [mk("a", "int a(void) {\n    old_call();\n}")],
+        [mk("a2", "int a2(void) {\n    new_call();\n}")], lang="cpp")
+    assert not renames, renames
+
+
 # ---------------------------------------------------------------------------
 # Round 38 — orphan decorator over-attribution (Family B)
 # ---------------------------------------------------------------------------

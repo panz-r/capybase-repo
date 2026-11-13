@@ -4487,6 +4487,38 @@ def name_similarity(a: str | None, b: str | None) -> float:
     return _char_ratio(a, b)
 
 
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*\Z")
+
+
+def _single_ident_substitution(a: str, b: str) -> bool:
+    """Do two normalized one-liner bodies differ by exactly ONE identifier
+    substitution (RR51-03)?
+
+    The maximal common prefix and suffix are peeled off; what remains in the
+    middle must be a single identifier on BOTH sides (``[A-Za-z_]\\w*``,
+    different). This is the statement-slicer rename shape: the slicer keys
+    bodyless "functions" on the CALLEE (``int limit = compute();`` → a
+    ``function`` named ``compute``), so a callee rename rewrites exactly one
+    identifier inside an otherwise identical one-line body. Numeric or
+    multi-token middles (``1`` vs ``2``, ``x = f`` vs ``y = g``) decline —
+    a pure identifier rename is the only thing this confirms.
+    """
+    if a == b:
+        return False
+    p = 0
+    m = min(len(a), len(b))
+    while p < m and a[p] == b[p]:
+        p += 1
+    s = 0
+    while s < m - p and a[len(a) - 1 - s] == b[len(b) - 1 - s]:
+        s += 1
+    old_mid, new_mid = a[p: len(a) - s], b[p: len(b) - s]
+    if not old_mid or not new_mid:
+        return False
+    return bool(_IDENTIFIER_RE.match(old_mid)
+                and _IDENTIFIER_RE.match(new_mid))
+
+
 def detect_renames_2way(
     base_units: list,
     side_units: list,
@@ -4625,6 +4657,44 @@ def detect_renames_2way(
                 continue
             _record(e, cand)
             break
+    # 1b) One-liner single-identifier substitution (RR51-03): the statement
+    # slicer's keywordless-signature fallback keys bodyless "functions" on the
+    # CALLEE, and for opener-less one-liners the header/body split folds the
+    # WHOLE statement into the header — entity_body_content is EMPTY, so leg 1
+    # can never pair these and even definition-grade one-liners (``fn f() {
+    # x }`` → content ``x``) fall to _confirms_rename's substantial-body gate.
+    # A rename of such a statement rewrites exactly one identifier inside an
+    # otherwise-identical body: pair it, or the union keeps BOTH variants (the
+    # renamed side's statement as a fresh addition beside the base's — probed:
+    # ``old_compute`` and ``new_compute`` both present, once each).
+    # Scoped to ONE-LINE bodies (multi-line internal renames stay on the
+    # exact/fuzzy legs — conservative, per the finding's blueprint) and gated
+    # on the substantial-body minimum over the full normalized body (the
+    # r36/r37 stub law: trivial bodies never confirm a pairing).
+    base_one_liners: dict = {}
+    for b in base_units:
+        if not b.body or "\n" in b.body.strip():
+            continue
+        b_norm = normalize_body(b.body, lang=lang)
+        if len(b_norm) >= _RENAME_SUBSTANTIAL_BODY_MIN:
+            base_one_liners.setdefault(b.kind, []).append((b, b_norm))
+    for e, _content in candidates:
+        if e.identity in renames or not e.body or "\n" in e.body.strip():
+            continue
+        e_norm = normalize_body(e.body, lang=lang)
+        if len(e_norm) < _RENAME_SUBSTANTIAL_BODY_MIN:
+            continue
+        for cand, c_norm in base_one_liners.get(e.kind, ()):
+            if cand.identity in consumed_base_ids:
+                continue
+            if cand.identity == e.identity:
+                continue
+            # Same old-name-gone law as leg 1 (renamed away, not copied).
+            if cand.name in side_names_by_kind.get(e.kind, set()):
+                continue
+            if _single_ident_substitution(c_norm, e_norm):
+                _record(e, cand)
+                break
     if fuzzy_body_threshold is None:
         return renames, removed
     # 2) Jaccard fallback: a rename that also edited the body — only for

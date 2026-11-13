@@ -94,8 +94,8 @@ def test_rewrite_vs_edit_resolves_via_mechanical_reapply_composition():
     r = resolve_structurally(_unit(base, cur, rep))
     assert r.resolved, "the composition shape resolves"
     assert r.rule == "mechanical_reapply_merge", r.rule
-    # token_disjoint never fires on the line-expansion shape (the old
-    # name's claim — now the explicit negative)
+    # the rule pin itself is the negative for token_disjoint (the old
+    # name's claim — a separate != assert would be subsumed by it)
     # rep's rename rides cur's rewrite, and the rewrite's structure is
     # preserved verbatim
     assert r.text.startswith("column_v2, static_pointer_cast<ITableExpressionNode>"), \
@@ -119,11 +119,17 @@ def test_rewrite_vs_edit_mechanical_reapply_declines():
     assert r.rule != "mechanical_reapply_merge"
     # both sides' content rides (cur's additions, rep's rename)
     assert "int a = 1;" in r.text and "new_func" in r.text
-    # REGISTERED-OPEN (the ledger): entity_disjoint's union emits the
-    # base statement AND rep's renamed variant as separate entities
-    # (the first line duplicated). Pinned as the OBSERVED disposition —
-    # an entity-identity fix trips this change-point and updates it:
-    assert r.text.count("result = old_func(x);") == 2, r.text[:80]
+    # RR51-03 landed (re-pinned AGAIN — the second anticipated move):
+    # RR51-01/02 first took this from the REGISTERED-OPEN count==2
+    # framing duplicate to count==1 (old name kept beside the new) —
+    # but that was still the RR51-03 both-variants change-point, the
+    # callee-keyed pseudo-entities unpaired (probed: old_func once AND
+    # new_func once). One-liner single-identifier-substitution pairing
+    # now composes the rename: the renamed statement rides as rep's
+    # change UNDER THE NEW NAME — old_func GONE (renamed away, not
+    # kept beside), cur's four additions intact.
+    assert r.text.count("result = old_func(x);") == 0, r.text[:80]
+    assert r.text.count("result = new_func(x);") == 1, r.text[:80]
 
 
 # ---------------------------------------------------------------------------
@@ -247,9 +253,14 @@ def test_switch_case_returns_are_valid():
 # ---------------------------------------------------------------------------
 
 
-def test_token_disjoint_does_not_drop_base_lines():
-    """token_disjoint should not silently drop base lines that neither side
-    deleted. This is the clickhouse-0024 defect pattern."""
+def test_per_line_edits_do_not_drop_base_lines():
+    """RR50 review pass (retitled from
+    test_token_disjoint_does_not_drop_base_lines — the name claimed the
+    token_disjoint law while the observed rule on this shape is
+    disjoint_edits, the exact name/body inversion class RR50-07 named,
+    regrown in the repair): whichever per-line rule takes the shape
+    must not silently drop base lines neither side deleted — the
+    clickhouse-0024 defect pattern."""
     base = "line1\nline2\nline3"
     cur = "line1\nline2_edited\nline3"
     rep = "line1\nline2\nline3_edited"
@@ -394,3 +405,148 @@ def test_mutation_resurrected_code_shape_declines():
         f"the deletion-vs-keep-and-extend shape must decline (never a "
         f"deleted∪kept resurrection), got rule={r.rule!r}")
     assert not r.text
+
+
+# ---------------------------------------------------------------------------
+# RR51-01 / RR51-02 / RR51-10 — the entity-merge repair pins (probed
+# shapes from REVIEW-REPORT-39; the walk + framing fixes verified here
+# through the production entry)
+# ---------------------------------------------------------------------------
+
+_LOAD = (
+    "int load_data(int handle) {\n"
+    "    int total = 0;\n"
+    "    total += handle * 2;\n"
+    "    return total;\n"
+    "}")
+_FETCH = _LOAD.replace("load_data", "fetch_data")
+_ADDED = "int added_b(void) {\n    return 2;\n}"
+
+
+def test_rr51_01_a_one_sided_rep_rename_rides():
+    """RR51-01: the renamed-away path's or-preference preferred cur's
+    OLD-NAME keeper under a one-sided REP rename, and the additions
+    loop then skipped rep's renamed entity as "already emitted" — the
+    rename silently dropped in a compiling candidate (probed: no
+    fetch_data anywhere). The fix consults rep's canonical entry first
+    when only rep renamed; the rename now rides and the old name is
+    GONE (renamed away, not kept beside the new)."""
+    r = resolve_structurally(_unit(_LOAD, _LOAD + "\n" + _ADDED, _FETCH))
+    assert r.resolved and r.rule == "entity_disjoint", r.rule
+    assert "fetch_data" in r.text, r.text
+    assert "load_data" not in r.text, r.text
+    # cur's addition rides exactly once (the framing fix below)
+    assert r.text.count("int added_b") == 1, r.text
+
+
+def test_rr51_01_mirror_cur_rename_survives():
+    """The directional control (probed at HEAD pre-fix): a cur-side
+    rename routes through one_sided_change (rep's touched set is
+    empty) and the rename always survived — the drop was rep-only."""
+    r = resolve_structurally(_unit(_LOAD, _FETCH + "\n" + _ADDED, _LOAD))
+    assert r.resolved and r.rule == "one_sided_change", r.rule
+    assert "fetch_data" in r.text and "added_b" in r.text
+
+
+def test_rr51_02_no_first_line_duplication_on_plain_additions():
+    """RR51-02: on the metadata-free statement-block path the RR-N-22
+    framing check degenerated (enc_text IS cur's text, so the header
+    line trivially sits in the union of all sides' lines) and the
+    rebuild prepended a copy of the first statement — probed
+    count('x = f();') == 2 with NO rename anywhere. The shared-preamble
+    guard kills the framing emission when the first line is itself an
+    enumerated entity body: count == 1 now."""
+    r = resolve_structurally(_unit(
+        "x = f();", "x = f();\ny = g();", "x = f();\nz = h();"))
+    assert r.resolved and r.rule == "entity_disjoint", r.rule
+    assert r.text.count("x = f();") == 1, r.text
+    assert "y = g();" in r.text and "z = h();" in r.text
+
+
+def test_rr51_10_the_second_caller_no_duplication_under_refactoring_aware():
+    """RR51-10: _try_refactoring_aware_merge shares the degenerate
+    preamble — a rename-vs-modify partition on statement blocks
+    (multi-line statements clear the ≥8-char rename gate) routed into
+    refactoring_aware_merge with the complete first statement
+    DUPLICATED (probed count==2 both directions, flipped by a
+    whitespace-only churn). The shared-preamble guard covers both
+    rebuild callers: this exact churn shape now composes both sides'
+    edits with count == 1."""
+    base = "a = f();\nb = g(\n    argument_value);"
+    cur = "a = f();\nb = h(\n    argument_value); "    # cur renames g->h
+    rep = "a = f();\nb = g( \n    argument_value_v2);"  # modify + churn
+    r = resolve_structurally(_unit(base, cur, rep))
+    assert r.resolved and r.rule == "refactoring_aware_merge", r.rule
+    assert r.text.count("a = f();") == 1, r.text
+    # both sides' edits composed: the rename AND the argument change
+    assert "b = h(" in r.text and "argument_value_v2" in r.text, r.text
+
+
+def test_rr51_10_control_no_churn_routes_disjoint_edits():
+    """The routing control (probed): without the whitespace churn the
+    same shape resolves via disjoint_edits correctly — the churn alone
+    flipped routing into the (formerly duplicated) refactoring_aware
+    path; both routes must now produce the same unduplicated merge."""
+    base = "a = f();\nb = g(\n    argument_value);"
+    r = resolve_structurally(_unit(
+        base,
+        "a = f();\nb = h(\n    argument_value);",
+        "a = f();\nb = g(\n    argument_value_v2);"))
+    assert r.resolved and r.rule == "disjoint_edits", r.rule
+    assert r.text.count("a = f();") == 1, r.text
+    assert "b = h(" in r.text and "argument_value_v2" in r.text
+
+
+# ---------------------------------------------------------------------------
+# RR51-03 — callee-keyed pseudo-entities: one-liner statement renames
+# pair (single-identifier substitution) instead of keeping BOTH variants
+# ---------------------------------------------------------------------------
+
+def test_rr51_03_statement_callee_rename_composes():
+    """RR51-03: the statement slicer's keywordless-signature fallback
+    keys bodyless "functions" on the CALLEE (probed: ``int limit =
+    old_compute(x);`` parses as function 'old_compute'), and for
+    opener-less one-liners entity_body_content is EMPTY (the whole
+    statement folds into the header) — so no rename leg could pair the
+    renamed statement: the union kept BOTH variants (probed at HEAD:
+    old_compute once AND new_compute once). Leg 1b pairs the
+    single-identifier substitution: the rename COMPOSES — new name
+    once, old name GONE, cur's addition rides."""
+    r = resolve_structurally(_unit(
+        "int limit = old_compute(x);",
+        "int limit = old_compute(x);\nint extra = 1;",
+        "int limit = new_compute(x);"))
+    assert r.resolved, r.rule
+    assert r.text.count("int limit = new_compute(x);") == 1, r.text
+    assert "old_compute" not in r.text, r.text
+    assert "int extra = 1;" in r.text, r.text
+
+
+def test_rr51_03_mirror_cur_rename_composes():
+    """The directional mirror (probed): cur renaming the callee routed
+    one_sided_change pre-fix (the pairing didn't exist; rep untouched)
+    and also kept both variants. The pairing pulls the shape into
+    entity_disjoint with the same composed law — the routing may move,
+    the OUTPUT law may not: new once, old gone, rep's addition rides."""
+    r = resolve_structurally(_unit(
+        "int limit = old_compute(x);",
+        "int limit = new_compute(x);",
+        "int limit = old_compute(x);\nint extra = 1;"))
+    assert r.resolved, r.rule
+    assert r.text.count("int limit = new_compute(x);") == 1, r.text
+    assert "old_compute" not in r.text, r.text
+    assert "int extra = 1;" in r.text, r.text
+
+
+def test_rr51_03_unrelated_statements_do_not_pair():
+    """The discriminator's negative (probed at HEAD and pinned): two
+    statements differing by MORE than one identifier (``x = f();`` vs
+    ``y = g();`` — the middles are the multi-token ``x = f`` /
+    ``y = g``) never pair; both sides' additions stay additions. This
+    is the RR51-02 shape's guard leg: the plain-additions merge rides
+    every statement once, no rename pulled out of thin air."""
+    r = resolve_structurally(_unit(
+        "x = f();", "x = f();\ny = g();", "x = f();\nz = h();"))
+    assert r.resolved, r.rule
+    assert r.text.count("x = f();") == 1, r.text
+    assert r.text.count("y = g();") == 1 and r.text.count("z = h();") == 1, r.text

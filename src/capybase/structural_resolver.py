@@ -303,10 +303,28 @@ def _try_lint_vs_refactor(
     # normalization) AND the change is purely cosmetic (lint normalization).
     # A side identical to base is NOT lint — it's just unchanged, and
     # one_sided_change handles it.
-    cur_changed = _normalize(current) != _normalize(base)
-    rep_changed = _normalize(replayed) != _normalize(base)
-    cur_is_lint = cur_changed and _lint_match(cur_n)
-    rep_is_lint = rep_changed and _lint_match(rep_n)
+    # RR51-13 (RF-948): the rule already CARRIES lang — thread it into
+    # the changed-ness compares too (the one-arg full collapse reads a
+    # Python scope move as "unchanged", and the lint branch would then
+    # take the other side verbatim, silently dropping it)
+    cur_changed = _normalize(current, lang) != _normalize(base, lang)
+    rep_changed = _normalize(replayed, lang) != _normalize(base, lang)
+    # RR51-13 (the lint threading's other half): in an
+    # indentation-semantic language an INDENTATION-ONLY delta is a
+    # scope change, not lint — without this guard the lint branch took
+    # the other side verbatim and silently dropped it (the standing
+    # one_sided_change-respects-python-indentation law)
+    def _indent_only(side: str) -> bool:
+        if (lang or "").strip().lower() not in _INDENTATION_SEMANTIC:
+            return False
+        return "".join(
+            ln.lstrip() for ln in side.split("\n")
+        ) == "".join(ln.lstrip() for ln in base.split("\n"))
+
+    cur_is_lint = (cur_changed and _lint_match(cur_n)
+                   and not _indent_only(current))
+    rep_is_lint = (rep_changed and _lint_match(rep_n)
+                   and not _indent_only(replayed))
     if cur_is_lint and not rep_is_lint:
         return replayed  # current is purely lint → take the refactor
     if rep_is_lint and not cur_is_lint:
@@ -647,7 +665,8 @@ def _resolve_structurally_core(
         # Also gated by the shape router — mechanical_reapply is unsafe on
         # rewrite_vs_edit (the substitution anchors may not survive the rewrite).
         if _shape != "rewrite_vs_edit":
-            merged = _try_mechanical_reapply_merge(base, current, replayed)
+            merged = _try_mechanical_reapply_merge(
+                base, current, replayed, declines=declines)
             if merged is not None:
                 return StructuralResolution(rule="mechanical_reapply_merge", text=merged)
 
@@ -744,7 +763,9 @@ def _resolve_structurally_core(
         # decomposition has stopped paying for itself (and misaligned shapes
         # can fixpoint) — decline and let the portfolio/SBCR/LLM finish.
         if _deferred_core_depth(unit) < 2:
-            merged = _try_partial_disjoint_merge(base, current, replayed)
+            merged = _try_partial_disjoint_merge(
+                base, current, replayed,
+                lang=getattr(unit, "language", None))
             if merged is not None:
                 if isinstance(merged, StructuralResolution):
                     # The deferred-core path returns a StructuralResolution directly
@@ -1795,6 +1816,7 @@ def _is_mechanical_side(
 
 def _try_mechanical_reapply_merge(
     base: str, current: str, replayed: str,
+    declines: "list | None" = None,
 ) -> str | None:
     """Merge a wholesale rewrite with a set of small mechanical substitutions.
 
@@ -1887,6 +1909,32 @@ def _try_mechanical_reapply_merge(
     # entries stay valid.
     for i1, i2, repl in sorted(mech_ops, key=lambda op: -op[0]):
         if i1 == i2:
+            # RR51-18: the pure-insertion skip is design-documented
+            # (the rewrite's decision to drop that content stands —
+            # clickhouse-0024's cast-insertion precedent) but was
+            # never journaled and is invisible to every validator
+            # (intent_coverage is entity-granular; a dropped statement
+            # changes no entity and adds no word token). Journal every
+            # skip on the declines channel. DECLINE the whole rule
+            # only for STATEMENT-GRADE insertions: a skipped insertion
+            # that carries its own terminator (`;` — a complete
+            # construct, probed: the mechanical side's statement
+            # silently vanished) whose word content the semantic side
+            # lacks. Terminator-free wraps (the cast-insertion class)
+            # keep the design doctrine — the rewrite's drop stands.
+            if declines is not None:
+                declines.append((
+                    "mechanical_reapply_insertion_skipped",
+                    {"inserted": "".join(repl)[:80]}))
+            if (
+                any(";" in _t for _t in repl)
+                and any(
+                    _t for _t in repl
+                    if re.search(r"\w", _t)
+                    and not _t.lstrip().startswith(("//", "/*", "*", "#"))
+                    and _t not in sem_toks)
+            ):
+                return None
             continue  # pure insertion — no base anchor to scope to
         sem_pos = [_pos_map.get(_i) for _i in range(i1, i2)]
         if any(_p is None for _p in sem_pos):
@@ -2214,8 +2262,18 @@ def _count_subsequence(haystack: list[str], needle: list[str]) -> int:
 PARTIAL_DISJOINT_MAX_OVERLAP = 5
 
 
-def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str | None:
+def _try_partial_disjoint_merge(
+    base: str, current: str, replayed: str,
+    lang: "str | None" = None,
+) -> str | None:
     """Resolve a conflict with a small overlap core + disjoint tails.
+
+    RR51-13 (RF-948): ``lang`` threads into EVERY _normalize call the
+    ladders make — the one-arg form collapses leading whitespace, so in
+    an indentation-semantic language a scope-moving side read as
+    "unchanged" and the zone ladder shipped the other side as a
+    one-sided pick (probed: a Python dedent silently dropped in a
+    complete resolution). Mirrors the threading rules 2/3 already do.
 
     Fires when ``token_disjoint`` declined because both sides changed the same
     1-3 base lines (e.g. both modified a function signature), but the rest of
@@ -2343,8 +2401,8 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
     # neither changed). Use the same _normalize comparison as one_sided_change.
     def _resolve_zone(
             base_z: str, cur_z: str, rep_z: str) -> "str | None":
-        cur_diff = _normalize(cur_z) != _normalize(base_z)
-        rep_diff = _normalize(rep_z) != _normalize(base_z)
+        cur_diff = _normalize(cur_z, lang) != _normalize(base_z, lang)
+        rep_diff = _normalize(rep_z, lang) != _normalize(base_z, lang)
         if cur_diff and not rep_diff:
             return cur_z
         if rep_diff and not cur_diff:
@@ -2368,11 +2426,11 @@ def _try_partial_disjoint_merge(base: str, current: str, replayed: str) -> str |
         return None
 
     # Overlap core: try concession logic first (normalize-based).
-    if _normalize(core_cur) == _normalize(core_base):
+    if _normalize(core_cur, lang) == _normalize(core_base, lang):
         core_resolved = core_rep  # current conceded → take replayed
-    elif _normalize(core_rep) == _normalize(core_base):
+    elif _normalize(core_rep, lang) == _normalize(core_base, lang):
         core_resolved = core_cur  # replayed conceded → take current
-    elif _normalize(core_cur) == _normalize(core_rep):
+    elif _normalize(core_cur, lang) == _normalize(core_rep, lang):
         core_resolved = core_cur  # agreed → take either
     else:
         # Concession logic failed. Try zealous_merge on the core — it handles
@@ -3056,7 +3114,10 @@ def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
             return None
     if not current.strip() or not replayed.strip():
         return None
-    if _normalize(current) == _normalize(replayed):
+    # RR51-13 (RF-948): language-threaded — a Python scope-only
+    # difference between the sides is NOT identity (the one-arg full
+    # collapse read it as such)
+    if _normalize(current, lang) == _normalize(replayed, lang):
         return None  # identical_sides handles this
 
     # Recognize the dependency-version shape and extract the version literal
@@ -4797,6 +4858,34 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     cur_renames, cur_removed = _detect_renames(cur_ents, base_ents, lang)
     rep_renames, rep_removed = _detect_renames(rep_ents, base_ents, lang)
 
+    if (emit_header or emit_trailer) and not meta.get("enclosing_node_text"):
+        # RR51-02 + RR51-10 (RF-947, the shared-caller fix): on the
+        # metadata-free path enc_text IS current's own text, so the
+        # RR-N-22 membership tests above are trivially satisfied —
+        # the header line sits in the union because the union
+        # CONTAINS current. Framing re-emission is legitimate here
+        # only when the first line is REAL container framing; when it
+        # is itself an enumerated entity body's first line (the
+        # statement-block case — every side line is a statement),
+        # re-emitting it duplicates the first statement ahead of the
+        # merged bodies. The TRAILER is equally degenerate on this
+        # path: _container_trailer's scan skips the last line
+        # (assuming a container close), so on a statement block it
+        # matches an interior entity's close and swallows every line
+        # after it as "trailer" (probed: cur's trailing ADDITION
+        # re-emitted whole). Probed through BOTH rebuild callers
+        # (entity_disjoint and refactoring_aware_merge share this
+        # preamble and its ctx flags); the bare-function and
+        # field-decl firsts already flatten inside
+        # _rebuild_container — this guard covers the plain-statement
+        # firsts those guards miss.
+        if any(
+            (e.body or "").split("\n", 1)[0] == _header_line
+            for e in (*base_ents, *cur_ents, *rep_ents)
+        ):
+            emit_header = False
+            emit_trailer = False
+
     return _EntityMergeCtx(
         enc_text=enc_text,
         lang=lang,
@@ -5003,7 +5092,23 @@ def _try_entity_disjoint(unit: ConflictUnit,
         if ident in all_removed:
             # Emit the renamed version (whichever side renamed it); mark seen so
             # the side's copy isn't appended again as an "addition".
-            renamed = cur_by_canon.get(ident) or rep_by_canon.get(ident)
+            # RR51-01: prefer the side that RENAMED. The old
+            # `cur_by_canon.get(ident) or rep_by_canon.get(ident)`
+            # preferred cur's canonical entry whenever it exists —
+            # under a one-sided REP rename (cur keeps the entity under
+            # the old name) cur's entry IS the old-name keeper, so the
+            # walk emitted the old name and rep's renamed entity was
+            # skipped below as "already emitted" when it never was:
+            # the rename silently dropped in a compiling,
+            # duplicate-check-passing candidate (probed end-to-end).
+            # The or-preference is only correct for AGREED renames,
+            # where both canonical entries are the same new-name
+            # entity; for cur-only renames the cur-first preference
+            # was already right.
+            if ident in rep_new_by_base and ident not in cur_new_by_base:
+                renamed = rep_by_canon.get(ident)
+            else:
+                renamed = cur_by_canon.get(ident) or rep_by_canon.get(ident)
             if renamed is not None:
                 merged_ids.append(renamed)
                 seen.add(ident)
