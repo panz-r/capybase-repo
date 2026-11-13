@@ -83,7 +83,7 @@ Run it yourself:
 | Component | File | Change |
 |---|---|---|
 | **Config / modes** | `src/capybase/config.py` | `jury_mode: Literal["off","shadow","enforce"]`, `enable_jury_code_reopen`, `jury_comment_cegis_budget`, `jury_eligible_languages`, version stamps; `effective_jury_mode()` (back-compat: `enable_shadow_jury=true` → shadow). |
-| **Orchestrator** | `src/capybase/orchestrator.py` | `_run_jury` generalizes `_run_shadow_jury` to all modes; `_apply_jury_enforcement` converts the 4 typed routes to side effects; `_jury_driven_comment_reloop` (bounded counterexample re-loop); `_write_jury_review_bundle`; `jury_enforce_decision` artifact + event. Jury runs AFTER deterministic gates + comment reconciliation + fingerprint check. |
+| **Orchestrator** | `src/capybase/jury_pipeline.py` *(RR51-17/JY-2: these methods live in jury_pipeline.py — :536/:268/:510 — mixed into Orchestrator as `JuryPipelineMixin` (orchestrator.py:79-81); the table's original `orchestrator.py` attribution had drifted)* | `_run_jury` generalizes `_run_shadow_jury` to all modes; `_apply_jury_enforcement` converts the 4 typed routes to side effects; `_jury_driven_comment_reloop` (bounded counterexample re-loop); `_write_jury_review_bundle`; `jury_enforce_decision` artifact + event. Jury runs AFTER deterministic gates + comment reconciliation + fingerprint check. |
 | **Flight recorder** | `src/capybase/journal.py` (via orchestrator) | Full `decision_record` persisted as `jury_enforce_decision` artifact (reconstructable without the model); `jury_shadow_completed` carries `mode`. |
 | **Live harness** | `scripts/live_eval_realworld.py` | `CAPYBASE_JURY_MODE={off,shadow,enforce}`; `CAPYBASE_SHADOW_JURY=1` back-compat → shadow; `CAPYBASE_JURY_CODE_REOPEN`. |
 | **Canary config** | `capybase.toml` | `[future] jury_*` runtime knobs + full `[jury]` machine-readable spec. |
@@ -217,6 +217,14 @@ enforce pipeline end-to-end against a real small model.
 
 The exact machine-readable canary config lives in `capybase.toml`. Runtime
 knobs in `[future]`; the full spec in `[jury]`. Highlights:
+
+> **RR51-16: the `[jury]` section below is GHOST CONFIG — it never existed
+> in the shipped template and has no backing fields in the config model**
+> (removed as documented at `tests/test_config_template_sync.py:3-11`;
+> pydantic's `extra='ignore'` silently swallows any `[jury]` block an
+> operator adds per this spec, so nothing below is config-enforced). The
+> `[future]` knobs ARE real and current. The `[jury]` block is retained
+> below as era text only.
 
 ```toml
 [future]

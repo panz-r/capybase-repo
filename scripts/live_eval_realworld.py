@@ -6769,7 +6769,9 @@ def main():
         cases = [c for c in cases if c.id not in _bad]
     if dropped:
         print("!" * 72)
-        print(f"!! SUBSET RUN: the 48K size guard DROPPED {len(dropped)} cases"
+        # RR51-14: the 1M fact (the 48K era number was stale — the guard
+        # was re-baselined to 1M chars by S28-99, see the size-guard seat)
+        print(f"!! SUBSET RUN: the 1M size guard DROPPED {len(dropped)} cases"
               f" (lang={args.lang or 'all'}) — this run is INCOMPLETE for the corpus")
         print("!! Full-corpus runs must launch with: env CAPYBASE_SKIP_SIZE_GUARD=1 ...")
         print("!! (Incident 2026-08-23: shard-4 first launch ran 80/167 this way,"

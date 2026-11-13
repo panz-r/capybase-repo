@@ -76,6 +76,8 @@ alignment.
    defeats the purpose; too little causes wrong resolutions. The
    `_resolve_deferred_core` function already includes ±5 lines of
    context — is that enough for larger cores?
+   *(RR51-17/MC-1 correction: production is ±3 — orchestrator.py's
+   "±3 lines of resolved tail context", slices at :2357-2359 — not ±5.)*
 
 3. **Interaction with entity splitting.** Entity splitting already
    subdivides conflicts at function boundaries. The mini-conflict pass

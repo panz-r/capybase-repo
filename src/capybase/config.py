@@ -732,8 +732,10 @@ class FutureConfig(BaseModel):
     # on an oversized file spans multiple top-level entities (functions, structs,
     # globals), split it into one sub-conflict per entity. Each sub-unit becomes
     # a small, self-contained prompt that fits the model window, where the whole-
-    # file prompt would blow it (98/133 sqlite cases are rejected today by the
-    # 48K-char guard for exactly this reason). The sub-spans partition the parent
+    # file prompt would blow it (98/133 sqlite cases sat over the 48K-char
+    # guard at design time for exactly this reason — the guard was later
+    # re-baselined to 1M by S28-99; splitting stays on for the in-window
+    # fit it buys). The sub-spans partition the parent
     # marker_span exactly, so the existing multi-hunk splice layer reassembles
     # them with no change. Sibling resolutions are fed forward one-way into each
     # later sub-unit's prompt. Splitting happens at unit construction (extractor),

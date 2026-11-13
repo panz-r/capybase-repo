@@ -9,6 +9,11 @@ sqlite corpus** rather than the abstract patterns in the ordered feedback.
 **The goal of this work is to remove the eval's 48K-char size guard
 entirely.** Today the harness rejects any case whose `marker_original`
 exceeds 48K chars as `OVERSIZED` — those cases never reach the orchestrator.
+> **RR51-14 supersession (era text above retained):** this goal LANDED — the
+> guard was re-baselined to 1M chars with a lockfile exemption (S28-99,
+> `scripts/live_eval_realworld.py:1321-1336`); 48K-1M cases run at
+> corpus-parity (48-128K: 90.6% ... 512K-1M: 80.0%) and only >1M is
+> rejected.
 That guard exists because the current prompt path sends the *whole file* to
 the model. Entity-boundary splitting is the mechanism that lets every case
 fit the model window, which is what makes removing the guard safe.
@@ -309,6 +314,13 @@ delivers the feedback's architectural intent.
 All behind `config.future.enable_entity_splitting` (default **off** until
 validated against the eval).
 
+> **RR51-15 supersession (era text above retained):** the master flag was
+> REMOVED after validation — entity splitting is always-on and ADAPTIVE now;
+> there is no on/off switch and it cannot be A/B'd
+> (`src/capybase/config.py:742-747`: "Always-on and ADAPTIVE ... no master
+> on/off flag"). `entity_split_min_lines` is real and current; the other
+> listed fields below are era text — see the per-field notes.
+
 1. **`conflict_extractor.py`** ✅ — `_split_units` (instance method) wired into
    `extract_file_units` after marker extraction; `_split_unit_at_entities`
    (module function) does the work: parses each side in isolation, dispatches
@@ -322,6 +334,11 @@ validated against the eval).
    - `entity_split_min_lines: int = 40`,
    - `entity_split_min_sub_lines: int = 8`,
    - `entity_split_src_max_tokens: int = 300`.
+     *(RR51-17/OV-3: this FIELD never shipped — zero grep hits. The ~300 cap
+     is real but lives as `resolution_engine.py`'s
+     `_sibling_resolutions_block(unit, *, max_tokens: int = 300)`
+     parameter, never overridden at its sole call site; it is not tunable
+     via config.)*
    `ConflictExtractor.__init__` now takes `future_config=`; the orchestrator
    passes `config.future`.
 
