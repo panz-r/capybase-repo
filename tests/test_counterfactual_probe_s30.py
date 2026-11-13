@@ -121,7 +121,12 @@ def test_unchanged_when_the_alternative_leaves_the_failure_alone(
         #                                 # WHOLE-FILE buffer)
     assert out.outcome == UNCHANGED
     assert "structurally unchanged" in out.reason
-    assert out.charged >= 0.0
+    # RR50-08: the charge is REAL and bounded — the old `>= 0.0` let a
+    # broken charge path (free speculative replays) pass at 0.0; the
+    # probe's replay is real git work (probed ~0.011s on this fixture),
+    # so the charge must be strictly positive and wall-time plausible
+    # (the generous ceiling only catches a stuck-clock / bogus unit)
+    assert 0.0 < out.charged < 60.0, out.charged
     kinds = [e.kind for e in j.events()]
     assert kinds == [BRANCH_ATTEMPTED, DISCARDED]
 

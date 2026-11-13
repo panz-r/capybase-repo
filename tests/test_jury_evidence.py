@@ -234,8 +234,15 @@ def test_rr17_54_a_bare_anchor_names_itself_in_the_ids():
     'SIG:' (the duplicate-id check's false human_review, the exact
     shape the dedupe comment exists to prevent)."""
     import sys
-    sys.path.insert(0, "tests")
-    from test_jury_evidence import _ledger
+    from pathlib import Path as _P
+    # RR50-09: absolute (cwd-relative breaks any non-root invocation)
+    # and RESTORED after the import (the r30f1 review-pass shape)
+    _here = str(_P(__file__).resolve().parent)
+    sys.path.insert(0, _here)
+    try:
+        from test_jury_evidence import _ledger
+    finally:
+        sys.path.remove(_here)
     claim = Claim(claim_id="LC1.1", lineage_id="LC1", text="Retries")
     led = _ledger("LC1", "compute", [("base", "// x")])
     packet = build_evidence_packet(

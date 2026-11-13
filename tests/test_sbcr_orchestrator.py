@@ -5,9 +5,13 @@ Proves the safety contract end-to-end:
 1. A both-sides-add conflict (where the structural resolver declines) resolves
    via SBCR with NO LLM call — the combination search proposes a valid merge
    that passes whole-file validation.
-2. A genuinely contradictory conflict: SBCR PROPOSES an invalid concatenation,
-   but validation REJECTS it, and the conflict falls through to the model. This
-   is the crux — SBCR is a candidate generator; validation is the decider.
+2. A genuinely contradictory conflict (a modification): SBCR's SCOPE GUARD
+   declines to propose at all — its combination space is unsafe for
+   modifications — and the conflict falls through to the LLM untouched.
+   (RR50-09: the old point-2 claimed a propose→validation-rejects flow this
+   file exercises NOWHERE; the file's real test proves safe-by-SCOPE — the
+   decline happens BEFORE any proposal, so validation is the second net,
+   not the only one.)
 3. When the gate is off, even a resolvable combination hits the model.
 """
 

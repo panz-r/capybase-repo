@@ -231,8 +231,15 @@ def test_rr17_55_absence_credit_is_the_designed_partial_score():
     not evidence. This pin freezes that ordering and the exact
     arithmetic the report challenges."""
     import sys
-    sys.path.insert(0, "tests")
-    from test_policy_strictness import _unit, _cand, _validation
+    from pathlib import Path as _P
+    # RR50-09: absolute (cwd-relative breaks any non-root invocation)
+    # and RESTORED after the import (the r30f1 review-pass shape)
+    _here = str(_P(__file__).resolve().parent)
+    sys.path.insert(0, _here)
+    try:
+        from test_policy_strictness import _unit, _cand, _validation
+    finally:
+        sys.path.remove(_here)
     from capybase.policy_strictness import _deterministic_confidence
 
     u = _unit(current="a = 1\nb = 2", replayed="a = 1\nb = 2")

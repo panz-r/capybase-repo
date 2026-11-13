@@ -12,6 +12,7 @@ perfectly.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 from capybase.adapters.llm_openai import LLMResponse
@@ -192,8 +193,11 @@ def test_stats_script_json(tmp_path):
     import subprocess
     repo = _value_conflict_repo(tmp_path, "r3")
     _run_flagged(repo, FailingClient())
+    # RR50-09: derived paths, not machine-coupled absolutes (the old
+    # /w/capybase/... literals failed loudly on any other checkout)
+    _repo_root = Path(__file__).resolve().parent.parent
     proc = subprocess.run(
-        ["/w/capybase/.venv/bin/python", "/w/capybase/scripts/patch_map_stats.py",
+        [sys.executable, str(_repo_root / "scripts" / "patch_map_stats.py"),
          "--json", str(repo)],
         capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr

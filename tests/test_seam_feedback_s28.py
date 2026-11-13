@@ -75,12 +75,18 @@ def test_fragment_opens_statement():
 # ---------------------------------------------------------------------------
 
 def test_note_off_by_default():
-    re_mod._SEAM_AWARE_ENABLED = False
-    u = _unit()
-    f = SimpleNamespace(message="f.py:3:5: closing parenthesis ')' does not "
-                                "match opening parenthesis '['")
-    assert re_mod._seam_aware_note(u, [f], "x = compute(\n)") == ""
-    re_mod._SEAM_AWARE_ENABLED = True  # restored by the next tests' care
+    # RR50-09: the entry value restored in finally — the old shape left
+    # the gate ARMED at test end with cleanup delegated to whatever
+    # test ran next (a filtered run left the module gate on)
+    _entry = re_mod._SEAM_AWARE_ENABLED
+    try:
+        re_mod._SEAM_AWARE_ENABLED = False
+        u = _unit()
+        f = SimpleNamespace(message="f.py:3:5: closing parenthesis ')' does not "
+                                    "match opening parenthesis '['")
+        assert re_mod._seam_aware_note(u, [f], "x = compute(\n)") == ""
+    finally:
+        re_mod._SEAM_AWARE_ENABLED = _entry
 
 
 def test_string_seam_note_reports_the_opener():
