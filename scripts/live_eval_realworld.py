@@ -113,6 +113,22 @@ from capybase.verification import (  # noqa: E402
 
 TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
 
+
+def _model_involvement_split(total_calls, session_events):
+    """S29-153/T11's split, extracted (RR49-15): comment-involved iff
+    either comment event exists (the pass's SUCCESS emit
+    comment_model_call joined its failure twin); resolution-involved
+    iff any model call happened outside the comment pass — None when
+    the client reports no call count (an unknown, never a verdict)."""
+    comment_calls = sum(
+        1 for e in session_events
+        if getattr(e, "event_type", "") in
+        ("comment_model_call", "comment_model_call_failed"))
+    return (comment_calls > 0,
+            None if total_calls is None
+            else total_calls > comment_calls)
+
+
 # S30-127: THE CORPUS STAMP's module state (set once at startup
 # by init_corpus_stamping; empty until then)
 _CORPUS_STAMP = ""
@@ -5821,16 +5837,12 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # SUCCESS emit (comment_model_call) joined its failure twin, so
         # the journal distinguishes the call sites: comment-involved iff
         # either comment event exists, resolution-involved iff any model
-        # call happened outside them.
-        _comment_calls = sum(
-            1 for e in _session_events
-            if getattr(e, "event_type", "") in
-            ("comment_model_call", "comment_model_call_failed"))
-        res.model_comment_involved = _comment_calls > 0
-        _total_calls = getattr(client, "calls", None)
-        res.model_resolution_involved = (
-            None if _total_calls is None
-            else _total_calls > _comment_calls)
+        # call happened outside them. RR49-15: the computation is
+        # extracted (the pin drove a local copy — a drift in the None
+        # arm or the comparison direction shipped green).
+        res.model_comment_involved, res.model_resolution_involved = \
+            _model_involvement_split(
+                getattr(client, "calls", None), _session_events)
         # C post-hoc compile check must run WHILE the repo tree is on disk (the
         # finally below removes it). python/rust checks operate on the content
         # string alone, so they run after cleanup; the C build needs the tree.

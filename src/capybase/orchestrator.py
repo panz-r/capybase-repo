@@ -22824,6 +22824,46 @@ attach_brief_advisory(prompt, _brief, _window)
         except Exception:  # noqa: BLE001 — publication never blocks resolution
             pass
 
+    def _apply_cap_boundary_accept(self, unit, cand, validation, outcome,
+                                   retry_count, unit_budget):
+        """S28-145's boundary-accept branch, extracted (RR49-14): the
+        outcome mutations, the attempt record, and BOTH journal events
+        — one production helper the cap-boundary seat calls and the pin
+        drives (the old pin hand-re-enacted the branch: it assigned
+        the outcome fields and emitted the events itself, so zero
+        production code ran and the branch could be deleted green)."""
+        outcome.accepted = cand
+        outcome.validation = validation
+        outcome.retry_count = retry_count
+        _cap_blockers = sorted(
+            {getattr(w, "validator", "") for w in (validation.warnings or [])
+             if getattr(w, "validator", "") in _ZB_ADVISORY})
+        outcome.reason = (
+            f"cap boundary: accepted compiling candidate "
+            f"(advisory-only blockers {_cap_blockers}; s28-145)"
+        )
+        self._record_resolution_attempt(
+            outcome, mechanism="llm",
+            decision="accept", reason=outcome.reason,
+        )
+        self.journal.emit(
+            "cap_boundary_accept",
+            {"unit_id": unit.unit_id,
+             "original_cap": unit_budget,
+             "blockers": _cap_blockers},
+            step_index=self.step, path=unit.path,
+            unit_id=unit.unit_id,
+        )
+        self.journal.emit(
+            "candidate_accepted",
+            {"candidate_id": cand.candidate_id,
+             "via": cand.provenance or "plain_llm",
+             "provenance": cand.provenance or ""},
+            step_index=self.step, path=unit.path,
+            unit_id=unit.unit_id,
+        )
+        return outcome
+
     def _resolve_unit_core_inner(
         self, unit: ConflictUnit, *, seed_failures: list | None = None,
         seed_candidate: "CandidateResolution | None" = None,
@@ -24683,37 +24723,13 @@ attach_brief_advisory(prompt, _brief, _window)
                             decision="escalate", reason=outcome.reason,
                         )
                         return outcome
-                    outcome.accepted = cand
-                    outcome.validation = validation
-                    outcome.retry_count = retry_count
-                    _cap_blockers = sorted(
-                        {getattr(w, "validator", "") for w in (validation.warnings or [])
-                         if getattr(w, "validator", "") in _ZB_ADVISORY})
-                    outcome.reason = (
-                        f"cap boundary: accepted compiling candidate "
-                        f"(advisory-only blockers {_cap_blockers}; s28-145)"
-                    )
-                    self._record_resolution_attempt(
-                        outcome, mechanism="llm",
-                        decision="accept", reason=outcome.reason,
-                    )
-                    self.journal.emit(
-                        "cap_boundary_accept",
-                        {"unit_id": unit.unit_id,
-                         "original_cap": _unit_budget,
-                         "blockers": _cap_blockers},
-                        step_index=self.step, path=unit.path,
-                        unit_id=unit.unit_id,
-                    )
-                    self.journal.emit(
-                        "candidate_accepted",
-                        {"candidate_id": cand.candidate_id,
-                         "via": cand.provenance or "plain_llm",
-                         "provenance": cand.provenance or ""},
-                        step_index=self.step, path=unit.path,
-                        unit_id=unit.unit_id,
-                    )
-                    return outcome
+                    # RR49-14: the accept mutations + both events +
+                    # the attempt record live in the extracted helper
+                    # (the pin drives it; production and pin share the
+                    # one copy)
+                    return self._apply_cap_boundary_accept(
+                        unit, cand, validation, outcome,
+                        retry_count, _unit_budget)
                 else:
                     # M10-16: routed — the CEGIS cap class
                     self._stop_decision(

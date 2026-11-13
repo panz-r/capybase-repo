@@ -183,8 +183,12 @@ def test_calibrate_unreachable_returns_one_and_does_not_write(tmp_path: Path):
     # detail ("request failed" — this fixture's reachability shape),
     # not the blanket "endpoint unreachable" that sent operators to
     # debug the network for model-behavior findings.
+    # RR49-11: `and ... not in` — the old `or` admitted the blanket
+    # wording the comment says the law moved away from, so a full
+    # revert passed (the live emission is "request failed: ...")
     _out = out.getvalue().lower()
-    assert "request failed" in _out or "unreachable" in _out
+    assert "request failed" in _out, _out
+    assert "unreachable" not in _out, _out
 
 
 def test_calibrate_never_overwrites_writes_new_unique(tmp_path: Path):

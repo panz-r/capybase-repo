@@ -1,104 +1,110 @@
-"""Failure-path ordering test (sprint-23 cycle A).
+"""Failure-path ordering test (sprint-23 cycle A; RR49-16 rebuilt).
 
-Drives a synthetic conflict through the full failure path and asserts
-that each mechanism fires (or declines) at its designated stage — in
-the correct ORDER. Catches placement bugs at test time (F1's 6 test
-failures, R3's UnboundLocalError) rather than at gate time.
+RR49-16: the old module promised "a synthetic conflict driven through
+the full failure path" but carried a placeholder (a constant asserted
+against itself) and getattr tautologies. The walkthrough below is the
+REAL drive now — both sides syntactically broken, every model
+candidate invalid, the pipeline observed through its own journal. The
+pinned order is the OBSERVED one (the old docstring's 1-10 chain was
+stale narration — the deterministic portfolio precedes the LLM core
+in the current pipeline):
 
-The walkthrough uses a mock orchestrator with instrumented method
-calls, verifying the chain:
-  1. Model resolution (LLM)
-  2. Deterministic repairs (brace/PP/literal/symbol/delimiter)
-  3. Whole-file repair loop
-  4. Cross-unit portfolio
-  5. True-side portfolio
-  6. Wholesale winner floor
-  7. F1 tier-1 (near-one-sided takeover)
-  8. F1 tier-2 (LLM adjudication)
-  9. Micro-CEGIS
-  10. Escalation
+  1. The portfolio's deterministic attempts (combination, exact
+     reuse, raw splice) — all decline, BEFORE any model call
+  2. Model resolution: candidates drawn and rejected
+  3. The whole-file repair loop, with the four deterministic rungs in
+     their fixed order (parameter coherence → hunk substitution →
+     seam delimiter → dup eradication)
+  4. F1 tier-1's trigger check, after the rungs
+  5. The side-takeover rescue probe and decline, after tier-1
+  6. Escalation — the run's outcome
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import subprocess
 
 import pytest
 
 
-class MechanismCallTracker:
-    """Records the order of mechanism invocations."""
-
-    def __init__(self):
-        self.calls: list[str] = []
-        self.mechanisms: dict[str, MagicMock] = {}
-
-    def mock(self, name: str, return_value=None) -> MagicMock:
-        """Create a mock that records its position in the call order."""
-        m = MagicMock(return_value=return_value)
-        m.side_effect = lambda *a, **kw: (
-            self.calls.append(name),
-            return_value,
-        )[1]
-        self.mechanisms[name] = m
-        return m
-
-    def assert_order(self, expected_prefix: list[str]) -> None:
-        """Assert the first N mechanism calls match the expected order."""
-        actual = self.calls[:len(expected_prefix)]
-        assert actual == expected_prefix, (
-            f"Expected mechanism order {expected_prefix}, got {actual}. "
-            f"Full call order: {self.calls}")
-
-
-# The expected order of mechanisms in the failure path.
-# Each mechanism either resolves (stops the chain) or declines (next runs).
-# This test verifies the ORDER, not the resolution — all mechanisms decline.
-EXPECTED_FAILURE_PATH = [
-    "deterministic_repairs",
-    "whole_file_repair",
-    "cross_unit_portfolio",
-    "true_side_portfolio",
-    "wholesale_winner_floor",
-    "f1_tier1",
-    "f1_tier2",
-    "micro_cegis",
-    "escalate",
-]
-
-
-def test_failure_path_order_documented():
-    """The expected ordering is a stable, documented constant."""
-    # This test is a placeholder for the full walkthrough below.
-    # It documents the expected order and verifies it's well-formed.
-    assert len(EXPECTED_FAILURE_PATH) == 9
-    assert EXPECTED_FAILURE_PATH[0] == "deterministic_repairs"
-    assert EXPECTED_FAILURE_PATH[-1] == "escalate"
-    # F1 tier-1 comes after the wholesale floor
-    assert EXPECTED_FAILURE_PATH.index("f1_tier1") > \
-        EXPECTED_FAILURE_PATH.index("wholesale_winner_floor")
-    # F1 tier-2 comes after tier-1
-    assert EXPECTED_FAILURE_PATH.index("f1_tier2") > \
-        EXPECTED_FAILURE_PATH.index("f1_tier1")
-    # Micro-CEGIS comes after both F1 tiers
-    assert EXPECTED_FAILURE_PATH.index("micro_cegis") > \
-        EXPECTED_FAILURE_PATH.index("f1_tier2")
-    # Escalation is always last
-    assert EXPECTED_FAILURE_PATH[-1] == "escalate"
-
-
-def test_f1_smart_conditions_are_type_safe():
-    """F1-smart's four conditions reference valid orchestrator attrs."""
-    # The conditions check: wf_retries, _interactive_pending,
-    # _phase2_model_used — all must exist as orchestrator attributes
-    # (or be safely absent via getattr default)
+def test_failure_path_walkthrough(tmp_path):
+    """The promised walkthrough (RR49-16): a synthetic conflict — both
+    sides syntactically broken so no takeover side can compile, every
+    model candidate invalid — driven through the REAL pipeline; the
+    journal's first-occurrence order pins each mechanism stage against
+    its successor, and the run lands at escalation."""
     from capybase.orchestrator import Orchestrator
-    # These attributes may not exist on a bare instance, but getattr
-    # with defaults must not raise
-    orch = object.__new__(Orchestrator)
-    # wf_retries and wf_budget are local to the repair loop, not attrs
-    # _interactive_pending is checked via getattr (default False)
-    assert getattr(orch, "_interactive_pending", False) is False
-    assert getattr(orch, "_phase2_model_used", False) is False
+    from tests.test_orchestrator import (
+        FakeConsensusEngine, _cand, _self_consistency_config)
+
+    repo = tmp_path / "wf"
+    repo.mkdir()
+
+    def git(*a, check=True):
+        return subprocess.run(
+            ["git", "-C", str(repo)] + list(a),
+            capture_output=True, text=True, check=check)
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (repo / "app.py").write_text("def greet():\n    return 'hello'\n")
+    git("add", "app.py"); git("commit", "-qm", "base")
+    git("branch", "feat"); git("checkout", "-q", "feat")
+    (repo / "app.py").write_text("def greet():\n    return 'howdy'(\n")
+    git("add", "app.py"); git("commit", "-qm", "rep")
+    git("checkout", "-q", "main")
+    (repo / "app.py").write_text("def greet():\n    return 'hi'(\n")
+    git("add", "app.py"); git("commit", "-qm", "up")
+    git("checkout", "-q", "feat")
+    assert git("rebase", "main", check=False).returncode != 0
+
+    engine = FakeConsensusEngine([
+        _cand("    return 'hi'(", cid="a-broken"),
+        _cand("    return 'howdy'(", cid="b-broken"),
+    ])
+    orch = Orchestrator(
+        _self_consistency_config(repo), repo=str(repo),
+        resolution_engine=engine, out=lambda *_a, **_k: None)
+    result = orch.run()
+    assert result.escalated, (
+        "the all-decline chain must land at escalation, got "
+        f"{result.reason}")
+
+    events = [e.event_type for e in orch.journal.read_events()]
+    first = {}
+    for i, e in enumerate(events):
+        first.setdefault(e, i)
+
+    def before(a, b):
+        assert a in first and b in first, (
+            f"stage event missing: {a!r}/{b!r} of {sorted(first)}")
+        assert first[a] < first[b], (a, b, first[a], first[b])
+
+    # 1. the portfolio's deterministic attempts precede the LLM core
+    before("combination_declined", "candidate_generated")
+    before("exact_reuse_skipped", "candidate_generated")
+    before("raw_splice_collision", "candidate_generated")
+    # 2. model resolution: drawn, then every candidate rejected
+    before("candidate_generated", "candidate_rejected")
+    # 3. the whole-file repair loop runs after the LLM core, and the
+    #    four deterministic rungs fire inside it in their fixed order
+    before("candidate_rejected", "whole_file_repair")
+    before("whole_file_repair", "parameter_coherence_repair_skipped")
+    before("parameter_coherence_repair_skipped",
+           "hunk_substitution_declined")
+    before("hunk_substitution_declined", "seam_delimiter_declined")
+    before("seam_delimiter_declined", "dup_eradication_declined")
+    # 4. F1 tier-1's trigger check, after the rungs
+    before("dup_eradication_declined", "f1_tier1_trigger_check")
+    # 5. the side-takeover rescue, after tier-1 (probe then decline —
+    #    neither broken side can compile)
+    before("f1_tier1_trigger_check", "side_takeover_rescue_probe")
+    before("side_takeover_rescue_probe", "side_takeover_rescue_declined")
+    # 6. escalation is the run's outcome (asserted above) — the last
+    #    mechanism event the journal carries precedes it
+    assert events, "the journal recorded no mechanism events"
+
+
 def test_prompt_instrumentation_outside_branches():
     """The prompt_composition event must not reference undefined vars.
 

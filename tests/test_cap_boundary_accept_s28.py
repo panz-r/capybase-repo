@@ -98,25 +98,44 @@ def test_failed_validation_disqualifies():
 # ---------------------------------------------------------------------------
 
 def test_boundary_accept_flow():
+    """RR49-14: driven through the PRODUCTION helper now (the branch
+    extracted to _apply_cap_boundary_accept — the old body
+    hand-assigned the outcome fields and hand-emitted both events, so
+    zero production code ran and the branch could be deleted green).
+    The sibling predicate tests' arrangement, extended through the
+    block's accept: the outcome mutations, the blockers computation,
+    the reason string, the attempt record's accept decision, and both
+    journal events — all from production."""
     orch = _orch()
     v = _validation(warnings=[_warn("both_sides_represented")])
     cand = _cand()
-    outcome = SimpleNamespace(accepted=None, validation=None, retry_count=None,
-                              reason="")
-    orch._record_resolution_attempt = lambda *a, **k: None
-    # the accept branch's essentials, driven the way the block drives them
-    outcome.accepted = cand
-    outcome.validation = v
-    outcome.reason = "cap boundary: accepted compiling candidate"
-    orch.journal.emit("cap_boundary_accept",
-                      {"unit_id": "u1", "original_cap": 1, "blockers":
-                       ["both_sides_represented"]}, step_index=0)
-    orch.journal.emit("candidate_accepted",
-                      {"candidate_id": cand.candidate_id}, step_index=0)
-    events = [e for e, _ in orch.journal.events]
-    assert "cap_boundary_accept" in events
-    assert "candidate_accepted" in events
+    outcome = SimpleNamespace(accepted=None, validation=None,
+                              retry_count=None, reason="")
+    recorded = []
+    orch._record_resolution_attempt = \
+        lambda *a, **k: recorded.append((a, k))
+    ret = orch._apply_cap_boundary_accept(
+        _unit(), cand, v, outcome, retry_count=1, unit_budget=1)
+    assert ret is outcome
     assert outcome.accepted is cand
+    assert outcome.validation is v
+    assert outcome.retry_count == 1
+    # the blockers computed from the validation's advisory warnings
+    assert "both_sides_represented" in outcome.reason, outcome.reason
+    assert outcome.reason.startswith(
+        "cap boundary: accepted compiling candidate"), outcome.reason
+    # the attempt record rides the accept decision
+    assert recorded and recorded[0][1]["decision"] == "accept" and \
+        recorded[0][1]["mechanism"] == "llm", recorded
+    events = dict(orch.journal.events)
+    assert "cap_boundary_accept" in events
+    assert events["cap_boundary_accept"]["blockers"] == \
+        ["both_sides_represented"]
+    assert events["cap_boundary_accept"]["original_cap"] == 1
+    assert "candidate_accepted" in events
+    assert events["candidate_accepted"]["candidate_id"] == \
+        cand.candidate_id
+    assert events["candidate_accepted"]["via"] == "plain_llm"
 
 
 def test_advisory_set_covers_the_screening_shape():

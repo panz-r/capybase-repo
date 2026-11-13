@@ -99,14 +99,16 @@ def test_classify_origin_synthesized():
 
 
 def test_classify_origin_inherited_strengthened():
-    """Adding MUST/NEVER to a source that didn't have it → strengthened."""
-    claim = "MUST never retry authentication failures"
-    src = "Retries transient errors"  # no strengthening keywords
-    result = classify_claim_origin(claim, [src])
-    # Low overlap (different vocab) → likely synthesized; the strengthen
-    # detection only fires at high overlap. This test confirms the function
-    # doesn't crash and returns a valid origin.
-    assert result in CLAIM_ORIGINS
+    """Adding MUST/NEVER to a high-overlap source that didn't have it
+    → strengthened. RR49-12: the fixture now FIRES the tier — the old
+    body was `assert result in CLAIM_ORIGINS`, membership in every
+    verdict the classifier can return (tautological; its own comment
+    conceded "likely synthesized" because the low-overlap fixture
+    could never reach the strengthening check)."""
+    result = classify_claim_origin(
+        "you must lock before calling it twice",
+        ["you lock before calling it twice"])
+    assert result == "inherited_strengthened", result
 
 
 def test_classify_origin_no_sources():
