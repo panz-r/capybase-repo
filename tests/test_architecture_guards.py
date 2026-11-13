@@ -233,9 +233,12 @@ class TestCrossLanguageAlgebra:
     def test_additive_union_same_decision_different_codecs(self):
         """base {A}, current {A,B}, replayed {A,C} → include A,B,C —
         through both a manifest codec and an attribute codec."""
-        from tests.test_manifest_shadow import ManifestArrayCodec
-        from tests.test_attribute_shadow import AttributeCodec
-        from tests.test_import_shadow import ImportCodec
+        # RR51-11 follow-through: the shadow files' test-local replicas
+        # are DELETED (swapped for the production factories) — the
+        # algebra tests ride the production codecs now too.
+        from capybase.manifest_union import _manifest_codec
+        from capybase.attribute_meta_union import _attribute_codec
+        from capybase.import_union import _import_codec
         from capybase.change_accounting import BranchObligation
 
         def _ob(line):
@@ -246,19 +249,19 @@ class TestCrossLanguageAlgebra:
         # Manifest: array union (the codec's applicable shape)
         m_text = 'keywords = ["rust"]\n'
         m_ob = [_ob('keywords = ["async"]')]
-        m_result = self._run(ManifestArrayCodec(), m_text, m_ob)
+        m_result = self._run(_manifest_codec(), m_text, m_ob)
         assert m_result.status.value == "applied"
 
         # Attribute: derive traits union
         a_text = "#[derive(Debug)]\nstruct S {}"
         a_ob = [_ob("#[derive(Clone)]")]
-        a_result = self._run(AttributeCodec(), a_text, a_ob)
+        a_result = self._run(_attribute_codec(), a_text, a_ob)
         assert a_result.status.value == "applied"
 
         # Import: use items union (group format — the codec's cleanest shape)
         i_text = "use std::collections::{HashMap};\nfn main(){}"
         i_ob = [_ob("use std::collections::HashSet;")]
-        i_result = self._run(ImportCodec(), i_text, i_ob)
+        i_result = self._run(_import_codec(), i_text, i_ob)
         assert i_result.status.value == "applied"
 
         # All three: same decision (APPLIED), same outcome kind (PROPOSED)
@@ -268,9 +271,11 @@ class TestCrossLanguageAlgebra:
 
     def test_idempotent_same_decision_all_codecs(self):
         """Already-present items → NOT_APPLICABLE / NOT_APPLICABLE everywhere."""
-        from tests.test_manifest_shadow import ManifestArrayCodec
-        from tests.test_attribute_shadow import AttributeCodec
-        from tests.test_import_shadow import ImportCodec
+        # RR51-11 follow-through: the shadow files' test-local replicas
+        # are DELETED (swapped for the production factories) — the
+        # algebra tests ride the production codecs now too.
+        from capybase.manifest_union import _manifest_codec
+        from capybase.attribute_meta_union import _attribute_codec
         from capybase.change_accounting import BranchObligation
         from capybase.deterministic_model import PrimitiveStatus
 
@@ -279,10 +284,10 @@ class TestCrossLanguageAlgebra:
                 line=line, channel="directive", status="MISSING",
                 side="replayed", operation="added", exclusive=False)
 
-        m = self._run(ManifestArrayCodec(),
+        m = self._run(_manifest_codec(),
                       '[dependencies]\ntokio = "1"\nserde = "1"\n',
                       [_ob('serde = "1"')])
-        a = self._run(AttributeCodec(),
+        a = self._run(_attribute_codec(),
                       "#[derive(Debug, Clone)]\nstruct S {}",
                       [_ob("#[derive(Clone)]")])
 
@@ -291,10 +296,10 @@ class TestCrossLanguageAlgebra:
 
     def test_engine_never_raises_any_codec(self):
         """Every codec + None/empty input → graceful result, no exception."""
-        from tests.test_manifest_shadow import ManifestArrayCodec
-        from tests.test_attribute_shadow import AttributeCodec
+        from capybase.manifest_union import _manifest_codec
+        from capybase.attribute_meta_union import _attribute_codec
 
-        for codec in (ManifestArrayCodec(), AttributeCodec()):
+        for codec in (_manifest_codec(), _attribute_codec()):
             result = self._run(codec, None, [])
             assert result is not None  # graceful, not a crash
 

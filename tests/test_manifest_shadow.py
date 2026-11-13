@@ -12,8 +12,6 @@ path); the universal contract is pinned by test_codec_conformance.py.
 
 from __future__ import annotations
 
-import re
-
 import pytest
 
 from capybase.change_accounting import classify_channel

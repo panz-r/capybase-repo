@@ -28,18 +28,9 @@ def _ob(line: str) -> BranchObligation:
     )
 
 
-#: The lint/attribute kinds that UNION (both sides' items merge).
-_UNIONABLE = {"derive", "allow", "warn"}
-#: Never unioned — opaque or safety-critical.
-_NEVER = {"deny", "forbid", "cfg", "repr", "cfg_attr"}
-
-_BUILTIN_DERIVES = frozenset({
-    "Debug", "Clone", "Copy", "PartialEq", "Eq", "Hash",
-    "Default", "PartialOrd", "Ord",
-})
-
-_ATTR_RE = re.compile(r"#\[(\w+)\(([^)]*)\)\]")
-
+# (RR51-11 review: the deleted AttributeCodec's supporting tables
+# — _UNIONABLE/_NEVER/_BUILTIN_DERIVES/_ATTR_RE — stood here, dead
+# after the swap; removed.)
 
 SHADOW_CASES = [
     ("builtin_derive", "#[derive(Debug, Clone)]\nstruct S { x: u32 }",

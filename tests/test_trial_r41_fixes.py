@@ -1220,39 +1220,46 @@ def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():
     # rest of the session. The entry value is restored in the
     # function-level finally below.
     from capybase import prompt_profile as _pp
+    # RR51-20: set_active_profile(None) is a PROCESS-GLOBAL reset —
+    # conftest's autouse isolation neuters ModelProfile.load but not
+    # this global. The restore covers the mutation's WHOLE span (the
+    # review pass moved it out of the second inner finally: asserts
+    # between the two builds failed without a restore, leaving the
+    # global at None for the rest of the session).
     _entry_profile = _pp._ACTIVE_PROFILE
     _pp.set_active_profile(None)
-    prev = NS(finish_reason="length", failure_kind="truncated",
-              resolved_text="", needs_human=True)
-    unit = NS(structural_metadata={}, unit_id="u", language="c")
-    seen = {}
-
-    def fake_parts(unit, context, *, budget=None, **_kw):
-        seen["budget"] = budget
-        return {"intro": "i", "data": "d", "contract": "c", "rules": "r",
-                "trims": []}
-
-    import capybase.resolution_engine as re_mod
-    orig = re_mod._resolve_prompt_parts
-    re_mod._resolve_prompt_parts = fake_parts
     try:
-        _p, _v, trims = eng.build_attempt_prompt(
-            unit, object(), prev_candidate=prev)
-    finally:
-        re_mod._resolve_prompt_parts = orig
-    assert seen["budget"].total == 4096
-    assert any(t["section"] == "budget" and "halved to 4096t" in t["detail"]
-               for t in trims)
-    # no truncation, no halving
-    seen.clear()
-    try:
+        prev = NS(finish_reason="length", failure_kind="truncated",
+                  resolved_text="", needs_human=True)
+        unit = NS(structural_metadata={}, unit_id="u", language="c")
+        seen = {}
+
+        def fake_parts(unit, context, *, budget=None, **_kw):
+            seen["budget"] = budget
+            return {"intro": "i", "data": "d", "contract": "c",
+                    "rules": "r", "trims": []}
+
+        import capybase.resolution_engine as re_mod
+        orig = re_mod._resolve_prompt_parts
         re_mod._resolve_prompt_parts = fake_parts
-        eng.build_attempt_prompt(unit, object())
+        try:
+            _p, _v, trims = eng.build_attempt_prompt(
+                unit, object(), prev_candidate=prev)
+        finally:
+            re_mod._resolve_prompt_parts = orig
+        assert seen["budget"].total == 4096
+        assert any(t["section"] == "budget" and "halved to 4096t"
+                   in t["detail"] for t in trims)
+        # no truncation, no halving
+        seen.clear()
+        try:
+            re_mod._resolve_prompt_parts = fake_parts
+            eng.build_attempt_prompt(unit, object())
+        finally:
+            re_mod._resolve_prompt_parts = orig
+        assert seen["budget"].total == 8192
     finally:
-        re_mod._resolve_prompt_parts = orig
-        # RR51-20: restore the process-global profile the entry captured
         _pp.set_active_profile(_entry_profile)
-    assert seen["budget"].total == 8192
 
 
 def test_fix12_the_truncation_word_is_the_engine_not_a_self_report():
