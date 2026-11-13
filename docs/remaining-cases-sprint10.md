@@ -220,6 +220,10 @@ single stray braces, not 3 missing closing braces).
 the entity-split sub-units' resolutions don't align structurally. The Phase 2
 whole-file repair tries to re-resolve but the LLM candidate also fails (the
 file is a header, so the header CEGIS cap limits retries to 0).
+*(RR49-10: the "retries to 0" claim in this paragraph is the same stale cap
+as the one the disposition note above corrects — the header retry budget is
+1 since `_unit_retry_budget` landed; retained verbatim as the era's
+diagnosis, superseded by the note.)*
 
 **What would help:**
 - Multi-brace repair (handle >1 missing brace, not just single stray braces)
@@ -275,7 +279,7 @@ immediately with no retry path.
 | TIMEOUT_THROUGHPUT | 2 | Too many units for budget | Needs pattern reuse or parallelism |
 | NEAR_MATCH | 2 | Model ceiling / inherent ambiguity | clickhouse-0024: maybe; 0041: no |
 | REPAIR_FAILURE | 1 | Brace imbalance at splice junction | Maybe (multi-brace repair) |
-| OTHER | 1 | Header CEGIS cap | Maybe (allow 1 retry) |
+| OTHER | 1 | Header CEGIS cap | ~~Maybe (allow 1 retry)~~ LANDED (`_unit_retry_budget`) |
 
 ### What would move the needle (ranked by feasibility)
 

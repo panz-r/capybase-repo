@@ -250,7 +250,12 @@ not a considered refusal — the small arm keeps the strict exclusion.
   diagnosis AGENTS.md's model-endpoint law bans) and listed as
   pending exactly the cases the outcomes table above reports
   verdicts for.)*
-- The xfailed r10 span-intersection gap (mechanical_reapply anchor scoping).
+- *(RR49-10: the old "xfailed r10 span-intersection gap" bullet was
+  deleted — unresolvable as written: the tree's only xfails are the
+  three strict `empty_fast_fail` markers in test_orchestrator, and
+  the r10 span-intersection seat is a live PASSING test
+  (test_r10_zealous_merge_span_intersection_declines); no xfail ever
+  pointed at it.)*
 - The micro-patch's build re-verification is once-per-session
   (`_p2_build_checked`); if live runs show repaired-but-still-broken builds,
   re-check the build after whole-file repairs.

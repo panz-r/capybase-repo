@@ -114,8 +114,10 @@ These taxonomy cells are **not** covered and are tracked as future work:
   compare against, which the test suite lacks (tests use a fake canned client).
 - **Real-world harvesting** (Method D): scraping merged conflicts from public
   Rust repos. **Registered real-world sources** (in
-  `scripts/fetch_mergeconflict_datasets.py` `DATASETS` + `realworld_loader.py`
-  `_GIT_HISTORY_CLONE_SUBDIR`): `serde-history`, `sea-orm-history`,
+  `scripts/fetch_mergeconflict_datasets.py` `DATASETS`; the clone-subdir
+  MAP lives in `corpus/rebase_scenario_loader.py`
+  (`_GIT_HISTORY_CLONE_SUBDIR`) — `realworld_loader.py` imports and
+  consults it): `serde-history`, `sea-orm-history`,
   `clap-history`, `tokio-history` (Rust). (RR48-34: `pydantic-history`
   dropped from this list — it has ZERO hits in fetch's `DATASETS`; it
   survives only in the corpus mirror map
