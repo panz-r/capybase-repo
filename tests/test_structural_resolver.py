@@ -3112,10 +3112,13 @@ def test_rr51_13_python_scope_move_is_not_read_as_unchanged():
 
 def test_rr51_13_lint_rule_never_takes_the_unchanged_side_in_python():
     """The lint threading's other half: _try_lint_vs_refactor carried
-    lang but ignored it at its changed-ness compares — an
-    indentation-only Python change classified as lint and the branch
-    returned the UNCHANGED side verbatim (the standing law's exact
-    forbidden outcome). The indent-only guard closes it."""
+    lang but ignored it at its changed-ness compares. (RR52-08
+    provenance correction: an earlier docstring claimed "the branch
+    returned the UNCHANGED side verbatim" — a state that never
+    shipped; the pre-campaign drop of the scope move lived in Rule 3's
+    one-sided pick, not in this branch, which read the indent-only
+    side as token-identical lint and took the OTHER side.) The
+    indent-only guard closes the misclassification itself."""
     from capybase.structural_resolver import _try_lint_vs_refactor
     base = "if ready:\n    start()\nstop()"
     current = "if ready:\n    start()\n        stop()"  # scope move

@@ -1286,6 +1286,14 @@ def test_rr37_18_summary_collisions_attribute_to_themselves(tmp_path):
             min_similarity=0.0),
         store, max_retries=1)
     got = qf.retrieve("a=1 a=2 a=3", k=5)
+    # RR52-11: the exclusion assert was vacuous on empty — and
+    # _filtered legitimately returns [] (retriever.py's `if not
+    # scored: return []` plus the per-entry retry-gate continues), so
+    # the over-filtering regression this test names left got == []
+    # and passed. The non-emptiness + survivor legs are the teeth.
+    assert got, "the filter must not over-filter to empty"
+    assert any(e.base == "a=1" for e in got), (
+        "a low-retry entry must survive")
     assert all(not (e.base == "q=1") for e in got)
 
 

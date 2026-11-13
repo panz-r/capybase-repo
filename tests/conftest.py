@@ -63,6 +63,28 @@ def _isolate_model_profile(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 
 
 @pytest.fixture(autouse=True)
+def _reset_active_prompt_profile():
+    """RR52-04/RR52-10 (the structural cure for the profile-global
+    family): the ACTIVE prompt profile is a process global that
+    ``_isolate_model_profile`` does NOT cover — it neuters
+    ``ModelProfile.load`` but never resets a profile already SELECTED
+    (tests select one directly via ``set_active_profile``, and the
+    Orchestrator constructor latches the calibrated profile). A test
+    that sets one and fails before its own reset leaks it to every
+    later test in the worker — the "moving failures" disease (the s27
+    flake test_prompt_profile's module autouse documents; RR51-20
+    fixed the same shape at test_trial_r41; RR52-04 found NINE more
+    bare-reset seats in test_probes and RR52-10 three trailing resets
+    in test_orchestrator_profile). This suite-wide autouse resets the
+    global after EVERY test; the in-test resets stay as harmless
+    double-cover."""
+    from capybase import prompt_profile as _pp
+    yield
+    if _pp._ACTIVE_PROFILE is not None:
+        _pp.set_active_profile(None)
+
+
+@pytest.fixture(autouse=True)
 def _reset_feedback_carriers():
     """S28-367 graduation isolation: the three feedback carriers
     (side-consistent, seam, anti-reroll) are module-level latches set by

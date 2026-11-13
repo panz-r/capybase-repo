@@ -73,7 +73,9 @@ def test_stable_token_edit_two_lines():
 
 
 # ---------------------------------------------------------------------------
-# 2. Rewrite vs local edit — should decline to LLM
+# 2. Rewrite vs local edit (composes via mechanical_reapply; the
+#    ambiguous-anchor shape declines — RR52-08: the banner claimed
+#    "should decline to LLM" over a composition body)
 # ---------------------------------------------------------------------------
 
 
@@ -154,7 +156,9 @@ def test_delete_side_shape_declines_to_the_llm():
 
 
 # ---------------------------------------------------------------------------
-# 4. Duplicate additions — convergent_addition / insertion_union should dedup
+# 4. Duplicate additions (identical_sides dedups; entity_disjoint
+#    unions distinct — RR52-08: the banner named two rules that never
+#    take these shapes)
 # ---------------------------------------------------------------------------
 
 
@@ -472,6 +476,10 @@ def test_rr51_01_mirror_cur_rename_survives():
 
 
 def test_rr51_02_no_first_line_duplication_on_plain_additions():
+    # (RR52-08: test_rr51_03_unrelated_statements_do_not_pair stood
+    # here — the IDENTICAL end-to-end shape with weaker asserts, no
+    # rule pin; folded into this test. The pairing-level discriminator
+    # negative lives in test_abstract_parser's rr51_03 boundary pin.)
     """RR51-02: on the metadata-free statement-block path the RR-N-22
     framing check degenerated (enc_text IS cur's text, so the header
     line trivially sits in the union of all sides' lines) and the
@@ -559,20 +567,6 @@ def test_rr51_03_mirror_cur_rename_composes():
     assert r.text.count("int limit = new_compute(x);") == 1, r.text
     assert "old_compute" not in r.text, r.text
     assert "int extra = 1;" in r.text, r.text
-
-
-def test_rr51_03_unrelated_statements_do_not_pair():
-    """The discriminator's negative (probed at HEAD and pinned): two
-    statements differing by MORE than one identifier (``x = f();`` vs
-    ``y = g();`` — the middles are the multi-token ``x = f`` /
-    ``y = g``) never pair; both sides' additions stay additions. This
-    is the RR51-02 shape's guard leg: the plain-additions merge rides
-    every statement once, no rename pulled out of thin air."""
-    r = resolve_structurally(_unit(
-        "x = f();", "x = f();\ny = g();", "x = f();\nz = h();"))
-    assert r.resolved, r.rule
-    assert r.text.count("x = f();") == 1, r.text
-    assert r.text.count("y = g();") == 1 and r.text.count("z = h();") == 1, r.text
 
 
 # ---------------------------------------------------------------------------

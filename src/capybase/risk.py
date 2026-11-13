@@ -118,6 +118,12 @@ class RiskEngine:
         """
         factor = self._change_type_budget_factor(feats)
         scaled = self.max_retries_per_unit * factor
+        # RR52-12: the zero floor is PINNED DESIGN (test_rr19_13 — the
+        # gate-19b catch that REJECTED the honor-0 removal once
+        # already): config 0 buys one repair retry per unit, it is not
+        # a fail-fast switch; the documented fail-fast channel is the
+        # per-unit max_retries OVERRIDE (many-unit files). The finding
+        # lands as the config-surface annotation (config.py).
         return max(1, min(int(scaled), self.max_retries_per_unit * 2))
 
     def decide(

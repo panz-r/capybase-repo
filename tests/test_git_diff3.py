@@ -88,21 +88,17 @@ def test_rr22_33_merge_file_runs_under_plumbing_env(monkeypatch):
         return _P()
 
     monkeypatch.setattr(sp, "run", fake_run)
-    os.environ["GIT_DIR"] = ".git"   # ambient hook environment
-    try:
-        g3.merge_file_diff3("a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
-    finally:
-        del os.environ["GIT_DIR"]
+    # RR52-14: the raw set + finally-del destroyed an ambient GIT_DIR;
+    # monkeypatch.setenv teardown-RESTORES it (the file's own idiom)
+    monkeypatch.setenv("GIT_DIR", ".git")   # ambient hook environment
+    g3.merge_file_diff3("a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
     # the invocation carries the scrubbed plumbing environment
     assert "env" in captured
     assert captured["env"] == plumbing_env()
     assert "GIT_DIR" not in captured["env"]
     # behavior control (green both sides): a real merge under an
     # ambient GIT_DIR still produces the diff3 block
-    os.environ["GIT_DIR"] = ".git"
-    try:
-        blocks = g3.merge_file_diff3(
-            "a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
-    finally:
-        del os.environ["GIT_DIR"]
+    monkeypatch.setenv("GIT_DIR", ".git")
+    blocks = g3.merge_file_diff3(
+        "a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
     assert blocks and blocks[0].ours == "X"

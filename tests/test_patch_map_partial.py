@@ -376,6 +376,10 @@ def test_kill_switch_disables_partial_transport(tmp_path):
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
     cfg.features.structural_resolution = False
+    # RR52-14: the old finally `del` destroyed an ambient
+    # CAPYBASE_PATCH_MAP even on the success path — capture-entry +
+    # restore (the pattern that dominates in-repo)
+    _pm_entry = os.environ.get("CAPYBASE_PATCH_MAP")
     os.environ["CAPYBASE_PATCH_MAP"] = "0"
     try:
         report = run_candidate_rebase(
@@ -383,7 +387,10 @@ def test_kill_switch_disables_partial_transport(tmp_path):
             resolution_engine=ResolutionEngine(cfg.model,
                                                client=ResolvingClient()))
     finally:
-        del os.environ["CAPYBASE_PATCH_MAP"]
+        if _pm_entry is None:
+            os.environ.pop("CAPYBASE_PATCH_MAP", None)
+        else:
+            os.environ["CAPYBASE_PATCH_MAP"] = _pm_entry
     assert report.would_succeed, report.summary()
     from pathlib import Path as P
     journal = P(report.state_path).parent / "session" / "journal.jsonl"

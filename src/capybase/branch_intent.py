@@ -275,10 +275,14 @@ def _split_patch_by_file(patch: bytes, commit: "ReplayCommit"):
     # an unquoted path containing " b/" at the IN-path's own " b/"
     # ('a/app b/c.py b/app b/c.py' read old='app', new='c.py b/...');
     # the unquoted leg is GREEDY to the LAST " b/" (the true
-    # separator between the two identical path copies). Mixed
-    # quoted/unquoted shapes no longer match and fall to the
-    # whole-patch fallback (advisory attribution, the RR-N-57
-    # posture).
+    # separator between the two identical path copies).
+    # RR52-13: an earlier comment claimed mixed quoted/unquoted
+    # patches "no longer match and fall to the whole-patch fallback"
+    # — probed FALSE (each header matches its OWN alternation leg:
+    # quoted via qa/qb, identical-unquoted via ua, distinct-unquoted
+    # via ra/rb; a mixed patch splits per-header, correctly). The
+    # whole-patch fallback serves only the genuinely unmatchable
+    # residue (no header form matches), which is the better law.
     header_re = re.compile(
         r'^diff --git (?:"a/(?P<qa>.+?)" "b/(?P<qb>.+?)"'
         r'|a/(?P<ua>.+) b/(?P=ua)'

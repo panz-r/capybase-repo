@@ -86,7 +86,7 @@ Run it yourself:
 | **Orchestrator** | `src/capybase/jury_pipeline.py` *(RR51-17/JY-2: these methods live in jury_pipeline.py — :536/:268/:510 — mixed into Orchestrator as `JuryPipelineMixin` (orchestrator.py:79-81); the table's original `orchestrator.py` attribution had drifted)* | `_run_jury` generalizes `_run_shadow_jury` to all modes; `_apply_jury_enforcement` converts the 4 typed routes to side effects; `_jury_driven_comment_reloop` (bounded counterexample re-loop); `_write_jury_review_bundle`; `jury_enforce_decision` artifact + event. Jury runs AFTER deterministic gates + comment reconciliation + fingerprint check. |
 | **Flight recorder** | `src/capybase/journal.py` (via orchestrator) | Full `decision_record` persisted as `jury_enforce_decision` artifact (reconstructable without the model); `jury_shadow_completed` carries `mode`. |
 | **Live harness** | `scripts/live_eval_realworld.py` | `CAPYBASE_JURY_MODE={off,shadow,enforce}`; `CAPYBASE_SHADOW_JURY=1` back-compat → shadow; `CAPYBASE_JURY_CODE_REOPEN`. |
-| **Canary config** | `capybase.toml` | `[future] jury_*` runtime knobs + full `[jury]` machine-readable spec. |
+| **Canary config** | `capybase.toml` | `[future] jury_*` runtime knobs + full `[jury]` machine-readable spec *(RR51-16/RR52-08: the `[jury]` spec section is GHOST config — removed from the template, silently swallowed by pydantic if added; see the pointer above the block)*. |
 
 ### Architectural decisions
 1. The enforcement layer is **pure of I/O** (like `run_comment_cegis`) — unit-testable without an orchestrator.

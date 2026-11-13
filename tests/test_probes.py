@@ -335,10 +335,12 @@ def test_run_calibration_assembles_profile_for_healthy_server():
     assert p.json_mode is True           # supported
     assert p.capture_token_entropy is True
     assert p.generation_timeout_seconds >= _MIN_GEN_TIMEOUT
-    # All nine probes ran (context_window discovery + embeddings capability +
-    # The two-phase designed calibration: screening + refinement, plus the
-    # derived mechanism/prompt-profile summary rows. context_window is 0 because
-    # the test's fake server doesn't serve /v1/models.
+    # All eleven probes ran (RR52-08: the comment said "nine" over an
+    # eleven-name list, with a mid-sentence editing artifact):
+    # context_window discovery, embeddings capability, the two-phase
+    # designed calibration (screening + refinement), plus the derived
+    # mechanism/prompt-profile summary rows. context_window is 0
+    # because the test's fake server doesn't serve /v1/models.
     assert [r.name for r in report.results] == [
         "reachability",
         "max_tokens",

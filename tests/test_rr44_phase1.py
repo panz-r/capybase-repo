@@ -7,6 +7,12 @@ from __future__ import annotations
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+# RR52-14: scripts/ helpers imported by two tests — ONE module-level
+# path insert (the 8 per-call inserts — 7 duplicating conftest's src
+# path, this one re-inserted per call — accumulated up to 8 duplicate
+# sys.path entries per session)
+import sys as _sys
+_sys.path.insert(0, str(REPO / "scripts"))
 
 
 def _R():
@@ -476,7 +482,14 @@ def test_rr44_06_word_boundary_and_earned_framing(tmp_path):
     assert "catalog.cpp" in note
     assert "GetTokenizer();" in note
     assert "CONTEXTS" not in note      # word-boundary law
-    assert "void" not in note.lower() or "void(void)" not in note
+    # RR52-15: the old `assert "void" not in ... or "void(void)" not
+    # in ...` was a degenerate or-assert — the first disjunct
+    # constant-true in-fixture (the region carries no `void`, so no
+    # derived symbol can be), the second reachable only on a literal
+    # no regression produces. The RR44-06 void law stated directly:
+    # the region's keyword-only decl never leaks a symbol into the
+    # note.
+    assert "void" not in note.lower(), note
 
 
 def test_rr44_06_bare_mentions_read_unverified(tmp_path):
@@ -668,9 +681,7 @@ def test_rr44_10_hostile_path_common_dir_and_clean(tmp_path):
     import os
     import shutil
     import subprocess
-    import sys
     import tempfile
-    sys.path.insert(0, str(REPO / "src"))
     from capybase import cleanup as C
     # /tmp (tmpfs, byte-transparent) — the pytest tmp root lives on a
     # locale-bound fs that rejects the raw \xff bytes at mkdir
@@ -684,8 +695,6 @@ def test_rr44_10_hostile_path_common_dir_and_clean(tmp_path):
 def _rr44_10_drive(base):
     import os
     import subprocess
-    import sys
-    sys.path.insert(0, str(REPO / "src"))
     from capybase import cleanup as C
     hostile = base / os.fsdecode(b"h\xff\xfffe")
     hostile.mkdir()
@@ -817,9 +826,9 @@ def test_rr44_13_distinct_hostile_names_do_not_collide():
     import os
     import shutil
     import subprocess
-    import sys
     import tempfile
-    sys.path.insert(0, str(REPO / "scripts"))
+    # RR52-14: scripts/ is not on conftest's path — one module-level
+    # insert (below REPO) replaces this per-call site
     from audit_human_fixup_surface import fixup_surface
     base = Path(tempfile.mkdtemp())
     try:
@@ -909,8 +918,6 @@ def test_rr44_15_long_prose_never_displaces_the_entity_list():
     the ×1000 carrier head start loses to unbounded prose (message has
     no cap). The prose term is capped at the carrier constant, making
     the carrier STRICTLY dominant as K intended."""
-    import sys
-    sys.path.insert(0, str(REPO / "src"))
     from capybase.conflict_model import VerificationWarning
     from capybase.critic_dedup import _dedupe_critic_warnings
 
@@ -941,9 +948,7 @@ def test_rr44_17_digit_run_head_is_linear():
     covered the colon-free-LETTERS class only. The head parse now
     searches the line's last 256 characters: both sizes complete in
     milliseconds and the anchor still resolves."""
-    import sys
     import time
-    sys.path.insert(0, str(REPO / "src"))
     from capybase.verification import _decl_def_conflict_scan
     for n in (20000, 40000):
         msgs = "x" + "9" * n + ":12:34: error: conflicting types for 'foo'"
@@ -961,8 +966,6 @@ def test_rr44_17_builtin_mismatch_note_never_captures():
     line was never examined (the base ASCII-quote-required core
     skipped the line). The capture now declines the -in continuation
     and the scan reaches the real symbol."""
-    import sys
-    sys.path.insert(0, str(REPO / "src"))
     from capybase.verification import _decl_def_conflict_scan
     msgs = (
         "t.c:3:6: error: conflicting types for built-in function "
@@ -988,8 +991,6 @@ def test_rr44_18_sentinel_key_reads_stall_not_continue():
     repair earned another model round on a dimension never measured.
     The sentinel (the PREVIOUS slot carried forward) also reads
     stall-eligible: it never claims progress."""
-    import sys
-    sys.path.insert(0, str(REPO / "src"))
     from capybase.repair_loop import LoopState
     prev = (1, 0, 2, 1, 1, 2)
     honest = (1, 0, 2, 1, 1, 3)
@@ -1032,8 +1033,6 @@ def test_rr44_19_nonobject_json_counts_torn_never_raises():
     destroying the Rust syntax verification for the unit instead of
     the honest checked=False abstain. The reader's line contract is
     json.loads + isinstance(dict), else counted-torn."""
-    import sys
-    sys.path.insert(0, str(REPO / "src"))
     from capybase.adapters.lsp import _parse_cargo_messages
     out = ('{"reason":"compiler-message","message":{"spans":[],"message":"x"}}\n'
            "42\n"

@@ -14,6 +14,10 @@ REPO = Path(__file__).resolve().parent.parent
 def _load_harness(name="lerw_rr43b", argv=None, env=None):
     import importlib.util
     import os
+    # RR52-14: capture the ENTRY values — the old finally popped
+    # every loader-set key, destroying an ambient operator value even
+    # on the success path (exception-safe but value-destroying).
+    _entry = {k: os.environ.get(k) for k in (env or {})}
     if env:
         for k, v in env.items():
             os.environ[k] = v
@@ -29,9 +33,11 @@ def _load_harness(name="lerw_rr43b", argv=None, env=None):
         return m
     finally:
         sys.argv = old_argv
-        if env:
-            for k in env:
+        for k, v in _entry.items():
+            if v is None:
                 os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def _mk_case(m, cid="php-history-0059"):

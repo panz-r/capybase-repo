@@ -151,7 +151,7 @@ def test_rr22_42_force_color_falsy_spellings_do_not_force(monkeypatch):
     assert color_enabled(non_tty) is False   # NO_COLOR still wins
 
 
-def test_rr26_30_bool_isatty_and_invalid_code_slots_do_not_crash():
+def test_rr26_30_bool_isatty_and_invalid_code_slots_do_not_crash(monkeypatch):
     """RR26-30 (fails pre-fix on both legs): (A) color_enabled CALLED
     whatever 'isatty' resolved to — a wrapper stream exposing isatty as
     a BOOL attribute (mocks, log adapters) crashed with TypeError
@@ -171,8 +171,13 @@ def test_rr26_30_bool_isatty_and_invalid_code_slots_do_not_crash():
     class FalseIsattyStream:
         isatty = False
 
-    os.environ.pop("NO_COLOR", None)
-    os.environ.pop("FORCE_COLOR", None)
+    # RR52-09: the file's only raw env writes — bare pops with 12
+    # asserts in the window stripped the operator's NO_COLOR/FORCE_
+    # COLOR session-wide on any failure. Every sibling uses
+    # monkeypatch; this one does now (delenv teardown-RESTORES the
+    # ambient value).
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
     # Leg A: the bool attribute is READ, not called (pre-fix:
     # TypeError), both truth values honored
     assert color_enabled(BoolIsattyStream()) is True

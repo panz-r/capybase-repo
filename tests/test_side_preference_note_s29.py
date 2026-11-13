@@ -29,15 +29,13 @@ def _load_module():
     return mod
 
 
-def _unit(base_lines, cur_lines, rep_lines, flag="1", *, monkeypatch=None):
-    """RR49-17: the env flag rides monkeypatch when available (the
-    old raw os.environ assignment leaked the flag into the session —
-    popped in only one of four tests)."""
-    import os
-    if monkeypatch is not None:
-        monkeypatch.setenv("CAPYBASE_SIDE_PREFERENCE_NOTE", flag)
-    else:
-        os.environ["CAPYBASE_SIDE_PREFERENCE_NOTE"] = flag
+def _unit(base_lines, cur_lines, rep_lines, flag="1", *, monkeypatch):
+    """RR49-17: the env flag rides monkeypatch (the old raw
+    os.environ assignment leaked the flag into the session — popped
+    in only one of four tests). RR52-14: the raw-env FALLBACK branch
+    is deleted and monkeypatch is REQUIRED — it was dead today (all
+    callers pass it) but one call from rearming."""
+    monkeypatch.setenv("CAPYBASE_SIDE_PREFERENCE_NOTE", flag)
     base = "\n".join(f"b{i}" for i in range(base_lines))
     cur = "\n".join(f"c{i}" for i in range(cur_lines))
     rep = "\n".join(f"r{i}" for i in range(rep_lines))

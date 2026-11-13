@@ -410,8 +410,15 @@ def test_samples_ceiling_exhaustion_escalates(repo):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.routing.enabled = True
+    # RR52-12 repair: this unit classifies SIMPLE (adjacent-line edit),
+    # so samples_complex NEVER applied — the second draw rode the
+    # pinned budget FLOOR while the test credited "the samples
+    # ceiling" (green by construction; probed: ceiling=0 — the RR19-13
+    # pin's own analysis). The SIMPLE-tier ceiling (model.samples=2)
+    # is the mechanism that genuinely grants the second draw now.
+    cfg.model.samples = 2
     cfg.model.samples_complex = 2
-    cfg.policy.max_retries_per_unit = 0   # ceiling = samples_complex alone
+    cfg.policy.max_retries_per_unit = 0   # ceiling alone must raise it
     cfg.policy.max_recovery_retries_per_unit = 0
     cfg.validation.require_whole_file_validation = False
     cfg.validation.enable_per_unit_syntax_check = True
@@ -652,6 +659,12 @@ def test_samples_ceiling_runs_feedback_conditioned_retries(repo):
     client = ScriptedClient()
     cfg = Config()
     cfg.model.model = "fake"
+    # RR52-12 repair: same as the exhaustion test — the unit is
+    # SIMPLE-classified, so the SIMPLE-tier ceiling (samples=2) is
+    # what genuinely grants the feedback-conditioned second iteration;
+    # samples_complex never applied here (the old run rode the pinned
+    # floor).
+    cfg.model.samples = 2
     cfg.model.samples_complex = 3
     cfg.policy.max_retries_per_unit = 0   # budget = the samples ceiling alone
     cfg.policy.max_recovery_retries_per_unit = 0

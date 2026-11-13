@@ -252,9 +252,9 @@ def test_the_switch_is_retired_everywhere(tmp_path):
 def _stub_reroute_orch():
     """A stub with the metadata dict a real ConflictUnit
     carries (the discovery contract's home)."""
-    import sys
-    sys.path.insert(0, "tests")
-    from test_mechanism_attempt import _StubOrch
+    # RR52-14: the cwd-relative sys.path shim never removed — the
+    # package form (conftest provides the path)
+    from tests.test_mechanism_attempt import _StubOrch
     orch = _StubOrch()
     orch.unit.structural_metadata = {}
     _ns = __import__("types").SimpleNamespace
@@ -369,9 +369,9 @@ def test_the_shared_budget_scenarios(tmp_path):
     acceptance); unbounded budgets never block; the wall
     dimension rides the same consult."""
     from types import SimpleNamespace
-    import sys
-    sys.path.insert(0, "tests")
-    from test_mechanism_attempt import _StubOrch
+    # RR52-14: the cwd-relative sys.path shim never removed — the
+    # package form (conftest provides the path)
+    from tests.test_mechanism_attempt import _StubOrch
 
     orch = _StubOrch()
     _ns = SimpleNamespace
@@ -515,10 +515,10 @@ def test_the_obligations_digest_rides_the_cache():
     freshness fingerprint freshness_cache's own law demands) — the
     digest is computed unconditionally and the hit/miss telemetry
     retired with the cache."""
-    import sys
-    sys.path.insert(0, "tests")
+    # RR52-14: the cwd-relative sys.path shim never removed — the
+    # package form (conftest provides the path)
     from types import SimpleNamespace
-    from test_mechanism_attempt import _StubOrch
+    from tests.test_mechanism_attempt import _StubOrch
 
     orch = _StubOrch()
 

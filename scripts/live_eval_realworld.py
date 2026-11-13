@@ -1276,7 +1276,8 @@ def load_cases(
     against one case in seconds rather than a full 5-hour run).
 
     ``dropped_ids`` (when a list is passed) receives the ids of cases the
-    48K size guard excluded, so the caller can surface a subset-run warning
+    size guard excluded (the >1M guard since the S28-99 re-baseline —
+    RR51-14), so the caller can surface a subset-run warning
     (the shard-4 first-launch incident: 80/167 ran while exit=0 looked
     complete)."""
     from capybase.orchestrator import _LOCKFILE_TAKEOVER_NAMES as _LOCK_NAMES

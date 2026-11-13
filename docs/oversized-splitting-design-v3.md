@@ -34,7 +34,9 @@ We measured all 133 sqlite cases and found:
   highest-leverage idea is the wrong tool for the actual data.
 - **The dominant blocker is whole-file rejection, not conflict size.**
   **98 of 133 sqlite cases (74%) are excluded** by the 48K guard before the
-  orchestrator ever runs. The prior "5.7% sqlite pass rate" was computed over
+  orchestrator ever runs *(era text — see the TL;DR's RR51-14 pointer: the
+  guard was re-baselined to 1M by S28-99)*. The prior "5.7% sqlite pass rate"
+  was computed over
   only the 35 runnable cases. **Entity-splitting brings 100% of those 98
   excluded cases under the 8K-token window** (largest post-split sub-region
   ≈ 5700 tokens) — the conflict regions themselves are small; it is the
@@ -377,8 +379,11 @@ validated against the eval).
 
 ### Validation plan (next: the targeted eval rerun)
 
-- Lift the harness's 48K-char guard for the selected cases (or set
-  `enable_entity_splitting` and run the cases the guard currently excludes),
+- Lift the harness's size guard for the selected cases *(era: the 48K
+  threshold; re-baselined to 1M by S28-99 — RR51-14)* (or set
+  `enable_entity_splitting` *(era: a FICTIONAL flag today — removed after
+  validation, splitting is always-on; see the RR51-15 pointer above)* and run
+  the cases the guard currently excludes),
   then re-run the targeted C live eval against gemma-4-e4b
   (`scripts/live_eval_realworld.py`, invoked via a named provider config —
   see docs/PROVIDER_CONFIG.md; never an ad-hoc host).
@@ -446,8 +451,9 @@ deterministically** — only the leading comment fragment needs the model.
 ### Problem 3 — the 48K-char guard vs. prompt localization (INVESTIGATED)
 
 **Concern:** 98/133 sqlite cases are rejected by the eval's 48K-char guard
-before reaching the orchestrator. Is the guard a false proxy, or do those cases
-genuinely not fit the window?
+before reaching the orchestrator. *(Era text — the guard is 1M since S28-99;
+see the TL;DR's RR51-14 pointer.)* Is the guard a false proxy, or do those
+cases genuinely not fit the window?
 
 **Investigation (measured, not guessed):** built the actual prompts for three
 rejected cases:

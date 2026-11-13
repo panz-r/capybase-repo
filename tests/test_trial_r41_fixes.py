@@ -1214,18 +1214,14 @@ def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():
     eng._log_prompt = lambda *a, **k: None
     eng._repair_failure_history = {}
     eng._repair_prev_texts = {}
-    # RR51-20: set_active_profile(None) is a PROCESS-GLOBAL reset —
-    # conftest's autouse isolation neuters ModelProfile.load but not
-    # this global; bare, it masks a prior test's profile leak for the
-    # rest of the session. The entry value is restored in the
-    # function-level finally below.
     from capybase import prompt_profile as _pp
-    # RR51-20: set_active_profile(None) is a PROCESS-GLOBAL reset —
-    # conftest's autouse isolation neuters ModelProfile.load but not
-    # this global. The restore covers the mutation's WHOLE span (the
-    # review pass moved it out of the second inner finally: asserts
-    # between the two builds failed without a restore, leaving the
-    # global at None for the rest of the session).
+    # RR51-20 (+RR52-08 merge of the two near-verbatim notes): a bare
+    # set_active_profile(None) is a PROCESS-GLOBAL reset conftest's
+    # autouse isolation does not cover — the entry value is captured
+    # and restored in a finally covering the mutation's WHOLE span
+    # (the review pass moved the restore out of the second inner
+    # finally: asserts between the two builds failed without a
+    # restore, leaking None session-wide).
     _entry_profile = _pp._ACTIVE_PROFILE
     _pp.set_active_profile(None)
     try:

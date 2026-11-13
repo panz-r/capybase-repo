@@ -194,6 +194,14 @@ class PolicyConfig(BaseModel):
     # (the s27-68/71 stale-["UU"] regression), which is why the key was
     # removed from the format.
     supported_file_kinds: list[str] = Field(default_factory=lambda: ["text"])
+    # RR52-12 (the annotation option): 0 does NOT disable retries —
+    # it buys ONE repair retry per unit, by pinned design
+    # (test_rr19_13: the gate-19b catch that rejected the honor-0
+    # removal; the same law in the critic's mirrored budget). The
+    # documented fail-fast channel is the per-unit max_retries
+    # OVERRIDE (many-unit files), which caps the orchestrator's
+    # iteration count below the engine. Unlike the sibling budgets
+    # above ("0 = disabled"), this key's zero is floored.
     max_retries_per_unit: int = 2
     # CEGIS convergence threshold: if the model produces a candidate whose
     # NORMALIZED form (comments stripped + whitespace collapsed + lines sorted)
