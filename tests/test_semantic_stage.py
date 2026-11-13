@@ -341,7 +341,9 @@ def test_l0_catches_a_repair_split_the_import_probe_cannot_see(
     (not_relatable). The exact probe shape the hook builds
     (direct execution, the discovered-test origin)."""
     import sys as _sys
-    import subprocess
+    # RR50-03: the local `import subprocess` (shadowing the module
+    # import at the top) deleted — RR49-06 named it, the fix dropped
+    # the leg without landing or registering it
 
     from capybase.differ import differential_run
     from capybase.git_backend import GitBackend

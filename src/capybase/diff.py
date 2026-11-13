@@ -23,16 +23,20 @@ This module is fully self-contained — capybase has no ``difflib`` dependency.
 Algorithm (per raygard's reconstruction of git's xdiffhistogram):
 
 1. Build a histogram of element occurrences in ``b`` (the second sequence).
-2. Find the **rarest element** present in *both* sequences — fewest occurrences
-   in ``b``, ties broken by fewest in ``a``. If none exists, the region is a
-   pure replace (no common element).
-3. Match that element's occurrences pairwise in order, finding the longest
-   increasing subsequence of ``b``-indices over the ``a``-positions (the
-   patience-sort step — the matches are monotonically increasing on both axes).
+2. Collect the candidate matches: for each ``a`` element that also appears in
+   ``b``, every ``(a_index, b_index)`` pair (RR50-02: an earlier docstring
+   claimed a "rarest element" anchor-selection step here — the RR15-15
+   comment's autopsy showed those frequency tables were DEAD code; no rarity
+   is computed, the anchoring emerges from the patience emission order).
+   If no element is shared, the region is a pure replace.
+3. Over those candidates, find the longest strictly-increasing subsequence of
+   ``b``-indices (the patience-sort step — the matches are monotonically
+   increasing on both axes; each ``a``-position emits its ``b``-indices in
+   descending order so only one survives per pile).
 4. Recurse on the prefix (before the first matched pair) and the suffix (after
    the last), skipping the matched run.
 5. **Refine the gaps**: between the histogram anchors, run a standard LCS pass
-   (difflib on the sub-region) to catch matches the rare-element anchoring
+   (difflib on the sub-region) to catch matches the anchoring
    didn't surface. This is the standard hybrid git itself uses — histogram for
    anchoring, Myers/LCS for gap refinement. The anchors *change which
    sub-regions the refinement sees*, so the final opcodes differ from a pure
@@ -274,10 +278,13 @@ def _histogram_diff(a: list, b: list) -> list[tuple[int, int]]:
     monotonically increasing matching on BOTH axes, the LCS invariant). An empty
     list means the two share no common element (a pure replace).
 
-    The algorithm anchors on the rarest elements present in both sequences
-    (fewest occurrences in b, ties broken by fewest in a), matches them via a
-    patience-style longest-increasing-subsequence on b-indices, then refines
-    the gaps between anchors with an LCS pass. See the module docstring.
+    The algorithm collects every ``(a, b)`` candidate pair for shared
+    elements and matches them via a patience-style
+    longest-increasing-subsequence on b-indices (each a-position's
+    b-candidates emitted in descending order — the anchoring emerges
+    from that emission order, not from any rarity computation; see the
+    RR15-15 comment below), then refines the gaps between anchors with
+    an LCS pass. See the module docstring.
     """
     if not a or not b:
         return []

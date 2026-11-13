@@ -175,12 +175,13 @@ def test_orchestrator_disjoint_unit_uses_fast_path(repo):
 
 def _cascade_off_cfg():
     """RR49-02: the pre-LLM cascade layers OFF so the unit crosses the
-    LLM-core classification seat (:23594) — the RR48-19 repair spied a
+    LLM-core classification seat (the sole difficulty_classified emit,
+    `if self.config.routing.enabled:` in _resolve_unit_core_inner —
+    RR50-06: the old ":23594" line ref drifted within a day; the
+    symbol-shape reference does not) — the RR48-19 repair spied a
     run whose unit resolved via routing_dispatch → source_portfolio
     BEFORE that seat, so neither the bomb nor the emit-absence could
     fire on any reachable path (the coverage note conceded it)."""
-    import json
-
     from capybase.config import Config
     cfg = Config()
     cfg.model.model = "fake"
@@ -242,10 +243,11 @@ def test_orchestrator_routing_disabled_unchanged(conflicted_repo, monkeypatch):
     result = orch.run()
     assert not result.escalated, result.reason
     # the seat was CROSSED (the run resolved through the LLM core —
-    # witness: a candidate generation event) and the spy saw the run
+    # witness: a candidate generation event; RR50-04: this assert also
+    # carries the spy's liveness — a second bare non-emptiness assert
+    # here was fully subsumed and deleted)
     assert any("candidate" in e for e in emitted), \
         "the cascade-off arm never reached the LLM core"
-    assert emitted, "the journal spy observed no events at all"
     assert "difficulty_classified" not in emitted, \
         [e for e in emitted if "difficult" in e]
 

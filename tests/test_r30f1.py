@@ -115,7 +115,7 @@ def test_r30f1_rust_string_shape_repairs():
     assert out.split("\n")[1] == '    let s = "unclosed;"'
 
 
-def test_r30f1_beam_gates_demand_own_bytes(tmp_path):
+def test_r30f1_beam_gates_demand_own_bytes(tmp_path, monkeypatch):
     """R30-F1's gate-caught interaction, frozen: verify_file's
     coherence repair passes the broken python string shape WITH the
     coherence_repair_applied feature — a verdict earned by repaired
@@ -123,9 +123,11 @@ def test_r30f1_beam_gates_demand_own_bytes(tmp_path):
     pre-check reads the feature and falls through to the rungs (the
     string_close candidate CARRIES the repair) instead of returning
     the defective substrate on the borrowed pass."""
-    import sys
     from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))  # RR49-18: absolute
+    # RR49 review pass: syspath_prepend (the RR49-18 edit made the
+    # insert absolute but it still LEAKED for the session — the same
+    # un-restored-insert disease RR49-09 fixed in r2_landing)
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parent))
     from test_last_mile_beam_m12 import _orch, _substrate
     from capybase.verification import VerificationFailure
     # RR49-17: the test's own tmp_path (the old tempfile.mkdtemp

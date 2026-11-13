@@ -69,9 +69,11 @@ def test_lcs_invariants_on_random_inputs():
         # RR49-05: the direct call — the old `get_matching_blocks()
         # and _pairs_from_blocks(m)` left operand was evaluated and
         # discarded (the blocks list always carries difflib's
-        # zero-length terminator, so it was never falsy), and if the
-        # terminator convention ever broke the `and` would yield []
-        # for every input without a word said
+        # zero-length terminator, so it was never falsy). RR50-05
+        # scopes the old belt honestly: a broken terminator made the
+        # `and` yield [] — which _assert_valid_lcs still caught on
+        # every NON-zero-LCS iteration (~998/1000); only the rare
+        # zero-LCS iterations passed vacuously
         _assert_valid_lcs(a, b, _pairs_from_blocks(m))
 
 
@@ -268,10 +270,12 @@ def test_golden_against_git_histogram(git_available, tmp_path):
     a_text = "\n".join(a_lines) + "\n"
     b_text = "\n".join(b_lines) + "\n"
     theirs = _git_histogram_matched_lines(a_text, b_text, tmp_path)
-    # Both must agree on the matched set (modulo whitespace-only edge effects).
     # RR48-07: the claimed agreement was UNWITNESSED (theirs referenced
     # once, inside a substring check on ours; either side drifted
-    # arbitrarily) — the set equality is the assertion now
+    # arbitrarily) — the set equality is the assertion now (RR50-06:
+    # the old "modulo whitespace-only edge effects" aside deleted —
+    # the assert below is STRICT, and the aside invited a future
+    # loosening)
     assert ours == theirs, (sorted(ours - theirs), sorted(theirs - ours))
     # The core matched lines: import os, def handler(req):, return data, class Service, etc.
     assert "import os" in ours and "import os" in theirs
