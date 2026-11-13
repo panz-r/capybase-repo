@@ -56,6 +56,17 @@ def test_the_corpus_check(tmp_path):
     bad = check_corpus(d)
     assert not bad["pass"]
     assert "axum-history-0002.json" in bad["error"]
+    # RR50 (the register's empty-corpus leg): an existing-but-EMPTY
+    # dir was the surviving fail-open (green total: 0); and the
+    # non-directory path gets its OWN wording (not "absent")
+    empty = tmp_path / "empty-corpus"
+    empty.mkdir()
+    e = check_corpus(empty)
+    assert not e["pass"] and "empty" in e["error"], e
+    afile = tmp_path / "not-a-dir"
+    afile.write_text("x")
+    n = check_corpus(afile)
+    assert not n["pass"] and "not a directory" in n["error"], n
 
 
 def test_the_provider_check_refuses_named():

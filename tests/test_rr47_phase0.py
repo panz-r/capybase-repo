@@ -139,13 +139,23 @@ def test_rr47_02_growth_moves_the_row_shas_without_drift():
     assert H._td_problems(old, grew) == []
 
     # the real tamper class the equality existed for: a sha that moves
-    # at FLAT counts (silent content mutation at constant size)
+    # at FLAT counts (silent content mutation at constant size) —
+    # RR50's tightening keys each sha to its OWN population
     tampered = dict(old, dataset_sha="zzz")
     probs = H._td_problems(old, tampered)
     assert probs == ["v1_training_dataset.dataset_sha "
-                     "(moved without row/label growth)"], probs
+                     "(moved without rows growth)"], probs
     tampered_l = dict(old, labels_sha="yyy")
-    assert any("labels_sha" in p for p in H._td_problems(old, tampered_l))
+    assert H._td_problems(old, tampered_l) == [
+        "v1_training_dataset.labels_sha (moved without labeled growth)"], \
+        H._td_problems(old, tampered_l)
+    # the tight law's NEW discrimination: a labels-only growth no
+    # longer forgives a dataset_sha movement (the old count-lumped
+    # _grew let it pass — the register's documented scoping, closed)
+    cross = dict(old, labeled=99, dataset_sha="zzz")
+    assert H._td_problems(old, cross) == [
+        "v1_training_dataset.dataset_sha (moved without rows growth)"], \
+        H._td_problems(old, cross)
 
     # counts may only grow
     assert any("rows (FELL)" in p for p in

@@ -158,6 +158,17 @@ def test_rr41_29_torn_path_event_survives_every_reader(tmp_path):
                 "scripts/extract_golden_path.py"):
         src = (REPO / rel).read_text()
         assert "journal_lines(" in src, rel
+        if rel == "scripts/build_probe_census.py":
+            # RR50 (the register's census pin, the two-line cheap
+            # follow-up the RR48 Phase-0 commit reasoned about): the
+            # RR48-01 NameError law — main's population print read
+            # _census_case's local; the count must ride the returned
+            # dict and main must sum the rows (either half regressing
+            # is the bricked-tool disease)
+            assert '"malformed_events": _malformed_events' in src, (
+                "the malformed count fell out of _census_case's dict")
+            assert "_malformed = sum(" in src, (
+                "main's population line reads an out-of-scope local")
         # RR42-23: the splitlines axis is gone from the FILE reads —
         # tightened from the defused whole-file check (`... or True`, the
         # suite's second): `.splitlines()` stays legal on prose (a

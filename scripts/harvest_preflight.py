@@ -74,11 +74,24 @@ def check_corpus(corpus_dir) -> dict:
                          f"{str(exc)[:180]}"}
     # RR48-10/22: an ABSENT corpus dir recorded a GREEN check
     # (pass: True, total: 0) — the preflight's one job is the
-    # auditable record; a missing root is a named refusal
+    # auditable record; a missing root is a named refusal.
+    # RR50 (the register's empty-corpus leg): an existing-but-EMPTY
+    # dir recorded green total: 0 too — the same fail-open, closed;
+    # and the absent/non-directory wording split (an existing
+    # non-directory path is not "absent")
     from pathlib import Path as _P
-    if not _P(corpus_dir).is_dir():
+    _cd = _P(corpus_dir)
+    if not _cd.exists():
         return {"check": "corpus_manifest", "pass": False,
                 "error": f"corpus dir absent: {corpus_dir}"}
+    if not _cd.is_dir():
+        return {"check": "corpus_manifest", "pass": False,
+                "error": f"corpus path exists but is not a "
+                         f"directory: {corpus_dir}"}
+    if not m["total"]:
+        return {"check": "corpus_manifest", "pass": False,
+                "error": f"corpus dir empty (no case files): "
+                         f"{corpus_dir}"}
     return {"check": "corpus_manifest", "pass": True,
             "stamp": manifest_stamp(m), "total": m["total"]}
 

@@ -173,9 +173,10 @@ def _td_problems(old_td: dict, new_td: dict) -> list:
     the 30-hour-harvest spurious drift the fix existed to kill (the
     tolerance branch reachable only for row-free growth). The law
     here: the counts may only GROW (each FELL is drift), and the
-    row-set shas may move ONLY when their population grew — a sha
-    that moves at flat counts is a silent content mutation at
-    constant size (the real tamper class the equality existed for);
+    row-set shas may move ONLY when their OWN population grew
+    (RR50's tightening — dataset_sha keys to rows, labels_sha to
+    labeled; a sha that moves at flat counts, or while only the
+    OTHER population grew, is a silent content mutation) —
     growth-era tamper stays covered by the frozen-file sha check and
     _corpus_drift's journals_sha law. The key SET is held too (a
     schema change never rides silently)."""
@@ -187,13 +188,17 @@ def _td_problems(old_td: dict, new_td: dict) -> list:
         problems.append("v1_training_dataset.rows (FELL)")
     if new_td.get("labeled", 0) < old_td.get("labeled", 0):
         problems.append("v1_training_dataset.labeled (FELL)")
-    _grew = (new_td.get("rows", 0) > old_td.get("rows", 0)
-             or new_td.get("labeled", 0) > old_td.get("labeled", 0))
-    for _k in ("dataset_sha", "labels_sha"):
-        if (new_td.get(_k) != old_td.get(_k) and not _grew):
+    # RR50 (the register's _grew tightening): each sha is keyed to
+    # its OWN population now — the old count-lumped _grew (either
+    # growth forgives BOTH shas) let a labels-only growth forgive a
+    # dataset_sha movement and vice versa; the tight law flags a sha
+    # whose own population did not grow (the lumped local removed).
+    for _k, _pop in (("dataset_sha", "rows"), ("labels_sha", "labeled")):
+        if (new_td.get(_k) != old_td.get(_k)
+                and not new_td.get(_pop, 0) > old_td.get(_pop, 0)):
             problems.append(
                 f"v1_training_dataset.{_k} "
-                f"(moved without row/label growth)")
+                f"(moved without {_pop} growth)")
     return problems
 
 
