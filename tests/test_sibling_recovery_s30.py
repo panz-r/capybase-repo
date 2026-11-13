@@ -547,7 +547,9 @@ def test_a_prefix_merge_is_counted_never_silent(tmp_path):
     census' while _census went unused). Now: trajectory_merge_shaped
     counts it, the commit contributes no paths, the loop is
     unaffected."""
-    repo = _sweep_repo(tmp_path)[0]
+    # (RR51-20: a full `repo = _sweep_repo(tmp_path)[0]` fixture stood
+    # here, minted for nothing — the test pivots to repo2 below and
+    # never read it; deleted.)
     # graft a merge INTO the topic's first-parent chain BEFORE t1:
     # topic ... wait — the merge must be IN the mined trajectory.
     # Simplest shape: make t1 itself a merge (a side branch merged
@@ -681,8 +683,8 @@ def test_the_event_carries_the_tier_registration(tmp_path):
     assert plan is not None
     assert plan.support_tier_label == "reuse_only"
     assert plan.site_identities == e["site_identities"]
-    # TEXT NEVER RIDES THE EVENT: the new keys are labels/counts
-    assert isinstance(e["family_tiers"], dict)
+    # (RR51-20: `assert isinstance(e["family_tiers"], dict)` stood here,
+    # fully subsumed by the == {} pin above; deleted.)
 
 
 def test_the_fuel_less_stash_reads_the_honest_abstain(tmp_path):
@@ -758,7 +760,11 @@ def test_the_scheduler_decision_table():
         a = scheduler_advisory(lbl, "", 2)
         assert a.budget_reservation == RESERVE_OPTIONAL
         assert a.prefetch_remaining is True
-        assert lbl != UNKNOWN or a.forecast_label == UNKNOWN
+        # (RR51-20: `assert lbl != UNKNOWN or a.forecast_label == UNKNOWN`
+        # stood here — constant-true for MEDIUM/HIGH, and for UNKNOWN the
+        # second leg compared production's in-vocabulary echo against the
+        # same constant; the real out-of-vocab law is pinned below at the
+        # "garbage" seat. Deleted.)
     # the structural empty beats every label's FUTURE disciplines
     for lbl in (LOW, MEDIUM, HIGH, UNKNOWN):
         a = scheduler_advisory(lbl, TIER_GENERALIZED, 0)

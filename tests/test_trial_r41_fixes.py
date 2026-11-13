@@ -624,6 +624,10 @@ def test_fix4_the_rung_accepts_a_merge_that_adds_no_error(monkeypatch):
     assert accepted == ["A"] and buffer == "merged\n" and val.passed
     assert val.features == {"build_gate_dead": True,
                             "syntax_outcome": "unknown"}
+    # RR51-19: `all()` was vacuous on empty — a downgrade that DROPS
+    # the warning append left warnings == [] and every assert green;
+    # the count is the teeth
+    assert len(val.warnings) == 2, [w.message for w in val.warnings]
     assert all(w.message.startswith("[dead-gate]") for w in val.warnings)
     dead = [p for e, p in events if e == "dead_build_gate"]
     assert dead and dead[0]["merge_passes"] is True
@@ -775,7 +779,7 @@ def test_fix5_an_inject_that_adds_errors_is_reverted():
         "src/wal.c", [], {**cc, "build_error_count": 9}) is None
 
 
-def test_fix5_the_c_gate_reports_the_full_error_count(monkeypatch):
+def test_fix5_the_c_gate_reports_the_full_error_count(monkeypatch, tmp_path):
     """The hard failure names the first error only; build_error_count is
     every distinct located error line (conflict file and siblings)."""
     from types import SimpleNamespace
@@ -794,7 +798,12 @@ def test_fix5_the_c_gate_reports_the_full_error_count(monkeypatch):
                         SimpleNamespace(returncode=2, stderr=out, stdout=""))
     monkeypatch.setattr(V, "_compile_ccs", lambda whole, **kw: (True, "ok"))
     code = "int main(void) { return 0; }\n"
-    r = eng.verify_file("main.c", "c", code, [], repo_root="/tmp",
+    # RR51-20: repo_root was the fixed shared "/tmp" — the cc_build
+    # branch writes the candidate to Path(repo_root)/path (:10101), a
+    # fixed /tmp/main.c OUTSIDE tmp_path (production restores it; an
+    # xdist sibling or a mid-check crash does not). Every sibling
+    # test uses tmp_path; this one does now too.
+    r = eng.verify_file("main.c", "c", code, [], repo_root=str(tmp_path),
                         whole_text=code)
     assert not r.passed
     assert r.features["build_error_count"] == 3
@@ -1205,8 +1214,14 @@ def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():
     eng._log_prompt = lambda *a, **k: None
     eng._repair_failure_history = {}
     eng._repair_prev_texts = {}
-    from capybase.prompt_profile import set_active_profile
-    set_active_profile(None)
+    # RR51-20: set_active_profile(None) is a PROCESS-GLOBAL reset —
+    # conftest's autouse isolation neuters ModelProfile.load but not
+    # this global; bare, it masks a prior test's profile leak for the
+    # rest of the session. The entry value is restored in the
+    # function-level finally below.
+    from capybase import prompt_profile as _pp
+    _entry_profile = _pp._ACTIVE_PROFILE
+    _pp.set_active_profile(None)
     prev = NS(finish_reason="length", failure_kind="truncated",
               resolved_text="", needs_human=True)
     unit = NS(structural_metadata={}, unit_id="u", language="c")
@@ -1235,6 +1250,8 @@ def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():
         eng.build_attempt_prompt(unit, object())
     finally:
         re_mod._resolve_prompt_parts = orig
+        # RR51-20: restore the process-global profile the entry captured
+        _pp.set_active_profile(_entry_profile)
     assert seen["budget"].total == 8192
 
 
@@ -1257,15 +1274,10 @@ def test_fix12_the_truncation_word_is_the_engine_not_a_self_report():
     assert r.features["engine_failure"] == ""
 
 
-def _load_harness_fresh(name):
-    import importlib.util
-    import sys
-    spec = importlib.util.spec_from_file_location(
-        name, REPO / "scripts" / "live_eval_realworld.py")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+# (RR51-20: _load_harness_fresh stood here — a byte-identical copy of
+# _load_harness above; "fresh" distinguished nothing. The alias keeps
+# the call site's reading; there is one implementation.)
+_load_harness_fresh = _load_harness
 
 
 def test_fix12_the_reserve_holds_the_requested_completion(monkeypatch):
@@ -1424,7 +1436,15 @@ def test_fix13_the_non_escalated_identity_door_has_the_same_guard(
     r = _identity_row(le, escalated=False, compiles=False,
                       region_divergence=0.0, merge_introduced_errors=[])
     v = le._verdict_chain(r)
-    assert v != "GATE_UNAVAILABLE" or r.reason.startswith("oracle-identity")
+    # RR51-19: the old `v != "GATE_UNAVAILABLE" or reason.startswith(...)`
+    # was a vacuous-first-disjunct OR — the door DOES open at HEAD (the
+    # assert passed via the second leg), and a regression SHUTTING the
+    # door for measured rows left the first disjunct true and the test
+    # green (the one class the escalated pin's sibling cannot catch).
+    # The strict model now (the :1415 escalated form): the door OPENS,
+    # with the reason stamp.
+    assert v == "GATE_UNAVAILABLE", v
+    assert r.reason.startswith("oracle-identity"), r.reason
 
 
 def test_fix3_a_clean_merge_the_human_fixed_takes_the_humans_blob(tmp_path):

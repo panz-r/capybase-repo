@@ -151,11 +151,18 @@ def test_ccs_syntax_validator_defers_missing_header():
     build command (make) is the authoritative oracle for these. Regression guard
     for the C live-eval escalations (redis pubsub.c, sqlite mutex_w32.c)."""
     import capybase.verification as vmod
-    # Force _resolve_tool to a sentinel so the gcc path engages (not the
+    # Force _resolve_tool so the gcc path engages (not the
     # absent-compiler skip). The missing-header error then defers via the
-    # semantic filter.
+    # semantic filter. RR51-19: the old "/usr/bin/gcc" literal was EXEC'D
+    # as a real binary — on a machine with gcc elsewhere the
+    # graceful-degrade arm returned ccs_syntax_checked: False and the
+    # test failed at the checked-assert; the module's own GCC (which
+    # which-gcc resolved, with the sibling skip gate) is the honest
+    # sentinel.
+    if GCC is None:
+        pytest.skip("gcc not installed")
     monkey = pytest.MonkeyPatch()
-    monkey.setattr(vmod, "_resolve_tool", lambda name: "/usr/bin/gcc")
+    monkey.setattr(vmod, "_resolve_tool", lambda name: GCC)
     try:
         worktree = (
             "int compute(int n) {\n"
@@ -263,13 +270,14 @@ def test_ccs_syntax_validator_catches_parse_error():
     # Missing semicolon — a true parse error gcc must surface as a defect.
     u = _unit(worktree=_C_WORKTREE, language="c", marker_span=_C_SPAN)
     res = _verify(CcsSyntaxValidator(), u, _candidate("    return n + 1\n"))
-    # Sprint-21 coherence rung: the buffer may be deterministically
-    # repaired now (the rung's purpose) — then it PASSES with the
-    # repair flag set; unrepaired imbalances still fail.
-    if res.passed:
-        assert res.features.get("coherence_repair_applied")
-    else:
-        assert not res.passed
+    # (RR51-19: a three-layer dead block stood here — the else-leg's
+    # `assert not res.passed` inside if-not-res.passed was
+    # constant-true; the if-leg was dead at this seat
+    # (coherence_repair_applied is set only by the whole-file
+    # verify_file rungs, never by the unit-level
+    # _StandaloneSyntaxValidator); and the comment claimed the
+    # coherence-rung law this body cannot exercise. The unconditional
+    # asserts below carry the real pin.)
     assert res.severity == "error"
     assert res.features["ccs_syntax_checked"] is True
     assert res.features["syntax_passed"] is False
@@ -1216,7 +1224,7 @@ def test_stage2_exact_window_defers_adjacent_boundary_error(
     rng = v._last_candidate_range
     # find the error line: the use sits just OUTSIDE the range
     from capybase.verification import _real_semantics_check
-    route, failed, msg, err_line = _real_semantics_check(
+    _route, failed, _msg, err_line = _real_semantics_check(
         repo, "src/x.cpp", v._last_spliced, "cpp")
     assert failed is True and err_line is not None
     assert err_line not in range(rng[0], rng[1] + 1)  # outside, adjacent
