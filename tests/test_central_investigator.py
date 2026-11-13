@@ -540,8 +540,9 @@ def test_c5_confirmation_gates_all_three_verdicts(repo):
     assert n == 2 and reg is None
     assert cv.verdict == "INSUFFICIENT_EVIDENCE"
     assert cv.source == "decision:contradicted"
-    for cvl in (cv,):
-        assert cvl.claim.obj.line is not None  # the '?' is gone
+    # (RR51-12: a hardcoded one-element tuple loop unwrapped — the
+    # body runs identically once)
+    assert cv.claim.obj.line is not None  # the '?' is gone
 
 
 def test_c6_strategy_question_carries_evidence_and_rejections(repo):

@@ -2185,10 +2185,8 @@ def test_g7_const_function_expression_emits_function():
     kinds = _kinds_of(ir)
     # Either a FUNCTION 'named' or a FIELD 'named' is acceptable; the silent
     # DROP (empty) is the bug. With the keyword path it should be a
-    # function unit.
-    assert kinds, (
-        f"const=function(){{...}} must not be silently dropped; got {kinds}"
-    )
+    # function unit. (RR51-12: the `assert kinds` leg was fully
+    # subsumed by the named-unit assert — deleted.)
     assert _unit_named(ir, "named"), f"expected unit 'named'; got {kinds}"
 
 
