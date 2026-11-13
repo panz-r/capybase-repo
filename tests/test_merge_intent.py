@@ -246,8 +246,17 @@ def test_side_preservation_orchestrator_and_eval_delegates_agree():
     base, side, out = "x = 1\n", "x = 2\ny = 3\n", "x = 2\ny = 3\n"
     assert orch_pres(base, side, out) == side_preservation(base, side, out) == 1.0
     import importlib.util, sys as _sys
+    from pathlib import Path as _P
+    # RR51-08: derived from the repo root (the old /w/capybase/...
+    # literal failed loudly on any other checkout), skipped when the
+    # harness script is absent rather than crashing exec_module
+    _lerw = _P(__file__).resolve().parent.parent / "scripts" / \
+        "live_eval_realworld.py"
+    if not _lerw.exists():
+        import pytest as _pytest
+        _pytest.skip(f"live_eval_realworld.py absent at {_lerw}")
     spec = importlib.util.spec_from_file_location(
-        "lerw_delegate_check", "/w/capybase/scripts/live_eval_realworld.py")
+        "lerw_delegate_check", str(_lerw))
     mod = importlib.util.module_from_spec(spec)
     _sys.modules[spec.name] = mod  # dataclass resolution needs registration
     spec.loader.exec_module(mod)

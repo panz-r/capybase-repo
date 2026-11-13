@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,15 @@ from capybase.adapters.lsp import (
     runner_for,
 )
 from capybase.verification import ValidationConfig, VerificationEngine
+
+# RR51-08: derived, not machine-coupled (the old /w/capybase/.venv/bin/
+# pyright literals fed a nonexistent absolute to PyrightRunner on any
+# checkout without that exact venv — the skipif only covered the
+# BOTH-missing case). Prefer the repo's own venv binary, else PATH.
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+_PYRIGHT_BIN = str(_REPO_ROOT / ".venv" / "bin" / "pyright") if (
+    _REPO_ROOT / ".venv" / "bin" / "pyright").exists() \
+    else shutil.which("pyright")
 
 
 # ---------------------------------------------------------------------------
@@ -66,13 +76,11 @@ def test_runner_for_unknown_language():
 
 
 @pytest.mark.skipif(
-    shutil.which("pyright") is None and not __import__("os").path.exists(
-        "/w/capybase/.venv/bin/pyright"
-    ),
-    reason="pyright not installed",
+    _PYRIGHT_BIN is None,
+    reason="pyright not installed (no repo venv binary, not on PATH)",
 )
 def test_pyright_detects_undefined_name():
-    r = PyrightRunner("/w/capybase/.venv/bin/pyright")
+    r = PyrightRunner(_PYRIGHT_BIN)
     d = r.check("def f():\n    return undefined_var\n", path="x.py", repo_root="/tmp")
     assert d.checked
     assert d.error_count >= 1
@@ -80,13 +88,11 @@ def test_pyright_detects_undefined_name():
 
 
 @pytest.mark.skipif(
-    shutil.which("pyright") is None and not __import__("os").path.exists(
-        "/w/capybase/.venv/bin/pyright"
-    ),
-    reason="pyright not installed",
+    _PYRIGHT_BIN is None,
+    reason="pyright not installed (no repo venv binary, not on PATH)",
 )
 def test_pyright_clean_source_no_errors():
-    r = PyrightRunner("/w/capybase/.venv/bin/pyright")
+    r = PyrightRunner(_PYRIGHT_BIN)
     d = r.check("def f():\n    return 1\n", path="x.py", repo_root="/tmp")
     assert d.checked
     assert d.error_count == 0

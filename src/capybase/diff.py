@@ -3,12 +3,16 @@
 A pure-Python implementation of the **histogram diff** algorithm (the default
 xdiff backend in git since 1.7.2). Histogram diff is Myers diff with a
 different anchor-selection strategy: instead of finding the globally-longest
-common subsequence directly, it repeatedly anchors on the **rarest element**
-that appears in both sequences, recurses on the gaps, then refines the
-remaining regions. Rare elements make unambiguous anchors — a unique line is a
-better anchor than a blank line or a closing brace that appears 50 times — so
-histogram diff produces more intuitive, shorter diffs on real code than Myers
-for ~62.6% of files (ConGra §5.1; large-scale diff studies of 163k diffs).
+common subsequence directly, it selects region anchors from the shared
+elements and refines the remaining regions. In THIS implementation the
+anchoring is patience-style: every shared-element candidate pair is collected,
+and the longest strictly-increasing run of ``b``-indices survives (the
+patience emission order — see steps 2/3 below; RR51-07: an earlier opening
+taught a "rarest element" anchor-selection step, the dead-design story the
+step-2 note already retracted). Patience-anchored diffs track the
+low-ambiguity lines on real code — producing more intuitive, shorter diffs
+than Myers for ~62.6% of files (ConGra §5.1; large-scale diff studies of
+163k diffs).
 
 This module exposes :class:`HistogramMatcher`, a drop-in replacement for
 ``difflib.SequenceMatcher`` over line/token *lists* exposing the API surface
@@ -167,9 +171,10 @@ class HistogramMatcher:
     uses: :meth:`get_opcodes`, :meth:`get_matching_blocks`, :meth:`ratio`. The
     constructor signature matches difflib's for a one-line swap:
     ``HistogramMatcher(isjunk=None, a=(), b=(), autojunk=False)``. ``isjunk``
-    and ``autojunk`` are accepted for API parity but ignored — histogram diff
-    has no junk heuristic (the rarest-element anchoring already deprioritizes
-    high-frequency elements).
+    and ``autojunk`` are accepted for API parity but ignored — the histogram
+    implementation never consults them (RR51-07: the old rationale leaned on
+    the dead "rarest-element anchoring deprioritizes high-frequency elements"
+    story; junk plays no role in this algorithm, and that is the whole of it).
 
     Like difflib, sequences may be set at construction or via
     :meth:`set_seqs` / :meth:`set_seq1` / :meth:`set_seq2`. The match is

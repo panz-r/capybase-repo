@@ -72,8 +72,10 @@ def test_lcs_invariants_on_random_inputs():
         # zero-length terminator, so it was never falsy). RR50-05
         # scopes the old belt honestly: a broken terminator made the
         # `and` yield [] — which _assert_valid_lcs still caught on
-        # every NON-zero-LCS iteration (~998/1000); only the rare
-        # zero-LCS iterations passed vacuously
+        # every NON-zero-LCS iteration (898/1000, re-replicated at
+        # RR51-06: 102 zero-LCS iterations, 71 of them empty-input,
+        # passed vacuously — a 10% class, not "rare"; the old
+        # ~998/1000 figure was inherited unchecked from the finding)
         _assert_valid_lcs(a, b, _pairs_from_blocks(m))
 
 
