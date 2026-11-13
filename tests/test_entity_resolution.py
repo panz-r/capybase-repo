@@ -1099,9 +1099,18 @@ def test_r8_agreed_rename_divergent_bodies_declines():
     assert (not result.resolved) or (result.deferred_core is not None), (
         f"agreed-rename with divergent bodies must not silently drop one side;\n{result.text!r}"
     )
-    if result.resolved and result.deferred_core is None:
-        assert '"v2"' in result.text and '"v3"' in result.text, (
-            f"silent drop; got {result.text!r}"
+    # RR52-07: the block that stood here was UNREACHABLE —
+    # `if result.resolved and result.deferred_core is None` is the
+    # exact negation of the assert above's pass condition, so the
+    # "both values present, no silent drop" law was asserted by
+    # NOTHING (the probed shape resolves DEFERRED via
+    # partial_disjoint_merge). Folded into the live path: the
+    # contested core carries BOTH sides' divergent values (probed:
+    # cur's "v2" and rep's "v3" in the deferred tuple).
+    if result.resolved:
+        _core = "".join(result.deferred_core or ())
+        assert '"v2"' in _core and '"v3"' in _core, (
+            f"silent drop in the deferred core; got {result.deferred_core!r}"
         )
 
 

@@ -63,7 +63,8 @@ def test_rr22_33_merge_file_runs_under_plumbing_env(monkeypatch):
     was the codebase's sole git invocation without plumbing_env()
     (GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE/GIT_OBJECT_DIRECTORY/
     GIT_PREFIX scrubbed) — now it runs like every other."""
-    import os
+    # (RR52-14 review: the raw GIT_DIR sets' function-local `import os`
+    # removed with them)
     import subprocess as sp
 
     import capybase.adapters.git_diff3 as g3

@@ -162,7 +162,8 @@ def test_rr26_30_bool_isatty_and_invalid_code_slots_do_not_crash(monkeypatch):
     instance, NoneType found'. Invalid slots DROP and the token renders
     (unstyled when none survive); style is an output-boundary helper
     and must never abort the report it decorates."""
-    import os
+    # (RR52-09 review: the bare env pops' function-local `import os`
+    # removed with them)
     from capybase.color import color_enabled, style
 
     class BoolIsattyStream:
