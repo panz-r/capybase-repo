@@ -123,6 +123,12 @@ def cleanup_orphan_worktrees(clone: Path) -> int:
     if listing.returncode != 0:
         return 0
     removed = 0
+    # RR49-04 (RR47-03's count leg): the DIRLESS-orphan class — a
+    # worktree entry whose directory is gone (the Ctrl-C class) — is
+    # cleared by the trailing prune but was never COUNTED (the
+    # session-start line read removed=0 while prune swept entries).
+    # Collected here, counted after the prune by re-listing.
+    _dirless: list[Path] = []
     for line in listing.stdout.splitlines():
         # ``worktree <path>`` lines name each worktree; the main clone's own
         # entry also appears (as the absolute clone path). Skip it — we only
@@ -130,10 +136,13 @@ def cleanup_orphan_worktrees(clone: Path) -> int:
         if not line.startswith("worktree "):
             continue
         wt = Path(line.split(" ", 1)[1].strip())
+        if not wt.exists():
+            _dirless.append(wt)
+            continue
         # Never touch the main clone. ``samefile`` tolerates relative/absolute
         # and symlink differences; a plain ``==`` on unequal-normalization paths
         # is exactly the bug that could delete the clone.
-        if not wt.exists() or wt.samefile(clone_abs):
+        if wt.samefile(clone_abs):
             continue
         res = _git(clone, "worktree", "remove", "--force", str(wt))
         if res.returncode == 0:
@@ -143,6 +152,16 @@ def cleanup_orphan_worktrees(clone: Path) -> int:
             shutil.rmtree(wt, ignore_errors=True)
     # Clear stale administrative/lock state regardless.
     _git(clone, "worktree", "prune")
+    if _dirless:
+        # count only the entries the prune actually cleared (an entry
+        # that survives prune — a locked admin file — is not counted)
+        after = _git(clone, "worktree", "list", "--porcelain")
+        if after.returncode == 0:
+            still = {l.split(" ", 1)[1].strip()
+                     for l in after.stdout.splitlines()
+                     if l.startswith("worktree ")}
+            removed += sum(1 for wt in _dirless
+                           if str(wt) not in still)
     return removed
 
 

@@ -557,10 +557,12 @@ def process(
 ) -> int:
     """Mine scenarios for ``dataset`` and write them to SCENARIO_DIR.
 
-    Clears prior scenarios for this dataset first (re-runs don't accumulate
-    stale files). Returns the number written. Filters by ``language`` against
-    the conflict files' extension (rust=.rs, python=.py) — pass ``"all"`` to keep
-    every language.
+    The prior scenario set clears only AFTER the full replacement set
+    is written to .tmp files (RR49-04's swap-back — a crash in mining
+    or the write phase leaves the priors intact). Returns the number
+    written. Filters by ``language`` against the conflict files'
+    extension (rust=.rs, python=.py) — pass ``"all"`` to keep every
+    language.
     """
     clone = EXTERNAL / dataset.extract_subdir
     if not (clone / ".git").exists():
@@ -587,14 +589,9 @@ def process(
         require_min_commits=require_min_commits,
         require_linear=require_linear,
     ))
-    for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json"):
-        old.unlink()
-    # RR48-13 review pass: the two-phase writer's claim is that "the
-    # next run's own clear sweeps" a crashed run's stale .json.tmp —
-    # the clear must actually glob it (the .json loop above never
-    # matched a .tmp suffix; the comment overclaimed until this line)
-    for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json.tmp"):
-        old.unlink()
+    # RR49-04: the old pre-phase clear ran HERE — a write-phase crash
+    # (the whole mining+write span) destroyed the prior dataset; the
+    # clear moved to the swap-back seat after the full tmp set lands
 
     # RR46-46: the extension map matches the LOADER's language
     # classification — "c" includes .h (header-only conflict scenarios
@@ -609,6 +606,15 @@ def process(
              "php": (".php",)}
     ext = _EXTS.get(language)
     written = 0
+    # RR49-04 (the swap-back, RF-935's completion): sweep LAST run's
+    # stale .tmp litter first (before this run's tmps exist), then
+    # write the FULL temp set, and only then clear the prior .json
+    # set — the clear-to-replace window shrinks from the whole
+    # mining+write span to a handful of renames, so a write-phase
+    # crash (a slow mining run's Ctrl-C is realistic) leaves the
+    # PRIOR dataset intact beside the tmp set
+    for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json.tmp"):
+        old.unlink()
     _pending: list = []
     for scenario in mined:
         # Language filter on the conflict paths.
@@ -627,12 +633,11 @@ def process(
             merge_oid=scenario.merge_oid,
             inner_merges_in_source=scenario.inner_merges_in_source,
         )
-        # RR48-13 (the disk-full tail): the write loop is TWO-PHASE —
-        # every tmp lands first, then every replace. A crash mid-loop
-        # used to leave a HALF-REPLACED dataset (some new, some
-        # missing — the clear already ran); now the tmp set is the
-        # only thing a crash can leave, and the next run's own clear
-        # sweeps it (a .tmp never parses as a scenario).
+        # RR48-13 + RR49-04: the write is TWO-PHASE with a LATE clear —
+        # every tmp lands first, then the prior .json set clears, then
+        # every replace runs. A crash before the clear (mining, write)
+        # leaves the PRIOR dataset intact beside the tmp set; the
+        # replace window itself is a handful of atomic renames.
         out = SCENARIO_DIR / f"{scenario_id}.json"
         _tmp = out.with_suffix(".json.tmp")
         _tmp.write_text(json.dumps(full.to_dict(), ensure_ascii=False, indent=2))
@@ -640,6 +645,13 @@ def process(
                          len(full.source_commits),
                          len(full.conflict_steps)))
         written += 1
+    # the swap-back seat: the prior set clears ONLY now — the full
+    # temp set exists on disk (a raise above reached here with the
+    # priors untouched). A SUCCESSFUL zero-yield run still clears
+    # (RR46-44's law — the destruction fix must not over-correct into
+    # never-clearing; an empty mine is the dataset's new truth)
+    for old in SCENARIO_DIR.glob(f"{dataset.id}-*.json"):
+        old.unlink()
     for scenario_id, _tmp, out, n_commits, n_steps in _pending:
         _os.replace(_tmp, out)   # RR46-40: atomic — no torn scenario JSON
         _log.info("[wrote] %s (%d commits, %d conflict steps)",
