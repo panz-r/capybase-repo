@@ -44,15 +44,17 @@ data from pure functions, and the actionable row is exactly
 acceptance" — the enable-it evidence. The whitelist is the
 safety boundary.
 
-COVERAGE (v2, recorded not silent — the S29-375 mechanical
-sweep of EVERY candidate_accepted site): the shadow fires at
-the _record_resolution_attempt accept seam (docs/list union,
-empty_side, generated_file_side, the model family) AND at
-every direct
-cascade emitter, each wired with a one-line call plus a
-witness pin: sbcr (S29-374), structural_resolve,
-test_gated_side, ordered_splice, block_capture, and manual
-mode (S29-375 — the first note's enumeration was INCOMPLETE:
+COVERAGE (v3, RF-957: the cascade emitters record through
+_record_resolution_attempt now, so the RECORDER's accept seam
+emits every shadow — docs/list union, empty_side,
+generated_file_side, the model family, sbcr, structural,
+test_gated_side, ordered_splice, block_capture — and the six
+former inline one-line calls are gone (they double-emitted
+once the records landed; the via labels ride the mechanism
+taxonomy: 'sbcr'/'structural', not the legacy
+'combination_search'/'structural_resolve' spellings). Manual
+mode keeps its own call (S29-375 — the first note's
+enumeration was INCOMPLETE:
 the sweep found test_gated_side/ordered_splice/block_capture
 in neither list, and the 'reuse tiers' claim was WRONG —
 they have no accept-emit site at all; they resolve through

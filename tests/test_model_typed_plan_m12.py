@@ -80,9 +80,12 @@ def _cand(text, cid="c1"):
 
 
 def _outcome():
+    # RR56-03: the typed-plan accept records the attempt now — the
+    # stub carries the field the recorder appends to
     return SimpleNamespace(
         accepted=None, validation=None, escalated=None,
-        retry_count=0, reason="", _typed_plan_tried=False)
+        retry_count=0, reason="", _typed_plan_tried=False,
+        resolution_attempts=[], attempts=[], unit=_unit())
 
 
 class _Engine:

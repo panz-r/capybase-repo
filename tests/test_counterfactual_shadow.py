@@ -515,7 +515,11 @@ def test_the_sbcr_direct_accept_fires_the_shadow(tmp_path):
     cf = [e["payload"] for e in evs
           if e["event_type"] == "counterfactual_shadow"]
     assert len(cf) == 1
-    assert cf[0]["via"] == "combination_search"
+    # RF-957: the via label rides the MECHANISM taxonomy now (the
+    # inline shadow call the accept record replaced used the legacy
+    # 'combination_search' spelling; the record's own shadow emits the
+    # same mechanism name as mechanism_attempt events)
+    assert cf[0]["via"] == "sbcr"
     rows = {row["mechanism"]: row["proposal_outcome"]
             for row in cf[0]["alternatives"]}
     # both whitelisted proposers shadowed (the via is not one)
@@ -579,7 +583,8 @@ def test_the_remaining_direct_emitters_fire_the_shadow(
                 for row in payloads[0]["alternatives"]}
         assert set(rows) == {"docs_union", "list_union"}, via
 
-    # structural_resolve — disjoint conflict, no LLM call
+    # structural (RF-957: the mechanism taxonomy; the legacy inline
+    # label was 'structural_resolve') — disjoint conflict, no LLM call
     repo = _seed("st")
     _make_disjoint_conflict(repo)
     cfg = _st_cfg(repo)
@@ -591,7 +596,7 @@ def test_the_remaining_direct_emitters_fire_the_shadow(
         out=lambda *_a, **_k: None)
     orch.run()
     assert client.calls == 0, "structural must own this accept"
-    _assert_one(_cf(orch), "structural_resolve")
+    _assert_one(_cf(orch), "structural")
 
     # test_gated_side — the side picker accepts on the test gate
     repo = _seed("tg")

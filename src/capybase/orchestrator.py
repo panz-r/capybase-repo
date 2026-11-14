@@ -2328,16 +2328,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             reason=f"structural resolve via {result.rule}"
             + (" + deferred core" if core_was_resolved else ""),
         )
-        # S29-375: the direct-emitter seam completion (the
-        # counterfactual coverage note's remaining cascade
-        # gaps — each probed live: accepted, zero
-        # counterfactual events under the switch). The same
-        # one-line shadow call the acceptance recorder makes.
-        try:
-            self._counterfactual_shadow(
-                unit, "structural_resolve", cand.resolved_text)
-        except Exception:  # noqa: BLE001 — shadow, best-effort
-            pass
+        # (S29-375's inline shadow call stood here — RF-957's accept
+        # record REPLACED it: _record_resolution_attempt emits the same
+        # counterfactual shadow on every accept, and the inline copy
+        # double-emitted)
         return outcome
 
     def _resolve_deferred_core(
@@ -4255,18 +4249,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # S29-368b's recorded gap, closed (S29-374): sbcr's
         # accept is a DIRECT emitter — the M10-13 seam never
         # saw its acceptances (probed live: combination_search
-        # solved, via=sbcr accepted, ZERO counterfactual
-        # events under the switch). The same one-line shadow
-        # call the acceptance recorder makes — evaluation
-        # mode, pure proposers, best-effort, never acts. The
-        # OTHER direct emitters (the structural resolver, the
-        # reuse tiers, manual mode) stay recorded in
-        # counterfactual.py's coverage note.
-        try:
-            self._counterfactual_shadow(
-                unit, "combination_search", cand.resolved_text)
-        except Exception:  # noqa: BLE001 — shadow, best-effort
-            pass
+        # (S29-375's inline shadow call stood here — RF-957's accept
+        # record REPLACED it: _record_resolution_attempt emits the same
+        # counterfactual shadow on every accept, and the inline copy
+        # double-emitted; the counterfactual.py coverage note's other
+        # direct emitters stay recorded there)
         return outcome
 
     def _try_test_gated_side(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -4430,16 +4417,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
              "side": side_label},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
-        # S29-375: the direct-emitter seam completion (the
-        # counterfactual coverage note's remaining cascade
-        # gaps — each probed live: accepted, zero
-        # counterfactual events under the switch). The same
-        # one-line shadow call the acceptance recorder makes.
-        try:
-            self._counterfactual_shadow(
-                unit, "test_gated_side", cand.resolved_text)
-        except Exception:  # noqa: BLE001 — shadow, best-effort
-            pass
+        # (S29-375's inline shadow call stood here — RF-957's record
+        # replaced it; see the structural seat's note)
         return outcome
 
     def _try_ordered_splice(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -4556,16 +4535,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
              "order": order},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
-        # S29-375: the direct-emitter seam completion (the
-        # counterfactual coverage note's remaining cascade
-        # gaps — each probed live: accepted, zero
-        # counterfactual events under the switch). The same
-        # one-line shadow call the acceptance recorder makes.
-        try:
-            self._counterfactual_shadow(
-                unit, "ordered_splice", cand.resolved_text)
-        except Exception:  # noqa: BLE001 — shadow, best-effort
-            pass
+        # (S29-375's inline shadow call stood here — RF-957's record
+        # replaced it; see the structural seat's note)
         return outcome
 
     def _try_block_capture(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -4703,11 +4674,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 path=unit.path,
                 unit_id=unit.unit_id,
             )
-            try:
-                self._counterfactual_shadow(
-                    unit, "block_capture", cand.resolved_text)
-            except Exception:  # noqa: BLE001 — shadow, best-effort
-                pass
+            # (S29-375's inline shadow — RF-957's record replaced it)
             return outcome
 
         # Gate 3 (S28-143): churn-asymmetry decline for IN-FILE marker
@@ -4836,16 +4803,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             path=unit.path,
             unit_id=unit.unit_id,
         )
-        # S29-375: the direct-emitter seam completion (the
-        # counterfactual coverage note's remaining cascade
-        # gaps — each probed live: accepted, zero
-        # counterfactual events under the switch). The same
-        # one-line shadow call the acceptance recorder makes.
-        try:
-            self._counterfactual_shadow(
-                unit, "block_capture", cand.resolved_text)
-        except Exception:  # noqa: BLE001 — shadow, best-effort
-            pass
+        # (S29-375's inline shadow call stood here — RF-957's record
+        # replaced it; see the structural seat's note)
         return outcome
 
     def _build_retriever(self, config: Config) -> object:
