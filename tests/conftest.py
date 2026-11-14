@@ -78,8 +78,16 @@ def _reset_active_prompt_profile():
     in test_orchestrator_profile). This suite-wide autouse resets the
     global after EVERY test; the in-test resets stay as harmless
     double-cover."""
-    from capybase import prompt_profile as _pp
     yield
+    _force_reset_active_prompt_profile()
+
+
+def _force_reset_active_prompt_profile() -> None:
+    """The autouse's teardown body, named so the RR53-05 proof pin can
+    drive the SAME code the fixture runs after every test (the RR52
+    close commit cited an autouse 'proof' that was never committed —
+    RF-950's evidence-pin law)."""
+    from capybase import prompt_profile as _pp
     if _pp._ACTIVE_PROFILE is not None:
         _pp.set_active_profile(None)
 

@@ -1020,11 +1020,24 @@ def test_no_targeted_gate_leaves_the_swap_unchanged(tmp_path: Path):
     orch = _orch(repo)
     unit = _unit(repo)
     called = []
-    real = Orchestrator._swap_build_verdict
+    # (RR52-14 claimed this seat landed; RR53-03 found it UNTOUCHED —
+    # the batch edit script died at an earlier seat's assert before
+    # reaching it, and the family-green run masked the miss. Landed
+    # now: the `real = ...` dead binding (assigned, never used — a
+    # dropped restore-in-finally tell) deleted; the gate-consult law
+    # asserted directly.)
     orch._swap_build_verdict = (
         lambda path, text: (called.append(text), None)[1])
     out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
     assert out is not None  # None verdict → accept as before
+    # RR53-03: the gate-consult law asserted directly — the swap WAS
+    # consulted, exactly once, and the ACCEPTED text is the text it
+    # was consulted on (the old body rested solely on
+    # `out is not None`; the consulted text is the pruned candidate,
+    # not REP verbatim — probed)
+    assert len(called) == 1, called
+    assert out[0][1].resolved_text == called[0], (
+        "the accepted text must be exactly the gate-consulted text")
 
 
 def test_rr24_52_two_resurrected_blocks_prune_without_drift(tmp_path):

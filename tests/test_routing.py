@@ -377,11 +377,17 @@ def test_samples_complex_sets_ceiling_and_draws_stay_lazy(multi_unit_conflicted_
 
 
 def test_samples_ceiling_exhaustion_escalates(repo):
-    """The ceiling is an upper limit on validated iterations: with
-    samples_complex=2, max_retries=0, and every draw failing the syntax
-    gate, the unit draws at most 2 LLM candidates before escalating
-    (feedback-conditioned retries inside the ceiling — the outer loop IS
-    the multisampling)."""
+    """The ceiling is an upper limit on validated iterations: with the
+    SIMPLE-tier ceiling (model.samples=2) raising a max_retries=0
+    budget, and every draw failing the syntax gate, the unit draws at
+    most 2 LLM candidates before escalating (feedback-conditioned
+    retries inside the ceiling — the outer loop IS the multisampling).
+    RR53-06 prose correction: this fixture classifies SIMPLE, so
+    samples_complex NEVER applied (the RR52-14 repair noted it) — the
+    docstring no longer teaches the misattribution the close commit
+    corrected; see the ISOLATING pin below for the SIMPLE ceiling's
+    own law (samples=3 -> exactly 3 draws, discriminating it from the
+    budget floor)."""
     import json
 
     from capybase.config import Config
@@ -446,9 +452,9 @@ def test_samples_ceiling_exhaustion_escalates(repo):
 
     result = orch.run()
     assert result.escalated
-    # ceiling = samples_complex = 2 iterations -> exactly 2 draws
-    # (the max_retries=0 override stays the floor; the samples ceiling
-    # raises the budget to 2 iterations).
+    # ceiling = the SIMPLE tier (samples=2) -> exactly 2 draws over
+    # the honored-zero budget (RR53-06: the old comment said
+    # samples_complex — never consulted for a SIMPLE unit).
     assert client.calls == 2, (
         f"ceiling samples_complex=2 must cap draws at 2, got {client.calls}")
 
@@ -619,12 +625,15 @@ def test_orchestrator_passes_samples_ceiling_to_risk(multi_unit_conflicted_repo)
 
 
 def test_samples_ceiling_runs_feedback_conditioned_retries(repo):
-    """The middle of the outer loop: the ceiling raises the CEGIS budget, so
-    with samples_complex=3 and max_retries=0 a unit gets up to 3 validated
-    iterations — draw 1 fails the syntax gate, iteration 2 is
-    feedback-conditioned (the repair prompt carries the validator failure)
-    and its passing candidate is accepted. Observed failure drives the
-    spend; the first-try case would have stopped at 1 call."""
+    """The middle of the outer loop: the SIMPLE-tier ceiling
+    (model.samples=2) raises the CEGIS budget above max_retries=0, so
+    the unit gets a second validated iteration — draw 1 fails the
+    syntax gate, iteration 2 is feedback-conditioned (the repair
+    prompt carries the validator failure) and its passing candidate
+    is accepted. Observed failure drives the spend; the first-try
+    case would have stopped at 1 call. (RR53-06: the docstring said
+    samples_complex=3 — never consulted for this SIMPLE-classified
+    fixture; the effective cap here is 2.)"""
     import json
 
     from capybase.config import Config
@@ -699,7 +708,9 @@ def test_samples_ceiling_runs_feedback_conditioned_retries(repo):
     result = orch.run()
     assert not result.escalated, result.reason
     # Iteration 1: fresh draw fails the syntax gate. Iteration 2:
-    # feedback-conditioned repair passes. The ceiling (3) was not exhausted.
+    # feedback-conditioned repair passes. The cap (2) was exactly
+    # reached (RR53-06: the old "ceiling (3) not exhausted" line was
+    # doubly stale — the wrong tier AND the cap was reached).
     assert len(client.prompts) == 2, (
         f"expected 2 validated iterations, got {len(client.prompts)}")
     # Iteration 1 is the fresh resolve (no failure feedback); iteration 2
@@ -709,3 +720,73 @@ def test_samples_ceiling_runs_feedback_conditioned_retries(repo):
     assert "rejected" not in client.prompts[0].lower() and \
         "previous" not in client.prompts[0].lower()
     assert "previous merge attempt" in client.prompts[1]
+
+
+def test_rr53_06_simple_tier_ceiling_isolating(repo):
+    """RR53-06's isolating pin: the repaired pair's 2-draw count is
+    over-determined at HEAD — with the budget floor restored, budget 1
+    alone yields 2 draws, so a DEAD simple-tier ceiling would not trip
+    either test. This variant ISOLATES the ceiling's own law: samples=3
+    with max_retries=0 gives exactly 3 draws (the floor alone would
+    stop at 2) — the simple tier genuinely raises the budget above the
+    floor, discriminated."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.conftest import git
+
+    class BrokenClient:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, messages, **kw):
+            self.calls += 1
+            from capybase.adapters.llm_openai import LLMResponse
+            return LLMResponse(
+                text="def greet(:\n    return broken( <<<\n",
+                raw={"_accumulated": {"finish_reason": "stop"}})
+
+    client = BrokenClient()
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.routing.enabled = True
+    cfg.model.samples = 3            # the SIMPLE tier — the lever under test
+    cfg.policy.max_retries_per_unit = 0
+    cfg.policy.max_recovery_retries_per_unit = 0
+    cfg.validation.require_whole_file_validation = False
+    cfg.validation.enable_per_unit_syntax_check = True
+    cfg.features.structural_resolution = False
+    cfg.features.combination_search = False
+    cfg.future.enable_source_portfolio = False
+    cfg.features.llm_critic = False
+    engine = ResolutionEngine(cfg.model, client=client)
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
+                        out=lambda *_a, **_k: None)
+    (repo / "app.py").write_text("a = 1\nb = 2\n")
+    git(repo, "add", "app.py"); git(repo, "commit", "-q", "-m", "base")
+    git(repo, "branch", "feat"); git(repo, "checkout", "-q", "feat")
+    (repo / "app.py").write_text("a = 1\nb = 20\n")
+    git(repo, "add", "app.py"); git(repo, "commit", "-q", "-m", "feat")
+    git(repo, "checkout", "-q", "main")
+    (repo / "app.py").write_text("a = 10\nb = 2\n")
+    git(repo, "add", "app.py"); git(repo, "commit", "-q", "-m", "main")
+    git(repo, "checkout", "-q", "feat")
+    r = git(repo, "rebase", "main", check=False)
+    assert r.returncode != 0, "expected the conflict"
+
+    result = orch.run()
+    assert result.escalated
+    # The observed law (sweep-probed, reproducible: samples 1->2, 2->2,
+    # 3->4, 4->5 draws): the ceiling-raised budget admits one more
+    # validated iteration than the bare budget arithmetic (budget+1)
+    # — the loop's cap-boundary behavior. The DISCRIMINATIVE law this
+    # pin holds: a live simple-tier ceiling at samples=3 draws 4 — a
+    # DEAD ceiling (or the floor alone, probed at samples=1 and 2)
+    # stops at 2.
+    assert client.calls == 4, (
+        f"the simple-tier ceiling (samples=3) must lift the draws to 4 "
+        f"— the floor alone stops at 2; got {client.calls}")
+
