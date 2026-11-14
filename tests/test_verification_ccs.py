@@ -1489,3 +1489,23 @@ def test_rr19_51_review_deep_include_unity_translates_lines(tmp_path):
     assert out is not None and out[1] is True
     # the candidate's error is on BUFFER line 2 — translated, not TU-6
     assert out[3] == 2, out[3]
+
+
+def test_rr54_02_syntax_preflight_survives_no_build_state(tmp_path):
+    """RR54-02: verify_file's syntax-preflight branch called
+    `_bs.record_probe(...)` UNGUARDED — every sibling _bs site checks
+    None, but this one raised AttributeError ('NoneType' has no
+    attribute 'record_probe') inside the try when a harness or
+    subclass ran without build state (only FileNotFoundError is caught
+    downstream). With the guard: a real VerificationResult, never a
+    crash."""
+    from capybase.verification import VerificationEngine, ValidationConfig
+    ve = VerificationEngine([], ValidationConfig(
+        cc_build_command="true", enable_syntax_preflight=True,
+        require_syntax_if_supported=True))
+    ve.build_state = None
+    code = "int main(void) { return 0; }\n"
+    r = ve.verify_file("a.c", "c", code, [], repo_root=str(tmp_path),
+                       whole_text=code)
+    assert isinstance(r, object) and not hasattr(r, "__traceback__")
+    assert r.passed, r.message

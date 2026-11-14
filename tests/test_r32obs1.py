@@ -87,3 +87,19 @@ def test_r32_obs1_the_repair_seat_passes_the_composed_range():
     seg = src[i:i + 400]
     assert "composed_range=(" in seg
     assert "_composed_ranges[fault_idx]" in seg
+
+
+def test_rf954_negative_fault_idx_declines():
+    """RF-954: _try_deterministic_dead_code_repair checked only
+    `fault_idx >= len(accepted)` — a direct caller passing the
+    unattributed sentinel (-1) made accepted[-1] silently target the
+    LAST unit instead of declining (the sibling
+    _try_decl_signature_repair's own law). The negative guard lands;
+    the sentinel declines cleanly."""
+    from capybase.deterministic_rungs import (
+        _try_deterministic_dead_code_repair)
+    assert _try_deterministic_dead_code_repair([], [], fault_idx=-1) is None
+    # in-range sanity: the guard does not over-decline (a valid call
+    # still runs — the empty-accepted shape declines by its own gate)
+    assert _try_deterministic_dead_code_repair(
+        [], [], fault_idx=0) is None

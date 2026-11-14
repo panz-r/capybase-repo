@@ -10217,17 +10217,24 @@ class VerificationEngine:
                                 _pf_view = (
                                     _pf_msg.replace(_pf_tmp.group(0), path)
                                     if _pf_tmp else (_pf_msg or ""))
-                            _bs.record_probe(
-                                # RR29-55: the short-circuit leg never
-                                # ran the build — the probe records the
-                                # oracle that ACTUALLY decided, not
-                                # build_cmd (a build verdict the census
-                                # would misattribute).
-                                ("preflight_standalone_gcc" if not _pf_ok
-                                 else build_cmd), 0.0,
-                                "pass" if _pf_ok else "skip_syntax_failed",
-                                path=path, note="S28-345 preflight",
-                                errors=None if _pf_ok else _pf_view[:300])
+                            # RR54-02: the guard — every sibling _bs
+                            # site in verify_file checks None (a
+                            # subclass/harness may run without build
+                            # state); this one raised AttributeError
+                            # inside the try (only FileNotFoundError is
+                            # caught downstream), crashing validation.
+                            if _bs is not None:
+                                _bs.record_probe(
+                                    # RR29-55: the short-circuit leg never
+                                    # ran the build — the probe records the
+                                    # oracle that ACTUALLY decided, not
+                                    # build_cmd (a build verdict the census
+                                    # would misattribute).
+                                    ("preflight_standalone_gcc" if not _pf_ok
+                                     else build_cmd), 0.0,
+                                    "pass" if _pf_ok else "skip_syntax_failed",
+                                    path=path, note="S28-345 preflight",
+                                    errors=None if _pf_ok else _pf_view[:300])
                             if not _pf_ok:
                                 syntax_ok = False
                                 # RR29-55: stamp the deciding oracle

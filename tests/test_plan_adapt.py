@@ -270,3 +270,25 @@ def test_rr24_48_pointer_to_member_and_star_continuations_refused():
         "z = a.operator+=(1);", "operator+", "plus")[1] == 0
     # word-tailed symbols keep the plain boundary
     assert _rewrite_symbol("foo = 1;", "foo", "bar") == ("bar = 1;", 1)
+
+
+def test_rf952_gather_threads_the_symbols_gate():
+    """RF-952: consult_registry's relevance gate (the bystander
+    filter) was unreachable from gather_adaptations — the aggregator
+    never accepted or forwarded ``symbols``. Threaded now: a
+    bystander entry is filtered out through the GATHER path exactly
+    as through the direct path (the report's recipe)."""
+    entry = RegistryEntry(
+        pattern_old="compute($v2, $v4)", pattern_new="compute($v2)",
+        mechanism="model_operations", support=5, consistency=1.0)
+    # the bystander context: no symbol contains the rule's words
+    gathered = gather_adaptations(
+        OP, walk_candidates=[], registry_entries=[entry],
+        symbols=("unrelated_sym",))
+    assert gathered == [], gathered
+    # the matching context retains the entry
+    gathered2 = gather_adaptations(
+        OP, walk_candidates=[], registry_entries=[entry],
+        symbols=("total", "compute"))
+    assert len(gathered2) == 1, gathered2
+    assert gathered2[0].via == "registry:compute($v2, $v4)->compute($v2)"

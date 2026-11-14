@@ -636,7 +636,11 @@ def _try_deterministic_dead_code_repair(
     """
     from capybase.verification import whole_file_dead_code_repair
 
-    if fault_idx >= len(accepted):
+    # RF-954: the negative guard — a direct caller passing the
+    # unattributed sentinel (-1) made accepted[-1] silently target
+    # the LAST unit instead of declining (the sibling
+    # _try_decl_signature_repair's own law, two rungs up)
+    if fault_idx < 0 or fault_idx >= len(accepted):
         return None
     unit, cand = accepted[fault_idx]
     # R32-OBS-1: the unit-text leg classifies unit grain — translate

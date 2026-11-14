@@ -199,3 +199,107 @@ def test_relaxed_band_requires_a_buffer():
     orch.config.future.enable_floor_relaxed_band = True
     assert orch._wholesale_winner_floor(
         "f.c", None, [_mk_unit(base)], buffer=None) is None
+
+
+def test_rr54_01_none_buffer_floor_is_escalation_guarded():
+    """RR54-01 (CRITICAL): the Phase-1 `_wholesale_winner_floor(...,
+    buffer=None)` call ran UNCONDITIONALLY after the terminal-arms/beam
+    rescues — a successful surgical rescue (escalated_units == []) was
+    silently OVERWRITTEN by the single-side wholesale takeover, because
+    buffer=None bypasses the floor's own side-preservation gate (the
+    gate the woven-buffer path respects — pinned below). The call is
+    guarded with `if escalated_units:` now (matching
+    _defer_escalated_units_to_ladder); this STRUCTURAL pin holds the
+    guard: the None-buffer call (the only one — the Phase-2 and
+    staging-tail sites pass the composed buffer, RR29-60's law) must
+    sit under an escalation guard."""
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent
+           / "src" / "capybase" / "orchestrator.py").read_text()
+    tree = ast.parse(src)
+    parents: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    none_buffer_calls = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "_wholesale_winner_floor"
+                and any(kw.arg == "buffer"
+                        and isinstance(kw.value, ast.Constant)
+                        and kw.value.value is None
+                        for kw in node.keywords)):
+            none_buffer_calls.append(node)
+    assert none_buffer_calls, "the Phase-1 buffer=None call must exist"
+    for call in none_buffer_calls:
+        # walk to the NEAREST enclosing If testing the bare name
+        # `escalated_units` — and that guard must be the floor's OWN:
+        # it must NOT contain the terminal arms (the pre-RR54-01 shape
+        # had the floor inside the ARMS' outer escalation block, where
+        # a successful rescue had already cleared escalated_units and
+        # the unguarded inline call still fired)
+        guard = None
+        cur = parents.get(id(call))
+        while cur is not None:
+            if isinstance(cur, ast.If) and isinstance(cur.test, ast.Name) \
+                    and cur.test.id == "escalated_units":
+                guard = cur
+                break
+            cur = parents.get(id(cur))
+        assert guard is not None, (
+            "a buffer=None floor call must sit under "
+            "`if escalated_units:` (RR54-01)")
+        arm_calls = [
+            n for n in ast.walk(guard)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr in ("_terminal_path_arms",
+                                "_terminal_beam_rescue")]
+        assert not arm_calls, (
+            "the buffer=None floor call must sit in its OWN escalation "
+            "guard, not the terminal-arms block (RR54-01: there the "
+            "arms' success clears escalated_units and the unguarded "
+            "inline call overwrites the surgical rescue)")
+
+
+def test_rr54_01_floor_none_buffer_takes_over_woven_stays():
+    """RR54-01's probe pair, pinned: on a wholesale_calibrated shape
+    (churn >= 0.90, dominant churn >= 0.30 * base) the floor RESPECTS a
+    woven both-sides buffer (None — the side-preservation gate) but
+    TAKES OVER on buffer=None — the two facts that made the unguarded
+    Phase-1 call a silent overwrite of successful surgical rescues."""
+    from capybase.conflict_model import ConflictUnit, ConflictSide
+
+    def _side(t):
+        return ConflictSide(label="BASE", text=t)
+
+    base = "".join(f"line{i}\n" for i in range(20))
+    cur = "new_content\n" * 14 + "line18\nline19\n"
+    u = ConflictUnit(
+        session_id="s", step_index=0, path="foo.py", unit_id="u1",
+        language="python", base=_side(base), current=_side(cur),
+        replayed=_side(base), original_worktree_text=base)
+    orch = _mk_ns_orch()
+    woven = cur + "\n# woven merge preserving both sides\n"
+    assert orch._wholesale_winner_floor(
+        "foo.py", "python", [u], buffer=woven) is None
+    assert orch._wholesale_winner_floor(
+        "foo.py", "python", [u], buffer=None) is not None
+
+
+def _mk_ns_orch():
+    """A minimal bare-instance orchestrator for the floor probes (the
+    config flag on, a recording journal, no run state) — a FULL
+    Config (the SimpleNamespace idiom above lacks fields the floor
+    reads on the python-shaped probes)."""
+    from capybase.config import Config
+    cfg = Config()
+    cfg.future.enable_wholesale_winner_floor = True
+    orch = object.__new__(Orchestrator)
+    orch.journal = _RecJournal()
+    orch.step = 1
+    # no git: the floor's whole-file context reads the UNIT sides (the
+    # _FakeGit shrinkage texts would shadow the python-shaped probe)
+    orch.config = cfg
+    return orch

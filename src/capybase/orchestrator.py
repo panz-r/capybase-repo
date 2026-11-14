@@ -12826,16 +12826,29 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # still has its correct whole-file answer in the merge index
                 # (the gate winner). Escalate only when the floor can't
                 # apply (out-of-band file, unbalanced winner, flag off).
-                _floor = self._wholesale_winner_floor(
-                    path, units[0].language, units, buffer=None)
-                if _floor is not None:
-                    accepted = _floor
-                    # s27-67d: the Phase-1 rescue site (distinct from the
-                    # Phase-2 floor site) — flow continues to Phase 2 and the
-                    # tail reconciliation must see the floor's whole-file
-                    # pairs or the bucket gap persists on this path.
-                    accepted_by_path[path] = accepted
-                    escalated_units = []
+                # RR54-01: the GUARD — the arms/beam above may have JUST
+                # rescued (escalated_units == []), and this call passes
+                # buffer=None, which bypasses the floor's own
+                # side-preservation gate (_wholesale_winner_floor returns
+                # None for a woven both-sides buffer but takes over on
+                # None — probed). Unguarded, a wholesale_calibrated
+                # file's surgical multi-side rescue was silently
+                # overwritten by the single-side wholesale takeover.
+                # The floor is the fallback for STILL-escalated files;
+                # buffer=None is then intentional (no valid spliced
+                # buffer exists for the escalated units). The guard
+                # matches _defer_escalated_units_to_ladder below.
+                if escalated_units:
+                    _floor = self._wholesale_winner_floor(
+                        path, units[0].language, units, buffer=None)
+                    if _floor is not None:
+                        accepted = _floor
+                        # s27-67d: the Phase-1 rescue site (distinct from the
+                        # Phase-2 floor site) — flow continues to Phase 2 and the
+                        # tail reconciliation must see the floor's whole-file
+                        # pairs or the bucket gap persists on this path.
+                        accepted_by_path[path] = accepted
+                        escalated_units = []
             if escalated_units:
                 # S28-337/339: the deferred header-cap escalations get the
                 # file-level deterministic ladder before the escalation

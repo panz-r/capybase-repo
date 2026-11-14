@@ -161,15 +161,22 @@ def consult_registry(operation: ReplayOperation,
 
 def gather_adaptations(operation: ReplayOperation,
                        walk_candidates=(),
-                       registry_entries=()) -> list[ReplayOperation]:
+                       registry_entries=(),
+                       *,
+                       symbols=()) -> list[ReplayOperation]:
     """Both candidate sources, deduplicated by (via, content) —
     the solver's input list (RP4). Ordering deterministic: the
     walk's candidates first (relation attestation), then the
-    registry's (mined attestation)."""
+    registry's (mined attestation). RF-952: ``symbols`` threads
+    through to consult_registry's relevance gate — the bystander
+    filter the direct path already had was unreachable from this
+    aggregator (a caller through gather_adaptations could not
+    reject bystander pattern matches)."""
     seen: set[tuple[str, tuple[str, ...]]] = set()
     out: list[ReplayOperation] = []
     for op in list(adapt_operation(operation, walk_candidates)) + \
-            list(consult_registry(operation, registry_entries)):
+            list(consult_registry(operation, registry_entries,
+                                  symbols=symbols)):
         key = (op.via, op.content)
         if key in seen:
             continue
