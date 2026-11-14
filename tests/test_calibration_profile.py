@@ -711,8 +711,13 @@ def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
     assert any("avg_latency_ms" in p for p in nan_lat.problems())
     assert RetrievalProfile(embedding_min_similarity=float("nan")).problems()
     assert RetrievalProfile(embedding_min_similarity=1.5).problems()
-    # the weak-model floor stays legal (the calibrator writes 0.0)
-    assert RetrievalProfile(embedding_min_similarity=0.0).problems() == []
+    # RR55-18 (law moved — this seat's own rationale cited the
+    # calibrator writing 0.0 for weak models, the behavior RR35-20's
+    # degenerate-overlap refusal REMOVED; no producer path writes 0.0
+    # anymore, so the measured-floor domain is (0, 1] and the most
+    # permissive value is flagged)
+    _flagged = RetrievalProfile(embedding_min_similarity=0.0).problems()
+    assert _flagged and "0.0" in _flagged[0], _flagged
     assert RetrievalProfile(embedding_min_similarity=0.35).problems() == []
 
     # save(): a failed write cleans its pid-tagged partial tmp,
