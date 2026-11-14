@@ -20,6 +20,8 @@ evidence source); nothing here ever downgrades or refutes on absence.
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 
 from capybase.hypothesis import (
@@ -93,12 +95,23 @@ class Observer:
 
     def observe(self, observation: str, *, symbol: str,
                 evolved_symbol: str = "",
-                evolved_path: str = "") -> ObservationOutcome:
+                evolved_path: str = "",
+                evolved_line: "int | None" = None) -> ObservationOutcome:
         if observation not in OBSERVATIONS:
             raise ValueError(
                 f"observation {observation!r} outside the bounded "
                 f"vocabulary {OBSERVATIONS}")
-        return getattr(self, f"_observe_{observation}")(
+        # RR53-12: evolved_line rides through to the probes that
+        # exclude by SITE (the migrated-callers filter); the probes
+        # that ignore it accept **kwargs-free signatures via the
+        # default (the other _observe_* take no evolved_line param —
+        # pass it only when the target accepts it).
+        target_probe = getattr(self, f"_observe_{observation}")
+        if "evolved_line" in getattr(target_probe, "__code__").co_varnames:
+            return target_probe(
+                symbol=symbol, evolved_symbol=evolved_symbol,
+                evolved_path=evolved_path, evolved_line=evolved_line)
+        return target_probe(
             symbol=symbol, evolved_symbol=evolved_symbol,
             evolved_path=evolved_path)
 
@@ -106,13 +119,19 @@ class Observer:
     # positive evidence that the repo itself already migrated callers.
     def _observe_find_migrated_callers(
             self, *, symbol: str, evolved_symbol: str,
-            evolved_path: str) -> ObservationOutcome:
+            evolved_path: str,
+            evolved_line: "int | None" = None) -> ObservationOutcome:
         target = evolved_symbol or symbol
         res = self.expander.expand("original_callers", target)
+        # RR53-12: SITE-level exclusion (the expander's own contract) —
+        # the old file-level filter (repo_path != evolved_path) dropped
+        # legitimate SAME-FILE callers of the evolved name; only the
+        # definition site itself is the correspondence, not its file.
         found = [{"repo_path": h.anchor.repo_path, "line": h.anchor.line,
                   "line_text": h.line_text}
                  for h in res.hits
-                 if h.anchor.repo_path != evolved_path]
+                 if (h.anchor.repo_path, h.anchor.line)
+                 != (evolved_path, evolved_line)]
         return ObservationOutcome(
             observation=OBS_FIND_MIGRATED_CALLERS, symbol=target,
             found=found,
@@ -167,8 +186,13 @@ class Observer:
                                               h.anchor.line)
                 break
         calls = self.expander.expand("original_callers", symbol)
-        call_arities = sorted({_param_count(h.line_text) for h in calls.hits
-                               if _param_count(h.line_text) is not None})
+        # RR53-09: the symbol's own group, not the enclosing head
+        call_arities = sorted({
+            _param_count(h.line_text, _symbol_group_anchor(h.line_text, symbol))
+            for h in calls.hits
+            if _param_count(h.line_text,
+                            _symbol_group_anchor(h.line_text, symbol))
+            is not None})
         return ObservationOutcome(
             observation=OBS_CHECK_SIGNATURE_ARITY, symbol=target,
             found=[{"repo_path": def_site[0], "line": def_site[1],
@@ -179,18 +203,35 @@ class Observer:
                       "definition_site": def_site})
 
 
-def _param_count(text: str) -> int | None:
-    """Count top-level parameters in the FIRST parenthesized group of a
-    definition/call line (balanced-paren, string-blind — a heuristic
-    scan, evidence-grade not parser-grade)."""
+def _symbol_group_anchor(line: str, symbol: str) -> int:
+    """RR53-09: the offset of the symbol's OWN argument group.
+
+    The caller scans already matched ``\\b{symbol}\\s*(`` — carry that
+    offset into the paren walk so CALL lines count the symbol's group,
+    not the line's first (enclosing) one.
+    """
+    m = re.search(rf"\b{re.escape(symbol)}\s*\(", line)
+    return m.start() if m else 0
+
+
+def _param_count(text: str, anchor: int = 0) -> int | None:
+    """Count top-level parameters in the symbol's OWN parenthesized
+    group (balanced-paren, string-blind — a heuristic scan,
+    evidence-grade not parser-grade). RR53-09: `anchor` pins the walk
+    to the symbol's match offset — the FIRST group on the line is the
+    ENCLOSING group for predicate-style call heads (`if (compute(x, y)
+    > 0) {` counted 1 while the true arity is 2 — `_arity_claims` then
+    minted false deterministic ARGUMENT_ADDED verdicts and masked real
+    drift via max(old)). Definition lines pass no anchor (the guard
+    already pins them to the symbol-at-line-head shape).
+    """
+    text = text[anchor:]
     depth = 0
     start = -1
-    seen_char = False
     for i, ch in enumerate(text):
         if ch == "(":
             if depth == 0:
                 start = i
-                seen_char = False
             depth += 1
         elif ch == ")":
             depth -= 1
@@ -221,9 +262,6 @@ def _param_count(text: str) -> int | None:
                 if inner.endswith(","):
                     commas = max(0, commas - 1)
                 return 1 + commas
-        elif depth >= 1:
-            if not ch.isspace():
-                seen_char = True
     return None
 
 

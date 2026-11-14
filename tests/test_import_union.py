@@ -298,15 +298,13 @@ class TestProposeImportUnion:
         assert r.status == STATUS_NOT_APPLICABLE
         assert r.text == resolved
 
-    def test_collision_within_group(self):
-        """When the candidate has a group and the missing leaf would collide
-        on binding within it, the union is refused."""
+    def test_same_leaf_within_group_is_idempotent(self):
+        """RR53-14 (renamed from test_collision_within_group — the name
+        promised in-group collision refusal while the body's own
+        comment concedes it proves IDEMPOTENCY; both halves were
+        subsumed). The REAL binding collision is pinned at
+        test_rr_n23_file_wide_binding_collision below."""
         resolved = "use util::{Client};\nfn main(){}"
-        # util::Client from a DIFFERENT conceptual path won't collide (same path).
-        # Use a real collision: want to add util::X but candidate binds X via a
-        # rename from a different path. Hard to construct without a second path
-        # — so this test documents that same-path-same-binding is idempotent
-        # (already present), not a collision.
         missing = [_ob("use util::Client;")]
         r = propose_import_union(resolved, missing)
         assert r.status == STATUS_NOT_APPLICABLE  # already present
@@ -326,11 +324,15 @@ class TestProposeImportUnion:
     # --- globs ---
 
     def test_glob_source_skipped(self):
-        """A glob import (``use foo::*;``) is not parseable → the obligation is
-        skipped (NOT_APPLICABLE), never auto-unioned. The seat's real
-        pin lives at test_glob_union_declined below; this shadow's
-        `or "*" == "*"` disjunct (born 70717cb6, RR44-16) was constant
-        True — a glob-inserting regression passed it — and is deleted."""
+        """A glob obligation resolves NOT_APPLICABLE and never
+        auto-unions. RR53-10: the docstring's causal claim ("a glob is
+        not parseable") is FALSE since RR15-31 — globs parse into
+        kind="glob" leaves and the CODEC declines by policy
+        (contains_glob); the cited "real pin" test_glob_union_declined
+        existed nowhere but the citation (a dangling witness); and the
+        body was byte-for-byte subsumed by test_rr15_31's tail (the
+        identical scenario under the honest policy framing) — this
+        shadow now carries the pointer and the policy truth."""
         resolved = "use foo::Bar;\nfn main(){}"
         missing = [_ob("use foo::*;")]
         r = propose_import_union(resolved, missing)
@@ -548,10 +550,25 @@ class TestRobustness:
             channel = "executable"
             operation = "added"
             exclusive = False
-            line = None  # will trigger issues downstream safely
+            line = None  # defused at the early empty-line filter
         r = propose_import_union("use foo::Bar;\nfn main(){}", [Bad()])
-        # None line is filtered early; should be NOT_APPLICABLE, not raised.
-        assert r.status in (STATUS_NOT_APPLICABLE, STATUS_BLOCKED)
+        assert r.status == STATUS_NOT_APPLICABLE
+
+        # RR53-14: the BLOCKED mapping the test NAMES was never
+        # exercised — the old Bad was defused at the early filter and
+        # the tolerant `in (NOT_APPLICABLE, BLOCKED)` passed on the
+        # filtered path. A hostile object that RAISES on attribute
+        # access (the engine's never-crash except maps it) pins the
+        # real BLOCKED (probed).
+        class Bad2:
+            channel = "executable"
+            operation = "added"
+            exclusive = False
+            @property
+            def line(self):
+                raise ValueError("hostile obligation")
+        r2 = propose_import_union("use foo::Bar;\nfn main(){}", [Bad2()])
+        assert r2.status == STATUS_BLOCKED, r2.status
 
 
 # ---------------------------------------------------------------------------
@@ -675,9 +692,12 @@ def test_s53_2_file_linker_reads_vis_by_name():
 # RR-N-65 — a rename obligation's BINDING rides the added line. The old
 # separate-line construction joined the bare path (the alias stripped,
 # the wrong symbol imported) and the roundtrip certified it on the PATH
-# alone. The glob half of the report is unreachable today: no glob
-# form parses (every ``::*`` line returns None from parse_use_leaves,
-# filtered before the codec) — the tail law still renders globs so the
+# alone. The glob half of the report is unreachable today — RR53-10
+# corrects the old claim here ("no glob form parses"): since RR15-31
+# every glob form PARSES as a kind="glob" leaf; what stands is that
+# the CODEC declines glob leaves by policy (contains_glob — the
+# deliberate interaction-risk stance), so the codec-level auto-union
+# path never sees them. The tail law still renders globs so the
 # renderer and the parser's model agree.
 # ---------------------------------------------------------------------------
 

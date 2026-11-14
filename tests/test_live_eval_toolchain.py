@@ -811,13 +811,18 @@ def test_rr45ra_timeout_reason_names_the_phase():
     finally:
         sys.path.pop(0)
 
-    _phase_stamp("probe-case-0058", "prepare")
-    info = _phase_read("probe-case-0058")
-    assert "phase=prepare" in info
-    assert "s in phase" in info           # the elapsed-in-phase is named
-    # unknown when no stamp exists (the pre-fix world for EVERY case)
-    assert _phase_read("never-stamped") == "phase=unknown"
-    _CASE_PHASE.pop("probe-case-0058", None)
+    # RR53-07: the module-global pop was BARE — an assert failure at
+    # the lines above leaked the entry worker-wide (the RR52-04/10
+    # family in a seat the wave didn't reach); try/finally now
+    try:
+        _phase_stamp("probe-case-0058", "prepare")
+        info = _phase_read("probe-case-0058")
+        assert "phase=prepare" in info
+        assert "s in phase" in info       # the elapsed-in-phase is named
+        # unknown when no stamp exists (the pre-fix world for EVERY case)
+        assert _phase_read("never-stamped") == "phase=unknown"
+    finally:
+        _CASE_PHASE.pop("probe-case-0058", None)
 
 
 def test_rr45rd_worktree_diff_sha_pairs_the_gate_with_the_runner(tmp_path):
@@ -954,10 +959,13 @@ def test_rr45t_content_blame_unproven_note():
     # RR46-29: the PRODUCTION arbitration (the inline replication was a
     # test-local if-statement certifying itself — RF-878's disease)
     assert le._content_blame_arbitration(r) is True
+    # (RR53-07: four assign-then-assert lines stood here certifying
+    # their own manual flag/reason assignment — the RR46-29 disease
+    # named six lines above; deleted. The production path that SETS
+    # the flag is the arbitration's own subject, pinned by the legs
+    # below.)
     r.content_blame_unproven = True
     r.reason = (r.reason + " — CONTENT BLAME UNPROVEN")
-    assert r.content_blame_unproven is True
-    assert "UNPROVEN" in r.reason
     # the negative arms: each conjunct is load-bearing
     assert le._content_blame_arbitration(
         type("X", (), {"escalated": False, "gate_divergence_suspect": True,

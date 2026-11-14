@@ -217,7 +217,7 @@ from capybase.member_lookup import (
 )
 
 
-def test_the_cross_file_plan_actions():
+def test_the_cross_file_plan_actions(tmp_path):
     """The closed v1 action vocabulary over the DEFINITION sites:
     a header site missing from the sides' INCLUDE-UNION takes the
     INCLUDE action (the classic cross-TU repair); a header
@@ -226,7 +226,7 @@ def test_the_cross_file_plan_actions():
     a non-header site (the definition lives in an implementation
     file) abstains; USE sites are never planned."""
     repo = _repo(tmp_path := __import__("pathlib").Path(
-        __import__("tempfile").mkdtemp(prefix="s30-109-")))
+        __import__("tempfile").mkdtemp(prefix="s30-109-", dir=str(tmp_path))))
     (repo / "widget.h").write_text(
         "class GetParseResult {\npublic:\n    int run();\n};\n")
     (repo / "util.py").write_text("def helper():\n    pass\n")
@@ -373,7 +373,7 @@ def _rust_repo(tmp_path):
     return repo
 
 
-def test_the_rust_use_resolver():
+def test_the_rust_use_resolver(tmp_path):
     """S30-113: the module-path resolver — DERIVED BY CONVENTION
     and VERIFIED (every module component's mod declaration checked
     in its parent — the never-invent law; the S30-111 finding
@@ -384,7 +384,7 @@ def test_the_rust_use_resolver():
     and the non-identifier symbol refuse."""
     from capybase.member_lookup import resolve_use_line
     repo = _rust_repo(tmp_path := __import__("pathlib").Path(
-        __import__("tempfile").mkdtemp(prefix="s30-113-")))
+        __import__("tempfile").mkdtemp(prefix="s30-113-", dir=str(tmp_path))))
     # the same-crate nested module
     assert resolve_use_line(
         repo, "polars-core/src/datatypes/dtype.rs",
@@ -507,19 +507,22 @@ def test_the_rust_use_rung_fires_and_declines(tmp_path):
                                "polars-core/src/caller.rs") is None
 
 
-def test_the_variant_aware_path():
-    import shutil
-    try:  # RR46-16: the RR44-23 shape — no /tmp leak on failure
-        """S30-116: THE VARIANT-AWARE RESOLVER PATH — a variant-shaped
+def test_the_variant_aware_path(tmp_path):
+    """S30-116: THE VARIANT-AWARE RESOLVER PATH — a variant-shaped
         definition needs its ENUM in the use line (`use ...::Enum::Sym;`;
         the bare form dies E0432 — the S30-115b probe). The container by
         a bounded backward scan: all variant kinds, the NEAREST enum (two
         enums in one file), the non-variant exclusions, the bound, the
         unreadable file, and the rung's enum-qualified emission."""
+    # (RR53-07: the narrative above was the first statement AFTER the
+    # try: — a bare evaluated-and-discarded expression, __doc__ None;
+    # it is the function docstring now)
+    import shutil
+    try:  # RR46-16: the RR44-23 shape — no /tmp leak on failure
         from capybase.member_lookup import variant_enum_name
         from capybase.verification import _try_cross_file_use
         repo = _rust_repo(scratch := __import__("pathlib").Path(
-            __import__("tempfile").mkdtemp(prefix="s30-116-")))
+            __import__("tempfile").mkdtemp(prefix="s30-116-", dir=str(tmp_path))))
         # the lookup greps git — the fixture must be a committed repo
         _git(repo, "init", "-q", "-b", "main")
         crate = repo / "polars-core"
@@ -608,10 +611,8 @@ def test_the_variant_aware_path():
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def test_the_include_union_exact_match_boundary():
-    import shutil
-    try:  # RR46-16: the RR44-23 shape — no /tmp leak on failure
-        """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — the union
+def test_the_include_union_exact_match_boundary(tmp_path):
+    """S30-123: THE EXACT-MATCH BOUNDARY'S SAFE CORE — the union
         and the acting dedup compare over NORMALIZED inner paths in
         EITHER bracket form ('.' segments and repeated slashes
         collapse): an '#include <h>' suppresses the '"h"' insert, an
@@ -619,6 +620,10 @@ def test_the_include_union_exact_match_boundary():
         REFUSED, pinned: a shorter path sharing a suffix ('util.h'
         vs 'src/util.h') is NOT equal — the INCLUDE-default (a
         redundant but compiling insert) stays the safe direction."""
+    # (RR53-07: the narrative above was the first statement AFTER the
+    # try: — a bare evaluated-and-discarded expression, __doc__ None)
+    import shutil
+    try:  # RR46-16: the RR44-23 shape — no /tmp leak on failure
         from capybase.member_lookup import (
             ACTION_ALREADY,
             ACTION_INCLUDE,
@@ -627,7 +632,7 @@ def test_the_include_union_exact_match_boundary():
             locate_member,
         )
         repo = _repo(scratch := __import__("pathlib").Path(
-            __import__("tempfile").mkdtemp(prefix="s30-123-")))
+            __import__("tempfile").mkdtemp(prefix="s30-123-", dir=str(tmp_path))))
         (repo / "widget.h").write_text(
             "class GetParseResult {\npublic:\n    int run();\n};\n")
         sha = _commit(repo)
@@ -811,7 +816,7 @@ def test_the_cross_file_rung_guards_the_derived_form(tmp_path):
     assert '"src/util/widget.h"' not in out2
 
 
-def test_rr16_54_disposition_freeze_the_suffix_temptation_stays_refused():
+def test_rr16_54_disposition_freeze_the_suffix_temptation_stays_refused(tmp_path):
     """RR16-54 DISPOSITIONED REJECTED (frozen law): the S30-123
     exact-match boundary deliberately refuses the suffix temptation
     — a bare basename sharing a suffix with the repository-relative
@@ -828,7 +833,7 @@ def test_rr16_54_disposition_freeze_the_suffix_temptation_stays_refused():
     import subprocess
     from pathlib import Path
     import tempfile
-    repo = Path(tempfile.mkdtemp(prefix="rr16-54-"))
+    repo = Path(tempfile.mkdtemp(prefix="rr16-54-", dir=str(tmp_path)))
     def git(*a):
         subprocess.run(["git", "-C", str(repo), *a], check=True,
                        capture_output=True, text=True)

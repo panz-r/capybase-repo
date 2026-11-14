@@ -99,20 +99,35 @@ class TestDeriveMissingObligations:
         assert len(deferred) == 1
         assert "/// docs" in deferred[0].line
 
-    def test_formatting_only_change_is_ignored(self):
-        """Analysis test 10: a formatting-only branch delta creates no
-        preservation obligation (re-indentation doesn't change semantics)."""
-        # RR46-36: retitled honestly — PROBED: a real whitespace-only
-        # delta does NOT normalize away at this seat (the differ sees
-        # the re-indented line as a change and mints a
-        # DROPPED_DELETION); the normalization claim is witnessed where
-        # it is true (:142-149's shape). What THIS seat proves: an
-        # identical text triple yields no obligation.
+    def test_identical_triple_yields_no_obligations(self):
+        """RR53-11 (renamed from test_formatting_only_change_is_ignored —
+        the name and docstring asserted a doctrine the body never fed:
+        an IDENTICAL triple, no delta at all). What this seat proves:
+        an identical text triple yields no obligation."""
         base = "fn a() {\n    1\n}"
         cur = "fn a() {\n    1\n}"
         rep = "fn a() {\n    1\n}"
         obls = derive_missing_obligations(base, cur, rep, cur)
         assert obls == []
+
+    def test_rr53_11_whitespace_delta_pins_the_actual_behavior(self):
+        """RR53-11: the module docstring's formatting law ("pure
+        whitespace → ignored") is FALSE in production on the differ
+        path — a whitespace-only re-indent on one side with the
+        candidate at base mints an EXECUTABLE/REMOVED obligation for
+        the re-indented line (probed; the RR46-36 note confessed it,
+        nothing pinned either direction until now). This pin holds the
+        ACTUAL behavior — a future fix teaching the differ the
+        formatting law must trip it and re-pin. The full fix (the
+        differ itself) is the named follow-up, not this seat."""
+        base = "fn a() {\n    1\n}\n"
+        cur = "fn a() {\n        1\n}\n"      # whitespace-only re-indent
+        rep = base
+        obls = derive_missing_obligations(base, cur, rep, base)
+        assert len(obls) == 1, obls
+        assert obls[0].channel == "executable"
+        assert obls[0].operation == "removed"
+        assert obls[0].line.strip() == "1"
 
     def test_directive_change_is_obligation(self):
         """A ``#[derive(...)]`` / attribute change is executable-significant —
@@ -368,10 +383,10 @@ class TestGenuineMergeAccounting:
         base = 'const VERSION: &str = "1.0";'
         cur = 'const VERSION: &str = "2.0";'
         rep = 'const VERSION: &str = "1.5";'
-        resolved = 'const VERSION: &str = "2.0";'  # picked current
-        missing = derive_missing_obligations(base, cur, rep, resolved)
-        # This is a one-sided copy (resolved == current), so the one-sided
-        # path handles it. But test the genuine-merge path explicitly:
+        # (RR53-14: a dead `missing = ...` for the one-sided copy stood
+        # here — computed, never asserted (the one-sided case is pinned
+        # elsewhere); deleted. The genuine-merge path is the seat's
+        # subject:)
         resolved2 = 'const VERSION: &str = "2.1";'  # tweaked — genuine merge
         missing2 = derive_missing_obligations(base, cur, rep, resolved2)
         # Both sides' values differ from the candidate but same anchor → exclusive
@@ -616,7 +631,6 @@ def test_rr18_19_python_locals_in_different_fns_are_not_exclusive():
             '        let v = 3;', '    }', '}']
     assert _enclosing_container(rust, 3) == "fn a() {", \
         _enclosing_container(rust, 3)   # the exact header line (probed)
-    assert _enclosing_container(rust, 3) is not None
 
 
 class TestRR19_76GenuineMergeRefinements:

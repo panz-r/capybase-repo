@@ -12,11 +12,7 @@ from capybase.repair_graph import (
     build_repair_graph,
     extract_repair_cluster,
 )
-from capybase.repair_graph import (
-    CandidateEdit,
-    build_repair_graph,
-    extract_repair_cluster,
-)
+# (RR53-14: a byte-identical duplicate of the block above stood here)
 from capybase.repair_task import (
     TypedTransform,
     apply_typed_transform,

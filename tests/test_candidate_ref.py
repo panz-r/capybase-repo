@@ -363,9 +363,8 @@ def test_reuse_returns_retained_candidate_without_rerunning(
 
     second = run_candidate_rebase(
         _config(repo), repo, "main", resolution_engine=engine)
-    assert second.reused
-    assert second.candidate_oid == first.candidate_oid
     assert second.reused  # RR46-34: the subsumed `or` arm deleted
+    assert second.candidate_oid == first.candidate_oid
     assert second.llm_calls == 0
     assert _branch_oid(repo, "feat") == feat_before
     assert "reused" in second.summary().lower()
@@ -697,7 +696,10 @@ def test_rr18_33_promoted_state_never_shadows_unpromoted(tmp_path):
         {"outcome": "success"}))
     # the promoted state carries the NEWEST mtime (promote just
     # rewrote it); the unpromoted candidate is older
-    old = os.time() if hasattr(os, "time") else __import__("time").time()
+    # (RR53-14: the hasattr fork stood here — `hasattr(os, "time")` is
+    # always False, the defensive branch could never fork)
+    import time as _time
+    old = _time.time()
     old -= 3600
     os.utime(s2 / "session_state.json", (old, old))
     got = _latest_candidate_state(tmp_path)

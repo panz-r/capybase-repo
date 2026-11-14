@@ -385,7 +385,10 @@ def test_the_counterfactual_seat_runs_the_probe(tmp_path):
     # an UNCHANGED counterfactual is the strongest NEGATIVE
     # evidence (M13-11: NO_KNOWN, "examined")
     assert cf[0]["outcome"] == "unchanged"
-    assert cf[0]["charged"] >= 0.0
+    # RR53-07: the old `>= 0.0` pinned nothing (a charged=0.0
+    # regression passed — the RR50-08 class); the counterfactual's
+    # examination COST is real and positive (probed: ~0.017s)
+    assert cf[0]["charged"] > 0.0
     assert cf[0]["upgraded_level"] == "NO_KNOWN"
     assert cf[0]["alternative"] == "alt"
     # the speculation events rode the session journal (the bridge)

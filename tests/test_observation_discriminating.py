@@ -383,3 +383,60 @@ def test_rr24_77_deleted_vs_migrated_is_discriminable():
                 for h in g.hypotheses for c in h.claims}
     assert verdicts["MOVED_TO"] == VERDICT_SUPPORTED
     assert verdicts["DELETED"] == VERDICT_CONTRADICTED
+
+
+def test_rr53_09_param_count_counts_the_symbols_own_group():
+    """RR53-09: _param_count counted the FIRST parenthesized group on
+    the line — for predicate-style call heads that is the ENCLOSING
+    group (`if (compute(x, y) > 0) {` → 1 while the true arity is 2;
+    `while (isOpen()) {` → 1 vs 0), and _arity_claims minted FALSE
+    deterministic ARGUMENT_ADDED verdicts from it while genuinely
+    drifted call sites were MASKED (max(old) defeated both branches).
+    The walk is anchored to the symbol's own group now; the def side
+    (unanchored) is correct as-is."""
+    from capybase.observation import _param_count, _symbol_group_anchor
+    for line, sym, want in [
+        ("if (compute(x, y) > 0) {", "compute", 2),
+        ("while (isOpen()) {", "isOpen", 0),
+        ("assert(compute(a, b));", "compute", 2),
+        ("int compute(int a, int b) {", "compute", 2),
+        ("result = wrap(compute(x), 3);", "compute", 1),
+    ]:
+        got = _param_count(line, _symbol_group_anchor(line, sym))
+        assert got == want, (line, got, want)
+    # the def side stays unanchored-correct (the group IS the params)
+    assert _param_count("int compute(int a, int b) {") == 2
+
+
+def test_rr53_12_migrated_callers_site_level_and_same_name_skip():
+    """RR53-12's two legs: (1) the migrated-callers probe excludes the
+    DEFINITION SITE, not the whole evolved file — same-file callers of
+    the evolved name are legitimate migration evidence the old
+    file-level filter dropped; (2) for a SAME-NAME move
+    (evolved == symbol) the probe would run the identical expand as
+    count_old_sites_remaining under the opposite label — its hits are
+    pre-existing callers, and the investigation layer SKIPS it (the
+    remaining-sites probe reports the same sites honestly)."""
+    from types import SimpleNamespace as NS
+    from capybase.observation import Observer
+
+    class FakeExpander:
+        def expand(self, kind, target):
+            assert kind == "original_callers" and target == "new_name"
+            return NS(hits=[
+                NS(anchor=NS(repo_path="a.cpp", line=10),
+                   line_text="call(new_name);"),      # the def site itself
+                NS(anchor=NS(repo_path="a.cpp", line=42),
+                   line_text="other(new_name);"),     # SAME-FILE caller
+                NS(anchor=NS(repo_path="b.cpp", line=5),
+                   line_text="use(new_name);"),       # other-file caller
+            ])
+
+    obs = Observer(FakeExpander())
+    out = obs.observe("find_migrated_callers", symbol="old_name",
+                      evolved_symbol="new_name",
+                      evolved_path="a.cpp", evolved_line=10)
+    locs = [(f["repo_path"], f["line"]) for f in out.found]
+    # the def site excluded; the SAME-FILE caller and the other-file
+    # caller both ride (the old file-level filter dropped a.cpp:42)
+    assert locs == [("a.cpp", 42), ("b.cpp", 5)], locs

@@ -49,6 +49,7 @@ from capybase.hypothesis import (
 from capybase.observation import (
     OBS_CHECK_SIGNATURE_ARITY,
     _param_count,
+    _symbol_group_anchor,
 )
 from capybase.search_expansion import (
     _RET_TYPE_CHUNK,
@@ -608,15 +609,25 @@ class InvestigationLoop:
                 OBS_FIND_MIGRATED_CALLERS, Observer)
             obs = Observer(self.expander)
             evolved = chosen.evolved_symbol or symbol
-            r1 = obs.observe(OBS_FIND_MIGRATED_CALLERS, symbol=symbol,
-                             evolved_symbol=evolved,
-                             evolved_path=chosen.repo_path)
-            for hit in (r1.found or [])[:3]:
-                loc = hit.get("repo_path") or hit.get("path") or ""
-                ln = hit.get("line") or ""
-                text = (hit.get("line_text") or "")[:110]
-                out.append(f"probe find_migrated_callers: {loc}:{ln}: "
-                           f"{text}")
+            # RR53-12: for a SAME-NAME move (evolved == symbol) the
+            # migrated-callers probe runs the IDENTICAL expand as
+            # count_old_sites_remaining under the opposite label — its
+            # hits rendered as migrated-caller "new evidence" gating
+            # the stage-2 ask while being pre-existing callers
+            # (probed: both probes render the same hits). Skip it; the
+            # remaining-sites probe below reports the same sites under
+            # the honest label.
+            if evolved != symbol:
+                r1 = obs.observe(OBS_FIND_MIGRATED_CALLERS, symbol=symbol,
+                                 evolved_symbol=evolved,
+                                 evolved_path=chosen.repo_path,
+                                 evolved_line=chosen.line)
+                for hit in (r1.found or [])[:3]:
+                    loc = hit.get("repo_path") or hit.get("path") or ""
+                    ln = hit.get("line") or ""
+                    text = (hit.get("line_text") or "")[:110]
+                    out.append(f"probe find_migrated_callers: {loc}:{ln}: "
+                               f"{text}")
             r2 = obs.observe(OBS_COUNT_OLD_SITES_REMAINING, symbol=symbol)
             site = (chosen.repo_path, chosen.line)
             others = [h for h in (r2.found or [])
@@ -706,8 +717,14 @@ class InvestigationLoop:
         if def_arity is None:
             return []
         calls = self.expander.expand("original_callers", symbol)
-        old_arities = sorted({_param_count(h.line_text) for h in calls.hits
-                              if _param_count(h.line_text) is not None})
+        # RR53-09: anchor each call line's count to the SYMBOL's own
+        # group — the enclosing predicate head was counted before
+        old_arities = sorted({
+            _param_count(h.line_text, _symbol_group_anchor(h.line_text, symbol))
+            for h in calls.hits
+            if _param_count(h.line_text,
+                            _symbol_group_anchor(h.line_text, symbol))
+            is not None})
         if not old_arities:
             return []
         old_site = calls.hits[0]

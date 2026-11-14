@@ -878,13 +878,21 @@ def test_confirmation_requires_new_probe_evidence(repo):
     assert t.claim_states == []
 
     # SEAT_REPO has callers -> the probes find evidence -> stage 2
-    # asks and their findings ride the claim state
+    # asks and their findings ride the claim state. RR53-12: this
+    # fixture is a SAME-NAME move (Transform -> Transform), so the
+    # migrated-callers probe SKIPS (it ran the identical expand as
+    # count_old_sites_remaining under the opposite label — its hits
+    # were pre-existing callers rendered as "new evidence" gating the
+    # stage-2 ask); the remaining-sites probe carries the same sites
+    # under the honest label, and THAT evidence gates the ask.
     t2 = Flow()
     inv2 = CentralInvestigator(str(repo), _client(t2))
     inv2.brief_for(_unit("up2"))
     assert t2.n == 2, t2.n
-    assert any("probe find_migrated_callers" in st
+    assert any("probe count_old_sites_remaining" in st
                for st in t2.claim_states), t2.claim_states
+    assert not any("probe find_migrated_callers" in st
+                   for st in t2.claim_states), t2.claim_states
 
 
 # --- S30-237: ACTIONS + THE EXPRESSION-ANCHORED START + VENDOR SCOPING ---------

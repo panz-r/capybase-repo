@@ -82,7 +82,13 @@ def embeds_wrap_control(text: str) -> bool:
     checks THIS one source (previously three drifting copies: the
     sibling block's _unsealable, the splice preview belt, and the
     block-capture belt)."""
-    return embeds_wrap_delimiter(text) or "<<<<<<<" in text
+    # RR53-13: the docstring says "a conflict marker" — the old body
+    # checked only the <<<<<<< head. Tail fragments (=======, >>>>>>>,
+    # |||||||) rode sealed regions verbatim (probed through the real
+    # sibling_evidence_block; wrap integrity itself was never breached
+    # — the exact END delimiter is embeds_wrap_delimiter's own law).
+    return embeds_wrap_delimiter(text) or any(
+        m in text for m in ("<<<<<<<", "=======", ">>>>>>>", "|||||||"))
 
 
 def build_proposal_prompt(surface: ChangedSurface, *,

@@ -354,3 +354,21 @@ def test_rr25_12_strict_intake_and_documented_collapse():
                                  SURFACE.entity, "--all")
     with pytest.raises(ValueError, match="ProbeTemplate"):
         proposals_to_probes([], SURFACE, object())
+
+
+def test_rr53_13_wrap_control_covers_the_marker_set():
+    """RR53-13: embeds_wrap_control's docstring says "a conflict
+    marker" — the body checked only the <<<<<<< head, so tail
+    fragments (=======, >>>>>>>, |||||||) rode sealed regions
+    verbatim. The predicate covers the marker set now;
+    embeds_wrap_delimiter stays EXACT (the ONE-source END-delimiter
+    law, S30-120)."""
+    from capybase.model_probes import embeds_wrap_control, embeds_wrap_delimiter
+    for frag in ("<<<<<<< HEAD", "=======", ">>>>>>> theirs", "||||||| base"):
+        assert embeds_wrap_control(f"code\n{frag}\ncode"), frag
+    assert not embeds_wrap_control("plain code;\n")
+    # the delimiter predicate stays EXACT on the wrap tokens (S30-120)
+    from capybase.model_probes import UNTRUSTED_BEGIN, UNTRUSTED_END
+    assert embeds_wrap_delimiter(UNTRUSTED_END)
+    assert embeds_wrap_delimiter(UNTRUSTED_BEGIN)
+    assert not embeds_wrap_delimiter(">>>>>>> theirs")
