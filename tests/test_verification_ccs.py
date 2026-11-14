@@ -1507,5 +1507,8 @@ def test_rr54_02_syntax_preflight_survives_no_build_state(tmp_path):
     code = "int main(void) { return 0; }\n"
     r = ve.verify_file("a.c", "c", code, [], repo_root=str(tmp_path),
                        whole_text=code)
-    assert isinstance(r, object) and not hasattr(r, "__traceback__")
+    # a returned result, never a raised exception (the pre-fix
+    # AttributeError propagated out of verify_file — only
+    # FileNotFoundError is caught there)
+    assert not hasattr(r, "__traceback__")
     assert r.passed, r.message
