@@ -2200,6 +2200,12 @@ def _insertion_declines_mechanical_reapply(
     lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
     if lines and all(
             ln.startswith(_comment_line_prefixes(lang))
+            # RR55-06: the javadoc separator — a stripped BARE ``*``
+            # line (exact match; it can never join the prefix tuple,
+            # where a bare ``*`` would re-whitelist ``*p;`` — RR53-02's
+            # pin) — without it a multi-line comment insertion
+            # carrying any ``;`` conservatively declined the rule
+            or ln == "*"
             for ln in lines):
         return False  # comment-only — the rewrite's drop stands
     if _token_seq_carried(repl_tokens, sem_toks):
@@ -2342,6 +2348,15 @@ def _try_mechanical_reapply_merge(
         # safe ops still apply.
         sem_pos = [_pos_map.get(_i) for _i in range(i1, i2)]
         if any(_p is None for _p in sem_pos):
+            # RR55-06 (RR51-18's visibility law at the reorder RR53-04
+            # landed): this skip sat BEFORE the journaled
+            # ambiguous-anchor skip, so an anchor that was BOTH
+            # non-surviving and ambiguous vanished silently — journal
+            # the lost-region skip on the same channel.
+            if declines is not None:
+                declines.append((
+                    "mechanical_reapply_anchor_region_lost",
+                    {"anchor": "".join(bt[i1:i2])[:60]}))
             continue  # anchor region didn't survive the rewrite — skip
         _lo, _hi = sem_pos[0], sem_pos[-1] + 1
         # RR53-04: the ORIGINAL ambiguity count spanned the WHOLE

@@ -12,6 +12,7 @@ import pytest
 from capybase.embeddings_corpus import SIMILARITY_PROBES, probes
 from capybase.embeddings_calibration import (
     DEFAULT_MIN_SIMILARITY,
+    EmbeddingCalibration,
     _largest_gap_threshold,
     _percentile,
     calibrate_thresholds,
@@ -447,10 +448,13 @@ def test_score_distribution_records_median_and_mad():
 
 
 def test_envelope_records_fit_loss_and_zone_method():
-    """The provenance fields (fit_loss, zone_method) are recorded for transparency."""
+    """The provenance fields (fit_loss, zone_method) are recorded for
+    transparency (RR55-19: the DETERMINISTIC values per fixture — the
+    old `in ("l2", "huber")` vocabulary legs could not fail short of
+    inventing a loss name, RR46-82's shape at this seat)."""
     cal = calibrate_thresholds(_DomainFakeClient(), embeddings_model="embed")
-    assert cal.fit_loss in ("l2", "huber")
-    assert cal.zone_method in ("mad", "percentile")
+    assert cal.fit_loss == "huber"       # the label-noise fixture
+    assert cal.zone_method == "percentile"
     d = cal.to_dict()
     assert d["fit_loss"] == cal.fit_loss
     assert d["zone_method"] == cal.zone_method
@@ -489,8 +493,12 @@ def test_from_dict_tolerant_of_pre_robust_envelope():
 
 
 def test_overlap_fallback_uses_percentile_zones_when_mad_zero():
-    """A degenerate (zero-vector) model produces MAD=0 calibrated scores, so the
-    zone derivation falls back to percentile zones (the documented degeneracy path)."""
+    """RR55-19 (re-titled law): a degenerate (zero-vector) model
+    produces MAD=0 calibrated scores — the PRE-RR25-17 law this name
+    taught ("falls back to percentile zones") is superseded by the
+    zone-reset law the body pins: the fit is dropped, the zones are
+    zeroed, zone_method says "none" (calibrated-scale numbers must
+    never judge raw cosines)."""
     cal = calibrate_thresholds(_ZeroVectorClient(), embeddings_model="embed")
     # The fit is dropped entirely on full overlap, so no zones either way —
     # confirm the never-raise contract holds and zone_method is a valid
@@ -500,9 +508,12 @@ def test_overlap_fallback_uses_percentile_zones_when_mad_zero():
     # MOVED-LAW PIN (RR35-20): the degenerate endpoint refuses
     # (ok=False, the default floor kept) — the vocabulary and
     # never-raise contracts unchanged.
-    assert cal.zone_method in ("mad", "percentile", "none")
+    # the raw-scale RR35-20 refusal fires BEFORE the isotonic block:
+    # both provenance fields ride their untouched initializers
+    # (fit_loss "l2", zone_method "mad" — never reached by a branch)
+    assert cal.zone_method == "mad"
     assert cal.green_threshold == 0.0
-    assert cal.fit_loss in ("l2", "huber")
+    assert cal.fit_loss == "l2"
     assert cal.ok is False
 
 
@@ -521,20 +532,19 @@ def test_clean_model_keeps_l2_fit():
     """A model whose L2 residuals are all within the robust threshold keeps the
     L2 fit (fit_loss='l2'). Built by a fake with no residual outliers."""
 
-    class _CleanSeparationClient:
-        """Perfectly separable: related always cosine ~1.0, unrelated always ~0.0,
-        with no residual outliers — L2 suffices."""
+    class _IdenticalVectorsClient:
+        """RR55-19 (renamed — the old _CleanSeparationClient name and
+        docstring claimed separation the fixture never had): every
+        text maps to the SAME vector, so every cosine is 1.0 — the
+        degenerate-identical shape. The L2 fit rides the degeneracy
+        (RR46-82's probed law), and the pin is the NEGATIVE leg: a
+        model with no residual outliers is NEVER Huber-refit."""
         def embed(self, texts):
             if isinstance(texts, str):
                 texts = [texts]
-            out = []
-            for t in texts:
-                # All corpus signatures share tokens → close; queries close too.
-                # Use a single consistent axis so related~1, unrelated~0 cleanly.
-                out.append([1.0, 0.0])
-            return out
+            return [[1.0, 0.0] for _ in texts]
 
-    cal = calibrate_thresholds(_CleanSeparationClient(), embeddings_model="embed")
+    cal = calibrate_thresholds(_IdenticalVectorsClient(), embeddings_model="embed")
     # RR46-82: the honest law on THIS fixture (probed: identical
     # vectors degenerate to an L2 fit, not a drop — the comment's
     # "fit dropped" claim was wrong too); the old `in ("l2", "huber")`
@@ -722,6 +732,32 @@ def test_rr19_62_well_separated_zones_order_green_over_red(monkeypatch):
     import capybase.embeddings_calibration as ec
     # a cleanly-separable corpus: every related pair identical (cosine
     # ~1 with per-text length noise), every unrelated pair orthogonal
+    # the fit-surviving witness FIRST (the default corpus — the
+    # monkeypatch below swaps in the clean triples, which separate
+    # perfectly and hit the refusal above): a crossover client,
+    # cleanly separated except a couple of crossover probes, whose
+    # pooled interior points keep red above the 0.0 constant (the
+    # collapse-to-one-boundary law — RR19-62's overlap branch — keeps
+    # the ordering as equality)
+    class _CrossoverClient:
+        def embed(self, texts):
+            if isinstance(texts, str):
+                texts = [texts]
+            out = []
+            for t in texts:
+                rust = any(k in t for k in [
+                    "rust", "fn ", "impl", "const", "enum", "struct"])
+                cross = (not rust) and ("query" not in t) and (len(t) % 5 == 0)
+                base = [0.9, 0.1] if (rust or cross) else [0.1, 0.9]
+                n = (len(t) % 7) * 0.01
+                out.append([base[0] + n, base[1] - n])
+            return out
+
+    cal2 = ec.calibrate_thresholds(_CrossoverClient(),
+                                   embeddings_model="embed")
+    assert cal2.has_isotonic_fit, cal2.notes
+    assert cal2.red_threshold > 0.0, cal2.red_threshold
+    assert cal2.green_threshold >= cal2.amber_threshold >= cal2.red_threshold
     triples = [SimilarityProbe(
         query=f"fn alpha query {i}", related=f"fn alpha relate {i}",
         unrelated=f"omega other {i}", label="t", language="python")
@@ -729,16 +765,18 @@ def test_rr19_62_well_separated_zones_order_green_over_red(monkeypatch):
     monkeypatch.setattr(ec, "probes", lambda: triples)
     cal = ec.calibrate_thresholds(_DomainFakeClient(),
                                   embeddings_model="embed")
-    assert cal.has_isotonic_fit
-    assert cal.green_threshold >= cal.amber_threshold >= cal.red_threshold
-    # and the semantics, not just the ordering: green sits high (the
-    # related cluster's low edge), red sits low (the unrelated high edge)
-    assert cal.green_threshold > 0.5, cal.green_threshold
-    assert cal.red_threshold < 0.5, cal.red_threshold
-    # the mediocre fixture keeps its ordering too
-    cal2 = ec.calibrate_thresholds(_DomainFakeClient(),
-                                   embeddings_model="embed")
-    assert cal2.green_threshold >= cal2.amber_threshold >= cal2.red_threshold
+    # RR55-10: the CLEAN separator's fit is REFUSED now — the
+    # unrelated class maps to the isotonic floor constant (every
+    # calibrated unrelated score exactly 0.0), so the red zone lands
+    # AT 0.0 and the runtime floor (red_threshold when a fit is
+    # attached) admits every non-negative calibrated score — the
+    # corpus's own UNRELATED example rides as few-shot. The raw
+    # quantile-gap floor survives (a genuinely measured separation).
+    assert not cal.has_isotonic_fit
+    assert cal.zone_method == "none"
+    assert cal.ok and 0.0 < cal.min_similarity < 1.0
+    assert any("red zone" in n for n in cal.notes), cal.notes
+
 
 
 def test_rr22_40_failed_probe_never_manufactures_drift():
@@ -812,7 +850,14 @@ def test_rr25_17_zone_reset_mad_fallback_and_strict_envelope():
         "isotonic_points": ["12", [float("nan"), 1.0],
                             [True, 0.5], [0.1, 0.2]]})
     assert bad.ok is False
-    assert bad.isotonic_points == [(0.1, 0.2)]
+    # RR55-15: this envelope has NO zones key, so red defaults 0.0 —
+    # the pair wall drops even the surviving conforming point (a fit
+    # may only ship with 0.0 < red <= 1.0; the old expectation kept
+    # the point beside a 0.0 floor — the intake seat's exact disease,
+    # admit-everything at runtime)
+    assert bad.isotonic_points == []
+    assert bad.red_threshold == 0.0
+    assert any("intake wall" in n for n in bad.notes), bad.notes
     failed = EmbeddingCalibration.from_dict(42)
     assert not failed.ok and failed.isotonic_points == []
     mixed = EmbeddingCalibration.from_dict(
@@ -820,3 +865,161 @@ def test_rr25_17_zone_reset_mad_fallback_and_strict_envelope():
          "related": "nope", "notes": "string"})
     assert mixed.ok is True and mixed.notes == []
     assert math.isfinite(mixed.min_similarity)
+
+
+# ---------------------------------------------------------------------------
+# RR55-15/16/18/10 — the calibration-wall commit (one refusal family)
+# ---------------------------------------------------------------------------
+
+def test_rr55_10_clean_separator_keeps_raw_floor_not_admit_all(monkeypatch):
+    """RR55-10: the calibrated retrieval floor vanished to 0.0 exactly
+    when the corpus SUCCEEDED — the percentile zone arm computed
+    red_t with no `red_t <= 0.0` refusal (unlike RR35-20's raw-scale
+    refusal), and a cleanly-separating model maps the unrelated class
+    to the isotonic floor constant (every calibrated unrelated score
+    exactly 0.0): the fit survived, the envelope persisted ok=True,
+    and at runtime `s >= 0.0` admitted everything — the corpus's own
+    UNRELATED example as few-shot. The refusal drops the fit (the
+    ks_sep path's own law) and keeps the genuinely-measured RAW
+    floor; the runtime then judges raw cosines against it."""
+    from capybase.embeddings_corpus import SimilarityProbe
+    import capybase.embeddings_calibration as ec
+    triples = [SimilarityProbe(
+        query=f"fn alpha query {i}", related=f"fn alpha relate {i}",
+        unrelated=f"omega other {i}", label="t", language="python")
+        for i in range(12)]
+    monkeypatch.setattr(ec, "probes", lambda: triples)
+    cal = ec.calibrate_thresholds(_DomainFakeClient(), embeddings_model="embed")
+    assert cal.ok
+    assert not cal.has_isotonic_fit and cal.zone_method == "none"
+    assert cal.red_threshold == 0.0
+    assert 0.0 < cal.min_similarity < 1.0, cal.min_similarity
+    assert any("red zone" in n for n in cal.notes), cal.notes
+    # the runtime leg: the retriever selects red_threshold as the
+    # floor ONLY when a fit is attached — with the fit dropped the
+    # RAW floor applies, and the unrelated pair's raw cosine (an
+    # orthogonal pair, ~0) sits BELOW it: not admitted
+    from capybase.memory.retriever import EmbeddingRetriever
+    from capybase.memory.store import ExperienceStore
+    from capybase.conflict_model import HistoricalExample
+    from capybase.memory.store import Experience
+    import tempfile, pathlib
+    with tempfile.TemporaryDirectory() as td:
+        store = ExperienceStore(pathlib.Path(td) / "x.jsonl")
+        store.append(Experience(
+            example=HistoricalExample(
+                summary="s", base="fn alpha relate 1\n",
+                current="fn alpha relate 1\n", replayed="fn alpha relate 1\n",
+                resolved="x\n", source="seed", language="python"),
+            outcome="accepted", language="python", path="a.py",
+            retry_count=1))
+        client = _DomainFakeClient()
+        r = EmbeddingRetriever(
+            store, client, min_similarity=cal.min_similarity,
+            calibration=cal)
+        hits = r.retrieve("fn alpha query 1", k=3)
+        assert hits, "the RELATED example must surface under the raw floor"
+        # the unrelated query stays out: its raw cosine is below the
+        # measured floor (pre-fix, the 0.0 calibrated floor admitted
+        # every non-negative calibrated score)
+        misses = r.retrieve("omega other 1", k=3)
+        assert misses == [], misses
+
+
+def test_rr55_16_constant_endpoint_refuses_domain_top_floor():
+    """RR55-16: the raw floor's DOMAIN-TOP mirror of RR35-20 — nothing
+    refused `applied >= 1.0`. A constant-embedding endpoint (every
+    text -> the same vector) makes every cosine exactly 1.0: no
+    directional switch gap, the threshold is the medians' midpoint
+    1.0, and min_similarity=1.0 shipped ok=True — the floor that
+    rejects every realistic cosine (semantic RAG returns [] forever
+    under a "calibrated" profile). Refused now: the default floor
+    stands and the note names the degeneracy."""
+    import capybase.embeddings_calibration as ec
+
+    class _ConstantClient:
+        def embed(self, texts):
+            if isinstance(texts, str):
+                texts = [texts]
+            return [[0.7, 0.7] for _ in texts]
+
+    cal = ec.calibrate_thresholds(_ConstantClient(), embeddings_model="embed")
+    assert cal.ok is False
+    assert cal.min_similarity == ec.DEFAULT_MIN_SIMILARITY
+    assert any(">= 1.0" in n for n in cal.notes), cal.notes
+    # the intact control: a real-separation client still ships a
+    # measured floor inside the domain
+    ok = ec.calibrate_thresholds(_DomainFakeClient(), embeddings_model="e")
+    assert ok.ok and 0.0 < ok.min_similarity < 1.0
+
+
+def test_rr55_15_intake_walls():
+    """RR55-15 (the intake mirror of RR25-17's producer pairing): the
+    envelope's two halves loaded INDEPENDENTLY, so any corrupt/
+    partial/hand-edited half manufactured RR55-10's admission
+    semantics at file intake — fit points with red_threshold 0.0
+    (zones missing/null/non-dict, a NaN token, negative red — RR35-
+    19's finite wall DEFAULTED them to 0.0, itself the degenerate
+    value). The pair wall drops the fit (downgrade to the raw
+    min_similarity floor); the zones wall to [0,1]; the points'
+    cal-side wall drops out-of-domain points (a fabricated calibrated
+    score of 5.0 driving admission)."""
+    base = {"model": "m", "min_similarity": 0.49, "ok": True,
+            "isotonic_points": [[0.1, 0.9], [0.9, 0.1]],
+            "ks_separation": 0.5}
+    # the corrupt-half family: fit dropped everywhere
+    for env in (
+        base,                                             # zones MISSING
+        {**base, "zones": None},                          # zones null
+        {**base, "zones": 7},                             # non-dict zones
+        {**base, "zones": {"red": float("nan")}},         # NaN red
+        {**base, "zones": {"red": -1.0}},                 # negative red
+        {**base, "zones": {"red": 0.0}},                  # the degenerate itself
+        {**base, "zones": {"red": 1.5}},                  # above the domain
+    ):
+        c = EmbeddingCalibration.from_dict(env)
+        assert not c.has_isotonic_fit, env
+        assert c.red_threshold == 0.0, env
+        assert any("intake wall" in n for n in c.notes), env
+        assert c.min_similarity == 0.49  # the raw floor survives
+    # the zone clamp: a fit kept (red in (0,1]) with green outside
+    c = EmbeddingCalibration.from_dict(
+        {**base, "zones": {"red": 0.5, "green": 2.0, "amber": -3.0}})
+    assert c.has_isotonic_fit
+    assert c.green_threshold == 1.0 and c.amber_threshold == 0.0
+    assert c.red_threshold == 0.5
+    # the cal-side point wall: out-of-domain points dropped, the
+    # conforming survivor kept
+    c2 = EmbeddingCalibration.from_dict(
+        {**base, "zones": {"red": 0.5},
+         "isotonic_points": [[0.1, -5.0], [0.9, 5.0], [0.5, 0.5]]})
+    assert c2.has_isotonic_fit and c2.isotonic_points == [(0.5, 0.5)]
+    # the intact control loads untouched
+    c3 = EmbeddingCalibration.from_dict(
+        {**base, "zones": {"red": 0.5, "green": 0.9, "amber": 0.7}})
+    assert c3.has_isotonic_fit and c3.red_threshold == 0.5
+
+
+def test_rr55_18_the_two_floor_walls():
+    """RR55-18: (a) RetrievalProfile.problems() blessed
+    embedding_min_similarity=0.0 on a DEAD rationale (the calibrator
+    never writes 0.0 post-RR35-20 — the degenerate-overlap refusal
+    keeps the default; the measured-floor domain is (0.0, 1.0]); the
+    most permissive value is flagged now. (b) MemoryConfig's field
+    was a bare float: NaN loaded (silent RAG death — `s >= NaN` is
+    all-False) and -1.0 loaded (admit-the-unrelated under a broken
+    encoder); the [0,1]-finite wall rejects both."""
+    from capybase.calibration_profile import RetrievalProfile
+    from capybase.config import MemoryConfig
+    assert RetrievalProfile(embedding_min_similarity=0.49).problems() == []
+    flagged = RetrievalProfile(embedding_min_similarity=0.0).problems()
+    assert flagged and "0.0" in flagged[0], flagged
+    assert RetrievalProfile(embedding_min_similarity=1.5).problems()
+    assert RetrievalProfile(
+        embedding_min_similarity=float("nan")).problems()
+    assert MemoryConfig().embedding_min_similarity == 0.35
+    for good in (0.0, 0.35, 1.0):
+        MemoryConfig(embedding_min_similarity=good)
+    for bad in (float("nan"), float("inf"), -1.0, 1.5):
+        with pytest.raises(Exception):
+            MemoryConfig(embedding_min_similarity=bad)

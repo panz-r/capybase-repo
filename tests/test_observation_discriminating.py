@@ -440,3 +440,61 @@ def test_rr53_12_migrated_callers_site_level_and_same_name_skip():
     # the def site excluded; the SAME-FILE caller and the other-file
     # caller both ride (the old file-level filter dropped a.cpp:42)
     assert locs == [("a.cpp", 42), ("b.cpp", 5)], locs
+
+
+def test_rr55_06_arity_evidence_carries_counted_group_provenance():
+    """RR55-06 (RR53-09's unlanded blueprint leg): the counted-group
+    PROVENANCE rides the evidence — which site, at which group offset,
+    produced each arity. On a predicate-style head the offset is
+    NONZERO (the symbol's own group sits inside the enclosing one),
+    so a reader can verify the anchored count without re-deriving the
+    scan."""
+    from types import SimpleNamespace as NS
+    from capybase.observation import Observer
+
+    class FakeExpander:
+        def expand(self, kind, target):
+            if kind == "moved_to_object":
+                return NS(hits=[NS(anchor=NS(repo_path="d.cpp", line=3),
+                                   line_text="int compute(int a, int b) {")])
+            assert kind == "original_callers" and target == "old_compute"
+            return NS(hits=[
+                NS(anchor=NS(repo_path="a.cpp", line=7),
+                   line_text="if (old_compute(x, y) > 0) {"),
+                NS(anchor=NS(repo_path="b.cpp", line=9),
+                   line_text="r = old_compute(z);"),
+            ])
+
+    out = Observer(FakeExpander()).observe(
+        "check_signature_arity", symbol="old_compute",
+        evolved_symbol="new_compute", evolved_path="d.cpp")
+    prov = out.evidence["counted_group_provenance"]
+    assert [(p["repo_path"], p["line"]) for p in prov] == [
+        ("a.cpp", 7), ("b.cpp", 9)], prov
+    # the predicate-style head's group offset is INSIDE the enclosing
+    # group (nonzero); the plain call's is at the symbol itself
+    assert prov[0]["group_offset"] > 0, prov
+    assert prov[1]["group_offset"] > 0, prov
+    assert out.evidence["old_call_arities"] == [1, 2]
+
+
+def test_rr55_06_dispatch_reads_parameters_only():
+    """RR55-06: observe()'s evolved_line dispatch read co_varnames —
+    which also carries LOCALS. A probe with a local named evolved_line
+    (never a parameter) would have matched and the call then raised
+    TypeError on the unexpected kwarg. The dispatch reads
+    co_varnames[:argcount] (parameters only) now — the hostile probe
+    routes through the no-evolved_line branch and runs clean."""
+    from types import SimpleNamespace as NS
+    from capybase.observation import Observer
+
+    class ObserverWithLocalProbe(Observer):
+        def _observe_count_old_sites_remaining(
+                self, *, symbol, evolved_symbol, evolved_path):
+            evolved_line = None  # a LOCAL, not a parameter
+            return NS(found=[], evidence={"local": evolved_line})
+
+    out = ObserverWithLocalProbe(NS()).observe(
+        "count_old_sites_remaining", symbol="x",
+        evolved_symbol="y", evolved_path="p", evolved_line=3)
+    assert out is not None

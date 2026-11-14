@@ -816,15 +816,27 @@ def test_s31_d3_selection_pre_filter_drops_the_known_non_case():
     """S30-244's registration: selections pre-filter corpus non-cases —
     the redis-0001 SAFE_SKIP class burns a trial slot to discover what
     a seconds-long materialization probe knows. The validator's probe:
-    the known non-case reads no_conflict; a real case reads ok."""
+    the known non-case reads no_conflict; a real case reads ok.
+    (RR55-13: corpus-dependent with a SKIP guard now — on a fresh clone
+    without extracted-testdata the old bare KeyError read as a code
+    defect; and the sys.path insert is restored in finally — the
+    RR31-adjudicated wart this file has been retiring seat by seat.)"""
     import sys
     from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent
-                            / "scripts"))
-    from live_eval_realworld import load_cases
-    from validate_selection import probe
-    cases = {c.id: c for c in load_cases(case_ids=[
-        "redis-history-0001", "axum-history-0002"])}
+    _scripts = str(Path(__file__).resolve().parent.parent / "scripts")
+    _testdata = Path(__file__).resolve().parent.parent / \
+        "extracted-testdata" / "realworld"
+    if not _testdata.is_dir():
+        import pytest
+        pytest.skip("extracted-testdata corpus not present")
+    sys.path.insert(0, _scripts)
+    try:
+        from live_eval_realworld import load_cases
+        from validate_selection import probe
+        cases = {c.id: c for c in load_cases(case_ids=[
+            "redis-history-0001", "axum-history-0002"])}
+    finally:
+        sys.path.remove(_scripts)
     v1, _ = probe(cases["redis-history-0001"])
     assert v1 == "no_conflict", v1
     v2, _ = probe(cases["axum-history-0002"])

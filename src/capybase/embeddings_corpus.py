@@ -34,9 +34,13 @@ from dataclasses import dataclass
 class SimilarityProbe:
     """One ``(query, related, unrelated)`` triple for embeddings calibration.
 
-    ``label`` is a short tag for the report (what conflict/domain this exercises).
-    ``language`` is advisory (the calibrator measures across all pairs; language
-    isn't used as a filter, but recorded for corpus-coverage reporting).
+    RR55-12 (the doc-truth pass): ``label`` is a short tag NAMED in the
+    calibrator's label-noise note (which probe(s) carry the large
+    isotonic residual that triggered the Huber refit) — the report's
+    reader-facing identity of a mislabeled probe. ``language`` is
+    advisory (never a filter; it documents the corpus's coverage
+    intent — the rust-probe composition note in the module docstring
+    is the working example of why it is recorded).
     """
 
     label: str

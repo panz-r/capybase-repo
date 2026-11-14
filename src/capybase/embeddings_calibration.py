@@ -198,7 +198,13 @@ class EmbeddingCalibration:
             except (TypeError, ValueError):
                 continue
             if math.isfinite(r_val) and math.isfinite(c_val):
-                iso_pts.append((r_val, c_val))
+                # RR55-15: the points' CAL side must be in [0, 1] —
+                # out-of-domain points ([[0.1,-5.0],[0.9,5.0]]) loaded
+                # and fabricated calibrated scores of 5.0, driving
+                # admission at runtime. A point outside the calibrated
+                # scale is dropped; if none survive, there is no fit.
+                if 0.0 <= c_val <= 1.0:
+                    iso_pts.append((r_val, c_val))
         # RR25-17: pre-robust envelopes store mad inside the nested
         # distribution dicts — without the fallback the loaded
         # baseline read MAD 0 and every comparison fired a false
@@ -222,6 +228,27 @@ class EmbeddingCalibration:
         # an exception; nothing raised). Non-finite input becomes the
         # documented default.
         from capybase.numeric import finite_float
+        _red = finite_float(zones.get("red"), 0.0)
+        # RR55-15 (the intake mirror of RR25-17's producer pairing):
+        # the envelope's two halves loaded INDEPENDENTLY, so a
+        # corrupt/partial/hand-edited half yielded exactly the
+        # degenerate pairing the producer refuses to write — fit
+        # points present with red_threshold 0.0 (RR35-19's finite
+        # wall defaulted a missing/corrupt red to 0.0, itself the
+        # degenerate value): floor = red = 0.0 admits everything at
+        # runtime, no calibrate run needed. A fit may only ship with
+        # 0.0 < red <= 1.0; anything else drops the fit (downgrade to
+        # the raw min_similarity floor) AND the calibrated-scale zones
+        # (the "no fit, no zones" law).
+        if iso_pts and not (0.0 < _red <= 1.0):
+            iso_pts = []
+            zones = {}
+            _red = 0.0
+            if isinstance(notes_raw, (list, tuple)):
+                notes_raw = list(notes_raw) + [
+                    "intake wall: isotonic fit present but red_threshold "
+                    "is outside (0, 1] — fit dropped, the raw "
+                    "min_similarity floor applies"]
         return cls(
             model=str(d.get("model", "")),
             min_similarity=finite_float(
@@ -238,9 +265,13 @@ class EmbeddingCalibration:
             probed_at=str(d.get("probed_at", "")),
             notes=list(notes_raw) if isinstance(notes_raw, (list, tuple)) else [],
             isotonic_points=iso_pts,
-            green_threshold=finite_float(zones.get("green"), 0.0),
-            amber_threshold=finite_float(zones.get("amber"), 0.0),
-            red_threshold=finite_float(zones.get("red"), 0.0),
+            # RR55-15: the zone values wall to [0, 1] (the calibrated
+            # scale's domain)
+            green_threshold=max(0.0, min(1.0, finite_float(
+                zones.get("green"), 0.0))),
+            amber_threshold=max(0.0, min(1.0, finite_float(
+                zones.get("amber"), 0.0))),
+            red_threshold=max(0.0, min(1.0, _red)),
             ks_separation=finite_float(d.get("ks_separation"), 0.0),
             fit_loss=str(d.get("fit_loss", "l2") or "l2"),
             zone_method=str(d.get("zone_method", "mad") or "mad"),
@@ -462,6 +493,24 @@ def calibrate_thresholds(
                 "default min_similarity is kept"
             )
             return _failed(embeddings_model, notes)
+    # RR55-16: the raw floor's DOMAIN-TOP mirror of RR35-20 — nothing
+    # refused ``applied >= 1.0``. A constant-embedding endpoint (every
+    # text -> the same vector) makes every cosine exactly 1.0: no
+    # directional switch gap fires, the threshold is the medians'
+    # midpoint = 1.0, and ``min_similarity=1.0`` ships ok=True — the
+    # floor that rejects every realistic cosine at runtime (semantic
+    # RAG returns [] forever under a "calibrated" profile; the
+    # near-degenerate neighborhood ~0.9995 carries the same
+    # semantics). The most EXTREME value in the domain, persisted
+    # ok=True, strictly worse than the documented default — refuse.
+    if applied >= 1.0:
+        notes.append(
+            "degenerate separation: the raw floor is >= 1.0 (every "
+            "measured cosine at the domain top — a constant-embedding "
+            "endpoint); refusing to persist a reject-all floor; the "
+            "default min_similarity is kept"
+        )
+        return _failed(embeddings_model, notes)
 
     # Score calibration: fit an isotonic transform mapping raw
     # cosines onto a model-agnostic [0,1] scale, then derive three-zone
@@ -494,8 +543,23 @@ def calibrate_thresholds(
             ):
                 cal_f = huber_isotonic_fit(fit_xs, fit_ys)
                 fit_loss = "huber"
+                # RR55-12: name the probe(s) — the note was anonymous,
+                # which left the corpus's ``label`` field unread (the
+                # dataclass docstring promised "a short tag for the
+                # report"). Scores ride corpus order; naming is only
+                # safe when every probe produced its pair (a skipped
+                # probe would shift the mapping and misname).
+                _in_sync = len(related_scores) == len(corpus)
+                _noisy = sorted({
+                    corpus[i if i < len(related_scores)
+                           else i - len(related_scores)].label
+                    for i, r in enumerate(residuals)
+                    if abs(r) > _NOISE_OUTLIER_C * resid_scale
+                }) if _in_sync else []
                 notes.append(
-                    "label noise detected (large isotonic residual); refit under "
+                    "label noise detected (large isotonic residual"
+                    + (f" at probe(s) {_noisy}" if _noisy else "")
+                    + "); refit under "
                     "Huber loss for bounded-influence calibration"
                 )
         iso_points = list(getattr(cal_f, "isotonic_points", []))
@@ -543,6 +607,29 @@ def calibrate_thresholds(
                 # auto-rejected. (The old crossed formula happened to
                 # order on mid-scale models by accident of distribution.)
                 green_t = red_t = amber_t = (green_t + red_t) / 2.0
+            if red_t <= 0.0:
+                # RR55-10: the calibrated-scale refusal RR35-20's raw
+                # arm has — a cleanly-separating model maps the
+                # unrelated class to the isotonic floor constant (every
+                # calibrated unrelated score exactly 0.0), so the
+                # percentile arm's red zone lands AT 0.0 with the fit
+                # surviving and the envelope persisting ok=True; at
+                # runtime the retriever selects red_threshold as the
+                # floor and `s >= 0.0` admits EVERYTHING — the corpus's
+                # own UNRELATED example rides as few-shot. Clamping to
+                # the unrelated class's max is useless at this
+                # degeneracy (the max IS the 0.0 constant): drop the
+                # fit and keep the RAW quantile-gap floor — the ks_sep
+                # path's own law, one branch up.
+                iso_points = []
+                green_t = amber_t = red_t = 0.0
+                zone_method = "none"
+                notes.append(
+                    "calibrated red zone is <= 0.0 (the unrelated class "
+                    "maps to the isotonic floor constant — no usable "
+                    "calibrated floor exists); keeping the raw "
+                    "quantile-gap floor only"
+                )
             ks_sep = ks_stat(sorted(cal_related), sorted(cal_unrelated))
             if ks_sep <= 0.0:
                 # No calibrated separation either — drop the fit, keep raw floor.

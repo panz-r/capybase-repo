@@ -36,6 +36,7 @@ def _no_patch_map(monkeypatch):
     monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
 
 from capybase.conflict_model import (
+    ContextBundle,
     CandidateResolution, ConflictSide, ConflictUnit, VerificationFailure,
 )
 from capybase.context_builder import ResolveContextBuilder
@@ -311,7 +312,7 @@ def test_flag_on_stashes_and_uses_and_seeds_first_prompt(repo, monkeypatch):
     assert any(_NM_MARKER in p for p in client.prompts), (
         "the model must have SEEN the rejected draft + diagnostic")
     assert any("normalize() now requires mode" in p for p in client.prompts)
-def test_deterministic_accept_never_uses_seed(repo, monkeypatch):
+def test_deterministic_accept_never_uses_seed(repo):
     """With the real validator (the structural candidate PASSES), the unit
     never reaches the LLM: no stash, no use event, zero model calls — even
     with the flag on."""

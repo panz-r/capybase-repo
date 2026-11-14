@@ -151,19 +151,21 @@ class RetrievalProfile:
     def problems(self) -> list[str]:
         # RR25-07: the floor IS load-bearing (it gates every
         # cosine comparison the retriever makes). NaN escapes all
-        # range comparisons; values outside [0, 1] are corrupt —
-        # but 0.0 is LEGITIMATE: the calibrator clamps
-        # (max(0.0, min(1.0, gap))) and writes exactly 0.0 for a
-        # weak model whose distributions overlap entirely (the
-        # unrelated_p90 conservative floor). Reject the corrupt,
-        # admit the measured.
+        # range comparisons; values outside [0, 1] are corrupt.
+        # RR55-18: 0.0 is flagged TOO — the old "the calibrator
+        # writes 0.0 for weak models" rationale is DEAD (RR35-20's
+        # degenerate-overlap refusal keeps the DEFAULT instead; no
+        # producer path writes 0.0 anymore), so the measured-floor
+        # domain is (0.0, 1.0] and the most permissive value in the
+        # domain is corrupt until some producer re-earns it.
         out: list[str] = []
         if (not math.isfinite(self.embedding_min_similarity)
-                or self.embedding_min_similarity < 0.0
+                or self.embedding_min_similarity <= 0.0
                 or self.embedding_min_similarity > 1.0):
             out.append(
                 f"embedding_min_similarity={self.embedding_min_similarity} "
-                f"(must be a finite value in [0, 1])")
+                f"(must be a finite value in (0, 1] — the measured-floor "
+                f"domain; 0.0 admits every non-negative cosine)")
         return out
 
 

@@ -959,12 +959,17 @@ def test_rr45t_content_blame_unproven_note():
     # RR46-29: the PRODUCTION arbitration (the inline replication was a
     # test-local if-statement certifying itself — RF-878's disease)
     assert le._content_blame_arbitration(r) is True
-    # (RR53-07: four assign-then-assert lines stood here certifying
-    # their own manual flag/reason assignment — the RR46-29 disease
-    # named six lines above; deleted. The production path that SETS
-    # the flag is the arbitration's own subject, pinned by the legs
-    # below.)
-    r.content_blame_unproven = True
+    # (RR53-07 deleted the two self-certifying ASSERTS here; its
+    # commit message over-claimed "four assign-then-assert lines …
+    # deleted" — the two manual ASSIGNMENTS survived, and
+    # `content_blame_unproven = True` was a fresh dead binding (the
+    # arbitration above read the PRE-assignment value; every negative
+    # arm builds a fresh object) — RR55-08 deleted it. The reason
+    # mutation below is LIVE: it feeds the verdict-chain leg. The
+    # "drive the production path" alternative was PARTIALLY taken:
+    # the arbitration IS the real production function, driven on a
+    # synthetic result — the runner path that SETS the flag sits in
+    # the live harness, out of unit reach.)
     r.reason = (r.reason + " — CONTENT BLAME UNPROVEN")
     # the negative arms: each conjunct is load-bearing
     assert le._content_blame_arbitration(

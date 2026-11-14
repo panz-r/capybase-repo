@@ -83,8 +83,11 @@ def test_license_header_not_in_ledger():
 # ---------------------------------------------------------------------------
 
 
-def test_no_comments_skips_reconciliation():
-    """A conflict with NO comments at all → the reconciliation is a no-op."""
+def test_comment_free_text_masks_nothing():
+    """The LEXER PRECONDITION for the §15 skip: a comment-free text
+    enumerates no spans and defers nothing (the reconciliation skip
+    itself is witnessed at the orchestrator seat, :391-403 — RR55-13:
+    the old name taught the whole law for the precondition's half)."""
     resolved = "fn foo() { let x = 1; }\n"
     spans = enumerate_comment_spans(resolved, "rust")
     assert spans == []
@@ -161,8 +164,13 @@ def test_prompt_injection_comment_is_deferred():
 
 
 def test_round_trip_mask_and_reconcile():
-    """Full round-trip: mask deferred comments → code is visible to the model →
-    reconcile comments → executable code is identical to the pre-mask version."""
+    """RR55-13 (the round trip DRIVEN — the old seat's docstring
+    promised mask→reconcile→identical but never called the apply side
+    and never compared anything post-mask; the all-identical fixture
+    made the frontier leg trivial): masking is length-preserving with
+    exact spans, so re-inserting the deferred originals at their spans
+    rebuilds the pre-mask text BYTE-FOR-BYTE; and the all-identical
+    ledger needs no reconciliation (an empty frontier)."""
     original = (
         "fn compute() -> i32 {\n"
         "    // this function returns 42\n"
@@ -175,11 +183,16 @@ def test_round_trip_mask_and_reconcile():
     assert "let result = 42" in masked
     assert "this function returns 42" not in masked
     assert len(deferred) == 1
+    assert len(masked) == len(original)  # length-preserving
+    # The round trip: re-insert each deferred original at its span.
+    rebuilt = list(masked)
+    for start, end, src_text in deferred:
+        rebuilt[start:end] = src_text
+    assert "".join(rebuilt) == original
     # Reconciliation: keep the comment (no change needed — it's still accurate).
     ledger = build_comment_ledger(original, original, original, original, "rust")
     frontier = select_comment_frontier(ledger)
     assert frontier == []  # unchanged across all versions → not in frontier
-    # The original buffer is used as-is (no reconciliation needed).
 
 
 # ---------------------------------------------------------------------------
@@ -524,7 +537,7 @@ def test_python_docstring_skipped_when_doctest():
 # ---------------------------------------------------------------------------
 
 
-def test_post_comment_gate_reverts_on_validation_failure(monkeypatch):
+def test_post_comment_gate_reverts_on_validation_failure():
     """When the comment-reconciled buffer fails verify_file (e.g. a malformed
     doc comment breaks brace balance), the post-gate reverts to the frozen
     pre-comment buffer and emits a reclassify event."""
@@ -564,7 +577,7 @@ def test_post_comment_gate_reverts_on_validation_failure(monkeypatch):
     assert result == pre_comment
 
 
-def test_post_comment_gate_passes_clean_buffer(monkeypatch):
+def test_post_comment_gate_passes_clean_buffer():
     """When the comment-reconciled buffer passes verify_file, the post-gate
     returns it unchanged (no revert)."""
     from capybase.orchestrator import Orchestrator

@@ -12,7 +12,10 @@ from capybase.repair_graph import (
     build_repair_graph,
     extract_repair_cluster,
 )
-# (RR53-14: a byte-identical duplicate of the block above stood here)
+# (RR53-07 — corrected from RR53-14 by RR55-08: REVIEW-REPORT-41
+# files this seat under RR53-07, and the landing commit's own
+# RR53-07 list carries it; the marker cited the wrong finding)
+# a byte-identical duplicate of the block above stood here
 from capybase.repair_task import (
     TypedTransform,
     apply_typed_transform,

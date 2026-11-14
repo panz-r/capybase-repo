@@ -423,7 +423,6 @@ def test_samples_ceiling_exhaustion_escalates(repo):
     # pin's own analysis). The SIMPLE-tier ceiling (model.samples=2)
     # is the mechanism that genuinely grants the second draw now.
     cfg.model.samples = 2
-    cfg.model.samples_complex = 2
     cfg.policy.max_retries_per_unit = 0   # ceiling alone must raise it
     cfg.policy.max_recovery_retries_per_unit = 0
     cfg.validation.require_whole_file_validation = False
@@ -456,7 +455,8 @@ def test_samples_ceiling_exhaustion_escalates(repo):
     # the honored-zero budget (RR53-06: the old comment said
     # samples_complex — never consulted for a SIMPLE unit).
     assert client.calls == 2, (
-        f"ceiling samples_complex=2 must cap draws at 2, got {client.calls}")
+        f"the SIMPLE-tier samples=2 ceiling must cap draws at 2, "
+        f"got {client.calls}")
 
 
 def test_samples_ceiling_honored_through_risk_engine(multi_unit_conflicted_repo):

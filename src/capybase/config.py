@@ -13,7 +13,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 
 # The calibration-artifact default filename in the config dir, and the
@@ -1097,7 +1097,22 @@ class MemoryConfig(BaseModel):
     # as few-shot (embeddings retriever only). Default is the conservative guess;
     # ``capybase calibrate-embeddings`` derives a model-specific value and stores
     # it in the profile, which overrides this at runtime ("profile wins").
-    embedding_min_similarity: float = 0.35
+    # RR55-18: the [0, 1]-finite wall — a bare float admitted NaN
+    # (silent RAG death: `s >= NaN` is all-False) and -1.0 (with a
+    # broken zero-vector encoder, admit-the-unrelated). The profile
+    # seat (calibration_profile.problems) additionally flags 0.0 on
+    # the measured-floor domain (0, 1].
+    embedding_min_similarity: float = Field(default=0.35)
+
+    @field_validator("embedding_min_similarity")
+    @classmethod
+    def _embedding_floor_finite_unit(cls, v: float) -> float:
+        import math as _math
+        if not _math.isfinite(v) or v < 0.0 or v > 1.0:
+            raise ValueError(
+                f"embedding_min_similarity must be a finite value in "
+                f"[0, 1] (got {v!r})")
+        return v
     # The full embeddings-calibration envelope (EmbeddingCalibration.to_dict()),
     # carried from the profile so the retriever can apply the isotonic score
     # transform and use the calibrated red_threshold floor. Empty

@@ -103,3 +103,32 @@ def test_rf954_negative_fault_idx_declines():
     # still runs — the empty-accepted shape declines by its own gate)
     assert _try_deterministic_dead_code_repair(
         [], [], fault_idx=0) is None
+
+
+def test_rf954_negative_index_never_reaches_the_target():
+    """RR55-06 (RF-954's pin extension): the crash leg was pinned at
+    RF-954; the SILENT-WRONG-TARGET variant was not — a non-empty
+    accepted with fault_idx=-1 must decline WITHOUT EVER INDEXING the
+    list (pre-guard, accepted[-1] silently targeted the last unit).
+    The sentinel list fails the test the moment a negative index
+    reaches __getitem__ — the guard fires first."""
+    from capybase.deterministic_rungs import (
+        _try_deterministic_dead_code_repair)
+
+    class _NoNegative(list):
+        def __getitem__(self, i):
+            assert not (isinstance(i, int) and i < 0), \
+                "negative fault_idx reached accepted[-1] — the silent " \
+                "wrong-target the RF-954 guard exists to prevent"
+            return list.__getitem__(self, i)
+
+    class _F:
+        message = "unreachable code"
+
+    sentinel = _NoNegative()
+    assert _try_deterministic_dead_code_repair(
+        sentinel, [_F()], fault_idx=-1) is None
+    # the non-empty variant: the last unit is NEVER targeted by -1
+    sentinel2 = _NoNegative([("unit", "cand")])
+    assert _try_deterministic_dead_code_repair(
+        sentinel2, [_F()], fault_idx=-1) is None

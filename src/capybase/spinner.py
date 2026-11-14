@@ -9,15 +9,21 @@ output).
 Design:
 - The spinner thread is the ONLY writer of the bottom line when active.
 - ``flush_line(text)`` is the coordination primitive for scrolling output: it
-  clears the bottom line, writes ``text + \\n`` (which scrolls above), and
-  re-paints the bottom line. The orchestrator routes ``self.out`` through it so a
-  scrolling line never garbles the sticky spinner.
+  clears the bottom line and writes ``text + \\n`` (which scrolls above),
+  leaving the bottom line for the spinner thread to RECLAIM on its next
+  frame — the thread is the only re-painter (implementing against a
+  "synchronous re-paint" reading breaks whenever the thread is dead or
+  paused). The orchestrator routes ``self.out`` through it so a scrolling
+  line never garbles the sticky spinner.
 - ``pause()``/``resume()`` suppress painting while the terminal belongs to the
   human (interactive prompts); on pause the bottom line is cleared so the next
   ``print``/prompt starts clean.
 - **TTY-guarded**: if the stream isn't a TTY, ``start()`` is a no-op and
-  ``flush_line`` falls back to plain ``print`` — so piped/CI output is unaffected
-  and all existing tests (no real TTY) pass unchanged.
+  ``flush_line`` degrades to a plain STREAM-FAITHFUL write (``self.stream``,
+  never a bare ``print`` — RR19-79: a bare print wrote to sys.stdout
+  regardless of the configured stream, corrupting redirected data) — so
+  piped/CI output is unaffected and all existing tests (no real TTY) pass
+  unchanged.
 
 This is the only module in capybase that uses terminal cursor control
 (carriage-return / CSI erase). All other output is plain (possibly color-styled)

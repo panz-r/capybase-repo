@@ -105,9 +105,17 @@ class Observer:
         # exclude by SITE (the migrated-callers filter); the probes
         # that ignore it accept **kwargs-free signatures via the
         # default (the other _observe_* take no evolved_line param —
-        # pass it only when the target accepts it).
+        # pass it only when the target accepts it). RR55-06: the
+        # dispatch reads PARAMETERS ONLY (positional + keyword-only —
+        # argcount alone misses the keyword-only probes and the def
+        # site leaked through the no-line branch in the same breath);
+        # co_varnames also carries locals, so a future probe with a
+        # local named evolved_line would have matched and the call
+        # then raised TypeError on the unexpected kwarg.
         target_probe = getattr(self, f"_observe_{observation}")
-        if "evolved_line" in getattr(target_probe, "__code__").co_varnames:
+        _code = target_probe.__code__
+        _nparams = _code.co_argcount + _code.co_kwonlyargcount
+        if "evolved_line" in _code.co_varnames[:_nparams]:
             return target_probe(
                 symbol=symbol, evolved_symbol=evolved_symbol,
                 evolved_path=evolved_path, evolved_line=evolved_line)
@@ -186,20 +194,31 @@ class Observer:
                                               h.anchor.line)
                 break
         calls = self.expander.expand("original_callers", symbol)
-        # RR53-09: the symbol's own group, not the enclosing head
-        call_arities = sorted({
-            _param_count(h.line_text, _symbol_group_anchor(h.line_text, symbol))
-            for h in calls.hits
-            if _param_count(h.line_text,
-                            _symbol_group_anchor(h.line_text, symbol))
-            is not None})
+        # RR53-09: the symbol's own group, not the enclosing head —
+        # and (RR55-06, the unlanded provenance leg of the blueprint)
+        # the COUNTED-GROUP PROVENANCE rides the evidence: which site,
+        # at which group offset, produced each arity — a reader can
+        # verify the anchored group was the symbol's own without
+        # re-deriving the scan.
+        call_arities: set = set()
+        call_provenance: list[dict] = []
+        for h in calls.hits:
+            anchor = _symbol_group_anchor(h.line_text, symbol)
+            arity = _param_count(h.line_text, anchor)
+            if arity is not None:
+                call_arities.add(arity)
+                call_provenance.append({
+                    "repo_path": h.anchor.repo_path,
+                    "line": h.anchor.line,
+                    "group_offset": anchor})
         return ObservationOutcome(
             observation=OBS_CHECK_SIGNATURE_ARITY, symbol=target,
             found=[{"repo_path": def_site[0], "line": def_site[1],
                     "line_text": f"def_arity={def_arity}"}]
             if def_site else [],
             evidence={"definition_arity": def_arity,
-                      "old_call_arities": call_arities,
+                      "old_call_arities": sorted(call_arities),
+                      "counted_group_provenance": call_provenance,
                       "definition_site": def_site})
 
 

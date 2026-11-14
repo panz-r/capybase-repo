@@ -3570,3 +3570,45 @@ def test_rr55_05_false_decline_family_composes():
     assert not sr._identifier_inconsistent(
         "w = 1\nuse(w)\nx = 2\n", "x = 3\n",
         "w = 1\nuse(w)\nx = 2\n", "use(w)\nx = 3\n", "python")
+
+
+def test_rr55_06_anchor_region_lost_skip_is_journaled():
+    """RR55-06 (RR51-18's visibility law at the seat RR53-04's reorder
+    created): the sem_pos-None `continue` sat BEFORE the journaled
+    ambiguous-anchor skip, so an anchor that was BOTH non-surviving
+    and ambiguous vanished silently. The lost-region skip journals on
+    the same declines channel now."""
+    # the hazard geometry with the anchor REWRITTEN OUT: the op's
+    # base-anchor token has no aligned survivor in the semantic text,
+    # so sem_pos carries None and the skip journals
+    base = "auto column = make_column(ctx);"
+    cur = ("auto made = something_else(ctx);\n"
+           "process(made);\n")
+    rep = "auto inner_ref = make_column(ctx);"
+    declines: list = []
+    _try_mechanical_reapply_merge(base, cur, rep, declines=declines, lang="cpp")
+    assert any(e == "mechanical_reapply_anchor_region_lost"
+               and p.get("anchor") == "column"
+               for e, p in declines), declines
+
+
+def test_rr55_06_javadoc_block_with_semicolon_is_comment_only():
+    """RR55-06: the comment-only whitelist missed the stripped BARE
+    ``*`` javadoc separator (the ``* `` prefix requires content), so a
+    multi-line pure comment insertion carrying any ``;`` conservatively
+    DECLINED the rule. The exact-match separator whitelists the block
+    without touching the prefix tuple — ``*p;`` still declines
+    (RR53-02's pin, the reason bare ``*`` can never join the tuple)."""
+    from capybase.structural_resolver import (
+        _insertion_declines_mechanical_reapply, _tokenize_with_macros)
+    sem = _tokenize_with_macros("int other = 1;\n")
+    raw = "/**\n * setup: fast path;\n *\n * @param x the input\n */\n"
+    assert not _insertion_declines_mechanical_reapply(
+        raw, _tokenize_with_macros(raw), sem, "cpp")
+    # RR53-02's law intact: the deref statement still declines
+    assert _insertion_declines_mechanical_reapply(
+        "\n*p;\n", _tokenize_with_macros("\n*p;\n"), sem, "cpp")
+    # and a CODE line in the block keeps the decline (not comment-only)
+    mixed = "/**\n * note;\n */\nint leaked = 1;\n"
+    assert _insertion_declines_mechanical_reapply(
+        mixed, _tokenize_with_macros(mixed), sem, "cpp")
