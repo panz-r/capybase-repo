@@ -2150,6 +2150,50 @@ def _merge_both_changed(clone: Path, base_rev: str, up_rev: str,
     return None, ""
 
 
+def _diff_overlay_paths(crate_source: Path, base_ref: str, tip_ref: str,
+                        exclude: str) -> "list[str] | None":
+    """TRIAL-R55 IC-GITLINK: the overlay paths a topic changed, with
+    mode-160000 gitlink entries DROPPED. `git diff --name-only` (the
+    former listing) names submodule bumps like any file, and every
+    consumer downstream is wrong for a gitlink: the overlay walk's
+    `git show sha:contrib/X` pays a ~75s promisor miss per submodule
+    on the blob:none partial clones (clickhouse-0011 burned ~35-50m
+    of its screen walking 68 of them), and on a clone where the
+    commit object IS present git prints the COMMIT TEXT — rc 0 —
+    which the walk writes as file content (a corrupt contrib/X; the
+    partial clone's fetch failure was the only thing preventing it);
+    `_merge_both_changed` would 3-way merge commit shas the same way.
+    Parses `git diff --raw -z --no-renames` (modes visible; a rename
+    reads as delete+add and the topic-tip path — the one the overlay
+    reads — is kept). Returns None on any git failure so the caller
+    keeps its legacy fallback; an empty list is a valid answer (the
+    topic touched nothing outside the conflict path)."""
+    import subprocess as _sp
+    raw = _sp.run(
+        ["git", "-C", str(crate_source), "diff", "--raw", "-z",
+         "--no-renames", base_ref, tip_ref,
+         "--", ".", f":(exclude){exclude}"],
+        capture_output=True, text=True, stdin=_sp.DEVNULL)
+    if raw.returncode != 0:
+        return None
+    parts = raw.stdout.split("\0")
+    paths: list[str] = []
+    i = 0
+    while i < len(parts):
+        rec = parts[i]
+        if not rec.startswith(":"):
+            i += 1
+            continue
+        fields = rec[1:].split(" ")
+        # :<omode> <nmode> <osha> <nsha> <status> NUL <path> NUL
+        if len(fields) >= 5 and "160000" not in fields[:2]:
+            path = parts[i + 1] if i + 1 < len(parts) else ""
+            if path:
+                paths.append(path)
+        i += 2
+    return paths
+
+
 def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None = None,
                           pre_merge_baseline: bool = False) -> None:
     """Build a git history that produces the case's conflict markers on disk.
@@ -2227,14 +2271,13 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                             _mb.stdout.strip()
                             if _mb.returncode == 0 and _mb.stdout.strip()
                             else f"{topic}^")
-                        listing = _sp.run(
-                            ["git", "-C", str(crate_source), "diff",
-                             "--name-only", "-z", _diff_base, topic,
-                             "--", ".", f":(exclude){_cp}"],
-                            capture_output=True, text=True)
-                        if listing.returncode == 0:
-                            topic_overlays = [
-                                p for p in listing.stdout.split("\0") if p]
+                        # TRIAL-R55 IC-GITLINK: the gitlink-free listing
+                        # (a submodule bump in the topic diff is not an
+                        # overlay path — see _diff_overlay_paths)
+                        listing = _diff_overlay_paths(
+                            crate_source, _diff_base, topic, _cp)
+                        if listing is not None:
+                            topic_overlays = listing
                             baseline_used = "pre_merge"
                             # TRIAL-R41 fix 3: a path BOTH sides changed
                             # takes their 3-way merge, never the topic's
@@ -2243,14 +2286,10 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
                             # while upstream's pager.h/wal.h used them:
                             # no candidate, the oracle included, could
                             # build
-                            _up = _sp.run(
-                                ["git", "-C", str(crate_source), "diff",
-                                 "--name-only", "-z", _diff_base, upstream,
-                                 "--", ".", f":(exclude){_cp}"],
-                                capture_output=True, text=True)
-                            if _up.returncode == 0:
-                                both_changed = set(topic_overlays) & {
-                                    p for p in _up.stdout.split("\0") if p}
+                            _up = _diff_overlay_paths(
+                                crate_source, _diff_base, upstream, _cp)
+                            if _up is not None:
+                                both_changed = set(topic_overlays) & set(_up)
                 archive = _sp.run(
                     ["git", "-C", str(crate_source), "archive", archive_ref],
                     capture_output=True, check=True,
@@ -2747,6 +2786,21 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         print("!! CAPYBASE_STALL_FRAME_DECISION=1: the stall frame fork "
               "is ON for this run (feasibility probes; the wire only "
               "on the both-clean tie; the gate stays the authority).")
+    # TRIAL-R55 IC-ADVISORY-ROUTE: same opt-in discipline, fail-open —
+    # a both-rewrite take whose side-collapse adjudication is a
+    # CONFIDENT neither (>= 0.90, "a manual weave is required") gets
+    # ONE bounded model merge round before the take stands; the verify
+    # gate judges the product and every decline keeps the take
+    # byte-identical (the zenodo-0090 lesson: the consult diagnosed
+    # the weave at 0.95 and the take shipped anyway).
+    cfg.features.side_collapse_merge_route = (
+        os.environ.get("CAPYBASE_SIDE_COLLAPSE_MERGE", "") == "1")
+    if cfg.features.side_collapse_merge_route:
+        print("!! CAPYBASE_SIDE_COLLAPSE_MERGE=1: the confident-neither "
+              "model merge route is ON for this run (one bounded weave "
+              "round over a both-rewrite take the adjudicator rejected "
+              "at >= 0.90; the verify gate judges the product; every "
+              "decline keeps the take).")
     # S31-DESIGN4 (γ2): the artifact regeneration rung — same
     # opt-in; every decline leaves the honest skip unchanged.
     cfg.features.artifact_regeneration = (

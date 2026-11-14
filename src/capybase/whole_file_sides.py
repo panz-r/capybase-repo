@@ -596,3 +596,94 @@ def _lost_both_sides_lines(cur: bytes, rep: bytes,
         if want and have < want:
             lost.append((line, want, have))
     return lost
+
+
+def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
+                                  buf: bytes,
+                                  max_lines: int = 8,
+                                  ) -> "tuple[bytes, list[dict]]":
+    """TRIAL-R55 IC-LINE-LOSS-GATE: reinsert both-sides lines the
+    shipping buffer lost, at their unique adjacent-context site.
+
+    The loss instrument (FU-PH15-1a) only sized the class;
+    zenodo-hdiff-0090 made it ours — git's conflict rendering aligned
+    the kwarg block so ``username="defaultuser",`` landed only in
+    current's ARM although base AND replayed's real files carry it,
+    and the wholesale take of the replayed arm dropped it from the
+    composed call. The stage-2/3 blobs ARE the real side texts, so the
+    recovery is deterministic: for a lost line, take its nearest
+    non-blank neighbors in a side's text; when that (prev, next) pair
+    stands adjacent in the buffer exactly ONCE (a blank between them
+    allowed), insert the side's raw line immediately before ``next``
+    — replayed's context re-creates base's order, current's the
+    human's; either is the line back where both parents kept it.
+    Fail-open per line: ambiguous or context-less losses stay lost and
+    ride the residual loss event. Returns (buffer, records) with one
+    record per insert ({"line", "prev", "next", "via"}).
+    """
+    if len(buf) > 50 * 1024 * 1024 or len(cur) > 50 * 1024 * 1024 \
+            or len(rep) > 50 * 1024 * 1024:
+        return buf, []
+
+    def _raw(b: bytes) -> "list[str]":
+        return b.decode("utf-8", "replace").splitlines()
+
+    cur_l, rep_l, buf_l = _raw(cur), _raw(rep), _raw(buf)
+    trailing = b"\n" if buf.endswith(b"\n") else b""
+    records: list[dict] = []
+
+    def _neighbors(side_l: "list[str]", i: int):
+        prev_n = next_n = None
+        for j in range(i - 1, -1, -1):
+            if side_l[j].strip():
+                prev_n = side_l[j].strip()
+                break
+        for j in range(i + 1, len(side_l)):
+            if side_l[j].strip():
+                next_n = side_l[j].strip()
+                break
+        return prev_n, next_n
+
+    def _lost_on(b: bytes):
+        return _lost_both_sides_lines(cur, rep, b)
+
+    for line, want, have in _lost_on(buf):
+        while have < want and len(records) < max_lines:
+            inserted = False
+            for via, side_l in (("replayed", rep_l), ("current", cur_l)):
+                sites: dict[tuple[int, int], tuple[str, str, str, int]] = {}
+                for i, raw in enumerate(side_l):
+                    if raw.strip() != line:
+                        continue
+                    prev_n, next_n = _neighbors(side_l, i)
+                    if not prev_n or not next_n:
+                        continue
+                    for j in range(len(buf_l)):
+                        if buf_l[j].strip() != prev_n:
+                            continue
+                        # next standing anywhere past a blank run
+                        k = j + 1
+                        while k < len(buf_l) and not buf_l[k].strip():
+                            k += 1
+                        if (k < len(buf_l)
+                                and buf_l[k].strip() == next_n):
+                            sites.setdefault(
+                                (j, k),
+                                (prev_n, next_n, raw, k))
+                if len(sites) == 1:
+                    prev_n, next_n, raw, at = next(iter(sites.values()))
+                    buf_l.insert(at, raw)
+                    records.append({"line": raw[:160], "prev": prev_n,
+                                    "next": next_n, "via": via})
+                    have += 1
+                    inserted = True
+                    break
+            if not inserted:
+                break  # no unique site in either side: stays lost
+
+    if not records:
+        return buf, []
+    out = "\n".join(buf_l).encode("utf-8", "replace")
+    if trailing:
+        out += b"\n"
+    return out, records

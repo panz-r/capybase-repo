@@ -1255,6 +1255,16 @@ class FeaturesConfig(BaseModel):
     # question on an empty-base file (both sides created it); the
     # census: 51 corpus cases, oracle one-side-verbatim in 47/51.
     add_add_consult: bool = False
+    # TRIAL-R55 IC-ADVISORY-ROUTE: on a both-rewrite take whose
+    # adjudication is a CONFIDENT neither (>= 0.90 — "both sides made
+    # functional changes, a manual weave is required"), ONE bounded
+    # model merge round over the whole file before the take stands;
+    # the verify gate judges the product and every decline keeps the
+    # take byte-identical (fail-open, the accept stack stays the
+    # authority). Default OFF (the opt-in discipline; the zenodo-0090
+    # lesson — the consult diagnosed the weave at 0.95 and the take
+    # shipped anyway).
+    side_collapse_merge_route: bool = False
     # S30-DECISION-SEATS B: the conflict-shape gate — when a HARD-
     # validated candidate's risk rejection is exclusively the three
     # preservation heuristics (both_sides_represented /

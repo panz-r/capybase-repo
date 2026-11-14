@@ -1,0 +1,518 @@
+"""TRIAL-R55 fixes — the three registered ICs.
+
+IC-GITLINK: the overlay listing dropped mode-160000 gitlink paths.
+A submodule bump in the topic diff walked `git show sha:contrib/X`
+per gitlink — a ~75s promisor miss each on the blob:none partial
+clones (clickhouse-0011's screen burned ~35-50m on 68), and on a
+clone where the commit object IS present git prints the COMMIT TEXT
+with rc 0, which the walk wrote as file content (the corruption the
+partial clone's fetch failure was silently preventing). The fixture
+points the gitlink at a commit that EXISTS in the source repo — the
+strongest arm: at the parent the corrupt file materializes; with the
+fix the walk never touches the path and the regular overlay still
+lands.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location(
+        "live_eval_realworld",
+        Path(__file__).resolve().parent.parent
+        / "scripts" / "live_eval_realworld.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["live_eval_realworld"] = mod
+    spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    return mod
+
+
+_le = _load()
+
+
+def _git(repo, *a, **kw):
+    kw.setdefault("check", True)
+    return subprocess.run(["git", "-C", str(repo), *a],
+                          capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, **kw)
+
+
+def _gitlink_source(tmp_path):
+    """A crate source whose TOPIC both bumps a gitlink (pointing at a
+    commit that EXISTS in this repo — the corruption arm) and edits a
+    regular file (the overlay that must keep working)."""
+    repo = Path(tempfile.mkdtemp(prefix="r55-gl-src-",
+                                 dir=str(tmp_path)))
+    _git(repo, "init", "-q", "-b", "main")
+
+    def commit(path, text, msg):
+        (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", msg)
+
+    commit("a.py", "def foo():\n    return 0\n", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "-b", "upstream")
+    commit("a.py", "def foo():\n    return 1\n", "u1")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "other.py").write_text("x = 0\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "o0")
+    _git(repo, "checkout", "-q", "-b", "topic")
+    # t1/t2: the regular-file overlay + the anchored path's
+    # intermediate edit (the case-equivalence FALLBACK shape — the
+    # series cannot reproduce a triple whose tip isn't the only
+    # anchored pick, so materialization falls through to the pre-merge
+    # overlay walk this pin drives; the S30-79 intermediate
+    # convention)
+    commit("other.py", "x = 1\n", "t1")
+    commit("a.py", "def foo():\n    return 20\n", "t1b")
+    # t2: the anchored conflict (topic must touch a.py for the merge
+    # to stop — the case's own conflict)
+    commit("a.py", "def foo():\n    return 21\n", "t2")
+    # t3: the submodule bump — a gitlink at contrib/child pointing at
+    # a commit object this repo already carries. update-index ONLY (a
+    # following `git add -A` would drop the entry — the dir is absent
+    # from the worktree, exactly why real submodule-bump commits are
+    # the shape that survives in corpus trees)
+    _git(repo, "update-index", "--add",
+         "--cacheinfo", f"160000,{base_sha},contrib/child")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "t3 bump submodule")
+    # the corpus parent-order convention: the merge is made ON
+    # upstream (merge topic into it) so merge^1 = upstream and ^2 =
+    # topic — the order the harness's overlay walk splits on
+    _git(repo, "checkout", "-q", "upstream")
+    m = _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "merge", "--no-edit", "topic", check=False)
+    assert m.returncode != 0
+    (repo / "a.py").write_text("def foo():\n    return 3\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "merge resolved")
+    return repo, _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+
+def _case(merge_sha):
+    return SimpleNamespace(
+        id="r55-gitlink", path="a.py", language="python",
+        base="def foo():\n    return 0\n",
+        current="def foo():\n    return 1\n",
+        replayed="def foo():\n    return 21\n",
+        expected_resolved="def foo():\n    return 3\n",
+        marker_original="", dataset="d", merge_sha=merge_sha,
+        conflict_path="a.py")
+
+
+class _ShowSpy:
+    """Wraps subprocess.run, recording every `git show <ref>:<path>`
+    call so the pin can assert the walk never asks for the gitlink."""
+
+    def __init__(self):
+        import subprocess as real
+        self._real = real.run
+        self.shows: list[str] = []
+
+    def __call__(self, args, *a, **kw):
+        if (args and args[0] == "git" and "show" in args
+                and any(str(x).startswith("-C") is False
+                        and ":" in str(x) for x in args[2:])):
+            for x in args[2:]:
+                x = str(x)
+                if ":" in x and not x.startswith("-"):
+                    self.shows.append(x)
+        return self._real(args, *a, **kw)
+
+
+def test_gitlink_never_becomes_an_overlay_path(tmp_path, monkeypatch):
+    """IC-GITLINK, end to end: the armed materialization of a topic
+    that bumped a submodule writes NO file at the gitlink path (at the
+    parent the commit text lands there), still applies the regular
+    overlay, and stays on the pre_merge baseline."""
+    import subprocess as real_subprocess
+    monkeypatch.setattr(_le, "_SERIES_MATERIALIZATION", True)
+    _le._MATERIALIZATION_DIAG.clear()
+    src, merge_sha = _gitlink_source(tmp_path)
+    spy = _ShowSpy()
+    monkeypatch.setattr(real_subprocess, "run", spy)
+    repo = Path(tempfile.mkdtemp(prefix="r55-gl-tgt-",
+                                 dir=str(tmp_path))) / "r"
+    _le._materialize_case(_case(merge_sha), repo, crate_source=src)
+    monkeypatch.setattr(real_subprocess, "run", spy._real)
+    # the corruption arm: no file at the gitlink path
+    assert not (repo / "contrib" / "child").exists(), (
+        "the gitlink path materialized as a FILE — the walk wrote git's "
+        "commit-text `show` output as content (IC-GITLINK)")
+    # the walk never asked for it
+    assert not any(":contrib/child" in s for s in spy.shows), (
+        f"the overlay walk called git show on the gitlink: "
+        f"{[s for s in spy.shows if ':contrib/' in s]}")
+    # the regular overlay still rides
+    assert (repo / "other.py").read_text() == "x = 1\n"
+    # the mode held (the exclusion never flipped the baseline)
+    assert _le._MATERIALIZATION_DIAG.get(
+        "r55-gitlink", {}).get("baseline") == "pre_merge"
+    # and the conflict itself materialized
+    assert "<<<<<<<" in (repo / "a.py").read_text()
+
+
+def test_diff_overlay_paths_shapes(tmp_path):
+    """IC-GITLINK at the listing seat: gitlinks dropped from either
+    side of the entry, regular paths kept, git failure -> None (the
+    caller's legacy fallback contract)."""
+    src, merge_sha = _gitlink_source(tmp_path)
+    topic = _git(src, "rev-parse", f"{merge_sha}^2").stdout.strip()
+    got = _le._diff_overlay_paths(src, "main", topic, "a.py")
+    assert got == ["other.py"], (
+        f"the listing must carry the regular overlay and drop the "
+        f"gitlink; got {got!r}")
+    assert _le._diff_overlay_paths(
+        src, "no-such-ref", topic, "a.py") is None
+    # an empty diff (only the excluded conflict path changed) is a
+    # valid EMPTY answer, not a failure
+    assert _le._diff_overlay_paths(
+        src, "main", "main", "a.py") == []
+
+
+# ---------------------------------------------------------------------------
+# IC-LINE-LOSS-GATE — both-sides lines the shipping buffer lost are
+# repaired at their unique adjacent-context site (zenodo-0090's kwarg)
+# ---------------------------------------------------------------------------
+
+import pytest  # noqa: E402
+
+from capybase.orchestrator import Orchestrator  # noqa: E402
+
+
+class _RecJ:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, et, payload=None, **k):
+        self.events.append((et, payload or {}))
+
+
+class _FakeGit:
+    def __init__(self, files):
+        self.files = dict(files)
+        self.writes = []
+
+    def read_worktree_file(self, path):
+        return self.files[path]
+
+    def write_worktree_file(self, path, data):
+        self.writes.append((path, bytes(data)))
+
+
+_CUR = (
+    "def main():\n"
+    "    sess = session.PlotServerSession(\n"
+    '        serverloc="http://localhost:5006",\n'
+    '        username="defaultuser",\n'
+    '        userapikey="nokey")\n'
+)
+_REP = (
+    "def main():\n"
+    "    sess = session.PlotServerSession(\n"
+    '        username="defaultuser",\n'
+    '        serverloc="http://localhost:5006",\n'
+    '        userapikey="nokey"\n'
+    "    )\n"
+)
+# the composed buffer that shipped in zenodo-0090: the kwarg BOTH real
+# sides carry is gone from the call
+_BUF = (
+    "def main():\n"
+    "    sess = session.PlotServerSession(\n"
+    '        serverloc="http://localhost:5006",\n'
+    '        userapikey="nokey"\n'
+    "    )\n"
+)
+
+
+def _loss_orch(files):
+    o = Orchestrator.__new__(Orchestrator)
+    o.journal = _RecJ()
+    o.step = 1
+    o.git = _FakeGit(files)
+    return o
+
+
+def test_line_loss_check_repairs_the_zenodo_kwarg():
+    """IC-LINE-LOSS-GATE: the check REPAIRS the lost both-sides line
+    before the pre-continue gate — the write lands, the repair is
+    journaled, and no residual loss event fires (at the parent the
+    buffer ships with the kwarg gone and only the loss event rides)."""
+    o = _loss_orch({"conflict.py": _BUF.encode()})
+    o._both_sides_line_check(
+        {"conflict.py": (_CUR.encode(), _REP.encode())})
+    # the write happened and carries the line both parents kept
+    assert len(o.git.writes) == 1
+    path, data = o.git.writes[0]
+    assert path == "conflict.py"
+    assert 'username="defaultuser",' in data.decode()
+    # one repair event, zero residual loss events
+    kinds = [et for et, _ in o.journal.events]
+    assert "both_sides_line_repair" in kinds
+    rec = [p for et, p in o.journal.events
+           if et == "both_sides_line_repair"][0]
+    assert rec["repaired_count"] == 1
+    assert rec["inserts"][0]["line"].strip() == 'username="defaultuser",'
+    assert "both_sides_line_loss" not in kinds
+
+
+def test_line_loss_check_fail_open_on_ambiguity():
+    """No unique adjacent site -> the line STAYS lost, the loss event
+    still rides (the census keeps sizing the unrepairable class), and
+    nothing is written."""
+    cur = "a = 1\nm = 2\nb = 3\na = 1\nm = 2\nb = 3\n"
+    rep = cur  # both sides identical; m is a both-sides line
+    buf = "a = 1\nb = 3\na = 1\nb = 3\n"  # m lost — two identical sites
+    o = _loss_orch({"x.py": buf.encode()})
+    o._both_sides_line_check({"x.py": (cur.encode(), rep.encode())})
+    assert o.git.writes == []
+    kinds = [et for et, _ in o.journal.events]
+    assert kinds == ["both_sides_line_loss"]
+    payload = o.journal.events[0][1]
+    assert payload["lost_lines"][0]["line"] == "m = 2"
+
+
+def test_line_loss_write_failure_keeps_the_ship():
+    """A failing write never blocks the ship: no repair event, the
+    loss event still journals, nothing raises."""
+    o = _loss_orch({"conflict.py": _BUF.encode()})
+
+    def _boom(path, data):
+        raise OSError("disk full")
+
+    o.git.write_worktree_file = _boom
+    o._both_sides_line_check(
+        {"conflict.py": (_CUR.encode(), _REP.encode())})
+    kinds = [et for et, _ in o.journal.events]
+    assert "both_sides_line_repair" not in kinds
+    assert kinds == ["both_sides_line_loss"]
+
+
+def test_repair_helper_shapes():
+    """Multiplicity (want 2, have 1 — one insert), the blank-between
+    neighbors leg, and the recovery of the exact RAW line with its
+    indentation from the side's text."""
+    cur = ("def f():\n"
+           "    x = 1\n"
+           "\n"
+           "    keep = True\n"
+           "\n"
+           "    return x\n")
+    rep = cur
+    buf = ("def f():\n"
+           "    x = 1\n"
+           "\n"
+           "\n"
+           "    return x\n")  # keep lost; blanks survive around it
+    from capybase.whole_file_sides import (
+        _lost_both_sides_lines, _repair_lost_both_sides_lines)
+    fixed, records = _repair_lost_both_sides_lines(
+        cur.encode(), rep.encode(), buf.encode())
+    assert records and records[0]["line"] == "    keep = True"
+    assert "    keep = True" in fixed.decode()
+    lost = _lost_both_sides_lines(
+        cur.encode(), rep.encode(), fixed)
+    assert lost == []
+
+    # multiplicity: the closing brace one-of-two dropped
+    cur2 = "if a {\n\twork();\n}\nother();\n}\n"
+    rep2 = cur2
+    buf2 = "if a {\n\twork();\n}\nother();\n"
+    fixed2, rec2 = _repair_lost_both_sides_lines(
+        cur2.encode(), rep2.encode(), buf2.encode())
+    # the dropped `}`'s neighbors: prev=other(); next=<EOF none> — no
+    # next neighbor, fail-open: stays lost
+    assert rec2 == [] and fixed2 == buf2.encode()
+
+
+# ---------------------------------------------------------------------------
+# IC-ADVISORY-ROUTE — a CONFIDENT neither on a both-rewrite take gets
+# ONE bounded model merge round (armed; fail-open; the gate judges)
+# ---------------------------------------------------------------------------
+
+from capybase.conflict_model import (  # noqa: E402
+    ConflictSide, ConflictUnit, VerificationResult)
+from capybase.orchestrator import (  # noqa: E402
+    Orchestrator, _true_stage_sides as _real_true_stage_sides)
+
+_MERGE_SIDES_BASE = "\n".join(f"line{i} = {i}" for i in range(20)) + "\n"
+# >= 5 changed lines per side (the gate's both-rewrite shape floor)
+_MERGE_CUR = _MERGE_SIDES_BASE
+for _i, _t in ((1, 11), (5, 55), (9, 99), (13, 131), (17, 177)):
+    _MERGE_CUR = _MERGE_CUR.replace(
+        f"line{_i} = {_i}", f"line{_i} = {_t}  # current's work")
+_MERGE_REP = _MERGE_SIDES_BASE
+for _i, _t in ((3, 33), (7, 77), (12, 121), (15, 155), (19, 199)):
+    _MERGE_REP = _MERGE_REP.replace(
+        f"line{_i} = {_i}", f"line{_i} = {_t}  # replayed's work")
+_MERGE_BUF = _MERGE_REP  # the take: replayed verbatim
+_MERGE_WOVEN = _MERGE_REP
+for _i, _t in ((1, 11), (5, 55), (9, 99), (13, 131), (17, 177)):
+    _MERGE_WOVEN = _MERGE_WOVEN.replace(
+        f"line{_i} = {_i}", f"line{_i} = {_t}  # current's work")
+
+
+def _wf_unit():
+    s = lambda t: ConflictSide(label="BASE", text=t)
+    return ConflictUnit(
+        session_id="s", step_index=0, path="m.py", unit_id="m.py:1:0",
+        language="python", base=s(_MERGE_SIDES_BASE),
+        current=s(_MERGE_CUR), replayed=s(_MERGE_REP),
+        original_worktree_text=_MERGE_SIDES_BASE)
+
+
+class _VerOK:
+    def verify_file(self, *a, **k):
+        return VerificationResult(candidate_id="c", unit_id="m.py:1:0",
+                                  passed=True)
+
+
+class _EngineWeave:
+    def __init__(self, text):
+        self._text = text
+        self.config = SimpleNamespace(max_tokens=2048)
+        self.calls = []
+
+    def raw_complete(self, prompt, **k):
+        self.calls.append(prompt)
+        return SimpleNamespace(
+            text=f"```python\n{self._text}\n```")
+
+
+class _GitW:
+    def __init__(self):
+        self.written = []
+        self.repo = "/r"
+
+    def write_worktree_file(self, path, data):
+        self.written.append((path, data.decode("utf-8")))
+
+
+def _route_orch(merge_text, armed=True):
+    o = Orchestrator.__new__(Orchestrator)
+    o.journal = _RecJ()
+    o.step = 1
+    o.verification = _VerOK()
+    o.git = _GitW()
+    o.resolution_engine = _EngineWeave(merge_text)
+    o.config = SimpleNamespace(
+        features=SimpleNamespace(side_collapse_merge_route=armed),
+        future=SimpleNamespace(enable_series_choice_points=False))
+    o._current_replay_item = lambda: None
+    return o
+
+
+_ADJ = {"choice": "neither", "confidence": 0.95,
+        "reason": "both sides functional — weave required"}
+
+
+def test_confident_neither_merge_round_takes_and_stages():
+    """IC-ADVISORY-ROUTE, the helper: a woven, verifying merge result
+    returns the staging tuple with the model_merge provenance, writes
+    the merge for the verify, and journals the take."""
+    o = _route_orch(_MERGE_WOVEN)
+    unit = _wf_unit()
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", _MERGE_SIDES_BASE,
+        {"current": _MERGE_CUR, "replayed": _MERGE_REP},
+        _MERGE_BUF, "replayed", _ADJ, [(unit, None)],
+        _MERGE_SIDES_BASE)
+    assert out is not None and out[0] == "model_merge"
+    pairs, text = out[1], out[2]
+    assert pairs[0][1].provenance == "model_merge_adjudicated"
+    assert "current's work" in text and "replayed's work" in text
+    kinds = [et for et, _ in o.journal.events]
+    assert "side_collapse_merge_taken" in kinds
+    assert "side_collapse_merge_declined" not in kinds
+    assert o.git.written and o.git.written[0][1] == (
+        _MERGE_WOVEN.strip("\n"))
+
+
+def test_confident_neither_merge_round_declines_not_a_weave():
+    """The model returning the TAKE (or a side) verbatim is not a
+    weave — declined with the reason, the take stands, no staging."""
+    o = _route_orch(_MERGE_BUF)  # the model echoed the take
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", _MERGE_SIDES_BASE,
+        {"current": _MERGE_CUR, "replayed": _MERGE_REP},
+        _MERGE_BUF, "replayed", _ADJ, [(_wf_unit(), None)],
+        _MERGE_SIDES_BASE)
+    assert out is None
+    kinds = [et for et, _ in o.journal.events]
+    assert kinds == ["side_collapse_merge_declined"]
+    assert o.journal.events[0][1]["reason"] == "not_a_weave"
+
+
+def test_gate_dispatches_only_armed_and_confident(monkeypatch):
+    """The gate's dispatch law: the route fires ONLY when the feature
+    is armed AND the neither is confident (>= 0.90); unarmed or
+    low-confidence draws keep the byte-identical kept_neither."""
+    import capybase.orchestrator as orch_mod
+
+    staged = ({"current": _MERGE_CUR, "replayed": _MERGE_REP},
+              _MERGE_SIDES_BASE)
+    monkeypatch.setattr(orch_mod, "_true_stage_sides",
+                        lambda git, path: staged)
+
+    def _drive(armed, confidence):
+        o = _route_orch(_MERGE_WOVEN, armed=armed)
+        o.verification = _VerOK()
+        o._adjudicate_whole_side_pick = lambda *a, **k: {
+            "choice": "neither", "confidence": confidence,
+            "reason": "both sides functional"}
+        fired = []
+        o._both_rewrite_model_merge = (
+            lambda *a, **k: fired.append(1) or
+            ("model_merge", [("u", "c")], _MERGE_WOVEN))
+        unit = _wf_unit()
+        out = o._both_rewrite_take_gate(
+            "m.py", "python", _MERGE_BUF, [(unit, None)])
+        return o, out, fired
+
+    # armed + confident -> the route's tuple returns through the gate
+    o, out, fired = _drive(True, 0.95)
+    assert fired == [1] and out == (
+        "model_merge", [("u", "c")], _MERGE_WOVEN)
+    assert "side_collapse_adjudicated" not in [
+        et for et, _ in o.journal.events]
+
+    # unarmed + confident -> byte-identical kept_neither, no route
+    o, out, fired = _drive(False, 0.95)
+    assert fired == []
+    assert out is None
+    assert [p for et, p in o.journal.events
+            if et == "side_collapse_adjudicated"][0]["outcome"] \
+        == "kept_neither"
+
+    # armed + low-confidence neither -> kept_neither, no route
+    o, out, fired = _drive(True, 0.85)
+    assert fired == [] and out is None
+    assert [p for et, p in o.journal.events
+            if et == "side_collapse_adjudicated"][0]["outcome"] \
+        == "kept_neither"
+
+
+def test_stage_seat_accepts_the_model_merge_tag():
+    """The staging seat's discriminator carries the new tag (the deep
+    resolve loop is undiscoverable in a unit pin — the RR54-01 AST
+    idiom): the tuple check reads ("flip", "model_merge")."""
+    src = (Path(__file__).resolve().parent.parent
+           / "src" / "capybase" / "orchestrator.py").read_text()
+    needle = '_sc[0] in ('
+    i = src.index(needle)
+    window = src[i:i + 120]
+    assert '"flip", "model_merge"' in window, window

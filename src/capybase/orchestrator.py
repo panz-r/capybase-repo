@@ -15429,10 +15429,14 @@ attach_brief_advisory(prompt, _brief, _budget)
             if _sc is True:
                 self._reconcile_and_record(result)
                 return result
-            if isinstance(_sc, tuple) and _sc and _sc[0] == "flip":
+            if isinstance(_sc, tuple) and _sc and _sc[0] in (
+                    "flip", "model_merge"):
                 # S30-42(a): the both-rewrite adjudication flipped the
                 # file to the other pristine side — stage the flip in
-                # place of the wrong-side take.
+                # place of the wrong-side take. TRIAL-R55
+                # IC-ADVISORY-ROUTE: "model_merge" is the confident-
+                # neither weave (the adjudicator rejected BOTH sides;
+                # the merge candidate staged the same way).
                 accepted, buffer = _sc[1], _sc[2]
                 accepted_by_path[path] = accepted
             # S28-173(1): post-splice preservation telemetry — the
@@ -27857,9 +27861,13 @@ attach_brief_advisory(prompt, _brief, _window)
         neither, unadjudicable, or the shape does not apply), or a
         FLIP tuple ("flip", new_accepted, new_buffer) when the
         adjudicator confidently picks the OTHER side and it verifies
-        whole-file. ONE model request, only on the both-rewrite shape;
-        journals every outcome. Never escalates (the conservative
-        direction — a declined gate keeps the S28-163 status quo)."""
+        whole-file. TRIAL-R55 IC-ADVISORY-ROUTE: a CONFIDENT neither
+        (>= 0.90) under features.side_collapse_merge_route may return
+        ("model_merge", new_accepted, new_buffer) — one bounded model
+        weave that passed the same gauntlet. ONE model request per
+        arm, only on the both-rewrite shape; journals every outcome.
+        Never escalates (the conservative direction — a declined gate
+        keeps the S28-163 status quo)."""
         try:
             staged = _true_stage_sides(self.git, path)
         except Exception:  # noqa: BLE001 — infra never blocks the take
@@ -28029,6 +28037,25 @@ attach_brief_advisory(prompt, _brief, _window)
                 return ("flip", [(wf_unit, wf_cand)], other_text)
             outcome = "flip_declined_verify"
         else:
+            # TRIAL-R55 IC-ADVISORY-ROUTE: a CONFIDENT neither (>= 0.90)
+            # is the adjudicator naming the woven class — zenodo-0090's
+            # lesson (the consult said "both branches introduced
+            # functional changes ... requiring a manual weave" at 0.95
+            # and the take shipped anyway). ARMED, ONE bounded model
+            # merge round runs before the take stands; the verify gate
+            # judges the product; every decline keeps the take
+            # byte-identical (fail-open — the accept stack stays the
+            # authority; the R48 noisy-model lesson keeps the arm
+            # opt-in). Unarmed: byte-identical kept_neither.
+            if (_safe_conf(adj.get("confidence", 0.0)) >= 0.90
+                    and bool(getattr(
+                        getattr(self.config, "features", None),
+                        "side_collapse_merge_route", False))):
+                _mm = self._both_rewrite_model_merge(
+                    path, language, base_text, sides, buffer,
+                    taken, adj, accepted, _orig_for_verify)
+                if _mm is not None:
+                    return _mm
             outcome = "kept_neither"
         self.journal.emit(
             "side_collapse_adjudicated",
@@ -28037,6 +28064,125 @@ attach_brief_advisory(prompt, _brief, _window)
              "adjudication": adj, "outcome": outcome},
             step_index=self.step, path=path)
         return None
+
+    def _both_rewrite_model_merge(
+        self, path: str, language: "str | None", base_text: str,
+        sides: dict, buffer: str, taken: str, adj: dict,
+        accepted: list, orig_for_verify: str,
+    ):
+        """TRIAL-R55 IC-ADVISORY-ROUTE: ONE bounded model merge over a
+        both-rewrite file whose adjudication was a confident neither.
+
+        The prompt asks for the woven whole file (both sides in, one
+        fence out — the _component_merge_ask idiom at file grain); the
+        result must be a genuine WEAVE (not the take again, not a side
+        verbatim) and must pass the SAME whole-file gauntlet the flip's
+        other side passes (verify_file against the original worktree
+        text, both pristine sides in scope). Returns the staging tuple
+        ("model_merge", [(wf_unit, wf_cand)], merged_text) or None —
+        every decline journals ``side_collapse_merge_declined`` with
+        its reason and the take stands unchanged."""
+        def _decline(reason: str, extra: "dict | None" = None):
+            self.journal.emit(
+                "side_collapse_merge_declined",
+                {"reason": reason,
+                 "adjudication": adj, **(extra or {})},
+                step_index=self.step, path=path)
+
+        lang = language or ""
+        prompt = (
+            f"You are merging a git conflict in `{path}`. Both sides "
+            "made functional changes; taking either side alone loses "
+            "the other side's work. Merge CURRENT and REPLAYED into "
+            "ONE correct file that preserves BOTH sides' changes. "
+            f"Output ONLY the merged file in a fenced ```{lang} "
+            "block.\n\n"
+            f"CURRENT (upstream):\n```{lang}\n"
+            f"{sides.get('current', '')}\n```\n\n"
+            f"REPLAYED (the commit being applied):\n```{lang}\n"
+            f"{sides.get('replayed', '')}\n```\n")
+        try:
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=False,
+                max_tokens=max(
+                    2048, self.resolution_engine.config.max_tokens))
+            raw = resp.text if hasattr(resp, "text") else str(resp)
+        except Exception as exc:  # noqa: BLE001 — fail-open
+            _decline("model_call_failed",
+                     {"error": f"{type(exc).__name__}: {exc}"[:120]})
+            return None
+        fences = re.findall(
+            r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```",
+            raw, re.S)
+        if not fences:
+            _decline("no_fenced_block")
+            return None
+        merged = fences[-1].strip("\n")
+
+        def _lset(t: str) -> set:
+            return {"".join(ln.split()) for ln in t.splitlines()
+                    if ln.strip()}
+
+        _m = _lset(merged)
+        if (not _m or _m == _lset(buffer)
+                or _m == _lset(sides.get("current", "") or "")
+                or _m == _lset(sides.get("replayed", "") or "")):
+            _decline("not_a_weave")
+            return None
+        self._write_worktree_only(path, merged, accepted=None)
+        val = self.verification.verify_file(
+            path, language, orig_for_verify, [],
+            repo_root=str(self.git.repo), whole_text=merged,
+            pristine_side_texts=[
+                t for t in sides.values() if t.strip()])
+        if not val.passed:
+            _decline("verify_failed", {
+                "failures": [
+                    str(getattr(f, "message", "") or "")
+                    for f in (val.hard_failures or [])][:2]})
+            return None
+        _rt = getattr(val, "resolved_text", None)
+        if _rt is not None:
+            merged = _rt
+        from capybase.conflict_model import CandidateResolution
+        wf_unit = accepted[0][0].model_copy(
+            update={"marker_span": None, "unit_kind": "whole_file"})
+        wf_cand = CandidateResolution(
+            candidate_id=f"{path}:model_merge:{taken}",
+            unit_id=wf_unit.unit_id,
+            model_name="side_collapse_gate",
+            resolved_text=merged,
+            prompt_version="side-merge.v1",
+            provenance="model_merge_adjudicated",
+            self_reported_confidence=_safe_conf(
+                adj.get("confidence")),
+            explanation=(f"confident-neither weave (take was "
+                         f"{taken}): {adj.get('reason', '')}"),
+        )
+        self.journal.emit(
+            "side_collapse_merge_taken",
+            {"took_over": taken, "adjudication": adj,
+             "bytes": len(merged)},
+            step_index=self.step, path=path)
+        # S30-73 (the retention law, the flip's own): the take was a
+        # validated realization; telemetry never blocks the merge
+        try:
+            import hashlib as _hl3
+            if bool(getattr(
+                    getattr(self.config, "future", None),
+                    "enable_series_choice_points", False)):
+                _retain_series_choice_point(
+                    self.journal, self.step, path,
+                    [(f"model_merge", merged), (f"take:{taken}", buffer)],
+                    "model_merge",
+                    _hl3.sha256((base_text or "").encode()).hexdigest(),
+                    replay_item=self._current_replay_item(),
+                    evidence={
+                        "seat": "both_rewrite_adjudication",
+                        "taken": taken, "adjudication": adj})
+        except Exception:  # noqa: BLE001
+            pass
+        return ("model_merge", [(wf_unit, wf_cand)], merged)
 
     def _check_side_collapse(
         self,
@@ -31496,12 +31642,14 @@ attach_brief_advisory(prompt, _brief, _window)
         return out or None
 
     def _both_sides_line_check(self, capture) -> None:
-        """FU-PH15-1a: journal both-sides lines the shipping buffer lost.
-
-        Runs after partial transport, before the pre-continue gate, on
-        the buffer that will ship. Purely advisory — the census reads
-        ``both_sides_line_loss`` to size the transport-drop class; no
-        behavior keys on it.
+        """FU-PH15-1a + TRIAL-R55 IC-LINE-LOSS-GATE: both-sides lines
+        the shipping buffer lost are REPAIRED at their unique
+        adjacent-context site before the pre-continue gate (which then
+        judges the product); unrepairable losses still ride the
+        ``both_sides_line_loss`` event the census sizes, and every
+        insert rides ``both_sides_line_repair``. The stage-2/3 blobs
+        are the REAL side texts — the recovery never invents content,
+        it puts a line both parents kept back where they kept it.
         """
         if not capture:
             return
@@ -31511,18 +31659,45 @@ attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — advisory check
                 continue
             lost = _lost_both_sides_lines(cur_b, rep_b, buf)
-            if lost:
-                self.journal.emit(
-                    "both_sides_line_loss",
-                    {
-                        "path": path,
-                        "lost_count": len(lost),
-                        "lost_lines": [
-                            {"line": ln[:160], "expected": want,
-                             "actual": have}
-                            for ln, want, have in lost[:8]
-                        ],
-                    },
-                    step_index=self.step,
-                )
+            if not lost:
+                continue
+            try:
+                from capybase.whole_file_sides import (
+                    _repair_lost_both_sides_lines)
+                fixed, records = _repair_lost_both_sides_lines(
+                    cur_b, rep_b, buf)
+            except Exception:  # noqa: BLE001 — fail-open: stays lost
+                fixed, records = buf, []
+            if records:
+                try:
+                    self.git.write_worktree_file(path, fixed)
+                except Exception:  # noqa: BLE001 — the ship stands
+                    pass
+                else:
+                    self.journal.emit(
+                        "both_sides_line_repair",
+                        {
+                            "path": path,
+                            "repaired_count": len(records),
+                            "inserts": records,
+                        },
+                        step_index=self.step,
+                        path=path,
+                    )
+                    lost = _lost_both_sides_lines(cur_b, rep_b, fixed)
+                    if not lost:
+                        continue
+            self.journal.emit(
+                "both_sides_line_loss",
+                {
+                    "path": path,
+                    "lost_count": len(lost),
+                    "lost_lines": [
+                        {"line": ln[:160], "expected": want,
+                         "actual": have}
+                        for ln, want, have in lost[:8]
+                    ],
+                },
+                step_index=self.step,
+            )
 
