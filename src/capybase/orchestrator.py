@@ -2465,6 +2465,20 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     # as the accepted resolution). Decline: the conservative
                     # core_cur default stays in place.
                     return None
+                # RR53-08 (the identifier-consistency leg): the patched
+                # composition must not reference a name one side renamed
+                # away — per-line verbatim picks compose orphans the
+                # validators cannot see (py_compile passes; probed: a
+                # fully-certified mini_conflict merge with `w` bound
+                # nowhere). Decline: the caller rejects the structural
+                # candidate and the contested lines go to the LLM.
+                from capybase.structural_resolver import (
+                    _identifier_inconsistent,
+                )
+                if _identifier_inconsistent(
+                        unit.base.text, unit.current.text,
+                        unit.replayed.text, patched, unit.language):
+                    return None
                 return patched
             return None
         except RecursionError:

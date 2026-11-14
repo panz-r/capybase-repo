@@ -15,6 +15,7 @@ from capybase.structural_resolver import (
     StructuralResolution,
     _try_zealous_merge,
     resolve_structurally,
+    _INDENTATION_SEMANTIC,
 )
 
 
@@ -2964,30 +2965,32 @@ def test_rr51_18_wrap_insertion_skip_journaled_rule_still_fires():
 # it claims to protect)
 # ---------------------------------------------------------------------------
 
-def test_rr52_01_python_statement_insertion_declines():
-    """RR52-01 (HIGH): the RR51-18 decline's `;`-gate was structurally
-    inert for every _INDENTATION_SEMANTIC language (none uses `;`) —
-    probed at HEAD: a novel `audit()` insertion vanished from an
-    ACCEPTED mechanical_reapply_merge in Python, journal-only. The
-    language now threads into the rule; for the terminator-free class
-    a NOVEL word-bearing sequence alone arms the decline. Helper-level
-    pin + the end-to-end disposition (the shape declines to the LLM,
-    never silently resolves)."""
-    base = ("def f(x):\n    value = x + 1\n    check(value)\n"
+def test_rr52_01_python_statement_insertion_declines(monkeypatch):
+    """RR52-01 (HIGH) + RR53-01 (the pin-validity rebuild): the RR51-18
+    decline's `;`-gate was structurally inert for every
+    _INDENTATION_SEMANTIC language — a novel `audit()` insertion
+    vanished from an ACCEPTED mechanical_reapply_merge in Python,
+    journal-only. The language threads into the rule; for the
+    terminator-free class a NOVEL word-bearing sequence alone arms
+    the decline. RR53-01: the ORIGINAL fixture's rename anchor
+    (`value`) occurs twice in the semantic side, so the campaign's
+    own ambiguous-anchor guard MASKED the law — with the classifier
+    DELETED the rule still returned None and the pin could not fail
+    against its own law (coordinator-probed; reproduced during this
+    rebuild). The fixture now carries a substitution whose anchor
+    (`total`) occurs exactly once and survives, and the pin asserts
+    the CONTRAST: with the law → None + journal; the law disabled →
+    the rule FIRES (the pin now fails under law-removal)."""
+    import capybase.structural_resolver as sr
+    base = ("def f(x):\n    total = x + 1\n    check(value)\n"
             "    return value\n")
-    cur = ("def f(x):\n    val = x + 1\n    audit()\n"
+    cur = ("def f(x):\n    sum_ = x + 1\n    audit()\n"
            "    check(value)\n    return value\n")
-    rep = ("def f(x):\n    value = compute(x) + 1\n    log(value)\n"
+    rep = ("def f(x):\n    total = compute(x) + 1\n    log(value)\n"
            "    verify(value)\n    return value\n")
-    declines = []
-    result = _try_mechanical_reapply_merge(
-        base, cur, rep, declines=declines, lang="python")
-    assert result is None, (
-        f"the novel audit() statement must decline the rule: {result!r}")
-    assert any(e == "mechanical_reapply_insertion_skipped"
-               for e, _p in declines), declines
-    # end-to-end: the unit declines deterministically (the LLM sees
-    # both sides) — never a silently-resolved drop
+    # end-to-end FIRST (before the contrast patch): the shape declines
+    # deterministically (the LLM sees both sides) — never a
+    # silently-resolved drop
     from capybase.conflict_model import ConflictSide, ConflictUnit
     def _u(b, c, r):
         def s(l, t): return ConflictSide(label=l, text=t)
@@ -3000,22 +3003,104 @@ def test_rr52_01_python_statement_insertion_declines():
     res = resolve_structurally(_u(base, cur, rep))
     assert res.resolved is False and res.rule is None, (
         f"the shape must decline deterministically, got {res.rule!r}")
-
-
-def test_rr52_01_yaml_second_terminator_free_class():
-    """RF-949's per-class discipline: a second terminator-free language
-    (yaml) arms the decline on the same novel-sequence leg — the
-    `- lint` insertion is novel word content the rewrite lacks."""
-    base = "target: main\nsteps:\n    - build\n    - test\n"
-    cur = "target: main\nsteps:\n    - build\n    - lint\n    - test\n"
-    rep = "target: all\nsteps:\n    - build\n    - package\n    - verify\n"
+    # with the law: declined + journaled
     declines = []
-    result = _try_mechanical_reapply_merge(
+    result = sr._try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="python")
+    assert result is None, (
+        f"the novel audit() statement must decline the rule: {result!r}")
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               for e, _p in declines), declines
+    # THE CONTRAST (RR53-01): with the arming classifier disabled the
+    # rule MUST fire — the rename applies (unique surviving anchor),
+    # the insertion is skipped journal-only, and the merge ships. A
+    # regression deleting the terminator-free arming now trips THIS
+    # pin, not just the journal's presence.
+    monkeypatch.setattr(
+        sr, "_insertion_declines_mechanical_reapply",
+        lambda *a, **k: False)
+    off_declines = []
+    off = sr._try_mechanical_reapply_merge(
+        base, cur, rep, declines=off_declines, lang="python")
+    assert off is not None and "sum_ = compute(x)" in off, (
+        f"law-removed contrast: the rule must fire, got {off!r}")
+    assert "audit" not in off, off
+
+
+def test_rr52_01_yaml_second_terminator_free_class(monkeypatch):
+    """RF-949's per-class discipline (rebuilt at RR53-01): a second
+    terminator-free language (yaml) arms the decline on the same
+    novel-sequence leg. The ORIGINAL yaml fixture was structurally
+    vacuous twice over — its mechanical side carried ONLY the
+    insertion, so applied_count == 0 declined the rule regardless of
+    the classifier, and the journal entry it asserted appends
+    unconditionally (the pin passed with the law deleted). The
+    fixture now carries a substitution (target: main -> app, its
+    anchor occurring exactly once in the semantic side) so the rule
+    CAN fire without the law, and the contrast is asserted."""
+    import capybase.structural_resolver as sr
+    base = "target: main\nsteps:\n    - build\n    - test\n"
+    cur = "target: app\nsteps:\n    - build\n    - lint\n    - test\n"
+    rep = "target: main\nsteps:\n    - build\n    - package\n    - verify\n"
+    declines = []
+    result = sr._try_mechanical_reapply_merge(
         base, cur, rep, declines=declines, lang="yaml")
     assert result is None, (
         f"the novel `- lint` step must decline the rule: {result!r}")
     assert any(e == "mechanical_reapply_insertion_skipped"
                for e, _p in declines), declines
+    monkeypatch.setattr(
+        sr, "_insertion_declines_mechanical_reapply",
+        lambda *a, **k: False)
+    off = sr._try_mechanical_reapply_merge(
+        base, cur, rep, lang="yaml")
+    assert off is not None and "target: app" in off, (
+        f"law-removed contrast: the rule must fire, got {off!r}")
+    assert "- lint" not in off, off
+
+
+#: RR53-01: the class roster FROZEN in the test (the parametrize must
+#: NOT derive from _INDENTATION_SEMANTIC itself — that parametrize is
+#: self-referential and cannot catch a member DROPPING OUT of the
+#: production set: the param vanishes with it and the matrix stays
+#: green. The frozen list is the checklist; the membership assert
+#: below trips on any divergence in EITHER direction.
+_TERMINATOR_FREE_ROSTER = [
+    "python", "py", "yaml", "yml", "makefile",
+    "elm", "haskell", "hs", "coffee", "haml",
+    "slim", "jade", "stylus",
+]
+
+
+@pytest.mark.parametrize("lang", _TERMINATOR_FREE_ROSTER)
+def test_rr53_01_terminator_free_arm_matrix(lang, monkeypatch):
+    """RR53-01's matrix completion (RF-949's checklist): EVERY member
+    of _INDENTATION_SEMANTIC arms the classifier on a novel
+    word-bearing sequence and stays silent for the language's OWN
+    comment lines and for carried content. The RR52 campaign pinned
+    only python (masked) and yaml (vacuous); 8 of the 10 classes had
+    NO pin. The arm is the class-membership predicate — this table
+    trips if a member drops out of the set or the classifier's legs
+    regress for any class."""
+    import capybase.structural_resolver as sr
+    from capybase.structural_resolver import _tokenize_with_macros as tok
+    # the roster IS the production set (catches drift both ways)
+    assert set(_TERMINATOR_FREE_ROSTER) == set(_INDENTATION_SEMANTIC), (
+        sorted(set(_TERMINATOR_FREE_ROSTER) ^ set(_INDENTATION_SEMANTIC)))
+    # a novel word-bearing sequence: arms in every terminator-free class
+    assert sr._insertion_declines_mechanical_reapply(
+        "\n    novel_stmt()", tok("\n    novel_stmt()"), [], lang) is True, lang
+    # the class's OWN comment line: never arms (per-class prefixes,
+    # RR53-02 — the `--` classes arm under the old language-agnostic
+    # gap)
+    prefixes = sr._comment_line_prefixes(lang)
+    assert prefixes, lang
+    assert sr._insertion_declines_mechanical_reapply(
+        prefixes[0] + " note", tok(prefixes[0] + " note"), [], lang) is False, lang
+    # carried content: never arms (the sequence appears in the semantic side)
+    seq = tok("\n    known_stmt()")
+    assert sr._insertion_declines_mechanical_reapply(
+        "\n    known_stmt()", seq, ["x"] + seq, lang) is False, lang
 
 
 def test_rr52_03_bag_of_words_insertion_declines():
@@ -3156,3 +3241,146 @@ def test_rr51_13_brace_language_lint_still_fires():
     replayed = "long compute(int x) { return 0; }"  # semantic
     result = _try_lint_vs_refactor(base, current, replayed, lang="cpp")
     assert result == replayed
+
+
+# ---------------------------------------------------------------------------
+# RR53-02 — the per-class comment-only whitelist
+# ---------------------------------------------------------------------------
+
+def test_rr53_02_code_initial_lines_never_whitelisted():
+    """RR53-02: the RR52-06 whitelist was language-AGNOSTIC
+    (("//", "/*", "*", "#") for every language) and ran FIRST —
+    `*p;` (a cpp deref statement) and `#define M(x) x;` (a macro
+    definition) are CODE-INITIAL in the brace family, and the
+    whitelist silently re-landed the RR52-01 drop disease (the tier
+    probed an accepted mechanical_reapply_merge without the `*p;`).
+    The per-class map: `#` only for the `#`-comment members, `--` for
+    the `--` members, and the brace default never whitelists a bare
+    `*` or `#` line."""
+    import capybase.structural_resolver as sr
+    from capybase.structural_resolver import _tokenize_with_macros as tok
+    # cpp code-initial lines: NOT comment-only — the decline legs apply
+    for raw in ("*p;", "#define M(x) x;", "*buffer = 0;"):
+        assert sr._insertion_declines_mechanical_reapply(
+            raw, tok(raw), [], "cpp") is True, raw
+    # genuine comments per class: never decline
+    for raw, lang in [
+            ("// qux note", "cpp"),
+            ("/* note\n * more\n */", "cpp"),
+            ("# note", "python"),
+            ("# note", "yaml"),
+            ("-- note", "haskell"),      # the over-conservative leg fixed
+            ("-- note", "elm"),
+            ("-# note", "haml"),
+            ("/ note", "slim"),
+            ("// note", "jade"),
+            ("// note", "stylus"),
+    ]:
+        assert sr._insertion_declines_mechanical_reapply(
+            raw, tok(raw), [], lang) is False, (raw, lang)
+
+
+def test_rr53_02_deref_statement_insertion_declines_the_rule():
+    """The full-rule observable (the tier's end-to-end probe, repaired
+    at the rule): rep inserting `*p;` beside a rename — pre-fix the
+    helper dropped it journal-only and an accepted merge shipped
+    without it; the per-class map makes it statement content, the
+    rule DECLINES, and the resolver routes the shape to a rule that
+    preserves it (token_disjoint composes the sides)."""
+    base = ("void f() {\n    assert(x and y);\n    char c = get_char();\n"
+            "    cursor++;\n    int len = 0;\n    buffer[len] = c;\n"
+            "    return c;\n}")
+    rep = ("void f() {\n    assert(x and y);\n    int byte = read_stream();\n"
+           "    advance_pos();\n    int count = byte + 1;\n"
+           "    store(byte, count);\n    return c;\n}")
+    cur = base.replace("return c;", "return ch;") + "\n*p;"
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="cpp")
+    assert result is None, (
+        f"the deref statement must decline the rule: {result!r}")
+    assert any(e == "mechanical_reapply_insertion_skipped"
+               and p.get("inserted") == "\n*p;"
+               for e, p in declines), declines
+
+
+def test_rr53_04_benign_uniform_rename_composes():
+    """RR53-04: the ambiguous-anchor guard counted anchor matches over
+    the WHOLE semantic text, so a benign UNIFORM rename (x→y at both
+    use sites — the mechanical side renaming every occurrence it
+    intended, `return x` deliberately kept) declined alongside the
+    true hazard (probed: declined twice, journal-only). The scoped
+    law: an outside-the-mapped-span occurrence is ambiguous only when
+    the anchor is ABSENT from the mechanical side's own text (the
+    make_column hazard — the leftover exists only in the rewrite's
+    new content); an occurrence the mechanical side deliberately
+    kept is that side's intent. The uniform rename composes now; the
+    hazard pin (test_mutation_wrong_identifier_substitution_blocked)
+    still declines."""
+    base = "int run(int x) {\n    use(x);\n    use(x);\n    return x;\n}\n"
+    cur = "int run(int x) {\n    use(y);\n    use(y);\n    return x;\n}\n"
+    rep = ("int run(int x) {\n    int byte = read();\n    advance();\n"
+           "    use(x);\n    use(x);\n    return x;\n}\n")
+    declines = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="cpp")
+    assert result is not None, "the uniform rename must compose"
+    assert result.count("use(y);") == 2, result
+    assert "return x;" in result and "int byte = read();" in result, result
+    assert not any(e == "mechanical_reapply_ambiguous_anchor_skipped"
+                   for e, _p in declines), declines
+
+
+# ---------------------------------------------------------------------------
+# RR53-08 — the identifier-consistency leg (the registered candidate
+# discharged: per-line verbatim picks composed unbound identifiers into
+# fully-certified merges)
+# ---------------------------------------------------------------------------
+
+def test_rr53_08_orphaned_identifier_declines_end_to_end():
+    """RR53-08 (the coordinator's corrected geometry): the fate walks
+    pick per-line verbatim with NO cross-line identifier consistency —
+    the merged text carried `return send(w)` (current's line) beside
+    `weight = clip(v)` (replayed's rename of the binding), `w` bound
+    nowhere, py_compile GREEN (Python binds no names at compile time),
+    fully certified, zero model involvement. The identifier-
+    consistency leg (binding-level renamed-away detection with the
+    rename-shaped and re-bound escapes) declines the composition at
+    every deterministic seat — the shape now defers to the LLM."""
+    base = ("def run(v):\n    w = clip(v)\n    table[w] = 0\n"
+            "    return emit(w)\n")
+    cur = ("def run(v):\n    w = clip(v)\n    audit()\n    table[w] = 0\n"
+           "    return send(w)\n")
+    rep = ("def run(v):\n    weight = clip(v)\n    table[weight] = 0\n"
+           "    return emit(w)\n    log(weight)\n")
+    res = resolve_structurally(_unit(base, cur, rep))
+    assert res.resolved is False and res.rule is None, (
+        f"an orphaned identifier must decline, got {res.rule!r}")
+
+
+def test_rr53_08_the_leg_and_its_escapes():
+    """The leg's set algebra, pinned at the helper level: the orphaned
+    reference fires; a merge that RE-BINDS the old name (both names
+    bound — the duplication disease, other validators' law) does not;
+    a clean disjoint composition does not; a pure deletion (no new
+    names — the delete validators' law) does not."""
+    import capybase.structural_resolver as sr
+    base = "def run(v):\n    w = clip(v)\n    table[w] = 0\n    return emit(w)\n"
+    cur = "def run(v):\n    w = clip(v)\n    audit()\n    table[w] = 0\n    return send(w)\n"
+    rep = "def run(v):\n    weight = clip(v)\n    table[weight] = 0\n    return emit(w)\n    log(weight)\n"
+    orphaned = ("def run(v):\n    weight = clip(v)\n    audit()\n"
+                "    table[weight] = 0\n    return send(w)\n    log(weight)\n")
+    assert sr._identifier_inconsistent(base, cur, rep, orphaned, "python")
+    # re-bound escape: the old binding ALSO present
+    rebound = orphaned.replace(
+        "    weight = clip(v)\n",
+        "    w = clip(v)\n    weight = clip(v)\n")
+    assert not sr._identifier_inconsistent(base, cur, rep, rebound, "python")
+    # clean disjoint composition
+    assert not sr._identifier_inconsistent(
+        "int a = 1;\nint b = 2;\n", "int a = 10;\nint b = 2;\n",
+        "int a = 1;\nint b = 20;\n", "int a = 10;\nint b = 20;\n", "cpp")
+    # pure deletion (no new names) — not rename-shaped
+    assert not sr._identifier_inconsistent(
+        "w = clip(v)\nreturn emit(w)\n", "return emit(w)\n",
+        "w = clip(v)\nreturn emit(w)\n", "return emit(w)\n", "python")

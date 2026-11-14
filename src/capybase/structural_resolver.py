@@ -662,7 +662,12 @@ def _resolve_structurally_core(
         if _shape != "rewrite_vs_edit":
             merged = _try_token_disjoint(
                 base, current, replayed, declines=declines)
-            if merged is not None:
+            if merged is not None and not _identifier_inconsistent(
+                    base, current, replayed, merged,
+                    getattr(unit, "language", None)):
+                # RR53-08: a composition referencing a name one side
+                # renamed away declines here — fall through (the LLM
+                # sees both sides), never a certified orphan.
                 return StructuralResolution(rule="token_disjoint", text=merged)
 
         # Mechanical re-application: when token_disjoint DECLINED because the
@@ -676,7 +681,12 @@ def _resolve_structurally_core(
             merged = _try_mechanical_reapply_merge(
                 base, current, replayed, declines=declines,
                 lang=getattr(unit, "language", None))
-            if merged is not None:
+            if merged is not None and not _identifier_inconsistent(
+                    base, current, replayed, merged,
+                    getattr(unit, "language", None)):
+                # RR53-08: same law as token_disjoint above — the
+                # reapplication composes onto the rewrite's lines and
+                # can orphan the mechanical side's names.
                 return StructuralResolution(rule="mechanical_reapply_merge", text=merged)
 
         # File-level lint transform: when the FILE-level analysis detected a
@@ -788,7 +798,8 @@ def _resolve_structurally_core(
     # deletions). If the entire conflict is deterministic, accept it without
     # the LLM. If a core remains, emit a deferred_core for the LLM.
     if _deferred_core_depth(unit) < 2:
-        mini = _try_generalized_mini_conflict(base, current, replayed)
+        mini = _try_generalized_mini_conflict(
+            base, current, replayed, lang=getattr(unit, "language", None))
         if mini is not None:
             return mini
 
@@ -1844,22 +1855,106 @@ def _token_seq_carried(needle: list, hay: list) -> bool:
     return any(h[i:i + ln] == n for i in range(lh - ln + 1))
 
 
+def _comment_line_prefixes(lang: str | None) -> tuple:
+    """RR53-02: the COMMENT-ONLY whitelist's per-class marker map.
+
+    The RR52-06 whitelist was language-AGNOSTIC —
+    ``("//", "/*", "*", "#")`` for every language — and ran as the
+    classifier's FIRST leg: ``*p;`` (a cpp deref statement) and
+    ``#define M(x) x;`` (a macro definition) are CODE-INITIAL in the
+    brace family, and the whitelist silently re-landed the RR52-01
+    drop disease for them (probed end-to-end: an accepted
+    mechanical_reapply_merge without the ``*p;``). The map is
+    per-class now: ``#``-comment members get ``#`` alone (a ``#``
+    line is CODE in the brace family), ``--`` members get ``--``
+    (the old map never whitelisted them — RR52-06's observable
+    survived there: a ``-- note`` insertion declined the whole
+    rule), and the brace/terminator default gets ``//``/``/*``/``*/``
+    plus the star-SPACE continuation — a bare ``*`` or ``#`` is
+    never a comment there.
+    """
+    l = (lang or "").strip().lower()
+    if l in ("python", "py", "yaml", "yml", "makefile", "coffee"):
+        return ("#",)
+    if l in ("elm", "haskell", "hs"):
+        return ("--",)
+    if l == "haml":
+        return ("-#", "/")
+    if l == "slim":
+        return ("/",)
+    if l in ("jade", "stylus"):
+        return ("//",)
+    return ("//", "/*", "*/", "* ")
+
+
+_ASSIGN_TARGET_RE = re.compile(
+    r"(?m)^[ \t]*(?:[A-Za-z_]\w*[ \t]+)?([A-Za-z_]\w*)[ \t]*=[^=]")
+
+
+def _identifier_inconsistent(
+    base: str, current: str, replayed: str, merged: str,
+    lang: "str | None" = None,
+) -> bool:
+    """RR53-08: does the composed text reference a name one side
+    RENAMED AWAY while the other side's lines were picked?
+
+    The fate walks pick per-line verbatim; when the sides' identifier
+    deltas land on differently-attributed lines, the composition can
+    carry both names for one entity with at least one unbound (probed:
+    ``return send(w)`` beside ``weight = clip(v)`` — ``w`` bound
+    nowhere, py_compile green, zero model involvement, a fully
+    certified merge). The leg: for each side that ELIMINATED base
+    names while INTRODUCING new ones (rename-shaped — pure deletions
+    belong to the delete validators), any eliminated name still
+    referenced in the merged text and not RE-BOUND there is an
+    orphaned reference — the composition declines (the LLM sees both
+    sides). Strings and comments are blanked before the set algebra
+    (the _token_set law); assignment targets approximate bindings.
+    """
+    from capybase.adapters.structural import (
+        _blank_text_strings, _blank_comments)
+
+    def _ids(t: str) -> set:
+        b = _blank_comments(_blank_text_strings(t or ""), lang)
+        return set(re.findall(r"\w+", b))
+
+    base_ids = _ids(base)
+    merged_ids = _ids(merged)
+    if not base_ids or not merged_ids:
+        return False
+    # The elimination is at the BINDING level: a side may rename the
+    # binding (`w = clip(v)` -> `weight = clip(v)`) while still USING
+    # the old name at lines it left unchanged (the coordinator's
+    # geometry leaves `return emit(w)` in the renaming side itself) —
+    # whole-token absence misses that; the binding-target set sees it.
+    base_bindings = set(_ASSIGN_TARGET_RE.findall(base))
+    merged_bindings = set(_ASSIGN_TARGET_RE.findall(merged))
+    for side in (current, replayed):
+        side_ids = _ids(side)
+        gone = base_bindings - set(_ASSIGN_TARGET_RE.findall(side))
+        if not gone or not (side_ids - base_ids):
+            continue  # not rename-shaped — pure deletions are other laws'
+        if (gone & merged_ids) - merged_bindings:
+            return True
+    return False
+
+
 def _insertion_declines_mechanical_reapply(
     raw: str, repl_tokens: list, sem_toks: list, lang: str | None,
 ) -> bool:
-    """RR52-01/03/06: does a skipped pure-insertion's content DECLINE
-    the whole mechanical_reapply rule?
+    """RR52-01/03/06 + RR53-02: does a skipped pure-insertion's
+    content DECLINE the whole mechanical_reapply rule?
 
     The law (RR51-18's, completed across the language classes):
     a skipped insertion that carries statement content the semantic
     side LACKS must decline — never a silent drop. Three legs:
 
-    1. COMMENT-ONLY insertions never decline (RR52-06): classified on
-       the RAW inserted text by LINE — the tokenizer's disjoint
-       symbol/word runs made the old token-level marker clause
-       provably dead (a token carrying ``//`` never carries ``\\w``),
-       and its observable was over-conservative: a pure ``//qux;``
-       comment DECLINED the whole rule.
+    1. COMMENT-ONLY insertions never decline (RR52-06, per-class
+       markers per RR53-02): classified on the RAW inserted text by
+       LINE against the language's OWN comment prefixes — the
+       tokenizer's disjoint symbol/word runs made the old token-level
+       marker clause provably dead, and the first language-agnostic
+       map whitelisted code-initial lines (``*p;``, ``#define``).
     2. CARRIED insertions never decline (RR52-03): the token
        SEQUENCE appears contiguously in the semantic side — the
        rewrite re-expresses the content, the skip loses nothing.
@@ -1877,7 +1972,8 @@ def _insertion_declines_mechanical_reapply(
     """
     lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
     if lines and all(
-            ln.startswith(("//", "/*", "*", "#")) for ln in lines):
+            ln.startswith(_comment_line_prefixes(lang))
+            for ln in lines):
         return False  # comment-only — the rewrite's drop stands
     if _token_seq_carried(repl_tokens, sem_toks):
         return False  # carried — the rewrite re-expresses it
@@ -1947,9 +2043,9 @@ def _try_mechanical_reapply_merge(
         return None
 
     if cur_mech:
-        mech_ops, sem_text = cur_ops, replayed
+        mech_ops, sem_text, mech_toks = cur_ops, replayed, ct
     else:
-        mech_ops, sem_text = rep_ops, current
+        mech_ops, sem_text, mech_toks = rep_ops, current, rt
 
     # Anchor-scoped reapplication (r10): a mechanical op may only be
     # applied at the base-token position that SURVIVED into the semantic
@@ -2017,21 +2113,35 @@ def _try_mechanical_reapply_merge(
         # `column->get_ref()` use — a broken reference in an ACCEPTED
         # merge). Skip + journal (the RR51-18 visibility law); the
         # safe ops still apply.
+        sem_pos = [_pos_map.get(_i) for _i in range(i1, i2)]
+        if any(_p is None for _p in sem_pos):
+            continue  # anchor region didn't survive the rewrite — skip
+        _lo, _hi = sem_pos[0], sem_pos[-1] + 1
+        # RR53-04: the ORIGINAL ambiguity count spanned the WHOLE
+        # semantic text, so a benign UNIFORM rename (x→y at two use
+        # sites, the mechanical side renaming every occurrence it
+        # intended) declined alongside the true hazard. The scoped
+        # law: the anchor is ambiguous iff it occurs in the semantic
+        # side OUTSIDE this op's mapped span AND is ABSENT from the
+        # mechanical side's own text — occurrences the mechanical
+        # side deliberately left (probed: `use(y); use(y); return x;`
+        # keeps `x`) are that side's intent, not a half-rename;
+        # occurrences that exist ONLY in the rewrite's new content
+        # (make_column's `column->get_ref()` beside the renamed
+        # declaration) are the reference-breaking hazard.
         _anchor = bt[i1:i2]
         _span = i2 - i1
-        _n_matches = sum(
-            1 for _k in range(len(sem_toks) - _span + 1)
-            if sem_toks[_k:_k + _span] == _anchor)
-        if _anchor and _n_matches > 1:
+        _outside = any(
+            sem_toks[_k:_k + _span] == _anchor
+            for _k in range(len(sem_toks) - _span + 1)
+            if not (_lo <= _k and _k + _span <= _hi))
+        if (_anchor and _outside
+                and not _token_seq_carried(_anchor, mech_toks)):
             if declines is not None:
                 declines.append((
                     "mechanical_reapply_ambiguous_anchor_skipped",
                     {"anchor": "".join(_anchor)[:60]}))
             continue
-        sem_pos = [_pos_map.get(_i) for _i in range(i1, i2)]
-        if any(_p is None for _p in sem_pos):
-            continue  # anchor region didn't survive the rewrite — skip
-        _lo, _hi = sem_pos[0], sem_pos[-1] + 1
         if applied[_lo:_hi] != bt[i1:i2]:
             continue  # alignment drift — defensive content verification
         applied[_lo:_hi] = repl
@@ -2546,9 +2656,13 @@ def _try_partial_disjoint_merge(
             # resolve — assembling without the core IS the resolution.
             if not core_cur.strip() and not core_rep.strip():
                 parts = [p for p in [pre_resolved, post_resolved] if p]
+                _assembled = "\n".join(parts)
+                if _identifier_inconsistent(
+                        base, current, replayed, _assembled, lang):
+                    return None  # RR53-08: orphaned name in the tails
                 return StructuralResolution(
                     rule="partial_disjoint_merge",
-                    text="\n".join(parts),
+                    text=_assembled,
                 )
             core_resolved = core_cur  # conservative default; patched by LLM
             parts = [p for p in [pre_resolved, core_resolved, post_resolved] if p]
@@ -2565,7 +2679,10 @@ def _try_partial_disjoint_merge(
 
     # Assemble the full resolution.
     parts = [p for p in [pre_resolved, core_resolved, post_resolved] if p]
-    return "\n".join(parts)
+    _full = "\n".join(parts)
+    if _identifier_inconsistent(base, current, replayed, _full, lang):
+        return None  # RR53-08: orphaned name — decline to the LLM
+    return _full
 
 
 
@@ -2606,6 +2723,7 @@ _CODE_LANGUAGES_FOR_TEXT_RULE = _lang_any_of(
 
 def _try_generalized_mini_conflict(
     base: str, current: str, replayed: str,
+    lang: "str | None" = None,
 ) -> StructuralResolution | None:
     """Generalized mini-conflict extraction: shrink a conflict to its ambiguous
     core by resolving provably deterministic regions (identical lines, one-sided
@@ -2693,7 +2811,8 @@ def _try_generalized_mini_conflict(
         if merged is not None:
             # Verify side-intent coverage
             cov = intent_coverage_score(merged, base, current, replayed)
-            if cov >= 0.5:
+            if cov >= 0.5 and not _identifier_inconsistent(
+                    base, current, replayed, merged, lang):
                 return StructuralResolution(rule="mini_conflict_deterministic", text=merged)
         # Fall through: alignment-aware line-by-line resolution. Positional
         # indexing (cur_lines[i]) misaligns the moment a side deleted or
@@ -2726,9 +2845,10 @@ def _try_generalized_mini_conflict(
         result_text = _restore_trailing_newline(
             "\n".join(resolved_lines), base, current, replayed)
         cov = intent_coverage_score(result_text, base, current, replayed)
-        if cov >= 0.5:
+        if cov >= 0.5 and not _identifier_inconsistent(
+                base, current, replayed, result_text, lang):
             return StructuralResolution(rule="mini_conflict_deterministic", text=result_text)
-        return None  # side-intent dropped — unsafe
+        return None  # side-intent dropped — unsafe (or an orphaned name: RR53-08)
 
     # There ARE ambiguous lines. Find maximal contiguous runs.
     amb_runs: list[tuple[int, int]] = []  # (start, end_inclusive)
@@ -2906,9 +3026,11 @@ def _try_generalized_mini_conflict(
     # Python recursion limit at 327 levels and wrote a 4.8x-ballooned
     # file. Decline both.
     if not merged_core_cur.strip() and not merged_core_rep.strip():
-        return StructuralResolution(
-            rule="mini_conflict", text=_restore_trailing_newline(
-                full_text, base, current, replayed))
+        _full = _restore_trailing_newline(
+            full_text, base, current, replayed)
+        if _identifier_inconsistent(base, current, replayed, _full, lang):
+            return None  # RR53-08: an orphaned name — never a silent pick
+        return StructuralResolution(rule="mini_conflict", text=_full)
     _nb = lambda t: sum(  # noqa: E731 — local, used twice
         1 for ln in (t or "").split("\n") if ln.strip())
     if _nb(merged_core_cur) + _nb(merged_core_rep) >= _nb(current) + _nb(replayed):
