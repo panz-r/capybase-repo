@@ -708,14 +708,12 @@ def test_rr13_11_sync_language_and_multiline_imports():
     m = _DEF_LINE_RE.match(o)
     rebuilt = o[:m.start("args")] + "$a1" + o[m.end("args"):]
     assert rebuilt == "fn foo($a1)"
-    # LEG 3: the multiline import fallback accumulates (internal law)
-    from capybase.verification import find_symbol_declaration_lines as F
-    # (the accumulation lives in cluster_repair's inject loop; the
-    # complete-statement doctrine is pinned by the source below)
-    import inspect
-    from capybase import cluster_repair
-    src = inspect.getsource(cluster_repair)
-    assert "_pending" in src    # the accumulator exists
+    # LEG 3: the multiline import fallback accumulates — the
+    # BEHAVIORAL witness (RR55-11: the old seat's only evidence was
+    # `"_pending" in inspect.getsource(...)` beside a dead binding, the
+    # fossil of this abandoned drive — a regression restoring the
+    # first-line-only match shipped green). See
+    # test_rr55_11_multiline_import_injects_the_balanced_statement.
 
 
 def test_rr14_15_rewrites_respect_scope_comments_and_strings():
@@ -824,3 +822,54 @@ def test_rr20_07_char_literals_and_other_languages_unchanged():
     assert "OldBuffer" in out2 and ch2 == []
     out3, ch3 = _rewrite_identifier("s = 'OldBuffer'\n", "OldBuffer", "N")
     assert "OldBuffer" in out3 and ch3 == []  # default lang: masked as today
+
+
+def test_rr55_11_multiline_import_injects_the_balanced_statement():
+    """RR55-11: the RR13-11 LEG-3 law (the python import fallback's
+    multiline accumulation — the scan continues until the parens
+    balance) had NO behavioral witness anywhere in tests/ (the only
+    evidence was a source-substring assert beside a dead binding).
+    The drive: a candidate that LOST a 3-line ``from util import
+    (helper, helper2,)`` while another cluster file still carries it;
+    the undeclared-symbol diagnostic names ``helper``. The injected
+    declaration is the COMPLETE balanced statement — one joined line,
+    parens balanced, both names present, inserted after the last
+    import and before the use — never the syntax-breaking first-line
+    fragment the pre-RR13-11 scan injected."""
+    from capybase.cluster_repair import attempt_cluster_repairs
+    from capybase.repair_graph import ClusterFile, RepairCluster
+    from capybase.causal_validation import Diagnostic
+
+    class _G:
+        def files_defining_in_candidate(self, sym):
+            return []
+
+    diag = Diagnostic(
+        tool="gcc", path="app.py", symbol="helper",
+        message="error: 'helper' undeclared", line=3)
+    cluster = RepairCluster(
+        diagnostic="D0:app.py:helper",
+        symbols=("helper",), edits=(), obligations=(), residuals=(),
+        files=(ClusterFile(path="app.py", why=(), snippet=""),),
+        context_chars=0, capped=False)
+    candidate = "import os\n\n\ndef use():\n    return helper(1)\n"
+    other = ("from util import (\n    helper,\n    helper2,\n)\n\n"
+             "def other(): pass\n")
+    apps = attempt_cluster_repairs(
+        cluster, graph=_G(),
+        candidate_texts={"app.py": candidate, "lib.py": other},
+        target_texts={"app.py": "import os\n", "lib.py": other},
+        diagnostics=[diag])
+    assert len(apps) == 1, [a.mechanism for a in apps]
+    app = apps[0]
+    assert app.file == "app.py" and app.mechanism == "declaration_injection"
+    injected = next(
+        ln for ln in app.new_text.splitlines() if ln.startswith("from util"))
+    # the COMPLETE statement, balanced, both names — the joined
+    # accumulation, not the first line
+    assert injected == "from util import ( helper, helper2, )", injected
+    assert injected.count("(") == injected.count(")")
+    # and it lands before the use that needs it, after the last import
+    lines = app.new_text.splitlines()
+    assert lines.index(injected) < lines.index("    return helper(1)")
+    assert lines.index("import os") < lines.index(injected)
