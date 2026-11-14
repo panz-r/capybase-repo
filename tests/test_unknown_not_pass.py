@@ -294,7 +294,11 @@ def test_produced_provenances_explicitly_classified():
         and p not in ("manual", "plain_llm", "plain_llm_mixed",
                       # S30-175b: a build-verified MODEL merge — evidence-
                       # graded like plain_llm, not class-graded.
-                      "model_context_merge"))
+                      "model_context_merge",
+                      # TRIAL-R55 IC-ADVISORY-ROUTE: the confident-neither
+                      # weave — a gauntlet-verified MODEL merge, evidence-
+                      # graded like its model siblings.
+                      "model_merge_adjudicated"))
     assert unmapped == [], (
         f"provenances riding the unlisted-deterministic default: {unmapped}")
     # spot-check the doctrine: repairs are D3, policy mechanisms D2

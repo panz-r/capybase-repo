@@ -384,6 +384,10 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "gate_judge_unavailable", "inject_arbitration_declined",
         "phase1_fast_path_declined", "semantic_assurance_error",
         "side_takeover_rescue_declined", "strictness_declined",
+        "side_collapse_merge_declined",  # TRIAL-R55 IC-ADVISORY-ROUTE:
+        # the confident-neither merge round's observable decline —
+        # adjudication internal like its whole_side_repair sibling;
+        # the outcome surfaces through the case row and the take event
         "tree_absent_trigger_declined", "true_side_portfolio_declined",
         "whole_file_side_declined",  # M12-5c: the fragment guard's
         # observable decline — admission telemetry, not a funnel stage

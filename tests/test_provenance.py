@@ -89,6 +89,7 @@ def test_provenance_values_match_spec():
         "deterministic_wholesale_floor_current",
         "deterministic_wholesale_floor_replayed",
             "deterministic_side_flip_adjudicated",
+            "model_merge_adjudicated",
             "model_decomposed",
             "model_context_merge",
             "deterministic_delete_adjudicated",
@@ -361,7 +362,8 @@ def test_rr16_39_the_three_provenance_surfaces_cannot_drift():
     assert "deterministic_dead_code_repair" in values
     # the LLM-adjacent union covers every model-side mechanism
     assert LLM_PROVENANCES >= {
-        "plain_llm", "history_augmented_llm", "model_decomposed",
+        "plain_llm", "history_augmented_llm",
+        "model_merge_adjudicated", "model_decomposed",
         "model_context_merge", "micro_patch_repair",
         "llm_whole_file_region"}
 
