@@ -696,20 +696,18 @@ class FutureConfig(BaseModel):
     # contract (the S28-343 budget law); turn it on explicitly if the
     # 0069-class chat arm is wanted on the ladder's decline tail.
     enable_defer_model_resolve: bool = False
-    # SBCR (combination-search) tuning. The fitness is character-level Gestalt
+    # SBCR (combination-resolution) tuning. The fitness is character-level Gestalt
     # similarity, mean-aggregated over both parents (arXiv:2605.16646 §4.1).
-    # These knobs make the research-tuned parameters configurable without code
-    # changes; the defaults are prior work's recommended values.
-    # Minimum fitness for SBCR to accept a candidate. Below this the candidate
-    # is essentially one-sided and is left to the LLM.
+    # Minimum fitness for SBCR to accept the proposal — the real knob: below
+    # it the shape is essentially one-sided and is left to the LLM.
     sbcr_floor: float = 0.6
-    # fitness evaluations (§2.2 stagnation; §4.1 tunes to 10).
+    # RR55-14: the three budget knobs below are INERT — the fitness is
+    # constant over the interleaving space, the search is deleted, and
+    # the resolver proposes the deterministic union in one evaluation.
+    # Kept (with their defaults) for config/signature stability; the
+    # comments no longer teach hill climbing or EXHAUSTIVE_THRESHOLD.
     sbcr_stagnation_limit: int = 10
-    # Wall-clock budget (seconds) for hill climbing on large blocks (§4.1 tunes
-    # to 15s). The exhaustive path (≤ EXHAUSTIVE_THRESHOLD candidates) is
-    # already bounded and ignores this.
     sbcr_max_time_seconds: float = 15.0
-    # Hard budget on total fitness evaluations for hill climbing (§2.2).
     sbcr_max_iterations: int = 2000
     # Refined-block search (S27): when the marker sides over-include shared
     # context, interleave the diff3 conflict blocks and fill the winners into

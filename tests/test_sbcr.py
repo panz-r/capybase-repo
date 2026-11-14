@@ -1,19 +1,23 @@
 """Tests for SBCR: Search-Based Combination Resolution.
 
-SBCR is a *candidate generator*, not a decider. It searches order-preserving
-interleavings of a conflict's two sides for the highest-fitness combination
-(mean similarity to both parents). Its output is ALWAYS validated by the
-orchestrator before acceptance — so these unit tests pin the generator's
-behavior, and the orchestrator integration test (test_sbcr_orchestrator.py)
-proves the validation gate is the real safety mechanism.
+SBCR is a *candidate generator*, not a decider. RR55-14: the fitness is
+CONSTANT over the order-preserving interleaving space, so there is NO
+search — the resolver proposes the DETERMINISTIC union (ours' lines
+then theirs') through the fitness floor. Its output is ALWAYS validated
+by the orchestrator before acceptance — so these unit tests pin the
+generator's behavior, and the orchestrator integration test
+(test_sbcr_orchestrator.py) proves the validation gate is the real
+safety mechanism.
 
 Key contract points tested:
 1. Both-sides-add → recovers the union (the canonical combination case).
 2. One side empty → declines (degenerate; structural resolver handles it).
-3. Contradictory single-line conflict → PROPOSES a concatenation (which
-   validation will reject downstream) — documenting that SBCR proposes and
-   validation disposes.
-4. Exhaustive search is optimal for small blocks; hill climbing handles large.
+3. SBCR never fires on modification conflicts at all — the safe-by-SCOPE
+   header law (a contradictory pair is out of scope BEFORE proposing;
+   proposes-and-validation-disposes covers what scope lets through).
+4. The real laws of the deterministic resolver: the union outcome, the
+   closed-form constant fitness, constant-vs-floor acceptance, and the
+   inertness of every former search-shaping parameter.
 5. Fitness is symmetric and bounded.
 """
 
@@ -23,10 +27,8 @@ import pytest
 
 from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.sbcr import (
-    EXHAUSTIVE_THRESHOLD,
     CombinationResolution,
-    _interleaving_count,
-    _interleavings,
+    _search_blocks,
     balance,
     fitness,
     resolve_by_combination_search,
@@ -110,25 +112,6 @@ def test_balance_zero_when_one_side_empty():
 # ---------------------------------------------------------------------------
 # Search space
 # ---------------------------------------------------------------------------
-
-
-def test_interleaving_count_matches_binomial():
-    # C(m+n, m)
-    assert _interleaving_count(2, 2) == 6
-    assert _interleaving_count(3, 3) == 20
-    assert _interleaving_count(0, 5) == 1
-    assert _interleaving_count(5, 0) == 1
-    assert _interleaving_count(0, 0) == 1
-
-
-def test_interleavings_are_order_preserving():
-    ours = ["o1", "o2"]
-    theirs = ["t1"]
-    results = list(_interleavings(ours, theirs))
-    assert len(results) == _interleaving_count(2, 1) == 3
-    # In every interleaving, o1 comes before o2.
-    for cand in results:
-        assert cand.index("o1") < cand.index("o2")
 
 
 # ---------------------------------------------------------------------------
@@ -232,197 +215,154 @@ def test_high_floor_rejects_low_fitness_combinations():
 
 
 # ---------------------------------------------------------------------------
-# Exhaustive vs hill climbing
+# RR55-14 — the deterministic union: the real laws of the resolver
+# (the former exhaustive/hill/stagnation seats, rewritten per §12.14;
+# the six RR55-02/04/09 inert-fixture seats are subsumed — the laws
+# they NAMED are now the laws that run)
 # ---------------------------------------------------------------------------
 
 
-def test_small_block_uses_exhaustive_optimal(monkeypatch):
-    # 3+3 = 20 interleavings < threshold → exhaustive, so the result is the
-    # globally optimal interleaving, not a local optimum.
-    # RR47-25: the STRATEGY is witnessed now (the old asserts never
-    # named which search ran — a routing regression to hill-climbing
-    # passed).
-    import capybase.sbcr as _S
-    calls = {"exhaustive": 0, "hill": 0}
-    _ex, _hc = _S._exhaustive_best, _S._hill_climb_best
-
-    def _spy_ex(*a, **k):
-        calls["exhaustive"] += 1
-        return _ex(*a, **k)
-
-    def _spy_hc(*a, **k):
-        calls["hill"] += 1
-        return _hc(*a, **k)
-    monkeypatch.setattr(_S, "_exhaustive_best", _spy_ex)
-    monkeypatch.setattr(_S, "_hill_climb_best", _spy_hc)
+def test_rr55_14_outcome_is_the_deterministic_union():
+    """§12.14(a): the raw outcome is OURS' lines then THEIRS' — the
+    order-preserving union, both sides contiguous, at ANY size (the
+    former exhaustive branch's all-ties first-win WAS this
+    concatenation; the former hill branch returned its first random
+    draw for the same constant fitness — RR55-02/04's fixtures were
+    inert because the parameters were dead in production too)."""
+    # small (former exhaustive territory: 3+3 blocks, space 20)
     r = resolve_by_combination_search(_unit("o1\no2\no3", "t1\nt2\nt3"))
     assert r.resolved
-    assert len(r.text.splitlines()) == 6
-    assert calls["exhaustive"] >= 1 and calls["hill"] == 0, calls
-
-
-def test_large_block_uses_hill_climbing_and_returns_union(monkeypatch):
-    # 8+8 = 12870 interleavings > threshold → hill climbing. It should still
-    # find a full combination (all 16 lines) given a fixed seed.
-    # RR47-25: blank-line separated lines (ONE BLOCK EACH) — the
-    # contiguous fixture was a single block per side (space 2,
-    # EXHAUSTIVE, probed by spy: the old test never witnessed hill
-    # climbing at all).
+    assert r.text.splitlines() == ["o1", "o2", "o3", "t1", "t2", "t3"]
+    # large (former hill territory: blank-separated, space C(16,8) >
+    # the old 1024 threshold)
     ours = "\n\n".join(f"o{i}" for i in range(8))
     theirs = "\n\n".join(f"t{i}" for i in range(8))
-    # RR47-25: the strategy witnessed — hill climbing engaged,
-    # exhaustive declined by the threshold
+    r2 = resolve_by_combination_search(_unit(ours, theirs))
+    expected = [f"o{i}" for i in range(8)] + [f"t{i}" for i in range(8)]
+    assert r2.resolved
+    assert [ln for ln in r2.text.splitlines() if ln.strip()] == expected
+
+
+def test_rr55_14_fitness_is_the_closed_form_constant():
+    """§12.14(c): fitness is the closed-form constant of the side
+    lengths — every order-preserving interleaving scores identically
+    (each side's joined text is a subsequence of every interleaving,
+    so both LCS terms are the full side lengths), and the resolver's
+    REPORTED fitness is that same constant. The interleavings are
+    enumerated test-side (the production enumerator is deleted with
+    the search)."""
+    def _interleavings(ours, theirs):
+        if not ours:
+            yield list(theirs)
+            return
+        if not theirs:
+            yield list(ours)
+            return
+        head_o, *rest_o = ours
+        for rest in _interleavings(rest_o, theirs):
+            yield [head_o, *rest]
+        head_t, *rest_t = theirs
+        for rest in _interleavings(ours, rest_t):
+            yield [head_t, *rest]
+
+    from capybase.diff import char_ratio
+    for ours, theirs in (
+        (["int a = 1;", "int b = 2;", "int c = 3;"],
+         ["return a + b;", "log(c);"]),
+        (["def x():", "    return 1"], ["def y():", "    return 2", "z = 3"]),
+        (["o1", "o2", "o3", "o4"], ["t1", "t2", "t3"]),
+    ):
+        vals = {round(fitness(c, ours, theirs), 12)
+                for c in _interleavings(ours, theirs)}
+        # exactly ONE distinct value over the whole space
+        assert len(vals) == 1, vals
+        (const,) = vals
+        # ...and it IS the closed form of the side lengths
+        jo = "\n".join(ours)
+        jt = "\n".join(theirs)
+        jc = jo + "\n" + jt
+        expected = (char_ratio(jc, jo) + char_ratio(jc, jt)) / 2.0
+        assert const == pytest.approx(expected)
+        # the resolver reports the same constant
+        r = resolve_by_combination_search(_unit("\n".join(ours), "\n".join(theirs)))
+        assert r.fitness == pytest.approx(const)
+
+
+def test_rr55_14_floor_gate_is_constant_vs_floor():
+    """§12.14(d): the floor gate — the constant compared to the floor.
+    A balanced both-sides addition (~0.65) clears the production floor
+    0.6; a 1-vs-50-line skew (0.515) declines below it."""
+    balanced = resolve_by_combination_search(_unit("a = 1", "b = 2"))
+    assert balanced.resolved and balanced.fitness > 0.6
+    skew = resolve_by_combination_search(
+        _unit("x = 1;", "\n".join(f"v{i} = {i};" for i in range(50))))
+    assert not skew.resolved
+    assert "floor" in skew.skip_reason
+
+
+def test_rr55_14_search_parameters_are_inert():
+    """RR55-02/04/09 subsumed: every former search-shaping parameter
+    (seed / max_iterations / stagnation_limit / max_time) is
+    functionally decorative — the SAME text and fitness under any
+    values (the former :298/:312/:325/:392 seats were can't-fail pins
+    named for these laws because the fixtures never reached the branch
+    that read them; the laws themselves are now literally true)."""
+    ours = "\n\n".join(f"o{i}a()\no{i}b();" for i in range(7))
+    theirs = "\n\n".join(f"t{i}a()\nt{i}b();" for i in range(7))
+    results = set()
+    for kwargs in (
+        {"seed": 1}, {"seed": 2}, {"seed": 42},
+        {"max_iterations": 1}, {"max_iterations": 10 ** 9},
+        {"stagnation_limit": 1}, {"stagnation_limit": 10000},
+        {"max_time": 1e-9}, {"max_time": 15.0},
+        {"seed": 7, "max_iterations": 0, "stagnation_limit": 0,
+         "max_time": 0.0},
+    ):
+        r = resolve_by_combination_search(_unit(ours, theirs), **kwargs)
+        results.add((r.text, round(r.fitness, 12)))
+    assert len(results) == 1, results
+
+
+def test_rr55_14_one_fitness_evaluation_per_search(monkeypatch):
+    """The deletion's own witness: exactly ONE fitness evaluation runs
+    per block search regardless of budget (the former hill burned up
+    to 2000 evals / 15s to return its first random draw — RR55-09's
+    max_time seat was a can't-fail pin because the fixture never
+    reached the branch that read the budget; the budget now provably
+    does not exist)."""
     import capybase.sbcr as _S
-    calls = {"exhaustive": 0, "hill": 0}
-    _ex, _hc = _S._exhaustive_best, _S._hill_climb_best
-    monkeypatch.setattr(
-        _S, "_exhaustive_best",
-        lambda *a, **k: calls.__setitem__("exhaustive",
-                                          calls["exhaustive"] + 1)
-        or _ex(*a, **k))
-    monkeypatch.setattr(
-        _S, "_hill_climb_best",
-        lambda *a, **k: calls.__setitem__("hill", calls["hill"] + 1)
-        or _hc(*a, **k))
-    r = resolve_by_combination_search(_unit(ours, theirs), seed=12345)
-    assert r.resolved
-    # full union, counting CONTENT lines (the blank separators ride)
-    assert len([l for l in r.text.splitlines() if l.strip()]) == 16
-    assert r.fitness > 0.6
-    # RR48-14: both directions — hill engaged AND exhaustive declined
-    # by the threshold (a both-strategies routing regression passed
-    # the one-sided hill >= 1)
-    assert calls["hill"] >= 1 and calls["exhaustive"] == 0, calls
-
-
-def test_hill_climbing_is_reproducible_with_seed():
-    ours = "\n".join(f"o{i}" for i in range(8))
-    theirs = "\n".join(f"t{i}" for i in range(8))
-    r1 = resolve_by_combination_search(_unit(ours, theirs), seed=7)
-    r2 = resolve_by_combination_search(_unit(ours, theirs), seed=7)
-    assert r1.text == r2.text
-    assert r1.fitness == r2.fitness
-
-
-# ---------------------------------------------------------------------------
-# Stagnation early-exit
-# ---------------------------------------------------------------------------
-
-
-def test_stagnation_limit_still_finds_union_on_balanced_block():
-    """A reasonable stagnation limit must not hurt result quality on a balanced
-    large block — the search converges well before the limit. The full 16-line
-    union should still be found."""
-    ours = "\n".join(f"o{i}" for i in range(8))
-    theirs = "\n".join(f"t{i}" for i in range(8))
-    r = resolve_by_combination_search(
-        _unit(ours, theirs), seed=12345, stagnation_limit=64
-    )
-    assert r.resolved
-    assert len(r.text.splitlines()) == 16  # full union, no quality loss
-
-
-def test_stagnation_default_is_reproducible():
-    """The default stagnation limit is deterministic given a seed — same result
-    across runs (the early-exit is a function of fitness, which is deterministic,
-    and the seeded RNG)."""
-    ours = "\n".join(f"o{i}" for i in range(10))
-    theirs = "\n".join(f"t{i}" for i in range(10))
-    r1 = resolve_by_combination_search(_unit(ours, theirs), seed=99)
-    r2 = resolve_by_combination_search(_unit(ours, theirs), seed=99)
-    assert r1.text == r2.text
-    assert r1.fitness == r2.fitness
-
-
-def test_stagnation_bounded_by_max_iterations_too(monkeypatch):
-    """Even with a generous stagnation limit, max_iterations is still a hard
-    ceiling. A tiny budget returns a result (or declines) without hanging.
-    RR49-01: the RR48-14 monotonicity witness was VACUOUS — the
-    contiguous 8+8 fixture is ONE block per side (interleaving space
-    2 ≤ EXHAUSTIVE_THRESHOLD), so both drives took the EXHAUSTIVE
-    branch, which never reads max_iterations (probed: {hill: 0,
-    exhaustive: 2}, fit_wide == fit_tiny identically). The
-    blank-line-separated fixture reaches the HILL branch (7+7 blocks,
-    space C(14,7) = 3432 > 1024) where the budget binds, with a
-    fitness-evaluation spy keyed to it."""
-    ours = "\n".join(f"o{i}" for i in range(8))
-    theirs = "\n".join(f"t{i}" for i in range(8))
-    # max_iterations=1 → at most one evaluation; must return promptly.
-    # the HILL-branch fixture: blank lines split each side into 7
-    # blocks of 2 lines (the interleaving space exceeds the exhaustive
-    # threshold, so _search_blocks takes the budget-reading branch)
-    hill_ours = "\n\n".join(f"o{i}a()\no{i}b();" for i in range(7))
-    hill_theirs = "\n\n".join(f"t{i}a()\nt{i}b();" for i in range(7))
-    from capybase import sbcr as _sb
-    import random as _rand
     calls = {"n": 0}
-    _real_fitness = _sb.fitness
+    real = _S.fitness
 
-    def _counting_fitness(cand, o, t):
+    def _counting(cand, o, t):
         calls["n"] += 1
-        return _real_fitness(cand, o, t)
+        return real(cand, o, t)
 
-    monkeypatch.setattr(_sb, "fitness", _counting_fitness)
-    _, fit_tiny = _sb._search_blocks(
-        hill_ours.splitlines(), hill_theirs.splitlines(), floor=0.0,
-        max_iterations=1, stagnation_limit=10000, max_time=3.0,
-        rng=_rand.Random(1))
-    # the ceiling BINDS: one budget unit = exactly one fitness eval
-    # (the outer loop consumes the first eval, the inner climb's
-    # `iters < max_iterations` gate refuses to open)
-    assert calls["n"] == 1, calls["n"]
-    calls["n"] = 0
-    _, fit_wide = _sb._search_blocks(
-        hill_ours.splitlines(), hill_theirs.splitlines(), floor=0.0,
-        max_iterations=500, stagnation_limit=10000, max_time=0.3,
-        rng=_rand.Random(1))
-    # the wide budget searched far more of the same space (a ceiling
-    # regression makes these counts equal) ...
-    assert calls["n"] > 1, calls["n"]
-    # ... and on the SHARED seed the wide run's first eval is the
-    # tiny run's eval, so its best is at least the tiny one's
-    assert fit_wide >= fit_tiny, (fit_tiny, fit_wide)
+    monkeypatch.setattr(_S, "fitness", _counting)
+    for budget in (1, 500, 10 ** 9):
+        calls["n"] = 0
+        res, fit = _search_blocks(
+            [f"o{i}" for i in range(12)], [f"t{i}" for i in range(12)],
+            floor=0.0, max_iterations=budget,
+            stagnation_limit=10 ** 9, max_time=100.0)
+        assert res is not None and fit > 0.0
+        assert calls["n"] == 1, (budget, calls["n"])
+
+
+def test_rr55_14_long_sides_resolve_promptly_without_a_search():
+    """RR55-09's max_time seat, re-pinned on the real law: a 20+20
+    conflict (formerly the hill's territory) resolves in one
+    evaluation's time — there is no loop for a budget to bound."""
+    import time as _time
+    ours = "\n".join(f"o{i}" for i in range(20))
+    theirs = "\n".join(f"t{i}" for i in range(20))
+    t0 = _time.monotonic()
     r = resolve_by_combination_search(
-        _unit(ours, theirs), seed=1, max_iterations=1, stagnation_limit=10000
-    )
-    # Resolved or not, the call must terminate and return a well-formed result.
+        _unit(ours, theirs), seed=1, max_time=0.05, max_iterations=10 ** 9)
+    elapsed = _time.monotonic() - t0
+    assert r.resolved
+    assert elapsed < 0.5, elapsed  # no search ran at all
     assert isinstance(r.fitness, float)
-
-
-def test_stagnation_limit_is_tunable():
-    """The parameter threads through to the hill-climb search. A very tight
-    limit on a large block still yields a valid (non-crashing) result — the
-    early-exit never leaves the resolver in a bad state."""
-    ours = "\n".join(f"o{i}" for i in range(12))
-    theirs = "\n".join(f"t{i}" for i in range(12))
-    r = resolve_by_combination_search(
-        _unit(ours, theirs), seed=42, stagnation_limit=4
-    )
-    # With such a tight limit it may resolve or decline; either is acceptable as
-    # long as it terminates cleanly and reports an honest fitness.
-    assert isinstance(r.fitness, float)
-    if r.resolved:
-        assert r.text  # non-empty resolved text
-    # RR47-25: the BUDGET law (the old smoke had no bound check) —
-    # budget monotonicity: a generous limit's best-found fitness is
-    # never WORSE than the tight limit's on the same seed
-    from capybase.sbcr import _search_blocks
-    import random as _rand
-    _ours = [f"o{i}" for i in range(12)]
-    _theirs = [f"t{i}" for i in range(12)]
-    _, fit_tight = _search_blocks(
-        _ours, _theirs, floor=0.0, max_iterations=500,
-        stagnation_limit=4, max_time=3.0, rng=_rand.Random(42))
-    _, fit_wide = _search_blocks(
-        _ours, _theirs, floor=0.0, max_iterations=500,
-        stagnation_limit=100, max_time=3.0, rng=_rand.Random(42))
-    assert fit_wide >= fit_tight, (fit_tight, fit_wide)
-
-
-def test_exhaustive_threshold_is_sane():
-    # The threshold should keep exhaustive cost bounded (~1k candidates) while
-    # being large enough to cover typical conflict blocks without hill climbing.
-    assert 256 <= EXHAUSTIVE_THRESHOLD <= 4096
 
 
 # ---------------------------------------------------------------------------
@@ -460,12 +400,21 @@ def test_fitness_uses_character_level_gestalt():
     # Line-level ratio would be 0.0 (no line matches); char-level > 0.0.
     from capybase.sbcr import _ratio
     assert _ratio(cand, theirs) > 0.0
+    # RR55-07: the FITNESS discriminator too (the old seat never called
+    # fitness — a fitness that stopped routing through _ratio passed):
+    # identical to one parent, char-similar to the other — the mean
+    # rides the char-level ratio, not a line-level 0-or-1.
+    assert fitness(cand, cand, theirs) == pytest.approx(
+        (1.0 + _ratio(cand, theirs)) / 2.0)
+    assert fitness(cand, cand, theirs) > 0.5
 
 
-def test_hill_climb_never_drops_a_side_union():
-    # The union-constrained search must keep EVERY line from both sides in the
-    # result — char-level fitness would otherwise prefer a truncated candidate
-    # (length bias). This is the core fix for the §4.3 truncation failure mode.
+def test_the_union_never_drops_a_side():
+    """The union law (the §4.3 truncation fix; formerly
+    test_hill_climb_never_drops_a_side_union — renamed: there is no
+    hill to climb, RR55-14): the proposal keeps EVERY line from both
+    sides — structurally, under determinism (the concatenation IS the
+    union; no candidate could ever truncate)."""
     ours = "\n".join(f"o{i}" for i in range(8))
     theirs = "\n".join(f"t{i}" for i in range(8))
     for seed in (1, 42, 12345):
@@ -496,8 +445,12 @@ def test_search_produces_full_union_not_subset():
 
 
 def test_time_budget_terminates_long_search():
-    # A tiny time budget must stop the hill-climb promptly without hanging,
-    # regardless of how large the search space is. The result is well-formed.
+    """RR55-09's max_time seat, re-pinned on the real law (the old
+    flat fixture took the exhaustive branch, which never read
+    max_time — probed byte-identical outcomes at 1e-9 vs 15.0): there
+    IS no search for a budget to bound — a 20+20 conflict resolves in
+    one evaluation's time, deterministically, whatever the budget
+    says."""
     ours = "\n".join(f"o{i}" for i in range(20))
     theirs = "\n".join(f"t{i}" for i in range(20))
     import time as _time
@@ -506,8 +459,12 @@ def test_time_budget_terminates_long_search():
         _unit(ours, theirs), seed=1, max_time=0.05, max_iterations=10**9,
     )
     elapsed = _time.monotonic() - t0
-    assert elapsed < 2.0  # the 0.05s budget bounds it well under this
-    assert isinstance(r.fitness, float)
+    assert elapsed < 0.5, elapsed  # no search ran at all
+    assert r.resolved and isinstance(r.fitness, float)
+    # and the budget is inert: the same text at 1e-9 and 15.0
+    r_fast = resolve_by_combination_search(_unit(ours, theirs), max_time=1e-9)
+    r_slow = resolve_by_combination_search(_unit(ours, theirs), max_time=15.0)
+    assert r_fast.text == r_slow.text and r_fast.fitness == r_slow.fitness
 
 
 def test_skip_reason_populated_on_modification_conflict():
@@ -629,56 +586,48 @@ class TestRefinedBlockSearch:
         assert r2.skip_reason == "modification conflict (non-empty base)"
 
 
-def test_rr15_47_blocks_are_atomic_in_the_interleaving():
-    """RR15-47: _search_blocks grouped lines into blocks and immediately
-    FLATTENED them back — the search interleaved raw lines, exploding
-    the space from C(blocks) to C(lines) and letting hill-climb settle
-    at local optima that splice single lines between a control header
-    and its body (probe pre-fix, seed 1: init_c() inserted right after
-    the setup() header, splitting the block). Blocks are the search's
-    unit now; the winner flattens back to lines."""
-    import random
-    from capybase.sbcr import _group_into_blocks, _search_blocks
+def test_rr15_47_sides_stay_contiguous_in_the_union():
+    """RR15-47 (rewritten per RR55-14/§12.14): the original law — a
+    control header is never split from its body — is SUBSUMED by the
+    deterministic union: ours' lines ride contiguously, then theirs'
+    verbatim, in their original order. Nothing is ever interleaved
+    BETWEEN a header and its body because nothing is interleaved at
+    all (the old hill-climb probes split blocks across 10 seeds; the
+    old witness computed the space on LINES where the code ran on
+    BLOCKS — the stale rationale RR55-07 flagged)."""
+    from capybase.sbcr import _search_blocks
 
-    def splits(result, ours, theirs):
-        # a block is intact iff its exact tuple appears as a CONTIGUOUS
-        # window of the result (first-line anchoring misfires on
-        # repeated openers/closers like '}')
-        seq = tuple(result)
-        for b in list(_group_into_blocks(ours)) + \
-                list(_group_into_blocks(theirs)):
-            blk = tuple(b)
-            n = len(blk)
-            if not any(seq[i:i + n] == blk
-                       for i in range(len(seq) - n + 1)):
-                return True
-        return False
-
-    # 18 lines -> C(18,12)=18564 interleavings > EXHAUSTIVE_THRESHOLD,
-    # so _search_blocks rides the HILL path (pre-fix: all 10 probed
-    # seeds split a block; the small 10-line shapes take exhaustive,
-    # whose optimum happened to be block-legal)
-    ours = ["int setup(void) {", "    init_a();", "    init_b();", "}",
-            "int run(void) {", "    step_a();", "    step_b();", "}",
-            "int close(void) {", "    fin_a();", "    fin_b();", "}"]
-    theirs = ["    init_c();", "    step_c();", "    fin_c();",
-              "int extra(void) {", "    ex_a();", "}"]
-    for seed in range(10):
+    # blank-separated multi-line blocks — 8+4 blocks, interleaving
+    # space C(12,8)=495 on BLOCKS... shaped so the PARENT routed it to
+    # its hill branch (a blank-separated 7+7 shape, C(14,7)=3432 > the
+    # old 1024 threshold; the old contiguous-shape fixture grouped into
+    # 6+2 blocks, space 28 ≤ the threshold — RR55-09's lines-vs-blocks
+    # observation — and the parent's exhaustive ties returned this same
+    # concatenation, pinning nothing about the deleted hill)
+    ours = ["int setup(void) {", "    init_a();", "}", "",
+            "int run(void) {", "    step_a();", "}", "",
+            "int close(void) {", "    fin_a();", "}", "",
+            "int fourth(void) {", "    four_a();", "}"]
+    theirs = ["    init_c();", "    step_c();", "", "    fin_c();",
+              "int extra(void) {", "    ex_a();", "}", "",
+              "int fifth(void) {", "    five_a();", "}"]
+    for seed in range(3):
         r, score = _search_blocks(
             ours, theirs, floor=0.0, max_iterations=60,
-            stagnation_limit=8, max_time=2.0, rng=random.Random(seed))
+            stagnation_limit=8, max_time=2.0)
         assert r is not None
-        assert not splits(r, ours, theirs), (seed, r)
         # the union is preserved: every line of both sides survives
         assert sorted(r) == sorted(ours + theirs)
+        # and each side rides as ONE contiguous verbatim run (the
+        # stronger form of the block-atomicity law)
+        assert r == list(ours) + list(theirs), (seed, r)
 
-    # the exhaustive path is block-atomic too: a one-line theirs may
-    # land before or after a block, never inside it
+    # the one-line-theirs control: theirs' line lands after ours' whole
+    # run — never inside it
     r2, _ = _search_blocks(
         ["if (cond) {", "    do_a();", "}"], ["int standby = 1;"],
-        floor=0.0, max_iterations=10, stagnation_limit=5, max_time=2.0,
-        rng=random.Random(0))
-    assert r2.index("int standby = 1;") in (0, r2.index("}") + 1)
+        floor=0.0, max_iterations=10, stagnation_limit=5, max_time=2.0)
+    assert r2 == ["if (cond) {", "    do_a();", "}", "int standby = 1;"]
 
 
 def test_rr15_47_effective_base_takes_none_metadata():
@@ -743,75 +692,23 @@ def test_rr16_30_skeleton_fill_misalignment_declines_not_leaks():
         ["Title\n======="]) == "a\nTitle\n=======\nb\n"
 
 
-def test_rr16_28_disposition_freeze_the_block_search_is_real():
-    """RR16-28 DISPOSITIONED ALREADY-FIXED (= RR15-47, 24e6580):
-    _search_blocks runs over BLOCKS — space computed on block counts,
-    the search's unit is the block, flattening only at the end. The
-    live probe: the RR15-47 docstring names this exact repair; this
-    freeze states it under RR16-28's ID for the round's sweep."""
-    from capybase.sbcr import _search_blocks, _group_into_blocks
+def test_rr16_28_disposition_freeze_the_deterministic_union():
+    """RR16-28 DISPOSITIONED (re-frozen per RR55-14): _search_blocks
+    proposes the DETERMINISTIC union — ours' lines then theirs', one
+    fitness evaluation, the floor gate. The old freeze witnessed the
+    block-space search (RR15-47); the search is deleted and the
+    stronger law holds: each side rides as one contiguous verbatim
+    run at the production floor."""
+    from capybase.sbcr import _search_blocks
 
     ours = ["if a {", "    do_a()", "}", "if b {", "    do_b()", "}"]
     theirs = ["if c {", "    do_c()", "}"]
-    # RR47-25: the production floor — at floor=0.0 the search accepts
-    # junk winners (the freeze's old floor), and the old assert was
-    # bare MEMBERSHIP (trivially true under the union law). The
-    # RR15-47 splits() witness, canonical blocks, at this seat now.
     res, score = _search_blocks(
         ours, theirs, floor=0.6, max_iterations=50,
-        stagnation_limit=5, max_time=2.0, rng=__import__("random").Random(7))
+        stagnation_limit=5, max_time=2.0)
     assert res is not None
-
-    def _splits(result, ours_, theirs_):
-        seq = tuple(result)
-        for b in list(_group_into_blocks(ours_)) + \
-                list(_group_into_blocks(theirs_)):
-            blk = tuple(b)
-            if blk not in _windows(seq, len(blk)):
-                return True
-        return False
-
-    def _windows(seq, n):
-        return {seq[i:i + n] for i in range(len(seq) - n + 1)}
-
-    assert not _splits(res, ours, theirs), res
-
-
-def test_rr18_30_stagnation_counts_restarts_not_neighbors(monkeypatch):
-    """RR18-30 (fails pre-fix): stagnation incremented per
-    non-improving NEIGHBOR, so a first-improvement climb whose
-    next move sat deeper than the limit aborted the ENTIRE search
-    — probe pre-fix: 11 of 200 fitness evaluations consumed, zero
-    random restarts, 94% of the budget wasted. Post-fix
-    stagnation advances once per restart that peaks without
-    improving the global best."""
-    import capybase.sbcr as S
-    calls = {"n": 0}
-    real = S.fitness
-
-    def counting(cand, ours, theirs):
-        calls["n"] += 1
-        return real(cand, ours, theirs)
-
-    monkeypatch.setattr(S, "fitness", counting)
-    ours = [f"def o{i}(): pass" for i in range(12)]
-    theirs = [f"def t{i}(): pass" for i in range(12)]
-    best, fit = S._hill_climb_best(
-        ours, theirs, floor=0.0, max_iterations=200,
-        rng=__import__("random").Random(7), max_time=10.0)
-    # the budget is actually spent on climbing + restarts (pre-fix
-    # this exact scenario consumed 11 evaluations)
-    assert calls["n"] >= 40, calls["n"]
-    assert calls["n"] <= 200
-    assert best is not None and fit > 0.0
-    # and a climb still terminates: the plateau exit fires after
-    # stagnation_limit restarts fail to improve the global best
-    calls["n"] = 0
-    out = S._hill_climb_best(
-        ours, theirs, floor=0.0, max_iterations=1000,
-        rng=__import__("random").Random(7), max_time=10.0,
-        stagnation_limit=3)
-    assert out[1] > 0.0  # terminates, returns honest fitness
+    assert res == ours + theirs, res
+    assert score > 0.6
 
 
 def test_rr24_11_a_truncated_stream_is_never_a_clean_merge():
