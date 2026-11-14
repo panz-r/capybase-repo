@@ -218,13 +218,13 @@ class CombinationResolution:
     """Result of a combination-search attempt.
 
     ``text`` is the resolved block-interior (same shape as an LLM candidate's
-    ``resolved_text`` — splices identically). ``None`` means no candidate was
-    found (the search space was empty or every candidate was rejected as
-    degenerate). ``fitness`` is the candidate's mean similarity to the two
-    parents, recorded for journaling/tuning. ``skip_reason`` is a short human
-    phrase naming WHY the search declined (empty base, below floor, shrinkage
-    guard, …) so the orchestrator can journal a meaningful decline rather than
-    a silent fall-through.
+    ``resolved_text`` — splices identically). ``None`` means the resolver
+    declined to propose (out of scope or below the fitness floor). ``fitness``
+    is the proposal's mean similarity to the two parents, recorded for
+    journaling/tuning. ``skip_reason`` is a short human phrase naming WHY the
+    resolver declined (non-empty base, one side empty, replace-shaped sides,
+    below floor, …) so the orchestrator can journal a meaningful decline
+    rather than a silent fall-through.
     """
 
     text: str | None

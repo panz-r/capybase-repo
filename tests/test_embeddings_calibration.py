@@ -526,6 +526,12 @@ def test_label_noise_triggers_huber_refit():
     cal = calibrate_thresholds(_DomainFakeClient(), embeddings_model="embed")
     assert cal.fit_loss == "huber"
     assert any("Huber" in n or "noise" in n for n in cal.notes)
+    # RR55-12: the note NAMES the probe(s) — the corpus's ``label``
+    # field is read (the dataclass docstring's "a short tag for the
+    # report" is true now; the old anonymous note left it unread while
+    # the validator enforced non-emptiness on it)
+    noise_note = next(n for n in cal.notes if "noise" in n)
+    assert "probe(s)" in noise_note and "[" in noise_note, noise_note
 
 
 def test_clean_model_keeps_l2_fit():

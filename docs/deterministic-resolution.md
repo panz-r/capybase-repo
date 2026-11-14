@@ -246,55 +246,47 @@ conflict safely." The resolver tries the next rule. If none applies, it returns
 
 ---
 
-## Layer 3 — Combination search / SBCR (`sbcr.py`)
+## Layer 3 — Combination resolution / SBCR (`sbcr.py`)
 
-Search-based combination resolution: enumerates order-preserving interleavings of
-the two sides' lines to find the combination most similar to both parents. Entry
-point: `resolve_by_combination_search(unit)`.
+Combination resolution (RR55-14: DETERMINISTIC — no search): proposes the
+order-preserving union of the two sides' lines (ours' lines then theirs',
+each side contiguous). Entry point: `resolve_by_combination_search(unit)`.
 
 **Scope gate.** Fires only when the effective base is **empty** (a true addition
 conflict, not a modification). The effective base is the diff3-refined base when
 available, else `unit.base.text`. This is safe-by-scope: on a modification
-conflict, the search space would contain semantically-wrong last-wins
+conflict, the combination space would contain semantically-wrong last-wins
 concatenations, so it refuses to propose.
 
-**Search space.** All order-preserving interleavings of the two sides' line
-lists — each side's lines keep their relative order, but the two sides may merge
-arbitrarily. The count is C(m+n, m) where m and n are the side lengths.
+**The former search space.** The order-preserving interleavings of the two
+sides' line lists (C(m+n, m) of them) — deleted with the search: the fitness
+is CONSTANT over it (the Fitness function paragraph below), so the union
+proposal IS what the former all-ties enumeration returned.
 
 **Fitness function.** Mean **character-level Gestalt similarity** of the
-candidate to each parent: `2·|LCS|/(|a|+|b|)` over the joined text, computed via
-`difflib.SequenceMatcher.ratio()` on the joined strings. Character-level LCS
-(mean-aggregated) reaches median Spearman ≈0.79 to developer-chosen resolutions,
-outperforming line-level and token-level alternatives. The search is
-**constrained to full unions** (every candidate contains all lines from both
-sides): char-level mean similarity has a length bias — a shorter candidate has
-proportionally fewer non-matching chars and scores spuriously high — so the
-fitness must be a tie-breaker *over orderings of the union*, not a selector over
-subsets.
+candidate to each parent: `2·|LCS|/(|a|+|b|)` over the joined text, computed
+via the C-accelerated true-LCS `char_ratio` (RR55-14: the true-LCS upgrade is
+what made the metric CONSTANT over the interleaving space — see below).
+Character-level LCS (mean-aggregated) reaches median Spearman ≈0.79 to
+developer-chosen resolutions over metrics that do vary, outperforming
+line-level and token-level alternatives.
 
-**Search strategy:**
-- **Exhaustive** when C(m+n, m) ≤ 1024: tries every interleaving (each is a full
-  union by construction), returns the highest-fitness.
-- **Random-restart hill climbing** for larger spaces. The neighborhood is
-  **adjacent cross-side swaps**: swapping two adjacent lines that originate from
-  different sides. This preserves each side's internal order (the
-  order-preserving invariant) while exploring exactly the interleaving space,
-  keeping every candidate a full union. First-improvement move selection. Three
-  termination criteria: a hard budget (`sbcr_max_iterations`, default 2000
-  evaluations), a stagnation limit (`sbcr_stagnation_limit`, default 10
-  consecutive non-improving evaluations), and a wall-clock budget
-  (`sbcr_max_time_seconds`, default 15s).
+**Resolution strategy (RR55-14 — there is no search).** Each side's joined
+text is a SUBSEQUENCE of every order-preserving interleaving of the two sides,
+so both LCS terms are exactly the full side lengths and every candidate's
+joined length is invariant — the fitness is the same closed-form number for
+EVERY candidate. The former exhaustive branch was therefore a fixed
+ours-then-theirs concatenator (all candidates tie; first wins) and the former
+hill climb burned its whole budget to return its first random draw. The
+resolver proposes the DETERMINISTIC union — ours' lines then theirs', each
+side's internal order and contiguity preserved — in ONE fitness evaluation.
+The former search-shaping knobs (`sbcr_max_iterations`,
+`sbcr_stagnation_limit`, `sbcr_max_time_seconds`) are accepted-and-inert,
+kept for config/signature stability.
 
-**Acceptance threshold.** The best candidate must clear a fitness floor
-(`sbcr_floor`, default 0.6). Below this, the candidate is essentially one-sided
-and is rejected.
-
-**Shrinkage guard.** A candidate shorter than `sbcr_min_candidate_ratio`
-(default 0.5) of the larger side is rejected — it has dropped too much of a side
-to be a genuine combination. (This is a backstop; the union-constrained search
-already keeps every line, but the guard documents the invariant and protects
-against future neighborhood changes.)
+**Acceptance threshold.** The proposal must clear a fitness floor
+(`sbcr_floor`, default 0.6). Below this, the shape is essentially one-sided
+(one side dwarfs the other) and is rejected.
 
 **Balance routing.** Even when SBCR resolves, a balance check
 (`min(cur_lines, rep_lines) / max(...)`) decides whether to accept. If the
@@ -570,11 +562,11 @@ A minimal re-implementation of the deterministic cascade needs:
    `refactoring_aware_merge` (rename + body-modify composition), and
    `insertion_union` — these handle the majority of real-world mergeable
    conflicts.
-3. **An interleaving search** — for pure-addition conflicts, search
-   order-preserving interleavings of the **full union** by mean
-   **character-level similarity** to both parents, exhaustive for small spaces
-   and hill-climbed over adjacent cross-side swaps for large ones, with a
-   shrinkage guard and fitness floor.
+3. **A deterministic union proposal** — for pure-addition conflicts, the
+   order-preserving union of both sides (ours' lines then theirs') gated on
+   the mean **character-level similarity** floor. RR55-14: the fitness is
+   constant over the interleaving space, so no search could ever select —
+   the deterministic union IS what the former all-ties search returned.
 4. **Obligation-driven candidate repair** — after a candidate exists, diff it
    against both sides to derive the additive lines it dropped, then restore
    them mechanically: import trees by leaf, named items by name within their
