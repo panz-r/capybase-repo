@@ -16,8 +16,8 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 from capybase.conflict_model import (
-    CandidateResolution, ConflictSide, ConflictUnit, VerificationResult)
-from capybase.orchestrator import Orchestrator, UnitOutcome
+    ConflictSide, ConflictUnit, VerificationResult)
+from capybase.orchestrator import Orchestrator
 
 _SRC = Path(__file__).resolve().parent.parent / "src" / "capybase"
 
