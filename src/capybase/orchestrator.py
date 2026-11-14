@@ -1885,8 +1885,26 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         )
         if not validation.passed:
             return None  # the sibling's resolution doesn't fit this unit's context
+        # RR56-01: the pre-LLM acceptance protocol every sibling cascade arm
+        # runs (exact_reuse's own shape, L2097) — the strictness policy gates
+        # CI/unattended auto-accepts, and the attempt record lands on the
+        # RETURNED outcome (audit telemetry reads outcome.resolution_attempts).
+        if self._strictness_blocks_pre_llm(unit, cand, validation,
+                                           "step_shape_reuse"):
+            self._record_resolution_attempt(
+                UnitOutcome(unit=unit), mechanism="step_shape_reuse",
+                candidate=cand, validation=validation,
+                decision="skip", reason="strictness declined",
+            )
+            return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        self._record_resolution_attempt(
+            outcome, mechanism="step_shape_reuse",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"step shape reuse from sibling key {key}",
+        )
         return outcome
 
     def _try_step_pattern_reuse(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -1958,8 +1976,24 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         )
         if not validation.passed:
             return None
+        # RR56-01: same protocol as _try_step_shape_reuse above — the
+        # strictness gate and the attempt record on the returned outcome.
+        if self._strictness_blocks_pre_llm(unit, cand, validation,
+                                           "step_pattern_reuse"):
+            self._record_resolution_attempt(
+                UnitOutcome(unit=unit), mechanism="step_pattern_reuse",
+                candidate=cand, validation=validation,
+                decision="skip", reason="strictness declined",
+            )
+            return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        self._record_resolution_attempt(
+            outcome, mechanism="step_pattern_reuse",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"step pattern reuse from sibling key {key}",
+        )
         return outcome
 
     def _try_exact_reuse(self, unit: ConflictUnit) -> UnitOutcome | None:
@@ -2284,6 +2318,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             {"candidate_id": cand.candidate_id, "via": "structural",
              "deferred_core_resolved": core_was_resolved},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
+        )
+        # RF-957: the ACCEPT record on the returned outcome (every
+        # skip leg above records; the accept leg was the gap)
+        self._record_resolution_attempt(
+            outcome, mechanism="structural",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"structural resolve via {result.rule}"
+            + (" + deferred core" if core_was_resolved else ""),
         )
         # S29-375: the direct-emitter seam completion (the
         # counterfactual coverage note's remaining cascade
@@ -2661,6 +2704,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             validation = self.verification.verify(unit, cand)
             if validation.passed:
                 if self._strictness_blocks_pre_llm(unit, cand, validation, "source_portfolio"):
+                    # RF-957: the strictness decline records like every
+                    # sibling arm (the bare continue was invisible to
+                    # resolution-attempt consumers)
+                    self._record_resolution_attempt(
+                        UnitOutcome(unit=unit),
+                        mechanism="source_portfolio",
+                        candidate=cand, validation=validation,
+                        decision="skip", reason="strictness declined")
                     continue  # strictness declined; try next candidate
                 self.journal.emit(
                     "source_portfolio_accepted",
@@ -3506,6 +3557,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     and outcome.answer.choice
                     in question.allowed_answers()):
                 chosen = outcome.answer.choice
+                # RR56-09: both fork arms are DESTRUCTIVE (honor wipes
+                # the survivor's block, keep discards the deletion), so
+                # the seat runs the abstention guard like its sibling
+                # cap_boundary_select — a near-tie (50.1%/49.9%) or a
+                # corrupt (nan) distribution abstains to the normal
+                # cascade instead of acting on a coin flip. Unmeasured
+                # (no probabilities) keeps the choice-governs law,
+                # boundary_margin_ok's own rule.
+                from capybase.decision_seats import boundary_margin_ok
+                _fk_probs = getattr(outcome.answer, "probabilities", None)
+                if not boundary_margin_ok(_fk_probs, chosen_key=chosen):
+                    chosen = None
+                    wire_error = wire_error or "declined_margin"
             elif outcome is not None:
                 wire_error = outcome.error or "malformed_answer"
         except Exception as _fk:  # noqa: BLE001 — never break the skip
@@ -3613,8 +3677,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        # RR56-02: the ACCEPT record rides the RETURNED outcome (the
+        # throwaway appended the record to a garbage-collected object —
+        # outcome.resolution_attempts stayed empty for every audit)
         self._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="empty_side",
+            outcome, mechanism="empty_side",
             candidate=cand, validation=validation,
             decision="accept", reason=why,
         )
@@ -3694,8 +3761,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
-        self._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="docs_union",
+        self._record_resolution_attempt(  # RR56-02: the returned outcome
+            outcome, mechanism="docs_union",
             candidate=cand, validation=validation,
             decision="accept", reason="changelog union",
         )
@@ -3758,8 +3825,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
-        self._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="list_union",
+        self._record_resolution_attempt(  # RR56-02: the returned outcome
+            outcome, mechanism="list_union",
             candidate=cand, validation=validation,
             decision="accept", reason="name-list union",
         )
@@ -3982,8 +4049,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
-        self._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="generated_file_side",
+        self._record_resolution_attempt(  # RR56-02: the returned outcome
+            outcome, mechanism="generated_file_side",
             candidate=cand, validation=validation,
             decision="accept",
             reason="generated file: churn-winner side",
@@ -4173,6 +4240,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None  # strict mode declines to auto-accept; fall through to LLM
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        self._record_resolution_attempt(  # RF-957: the accept record
+            outcome, mechanism="sbcr",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"combination search resolved ({result.mode} mode)")
         self.journal.emit(
             "candidate_accepted",
             {"candidate_id": cand.candidate_id, "via": "sbcr"},
@@ -4339,10 +4411,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # Exactly one side passed → the test gate discriminated. Accept it.
         side_label, side_text, cand, validation = passed_sides[0]
         if self._strictness_blocks_pre_llm(unit, cand, validation, "test_gated"):
+            self._record_resolution_attempt(  # RF-957: the skip record
+                UnitOutcome(unit=unit), mechanism="test_gated_side",
+                candidate=cand, validation=validation,
+                decision="skip", reason="strictness declined")
             self.git.write_worktree_file(unit.path, original_bytes)
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        self._record_resolution_attempt(  # RF-957: the accept record
+            outcome, mechanism="test_gated_side",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"test gate discriminated: {side_label} side verbatim")
         self.journal.emit(
             "candidate_accepted",
             {"candidate_id": cand.candidate_id, "via": "test_gated_side",
@@ -4457,9 +4538,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation,
                                            "ordered_splice"):
+            self._record_resolution_attempt(  # RF-957: the skip record
+                UnitOutcome(unit=unit), mechanism="ordered_splice",
+                candidate=cand, validation=validation,
+                decision="skip", reason="strictness declined")
             return None  # strict mode declines to auto-accept; fall through
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        self._record_resolution_attempt(  # RF-957: the accept record
+            outcome, mechanism="ordered_splice",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"ordered splice: {' > '.join(order)} (+{len(glue)} glue)")
         self.journal.emit(
             "candidate_accepted",
             {"candidate_id": cand.candidate_id, "via": "ordered_splice",
@@ -4589,10 +4679,20 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 return None
             if self._strictness_blocks_pre_llm(
                     unit, cand, validation, "block_capture"):
+                self._record_resolution_attempt(  # RF-957: the skip record
+                    UnitOutcome(unit=unit), mechanism="block_capture",
+                    candidate=cand, validation=validation,
+                    decision="skip", reason="strictness declined")
                 return None  # strict mode declines to auto-accept
             outcome = UnitOutcome(unit=unit, validation=validation,
                                   attempts=[cand])
             outcome.accepted = cand
+            self._record_resolution_attempt(  # RF-957: the accept record
+                outcome, mechanism="block_capture",
+                candidate=cand, validation=validation,
+                decision="accept",
+                reason="block-capture homing fast path (import-bound "
+                       "public definitions, unreferenced privates)")
             self.journal.emit(
                 "candidate_accepted",
                 {"candidate_id": cand.candidate_id,
@@ -4716,9 +4816,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             )
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "block_capture"):
+            self._record_resolution_attempt(  # RF-957: the skip record
+                UnitOutcome(unit=unit), mechanism="block_capture",
+                candidate=cand, validation=validation,
+                decision="skip", reason="strictness declined")
             return None  # strict mode declines to auto-accept; fall through to LLM
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
+        self._record_resolution_attempt(  # RF-957: the accept record
+            outcome, mechanism="block_capture",
+            candidate=cand, validation=validation,
+            decision="accept",
+            reason=f"block capture: {decision}")
         self.journal.emit(
             "candidate_accepted",
             {"candidate_id": cand.candidate_id, "via": "block_capture",
@@ -9199,6 +9308,26 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _tp_val = self.verification.verify(unit, _tp_cand)
             self._journal_validation(unit, _tp_cand, _tp_val)
             if _tp_val.passed:
+                # RR56-03: the acceptance protocol every other acceptance
+                # site runs — the strictness policy gates CI/unattended
+                # auto-accepts (the re-ask may fix the targeted syntax
+                # defect by dropping a block or an obligation), and the
+                # attempt record lands on the returned outcome.
+                if self._strictness_blocks_pre_llm(
+                        unit, _tp_cand, _tp_val, "model_typed_plan"):
+                    self.journal.emit(
+                        "typed_plan_declined",
+                        {"unit_id": unit.unit_id,
+                         "reason": "strictness_declined",
+                         "family": _tp_family},
+                        step_index=self.step, path=unit.path,
+                        unit_id=unit.unit_id)
+                    self._record_resolution_attempt(
+                        UnitOutcome(unit=unit), mechanism="model_typed_plan",
+                        candidate=_tp_cand, validation=_tp_val,
+                        decision="skip", reason="strictness declined",
+                    )
+                    continue
                 self.journal.emit(
                     "typed_plan_applied",
                     {"unit_id": unit.unit_id,
@@ -9216,6 +9345,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 outcome.reason = (
                     "model typed-plan rung: the own-defect re-ask "
                     f"eliminated the {_tp_family} family")
+                self._record_resolution_attempt(
+                    outcome, mechanism="model_typed_plan",
+                    candidate=_tp_cand, validation=_tp_val,
+                    decision="accept", reason=outcome.reason,
+                )
                 return outcome
         if not _saw_any:
             self.journal.emit(
@@ -16738,6 +16872,19 @@ attach_brief_advisory(prompt, _brief, _budget)
             if (out is not None and out.ok and out.answer is not None
                     and out.answer.choice in question.allowed_answers()):
                 chosen = out.answer.choice
+                # RR56-07: taking a whole frame is DESTRUCTIVE (every
+                # line unique to the other side's commit is dropped),
+                # so the tie wire runs Seat A's abstention guard like
+                # every decision seat — a near-tie (50.1%/49.9%) or a
+                # corrupt (nan) distribution declines to the human
+                # escalation instead of executing the take on a coin
+                # flip. Unmeasured (no probabilities) keeps the
+                # choice-governs law, boundary_margin_ok's own rule.
+                from capybase.decision_seats import boundary_margin_ok
+                _sf_probs = getattr(out.answer, "probabilities", None)
+                if not boundary_margin_ok(_sf_probs, chosen_key=chosen):
+                    wire_error = "probability_margin_declined"
+                    chosen = None
             elif out is not None:
                 wire_error = out.error or "malformed_answer"
         except Exception as _sf:  # noqa: BLE001 — never break the skip
@@ -22812,21 +22959,39 @@ attach_brief_advisory(prompt, _brief, _window)
                         _rescue = None        # breaks the escalation
                     if _rescue is not None:
                         _rc, _rv = _rescue
-                        outcome.accepted = _rc
-                        outcome.validation = _rv
-                        outcome.escalated = False
-                        outcome.reason = (
-                            "exhaustion rescue: ranking-selected validated "
-                            "candidate (s30 seat A)")
-                        try:
-                            self._record_resolution_attempt(
-                                outcome,
-                                mechanism=(getattr(_rc, "provenance", "")
-                                           or "plain_llm"),
-                                candidate=_rc, validation=_rv,
-                                decision="accept", reason=outcome.reason)
-                        except Exception:  # noqa: BLE001 — recording best-effort
-                            pass
+                        # RR56-04: the exhaustion rescue accepted the
+                        # Seat A ranking winner unconditionally — the
+                        # cap-boundary caller (its own sibling seat)
+                        # gates the same ranking on the strictness
+                        # policy, and CI/unattended runs must not ship
+                        # a ranked candidate that dropped obligations.
+                        if not self._strictness_blocks_pre_llm(
+                                unit, _rc, _rv, "exhaustion_rescue"):
+                            outcome.accepted = _rc
+                            outcome.validation = _rv
+                            outcome.escalated = False
+                            outcome.reason = (
+                                "exhaustion rescue: ranking-selected validated "
+                                "candidate (s30 seat A)")
+                            try:
+                                self._record_resolution_attempt(
+                                    outcome,
+                                    mechanism=(getattr(_rc, "provenance", "")
+                                               or "plain_llm"),
+                                    candidate=_rc, validation=_rv,
+                                    decision="accept", reason=outcome.reason)
+                            except Exception:  # noqa: BLE001 — recording best-effort
+                                pass
+                        else:
+                            try:
+                                self._record_resolution_attempt(
+                                    outcome,
+                                    mechanism="exhaustion_rescue",
+                                    candidate=_rc, validation=_rv,
+                                    decision="skip",
+                                    reason="strictness declined")
+                            except Exception:  # noqa: BLE001
+                                pass
             return outcome
         finally:
             self._publish_sibling_resolutions(None)
@@ -24403,7 +24568,16 @@ attach_brief_advisory(prompt, _brief, _window)
                     if _repaired:
                         _rc = cand.model_copy(update={"resolved_text": _repaired_text})
                         _rv = self.verification.verify(unit, _rc)
-                        if _rv.passed:
+                        # RR56-04: the sibling deterministic arms (:24155,
+                        # :24330, :24510, :24825) all gate acceptance on
+                        # the strictness policy — removing a character
+                        # from a header may alter types or drop
+                        # obligations, and CI mode must not ship it
+                        # unattended.
+                        if (_rv.passed
+                                and not self._strictness_blocks_pre_llm(
+                                    unit, _rc, _rv,
+                                    "deterministic_header_repair")):
                             outcome.accepted = _rc
                             outcome.validation = _rv
                             outcome.retry_count = retry_count
@@ -25570,6 +25744,18 @@ attach_brief_advisory(prompt, _brief, _window)
                                 outcome.accepted = _np_cand
                                 outcome.escalated = False
                                 outcome.mechanism = "f1_noprogress_rescue"
+                                # RF-959: the ACCEPT record on the returned
+                                # outcome (the rescue's own journal event was
+                                # the only trace)
+                                self._record_resolution_attempt(
+                                    outcome,
+                                    mechanism="f1_noprogress_rescue",
+                                    candidate=_np_cand, validation=None,
+                                    decision="accept",
+                                    reason=(
+                                        f"F1 rescue from no-progress: "
+                                        f"{_np_f1_side} compiles cleanly"),
+                                )
                                 return outcome
 
                             # C20 follow-up: the no-progress death path of
@@ -26778,7 +26964,24 @@ attach_brief_advisory(prompt, _brief, _window)
                 # RR30-29: match the ACTUAL option ids — an abstain is
                 # the STRING NONE_OF_THE_ABOVE, which the old `is not
                 # None` recorded as an endorsement.
-                if intent_consult_decided(_ic_payload.get("choice")):
+                # RR56-08: ENACTED decisions only — the declined event
+                # also fires for a rewrite CHOICE whose take fell
+                # through (the confidence bar, an empty wholesale, a
+                # same-as-buffer), and the raw choice string survives in
+                # the payload: latching those read as an endorsement
+                # that was never made, and the stall-frame fork then
+                # declined the file's rescue forever. The honest
+                # discriminator is not the event but the enacted state:
+                # the take ACTED (wholesale_rewrite), or SystemOne
+                # genuinely ANSWERED keep (the keep choice — a real
+                # decision even though its return event is
+                # decline-shaped). A rewrite choice that did not enact
+                # latches nothing.
+                if ((_ic_payload.get("action") == "wholesale_rewrite"
+                     or _ic_payload.get("choice")
+                     == "keep_deterministic_answer")
+                        and intent_consult_decided(
+                            _ic_payload.get("choice"))):
                     _decided = getattr(self, "_intent_consult_decided",
                                        None)
                     if _decided is None:

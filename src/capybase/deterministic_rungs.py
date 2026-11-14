@@ -51,6 +51,12 @@ def _try_majority_side_rescue(
         cur_text = (getattr(getattr(unit, "current", None), "text", "") or "").strip()
         rep_text = (getattr(getattr(unit, "replayed", None), "text", "") or "").strip()
         res_text = (getattr(cand, "resolved_text", "") or "").strip()
+        # RF-960: a unit whose sides are IDENTICAL conveys no side
+        # preference — the `rep_text` arm matched it first and minted
+        # an artificial replayed vote (an identical unit + one true
+        # replayed unit read as a 2/3 supermajority)
+        if cur_text == rep_text:
+            continue
         if res_text == rep_text:
             rep_count += 1
         elif res_text == cur_text:
@@ -395,12 +401,15 @@ def _try_identical_block_dedup(
     # to guess which copy is the echo).
     if not tokens:
         return None, "no_named_symbol"
+    # RF-958: the empty-accepted guard rides FIRST (the sibling rungs'
+    # own order — the splice ran before the decline, exercising
+    # exception handling for a shape that can never repair)
+    if not accepted:
+        return None, "no_units"
     try:
         spliced = _resolved_buffer(original, accepted)
     except Exception:  # noqa: BLE001 — splice may fail on bad spans
         return None, "splice_failed"
-    if not accepted:
-        return None, "no_units"
     lines = spliced.split("\n")
     n = len(lines)
     min_block = 3
@@ -2501,7 +2510,11 @@ def _parameter_coherence_decline_reason(
         rep_d = bool(decl_re.search(unit.replayed.text or ""))
         if cur_d == rep_d:
             continue
-        if sym in (cand.resolved_text or ""):
+        # RR56-06: word boundaries — the bare substring matched short
+        # parameter names ('id' inside 'void'/'valid', 'n' inside
+        # 'int'/'return') and falsely skipped the unit
+        if _re_ic22d.search(rf"\b{_re_ic22d.escape(sym)}\b",
+                            cand.resolved_text or ""):
             return f"symbol_present_in_resolved:{unit.unit_id}"
         hit = True
     return None if hit else "no_side_declares_the_symbol"
@@ -2570,7 +2583,9 @@ def _try_parameter_coherence_repair(
             # the diagnostic needs a different fix)
             out.append((unit, cand))
             continue
-        if sym in (cand.resolved_text or ""):
+        # RR56-06: word boundaries (the decline-reason twin's own law)
+        if _re_ic22.search(rf"\b{_re_ic22.escape(sym)}\b",
+                           cand.resolved_text or ""):
             out.append((unit, cand))
             continue
         side_text = cur if cur_declares else rep

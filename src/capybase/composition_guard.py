@@ -389,6 +389,29 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
         tried.release(path)
         return (None, "intent_contradiction_declined", payload)
     if payload.get("choice") == rewrite:
+        # RR56-05: the confidence bar every destructive-take sibling
+        # enforces (add_add_consult's own seat, one screen down) — the
+        # wholesale rewrite is DESTRUCTIVE (the landed resolution and
+        # its edits are wiped), so a near-tie choice (50.1%/49.9%), a
+        # flat distribution, or a corrupt measurement (nan) must
+        # decline to the deterministic landing instead of executing
+        # the take. RR47-20's committed law: 0.60 OF THE DECISION MASS
+        # (normalize-then-compare — the chosen share of the total
+        # reported mass), finite_float-walled (nan/junk -> 0.0 -> the
+        # coin-flip decline; the probabilities are the decision
+        # model's record, not first-party).
+        _probs = payload.get("probabilities") or None
+        if _probs is not None:
+            from capybase.numeric import finite_float
+            _raw = finite_float(_probs.get(rewrite), default=0.0)
+            _total = sum(
+                finite_float(v, default=0.0)
+                for v in _probs.values())
+            _p = (_raw / _total) if _total > 0.0 else 0.0
+            if _p < _ADD_ADD_TAKE_CONFIDENCE_BAR:
+                payload["action"] = "kept_deterministic_low_confidence"
+                payload["take_probability"] = round(_p, 4)
+                return (None, "intent_contradiction_declined", payload)
         # R33-CERT (the 0143 live runs): the landed units may be a
         # take's constructed whole-file units carrying only the TAKEN
         # side — the unit construction reads None (kept live) or, worse,
