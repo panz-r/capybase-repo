@@ -13,10 +13,17 @@ filter for repair retrieval drops high-retry examples). Run before live_eval:
 
     .venv/bin/python scripts/seed_memory.py
     CAPYBASE_EMBED=1 .venv/bin/python scripts/live_eval.py
+
+RR55-22: IDEMPOTENT — re-running the recipe REPLACES the prior seed rows
+(the ``source="seed"`` manifest) instead of appending beside them (the old
+doubling: 4 → 8 → 12 across three runs, rc=0 each, crowding BM25/dense
+retrieval with duplicate shapes). Organically-grown rows (any other source)
+and torn rows (the store barrier's own jurisdiction) pass through untouched.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -40,6 +47,38 @@ def _exp(*, summary, path, language, base, current, replayed, resolved,
         retry_count=retry_count,
         region_kind=region_kind,
     )
+
+
+def _strip_prior_seeds(store_path: Path) -> int:
+    """RR55-22: drop PRIOR seed rows (``example.source == "seed"``) at
+    the LINE level, so re-running the recipe replaces the seeds
+    instead of doubling the corpus beside them. Torn rows pass
+    through byte-identical (the store's own barrier keeps judging
+    them — a seeding run must never silently "repair" a torn corpus
+    by rewriting it)."""
+    if not store_path.is_file():
+        return 0
+    kept: list[str] = []
+    dropped = 0
+    with open(store_path, encoding="utf-8") as fh:
+        for line in fh:
+            stripped = line.strip()
+            if stripped:
+                try:
+                    payload = json.loads(stripped)
+                    if (isinstance(payload, dict)
+                            and isinstance(payload.get("example"), dict)
+                            and payload["example"].get("source") == "seed"):
+                        dropped += 1
+                        continue
+                except json.JSONDecodeError:
+                    pass  # torn row — preserved verbatim below
+            kept.append(line)
+    if dropped:
+        tmp = store_path.with_suffix(store_path.suffix + ".tmp")
+        tmp.write_text("".join(kept), encoding="utf-8")
+        tmp.replace(store_path)
+    return dropped
 
 
 def main() -> int:
@@ -138,11 +177,24 @@ def main() -> int:
     ]
 
     store = ExperienceStore(store_path)
+    # RR55-22: replace prior seeds (the manifest rewrite), then append
+    dropped = _strip_prior_seeds(store_path)
     for exp in seeds:
         store.append(exp)
-    print(f"Seeded {len(seeds)} accepted resolutions → {store_path}", flush=True)
+    n_unreadable = store.count_unreadable()
+    print(f"Seeded {len(seeds)} accepted resolutions → {store_path} "
+          f"(replaced {dropped} prior seed row(s))", flush=True)
     print(f"Corpus now holds {len(store)} experience(s) "
-          f"({len(store.accepted())} accepted).", flush=True)
+          f"({len(store.accepted())} accepted, "
+          f"{n_unreadable} unreadable).", flush=True)
+    if n_unreadable:
+        # RR55-22: the operator-facing count never hid a torn row
+        # again — the store's own barrier skips them; the operator
+        # sees the drop and the exit code carries it.
+        print(f"{n_unreadable} unreadable row(s) in {store_path} — "
+              f"skipped by the store barrier, seeding succeeded; "
+              f"inspect the corpus", file=sys.stderr)
+        return 3
     return 0
 
 
