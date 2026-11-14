@@ -3384,3 +3384,189 @@ def test_rr53_08_the_leg_and_its_escapes():
     assert not sr._identifier_inconsistent(
         "w = clip(v)\nreturn emit(w)\n", "return emit(w)\n",
         "w = clip(v)\nreturn emit(w)\n", "return emit(w)\n", "python")
+
+
+# ---------------------------------------------------------------------------
+# RR55-01/03/05 — the identifier leg completed: every binding class
+# (RF-955: one fixture per class, each shape ONLY detectable via its
+# own class's extraction), the introduced-name orphan (law B), the
+# mechanical-escape deferral, and the false-decline family
+# ---------------------------------------------------------------------------
+
+_RR55_01_CLASSES = [
+    # (name, base, side-that-renames, merged, lang) — rep is derived
+    # (base + audit) so the ONLY elimination signal is the class seat
+    ("assign-ptr", "char *msg = load();\nuse(msg);\n",
+     "char *text = load();\nuse(text);\n",
+     "char *text = load();\naudit();\nuse(msg);\n", "cpp"),
+    ("assign-tuple", "a, b = parse()\nuse(b)\n",
+     "a, beta = parse()\nuse(beta)\n",
+     "a, beta = parse()\naudit()\nuse(b)\n", "python"),
+    ("assign-attr", "self.w = init()\nuse(self.w)\n",
+     "self.weight = init()\nuse(self.weight)\n",
+     "self.weight = init()\naudit()\nuse(self.w)\n", "python"),
+    ("def-param-py", "def run(x):\n    use(x)\n",
+     "def run(y):\n    use(y)\n",
+     "def run(y):\n    audit()\n    use(x)\n", "python"),
+    ("def-param-c", "int run(int x) {\n    use(x);\n    return x;\n}\n",
+     "int run(int y) {\n    use(y);\n    return x;\n}\n",
+     "int run(int y) {\n    use(y);\n    return x;\n}\n", "cpp"),
+    ("catch", "try {\n} catch (Error e) {\n    log(e);\n}\n",
+     "try {\n} catch (Error err) {\n    log(err);\n}\n",
+     "try {\n} catch (Error err) {\n    audit();\n    log(e);\n}\n", "cpp"),
+    ("for-py", "for i in items:\n    use(i)\n",
+     "for idx in items:\n    use(idx)\n",
+     "for idx in items:\naudit()\n    use(i)\n", "python"),
+    ("for-c-init", "for (int i = 0; i < n; i++) {\n    use(i);\n}\n",
+     "for (int j = 0; j < n; j++) {\n    use(j);\n}\n",
+     "for (int j = 0; j < n; j++) {\n    audit();\n    use(i);\n}\n", "cpp"),
+    ("for-c-range", "for (auto& p : pts) {\n    touch(p);\n}\n",
+     "for (auto& pt : pts) {\n    touch(pt);\n}\n",
+     "for (auto& pt : pts) {\n    audit();\n    touch(p);\n}\n", "cpp"),
+    ("with-as", "with open(p) as fh:\n    read(fh)\n",
+     "with open(p) as handle:\n    read(handle)\n",
+     "with open(p) as handle:\naudit()\n    read(fh)\n", "python"),
+    ("except-as", "try:\n    x()\nexcept ValueError as exc:\n    log(exc)\n",
+     "try:\n    x()\nexcept ValueError as err:\n    log(err)\n",
+     "try:\n    x()\nexcept ValueError as err:\naudit()\n    log(exc)\n",
+     "python"),
+    ("import-alias", "from util import helper\nuse(helper)\n",
+     "from util import helper as assist\nuse(assist)\n",
+     "from util import helper as assist\naudit()\nuse(helper)\n", "python"),
+    ("kwarg", "render(mode=1)\n",
+     "render(kind=1)\n",
+     "render(kind=1)\naudit()\nscale(mode)\n", "python"),
+]
+
+
+@pytest.mark.parametrize(
+    "name,base,renaming_side,merged,lang",
+    _RR55_01_CLASSES,
+    ids=[c[0] for c in _RR55_01_CLASSES])
+def test_rr55_01_binding_class_matrix(name, base, renaming_side, merged, lang):
+    """RF-955: the identifier leg's law is pinned on EVERY binding
+    class it claims — the RR53-08 extractor saw only `=`-targets, so a
+    rename touching a parameter, `for`/`as` clause, attribute target,
+    kwarg, or import binding shipped the orphan in an accepted merge
+    (RR55-01's coordinator probe: `use(y);` beside a surviving
+    `int run(int x)`). Each fixture's orphan is visible ONLY through
+    its own class's extraction — the assign-attr seat needs the
+    receiver-qualified pair (`self.w` referenced, `self.weight`
+    bound), and the def-param-c seat is the coordinator geometry
+    itself."""
+    import capybase.structural_resolver as sr
+    rep = base + ("audit();\n" if lang == "cpp" else "audit()\n")
+    assert sr._identifier_inconsistent(
+        base, renaming_side, rep, merged, lang), name
+
+
+def test_rr55_01_use_site_only_rename_declines_end_to_end():
+    """RR55-01's coordinator probe, end-to-end: the fate walks pick
+    per-line verbatim, so a use-site-only rename (the declaration
+    stays — the most common partial-rename shape) composed `use(y);`
+    with `y` bound nowhere, resolved=True, rule=token_disjoint. The
+    widened leg (law B: the introduced name referenced while bound
+    nowhere, with the side's use-count swap as rename evidence)
+    declines the composition at the ladder gates — the LLM sees both
+    sides."""
+    base = "int run(int x) {\n    use(x);\n    return x;\n}\n"
+    cur = "int run(int x) {\n    use(y);\n    return x;\n}\n"
+    rep = ("int run(int x) {\n    use(x);\n    int extra = read();\n"
+           "    return x;\n}\n")
+    res = resolve_structurally(_unit(base, cur, rep))
+    assert res.resolved is False and res.rule is None, (
+        f"the use-site-only rename must decline, got {res.rule!r}")
+
+
+def test_rr55_01_law_b_arms_and_escapes():
+    """Law B's two fire arms and its escapes, pinned: (a) the merge
+    DROPPED the side's own new binding (side binds m, the composition
+    references m without it); (b) the side renamed a base binding's
+    USES onto the new name (dec(x) == inc(y)) with the declaration
+    surviving; and the escapes — an external global the side merely
+    references (no binding, no swap evidence) and another receiver's
+    same-named attribute (`config.w` is not `self.w`'s orphan) stay
+    composing."""
+    import capybase.structural_resolver as sr
+    # (a) the dropped-binding arm
+    assert sr._identifier_inconsistent(
+        "int k = 1;\nuse(k);\n",
+        "int k = 1;\nint m = read();\nuse(m);\n",
+        "int k = 1;\nuse(k);\n",
+        "int k = 1;\nuse(m);\n", "cpp")
+    # escape: an external global the side only references
+    assert not sr._identifier_inconsistent(
+        "int k = 1;\nuse(k);\n",
+        "int k = 1;\nuse(k);\nuse(cfg);\n",
+        "int k = 1;\nuse(k);\n",
+        "int k = 1;\nuse(k);\nuse(cfg);\n", "cpp")
+    # escape: another receiver's same-named attribute
+    assert not sr._identifier_inconsistent(
+        "self.w = init()\nuse(self.w)\n",
+        "self.weight = init()\nuse(self.weight)\n",
+        "self.w = init()\nuse(self.w)\nconfig.w = 2\n",
+        "self.weight = init()\nconfig.w = 2\n", "python")
+
+
+def test_rr55_03_half_rename_compose_defers_to_the_identifier_leg():
+    """RR55-03: the RR53-04 escape (`not _token_seq_carried(_anchor,
+    mech_toks)`) reads the mechanical side's leftover DECLARATION as
+    intent, so the half-rename (one use renamed, the declaration kept)
+    COMPOSES at the helper — the tier's D5 probe. The fix is the
+    DELIBERATE DEFERRAL: the escape cannot distinguish a deliberate
+    non-binding leftover (`return x`) from the kept declaration (a
+    binding-aware escape would re-decline RR53-04's own uniform
+    geometry, whose kept `int x` head is a binding occurrence), so the
+    composed orphan is declined by law B at the ladder gate — pinned
+    at both levels."""
+    import capybase.structural_resolver as sr
+    base = "int run(int x) {\n    use(x);\n    use(x);\n    return x;\n}\n"
+    cur = "int run(int x) {\n    use(y);\n    use(x);\n    return x;\n}\n"
+    rep = ("int run(int x) {\n    int byte = read();\n    use(x);\n"
+           "    use(x);\n    return x;\n}\n")
+    declines: list = []
+    result = _try_mechanical_reapply_merge(
+        base, cur, rep, declines=declines, lang="cpp")
+    # the helper still composes (the escape's own law, RR53-04)...
+    assert result is not None and not any(
+        e == "mechanical_reapply_ambiguous_anchor_skipped"
+        for e, _p in declines), declines
+    # ...and the leg declines the composed orphan at the gate
+    assert sr._identifier_inconsistent(base, cur, rep, result, "cpp")
+    res = resolve_structurally(_unit(base, cur, rep))
+    assert res.resolved is False and res.rule is None, (
+        f"the half-rename compose must decline end-to-end, got {res.rule!r}")
+
+
+def test_rr55_05_false_decline_family_composes():
+    """RR55-05: the leg's false-decline family, cured — a shared name
+    the OTHER side re-binds as its own loop variable (the extended
+    extractor sees `for w in`), a builtin beside an `id`→`uid` rename
+    (call-head-only occurrences are external references, not
+    orphans), a docstring's `w = demo` line no longer mints a phantom
+    base binding (blank-first extraction), and a pure-deletion side
+    that bumped a constant is not rename-shaped (numeric literals are
+    not identifiers — the delete validators' jurisdiction stands)."""
+    import capybase.structural_resolver as sr
+    # B5: the other side's own loop variable re-binds the name
+    assert not sr._identifier_inconsistent(
+        "w = 1\nuse(w)\n",
+        "weight = 1\nuse(weight)\naudit()\n",
+        "for w in items:\n    use(w)\n",
+        "weight = 1\nfor w in items:\n    use(w)\n", "python")
+    # B6: the builtin call beside the id->uid rename
+    assert not sr._identifier_inconsistent(
+        "id = get()\nuse(id)\n",
+        "uid = get()\nuse(uid)\n",
+        "id = get()\nuse(id)\ndump(id(obj))\n",
+        "uid = get()\ndump(id(obj))\n", "python")
+    # the docstring phantom binding (raw-text bindings minted it)
+    assert not sr._identifier_inconsistent(
+        'def f():\n    """\n    w = demo\n    """\n    pass\n',
+        "def f():\n    z = 1\n",
+        'def f():\n    """\n    w = demo\n    """\n    use(w)\n',
+        "def f():\n    z = 1\n    use(w)\n", "python")
+    # numeric literals are not identifiers (the constant bump)
+    assert not sr._identifier_inconsistent(
+        "w = 1\nuse(w)\nx = 2\n", "x = 3\n",
+        "w = 1\nuse(w)\nx = 2\n", "use(w)\nx = 3\n", "python")

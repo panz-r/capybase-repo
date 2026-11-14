@@ -590,3 +590,102 @@ def test_rr52_05_version_suffix_rename_composes():
     assert r.text.count("compute_v2(x);") == 1, r.text
     assert "compute_v1" not in r.text, r.text
     assert "int extra = 1;" in r.text and "int other = 0;" in r.text, r.text
+
+
+# ---------------------------------------------------------------------------
+# RR55-20/23 — the comment-led statement block: the trailer scan and the
+# guard-forced body_indent (the carried _container_trailer residual,
+# discharged as a defect)
+# ---------------------------------------------------------------------------
+
+def test_rr55_20_comment_led_block_composes_clean():
+    """RR55-20 Mode A (coordinator-reproduced): the framing guard's
+    discriminator keyed ONLY on header==entity-body-first-line, and
+    tree-sitter EXCLUDES leading comments from entity bodies — so a
+    COMMENT-led statement block kept emit_trailer=True, and the
+    trailer scan's skip-last-line matched an INTERIOR close (the last
+    line is the last ENTITY's own close, not a container close),
+    re-emitting the trailing entity verbatim in an accepted
+    entity_disjoint merge (count('void cur_fn() {') == 2 pre-fix).
+    The widened discriminator (comment/blank-led per the per-class
+    prefix map) forces the flags off, carries the comment as
+    lead_lines, and emits flat — count == 1, the comment preserved
+    once, both sides' edits composed."""
+    from capybase.structural_resolver import _try_entity_disjoint
+    base = ("// note\nvoid fn_a() {\n    a();\n}\n"
+            "void cur_fn() {\n    b();\n}")
+    cur = ("// note\nvoid fn_a() {\n    a2();\n}\n"
+           "void cur_fn() {\n    b();\n}")
+    rep = ("// note\nvoid fn_a() {\n    a();\n}\n"
+           "void cur_fn() {\n    b3();\n}")
+    out = _try_entity_disjoint(_unit(base, cur, rep))
+    assert out is not None, "the disjoint composition must fire"
+    assert out.count("void cur_fn() {") == 1, out
+    assert out.count("// note") == 1, out  # the comment rides ONCE
+    assert "a2();" in out and "b3();" in out, out
+    # Mode B's rule-level boundary: the ONE-entity comment-led block
+    # declines (the inner-anchor re-enumeration path — identical at the
+    # parent, never the stray-brace composer); the fallback's refusal
+    # itself is pinned at the scan seat in test_rr55_20_trailer_scan_refusals.
+    base1 = "// note\nvoid cur_fn() {\n    b();\n}"
+    cur1 = "// note\nvoid cur_fn() {\n    b2();\n}"
+    rep1 = "// note\nvoid cur_fn() {\n    b3();\n}"
+    out1 = _try_entity_disjoint(_unit(base1, cur1, rep1))
+    assert out1 is None or out1.count("}") == 1, out1
+
+
+def test_rr55_20_trailer_scan_refusals():
+    """RR55-20's belt-and-suspenders, pinned at the scan seat: the
+    primary scan refuses the swallow when a merged entity's own FIRST
+    line sits inside the trailer window (Mode A's signature — a
+    genuine trailer is trailing comments/attribute + close, never an
+    entity head), and the fallback refuses the stray close when the
+    "container" is a statement block (entities at the close's own
+    column-0 indentation, the final line already re-emitted as the
+    last body's close). The genuine-trailer controls keep working:
+    the primary scan's trailing comment AND the fallback's
+    comment-recovery on a real (indented-entity) container."""
+    from capybase.structural_resolver import _container_trailer
+    # Mode A's window: the scan would match fn_a's interior close and
+    # swallow cur_fn whole — refused
+    assert _container_trailer(
+        ["hdr {", "    void fn_a() {", "        a();", "    }",
+         "    void cur_fn() {", "        b();", "    }"],
+        ["void fn_a() {\n    a();\n}",
+         "void cur_fn() {\n    b();\n}"], "cpp") == []
+    # Mode B's fallback: column-0 statement block, the last line IS
+    # the body's own close — refused (no stray brace)
+    assert _container_trailer(
+        ["// note", "void cur_fn() {", "    b();", "}"],
+        ["void cur_fn() {\n    b();\n}"], "cpp") == []
+    # genuine primary-scan trailer (real container, trailing comment)
+    assert _container_trailer(
+        ["class C {", "    void a() {", "        x();", "    }",
+         "    // trailing note", "}"],
+        ["void a() {\n    x();\n}"], "cpp") == ["    // trailing note", "}"]
+    # genuine fallback comment-recovery (renamed last entity -> scan-miss)
+    assert _container_trailer(
+        ["class C {", "    void a() {", "        x();", "    }",
+         "    // trailing note", "}"],
+        ["void b() {\n    y();\n}"], "cpp") == ["    // trailing note", "}"]
+
+
+def test_rr55_23_guard_forced_emission_is_flat():
+    """RR55-23: on the GUARDED framing path (the RR51-02/10 flags
+    forced False) body_indent still read enc line 1 — on a multi-line
+    statement block that is the statement's own continuation indent,
+    so every merged entity's first line gained stray spaces (the
+    parent shipped '    a = f(' beside '    b = h(' — 4 spaces,
+    compiles, corrupts splice alignment; the single-line RR51-02 pin
+    fixture hid it). Guard-forced emission is FLAT now, like the
+    bare-function/field paths."""
+    from capybase.structural_resolver import _try_refactoring_aware_merge
+    base = "a = f(\n    arg0);\nb = g(\n    argument_value);"
+    cur = "a = f(\n    arg0);\nb = h(\n    argument_value); "
+    rep = "a = f(\n    arg0);\nb = g( \n    argument_value_v2);"
+    out = _try_refactoring_aware_merge(_unit(base, cur, rep))
+    assert out is not None, out
+    assert out.splitlines()[0] == "a = f(", out  # no stray indent
+    assert "\n    b = h(" not in out, out
+    # both sides' edits composed under the flat emission
+    assert "b = h(" in out and "argument_value_v2" in out, out

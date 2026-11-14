@@ -1887,55 +1887,282 @@ def _comment_line_prefixes(lang: str | None) -> tuple:
     return ("//", "/*", "*/", "* ")
 
 
-_ASSIGN_TARGET_RE = re.compile(
-    r"(?m)^[ \t]*(?:[A-Za-z_]\w*[ \t]+)?([A-Za-z_]\w*)[ \t]*=[^=]")
+# RR55-01/RF-955: the binding-class extractor behind the identifier
+# leg. The RR53-08 extractor saw ONLY `=`-assignment targets — the
+# coordinator's use-site-only rename (`use(y);` with `int run(int x)`
+# staying) shipped `y` bound NOWHERE in an accepted merge because no
+# `=`-target ever named the parameter. The class list (RF-955: one
+# pin fixture per class, the law-removed probe run per class):
+#
+#   1. assignment targets — C type/pointer prefixes (``unsigned
+#      long x =``, ``char *msg =``), tuple-unpack LHS (``a, b =``),
+#      attribute targets (``self.w =`` — the dotted chain binds its
+#      LAST name), and C multi-declarator tails (``int x = 1, y = 2;``)
+#   2. def/fn-head names and parameters — python ``def f(a, b=1)`` /
+#      C-family ``ret name(type a, char *b) {`` heads and ``catch``
+#      clauses (the shape regexes run language-agnostically; a head
+#      needs a NAME before the parens, so calls never match)
+#   3. for-targets — python ``for x, y in``, C init assignments
+#      (``for (int i = 0;``) and range-fors (``for (auto& p : xs)``)
+#   4. ``with``/``except``-``as`` clauses (python)
+#   5. imports — ``import m`` (the first component), ``from m import
+#      x, y as z`` (each bound name/alias)
+#   6. kwarg/default names — the ``(name=`` / ``, name=`` shapes
+#      (call kwargs and def defaults; a kwarg is a loose "binding" —
+#      the leg's algebra needs NAME-SLOT visibility, not scope truth:
+#      a kwarg rename or a ``self.w`` rename must show in the
+#      base/side/merged binding sets symmetrically or the half-rename
+#      composes unseen)
+#
+# The honest boundaries: C constructor heads (no return type) and
+# subscript targets (``x[i] =`` requires x already bound) are not
+# extracted; single-identifier C param segments are treated as
+# unnamed types. All extraction runs on STRING/COMMENT-BLANKED text
+# (RR55-05: the old raw-text bindings let a ``w = demo`` docstring
+# line mint a phantom base binding and false-decline a legit merge).
+_RE_ASSIGN_LHS = re.compile(
+    r"(?m)^[ \t]*(?:[A-Za-z_]\w*[ \t*]+)*"  # C type/pointer prefix(es)
+    r"((?:[A-Za-z_]\w*[ \t]*\.[ \t]*)*[A-Za-z_]\w*"  # dotted chains
+    r"(?:[ \t]*,[ \t]*"
+    r"(?:[A-Za-z_]\w*[ \t]*\.[ \t]*)*[A-Za-z_]\w*)*)"  # tuple LHS
+    r"[ \t]*=[^=]")
+_RE_DECL_MORE = re.compile(
+    r",[ \t]*(?:[A-Za-z_]\w*[ \t*]+)*([A-Za-z_]\w*)[ \t]*=[^=]")
+_RE_PY_DEF = re.compile(
+    r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]+([A-Za-z_]\w*)[ \t]*\(([^)]*)\)")
+_RE_C_HEAD = re.compile(
+    # the return type must be NON-KEYWORD words — a ``return use(x);``
+    # line would otherwise mint phantom fn/param bindings
+    r"(?m)^[ \t]*((?:(?!return\b|if\b|while\b|switch\b|else\b|case\b|do\b"
+    r"|for\b|throw\b|assert\b|sizeof\b)[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*"
+    r"[ \t*]+)+)"
+    r"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)[ \t]*\(([^)]*)\)[ \t;{]*")
+_RE_CATCH = re.compile(r"(?m)^[ \t]*\}?[ \t]*catch[ \t]*\(([^)]*)\)")
+_RE_PY_FOR = re.compile(
+    r"(?m)^[ \t]*for[ \t]+"
+    r"([A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)*)[ \t]+in[ \t]")
+_RE_C_FOR_INIT = re.compile(
+    r"\bfor[ \t]*\([ \t]*(?:[A-Za-z_]\w*[ \t*]+)*([A-Za-z_]\w*)[ \t]*=[^=]")
+_RE_C_FOR_RANGE = re.compile(
+    r"\bfor[ \t]*\([ \t]*(?:[A-Za-z_]\w*[ \t*&]+)*([A-Za-z_]\w*)[ \t]*:")
+_RE_WITH_AS = re.compile(
+    r"(?m)^[ \t]*with\b[^\n]*\bas[ \t]+([A-Za-z_]\w*)")
+_RE_EXCEPT_AS = re.compile(
+    r"(?m)^[ \t]*except\b[^\n]*\bas[ \t]+([A-Za-z_]\w*)")
+_RE_IMPORT_PLAIN = re.compile(r"(?m)^[ \t]*import[ \t]+([A-Za-z_]\w*)")
+_RE_IMPORT_FROM = re.compile(
+    r"(?m)^[ \t]*from[ \t][\w.]+[ \t]+import[ \t]+([^\n]+)")
+_RE_KWARG = re.compile(r"(?:\(|,)[ \t]*([A-Za-z_]\w*)[ \t]*=(?!=)")
+
+# The free-name escapes for the leg's set algebra: keywords can never
+# be orphaned references, and a BUILTIN whose merged occurrences are
+# all call heads (``id(obj)`` beside an ``id``→``uid`` rename —
+# RR55-05 B6) is an external function reference, not a free variable.
+_LEG_KEYWORD_ESCAPE = frozenset({
+    "False", "None", "True", "and", "as", "assert", "async", "await",
+    "break", "case", "class", "continue", "def", "del", "elif", "else",
+    "except", "finally", "for", "from", "global", "if", "import", "in",
+    "is", "lambda", "match", "nonlocal", "not", "or", "pass", "raise",
+    "return", "try", "while", "with", "yield",
+    "auto", "bool", "break", "case", "catch", "char", "const",
+    "constexpr", "continue", "default", "delete", "do", "double",
+    "enum", "extern", "false", "final", "float", "friend", "goto",
+    "inline", "int", "long", "mutable", "namespace", "new", "nullptr",
+    "NULL", "operator", "override", "private", "protected", "public",
+    "register", "short", "signed", "sizeof", "static", "struct",
+    "switch", "template", "this", "throw", "throws", "true", "try",
+    "typedef", "typename", "union", "unsigned", "using", "virtual",
+    "void", "volatile", "TRUE", "FALSE", "boolean", "string", "number",
+    "any", "never", "unknown", "let", "var", "fn", "func", "function",
+    "impl", "pub", "mut", "crate", "self", "Self", "super",
+})
+_LEG_BUILTIN_ESCAPE = frozenset({
+    "abs", "all", "any", "ascii", "bin", "bool", "bytes", "callable",
+    "chr", "classmethod", "complex", "dict", "dir", "divmod", "enumerate",
+    "eval", "filter", "float", "format", "frozenset", "getattr",
+    "hasattr", "hash", "hex", "id", "input", "int", "isinstance",
+    "issubclass", "iter", "len", "list", "map", "max", "min", "next",
+    "object", "oct", "open", "ord", "pow", "print", "range", "repr",
+    "reversed", "round", "set", "setattr", "slice", "sorted",
+    "staticmethod", "str", "sum", "super", "tuple", "type", "vars",
+    "zip", "malloc", "calloc", "realloc", "free", "exit", "abort",
+    "printf", "fprintf", "sprintf", "snprintf", "memcpy", "memmove",
+    "memset", "strcpy", "strncpy", "strlen", "strcmp", "strncmp",
+    "assert", "fopen", "fclose", "fread", "fwrite",
+})
+
+
+def _binding_names(blanked: str) -> set:
+    """Every binding name the text establishes, per the class list in
+    the RR55-01/RF-955 block above. Input MUST already be string- and
+    comment-blanked (blank-first — RR55-05's phantom-binding law)."""
+    names: set = set()
+    for m in _RE_ASSIGN_LHS.finditer(blanked):
+        for seg in m.group(1).split(","):
+            ids = re.findall(r"[A-Za-z_]\w*", seg)
+            if ids:
+                names.add(ids[-1])  # dotted chains bind the LAST name
+        line_end = blanked.find("\n", m.end())
+        tail = blanked[m.end():line_end if line_end != -1 else len(blanked)]
+        names.update(_RE_DECL_MORE.findall(tail))
+    for m in _RE_PY_DEF.finditer(blanked):
+        names.add(m.group(1))
+        for seg in m.group(2).split(","):
+            ids = re.findall(r"[A-Za-z_]\w*", seg)
+            if ids:
+                names.add(ids[0])  # python: the first id (skips */**)
+    for m in _RE_C_HEAD.finditer(blanked):
+        names.add(m.group(2))
+        for seg in m.group(3).split(","):
+            ids = re.findall(r"[A-Za-z_]\w*", seg)
+            # C-family: type + name — bind the LAST id; single-id
+            # segments are unnamed types (``void``), never names
+            if len(ids) >= 2:
+                names.add(ids[-1])
+    for m in _RE_CATCH.finditer(blanked):
+        ids = re.findall(r"[A-Za-z_]\w*", m.group(1))
+        if len(ids) >= 2:
+            names.add(ids[-1])
+    for m in _RE_PY_FOR.finditer(blanked):
+        names.update(x for x in re.findall(r"[A-Za-z_]\w*", m.group(1)))
+    names.update(_RE_C_FOR_INIT.findall(blanked))
+    names.update(_RE_C_FOR_RANGE.findall(blanked))
+    names.update(_RE_WITH_AS.findall(blanked))
+    names.update(_RE_EXCEPT_AS.findall(blanked))
+    names.update(_RE_IMPORT_PLAIN.findall(blanked))
+    for m in _RE_IMPORT_FROM.finditer(blanked):
+        for seg in m.group(1).split(","):
+            tail = seg.split(" as ", 1)
+            ids = re.findall(r"[A-Za-z_]\w*", tail[1] if len(tail) > 1 else seg)
+            if ids:
+                names.add(ids[0])
+    names.update(_RE_KWARG.findall(blanked))
+    return names
+
+
+_ATTR_ACCESS = re.compile(r"(?:->|::|\.)[ \t]*[A-Za-z_]\w*")
 
 
 def _identifier_inconsistent(
     base: str, current: str, replayed: str, merged: str,
     lang: "str | None" = None,
 ) -> bool:
-    """RR53-08: does the composed text reference a name one side
-    RENAMED AWAY while the other side's lines were picked?
+    """RR53-08 + RR55-01/05 (RF-955): does the composed text orphan an
+    identifier — a name one side RENAMED AWAY (law A) or a name a side
+    INTRODUCED that the composition references while binding it
+    nowhere (law B)?
 
     The fate walks pick per-line verbatim; when the sides' identifier
     deltas land on differently-attributed lines, the composition can
     carry both names for one entity with at least one unbound (probed:
     ``return send(w)`` beside ``weight = clip(v)`` — ``w`` bound
     nowhere, py_compile green, zero model involvement, a fully
-    certified merge). The leg: for each side that ELIMINATED base
-    names while INTRODUCING new ones (rename-shaped — pure deletions
-    belong to the delete validators), any eliminated name still
-    referenced in the merged text and not RE-BOUND there is an
-    orphaned reference — the composition declines (the LLM sees both
-    sides). Strings and comments are blanked before the set algebra
-    (the _token_set law); assignment targets approximate bindings.
+    certified merge). Two laws:
+
+    A (RR53-08, widened to every binding class): for each side that
+    ELIMINATED base BINDINGS while INTRODUCING new names
+    (rename-shaped — pure deletions belong to the delete validators),
+    any eliminated name still referenced in the merged text and not
+    RE-BOUND there is an orphaned reference. The elimination is at
+    the binding level (a side may rename the binding while still
+    USING the old name at lines it left), and the binding extractor
+    enumerates every class — the =-only extractor shipped the
+    use-site-only rename (``use(y);`` beside ``int run(int x)``,
+    RR55-01's coordinator probe).
+
+    B (RR55-01): a side-introduced name referenced in the merged text
+    and bound nowhere there, when the side's own text shows either the
+    binding (the merge dropped it) or a use-count swap with a base
+    binding (``dec(x) == inc(n)`` — the side renamed a base binding's
+    uses; the declaration surviving beside the renamed use is the
+    half-rename). The swap-evidence gate is what separates a true
+    orphan from an external global/function: a call-head-only
+    occurrence (``send(w)`` — RR53-08's own fixture treats it as
+    externally defined) and the builtin escapes keep legitimate
+    merges composing.
+
+    Strings and comments are blanked before the algebra; attribute
+    and scoped accesses (``.y``, ``->y``, ``::y``) are not free-name
+    references but receiver-qualified pairs (``self.w``) still witness
+    an attribute rename's residue; numeric literals are not
+    identifiers (RR55-05: a constant bump must not fake
+    rename-shapedness).
     """
+    from collections import Counter
     from capybase.adapters.structural import (
         _blank_text_strings, _blank_comments)
 
-    def _ids(t: str) -> set:
-        b = _blank_comments(_blank_text_strings(t or ""), lang)
-        return set(re.findall(r"\w+", b))
+    def _blank(t: str) -> str:
+        return _blank_comments(_blank_text_strings(t or ""), lang)
 
-    base_ids = _ids(base)
-    merged_ids = _ids(merged)
-    if not base_ids or not merged_ids:
+    def _ids(b: str) -> set:
+        return set(re.findall(r"[A-Za-z_]\w*", _ATTR_ACCESS.sub(" ", b)))
+
+    def _counts(b: str) -> Counter:
+        return Counter(re.findall(r"[A-Za-z_]\w*", _ATTR_ACCESS.sub(" ", b)))
+
+    def _attr_pairs(b: str) -> set:
+        return {(m.group(1), m.group(2)) for m in re.finditer(
+            r"([A-Za-z_]\w*)[ \t]*(?=(?:->|::|\.)[ \t]*([A-Za-z_]\w*))", b)}
+
+    base_b = _blank(base)
+    merged_b = _blank(merged)
+    base_ids = _ids(base_b)
+    if not base_ids or not _ids(merged_b):
         return False
-    # The elimination is at the BINDING level: a side may rename the
-    # binding (`w = clip(v)` -> `weight = clip(v)`) while still USING
-    # the old name at lines it left unchanged (the coordinator's
-    # geometry leaves `return emit(w)` in the renaming side itself) —
-    # whole-token absence misses that; the binding-target set sees it.
-    base_bindings = set(_ASSIGN_TARGET_RE.findall(base))
-    merged_bindings = set(_ASSIGN_TARGET_RE.findall(merged))
+    base_counts = _counts(base_b)
+    base_bindings = _binding_names(base_b)
+    merged_bindings = _binding_names(merged_b)
+    merged_free = _ATTR_ACCESS.sub(" ", merged_b)
+    merged_pairs = _attr_pairs(merged_b)
+
+    def _orphaned_ref(n: str, own_pairs: set) -> bool:
+        """Is n still REFERENCED in the merged text in a position that
+        an orphaned name occupies — a FREE occurrence that is not a
+        call head (``use(n)`` — the argument/variable positions), or a
+        receiver-qualified attribute access (``recv.n`` / ``recv->n``)
+        that the text's own side also had (the rename's residue on the
+        SAME receiver — ``config.w`` is another object's field, never
+        ``self.w``'s orphan)? Call-head-only occurrences (``id(obj)``,
+        ``send(w)``) are external function references, not orphans —
+        RR55-05 B6's escape, generalized: builtin or not."""
+        for m in re.finditer(rf"\b{re.escape(n)}\b", merged_free):
+            if merged_free[m.end():m.end() + 4].lstrip()[:1] != "(":
+                return True
+        return any(p[1] == n and p in own_pairs for p in merged_pairs)
+
     for side in (current, replayed):
-        side_ids = _ids(side)
-        gone = base_bindings - set(_ASSIGN_TARGET_RE.findall(side))
-        if not gone or not (side_ids - base_ids):
-            continue  # not rename-shaped — pure deletions are other laws'
-        if (gone & merged_ids) - merged_bindings:
-            return True
+        side_b = _blank(side)
+        side_ids = _ids(side_b)
+        side_counts = _counts(side_b)
+        side_bindings = _binding_names(side_b)
+        gone = base_bindings - side_bindings
+        # a pure ATTRIBUTE rename introduces nothing in free ids (the
+        # new name lives only as ``recv.weight``) — the attr names
+        # carry the introduction
+        side_attr_names = {p[1] for p in _attr_pairs(side_b)}
+        base_attr_names = {p[1] for p in _attr_pairs(base_b)}
+        introduced = {
+            n for n in ((side_ids - base_ids)
+                        | (side_attr_names - base_attr_names))
+            if n not in _LEG_KEYWORD_ESCAPE and n not in _LEG_BUILTIN_ESCAPE}
+        if gone and introduced:
+            # Law A: the renamed-away binding still referenced, never
+            # re-bound.
+            for n in gone:
+                if n not in merged_bindings and _orphaned_ref(
+                        n, _attr_pairs(base_b)):
+                    return True
+        # Law B: the introduced-name orphan.
+        for n in introduced:
+            if n in merged_bindings or not _orphaned_ref(
+                    n, _attr_pairs(side_b)):
+                continue
+            if n in side_bindings:
+                return True  # the merge dropped the side's own binding
+            if any(base_counts[b] - side_counts.get(b, 0) == side_counts[n]
+                   for b in base_bindings):
+                return True  # a base binding's uses renamed onto n
     return False
 
 
@@ -2129,6 +2356,16 @@ def _try_mechanical_reapply_merge(
         # occurrences that exist ONLY in the rewrite's new content
         # (make_column's `column->get_ref()` beside the renamed
         # declaration) are the reference-breaking hazard.
+        # RR55-03: the escape cannot tell a deliberate non-binding
+        # leftover (`return x`) from the DECLARATION the mechanical
+        # side kept beside a renamed use (`use(y);` with `int x`
+        # staying) — that half-rename composes HERE (an orphaned y),
+        # and the identifier leg's law B declines it at the ladder
+        # gates (both token_disjoint and this rule's result pass
+        # through `_identifier_inconsistent` before acceptance): the
+        # deliberate deferral, not a binding-aware escape — the
+        # binding-aware form would re-decline RR53-04's own uniform
+        # geometry (its kept `int x` head IS a binding occurrence).
         _anchor = bt[i1:i2]
         _span = i2 - i1
         _outside = any(
@@ -4928,6 +5165,29 @@ class _EntityMergeCtx:
     rep_removed: set
     emit_header: bool
     emit_trailer: bool
+    # RR55-20: the guard-forced seats carry the leading non-entity
+    # lines (a comment/blank run tree-sitter excludes from every
+    # entity body — flat emission alone would silently drop the
+    # comment, the :5645 preservation rationale) and the flat-emission
+    # law (RR55-23: body_indent reads enc line 1, which on a
+    # multi-line statement block is the statement's own continuation
+    # indent — prepending it to every merged entity's first line
+    # corrupts the splice).
+    lead_lines: tuple = ()
+    flat_bodies: bool = False
+
+
+def _first_entity_lead_end(enc_lines: list, lang: "str | None") -> int:
+    """RR55-20: the index where the leading non-entity run ends — the
+    run of blank/comment lines tree-sitter excludes from every entity
+    body (the run the flat rebuild preserves as ``lead_lines``). Zero
+    when the text opens on real content."""
+    prefixes = _comment_line_prefixes(lang)
+    for i, ln in enumerate(enc_lines):
+        if not ln.strip() or ln.lstrip().startswith(prefixes):
+            continue
+        return i
+    return len(enc_lines)
 
 
 def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
@@ -5015,6 +5275,8 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         _replaced_lines
     emit_trailer = bool(_close_line) and _close_line in \
         _replaced_lines
+    flat_bodies = False
+    lead_lines: tuple = ()
 
     base_ents = structural.enumerate_entities(_base_text, lang)
     cur_ents = structural.enumerate_entities(_cur_text, lang)
@@ -5101,6 +5363,27 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         ):
             emit_header = False
             emit_trailer = False
+            flat_bodies = True
+        elif (not _header_line.strip()
+              or _header_line.lstrip().startswith(
+                  _comment_line_prefixes(lang))):
+            # RR55-20: a COMMENT-led or blank-led first line is not
+            # container framing either — tree-sitter EXCLUDES leading
+            # comments from entity bodies, so the header==body-first
+            # discriminator above never fires for them and the trailer
+            # machinery treated the last ENTITY's own close as the
+            # container close: the skip-last-line scan matched an
+            # INTERIOR close and re-emitted the trailing entity
+            # verbatim (Mode A, coordinator-reproduced:
+            # count('void cur_fn() {') == 2 in an accepted
+            # entity_disjoint merge) or the fallback appended a stray
+            # unbalanced `}` past the unit gate (Mode B). The leading
+            # non-entity lines are preserved as lead_lines.
+            emit_header = False
+            emit_trailer = False
+            flat_bodies = True
+            lead_lines = tuple(_enc_lines[:_first_entity_lead_end(
+                _enc_lines, lang)]) if _enc_lines else ()
 
     return _EntityMergeCtx(
         enc_text=enc_text,
@@ -5118,6 +5401,8 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         rep_removed=rep_removed,
         emit_header=emit_header,
         emit_trailer=emit_trailer,
+        lead_lines=lead_lines,
+        flat_bodies=flat_bodies,
     )
 
 
@@ -5368,7 +5653,8 @@ def _try_entity_disjoint(unit: ConflictUnit,
     # itself only when it sat in the REPLACED region (RR-N-22).
     merged = _rebuild_container(
         enc_text, [e.body for e in merged_ids], lang,
-        emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer)
+        emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer,
+        lead_lines=ctx.lead_lines, flat_bodies=ctx.flat_bodies)
     if merged is not None:
         _deletion_census(declines, deleted_by_both, "entity_disjoint")
     return merged
@@ -5598,7 +5884,8 @@ def _try_refactoring_aware_merge(unit: ConflictUnit,
     # (the same emission law as entity_disjoint — shared ctx flags).
     merged = _rebuild_container(
         enc_text, [e.body for e in merged_ids], lang,
-        emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer)
+        emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer,
+        lead_lines=ctx.lead_lines, flat_bodies=ctx.flat_bodies)
     if merged is not None:
         _deletion_census(declines, _m_deleted_both, "refactoring_aware_merge")
     return merged
@@ -5628,6 +5915,7 @@ def _inner_anchor(enclosing_text: str) -> tuple[int, int] | None:
 def _rebuild_container(
     enclosing_text: str, entity_bodies: list[str], language: str,
     *, emit_header: bool = True, emit_trailer: bool = True,
+    lead_lines: tuple = (), flat_bodies: bool = False,
 ) -> str | None:
     """Rebuild a container's text from its framing + the merged entity bodies.
 
@@ -5680,6 +5968,19 @@ def _rebuild_container(
     # the field definition. Emit flat like the bare-function case.
     if _first_real_keyword(enc_lines[0]) in _FIELD_DECL_KEYWORDS:
         return "\n\n".join(entity_bodies) if entity_bodies else ""
+    # RR55-20/23: the GUARD-FORCED seats (statement blocks — the first
+    # line is an entity body's own first line, or a comment/blank run
+    # tree-sitter excludes from every body) emit FLAT like the
+    # bare-function/field paths above: body_indent reads enc line 1,
+    # which on a multi-line statement block is the statement's own
+    # continuation indent, and prepending it to every merged entity's
+    # first line corrupts the splice (RR55-23, probed: 4 stray
+    # spaces). lead_lines (the preserved comment/blank run) ride at
+    # the top verbatim — dropping them is silent data loss.
+    if flat_bodies:
+        parts = [ln for ln in lead_lines]
+        parts.extend(entity_bodies)
+        return "\n".join(parts) if parts else ""
     # The body indent is the leading whitespace of the first body line (the
     # convention under which the container's entities nest). tree-sitter's entity
     # body slice EXCLUDES this leading indent on the def/header line but KEEPS
@@ -5747,11 +6048,27 @@ def _container_trailer(
         for body in entity_bodies
     }
     needles.discard("")
+    # RR55-20 Mode A (belt-and-suspenders): the scan below assumed the
+    # last line is a CONTAINER close; on a statement block it is the
+    # last ENTITY's own close, so the scan matched an INTERIOR close
+    # and the "trailer" window swallowed the trailing entity whole. A
+    # genuine trailer window (between the last entity and the close)
+    # can never contain a merged entity's own FIRST line — refuse the
+    # swallow when one does.
+    firsts = {
+        next((ln for ln in body.split("\n") if ln.strip()), "").strip()
+        for body in entity_bodies
+    }
+    firsts.discard("")
     end_idx = -1
     for idx in range(len(enc_lines) - 2, 0, -1):  # skip the closing brace line
         if enc_lines[idx].strip() in needles:
             end_idx = idx
             break
+    if end_idx >= 0 and any(
+            ln.strip() in firsts
+            for ln in enc_lines[end_idx + 1:len(enc_lines) - 1]):
+        return []  # the window swallows an entity — not a trailer
     if end_idx < 0:
         # The merged last entity's last line isn't in the base enclosing text —
         # the last base entity was renamed/replaced. Falling back to just ``[last]``
@@ -5775,6 +6092,20 @@ def _container_trailer(
                 trailer_start = idx
                 continue
             break  # hit the last entity's content; stop
+        # RR55-20 Mode B: the fallback's ``[close]`` is a STRAY brace
+        # when the "container" is a statement block — its entities sit
+        # at the close's own indentation (column 0) and the final line
+        # IS the last entity's close, already re-emitted in the merged
+        # bodies. A real container nests its entities (a nonzero
+        # body_indent); at column 0 with the last line matching a
+        # body's own close there is no trailer to emit.
+        _indent = ""
+        for _ln in enc_lines[1:]:
+            if _ln.strip():
+                _indent = _ln[: len(_ln) - len(_ln.lstrip(" \t"))]
+                break
+        if not _indent and last.strip() in needles:
+            return []
         return enc_lines[trailer_start:]
     # Trailer = everything after the last base entity's last line, through close.
     return enc_lines[end_idx + 1:]
