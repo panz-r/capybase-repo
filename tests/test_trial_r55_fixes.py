@@ -366,13 +366,53 @@ for _i, _t in ((1, 11), (5, 55), (9, 99), (13, 131), (17, 177)):
         f"line{_i} = {_i}", f"line{_i} = {_t}  # current's work")
 
 
-def _wf_unit():
-    s = lambda t: ConflictSide(label="BASE", text=t)
-    return ConflictUnit(
-        session_id="s", step_index=0, path="m.py", unit_id="m.py:1:0",
-        language="python", base=s(_MERGE_SIDES_BASE),
-        current=s(_MERGE_CUR), replayed=s(_MERGE_REP),
-        original_worktree_text=_MERGE_SIDES_BASE)
+# the v2 REGION protocol: a marker-bearing original with TWO marker
+# blocks; each unit carries its arm texts + its block's line span
+_MARKER_ORIG = (
+    "header()\n"
+    "<<<<<<< A\n"
+    "line1 = 11  # current's work\n"
+    "line5 = 55  # current's work\n"
+    "=======\n"
+    "line3 = 33  # replayed's work\n"
+    "line7 = 77  # replayed's work\n"
+    ">>>>>>> B\n"
+    "middle()\n"
+    "<<<<<<< A\n"
+    "line9 = 99  # current's work\n"
+    "=======\n"
+    "line12 = 121  # replayed's work\n"
+    ">>>>>>> B\n"
+    "footer()\n")
+_U1_ARMS = ("line1 = 0\nline3 = 0\nline5 = 0\nline7 = 0\n",
+            "line1 = 11  # current's work\nline5 = 55  # current's work\n",
+            "line3 = 33  # replayed's work\nline7 = 77  # replayed's work\n")
+_U2_ARMS = ("line9 = 0\nline12 = 0\n",
+            "line9 = 99  # current's work\n",
+            "line12 = 121  # replayed's work\n")
+_U1_WOVEN = ("line1 = 11  # current's work\n"
+             "line3 = 33  # replayed's work\n"
+             "line5 = 55  # current's work\n"
+             "line7 = 77  # replayed's work\n")
+_U2_WOVEN = ("line9 = 99  # current's work\n"
+             "line12 = 121  # replayed's work\n")
+
+
+def _wf_units():
+    s = lambda label, t: ConflictSide(label=label, text=t)
+    u1 = ConflictUnit(
+        session_id="s", step_index=1, path="m.py", unit_id="m.py:1:0",
+        language="python", base=s("BASE", _U1_ARMS[0]),
+        current=s("CURRENT_UPSTREAM_SIDE", _U1_ARMS[1]),
+        replayed=s("REPLAYED_COMMIT_SIDE", _U1_ARMS[2]),
+        original_worktree_text=_MARKER_ORIG, marker_span=(1, 7))
+    u2 = ConflictUnit(
+        session_id="s", step_index=1, path="m.py", unit_id="m.py:1:1",
+        language="python", base=s("BASE", _U2_ARMS[0]),
+        current=s("CURRENT_UPSTREAM_SIDE", _U2_ARMS[1]),
+        replayed=s("REPLAYED_COMMIT_SIDE", _U2_ARMS[2]),
+        original_worktree_text=_MARKER_ORIG, marker_span=(9, 13))
+    return [u1, u2]
 
 
 class _VerOK:
@@ -382,15 +422,21 @@ class _VerOK:
 
 
 class _EngineWeave:
-    def __init__(self, text):
-        self._text = text
-        self.config = SimpleNamespace(max_tokens=2048)
+    """Returns one fenced block per region text, in order (the v2
+    region protocol); records every call for the spies."""
+
+    def __init__(self, region_texts):
+        self._regions = list(region_texts)
+        self.config = SimpleNamespace(max_tokens=2048,
+                                      context_window=8192,
+                                      completion_reserve=2048)
         self.calls = []
 
     def raw_complete(self, prompt, **k):
         self.calls.append(prompt)
-        return SimpleNamespace(
-            text=f"```python\n{self._text}\n```")
+        body = "".join(
+            f"```python\n{r}\n```\n" for r in self._regions)
+        return SimpleNamespace(text=body)
 
 
 class _GitW:
@@ -420,41 +466,87 @@ _ADJ = {"choice": "neither", "confidence": 0.95,
         "reason": "both sides functional — weave required"}
 
 
-def test_confident_neither_merge_round_takes_and_stages():
-    """IC-ADVISORY-ROUTE, the helper: a woven, verifying merge result
-    returns the staging tuple with the model_merge provenance, writes
-    the merge for the verify, and journals the take."""
-    o = _route_orch(_MERGE_WOVEN)
-    unit = _wf_unit()
+def test_region_merge_takes_and_stages():
+    """IC-ADVISORY-ROUTE v2 (region protocol): one call, one fenced
+    block per unit; the merged regions splice back into the marker
+    text through splice_all_resolutions (offset-correct across BOTH
+    spans); the verify write carries the composed file; the staging
+    tuple + provenance + units list journal."""
+    o = _route_orch([_U1_WOVEN, _U2_WOVEN])
+    units = _wf_units()
     out = o._both_rewrite_model_merge(
-        "m.py", "python", _MERGE_SIDES_BASE,
-        {"current": _MERGE_CUR, "replayed": _MERGE_REP},
-        _MERGE_BUF, "replayed", _ADJ, [(unit, None)],
-        _MERGE_SIDES_BASE)
+        "m.py", "python", "base", {"current": "C", "replayed": "R"},
+        "buffer", "replayed", _ADJ, [(u, None) for u in units], "orig")
     assert out is not None and out[0] == "model_merge"
     pairs, text = out[1], out[2]
     assert pairs[0][1].provenance == "model_merge_adjudicated"
-    assert "current's work" in text and "replayed's work" in text
+    assert pairs[0][1].prompt_version == "side-merge.v2-region"
+    # the composed file: both marker blocks replaced by the weaves,
+    # header/middle/footer intact (the splice-back law)
+    assert text == ("header()\n" + _U1_WOVEN + "middle()\n"
+                    + _U2_WOVEN + "footer()\n")
+    assert "<<<<<<<" not in text
+    assert o.git.written and o.git.written[0][1] == text
     kinds = [et for et, _ in o.journal.events]
     assert "side_collapse_merge_taken" in kinds
     assert "side_collapse_merge_declined" not in kinds
-    assert o.git.written and o.git.written[0][1] == (
-        _MERGE_WOVEN.strip("\n"))
+    taken = [pl for et, pl in o.journal.events
+             if et == "side_collapse_merge_taken"][0]
+    assert taken["units"] == ["m.py:1:0", "m.py:1:1"]
+    # ONE bounded call (the contract)
+    assert len(o.resolution_engine.calls) == 1
 
 
-def test_confident_neither_merge_round_declines_not_a_weave():
-    """The model returning the TAKE (or a side) verbatim is not a
-    weave — declined with the reason, the take stands, no staging."""
-    o = _route_orch(_MERGE_BUF)  # the model echoed the take
+def test_region_merge_declines_not_a_weave_per_unit():
+    """A region echoing an ARM verbatim is not a weave — declined with
+    the unit named, no staging, the take stands."""
+    o = _route_orch([_U1_ARMS[1], _U2_WOVEN])  # region 1 = cur arm
+    units = _wf_units()
     out = o._both_rewrite_model_merge(
-        "m.py", "python", _MERGE_SIDES_BASE,
-        {"current": _MERGE_CUR, "replayed": _MERGE_REP},
-        _MERGE_BUF, "replayed", _ADJ, [(_wf_unit(), None)],
-        _MERGE_SIDES_BASE)
+        "m.py", "python", "base", {"current": "C", "replayed": "R"},
+        "buffer", "replayed", _ADJ, [(u, None) for u in units], "orig")
     assert out is None
     kinds = [et for et, _ in o.journal.events]
     assert kinds == ["side_collapse_merge_declined"]
     assert o.journal.events[0][1]["reason"] == "not_a_weave"
+    assert o.journal.events[0][1]["unit_id"] == "m.py:1:0"
+
+
+def test_region_merge_size_guard_declines_before_the_call():
+    """TRIAL-R56's lesson pinned: whole-file arms 11-27x the window
+    must decline prompt_over_window BEFORE any HTTP round trip (the
+    v1 shipped three doomed 400s). Zero engine calls."""
+    big = "x = 1\n" * 9000  # ~22K tokens per arm set — far over 8192
+    o = _route_orch([_U1_WOVEN, _U2_WOVEN])
+    units = _wf_units()
+    for u in units:  # bloat every arm past the window
+        u.base.text = big
+        u.current.text = big
+        u.replayed.text = big
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", "base", {"current": "C", "replayed": "R"},
+        "buffer", "replayed", _ADJ, [(u, None) for u in units], "orig")
+    assert out is None
+    assert o.resolution_engine.calls == []  # no doomed round trip
+    kinds = [et for et, _ in o.journal.events]
+    assert kinds == ["side_collapse_merge_declined"]
+    pl = o.journal.events[0][1]
+    assert pl["reason"] == "prompt_over_window"
+    assert pl["window"] == 8192 and pl["units"] == 2
+
+
+def test_region_merge_declines_block_count_mismatch():
+    """The model returning fewer blocks than regions is a mismatch
+    decline (never a misaligned splice), named with want/got."""
+    o = _route_orch([_U1_WOVEN])  # 1 block for 2 regions
+    units = _wf_units()
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", "base", {"current": "C", "replayed": "R"},
+        "buffer", "replayed", _ADJ, [(u, None) for u in units], "orig")
+    assert out is None
+    pl = o.journal.events[0][1]
+    assert pl["reason"] == "block_count_mismatch"
+    assert (pl["want"], pl["got"]) == (2, 1)
 
 
 def test_gate_dispatches_only_armed_and_confident(monkeypatch):
@@ -469,7 +561,7 @@ def test_gate_dispatches_only_armed_and_confident(monkeypatch):
                         lambda git, path: staged)
 
     def _drive(armed, confidence):
-        o = _route_orch(_MERGE_WOVEN, armed=armed)
+        o = _route_orch([_U1_WOVEN, _U2_WOVEN], armed=armed)
         o.verification = _VerOK()
         o._adjudicate_whole_side_pick = lambda *a, **k: {
             "choice": "neither", "confidence": confidence,
@@ -478,7 +570,7 @@ def test_gate_dispatches_only_armed_and_confident(monkeypatch):
         o._both_rewrite_model_merge = (
             lambda *a, **k: fired.append(1) or
             ("model_merge", [("u", "c")], _MERGE_WOVEN))
-        unit = _wf_unit()
+        unit = _wf_units()[0]
         out = o._both_rewrite_take_gate(
             "m.py", "python", _MERGE_BUF, [(unit, None)])
         return o, out, fired

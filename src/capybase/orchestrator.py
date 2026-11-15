@@ -28073,15 +28073,26 @@ attach_brief_advisory(prompt, _brief, _window)
         """TRIAL-R55 IC-ADVISORY-ROUTE: ONE bounded model merge over a
         both-rewrite file whose adjudication was a confident neither.
 
-        The prompt asks for the woven whole file (both sides in, one
-        fence out — the _component_merge_ask idiom at file grain); the
-        result must be a genuine WEAVE (not the take again, not a side
-        verbatim) and must pass the SAME whole-file gauntlet the flip's
-        other side passes (verify_file against the original worktree
-        text, both pristine sides in scope). Returns the staging tuple
-        ("model_merge", [(wf_unit, wf_cand)], merged_text) or None —
-        every decline journals ``side_collapse_merge_declined`` with
-        its reason and the take stands unchanged."""
+        TRIAL-R56's first live firings taught the shape: whole-file
+        prompts on 52-300KB sides are 11-27x the endpoint's window —
+        every dispatch HTTP-400'd (fail-open held, all three cases
+        PASSed with the take, but the weave never ran). The route is
+        REGION-SCOPED now: the prompt carries each conflict unit's
+        marker ARMS (small by construction), the model returns one
+        fenced block per unit IN ORDER, and the merged regions splice
+        back into the marker text through splice_all_resolutions
+        (offset-correct, the resolver's own composition helper). A
+        size guard declines BEFORE the call when the arms cannot fit
+        the window (``prompt_over_window`` with the estimates
+        journaled — honest telemetry, no doomed HTTP round trip), and
+        the completion ask is capped to the window the prompt leaves
+        (the TRIAL-R41 fix-12 law). Each unit's merged region must be
+        a genuine WEAVE (not either arm verbatim); the composed file
+        must pass the SAME whole-file gauntlet the flip's other side
+        passes. Returns the staging tuple ("model_merge",
+        [(wf_unit, wf_cand)], merged_text) or None — every decline
+        journals ``side_collapse_merge_declined`` with its reason and
+        the take stands unchanged."""
         def _decline(reason: str, extra: "dict | None" = None):
             self.journal.emit(
                 "side_collapse_merge_declined",
@@ -28089,23 +28100,55 @@ attach_brief_advisory(prompt, _brief, _window)
                  "adjudication": adj, **(extra or {})},
                 step_index=self.step, path=path)
 
+        units = [u for u, _c in (accepted or [])
+                 if getattr(u, "marker_span", None) is not None]
+        if not units:
+            _decline("no_marker_units")
+            return None
         lang = language or ""
-        prompt = (
-            f"You are merging a git conflict in `{path}`. Both sides "
-            "made functional changes; taking either side alone loses "
-            "the other side's work. Merge CURRENT and REPLAYED into "
-            "ONE correct file that preserves BOTH sides' changes. "
-            f"Output ONLY the merged file in a fenced ```{lang} "
-            "block.\n\n"
-            f"CURRENT (upstream):\n```{lang}\n"
-            f"{sides.get('current', '')}\n```\n\n"
-            f"REPLAYED (the commit being applied):\n```{lang}\n"
-            f"{sides.get('replayed', '')}\n```\n")
+        parts = [
+            f"You are merging {len(units)} git conflict region(s) in "
+            f"`{path}`. In every region both sides made functional "
+            "changes; taking either side alone loses the other side's "
+            "work. For EACH region below, merge CURRENT and REPLAYED "
+            "into one correct region that preserves BOTH sides' "
+            "changes. Output ONE fenced code block per region, in "
+            "order, nothing else."]
+        arms_bytes = 0
+        for i, u in enumerate(units, 1):
+            base_a = u.base.text or ""
+            cur_a = u.current.text or ""
+            rep_a = u.replayed.text or ""
+            arms_bytes += len(base_a) + len(cur_a) + len(rep_a)
+            parts.append(
+                f"\n--- REGION {i} ({u.unit_id}) ---\n"
+                f"BASE (the region's common ancestor):\n"
+                f"```{lang}\n{base_a}\n```\n"
+                f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
+                f"REPLAYED (the commit being applied):\n"
+                f"```{lang}\n{rep_a}\n```")
+        prompt = "\n".join(parts) + (
+            f"\n\nOutput exactly {len(units)} fenced ```{lang} "
+            "block(s), region 1 first.")
+        # the size guard: prompt + a doubled-arms completion must fit
+        # the engine's real window (chars//4 — the engine's own
+        # diagnostic estimator); a 256-token margin for drift
+        _mc = getattr(self.resolution_engine, "config", None)
+        window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+        prompt_tok = len(prompt) // 4
+        out_tok = max(256, arms_bytes // 2 + 64)
+        if prompt_tok + out_tok > window - 256:
+            _decline("prompt_over_window", {
+                "units": len(units),
+                "prompt_tokens~": prompt_tok,
+                "output_tokens~": out_tok, "window": window})
+            return None
         try:
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=False,
-                max_tokens=max(
-                    2048, self.resolution_engine.config.max_tokens))
+                max_tokens=max(256, min(
+                    int(getattr(_mc, "max_tokens", 0) or 2048) or 2048,
+                    window - prompt_tok)))
             raw = resp.text if hasattr(resp, "text") else str(resp)
         except Exception as exc:  # noqa: BLE001 — fail-open
             _decline("model_call_failed",
@@ -28114,20 +28157,31 @@ attach_brief_advisory(prompt, _brief, _window)
         fences = re.findall(
             r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```",
             raw, re.S)
-        if not fences:
-            _decline("no_fenced_block")
+        if len(fences) != len(units):
+            _decline("no_fenced_block" if not fences
+                     else "block_count_mismatch",
+                     {"want": len(units), "got": len(fences)})
             return None
-        merged = fences[-1].strip("\n")
 
         def _lset(t: str) -> set:
             return {"".join(ln.split()) for ln in t.splitlines()
                     if ln.strip()}
 
-        _m = _lset(merged)
-        if (not _m or _m == _lset(buffer)
-                or _m == _lset(sides.get("current", "") or "")
-                or _m == _lset(sides.get("replayed", "") or "")):
-            _decline("not_a_weave")
+        spans_texts = []
+        for u, blk in zip(units, fences):
+            region = blk.strip("\n")
+            _m = _lset(region)
+            if (not _m or _m == _lset(u.current.text or "")
+                    or _m == _lset(u.replayed.text or "")):
+                _decline("not_a_weave", {"unit_id": u.unit_id})
+                return None
+            spans_texts.append((u.marker_span, region))
+        try:
+            from capybase.adapters.parsers import splice_all_resolutions
+            merged = splice_all_resolutions(
+                units[0].original_worktree_text or buffer, spans_texts)
+        except Exception:  # noqa: BLE001 — fail-open: bad spans
+            _decline("splice_failed")
             return None
         self._write_worktree_only(path, merged, accepted=None)
         val = self.verification.verify_file(
@@ -28152,16 +28206,18 @@ attach_brief_advisory(prompt, _brief, _window)
             unit_id=wf_unit.unit_id,
             model_name="side_collapse_gate",
             resolved_text=merged,
-            prompt_version="side-merge.v1",
+            prompt_version="side-merge.v2-region",
             provenance="model_merge_adjudicated",
             self_reported_confidence=_safe_conf(
                 adj.get("confidence")),
-            explanation=(f"confident-neither weave (take was "
-                         f"{taken}): {adj.get('reason', '')}"),
+            explanation=(f"confident-neither weave over {len(units)} "
+                         f"region(s) (take was {taken}): "
+                         f"{adj.get('reason', '')}"),
         )
         self.journal.emit(
             "side_collapse_merge_taken",
             {"took_over": taken, "adjudication": adj,
+             "units": [u.unit_id for u in units],
              "bytes": len(merged)},
             step_index=self.step, path=path)
         # S30-73 (the retention law, the flip's own): the take was a
