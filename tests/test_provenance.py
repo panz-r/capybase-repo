@@ -69,6 +69,8 @@ def test_provenance_values_match_spec():
         "deterministic_symbol_injection",
         "deterministic_block_dedup",
         "deterministic_decl_signature_repair",
+        "deterministic_signature_tail_weave",
+        "deterministic_decldef_alignment",
         "deterministic_parameter_coherence",
         "deterministic_include_local_dedup",
         "deterministic_use_dedup",

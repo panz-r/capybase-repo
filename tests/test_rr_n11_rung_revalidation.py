@@ -137,12 +137,13 @@ def test_rr_n11_helper_gate_error_declines():
 
 
 def test_rr_n11_all_deterministic_rungs_route_through_revalidation():
-    """Four S30-247 sites + the nine RR-N-11 sites: every deterministic
-    rung inside _whole_file_repair adopts ONLY through
+    """Four S30-247 sites + the nine RR-N-11 sites + the two TRIAL-R57
+    IC-DECLDEF-MISMATCH seats (the weave + the alignment): every
+    deterministic rung inside _whole_file_repair adopts ONLY through
     _accept_wf_deterministic_repair (or an inline verify_file — the
     alternation/side-pick/side-consistency precedent)."""
     src = inspect.getsource(Orchestrator._whole_file_repair)
-    assert src.count("self._accept_wf_deterministic_repair(") == 15, (
+    assert src.count("self._accept_wf_deterministic_repair(") == 17, (
         src.count("self._accept_wf_deterministic_repair("))
     # and no rung still fabricates a pass:
     assert '"passed": True' not in src, (

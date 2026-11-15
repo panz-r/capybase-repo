@@ -77,6 +77,8 @@ ResolutionProvenance = Literal[
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
     "deterministic_decl_signature_repair",
+    "deterministic_signature_tail_weave",
+    "deterministic_decldef_alignment",
     "deterministic_parameter_coherence",
     "deterministic_include_local_dedup",
     "deterministic_use_dedup",
@@ -149,6 +151,8 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
     "deterministic_decl_signature_repair",
+    "deterministic_signature_tail_weave",
+    "deterministic_decldef_alignment",
     "deterministic_parameter_coherence",
     "deterministic_include_local_dedup",
     "deterministic_use_dedup",
@@ -231,6 +235,14 @@ PROVENANCE_LABELS: dict[str, str] = {
         "decl/def signature coherence (TRIAL-R46 IC20: the stale"
         " declaration rewritten from its definition — php-0051's split"
         " refactor)"),
+    "deterministic_signature_tail_weave": (
+        "TRIAL-R57 IC-DECLDEF-MISMATCH weave — the other arm's"
+        " parameter list wearing the used arm's qualifier (the"
+        " cross-arm form both-dead signature tails need)"),
+    "deterministic_decldef_alignment": (
+        "TRIAL-R57 IC-DECLDEF-MISMATCH alignment — the definition"
+        " rewritten to the header's declared parameter list +"
+        " qualifiers"),
     "deterministic_parameter_coherence": (
         "parameter coherence (TRIAL-R48 IC22: the side whose signature"
         " declares the missing parameter restored for the signature"

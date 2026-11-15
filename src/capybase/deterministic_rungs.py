@@ -2608,3 +2608,295 @@ def _try_parameter_coherence_repair(
         out.append((unit, new_cand))
         changed = True
     return out if changed else None
+
+
+# TRIAL-R57 IC-DECLDEF-MISMATCH (duckdb-0139, the token-grain
+# forensics): the `no declaration matches` class. The marker span is
+# the def's parameter TAIL; BOTH arms are dead against the header's
+# declaration (current = 4-param `const`, replayed = 3-param no
+# `const`, the declaration = 3-param `const`) — the compiling form is
+# a CROSS-ARM SUB-LINE WEAVE (replayed's params + current's
+# qualifier), which no arm-picking mechanism can express by
+# construction and which the model missed at confidence 1.0 (it
+# re-added the dropped parameter, the inverse of the truth). The
+# declaration's authority is a fact of the tree: the header merged
+# cleanly and the compiler enforces it.
+_DECLDEF_MISMATCH_RE = __import__("re").compile(
+    r"error:\s*no declaration matches"
+    r"|error:\s*out-of-line definition of\s+'[^']*'"
+    r"\s+does not match any declaration")
+_ARM_SIG_TAIL_RE = __import__("re").compile(
+    r"\)((?:\s*\b(?:const|noexcept|override|final)\b)*)\s*\{")
+
+
+def _quoted_def_signature(msgs: str) -> "str | None":
+    """The def signature the diagnostic quotes (gcc's `no declaration
+    matches '<sig>'` — the curly-quoted form the local backends emit
+    and the ASCII-quoted form alike)."""
+    import re as _re_q
+    m = _re_q.search(
+        "no declaration matches\\s*[\\u2018\\u2019'\\\"]"
+        "([^\\u2018\\u2019'\\\"\\n]+)"
+        "[\\u2018\\u2019'\\\"]",
+        msgs)
+    if m is None:
+        m = _re_q.search(
+            "out-of-line definition of\\s+'[^']+'", msgs)
+    return m.group(1).strip() if m else None
+
+
+def _arm_sig_tail(arm_text: str):
+    """(quals, match) for an arm carrying a signature-tail + opening
+    brace — `)...quals {`. None when the arm has no such shape."""
+    m = _ARM_SIG_TAIL_RE.search(arm_text)
+    if m is None:
+        return None
+    return (m.group(1).strip(), m)
+
+
+def _norm_ws(t: str) -> str:
+    return "".join(t.split())
+
+
+def _signature_tail_weave_decline_reason(
+    failures: list,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+) -> str | None:
+    """The weaver half's journal vocabulary (the house law — a silent
+    decline is an unattributable band). None when the rung fires."""
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    if not _DECLDEF_MISMATCH_RE.search(msgs):
+        return "not_the_mismatch_class"
+    hits = 0
+    for unit, cand in accepted:
+        if unit.marker_span is None:
+            continue
+        cur, rep = unit.current.text or "", unit.replayed.text or ""
+        ct, rt = _arm_sig_tail(cur), _arm_sig_tail(rep)
+        if ct is None or rt is None:
+            continue
+        if ct[0] == rt[0]:
+            continue  # identical qualifiers — nothing to weave
+        if (_norm_ws(cand.resolved_text or "") != _norm_ws(cur)
+                and _norm_ws(cand.resolved_text or "") != _norm_ws(rep)):
+            continue  # the resolution is not an arm verbatim
+        hits += 1
+    if hits == 0:
+        return "no_weavable_unit"
+    return "ambiguous_units" if hits > 1 else None
+
+
+def _try_signature_tail_weave(
+    failures: list,
+    original: str,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    fault_idx: int,
+) -> "list[tuple[ConflictUnit, CandidateResolution]] | None":
+    """IC-DECLDEF-MISMATCH, the WEAVE half (duckdb-0139): when the
+    gate's diagnostic is a declaration mismatch and a unit's TWO ARMS
+    each carry a signature tail whose QUALIFIERS differ, the compiling
+    form is the OTHER arm's text wearing the used arm's qualifiers —
+    the cross-arm sub-line weave no arm-picking mechanism can express
+    (both arms are dead against the header's declaration by
+    construction; the arms carry the matching BODY too — the used
+    arm's params name the body's identifiers, so the other arm's body
+    is the coherent one for its own params). The rung swaps the used
+    arm's qualifier run onto the other arm verbatim; the ladder's
+    re-gate is the rail (a wrong weave fails revalidation and the
+    take stands). Diagnostic-driven; no model requests."""
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    if not _DECLDEF_MISMATCH_RE.search(msgs):
+        return None
+    fired = False
+    out: list[tuple[ConflictUnit, CandidateResolution]] = []
+    for unit, cand in accepted:
+        if unit.marker_span is None or fired:
+            out.append((unit, cand))
+            continue
+        cur, rep = unit.current.text or "", unit.replayed.text or ""
+        if not cur.strip() or not rep.strip():
+            out.append((unit, cand))
+            continue
+        ct, rt = _arm_sig_tail(cur), _arm_sig_tail(rep)
+        if ct is None or rt is None or ct[0] == rt[0]:
+            out.append((unit, cand))
+            continue
+        res = _norm_ws(cand.resolved_text or "")
+        if res not in (_norm_ws(cur), _norm_ws(rep)):
+            out.append((unit, cand))
+            continue
+        used = "current" if res == _norm_ws(cur) else "replayed"
+        used_quals = ct[0] if used == "current" else rt[0]
+        other_text = rep if used == "current" else cur
+        other_name = "replayed" if used == "current" else "current"
+        m_other = _arm_sig_tail(other_text)[1]
+        woven = (other_text[:m_other.start()]
+                 + ")" + (f" {used_quals}" if used_quals else "") + " {"
+                 + other_text[m_other.end():])
+        if _norm_ws(woven) == res:
+            out.append((unit, cand))
+            continue
+        new_cand = cand.model_copy(update={
+            "candidate_id": (cand.candidate_id or unit.unit_id)
+            + f":sigtail-{other_name}",
+            "resolved_text": woven,
+            "model_name": "deterministic",
+            "prompt_version": "deterministic_signature_tail_weave",
+            "provenance": "deterministic_signature_tail_weave",
+            "self_reported_confidence": 0.0,
+            "explanation": (
+                f"IC-DECLDEF-MISMATCH weave: both arms of this "
+                f"signature tail are dead against the header's "
+                f"declaration; spliced the {used} arm's qualifiers "
+                f"('{used_quals or 'none'}') onto the {other_name} "
+                f"arm's parameter list — the cross-arm form the "
+                f"side-picking mechanisms cannot express"),
+        })
+        out.append((unit, new_cand))
+        fired = True
+    return out if fired else None
+
+
+def _paren_span(text: str, open_idx: int) -> "tuple[int, int] | None":
+    """(start, end) of the balanced (...) starting at open_idx (the
+    index of '(' itself); end is the index AFTER the matching ')'."""
+    depth = 0
+    for i in range(open_idx, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return (open_idx, i + 1)
+    return None
+
+
+def _decldef_alignment_decline_reason(
+    failures: list,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    read_file=None,
+) -> str | None:
+    """The alignment half's journal vocabulary. None when the rung
+    fires."""
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    if not _DECLDEF_MISMATCH_RE.search(msgs):
+        return "not_the_mismatch_class"
+    if _quoted_def_signature(msgs) is None:
+        return "no_quoted_signature"
+    if read_file is None:
+        return "no_reader"
+    return None
+
+
+def _try_decldef_mismatch_repair(
+    failures: list,
+    original: str,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    fault_idx: int,
+    read_file=None,
+) -> "list[tuple[ConflictUnit, CandidateResolution]] | None":
+    """IC-DECLDEF-MISMATCH, the ALIGNMENT half: rewrite the buffer's
+    failing DEFINITION to the DECLARATION the tree carries — the
+    header merged cleanly and the compiler enforces its form (the
+    diagnostic names the method; the declaration in the same-stem
+    header is the authority). The weaver half owns the class when the
+    body references a dropped parameter (the arm swap carries the
+    coherent body); this rung fires when the signature ALONE is wrong
+    (a qualifier or parameter-list disagreement with a body that
+    never names the difference) — the dropped-parameter guard declines
+    into the weaver's territory instead of shipping a candidate the
+    gate would refuse. Bounded: same-stem headers only (.hpp/.h in
+    the conflict file's directory), one rewrite, the re-gate is the
+    rail."""
+    import re as _re_dd
+    msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
+    quoted = _quoted_def_signature(msgs)
+    if quoted is None:
+        return None
+    mq = _re_dd.search(r"([\w:]+)::(\w+)\s*\(", quoted)
+    if mq is None:
+        return None
+    method = mq.group(2)
+    try:
+        buffer = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001 - splice may fail on bad spans
+        return None
+    dm = _re_dd.search(rf"\b{_re_dd.escape(method)}\s*\(", buffer)
+    if dm is None:
+        return None
+    ps = _paren_span(buffer, dm.end() - 1)
+    if ps is None:
+        return None
+    after = buffer[ps[1]:]
+    qm = _re_dd.match(r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)\{",
+                      after)
+    if qm is None:
+        return None  # the def's opener doesn't open a body here
+    def_params = buffer[ps[0] + 1:ps[1] - 1]
+    def_quals = qm.group(1).strip()
+    # the declaration: same-stem headers in the conflict file's dir
+    unit = accepted[max(0, min(fault_idx, len(accepted) - 1))][0]
+    d = (unit.path or "").rsplit("/", 1)
+    stem = (d[1] if len(d) == 2 else d[0]).rsplit(".", 1)[0]
+    base_dir = d[0] if len(d) == 2 else ""
+    decl_params = decl_quals = None
+    if read_file is not None:
+        for hdr in (f"{stem}.hpp", f"{stem}.h"):
+            rel = (f"{base_dir}/{hdr}" if base_dir else hdr)
+            try:
+                htxt = read_file(rel).decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001 — absent/unreadable
+                continue
+            for hm in _re_dd.finditer(
+                    rf"\b{_re_dd.escape(method)}\s*\(", htxt):
+                hp = _paren_span(htxt, hm.end() - 1)
+                if hp is None:
+                    continue
+                htail = htxt[hp[1]:]
+                hq = _re_dd.match(
+                    r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)"
+                    r"\s*[;={]", htail)
+                if hq is None:
+                    continue
+                decl_params = htxt[hp[0] + 1:hp[1] - 1]
+                decl_quals = hq.group(1).strip()
+                break
+            if decl_params is not None:
+                break
+    if decl_params is None:
+        return None
+    if (_norm_ws(decl_params) == _norm_ws(def_params)
+            and _norm_ws(decl_quals) == _norm_ws(def_quals)):
+        return None  # already aligned — the diagnostic is stale
+    # the dropped-parameter guard: the weaver's class, not ours
+    _names = lambda s: set(_re_dd.findall(r"\b[A-Za-z_]\w*\b", s))
+    dropped = (_names(def_params) - _names(decl_params)) - {
+        "const", "noexcept", "override", "final", "typename"}
+    body_start = ps[1] + qm.end()
+    body_probe = buffer[body_start:body_start + 4000]
+    if any(_re_dd.search(rf"\b{_re_dd.escape(n)}\b", body_probe)
+           for n in dropped):
+        return None
+    new_def = (buffer[:ps[0]]
+               + f"({decl_params}) "
+               + (f"{decl_quals} " if decl_quals else "") + "{"
+               + buffer[body_start:])
+    wf_unit = unit.model_copy(
+        update={"marker_span": None, "unit_kind": "whole_file"})
+    wf_cand = CandidateResolution(
+        candidate_id=(getattr(accepted[max(0, min(fault_idx,
+                     len(accepted) - 1))][1], "candidate_id", unit.unit_id)
+                      or unit.unit_id) + ":decldef",
+        unit_id=unit.unit_id,
+        model_name="deterministic",
+        resolved_text=new_def,
+        prompt_version="deterministic_decldef_alignment",
+        provenance="deterministic_decldef_alignment",
+        self_reported_confidence=0.0,
+        explanation=(
+            f"IC-DECLDEF-MISMATCH alignment: the header's declaration "
+            f"is the authority the compiler enforces; rewrote "
+            f"{method}'s definition to the declared parameter list"
+            + (f" + '{decl_quals}'" if decl_quals else "")),
+    )
+    return [(wf_unit, wf_cand)]

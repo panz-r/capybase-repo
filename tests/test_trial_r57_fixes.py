@@ -1,0 +1,225 @@
+"""TRIAL-R57 fixes — the two registered contributions from the
+duckdb-0139 forensics (the `no declaration matches` class):
+
+IC-DECLDEF-MISMATCH, the WEAVE half — the marker span is the def's
+parameter tail; BOTH arms are dead against the header's declaration
+(current = `Matcher &root_matcher, idx_t &token_cursor) const {`,
+replayed = `Matcher &root_matcher) {`, the declaration = 3-param
+CONST — a form neither arm carries). The compiling answer is the
+cross-arm sub-line weave (replayed's parameter list wearing current's
+qualifier) — the flight's verbatim shapes pin the rung's output to
+the ORACLE's span byte-for-byte.
+
+IC-DECLDEF-MISMATCH, the ALIGNMENT half — the header's declaration
+is the authority the compiler enforces; the definition is rewritten
+to the declared parameter list + qualifiers when the body never names
+the difference (the dropped-parameter class declines into the weaver's
+territory instead of shipping a candidate the gate would refuse).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from capybase.conflict_model import (
+    ConflictSide, ConflictUnit, CandidateResolution)
+from capybase.deterministic_rungs import (
+    _signature_tail_weave_decline_reason, _try_signature_tail_weave,
+    _decldef_alignment_decline_reason, _try_decldef_mismatch_repair)
+
+# ---- the flight's verbatim shapes (duckdb-history-0139) ----
+_IND = " " * 79
+CUR_ARM = (_IND + "Pump &pump,\n"
+           + _IND + "millivolts &probe_level) const {\n"
+           + "\tsamples.push_back(probe_level);")
+REP_ARM = (_IND + "Matcher &root_matcher) {\n"
+           + "\tif (!token_iterator.Current()) {")
+ORACLE_SPAN = (_IND + "Matcher &root_matcher) const {\n"
+               + "\tif (!token_iterator.Current()) {")
+ERR_0139 = (
+    "../../../../../src/parser/peg/transformer/peg_transformer_factory"
+    ".cpp:90:26: error: no declaration matches 'duckdb::unique_ptr<"
+    "duckdb::SQLStatement> duckdb::PEGTransformerFactory::"
+    "TransformTopLevelStatement(duckdb::TokenIterator&, duckdb::"
+    "ParserOptions&, duckdb::Matcher&, duckdb::idx_t&)'")
+
+
+def _unit(arms=True):
+    s = lambda label, t: ConflictSide(label=label, text=t)
+    return ConflictUnit(
+        session_id="s", step_index=1,
+        path="src/parser/peg/transformer/peg_transformer_factory.cpp",
+        unit_id="f.cpp:1:0", language="cpp",
+        base=s("BASE", REP_ARM),
+        current=s("CURRENT_UPSTREAM_SIDE", CUR_ARM),
+        replayed=s("REPLAYED_COMMIT_SIDE", REP_ARM),
+        original_worktree_text="x", marker_span=(1, 4))
+
+
+def _cand(text):
+    return CandidateResolution(
+        candidate_id="f.cpp:1:0:current_only", unit_id="f.cpp:1:0",
+        model_name="deterministic", resolved_text=text,
+        prompt_version="x", provenance="deterministic_source_current_only",
+        self_reported_confidence=0.0, explanation="")
+
+
+def test_signature_tail_weave_recovers_the_oracle_span():
+    """THE flight's shape: the take used current's arm (4-param const,
+    dead); the weave splices current's qualifier onto REPLAYED's arm
+    — byte-for-byte the oracle's span content."""
+    det = _try_signature_tail_weave(
+        [SimpleNamespace(message=ERR_0139)], "orig",
+        [(_unit(), _cand(CUR_ARM))], 0)
+    assert det is not None
+    unit, cand = det[0]
+    assert cand.provenance == "deterministic_signature_tail_weave"
+    assert cand.resolved_text == ORACLE_SPAN
+    assert "const" in cand.explanation
+    # the decline reason agrees the rung should fire
+    assert _signature_tail_weave_decline_reason(
+        [SimpleNamespace(message=ERR_0139)],
+        [(_unit(), _cand(CUR_ARM))]) is None
+
+
+def test_signature_tail_weave_reverse_direction():
+    """The take used REPLAYED's arm (3-param no-const, dead the other
+    way): the weave takes replayed's OWN quals (none) onto CURRENT's
+    arm — the mirrored candidate; the re-gate decides which lives."""
+    det = _try_signature_tail_weave(
+        [SimpleNamespace(message=ERR_0139)], "orig",
+        [(_unit(), _cand(REP_ARM))], 0)
+    assert det is not None
+    woven = det[0][1].resolved_text
+    assert woven.startswith(_IND + "Matcher &root_matcher,")
+    assert woven.splitlines()[1].rstrip() == _IND + "idx_t &token_cursor) {"
+
+
+def test_signature_tail_weave_declines():
+    """The vocabulary: wrong diagnostic class, identical qualifiers,
+    a resolution that is not an arm verbatim (already a weave)."""
+    u, c = _unit(), _cand(CUR_ARM)
+    pair = [(u, c)]
+    no_diag = [SimpleNamespace(message="error: 'x' undeclared")]
+    assert _try_signature_tail_weave(no_diag, "o", pair, 0) is None
+    assert _signature_tail_weave_decline_reason(
+        no_diag, pair) == "not_the_mismatch_class"
+
+    same = ConflictUnit(**{
+        **u.model_dump(),
+        "current": ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                                text=REP_ARM),
+        "replayed": ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                                 text=REP_ARM)})
+    assert _signature_tail_weave_decline_reason(
+        [SimpleNamespace(message=ERR_0139)],
+        [(same, _cand(REP_ARM))]) == "no_weavable_unit"
+
+    chimera = _cand(REP_ARM.replace("root_matcher", "root_matcher_x"))
+    assert _signature_tail_weave_decline_reason(
+        [SimpleNamespace(message=ERR_0139)],
+        [(u, chimera)]) == "no_weavable_unit"
+
+
+# ---- the alignment half ----
+
+_HDR_DECL = ("class Cls {\n"
+             "    unique_ptr<Stmt> method(TokenIterator &it, "
+             "ParserOptions &opts) const;\n"
+             "};\n")
+
+
+def _align_unit():
+    s = lambda label, t: ConflictSide(label=label, text=t)
+    return ConflictUnit(
+        session_id="s", step_index=1, path="src/x.cpp",
+        unit_id="x.cpp:1:0", language="cpp",
+        base=s("BASE", "b"), current=s("CURRENT_UPSTREAM_SIDE", "c"),
+        replayed=s("REPLAYED_COMMIT_SIDE", "r"),
+        original_worktree_text="X", marker_span=(0, 0))
+
+
+_ORIG_ALIGN = ("#include \"x.hpp\"\n"
+               "unique_ptr<Stmt> Cls::method(TokenIterator &it, "
+               "ParserOptions &opts) {\n"
+               "    return step(it, opts);\n"
+               "}\n")
+
+
+def test_decldef_alignment_rewrites_to_the_declaration():
+    """The header declares `(TokenIterator&, ParserOptions&) const`;
+    the buffer's def lacks `const` — the def is rewritten to the
+    declared form, body untouched."""
+    def read(rel):
+        assert rel in ("src/x.hpp", "src/x.h"), rel
+        return _HDR_DECL.encode()
+
+    det = _try_decldef_mismatch_repair(
+        [SimpleNamespace(message=ERR_0139.replace(
+            "TransformTopLevelStatement", "method"))],
+        _ORIG_ALIGN, [(_align_unit(), _cand(_ORIG_ALIGN))], 0,
+        read_file=read)
+    assert det is not None
+    cand = det[0][1]
+    assert cand.provenance == "deterministic_decldef_alignment"
+    assert ("ParserOptions &opts) const {" in cand.resolved_text)
+    assert "return step(it, opts);" in cand.resolved_text
+
+
+def test_decldef_alignment_declines_dropped_param_bodies():
+    """The 0139 body class: the def carries a parameter the
+    declaration drops AND the body uses it — the weaver's territory;
+    the alignment rung declines rather than shipping a candidate the
+    gate would refuse."""
+    orig = ("#include \"x.hpp\"\n"
+            "S Cls::method(TokenIterator &it, Extra &e) {\n"
+            "    return use(e);\n"
+            "}\n")
+
+    def read(rel):
+        return ("class Cls {\n"
+                "    S method(TokenIterator &it) const;\n"
+                "};\n").encode()
+
+    det = _try_decldef_mismatch_repair(
+        [SimpleNamespace(message=ERR_0139.replace(
+            "TransformTopLevelStatement", "method"))],
+        orig, [(_align_unit(), _cand(orig))], 0, read_file=read)
+    assert det is None
+
+
+def test_decldef_alignment_decline_vocabulary():
+    """no diagnostic -> not_the_mismatch_class; no reader -> the
+    honest no_reader."""
+    no_diag = [SimpleNamespace(message="error: 'x' undeclared")]
+    assert _decldef_alignment_decline_reason(
+        no_diag, []) == "not_the_mismatch_class"
+    assert _decldef_alignment_decline_reason(
+        [SimpleNamespace(message=ERR_0139)], [], read_file=None
+    ) == "no_reader"
+
+
+def test_the_two_seats_wired_in_the_ladder():
+    """The RR54-01 source idiom (the repair ladder is undiscoverable
+    in a unit pin): both seats wired before parameter coherence, the
+    tried-tags, the decline events, and the staging through
+    _accept_wf_deterministic_repair with the registered provenances."""
+    src = (Path(__file__).resolve().parent.parent
+           / "src" / "capybase" / "orchestrator.py").read_text()
+    for needle in ('f"sigtail:{_sig}"', 'f"decldef:{_sig}"',
+                   '"signature_tail_weave_skipped"',
+                   '"decldef_alignment_skipped"',
+                   '"deterministic_signature_tail_weave"',
+                   '"deterministic_decldef_alignment"'):
+        assert needle in src, needle
+    # both seats sit BEFORE the paramsig seat (the more specific
+    # signature classes engage first)
+    i_sig = src.index('f"sigtail:{_sig}"')
+    i_dd = src.index('f"decldef:{_sig}"')
+    i_pc = src.index('f"paramsig:{_sig}"')
+    assert i_sig < i_pc and i_dd < i_pc
+    # the provenances are registered (the gate's taxonomy law)
+    from capybase.provenance import PROVENANCE_VALUES
+    assert "deterministic_signature_tail_weave" in PROVENANCE_VALUES
+    assert "deterministic_decldef_alignment" in PROVENANCE_VALUES

@@ -194,6 +194,11 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_block_dedup": SafetyClass.HEURISTIC,
     "deterministic_decl_signature_repair": SafetyClass.HEURISTIC,
     "deterministic_parameter_coherence": SafetyClass.HEURISTIC,
+    # TRIAL-R57 IC-DECLDEF-MISMATCH: the both-dead signature-tail
+    # weave + the header-driven def alignment (the re-gate is the rail
+    # for both — the HEURISTIC class, their coherence-repair family)
+    "deterministic_signature_tail_weave": SafetyClass.HEURISTIC,
+    "deterministic_decldef_alignment": SafetyClass.HEURISTIC,
     "deterministic_include_local_dedup": SafetyClass.HEURISTIC,
     # RR42-33: R2's use-statement dedup rode the unlisted HEURISTIC
     # fall-through — found by the source-enumerating coverage guard;

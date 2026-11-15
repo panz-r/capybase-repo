@@ -271,6 +271,10 @@ from capybase.deterministic_rungs import (  # noqa: F401 — compat surface
     _try_decl_signature_repair,
     _parameter_coherence_decline_reason,
     _try_parameter_coherence_repair,
+    _signature_tail_weave_decline_reason,
+    _try_signature_tail_weave,
+    _decldef_alignment_decline_reason,
+    _try_decldef_mismatch_repair,
     _try_duplicate_eradication_repair,
     _try_gcc_fixit_repair,
     _try_identical_block_dedup,
@@ -17956,6 +17960,65 @@ attach_brief_advisory(
                     self.journal.emit(
                         "decl_signature_repair_skipped",
                         {"reason": _ds_diag[0]},
+                        step_index=self.step, path=path,
+                    )
+            # TRIAL-R57 IC-DECLDEF-MISMATCH (duckdb-0139): the `no
+            # declaration matches` class — BOTH arms of the signature
+            # tail are dead against the header's declaration (the
+            # compiling form is a cross-arm sub-line weave: one arm's
+            # parameter list wearing the other's qualifier), which no
+            # arm-picking mechanism can express and which the model
+            # missed at confidence 1.0 (it re-added the dropped
+            # parameter — the inverse of the declaration's want). The
+            # WEAVE half first (the arms carry the coherent body); the
+            # decl-driven ALIGNMENT half after it (the header's
+            # declaration is the authority the compiler enforces).
+            if f"sigtail:{_sig}" not in _tried:
+                _st_reason = _signature_tail_weave_decline_reason(
+                    failures, accepted)
+                det = _try_signature_tail_weave(
+                    failures, original, accepted, max(0, fault_idx))
+                if det is None:
+                    self.journal.emit(
+                        "signature_tail_weave_skipped",
+                        {"reason": _st_reason},
+                        step_index=self.step, path=path,
+                    )
+                if det is not None:
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "sigtail",
+                        "deterministic_signature_tail_weave")
+                    if got is not None:
+                        return got
+                    _tried.add(f"sigtail:{_sig}")
+                    self.journal.emit(
+                        "signature_tail_weave_skipped",
+                        {"reason": "failed_revalidation"},
+                        step_index=self.step, path=path,
+                    )
+            if f"decldef:{_sig}" not in _tried:
+                _dd_reason = _decldef_alignment_decline_reason(
+                    failures, accepted,
+                    read_file=lambda p: self.git.read_worktree_file(p))
+                det = _try_decldef_mismatch_repair(
+                    failures, original, accepted, max(0, fault_idx),
+                    read_file=lambda p: self.git.read_worktree_file(p))
+                if det is None:
+                    self.journal.emit(
+                        "decldef_alignment_skipped",
+                        {"reason": _dd_reason},
+                        step_index=self.step, path=path,
+                    )
+                if det is not None:
+                    got = self._accept_wf_deterministic_repair(
+                        path, det, "decldef",
+                        "deterministic_decldef_alignment")
+                    if got is not None:
+                        return got
+                    _tried.add(f"decldef:{_sig}")
+                    self.journal.emit(
+                        "decldef_alignment_skipped",
+                        {"reason": "failed_revalidation"},
                         step_index=self.step, path=path,
                     )
             # TRIAL-R48 IC22 (duckdb-0121): parameter coherence — a
