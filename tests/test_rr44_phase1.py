@@ -1014,9 +1014,16 @@ def test_rr44_18_counts_or_declines_source_law():
     journaled), the failed accounting carries the previous obligations
     slot (never a silent 0), and the census row carries failed=."""
     src = (REPO / "src" / "capybase" / "orchestrator.py").read_text()
-    seat = src.split("obl_preserved = obl_regressed = 0")[1][:4200]
+    # RR57-89's carry block grew the seat — the window widens with it
+    seat = src.split("obl_preserved = obl_regressed = 0")[1][:6000]
     assert "obligations_accounting_failed" in seat
-    assert "prev_key[-1] if prev_key else 0" in seat
+    # LAW-MOVED (RR57-89): the carry reads the slots it means —
+    # obligations is slot 2, residuals slot 3 (prev_key[-1] was
+    # cumulative_scope: a stalled unmeasured round read as strict
+    # improvement and burned another model round).
+    assert "prev_key[2] if prev_key else 0" in seat
+    assert "prev_key[3] if prev_key else 0" in seat
+    assert "prev_key[-1]" not in seat
     assert '"failed": _obl_failed' in seat
     # the telemetry-grade claim is gone from the seat
     assert "telemetry-grade" not in seat

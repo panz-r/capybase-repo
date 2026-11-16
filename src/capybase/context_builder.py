@@ -328,6 +328,27 @@ class MergeContextBuilder:
                     f"REPLAYED (the replayed commit):\n{b.replayed_text}")
         except Exception:  # noqa: BLE001 — hunks are best-effort
             pass
+        # RR57-85: the rendered blocks are RANKED — overlap with the
+        # selected regions first, then proximity, then file order —
+        # never the pure head slice. An 8-block file whose composed
+        # range sat in block 8's region showed blocks 1-6 only: the
+        # model wove regions whose sides it had never seen.
+        if len(hunks) > 6 and regions:
+            def _rank(ib):
+                i, b = ib
+                mid = (b.start + b.replayed_end) / 2.0
+                overlap = any(
+                    not (e < b.start or s > b.replayed_end)
+                    for s, e in regions)
+                dist = min(
+                    min(abs(mid - s), abs(mid - e))
+                    for s, e in regions)
+                return (not overlap, dist, i)
+
+            _indexed = list(enumerate(mo_blocks))
+            _top = sorted(_indexed, key=_rank)[:6]
+            _top.sort(key=lambda ib: ib[0])  # file order for the prompt
+            hunks = [hunks[i] for i, _b in _top]
         hunks_s = "\n\n".join(hunks[:6]) or "(no marker blocks recorded)"
 
         prompt = f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.

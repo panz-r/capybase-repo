@@ -31036,12 +31036,25 @@ attach_brief_advisory(prompt, _brief, _window)
                 # unproductive repair earned another model round
                 # (probed through the real key/verdict chain: the
                 # erased key read CONTINUE, the honest one STALL).
+                # RR57-89: the failed-accounting carry reads the slots it
+                # means — obligations is slot 2 and residuals slot 3 of
+                # the six-slot key (persistent, unrelated, obligations,
+                # residuals, severity, cumulative_scope); the old tail
+                # index read cumulative_scope, so the buggy carry read a
+                # stalled unmeasured round as STRICT improvement and
+                # burned another model round (and silently zeroed the
+                # residuals slot — the exact silent-0 RR44-18 banned).
+                _carry_kw = ({
+                    "unsatisfied_obligations":
+                        prev_key[2] if prev_key else 0,
+                    "unresolved_residuals":
+                        prev_key[3] if prev_key else 0,
+                } if _obl_failed else {
+                    "unsatisfied_obligations": obl_regressed})
                 new_key = (delta_progress_key(
                                new_delta, lineage=lineage,
                                cumulative_scope=len(cum_scope),
-                               unsatisfied_obligations=(
-                                   (prev_key[-1] if prev_key else 0)
-                                   if _obl_failed else obl_regressed))
+                               **_carry_kw)
                            if new_delta is not None else
                            (prev_key if not ok else
                             lineage_progress_key(persistent_roots=0,
