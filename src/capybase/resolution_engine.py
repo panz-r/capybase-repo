@@ -1539,17 +1539,31 @@ def _compact_context_text(text: str, language: str | None = None) -> str:
     out: list[str] = []
     in_block = False
     blanks = 0
+    _prev_nb = ""  # the previous non-blank stripped line
     for ln in text.split("\n"):
         s = ln.strip()
         if in_block:
             if "*/" in s:
                 in_block = False
+                _prev_nb = ""
             continue
         if s.startswith("/*"):
             in_block = "*/" not in s[2:]
+            _prev_nb = s if not in_block else ""
             continue
-        if any(s.startswith(c) for c in line_comments) or s.startswith("*"):
+        # RR57-67: a `*` line drops ONLY as a block-comment
+        # continuation — the previous non-blank line must be a DANGLING
+        # `/*` opener. The bare startswith("*") heuristic deleted real
+        # code: python/ruby starred unpacking (`*base_items,` in a list
+        # literal) and C dereference continuations compacted to
+        # syntactically broken context.
+        _is_cont = (s.startswith("*") and _prev_nb.startswith("/*")
+                    and "*/" not in _prev_nb)
+        if any(s.startswith(c) for c in line_comments) or _is_cont:
+            _prev_nb = s
             continue
+        if s:
+            _prev_nb = s
         if not s:
             blanks += 1
             if blanks > 1:
@@ -1800,13 +1814,39 @@ def _fit_to_budget(
     if _aug_tokens() > available_for_augmentation and primary:
         plines = primary.split("\n")
         kept = len(plines)
-        while kept > 1 and estimate_tokens(anchor + siblings + dep_block + shot + hist + obls + intent + "\n".join(plines[:kept])) > available_for_augmentation:
+        # RR57-65: nm rides the sum — every other measurement includes
+        # the near-miss draft; omitting it let primary survive byte-
+        # identical while the LOWER-priority sections (few_shot, deps)
+        # were dropped wholesale — the docstring's priority order
+        # inverted. And the trim record only rides when something WAS
+        # truncated (the old unconditional append journaled
+        # "truncated to 25/25 lines" — a telemetry lie).
+        def _band(k: int) -> str:
+            # RR57-66: a BALANCED band, not a head slice — the window is
+            # symmetric around the conflict, so the kept lines come from
+            # BOTH flanks nearest it (the old plines[:kept] shaved the
+            # tail first: every post-conflict line died before any
+            # pre-conflict line, losing exactly the forward context
+            # showing how the merged region is consumed). The marker
+            # line rides the MEASURED text (an unmeasured ellipsis
+            # overflowed the budget by its own tokens).
+            if k >= len(plines):
+                return "\n".join(plines)
+            _h, _t = k // 2, k - k // 2
+            parts = plines[:_h]
+            if _t:
+                parts = parts + ["... (middle context trimmed)"] \
+                    + plines[-_t:]
+            return "\n".join(parts)
+
+        while kept > 1 and estimate_tokens(anchor + siblings + dep_block + shot + hist + obls + intent + nm + _band(kept)) > available_for_augmentation:
             kept -= 1
-        primary = "\n".join(plines[:kept])
-        trims.append({
-            "section": "primary_text",
-            "detail": f"truncated surrounding context to {kept}/{len(plines)} lines",
-        })
+        if kept < len(plines):
+            primary = _band(kept)
+            trims.append({
+                "section": "primary_text",
+                "detail": f"truncated surrounding context to {kept}/{len(plines)} lines (balanced band)",
+            })
     # 3. Drop few-shot examples.
     if _aug_tokens() > available_for_augmentation and shot:
         shot = ""
@@ -4222,7 +4262,12 @@ def _apply_repair_edits(
     # replace), the model is signaling it believes the code is already correct.
     # This is the stuck-loop signature — mark it so the risk engine escalates
     # instead of feeding the identical candidate back into the validator.
-    if warnings and all("no-op" in w for w in warnings):
+    # RR57-64: the tally is per-EDIT, not per-warning — applied edits emit
+    # NO warning, so a batch of [no-op, real fix] passed the old
+    # all("no-op" in w) and the applied text REVERTED, discarding the
+    # real fix and escalating a fixable candidate as a stuck loop.
+    _noop_n = sum(1 for w in warnings if "no-op" in w)
+    if _noop_n and _noop_n >= len(edits):
         cand.failure_kind = "no_op_repair"
         cand.resolved_text = prev_candidate.resolved_text
         return cand

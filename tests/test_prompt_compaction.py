@@ -36,7 +36,11 @@ class TestCompactor:
         assert "int x = 1;" in lines
         assert "int y = 2; // trailing inline stays" in lines
         assert "int z = 3;" in lines
-        assert not any(ln.strip().startswith(("//", "/*", "*")) for ln in lines)
+        # LAW-MOVED (RR57-67): a `*` line drops ONLY after a DANGLING
+        # `/*` opener — the bare heuristic deleted real code (python
+        # starred unpacking, C dereference continuations). This
+        # fixture's pretender follows a closed block, so it survives.
+        assert not any(ln.strip().startswith(("//", "/*")) for ln in lines)
         # blank runs collapse to a single blank
         assert out.count("\n\n\n") == 0
 
