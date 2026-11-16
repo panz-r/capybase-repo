@@ -29,7 +29,7 @@ def test_rr57_78_the_session_kill_beats_a_pipe_holding_grandchild():
     from capybase.adapters.lsp import _run_bounded
     argv = ["/bin/sh", "-c", "sleep 30 & exec sleep 30"]
     t0 = time.monotonic()
-    proc, timed_out = _run_bounded(argv, timeout=1, cwd="/tmp")
+    proc, timed_out = _run_bounded(argv, timeout=1, cwd=_ISOLATED_REPO)
     elapsed = time.monotonic() - t0
     assert timed_out is True
     assert elapsed < 10, elapsed  # not parked on the grandchild
@@ -52,3 +52,8 @@ def test_rr57_79_the_shadow_test_cap_is_live():
     from capybase.verification import _run_rust_shadow_test
     sig = inspect.signature(_run_rust_shadow_test)
     assert sig.parameters["timeout"].default == 300
+
+
+# NEVER pin a bare /tmp repo/cwd (the /tmp/.git incident).
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

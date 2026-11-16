@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -38,7 +39,14 @@ def check_tmp_space(min_gb: float = TMP_MIN_FREE_GB) -> dict:
 
 
 def check_tmp_inodes(
-        min_free: int = TMP_MIN_FREE_INODES) -> dict:
+        min_free: "int | None" = None) -> dict:
+    # CAPYBASE_TMP_MIN_FREE_INODES: the hermetic-seat knob — a shared
+    # host's /tmp inode pressure is other tenants' state, not the
+    # preflight's subject (the pass leg of the CLI seat pins it low;
+    # live launches never set it and keep the observed-failure floor).
+    if min_free is None:
+        min_free = int(os.environ.get(
+            "CAPYBASE_TMP_MIN_FREE_INODES", TMP_MIN_FREE_INODES))
     try:
         r = subprocess.run(["df", "-i", "/tmp"],
                            capture_output=True, text=True,

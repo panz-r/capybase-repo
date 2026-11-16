@@ -20,7 +20,7 @@ def test_rr31_22_pipes_open_timeout_keeps_the_captured_head():
     near-zero diagnostics. The exception's head now seeds out/err
     before the drain appends (the _run_shell_tree twin's law)."""
     from capybase.adapters.tests import TestRunner
-    runner = TestRunner(SimpleNamespace(repo="/tmp"), timeout_seconds=1.5)
+    runner = TestRunner(SimpleNamespace(repo=_ISOLATED_REPO), timeout_seconds=1.5)
     res = runner.run(
         f"{sys.executable} -u -c "
         f'"print(\'FAILED pipes-open marker\'); import time; '
@@ -560,3 +560,12 @@ def test_rr31_29_parent_suffix_law_folds_case_and_symlinks():
         os.symlink(real, link)
         assert _cc_attribution(
             f"{real}/net.c:1:1: error: bad", f"{link}/net.c") == "conflict"
+
+
+# NEVER pin repo=_ISOLATED_REPO: git operations then create /tmp/.git, which
+# pollutes the host's SHARED tmp ancestry for unrelated tooling (the
+# api-gateway credential-boundary incident). An isolated per-module
+# temp dir serves the same purpose. Defined at the file tail — test
+# functions resolve it at call time.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

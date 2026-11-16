@@ -81,7 +81,7 @@ def test_runner_for_unknown_language():
 )
 def test_pyright_detects_undefined_name():
     r = PyrightRunner(_PYRIGHT_BIN)
-    d = r.check("def f():\n    return undefined_var\n", path="x.py", repo_root="/tmp")
+    d = r.check("def f():\n    return undefined_var\n", path="x.py", repo_root=_ISOLATED_REPO)
     assert d.checked
     assert d.error_count >= 1
     assert any("undefined_var" in diag.message for diag in d.errors)
@@ -93,14 +93,14 @@ def test_pyright_detects_undefined_name():
 )
 def test_pyright_clean_source_no_errors():
     r = PyrightRunner(_PYRIGHT_BIN)
-    d = r.check("def f():\n    return 1\n", path="x.py", repo_root="/tmp")
+    d = r.check("def f():\n    return 1\n", path="x.py", repo_root=_ISOLATED_REPO)
     assert d.checked
     assert d.error_count == 0
 
 
 def test_pyright_missing_binary_reports_unchecked():
     r = PyrightRunner("definitely-not-a-real-binary-xyz")
-    d = r.check("x = 1", path="x.py", repo_root="/tmp")
+    d = r.check("x = 1", path="x.py", repo_root=_ISOLATED_REPO)
     assert not d.checked
 
 
@@ -137,7 +137,7 @@ def test_verify_file_lsp_rejects_new_errors(monkeypatch):
 
     monkeypatch.setattr(lsp_mod, "runner_for", lambda lang, config=None: fake)
     engine = VerificationEngine.default(_config_with_lsp())
-    res = engine.verify_file("app.py", "python", original, resolutions, repo_root="/tmp")
+    res = engine.verify_file("app.py", "python", original, resolutions, repo_root=_ISOLATED_REPO)
     assert not res.passed
     assert any(f.validator == "lsp_diagnostics" for f in res.hard_failures)
     assert res.features["lsp_checked"] is True
@@ -160,7 +160,7 @@ def test_verify_file_lsp_allows_preexisting_errors(monkeypatch):
 
     monkeypatch.setattr(lsp_mod, "runner_for", lambda lang, config=None: fake)
     engine = VerificationEngine.default(_config_with_lsp())
-    res = engine.verify_file("app.py", "python", original, resolutions, repo_root="/tmp")
+    res = engine.verify_file("app.py", "python", original, resolutions, repo_root=_ISOLATED_REPO)
     assert res.passed, [f.message for f in res.hard_failures]
     assert res.features["lsp_new_error_count"] == 0
 
@@ -169,7 +169,7 @@ def test_verify_file_lsp_inert_when_disabled():
     """When LSP is off, features report not-checked and no failures."""
     original = "def f():\n    return 1\n"
     engine = VerificationEngine.default(ValidationConfig())  # lsp off
-    res = engine.verify_file("app.py", "python", original, [], repo_root="/tmp")
+    res = engine.verify_file("app.py", "python", original, [], repo_root=_ISOLATED_REPO)
     assert res.features["lsp_checked"] is False
     assert res.passed
 
@@ -184,7 +184,7 @@ def test_verify_file_lsp_inert_when_tool_absent(monkeypatch):
 
     monkeypatch.setattr(lsp_mod, "runner_for", lambda lang, config=None: fake)
     engine = VerificationEngine.default(_config_with_lsp())
-    res = engine.verify_file("app.py", "python", original, [((1, 3), "3")], repo_root="/tmp")
+    res = engine.verify_file("app.py", "python", original, [((1, 3), "3")], repo_root=_ISOLATED_REPO)
     assert res.features["lsp_checked"] is False
 
 
@@ -195,7 +195,7 @@ def test_verify_file_lsp_inert_when_tool_absent(monkeypatch):
 
 def test_shadow_tests_inert_when_disabled():
     engine = VerificationEngine.default(ValidationConfig())
-    res = engine.verify_file("app.py", "python", "x = 1\n", [], repo_root="/tmp")
+    res = engine.verify_file("app.py", "python", "x = 1\n", [], repo_root=_ISOLATED_REPO)
     assert res.features.get("shadow_tests_run") is False
 
 
@@ -548,3 +548,8 @@ def test_rr23_18_the_manifest_sweep_prunes_built_trees(
     # pre-fix: 54+ clippy invocations (the two real crates plus
     # every artifact tree above)
     assert len(calls) == 2
+
+
+# NEVER pin a bare /tmp repo/cwd (the /tmp/.git incident).
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

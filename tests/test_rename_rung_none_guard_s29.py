@@ -84,7 +84,7 @@ def test_rung_declines_with_telemetry_when_no_member_named(monkeypatch):
     orch = object.__new__(Orchestrator)
     orch.journal = _FakeJournal()
     orch.step = 1
-    orch.git = SimpleNamespace(repo="/tmp")
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
     orch.config = SimpleNamespace(
         future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
@@ -126,7 +126,7 @@ def test_rung_declines_no_rename_hint_shape(monkeypatch):
     orch = object.__new__(Orchestrator)
     orch.journal = _FakeJournal()
     orch.step = 1
-    orch.git = SimpleNamespace(repo="/tmp")
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
     orch.config = SimpleNamespace(
         future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
@@ -168,7 +168,7 @@ def test_exptok_variant_loop_prev_line_tail_wins_end_to_end(monkeypatch):
     orch = object.__new__(Orchestrator)
     orch.journal = _FakeJournal()
     orch.step = 1
-    orch.git = SimpleNamespace(repo="/tmp")
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
     orch.config = SimpleNamespace(
         future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
@@ -222,7 +222,7 @@ def test_rename_apply_path_returns_candidate_end_to_end(monkeypatch):
     orch = object.__new__(Orchestrator)
     orch.journal = _FakeJournal()
     orch.step = 1
-    orch.git = SimpleNamespace(repo="/tmp")
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
     orch.config = SimpleNamespace(
         future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
@@ -285,7 +285,7 @@ def test_exptok_walk_error_converges_in_round(monkeypatch):
     orch = object.__new__(Orchestrator)
     orch.journal = _FakeJournal()
     orch.step = 1
-    orch.git = SimpleNamespace(repo="/tmp")
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
     orch.config = SimpleNamespace(
         future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
@@ -330,3 +330,12 @@ def test_exptok_walk_error_converges_in_round(monkeypatch):
     assert len(applied) == 1
     assert out is not None and out[0][1].candidate_id.endswith(":exptok")
     assert "\tint b;;" in out[0][1].resolved_text
+
+
+# NEVER pin repo=_ISOLATED_REPO: git operations then create /tmp/.git, which
+# pollutes the host's SHARED tmp ancestry for unrelated tooling (the
+# api-gateway credential-boundary incident). An isolated per-module
+# temp dir serves the same purpose. Defined at the file tail — test
+# functions resolve it at call time.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

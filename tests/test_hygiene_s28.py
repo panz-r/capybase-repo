@@ -66,8 +66,8 @@ def test_oracle_probe_cached_per_case(monkeypatch):
                         lambda repo, case, cs, runner_build_passed=None:
                         calls.append(case.id) or "R")
     case = SimpleNamespace(id="case-z")
-    assert _M._oracle_builds(Path("/tmp"), case, None) == "R"
-    assert _M._oracle_builds(Path("/tmp"), case, None) == "R"
+    assert _M._oracle_builds(Path(_ISOLATED_REPO), case, None) == "R"
+    assert _M._oracle_builds(Path(_ISOLATED_REPO), case, None) == "R"
     assert calls == ["case-z"]  # the second repeat read the memo
     _M._ORACLE_PROBE_CACHE.pop("case-z", None)
 
@@ -109,7 +109,7 @@ def test_timed_out_tree_gate_blocks_the_oracle_probe(monkeypatch):
                         lambda repo, case: called.append(1) or None)
     case = SimpleNamespace(id="case-t", language="cpp", path="a/b.cpp",
                            expected_resolved="int main(){}")
-    assert _M._oracle_builds_uncached(Path("/tmp"), case, None) is None
+    assert _M._oracle_builds_uncached(Path(_ISOLATED_REPO), case, None) is None
     assert called == []  # no second 300s burn
     _M._C_BUILD_TIMED_OUT.discard("case-t")
 
@@ -120,7 +120,7 @@ def test_c_builds_fast_skips_the_memoized_timeout(monkeypatch):
     monkeypatch.setattr(_M, "_run_shell_tree",
                         lambda *a, **k: ran.append(1))
     case = SimpleNamespace(id="case-s", dataset="d")
-    assert _M._c_builds(Path("/tmp"), case) is None
+    assert _M._c_builds(Path(_ISOLATED_REPO), case) is None
     assert ran == []
     _M._C_BUILD_TIMED_OUT.discard("case-s")
 
@@ -137,7 +137,7 @@ def test_c_builds_timeout_raises_and_memoizes(monkeypatch):
     _M._DETECTED_BUILD_CMD["case-r"] = "make"
     try:
         with pytest.raises(subprocess.TimeoutExpired):
-            _M._c_builds(Path("/tmp"), SimpleNamespace(id="case-r", dataset="d"))
+            _M._c_builds(Path(_ISOLATED_REPO), SimpleNamespace(id="case-r", dataset="d"))
         assert "case-r" in _M._C_BUILD_TIMED_OUT
     finally:
         _M._C_BUILD_TIMED_OUT.discard("case-r")
@@ -265,3 +265,8 @@ def test_source_pin_beam_skip_census():
     i_skip = src.index("whole_file_beam_skipped")
     i_guard = src.index("if accepted:", i_skip)
     assert i_skip < i_guard
+
+
+# NEVER pin a bare /tmp repo/cwd (the /tmp/.git incident).
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

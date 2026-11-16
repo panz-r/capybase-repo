@@ -233,7 +233,7 @@ def test_rr39_03_variable_duplicate_is_a_warning_not_a_block():
             ">>>>>>> side\n")
     whole = "X = 1\nX = 2\nX = 3\n"
     r = eng.verify_file("cfg.py", "python", orig, [],
-                        repo_root="/tmp", whole_text=whole)
+                        repo_root=_ISOLATED_REPO, whole_text=whole)
     assert r.passed, (
         "a variable reassignment must not block the merge "
         "(pre-fix: duplicate_definition severity=warning in hard)")
@@ -259,7 +259,7 @@ def test_rr39_03_function_duplicate_still_hard_fails():
             ">>>>>>> side\n")
     whole = "def f():\n    return 1\n\ndef f():\n    return 2\n"
     r = eng.verify_file("mod.py", "python", orig, [],
-                        repo_root="/tmp", whole_text=whole)
+                        repo_root=_ISOLATED_REPO, whole_text=whole)
     assert not r.passed
     assert any(f.validator == "duplicate_definition" and f.severity == "error"
                for f in r.hard_failures)
@@ -293,3 +293,8 @@ def test_rr39_03_shadow_test_failure_still_blocks_control(tmp_path):
     assert any(f.validator == "shadow_tests" and f.severity == "error"
                for f in r.hard_failures)
     assert r.features.get("shadow_tests_passed") is False
+
+
+# NEVER pin a bare /tmp repo/cwd (the /tmp/.git incident).
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

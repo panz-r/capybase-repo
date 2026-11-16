@@ -103,11 +103,11 @@ def test_rr28_11_lsp_runners_survive_surrogate_laden_source():
 
     src = "x = '\udce9'\n"
     r = PyrightRunner(pyright_path="/bin/true")
-    d = r.check(src, path="m.py", repo_root="/tmp")
+    d = r.check(src, path="m.py", repo_root=_ISOLATED_REPO)
     assert d.checked is False  # /bin/true emits no JSON — declined, no raise
 
     r2 = RustAnalyzerRunner(rust_analyzer_path="/bin/true")
-    d2 = r2.check(src.replace("x", "fn"), path="m.rs", repo_root="/tmp")
+    d2 = r2.check(src.replace("x", "fn"), path="m.rs", repo_root=_ISOLATED_REPO)
     assert d2.tool == "rust-analyzer"  # no raise either way
 
     # the cargo route (the target-file write): a manifest-bearing root
@@ -215,3 +215,9 @@ def test_rr28_25_rearrangement_counts_as_one_sided():
                "int beta() { return 2; }\n")
     rep2 = "int alpha() { return 1; }\nint beta() { return 2; }\n"
     assert one_sided_replayed_bytes(cur_ins, rep2, "c") == 0
+
+
+# NEVER pin a bare /tmp repo/cwd: git then creates /tmp/.git and
+# pollutes the host's shared tmp ancestry for unrelated tooling.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

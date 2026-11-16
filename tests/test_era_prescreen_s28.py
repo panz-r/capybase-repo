@@ -107,15 +107,15 @@ def test_screen_ignores_non_conflict_symbols_and_short_names():
     probe = _probe(
         ["error: 'class Foo' has no member named 'ab'"],  # too short
         [])
-    case = _case(Path("/tmp"), expected_resolved="ab();\n")
-    out = _M._era_header_screen(Path("/tmp"), case, probe)
+    case = _case(Path(_ISOLATED_REPO), expected_resolved="ab();\n")
+    out = _M._era_header_screen(Path(_ISOLATED_REPO), case, probe)
     assert out is not None and out["era_header_dead"] is False
 
 
 def test_toolchain_dead_probe_never_screens():
-    case = _case(Path("/tmp"), expected_resolved="GetTokenizer();\n")
+    case = _case(Path(_ISOLATED_REPO), expected_resolved="GetTokenizer();\n")
     assert _M._era_header_screen(
-        Path("/tmp"), case, {"toolchain_dead": True, "probes": {}}) is None
+        Path(_ISOLATED_REPO), case, {"toolchain_dead": True, "probes": {}}) is None
 
 
 def test_verdict_chain_reads_the_gu_door():
@@ -292,3 +292,8 @@ def test_scoring_tail_memo_requires_the_oracle_leg():
     assert len(gates) == 1, (
         f"expected exactly one era-memo write gate; found {len(gates)}")
     assert "res.oracle_builds is False" in gates[0]
+
+
+# NEVER pin a bare /tmp repo/cwd (the /tmp/.git incident).
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

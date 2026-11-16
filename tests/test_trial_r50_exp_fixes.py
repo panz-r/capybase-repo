@@ -224,7 +224,7 @@ class TestExcusedOraclePass:
     def _drive(self, monkeypatch, excuse_after):
         m = _harness()
         case = _cpp_case()
-        repo = Path("/tmp") / "r50exp-icb"
+        repo = Path(_ISOLATED_REPO) / "r50exp-icb"
         target = repo / case.path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("x")
@@ -354,3 +354,9 @@ class TestLiveRowEvidence:
                         if e.get("site") == "oracle_probe"]
         assert oracle_probe and oracle_probe[0]["duration_s"] > 60.0
         assert oracle_probe[0]["outcome"] == "pass"
+
+
+# NEVER pin a bare /tmp repo/cwd: git then creates /tmp/.git and
+# pollutes the host's shared tmp ancestry for unrelated tooling.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

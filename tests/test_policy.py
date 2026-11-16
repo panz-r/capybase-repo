@@ -17,7 +17,7 @@ def test_rr26_36_the_text_gate_is_unconditional_and_modes_normalize():
     from capybase.policy import Policy
 
     class DummyGit:
-        repo = "/tmp"
+        repo = _ISOLATED_REPO
 
     # Leg A: binary NEVER rides, whatever the knob lists (pre-fix:
     # accepted under {'python'})
@@ -45,3 +45,12 @@ def test_rr26_36_the_text_gate_is_unconditional_and_modes_normalize():
         assert len(ok.supported) == 2 and not ok.skipped
         bad = p.classify([UnmergedPath("c.py", "ZZ", {})])
     assert bad.skipped[0].reason == "unsupported conflict mode ZZ"
+
+
+# NEVER pin repo=_ISOLATED_REPO: git operations then create /tmp/.git, which
+# pollutes the host's SHARED tmp ancestry for unrelated tooling (the
+# api-gateway credential-boundary incident). An isolated per-module
+# temp dir serves the same purpose. Defined at the file tail — test
+# functions resolve it at call time.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

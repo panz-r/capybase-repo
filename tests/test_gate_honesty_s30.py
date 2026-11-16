@@ -132,7 +132,7 @@ def test_libtool_death_abstains_and_falls_to_parse(monkeypatch):
     monkeypatch.setattr(V, "_compile_ccs", lambda whole, **kw: (True, "ok"))
 
     r = eng.verify_file(
-        "main.c", "c", _CODE, [], repo_root="/tmp", whole_text=_CODE)
+        "main.c", "c", _CODE, [], repo_root=_ISOLATED_REPO, whole_text=_CODE)
     assert r.passed, "machinery death must never reject the merge"
     assert r.features.get("build_infra_abstain") == "libtool_version_mismatch"
     assert "Version mismatch error" in r.features.get(
@@ -179,7 +179,7 @@ def test_abstention_with_parse_failure_still_hard_fails(monkeypatch):
     monkeypatch.setattr(V, "_compile_ccs", _ccs)
 
     r = eng.verify_file(
-        "main.c", "c", _CODE, [], repo_root="/tmp", whole_text=_broken)
+        "main.c", "c", _CODE, [], repo_root=_ISOLATED_REPO, whole_text=_broken)
     assert not r.passed
     builds = [f for f in r.hard_failures
               if (f.detail or {}).get("source") == "whole_file_build"]
@@ -203,7 +203,7 @@ def test_real_compile_failure_still_attributes_normally(monkeypatch):
         stdout=""))
 
     r = eng.verify_file(
-        "main.c", "c", _CODE, [], repo_root="/tmp", whole_text=_CODE)
+        "main.c", "c", _CODE, [], repo_root=_ISOLATED_REPO, whole_text=_CODE)
     assert not r.passed
     builds = [f for f in r.hard_failures
               if (f.detail or {}).get("source") == "whole_file_build"]
@@ -568,3 +568,9 @@ def test_successful_prepare_reports_zero_rcs_and_runs_make(tmp_path):
     assert "MAKE-RAN" in proc.stdout
     assert "autoreconf_rc=0" in proc.stderr
     assert "configure_rc=0" in proc.stderr
+
+
+# NEVER pin a bare /tmp repo/cwd: git then creates /tmp/.git and
+# pollutes the host's shared tmp ancestry for unrelated tooling.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

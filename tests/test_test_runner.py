@@ -161,7 +161,7 @@ def test_rr19_58_empty_command_and_binary_output_are_structured():
     from capybase.adapters.tests import TestRunner
 
     class _G:
-        repo = "/tmp"
+        repo = _ISOLATED_REPO
     r = TestRunner(_G(), timeout_seconds=10)
     res = r.run("   ")
     assert res.passed is False
@@ -184,7 +184,7 @@ def test_rr22_30_unexecutable_runner_is_a_verdict_not_a_crash(repo):
     both escaping run() and crashing the rebase run. Each is now a
     structured failed TestRunResult with a named summary."""
     class _G:
-        repo = "/tmp"
+        repo = _ISOLATED_REPO
 
     r = TestRunner(_G())
     with patch("subprocess.Popen",
@@ -223,7 +223,7 @@ def test_rr26_26_unparseable_commands_decline_and_degenerate_timeouts_clamp():
     from capybase.adapters.tests import TestRunner
 
     class _Git:
-        repo = "/tmp"
+        repo = _ISOLATED_REPO
 
     # Leg A: the unclosed quote declines structurally (pre-fix:
     # ValueError 'No closing quotation' escaped run())
@@ -255,3 +255,12 @@ def test_rr26_26_unparseable_commands_decline_and_degenerate_timeouts_clamp():
     # the empty-command arm is untouched (control)
     empty = TestRunner(_Git()).run("")
     assert empty.verdict.kind == "unknown"
+
+
+# NEVER pin repo=_ISOLATED_REPO: git operations then create /tmp/.git, which
+# pollutes the host's SHARED tmp ancestry for unrelated tooling (the
+# api-gateway credential-boundary incident). An isolated per-module
+# temp dir serves the same purpose. Defined at the file tail — test
+# functions resolve it at call time.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

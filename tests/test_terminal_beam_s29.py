@@ -56,7 +56,7 @@ def _orch():
     orch = object.__new__(Orchestrator)
     orch.journal = _FakeJournal()
     orch.step = 1
-    orch.git = SimpleNamespace(repo="/tmp")
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
     orch.config = SimpleNamespace(
         future=SimpleNamespace(),
         policy=SimpleNamespace(max_whole_file_repair_seconds=1),
@@ -270,3 +270,12 @@ def test_beam_reaches_the_python_rungs_on_the_terminal_substrate(
     assert not [p for et, p in orch.journal.events
                 if et == "repair_rung_error"
                 and (p or {}).get("rung") == "mismatchclose"]
+
+
+# NEVER pin repo=_ISOLATED_REPO: git operations then create /tmp/.git, which
+# pollutes the host's SHARED tmp ancestry for unrelated tooling (the
+# api-gateway credential-boundary incident). An isolated per-module
+# temp dir serves the same purpose. Defined at the file tail — test
+# functions resolve it at call time.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

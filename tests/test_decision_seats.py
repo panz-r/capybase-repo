@@ -137,7 +137,7 @@ class _FakeOrch:
         self.config.features.conflict_shape_gate = shape_flag
         self.config.features.cap_boundary_select = boundary_flag
         self.journal = _Journal()
-        self.git = type("G", (), {"repo": Path("/tmp")})()
+        self.git = type("G", (), {"repo": Path(_ISOLATED_REPO)})()
 
     _seats_client = Orchestrator.__dict__["_seats_client"]
     _seat_a_skip_journal = Orchestrator.__dict__["_seat_a_skip_journal"]
@@ -1003,3 +1003,9 @@ def test_rr23_28_non_finite_probabilities_fail_closed_at_the_guard():
     # certify a nan leader)
     assert boundary_margin_ok({"A": float("nan"), "B": 0.1}) is False
     assert boundary_margin_ok({"A": float("inf"), "B": 0.1}) is False
+
+
+# NEVER pin a bare /tmp repo/cwd: git then creates /tmp/.git and
+# pollutes the host's shared tmp ancestry for unrelated tooling.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")

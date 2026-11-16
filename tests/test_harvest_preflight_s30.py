@@ -127,12 +127,18 @@ def test_the_cli_refusal_and_pass(tmp_path):
         real_cfg / f"model_profile.{prov['profile']}.json",
         cfg / f"model_profile.{prov['profile']}.json")
     snap = tmp_path / "snap.json"
+    # hermetic: the inode floor is a SHARED-HOST condition (other
+    # tenants' /tmp pressure), not this seat's subject — pin it low
+    # so the pass leg tests the CLI logic, not the host census
+    import os as _os
+    _env = dict(_os.environ,
+                CAPYBASE_TMP_MIN_FREE_INODES="0")
     r2 = subprocess.run(
         [sys.executable, script, "--provider", prov_name,
          "--config-dir", str(cfg),
          "--corpus-dir", str(corpus), "--out",
          str(tmp_path / "r.json"), "--json", str(snap)],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=_env)
     assert r2.returncode == 0, r2.stdout
     assert "PREFLIGHT PASS" in r2.stdout
     snap_data = _json.loads(snap.read_text())

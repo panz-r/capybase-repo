@@ -165,5 +165,11 @@ def test_rr28_21_wall_killed_child_keeps_its_captured_head():
            f"sys.stdout.write('MARKER-42\\\\n'); sys.stdout.flush(); "
            f"import time; time.sleep(30)\"")
     with pytest.raises(subprocess.TimeoutExpired) as ei:
-        _run_shell_tree(cmd, cwd="/tmp", timeout=2.0)
+        _run_shell_tree(cmd, cwd=_ISOLATED_REPO, timeout=2.0)
     assert "MARKER-42" in (ei.value.stdout or ""), repr(ei.value.stdout)
+
+
+# NEVER pin a bare /tmp repo/cwd: git then creates /tmp/.git and
+# pollutes the host's shared tmp ancestry for unrelated tooling.
+import tempfile as _tmpfile_mod
+_ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")
