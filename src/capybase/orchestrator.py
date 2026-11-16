@@ -21777,6 +21777,15 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt, json_mode=False,
             max_tokens=max(
                 2048, self.resolution_engine.config.max_tokens))
+        # RR57-40 (the truncation face): a reply cut mid-merge leaves
+        # the ECHOED-INPUT fence as the last complete one — the parse
+        # would return an input side's body verbatim, reassemble would
+        # splice it keyed by entity, and the OTHER side's edit would
+        # silently drop from a compiling, verify-passing, current-
+        # biased file. A truncated reply is not a merge.
+        _finish = str(getattr(resp, "finish_reason", "") or "").lower()
+        if _finish in ("length", "max_tokens", "content_filter"):
+            return None
         raw = resp.text if hasattr(resp, "text") else str(resp)
         # RR39-66: a trailing space after the language tag
         # (```python ) failed the match entirely.
@@ -21785,7 +21794,19 @@ attach_brief_advisory(prompt, _brief, _window)
                             raw, re.S)
         if not fences:
             return None
-        return fences[-1].strip("\n")
+        # RR57-01: the LONGEST fence — `fences[-1]` took the reply's
+        # tail snippet as the whole merged component (a two-fence
+        # reply, or a merged body embedding a fenced example splitting
+        # at the first inner ``` — the orphan tail staged as the merge).
+        merged = max(fences, key=len).strip("\n")
+        # RR57-40 (the echo face): a component equal to one of the
+        # INPUT bodies is an echo, not a merge — never a silent drop
+        # of the other side's edit.
+        def _sq(t) -> str:
+            return "".join(str(t or "").split())
+        if _sq(merged) in (_sq(cur_bodies), _sq(rep_bodies)):
+            return None
+        return merged
 
     def _empty_fast_fail_recovery(
         self, unit: ConflictUnit, failed: "CandidateResolution",
@@ -28438,10 +28459,34 @@ attach_brief_advisory(prompt, _brief, _window)
             r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```",
             raw, re.S)
         if len(fences) != len(units):
-            _decline("no_fenced_block" if not fences
-                     else "block_count_mismatch",
-                     {"want": len(units), "got": len(fences)})
-            return None
+            # RR57-13: a merged region legitimately EMBEDDING a fenced
+            # example (markdown/docs — the no-compile-gate class the
+            # route serves) adds complete inner fence pairs; the naive
+            # non-greedy regex tears the document around its own
+            # example and the count gate blamed the MODEL for the
+            # extractor's blindness. The ENVELOPE — first fence line
+            # to last — serves the proven single-region class (the
+            # route's dominant markdown/docs shape); multi-unit
+            # embedded replies still decline, with telemetry that
+            # names the extractor (never the model).
+            _env = []
+            if len(units) == 1 and len(fences) > 1:
+                _lines = raw.splitlines()
+                _fl = [i for i, ln in enumerate(_lines)
+                       if ln.lstrip().startswith("```")]
+                if len(_fl) >= 2:
+                    _env = ["\n".join(_lines[_fl[0] + 1:_fl[-1]])]
+            if len(_env) == len(units) and _env:
+                fences = _env
+                _naive = False
+            else:
+                _decline("no_fenced_block" if not fences
+                         else "block_count_mismatch",
+                         {"want": len(units), "got": len(fences),
+                          "envelope_tried": True})
+                return None
+        else:
+            _naive = True
 
         def _lset(t: str) -> set:
             return {"".join(ln.split()) for ln in t.splitlines()
@@ -28450,10 +28495,35 @@ attach_brief_advisory(prompt, _brief, _window)
         spans_texts = []
         for u, blk in zip(units, fences):
             region = blk.strip("\n")
+            # RR57-01: an embedded ``` inside a NAIVELY-paired region
+            # means the split landed mid-region (truncated head / orphan
+            # tail paired with the wrong units) — decline. Envelope-
+            # extracted regions legitimately contain fences by
+            # construction (RR57-13's markdown class).
+            if _naive and "```" in region:
+                _decline("embedded_fence", {"unit_id": u.unit_id})
+                return None
             _m = _lset(region)
+            # RR57-14: a BASE-ECHO is not a weave — the adjudication's
+            # premise is that BOTH sides changed (what a confident
+            # neither MEANS); a region unchanged from base loses both
+            # sides' work while shipping under a taken-weave
+            # provenance.
             if (not _m or _m == _lset(u.current.text or "")
-                    or _m == _lset(u.replayed.text or "")):
+                    or _m == _lset(u.replayed.text or "")
+                    or _m == _lset(u.base.text or "")):
                 _decline("not_a_weave", {"unit_id": u.unit_id})
+                return None
+            # RR57-01 + RR57-12: the taken region must carry at least
+            # one line from EACH of ITS OWN unit's arms — a truncated
+            # fragment (the pre-inner-fence head, the orphan tail)
+            # AND an order-blind reply's SWAPPED region (checked only
+            # against its positional unit's arms) both fail this
+            # binding; the fence binds to its region by CONTENT, not
+            # position.
+            if (not (_m & _lset(u.current.text or ""))
+                    or not (_m & _lset(u.replayed.text or ""))):
+                _decline("region_mismatch", {"unit_id": u.unit_id})
                 return None
             spans_texts.append((u.marker_span, region))
         try:

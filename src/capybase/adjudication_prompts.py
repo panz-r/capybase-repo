@@ -71,6 +71,21 @@ def _json_decision_footer(schema: str) -> str:
     literal JSON schema the model must emit — nothing else."""
     return f"Respond with ONLY a JSON object:\n{schema}"
 
+
+def _fence_safe(text: str) -> str:
+    """RR57-63: prompt-side fence sanitizing — side/diff text embedded
+    RAW inside ```{lang}` arms let a compiling side's own markdown
+    fences (template literals, test fixtures, docstrings) corrupt the
+    prompt's fence structure from the injection point on (the model
+    read the injected fence as prose, every following arm as
+    mislabeled content — probes counted 8 fences where 4 belong).
+    The sentinel rewrites interior ``` to acute-accent triples:
+    visually near-identical, structurally unambiguous, and these arms
+    are EVIDENCE for the verdict, never the merge payload (no
+    round-trip to un-escape)."""
+    return (text or "").replace("```", "\u00b4\u00b4\u00b4")
+
+
 def _whole_side_adjudication_prompt(
     path: str, language: str | None,
     base_text: str, sides: dict[str, str],
@@ -81,8 +96,10 @@ def _whole_side_adjudication_prompt(
     def _clip(text: str) -> str:
         lines = text.splitlines()
         if len(lines) <= max_lines:
-            return text
-        return "\n".join(lines[:max_lines]) + f"\n... ({len(lines) - max_lines} more lines truncated)"
+            return _fence_safe(text)
+        return _fence_safe(
+            "\n".join(lines[:max_lines])
+            + f"\n... ({len(lines) - max_lines} more lines truncated)")
 
     lang = (language or "").strip()
     cur = _clip(sides.get("current", ""))
@@ -258,9 +275,10 @@ def _subsumption_adjudication_prompt(
             base_text.splitlines(), side_text.splitlines(), lineterm="", n=2)
         body = list(lines)[2:]  # drop ---/+++ headers
         if len(body) <= max_diff_lines:
-            return "\n".join(body)
-        return ("\n".join(body[:max_diff_lines])
-                + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
+            return _fence_safe("\n".join(body))
+        return _fence_safe(
+            "\n".join(body[:max_diff_lines])
+            + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
 
     lang = (language or "").strip()
     # The churn winner is nearly always current (upstream rewrite), but the
@@ -298,9 +316,10 @@ def _clip_side_diff(base_text: str, side_text: str, max_diff_lines: int = 150) -
     body = list(_difflib.unified_diff(
         base_text.splitlines(), side_text.splitlines(), lineterm="", n=2))[2:]
     if len(body) <= max_diff_lines:
-        return "\n".join(body)
-    return ("\n".join(body[:max_diff_lines])
-            + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
+        return _fence_safe("\n".join(body))
+    return _fence_safe(
+        "\n".join(body[:max_diff_lines])
+        + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
 
 def _whole_side_repair_prompt_single(
     path: str,
