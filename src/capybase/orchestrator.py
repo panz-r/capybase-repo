@@ -15579,10 +15579,14 @@ attach_brief_advisory(prompt, _brief, _budget)
     def _note_comment_transport(self, outcome_events) -> bool:
         """S28-174: the comment phase's transport-weather breaker.
 
-        Counts CONSECUTIVE passes whose comment model calls RAISED
+        Counts comment model calls that RAISED
         (`comment_model_call_failed` — transport errors, not content
-        failures, which the phase's own budget loop owns); any pass
-        without one resets the count. At K=2 the phase latches OFF for
+        failures, which the phase's own budget loop owns), accumulated
+        across passes; any pass without one resets the count
+        (RR57-73's doc-truth: the accumulation is per-CALL — one
+        stormy pass with two dead calls latches — strictly
+        CONSERVATIVE for decoration-grade comments; the old wording
+        said per-pass). At K=2 the phase latches OFF for
         the rest of the session (the 168-failure census: endpoint-weather
         windows where every unit independently paid a dead call). Returns
         True exactly when THIS pass latched the breaker; the caller

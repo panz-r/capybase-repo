@@ -240,8 +240,21 @@ def _resolve_definition_line(
     brace = canonical_language(lang or "") not in _defkw_any(
         "python", "rust", "go", "javascript", "typescript", "kotlin",
         "swift")
+    # RR57-72: the scan runs on MASKED lines — a commented-out
+    # `# def foo(x):` (a legacy block), a doctest, or a docstring line
+    # naming the def passed the whole-word+keyword test and won
+    # first-match: the SIG evidence window covered the WRONG region and
+    # wrong-region SUPPORTED accepted (anchor_hash proves membership,
+    # not region). The pipeline's own _unit_for_request masks via
+    # blank_strings_and_comments — the masking law reaches this scanner
+    # now.
+    from capybase.brace_utils import _mask_strings_and_comments
     lines = frozen_code.split("\n")
-    for i, ln in enumerate(lines):
+    masked = (_mask_strings_and_comments(
+        frozen_code, language=lang or None).split("\n"))
+    for i, ln in enumerate(masked):
+        if i >= len(lines):
+            break
         if not _is_def_line(ln, func_name, lang):
             continue
         if not brace:

@@ -272,8 +272,18 @@ class JuryPipelineMixin:
                         # re-loop restarts from it when no §10 code reopen
                         # happened (after a reopen, current_outcome.buffer
                         # carries newer code and is the honest base).
+                        # RR57-70: an IN-ENFORCEMENT reopen counts — the
+                        # caller's reopen_attempts counter only sees the
+                        # §10 loops, so a leg-1 code reopen that landed
+                        # (current_outcome.buffer moved past the frozen
+                        # buffer) was invisible: leg 2 restarted from the
+                        # PRE-comment frozen code and the quorum-condemned
+                        # code shipped. A moved buffer means the reopen
+                        # landed — the post-reopen base is the honest one.
                         pre_comment_buffer=(
-                            buffer if reopen_attempts == 0 else None),
+                            buffer if (reopen_attempts == 0
+                                       and current_outcome.buffer
+                                       == buffer) else None),
                     )
                 except Exception as exc:  # noqa: BLE001
                     # RR31-23: LATCH FIRST (the RR30-40 law, cloned one
@@ -364,6 +374,7 @@ class JuryPipelineMixin:
         )
         frontier = frontier_result.entries
         if frontier_result.fast_path_actions:
+            _pre_fast_len = len(buffer)
             try:
                 # FU-S31F.4's THIRD apply site (missed when the return
                 # grew the skipped list; dormant while Fast Path 1 was
@@ -382,6 +393,24 @@ class JuryPipelineMixin:
                 )
             except Exception:  # noqa: BLE001 — fast-path failure is advisory
                 pass
+            else:
+                # RR57-71: a LENGTH-CHANGING fast-path apply (the Python
+                # sole-statement pass-guard shortens the buffer) shifts
+                # every later offset — the frontier's resolved-side byte
+                # spans were computed against the PRE-apply buffer and
+                # spliced unanchored (an ApplyError loop into code, or a
+                # silent mis-anchored edit into a string literal the
+                # executable-token invariant is blind to). REBUILD the
+                # selection on the post-apply buffer (its own fast-path
+                # actions are NOT applied — once only, no loop).
+                if frontier_result.fast_path_actions and (
+                        len(buffer) != _pre_fast_len):
+                    conflict_byte_ranges = self._conflict_byte_ranges(
+                        units, buffer)
+                    frontier_result = select_comment_frontier_with_fast_paths(
+                        ledger, conflict_byte_ranges=conflict_byte_ranges,
+                        resolved_entities=_ents.get("resolved"))
+                    frontier = frontier_result.entries
 
         budget = getattr(self.config.policy, "comment_reconciliation_retries", 1)
         conv_threshold = getattr(self.config.policy, "cegis_convergence_threshold", 2)
@@ -611,7 +640,8 @@ class JuryPipelineMixin:
             if mode == "enforce":
                 self.journal.emit(
                     "jury_enforce_degraded",
-                    {"reason": "shadow_jury unavailable"},
+                    {"lineage_id": "",  # RR57-73: one shape
+                     "reason": "shadow_jury unavailable"},
                     step_index=self.step, path=path)
                 if not hasattr(self, "_jury_blocked_paths"):
                     self._jury_blocked_paths: set[str] = set()
@@ -685,7 +715,8 @@ class JuryPipelineMixin:
                 enforce_router = None
                 self.journal.emit(
                     "jury_enforce_degraded",
-                    {"reason": "jury_enforce unavailable"},
+                    {"lineage_id": "",  # RR57-73: one shape
+                     "reason": "jury_enforce unavailable"},
                     step_index=self.step, path=path)
                 if not hasattr(self, "_jury_blocked_paths"):
                     self._jury_blocked_paths: set[str] = set()
