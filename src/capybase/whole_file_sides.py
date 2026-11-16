@@ -460,13 +460,18 @@ def _true_stage_sides(git_backend, path: str):
     base_text = ""
     try:
         for side, stage in (("current", 2), ("replayed", 3)):
+            # RR57-29: NO normalize — the F1 churn-fallback takeover
+            # ships this text WHOLE-FILE: the old replace-decode +
+            # CRLF->LF rewrote every terminator on CRLF repos and
+            # wrote U+FFFD mojibake on non-UTF8 files. surrogateescape
+            # round-trips byte-faithfully; consumers compare stripped.
             text = git_backend.read_stage_blob(path, stage).decode(
-                "utf-8", errors="replace").replace("\r\n", "\n")
+                "utf-8", errors="surrogateescape")
             if text.strip():
                 out[side] = text
         try:
             base_text = git_backend.read_stage_blob(path, 1).decode(
-                "utf-8", errors="replace").replace("\r\n", "\n")
+                "utf-8", errors="surrogateescape")
         except Exception:
             base_text = ""
     except Exception:
@@ -524,7 +529,10 @@ def _marker_section_states(marker_text: str):
 def _marker_side_text(marker_text: str, side: str) -> str | None:
     """Extract one whole side from a conflicted file: each conflict block
     contributes its CURRENT or REPLAYED body; shared context passes
-    through. Returns None on malformed markers."""
+    through. Malformed markers degrade to the shared-context reading
+    (never None — RR57-31's doc-truth fix: the promised None contract
+    was dead; consumers check falsy "" and the honest shape is the
+    best-effort text)."""
     return "\n".join(
         ln for ln, state in _marker_section_states(marker_text)
         if state == "shared" or state == side
@@ -626,10 +634,16 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
         return buf, []
 
     def _raw(b: bytes) -> "list[str]":
-        return b.decode("utf-8", "replace").splitlines()
+        # RR57-03: the CELLS law — surrogateescape (round-trippable:
+        # latin-1 bytes come back as surrogates, NOT U+FFFD written to
+        # the worktree) + split("\n") cells (each cell keeps its own
+        # \r; \x0c/\x85/\u2028/\u2029 stay INSIDE their lines —
+        # splitlines() tore a side at U+2028/\x0c and the "\n" rejoin
+        # flipped the WHOLE buffer's terminators: CRLF→LF from a
+        # one-line repair).
+        return b.decode("utf-8", "surrogateescape").split("\n")
 
     cur_l, rep_l, buf_l = _raw(cur), _raw(rep), _raw(buf)
-    trailing = b"\n" if buf.endswith(b"\n") else b""
     records: list[dict] = []
 
     def _neighbors(side_l: "list[str]", i: int):
@@ -695,8 +709,7 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
     # budget; `missing` recomputed after every insert so a satisfied
     # line can never ride twice.
     while len(records) < max_lines:
-        buf_now = ("\n".join(buf_l)
-                   + ("\n" if trailing else "")).encode("utf-8", "replace")
+        buf_now = "\n".join(buf_l).encode("utf-8", "surrogateescape")
         missing = {ln for ln, w, h in _lost_on(buf_now) if h < w}
         if not missing:
             break
@@ -757,7 +770,6 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
 
     if not records:
         return buf, []
-    out = "\n".join(buf_l).encode("utf-8", "replace")
-    if trailing:
-        out += b"\n"
-    return out, records
+    # the phantom trailing cell ("") already carries the terminator —
+    # no suffix (the old trailing-add DOUBLED it under the cells law)
+    return "\n".join(buf_l).encode("utf-8", "surrogateescape"), records

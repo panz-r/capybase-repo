@@ -162,8 +162,12 @@ def union_hunk_base(base: str, current: str, replayed: str,
     OUT-of-hunk lines as the block base, the opposite region."""
     if refined_base is not None:
         return refined_base
-    bl, cl, rl = (base.splitlines(), current.splitlines(),
-                  replayed.splitlines())
+    # RR57-31: keepends — the recovered hunk base keeps its own line
+    # terminators (CRLF anchors stopped matching CRLF buffers under
+    # the splitlines+"\n"-join byte-drift).
+    bl, cl, rl = (base.splitlines(keepends=True),
+                  current.splitlines(keepends=True),
+                  replayed.splitlines(keepends=True))
 
     def _equal_regions(side: list) -> list:
         import difflib
@@ -177,7 +181,7 @@ def union_hunk_base(base: str, current: str, replayed: str,
     _lc = max(rc, key=lambda r: r[1] - r[0], default=None)
     _lr = max(rr, key=lambda r: r[1] - r[0], default=None)
     if _lc is not None and _lc == _lr:
-        return "\n".join(bl[_lc[0]:_lc[1]])
+        return "".join(bl[_lc[0]:_lc[1]])
     return base        # ambiguous: the conservative status quo
 
 

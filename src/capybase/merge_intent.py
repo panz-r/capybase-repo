@@ -255,8 +255,10 @@ def _removed_regions(base: str, ours: str) -> list[tuple[int, int, list[str]]]:
     pure deletion reappearing. Only adjacent ``delete`` runs (already maximal
     in a single opcode) are reported.
     """
-    base_lines = base.splitlines()
-    ours_lines = ours.splitlines()
+    # RR57-31: keepends — the block's own terminators ride along
+    # (re-inserted blocks carried LF into possibly-CRLF buffers).
+    base_lines = base.splitlines(keepends=True)
+    ours_lines = ours.splitlines(keepends=True)
     regions: list[tuple[int, int, list[str]]] = []
     for tag, i1, i2, _j1, _j2 in line_matcher(
         base_lines, ours_lines
@@ -360,7 +362,7 @@ def detect_resurrection(
         if cov >= cov_threshold:
             findings.append(
                 ResurrectedBlock(
-                    text="\n".join(lines),
+                    text="".join(lines),  # RR57-31: keepends
                     base_span=(start, end),
                     coverage=round(cov, 4),
                     result_line_count=len(result_lines),

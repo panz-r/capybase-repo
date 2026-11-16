@@ -28105,7 +28105,19 @@ attach_brief_advisory(prompt, _brief, _window)
                 _decline("overlapping_blocks")
                 return None
             drop.update(idx)
-        pruned = "\n".join(l for i, l in enumerate(lines) if i not in drop)
+        # RR57-30: the CELLS rebuild — split("\n") cells keep each line's
+        # own \r and leave \x0c/\u2028 in-line; the pruned buffer ships
+        # byte-identical outside the pruned runs (the old splitlines+
+        # join flipped the WHOLE file's terminators CRLF->LF). The
+        # cells/lines counts align whenever the terminators are \n/\r\n
+        # (the corpus classes); exotic separators fall back honestly.
+        _cells = buffer.split("\n")
+        if len(_cells) - (1 if buffer.endswith("\n") else 0) == len(lines):
+            pruned = "\n".join(
+                c for i, c in enumerate(_cells) if i not in drop)
+        else:
+            pruned = "\n".join(
+                l for i, l in enumerate(lines) if i not in drop)
         if not pruned.strip():
             return None
         self.journal.emit(

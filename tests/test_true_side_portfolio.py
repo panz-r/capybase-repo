@@ -48,9 +48,13 @@ def test_true_stage_sides_missing_stage_returns_none():
 
 
 def test_true_stage_sides_crlf_normalized():
+    # LAW-MOVED (RR57-29): the sides keep their BYTES — the old
+    # CRLF->LF normalize was a whole-file terminator rewrite whenever
+    # the F1 churn-fallback takeover shipped a verbatim side (and
+    # replace-decode wrote U+FFFD mojibake on non-UTF8 files).
     git = _FakeGit({2: "a\r\nb\r\n", 3: "c\r\n"})
     sides, _ = _true_stage_sides(git, "f.cc")
-    assert sides["current"] == "a\nb\n"
+    assert sides["current"] == "a\r\nb\r\n"
 
 
 # ---------------------------------------------------------------------------
