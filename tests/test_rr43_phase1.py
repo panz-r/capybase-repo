@@ -77,7 +77,8 @@ def test_rr43_34_check_cargo_u2028_drive_fails_the_gate(
             stderr = ""
         return _P()
 
-    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_run_bounded",
+                    lambda argv, **k: (fake_run(argv, **k), False))
     monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
     root = tmp_path / "crate"
     (root / "src").mkdir(parents=True)
@@ -107,7 +108,8 @@ def test_rr43_34_torn_stream_is_a_named_refusal_not_clean(
             stderr = ""
         return _P()
 
-    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_run_bounded",
+                    lambda argv, **k: (fake_run(argv, **k), False))
     monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
     root = tmp_path / "crate"
     (root / "src").mkdir(parents=True)
@@ -134,7 +136,8 @@ def test_rr43_34_exit_zero_with_stray_lines_still_reads_clean(
             stderr = ""
         return _P()
 
-    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_run_bounded",
+                    lambda argv, **k: (fake_run(argv, **k), False))
     monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
     root = tmp_path / "crate"
     (root / "src").mkdir(parents=True)
@@ -159,7 +162,8 @@ def test_rr43_34_clippy_twin_gets_the_same_named_refusal(monkeypatch):
             stderr = ""
         return _P()
 
-    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_run_bounded",
+                    lambda argv, **k: (fake_run(argv, **k), False))
     r = lsp._run_clippy_at("/usr/bin/cargo", "/tmp",
                            deny_warnings=False, timeout=30)
     assert r.checked

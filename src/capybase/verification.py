@@ -12293,7 +12293,7 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
 
 
 def _run_rust_shadow_test(
-    target: str, repo_root: str, *, timeout: int | None = None
+    target: str, repo_root: str, *, timeout: "int | None" = 300
 ) -> tuple[bool | None, int, str]:
     """Run ``cargo test`` and return ``(passed, returncode, target)``.
 
@@ -12304,9 +12304,14 @@ def _run_rust_shadow_test(
     rather than a failure, mirroring the Python path's tolerance for missing
     pytest. A non-zero return code from cargo (a failed ``#[test]`` assertion
     or a compile error in the merged code) is a failure.
+    RR57-79: the cap is LIVE (the old None default left candidate
+    `#[test]` code — a `loop {}` test — parking verify_file forever;
+    every sibling seat is capped). RR57-78: the session-kill runner —
+    cargo's test binaries are grandchildren holding the pipes.
     """
     from shutil import which
 
+    from capybase.adapters.lsp import _run_bounded
     cargo = which("cargo")
     if cargo is None:
         return (None, -1, target)
@@ -12314,15 +12319,11 @@ def _run_rust_shadow_test(
     if target:
         argv.append(target)
     try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            stdin=subprocess.DEVNULL,  # RR39-09 carry (the second
-            text=True,                 # review): candidate build
-            timeout=timeout,           # scripts never read stdin
-            cwd=repo_root,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+        proc, _timed_out = _run_bounded(argv, timeout=timeout,
+                                        cwd=repo_root)
+    except FileNotFoundError:
+        return (None, -1, target)
+    if _timed_out:
         return (None, -1, target)
     # cargo test exits 0 when tests pass, non-zero on a failed assertion or a
     # compile error in the merged code.

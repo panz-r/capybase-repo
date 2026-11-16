@@ -460,7 +460,8 @@ def test_rr19_54_workspace_clippy_and_nested_module_writes(tmp_path, monkeypatch
             stderr = ""
         return _P()
 
-    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_run_bounded",
+                        lambda argv, **k: (fake_run(argv, **k), False))
     monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
     # a workspace: two member crates, NO root manifest
     root = tmp_path / "ws"
@@ -520,7 +521,8 @@ def test_rr23_18_the_manifest_sweep_prunes_built_trees(
             stderr = ""
         return _P()
 
-    monkeypatch.setattr(_sp, "run", fake_run)
+    monkeypatch.setattr(lsp, "_run_bounded",
+                        lambda argv, **k: (fake_run(argv, **k), False))
     monkeypatch.setattr(lsp, "_resolve", lambda p: "/usr/bin/cargo")
     root = tmp_path / "ws"
     # one real crate at the top, one nested under a normal directory

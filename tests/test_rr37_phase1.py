@@ -1144,7 +1144,9 @@ def test_rr37_05_severity_is_positional_and_clippy_never_raises(
 
     def _boom(*a, **k):
         raise UnicodeDecodeError("utf-8", b"", 0, 1, "bad")
-    monkeypatch.setattr(lsp.subprocess, "run", _boom)
+    # LAW-MOVED (RR57-78): the seats ride _run_bounded (Popen) —
+    # the decode-boom seam moves with them.
+    monkeypatch.setattr(lsp, "_run_bounded", _boom)
     out = lsp._run_clippy_at("cargo", "/tmp", deny_warnings=False,
                              timeout=5)
     assert out.checked is False and out.tool == "clippy"

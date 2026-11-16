@@ -1,0 +1,54 @@
+"""REVIEW-REPORT-45 / Round 57 — Phase 1, wave 4: THE RUNNER LAW
+(RR57-77/78/79).
+
+- RR57-77: the hard ceiling is runner-wide — the rust-analyzer
+  diagnostics seat ran with a plain self.timeout (None from the S30-
+  240 constructions) while the ceiling ternary lived at the cargo
+  seat alone.
+- RR57-78: the session kill — subprocess.run CANNOT recover from a
+  timeout whose grandchildren hold the captured pipes (its internal
+  communicate() blocks after killing the direct child); every
+  runner seat (pyright, cargo, rust-analyzer, clippy, the rust
+  shadow test) now rides _run_bounded (start_new_session +
+  killpg on expiry).
+- RR57-79: the rust shadow test's cap is LIVE (the old None default
+  let a candidate `loop {}` #[test] park verify_file forever)."""
+
+from __future__ import annotations
+
+import inspect
+import time
+from pathlib import Path
+
+
+def test_rr57_78_the_session_kill_beats_a_pipe_holding_grandchild():
+    """A child that spawns a sleeper INHERITING the captured pipes —
+    subprocess.run's timeout kill of the direct child parks the run
+    on the grandchild's pipe hold; _run_bounded returns within the
+    ceiling's ballpark."""
+    from capybase.adapters.lsp import _run_bounded
+    argv = ["/bin/sh", "-c", "sleep 30 & exec sleep 30"]
+    t0 = time.monotonic()
+    proc, timed_out = _run_bounded(argv, timeout=1, cwd="/tmp")
+    elapsed = time.monotonic() - t0
+    assert timed_out is True
+    assert elapsed < 10, elapsed  # not parked on the grandchild
+
+
+def test_rr57_77_the_ceiling_is_runner_wide():
+    """The ceiling ternary at BOTH tool seats (the source grain — the
+    RR54-01 idiom; the constructions pass timeout=None and only the
+    ternary stands between them and an unbounded run)."""
+    src = Path("src/capybase/adapters/lsp.py").read_text()
+    n = src.count(
+        "self.timeout if self.timeout is not None\n"
+        "                         else _CARGO_HARD_CEILING_S")
+    assert n >= 2, n  # cargo + rust-analyzer
+
+
+def test_rr57_79_the_shadow_test_cap_is_live():
+    """The default is a real cap, not None (a `loop {}` #[test] is the
+    belt's strongest hang surface)."""
+    from capybase.verification import _run_rust_shadow_test
+    sig = inspect.signature(_run_rust_shadow_test)
+    assert sig.parameters["timeout"].default == 300

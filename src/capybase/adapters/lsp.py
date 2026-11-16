@@ -76,6 +76,34 @@ class LspRunner(Protocol):
 _CARGO_HARD_CEILING_S = 3600
 
 
+def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL):
+    """RR57-78: the runner-wide bounded subprocess — start_new_session
+    + killpg on expiry. subprocess.run CANNOT recover from a timeout
+    whose grandchildren hold the captured pipes (its internal
+    communicate() blocks after killing the direct child: a candidate
+    build.rs spawning a sleeper parked the engine past every ceiling,
+    defeating the stdin wall and the hard ceilings alike). The child
+    leads its own session; on expiry the WHOLE GROUP dies before the
+    pipes are read. Returns the CompletedProcess, or None on timeout.
+    The caller's FileNotFoundError/UnicodeError handling is unchanged."""
+    import signal
+    proc = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, start_new_session=True, cwd=cwd, stdin=stdin)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except Exception:  # noqa: BLE001 — the group may be gone
+            proc.kill()
+        out, err = proc.communicate()  # returns — the holders are dead
+        return subprocess.CompletedProcess(
+            argv, proc.returncode, stdout=out, stderr=err), True
+    return subprocess.CompletedProcess(
+        argv, proc.returncode, stdout=out, stderr=err), False
+
+
 class PyrightRunner:
     """Run pyright on a temp file and parse its JSON output.
 
@@ -101,22 +129,16 @@ class PyrightRunner:
             tf.write(source)
             tmp = tf.name
         try:
-            proc = subprocess.run(
+            # RR39-09's stdin wall + RR57-78's session kill
+            proc, _timed_out = _run_bounded(
                 [exe, "--outputjson", tmp],
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-                cwd=repo_root,
-                # RR39-09: the stdin wall (the house law git_backend
-                # states) — a tool that reads stdin parks forever on
-                # the orchestrator's terminal input otherwise.
-                stdin=subprocess.DEVNULL,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired,
-                UnicodeError):
+                timeout=self.timeout, cwd=repo_root)
+        except (FileNotFoundError, UnicodeError):
             return Diagnostics(checked=False, tool="pyright")
         finally:
             Path(tmp).unlink(missing_ok=True)
+        if _timed_out:
+            return Diagnostics(checked=False, tool="pyright")
         try:
             data = json.loads(proc.stdout)
         except json.JSONDecodeError:
@@ -223,25 +245,15 @@ class RustAnalyzerRunner:
             # most need the honest "not checked" degradation
             target_path.write_text(
                 source, encoding="utf-8", errors="surrogateescape")
-            proc = subprocess.run(
+            # RR39-09's stdin wall + ceiling + RR57-78's session
+            # kill (the candidate-authored build.rs's grandchildren
+            # cannot hold the pipes past expiry)
+            proc, _timed_out = _run_bounded(
                 [cargo, "check", "--message-format=json", "--quiet"],
-                capture_output=True,
-                text=True,
                 timeout=(self.timeout if self.timeout is not None
                          else _CARGO_HARD_CEILING_S),
-                cwd=run_cwd,
-                # RR39-09: this seat writes the CANDIDATE text into
-                # the worktree before invoking cargo — a
-                # candidate-authored build.rs reading stdin parked the
-                # unbounded run forever. The stdin wall (the house law
-                # git_backend states) plus the never-infinite ceiling:
-                # the S30-240 "unbounded" doctrine keeps its semantics
-                # (a cold first compile takes what the tree needs),
-                # but no run is literally eternal.
-                stdin=subprocess.DEVNULL,
-            )
-        except (OSError, subprocess.TimeoutExpired,
-                UnicodeError):
+                cwd=run_cwd)
+        except (OSError, UnicodeError):
             return Diagnostics(checked=False, tool="cargo")
         finally:
             if original is not None:
@@ -317,19 +329,18 @@ class RustAnalyzerRunner:
             tf.write(source)
             tmp = tf.name
         try:
-            proc = subprocess.run(
+            # RR57-77's runner-wide ceiling + RR57-78's session kill
+            proc, _timed_out = _run_bounded(
                 [exe, "diagnostics", tmp],
-                capture_output=True,
-                text=True,
-                timeout=self.timeout,
-                cwd=repo_root,
-                stdin=subprocess.DEVNULL,  # RR39-09: the stdin wall
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired,
-                UnicodeError):
+                timeout=(self.timeout if self.timeout is not None
+                         else _CARGO_HARD_CEILING_S),
+                cwd=repo_root)
+        except (FileNotFoundError, UnicodeError):
             return Diagnostics(checked=False, tool="rust-analyzer")
         finally:
             Path(tmp).unlink(missing_ok=True)
+        if _timed_out:
+            return Diagnostics(checked=False, tool="rust-analyzer")
         diags = _parse_rust_analyzer_output(proc.stdout, tmp)
         return Diagnostics(checked=True, tool="rust-analyzer", diagnostics=diags)
 
@@ -655,14 +666,14 @@ def _run_clippy_at(cargo: str, cwd: str, *, deny_warnings: bool,
     if deny_warnings:
         argv += ["--", "-D", "warnings"]
     try:
-        proc = subprocess.run(
-            argv, capture_output=True, text=True, timeout=timeout, cwd=cwd,
-            stdin=subprocess.DEVNULL,  # RR39-09: the stdin wall
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired, UnicodeError):
+        # RR39-09's stdin wall + RR57-78's session kill
+        proc, _timed_out = _run_bounded(argv, timeout=timeout, cwd=cwd)
+    except (FileNotFoundError, UnicodeError):
         # RR37-05: the three sibling runners' tuple — text=True
         # strict-decodes and raises UnicodeDecodeError from inside the
         # call; the docstring's "never raises" leg now holds here too.
+        return Diagnostics(checked=False, tool="clippy")
+    if _timed_out:
         return Diagnostics(checked=False, tool="clippy")
     # Clippy always produces JSON regardless of exit code; parse the messages.
     diags, _torn_clippy = _parse_cargo_messages(proc.stdout, "")
