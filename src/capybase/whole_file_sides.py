@@ -681,6 +681,80 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
             if not inserted:
                 break  # no unique site in either side: stays lost
 
+    # IC-RUN-REPAIR (TRIAL-R59's registration, zenodo-0070): CONSECUTIVE
+    # lost lines — the per-line matcher cannot fire by construction
+    # (each lost line's nearest neighbors are themselves lost, so its
+    # (prev, next) pair never stands in the buffer; 0070's 3-line
+    # docstring run — the ''' closer, the opener, the body — shipped
+    # lost). Maximal-run anchoring: the run's OUTER neighbors
+    # (prev-of-first, next-of-last) DO stand; when that pair is
+    # adjacent exactly once (v1's blank-tolerant rule), the whole side
+    # run goes back verbatim at that site. Missingness is COUNT-based
+    # (v1's semantics — a member present elsewhere but under `want`
+    # still belongs to the run); fail-open per run; the same max_lines
+    # budget; `missing` recomputed after every insert so a satisfied
+    # line can never ride twice.
+    while len(records) < max_lines:
+        buf_now = ("\n".join(buf_l)
+                   + ("\n" if trailing else "")).encode("utf-8", "replace")
+        missing = {ln for ln, w, h in _lost_on(buf_now) if h < w}
+        if not missing:
+            break
+        placed = False
+        for via, side_l in (("replayed", rep_l), ("current", cur_l)):
+            best = None  # (at, run_lines, prev_n, next_n)
+            i = 0
+            while i < len(side_l):
+                if (not side_l[i].strip()
+                        or side_l[i].strip() not in missing):
+                    i += 1
+                    continue
+                j = i
+                while (j + 1 < len(side_l) and side_l[j + 1].strip()
+                        and side_l[j + 1].strip() in missing):
+                    j += 1
+                prev_n = next_n = None
+                for k in range(i - 1, -1, -1):
+                    if side_l[k].strip():
+                        prev_n = side_l[k].strip()
+                        break
+                for k in range(j + 1, len(side_l)):
+                    if side_l[k].strip():
+                        next_n = side_l[k].strip()
+                        break
+                if prev_n and next_n:
+                    hits = 0
+                    site = None
+                    for b in range(len(buf_l)):
+                        if buf_l[b].strip() != prev_n:
+                            continue
+                        k2 = b + 1
+                        while k2 < len(buf_l) and not buf_l[k2].strip():
+                            k2 += 1
+                        if (k2 < len(buf_l)
+                                and buf_l[k2].strip() == next_n):
+                            hits += 1
+                            site = k2
+                    if hits == 1:
+                        best = (site, side_l[i:j + 1], prev_n, next_n)
+                        break
+                i = j + 1
+            if best is not None:
+                at, run_lines, prev_n, next_n = best
+                for raw in run_lines:
+                    buf_l.insert(at, raw)
+                    at += 1
+                for raw in run_lines:
+                    if len(records) >= max_lines:
+                        break
+                    records.append({"line": raw[:160], "prev": prev_n,
+                                    "next": next_n, "via": via,
+                                    "run": len(run_lines)})
+                placed = True
+                break
+        if not placed:
+            break  # no uniquely-anchored run in either side: stays lost
+
     if not records:
         return buf, []
     out = "\n".join(buf_l).encode("utf-8", "replace")

@@ -8731,6 +8731,29 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         for _sha, _buf in entries:
             if _sha == _cur_sha:
                 continue  # the just-failed content; re-validating is noise
+            # IC-RESCUE-LOOP (TRIAL-R59's registration, redis-0032): the
+            # R59 anatomy — TWO cached shas rescued 5,424/5,423 times in
+            # one A<->B oscillation (the just-failed-sha skip alternates
+            # the pick; the gate flapped pass/fail on identical bytes)
+            # until the 2300s wall killed the run at 65,189 journal
+            # events. A rescue is a bounded second chance per CONTENT,
+            # not a loop cardinal: past the cap the entry declines and
+            # the caller falls through to the repair path (the honest
+            # escalation) instead of spinning.
+            _rescue_counts = getattr(
+                self, "_gate_pass_rescue_counts", None)
+            if _rescue_counts is None:
+                _rescue_counts = self._gate_pass_rescue_counts = {}
+            _rk = (path, _sha)
+            _rn = _rescue_counts.get(_rk, 0)
+            if _rn >= 3:
+                self.journal.emit(
+                    "gate_pass_cache_declined",
+                    {"path": path, "entries": len(entries),
+                     "reason": "rescue_repeat_cap", "sha": _sha,
+                     "rescues": _rn},
+                    step_index=self.step, path=path)
+                continue
             # whole_text bypasses the splice: the stash IS a full buffer
             try:
                 _val = self.verification.verify_file(
@@ -8744,6 +8767,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 continue
             if not _val.passed:
                 continue
+            _rescue_counts[_rk] = _rn + 1
             _unit = units[0].model_copy(update={
                 "marker_span": None, "unit_kind": "whole_file"})
             _cand = CandidateResolution(
