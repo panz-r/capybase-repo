@@ -116,6 +116,19 @@ def _abstract_parse(source: str, language: str):
     ir = abstract_parser.parse_file(source, language=language)
     if ir is not None and ir.parse_confidence == 0.0:
         return None
+    # RR57-75: the TEAR gate — a non-empty source that parses to ZERO
+    # units is the parser's HIGH-severity tear class (RR57-33: JS/TS/
+    # Dart single-quoted strings tore whole files to nothing) scoring
+    # parse_confidence 1.0 (the assessor keys on minified-lines and
+    # fragmentation only), forwarding an empty IR the coverage
+    # analyzers read as "container had no entities" — a passing floor
+    # for the exact class the parser audit graded HIGH. Substantive
+    # sources (>= 5 non-blank lines) with no units return None: every
+    # consumer's degrade path, never a certified-empty verdict.
+    if (ir is not None and not ir.units
+            and sum(1 for ln in (source or "").splitlines()
+                    if ln.strip()) >= 5):
+        return None
     return ir
 
 
@@ -817,9 +830,13 @@ def dropped_entities(
     fail to parse (the critic degrades gracefully). An empty list means the side
     added nothing that's missing.
     """
-    base_ents = enumerate_entities(base, language)
-    side_ents = enumerate_entities(side, language)
-    resolved_ents = enumerate_entities(resolved, language)
+    # RR57-76: recursive — method-in-class additions enter the
+    # coverage denominator (the old top-level-only walk was blind to
+    # the most common merge shape: a side adding `def b` INSIDE class
+    # C scored ratio 1.0 when dropped).
+    base_ents = enumerate_entities(base, language, recursive=True)
+    side_ents = enumerate_entities(side, language, recursive=True)
+    resolved_ents = enumerate_entities(resolved, language, recursive=True)
     if base_ents is None or side_ents is None or resolved_ents is None:
         return None
     # Use (kind, name) identity — a name-only set would treat a side entity as
@@ -875,9 +892,13 @@ def preservation_coverage(
     not a failure). An ``added == 0`` report means the side added no structural
     entities (ratio 1.0 — nothing to drop).
     """
-    base_ents = enumerate_entities(base, language)
-    side_ents = enumerate_entities(side, language)
-    resolved_ents = enumerate_entities(resolved, language)
+    # RR57-76: recursive — method-in-class additions enter the
+    # coverage denominator (the old top-level-only walk was blind to
+    # the most common merge shape: a side adding `def b` INSIDE class
+    # C scored ratio 1.0 when dropped).
+    base_ents = enumerate_entities(base, language, recursive=True)
+    side_ents = enumerate_entities(side, language, recursive=True)
+    resolved_ents = enumerate_entities(resolved, language, recursive=True)
     if base_ents is None or side_ents is None or resolved_ents is None:
         return None
     # Use (kind, name) identity — a name-only set would treat a side entity as
@@ -929,10 +950,11 @@ def unattributed_entities(
     An empty list means every resolved unit derives from (by name or by a
     recognized rename of) a unit in at least one side.
     """
-    base_ents = enumerate_entities(base, language)
-    cur_ents = enumerate_entities(current, language)
-    rep_ents = enumerate_entities(replayed, language)
-    res_ents = enumerate_entities(resolved, language)
+    # RR57-76: recursive (the same law as the coverage walk).
+    base_ents = enumerate_entities(base, language, recursive=True)
+    cur_ents = enumerate_entities(current, language, recursive=True)
+    rep_ents = enumerate_entities(replayed, language, recursive=True)
+    res_ents = enumerate_entities(resolved, language, recursive=True)
     if any(x is None for x in (base_ents, cur_ents, rep_ents, res_ents)):
         return None
     # Match each resolved entity against the union of all side entities. A

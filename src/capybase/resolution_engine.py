@@ -4587,11 +4587,17 @@ class DeterministicPreservation:
     dropped_replayed_additions: bool
     cur_dropped_names: list[str]
     rep_dropped_names: list[str]
+    # RR57-80: whether the ENTITY coverage actually ran — the ratios are
+    # pinned 1.0 when the parser is absent (C/C++: outside
+    # STRUCTURAL_LANGUAGES), and the guardrail squash riding the token
+    # check alone silenced a correct critic flag into accept-and-ship.
+    structural_participated: bool = False
 
     @property
     def unanimous(self) -> bool:
         return (
-            self.cur_ratio >= 1.0
+            self.structural_participated
+            and self.cur_ratio >= 1.0
             and self.rep_ratio >= 1.0
             and not self.dropped_cur_additions
             and not self.dropped_replayed_additions
@@ -4646,6 +4652,7 @@ def _deterministic_preservation(
     cur_ratio = rep_ratio = 1.0
     cur_names: list[str] = []
     rep_names: list[str] = []
+    structural_participated = False
     try:
         from capybase.adapters import structural
 
@@ -4658,6 +4665,10 @@ def _deterministic_preservation(
             if rep_cov is not None:
                 rep_ratio = rep_cov.ratio
                 rep_names = [e.name for e in rep_cov.dropped]
+            # RR57-80: BOTH sides' coverage answered — the entity math
+            # participated; only then may `unanimous` certify.
+            structural_participated = (
+                cur_cov is not None and rep_cov is not None)
     except Exception:  # noqa: BLE001 - token-only fallback
         pass
 
@@ -4665,6 +4676,7 @@ def _deterministic_preservation(
         cur_ratio=cur_ratio, rep_ratio=rep_ratio,
         dropped_cur_additions=dropped_cur, dropped_replayed_additions=dropped_rep,
         cur_dropped_names=cur_names, rep_dropped_names=rep_names,
+        structural_participated=structural_participated,
     )
 
 

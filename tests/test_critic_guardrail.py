@@ -111,6 +111,11 @@ def test_assertion_block_directive_when_unanimous():
         cur_ratio=1.0, rep_ratio=1.0,
         dropped_cur_additions=False, dropped_replayed_additions=False,
         cur_dropped_names=[], rep_dropped_names=[],
+        # LAW-MOVED (RR57-80): the directive requires structural
+        # participation — pinned-1.0 ratios without the entity math
+        # are not unanimous (the directive and the guardrail squash
+        # cannot ride the token check alone).
+        structural_participated=True,
     )
     block = _deterministic_assertion_block(dp)
     assert "SYSTEM ASSERTION" in block
