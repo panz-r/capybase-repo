@@ -223,6 +223,7 @@ from capybase.era_votes import (  # noqa: F401 — compat surface
     _era_election,
     _era_vote,
     _era_vote_conflicts,
+    _era_vote_decisive,
     _file_era_evidence,
     _file_era_note,
     _is_pure_side_take,
@@ -21599,6 +21600,96 @@ attach_brief_advisory(prompt, _brief, _window)
             )
         return None
 
+    def _try_asym_era_take(
+        self, unit, outcome, essential_t: int = 0, available_t: int = 0,
+    ) -> "CandidateResolution | None":
+        """IC-ASYM-NO-LLM (TRIAL-R62, guzzle-0047): the composition
+        gap the trial named — the source portfolio's >5x side-asymmetry
+        guard defers rewrite-asymmetric units to the LLM BY DESIGN (the
+        nlohmann-0020 Frankenstein lesson), and the oversized site is
+        the proof that the deferred door is CLOSED. What the dead end
+        left untried: the FILE-ERA EVIDENCE — when the auto-merged
+        majority speaks with one voice (_era_vote_decisive: >=3
+        distinctive hits for the winner, at most a quarter for the
+        loser — 0047's 257:0, the replayed side entirely era-dead),
+        the era-voted side take is the living-era answer the human
+        took (0047's oracle == current, byte-for-byte; its unit:
+        current 80 bytes/1 line vs replayed 23,799/441 — ratio 441).
+        ONE candidate — the era-voted side verbatim, no concats (the
+        Frankenstein shapes stay forbidden) — through the shared
+        rescue machinery (verify + strictness gate it like every
+        candidate; the whole-file gate remains the authority)."""
+        cur = (getattr(unit.current, "text", "") or "")
+        rep = (getattr(unit.replayed, "text", "") or "")
+
+        def _decline(reason: str, **kw):
+            self.journal.emit(
+                "asym_era_take_declined",
+                {"reason": reason, "cur_bytes": len(cur),
+                 "rep_bytes": len(rep), **kw},
+                step_index=self.step, path=unit.path,
+                unit_id=unit.unit_id)
+
+        # (a) THE SHAPE — the portfolio guard's own decline class, both
+        # arms mirrored (the entity-split metadata flag OR the >5x
+        # non-blank-line ratio). Symmetric or empty-sided units are NOT
+        # this seat's: the portfolio already offered its candidates,
+        # and the empty-side classes own the empties upstream in the
+        # chain.
+        _cur_nb = sum(1 for l in cur.split("\n") if l.strip())
+        _rep_nb = sum(1 for l in rep.split("\n") if l.strip())
+        _asym = bool((getattr(unit, "structural_metadata", None) or {})
+                     .get("parent_has_asymmetry"))
+        if not _asym:
+            if _cur_nb <= 0 or _rep_nb <= 0:
+                _decline("not_asymmetry_class", cur_nb=_cur_nb,
+                         rep_nb=_rep_nb)
+                return None
+            if max(_cur_nb, _rep_nb) / min(_cur_nb, _rep_nb) <= 5.0:
+                _decline("not_asymmetry_class", cur_nb=_cur_nb,
+                         rep_nb=_rep_nb)
+                return None
+        # (b) THE EVIDENCE — the file-era vote, DECISIVE (the same
+        # predicate whole_file_sides obeys). A near-tie or absent vote
+        # declines: without one-voice evidence the verbatim take stays
+        # forbidden (the guard's law holds — the LLM was the right
+        # adjudicator and it is merely unavailable).
+        _fev = (getattr(self, "_step_file_era", None) or {}).get(unit.path)
+        if not _fev:
+            _decline("no_era_vote")
+            return None
+        if not _era_vote_decisive(_fev):
+            _decline("era_vote_not_decisive",
+                     cur_hits=_fev.get("cur_hits"),
+                     rep_hits=_fev.get("rep_hits"))
+            return None
+        side = _fev["vote"]
+        text = cur if side == "current" else rep
+        self.journal.emit(
+            "asym_era_take_offered",
+            {"vote": side, "cur_hits": _fev.get("cur_hits"),
+             "rep_hits": _fev.get("rep_hits"), "cur_nb": _cur_nb,
+             "rep_nb": _rep_nb, "essential_tokens": essential_t,
+             "available_tokens": available_t},
+            step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        _cid = f"{side}_only"
+        # Literal map so the provenance static scanner sees the values
+        # (the portfolio's own _PROV_MAP idiom — a ternary across two
+        # literals is invisible to the site scan).
+        _PROV = {"current": "deterministic_source_current_only",
+                 "replayed": "deterministic_source_replayed_only"}
+        return CandidateResolution(
+            candidate_id=f"{unit.unit_id}:{_cid}",
+            unit_id=unit.unit_id,
+            model_name="asym_era_take",
+            prompt_version=f"asym-era-take.v1.{_cid}",
+            resolved_text=text,
+            explanation=(
+                f"oversized + side-asymmetry: the decisive file-era "
+                f"vote ({side}) re-offers the era-voted side verbatim"),
+            provenance=_PROV.get(side, "plain_llm"),
+        )
+
     def _adjudicate_raw(self, prompt: str) -> "dict | None":
         """S30-47: one raw JSON adjudication call (shared shape with
         _adjudicate_whole_side_pick's parse rules)."""
@@ -23535,6 +23626,21 @@ attach_brief_advisory(prompt, _brief, _window)
                         "oversized: delete-vs-rewrite adjudicated")) \
                         is not None:
                     return _dra
+                # IC-ASYM-NO-LLM (TRIAL-R62): the composition gap the
+                # trial named — the portfolio's asymmetry guard
+                # deferred this unit to the LLM, and THIS site proved
+                # the deferred door closed. A DECISIVE file-era vote
+                # re-offers the era-voted side verbatim through the
+                # shared rescue machinery (verify + strictness — the
+                # rail unchanged).
+                if (_aet := self._accept_rescue_candidate(
+                        unit,
+                        self._try_asym_era_take(
+                            unit, outcome, essential_t, available_t),
+                        "asym_era_take",
+                        "oversized: era-voted side take "
+                        "(asym composition)")) is not None:
+                    return _aet
                 return outcome
 
         _dup_def_retried = False  # one duplicate-def CEGIS retry per unit

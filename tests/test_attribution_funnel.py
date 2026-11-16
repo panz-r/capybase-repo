@@ -479,6 +479,11 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # journal-visible so the detector can't regress to always-empty
         # silently; an advisory telemetry event, never a funnel stage
         "conflict_chain_detector_error",
+        "asym_era_take_declined",  # TRIAL-R62 IC-ASYM-NO-LLM: the
+        # composition-gap seat's NAMED decline (not_asymmetry_class /
+        # no_era_vote / era_vote_not_decisive) — admission telemetry
+        # like its decomposed_resolve_declined sibling; the take
+        # surfaces through the rescue accept and the case row
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"
