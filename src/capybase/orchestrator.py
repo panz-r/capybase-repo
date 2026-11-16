@@ -18000,13 +18000,20 @@ attach_brief_advisory(
                 _dd_reason = _decldef_alignment_decline_reason(
                     failures, accepted,
                     read_file=lambda p: self.git.read_worktree_file(p))
+                # IC-DECLDEF-V2: the rung's INTERNAL declines name
+                # themselves (0120's two events carried an EMPTY
+                # reason — the reason-fn said fire, the rung declined
+                # invisibly); the internal reason wins the journal
+                _dd_why: list = []
                 det = _try_decldef_mismatch_repair(
                     failures, original, accepted, max(0, fault_idx),
-                    read_file=lambda p: self.git.read_worktree_file(p))
+                    read_file=lambda p: self.git.read_worktree_file(p),
+                    decline=_dd_why)
                 if det is None:
                     self.journal.emit(
                         "decldef_alignment_skipped",
-                        {"reason": _dd_reason},
+                        {"reason": (_dd_why[0] if _dd_why
+                                    else _dd_reason)},
                         step_index=self.step, path=path,
                     )
                 if det is not None:
@@ -18563,6 +18570,69 @@ attach_brief_advisory(
                                      "target_error_cleared": _rn_cleared,
                                      "reason": "gate_still_fails"},
                                     step_index=self.step, path=path)
+                                # TRIAL-R60 IC-DID-YOU-MEAN: the one-line
+                                # variant cleared the diagnostic's line
+                                # alone — an era rename is WHOLE-SYMBOL
+                                # (0083: the next `Node` use failed the
+                                # re-gate). One more gated attempt with
+                                # the file-wide buffer; the hint is the
+                                # compiler's own rename map.
+                                from capybase.deterministic_rungs import (
+                                    _file_wide_rename_buffer as _fwr)
+                                _rn_buf2 = _fwr(
+                                    _rn_buf0, _rn_absent, _rn_hint)
+                                if _rn_buf2 is not None:
+                                    _rn_val2 = self.verification.verify_file(
+                                        path, language, original,
+                                        _rn_spans,
+                                        repo_root=str(self.git.repo),
+                                        whole_text=_rn_buf2,
+                                        pristine_side_texts=(
+                                            [t for t in _rn_sides.values()
+                                             if t.strip()] or None),
+                                    )
+                                    if _rn_val2.passed:
+                                        _rn_unit = units[0].model_copy(
+                                            update={"marker_span": None,
+                                                    "unit_kind": "whole_file"})
+                                        _rn_cid2 = (
+                                            (accepted[fault_idx][1].candidate_id
+                                             if 0 <= fault_idx < len(accepted)
+                                             else _rung_unit.unit_id)
+                                            + ":rename-file")
+                                        _rn_cand2 = CandidateResolution(
+                                            candidate_id=_rn_cid2,
+                                            unit_id=_rn_unit.unit_id,
+                                            model_name="deterministic",
+                                            resolved_text=_rn_buf2,
+                                            prompt_version="deterministic_rename",
+                                            provenance="deterministic_rename",
+                                            self_reported_confidence=0.7,
+                                            explanation=(
+                                                f"S28-302 rename (file-wide, "
+                                                f"TRIAL-R60): {_rn_absent} -> "
+                                                f"{_rn_hint} (compiler hint) "
+                                                f"at every word boundary; "
+                                                f"the splice verifies"),
+                                        )
+                                        self.journal.emit(
+                                            "rename_rung_applied",
+                                            {"path": path,
+                                             "symbol": _rn_absent,
+                                             "hint": _rn_hint,
+                                             "variant": "file",
+                                             "trigger_source":
+                                                 _rn_trigger_source},
+                                            step_index=self.step, path=path)
+                                        return [(_rn_unit, _rn_cand2)]
+                                    self.journal.emit(
+                                        "rename_rung_declined",
+                                        {"path": path,
+                                         "symbol": _rn_absent,
+                                         "hint": _rn_hint,
+                                         "variant": "file",
+                                         "reason": "gate_still_fails"},
+                                        step_index=self.step, path=path)
                 except Exception as _rn_exc:  # noqa: BLE001 — best-effort
                     try:
                         self.journal.emit(

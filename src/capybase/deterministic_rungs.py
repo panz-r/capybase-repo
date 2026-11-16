@@ -2686,6 +2686,25 @@ def _signature_tail_weave_decline_reason(
     return "ambiguous_units" if hits > 1 else None
 
 
+def _file_wide_rename_buffer(buf: str, sym: str, hint: str) -> "str | None":
+    """TRIAL-R60 IC-DID-YOU-MEAN (duckdb-0083): the compiler's own
+    `did you mean 'Node4'?` rename hint applied FILE-WIDE.
+
+    The rename rung's first variant fixes the DIAGNOSTIC'S line alone;
+    on 0083 that cleared one use of the era-retired `Node` and the
+    re-gate failed on the next — the class is a whole-symbol era
+    rename, and the hint is a free, compiler-verified rename map.
+    Every word-boundary occurrence of ``sym`` becomes ``hint``; None
+    when nothing changes (the caller's single-line variant already
+    stood). The ladder's re-gate is the rail — a wrong rename fails
+    validation and the buffer stands."""
+    import re as _re_fwr
+    if not sym or not hint or sym == hint:
+        return None
+    out = _re_fwr.sub(rf"\b{_re_fwr.escape(sym)}\b", hint, buf)
+    return out if out != buf else None
+
+
 def _try_signature_tail_weave(
     failures: list,
     original: str,
@@ -2794,27 +2813,37 @@ def _try_decldef_mismatch_repair(
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     fault_idx: int,
     read_file=None,
+    decline: "list | None" = None,
 ) -> "list[tuple[ConflictUnit, CandidateResolution]] | None":
-    """IC-DECLDEF-MISMATCH, the ALIGNMENT half: rewrite the buffer's
-    failing DEFINITION to the DECLARATION the tree carries — the
-    header merged cleanly and the compiler enforces its form (the
-    diagnostic names the method; the declaration in the same-stem
-    header is the authority). The weaver half owns the class when the
-    body references a dropped parameter (the arm swap carries the
-    coherent body); this rung fires when the signature ALONE is wrong
-    (a qualifier or parameter-list disagreement with a body that
-    never names the difference) — the dropped-parameter guard declines
-    into the weaver's territory instead of shipping a candidate the
-    gate would refuse. Bounded: same-stem headers only (.hpp/.h in
-    the conflict file's directory), one rewrite, the re-gate is the
-    rail."""
+    """IC-DECLDEF-MISMATCH, the ALIGNMENT half (V2 after duckdb-0120):
+    rewrite the buffer's failing DEFINITION to the DECLARATION the
+    tree carries — the header merged cleanly and the compiler
+    enforces its form (the diagnostic names the method; the
+    same-stem declaration is the authority). The weaver half owns the
+    class when the body references a dropped parameter (the arm swap
+    carries the coherent body); this rung fires when the signature
+    ALONE is wrong — the dropped-parameter guard declines into the
+    weaver's territory instead of shipping a candidate the gate would
+    refuse. V2 (TRIAL-R60): the header search covers the INCLUDE TREE
+    (same-dir, src/include/<sub>, src/include/duckdb/<sub> — 0120's
+    header lived in the include tree and the same-dir-only search
+    silently declined), every internal decline NAMES itself through
+    the ``decline`` out-param (the empty-reason bug: the rung fired
+    and declined invisibly), and a header that declares NO such
+    method drives the REMOVAL arm (the refactor removed it; the def
+    follows it out; the re-gate is the rail). One rewrite or one
+    removal, the re-gate is the rail."""
     import re as _re_dd
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
     quoted = _quoted_def_signature(msgs)
     if quoted is None:
+        if decline is not None:
+            decline.append("no_quoted_signature")
         return None
     mq = _re_dd.search(r"([\w:]+)::(\w+)\s*\(", quoted)
     if mq is None:
+        if decline is not None:
+            decline.append("no_method_in_signature")
         return None
     method = mq.group(2)
     try:
@@ -2823,13 +2852,21 @@ def _try_decldef_mismatch_repair(
         return None
     dm = _re_dd.search(rf"\b{_re_dd.escape(method)}\s*\(", buffer)
     if dm is None:
+        if decline is not None:
+            decline.append("no_def_in_buffer")
         return None
     ps = _paren_span(buffer, dm.end() - 1)
     if ps is None:
+        if decline is not None:
+            decline.append("no_paren_span")
         return None
     after = buffer[ps[1]:]
-    qm = _re_dd.match(r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)\{",
-                      after)
+    # IC-DECLDEF-V2: ctor member-initializer lists sit between the
+    # params and the body (`) : helper(1) {`) — the opener allows one
+    qm = _re_dd.match(
+        r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)"
+        r"(?::[^{;}]*)?\{",
+        after)
     if qm is None:
         return None  # the def's opener doesn't open a body here
     def_params = buffer[ps[0] + 1:ps[1] - 1]
@@ -2840,15 +2877,33 @@ def _try_decldef_mismatch_repair(
     stem = (d[1] if len(d) == 2 else d[0]).rsplit(".", 1)[0]
     base_dir = d[0] if len(d) == 2 else ""
     decl_params = decl_quals = None
+    header_found = False
+    method_in_header = None
+    _overload_unlisted = False
+    _params_for_match = buffer[ps[0] + 1:ps[1] - 1]
+    # IC-DECLDEF-V2: the include-tree candidates (0120's header lived
+    # at src/include/duckdb/parser/peg/ while the .cpp sits in
+    # src/parser/peg/ — the same-dir-only search silently missed it)
+    _sub = (base_dir[len("src/"):] if base_dir.startswith("src/")
+            else base_dir)
+    _cands = [f"{base_dir}/{stem}.hpp", f"{base_dir}/{stem}.h"]
+    if _sub:
+        _cands += [f"src/include/{_sub}/{stem}.hpp",
+                   f"src/include/{_sub}/{stem}.h",
+                   f"src/include/duckdb/{_sub}/{stem}.hpp",
+                   f"src/include/duckdb/{_sub}/{stem}.h"]
     if read_file is not None:
-        for hdr in (f"{stem}.hpp", f"{stem}.h"):
-            rel = (f"{base_dir}/{hdr}" if base_dir else hdr)
+        for rel in _cands:
             try:
                 htxt = read_file(rel).decode("utf-8", "replace")
             except Exception:  # noqa: BLE001 — absent/unreadable
                 continue
+            header_found = True
+            method_in_header = False
+            _decls = []
             for hm in _re_dd.finditer(
                     rf"\b{_re_dd.escape(method)}\s*\(", htxt):
+                method_in_header = True
                 hp = _paren_span(htxt, hm.end() - 1)
                 if hp is None:
                     continue
@@ -2858,15 +2913,77 @@ def _try_decldef_mismatch_repair(
                     r"\s*[;={]", htail)
                 if hq is None:
                     continue
-                decl_params = htxt[hp[0] + 1:hp[1] - 1]
-                decl_quals = hq.group(1).strip()
+                _decls.append((htxt[hp[0] + 1:hp[1] - 1],
+                               hq.group(1).strip()))
+            # IC-DECLDEF-V2: OVERLOAD-shape matching — the header may
+            # declare the NAME under a different overload (0120: the
+            # PC-cache ctor while the diagnostic quotes the default);
+            # align to the declaration whose parameter list matches
+            # the def's, and only when NO overload matches is the
+            # def's overload unlisted (the removal arm's territory)
+            for _dp, _dq in _decls:
+                if _norm_ws(_dp) == _norm_ws(_params_for_match):
+                    decl_params, decl_quals = _dp, _dq
+                    break
+            if decl_params is None and _decls:
+                _overload_unlisted = True
+            elif _decls:
                 break
             if decl_params is not None:
                 break
     if decl_params is None:
+        # IC-DECLDEF-V2 (duckdb-0120): a header WAS read but declares
+        # no such method at all — the refactor REMOVED it (0120: the
+        # topic dropped the default ctor from header AND def; the
+        # merge carries the removal; our buffer kept the def). The
+        # oracle's shape is the def's REMOVAL; the re-gate is the
+        # rail. Only when a header was actually found (the same-stem
+        # class) — an unreadable header tree declines honestly below.
+        if header_found and (method_in_header is False
+                             or _overload_unlisted):
+            brace_open = ps[1] + qm.end() - 1  # index of '{'
+            depth = 0
+            end_i = None
+            for i in range(brace_open, len(buffer)):
+                if buffer[i] == "{":
+                    depth += 1
+                elif buffer[i] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end_i = i
+                        break
+            if end_i is not None:
+                line_start = buffer.rfind("\n", 0, dm.start()) + 1
+                cut_end = end_i + 1
+                if cut_end < len(buffer) and buffer[cut_end] == "\n":
+                    cut_end += 1
+                removed_def = buffer[:line_start] + buffer[cut_end:]
+                if decline is not None:
+                    decline.append("removed_undeclared_definition")
+                wf_unit0 = unit.model_copy(
+                    update={"marker_span": None,
+                            "unit_kind": "whole_file"})
+                wf_cand0 = CandidateResolution(
+                    candidate_id=(unit.unit_id + ":decldef-removed"),
+                    unit_id=unit.unit_id,
+                    model_name="deterministic",
+                    resolved_text=removed_def,
+                    prompt_version="deterministic_decldef_alignment",
+                    provenance="deterministic_decldef_alignment",
+                    self_reported_confidence=0.0,
+                    explanation=(
+                        f"IC-DECLDEF-V2 removal: the header declares no "
+                        f"{method} at all — the refactor removed it; the "
+                        f"definition follows it out (the re-gate judges)"),
+                )
+                return [(wf_unit0, wf_cand0)]
+        if decline is not None:
+            decline.append("no_declaration_found")
         return None
     if (_norm_ws(decl_params) == _norm_ws(def_params)
             and _norm_ws(decl_quals) == _norm_ws(def_quals)):
+        if decline is not None:
+            decline.append("already_aligned")
         return None  # already aligned — the diagnostic is stale
     # the dropped-parameter guard: the weaver's class, not ours
     _names = lambda s: set(_re_dd.findall(r"\b[A-Za-z_]\w*\b", s))
@@ -2876,6 +2993,8 @@ def _try_decldef_mismatch_repair(
     body_probe = buffer[body_start:body_start + 4000]
     if any(_re_dd.search(rf"\b{_re_dd.escape(n)}\b", body_probe)
            for n in dropped):
+        if decline is not None:
+            decline.append("body_uses_dropped_param")
         return None
     new_def = (buffer[:ps[0]]
                + f"({decl_params}) "

@@ -137,7 +137,7 @@ def _align_unit():
         unit_id="x.cpp:1:0", language="cpp",
         base=s("BASE", "b"), current=s("CURRENT_UPSTREAM_SIDE", "c"),
         replayed=s("REPLAYED_COMMIT_SIDE", "r"),
-        original_worktree_text="X", marker_span=(0, 0))
+        original_worktree_text="X", marker_span=None)
 
 
 _ORIG_ALIGN = ("#include \"x.hpp\"\n"
@@ -168,10 +168,13 @@ def test_decldef_alignment_rewrites_to_the_declaration():
 
 
 def test_decldef_alignment_declines_dropped_param_bodies():
-    """The 0139 body class: the def carries a parameter the
-    declaration drops AND the body uses it — the weaver's territory;
-    the alignment rung declines rather than shipping a candidate the
-    gate would refuse."""
+    """The 0139 body class LAW-MOVED by IC-DECLDEF-V2 (TRIAL-R60):
+    the def's parameter list matches NO declared overload — the old
+    decline was for the ALIGNMENT rewrite (keeping a body that names
+    dropped params under a rewritten signature); V2 drives the
+    REMOVAL arm instead (def+body leave together — coherent by
+    construction, the re-gate is the rail). The decline survives for
+    the MATCHING-overload-with-dropped-params shape."""
     orig = ("#include \"x.hpp\"\n"
             "S Cls::method(TokenIterator &it, Extra &e) {\n"
             "    return use(e);\n"
@@ -186,7 +189,10 @@ def test_decldef_alignment_declines_dropped_param_bodies():
         [SimpleNamespace(message=ERR_0139.replace(
             "TransformTopLevelStatement", "method"))],
         orig, [(_align_unit(), _cand(orig))], 0, read_file=read)
-    assert det is None
+    # V2: the unlisted overload is REMOVED (body and all)
+    assert det is not None
+    txt = det[0][1].resolved_text
+    assert "use(e)" not in txt and "Extra &e" not in txt
 
 
 def test_decldef_alignment_decline_vocabulary():
