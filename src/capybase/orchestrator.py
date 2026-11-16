@@ -30612,14 +30612,21 @@ attach_brief_advisory(prompt, _brief, _window)
                 target_texts = {}
                 for pth in paths:
                     try:
-                        cand_texts[pth] = (self.git.repo / pth).read_text(
-                            encoding="utf-8", errors="replace")
+                        # RR57-90: bytes + surrogateescape + NO newline
+                        # translation — read_text's universal-newline
+                        # mode stripped every \r (each successful
+                        # causal repair of a CRLF file rewrote the
+                        # WHOLE file to LF) and replace turned invalid
+                        # UTF-8 into U+FFFD shipped through the raw
+                        # write_bytes. The re-encode round-trips.
+                        cand_texts[pth] = (self.git.repo / pth).read_bytes(
+                        ).decode("utf-8", "surrogateescape")
                     except OSError:
                         cand_texts[pth] = ""
                     if tree_oid:
                         blob = self.git.read_blob(tree_oid, pth)
                         target_texts[pth] = (blob or b"").decode(
-                            "utf-8", errors="replace")
+                            "utf-8", "surrogateescape")
                 from capybase.repair_graph import (
                     TIER_INCLUDES, build_repair_graph, edits_from_diffs,
                     extract_repair_cluster)
@@ -30957,7 +30964,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 # apply + stage + re-gate the same command
                 for a in plan.operations:
                     self.git.write_worktree_file(
-                        a.file, a.new_text.encode("utf-8"))
+                        a.file, a.new_text.encode(
+                            "utf-8", "surrogateescape"))  # RR57-90
                 _causal_applied_files.update(
                     a.file for a in plan.operations)
                 try:

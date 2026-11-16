@@ -423,8 +423,14 @@ def propose_docs_union(
     # sets the convention (union_text.file_eol — the shared form of
     # the §3.4 RF).
     _nl = file_eol(current, replayed)
+    # RR57-49: the RR22-06 either-side law, ported to the sibling —
+    # the trailing terminator follows EITHER side's ending (current
+    # == "" with replayed carrying one shipped the changelog with its
+    # newline silently dropped; list_union has carried the law since
+    # RR22-06).
     return DocsUnionResult(
-        join_lines(out, _nl) + (_nl if current.endswith("\n") else ""),
+        join_lines(out, _nl) + (_nl if (
+            current.endswith("\n") or replayed.endswith("\n")) else ""),
         None,
         # RR37-19: the METRIC counts added non-base ENTRY lines —
         # the RR24-26 comment's own definition, which len(cur_adds)

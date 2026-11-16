@@ -3568,12 +3568,35 @@ def _try_text_value_resolution(unit: ConflictUnit) -> str | None:
     # substitutes token VALUES onto the shared structural scaffold;
     # the old bare " ".join FLATTENED multi-line blocks (a formatted
     # 3-line YAML value shipped as one line).
+    # RR57-35: IN-PLACE span substitution — unchanged lines ship
+    # VERBATIM (their \r, tabs, alignment runs, and terminators
+    # preserved; the old re-wrap rebuilt EVERY line from split()
+    # tokens: CRLF flipped and every intra-line whitespace run
+    # collapsed on unchanged lines too, whole-hunk byte rewrites from
+    # a one-token prose merge). The changed span splices the winner's
+    # tokens at the original token positions; only the changed run's
+    # internal spacing is the tokens' join.
     out_lines = []
     _pos = 0
     for _ln, _cnt in zip(base.split("\n"), _btc):
-        _lead = _ln[:len(_ln) - len(_ln.lstrip())]
-        out_lines.append(_lead + " ".join(merged_toks[_pos:_pos + _cnt]))
-        _pos += _cnt
+        _lo, _hi = _pos, _pos + _cnt
+        if _cnt == 0 or _hi <= first_diff or _lo > last_diff:
+            out_lines.append(_ln)  # unchanged — byte-verbatim
+        else:
+            _d_lo = max(_lo, first_diff)
+            _d_hi = min(_hi - 1, last_diff)
+            _toks = list(_re.finditer(r"\S+", _ln))
+            _i0, _i1 = _d_lo - _lo, _d_hi - _lo
+            if 0 <= _i0 <= _i1 < len(_toks):
+                _c0 = _toks[_i0].start()
+                _c1 = _toks[_i1].end()
+                _sub = " ".join(winner_toks[_d_lo:_d_hi + 1])
+                out_lines.append(_ln[:_c0] + _sub + _ln[_c1:])
+            else:  # position math failed — the honest old rebuild
+                _lead = _ln[:len(_ln) - len(_ln.lstrip())]
+                out_lines.append(
+                    _lead + " ".join(merged_toks[_lo:_hi]))
+        _pos = _hi
     return "\n".join(out_lines)
 
 
