@@ -1701,6 +1701,11 @@ def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = Non
             "mode": result.mode,
             "reason": result.reason,
             "series_length": result.series_length,
+            # TRIAL-R58 IC-SIBLING-CONFLICTS: the non-case conflicted
+            # paths resolved from the merge's blobs (protobuf-0046's
+            # Piper-sync class — sibling markers used to stand into
+            # the toolchain probe and read tree_unbuildable)
+            "siblings": getattr(result, "siblings", None) or [],
         }
         if result.mode == "series_context":
             _post_conflict_tail(case, repo, crate_source)

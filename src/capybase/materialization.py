@@ -363,6 +363,11 @@ class MaterializationResult:
     reason: str = ""
     anchor: "AnchorCheck | None" = None
     series_length: int = 0
+    # TRIAL-R58 IC-SIBLING-CONFLICTS: the non-case conflicted paths
+    # resolved from the merge commit's own blobs (the human's fix to
+    # files outside the case's conflict — the S30-233 leak doctrine),
+    # with "-"-prefixed entries for siblings the merge DELETED.
+    siblings: "list[str] | None" = None
 
 
 def materialize_series_context(source_repo, merge_sha: str,
@@ -557,11 +562,58 @@ def materialize_series_context(source_repo, merge_sha: str,
                                 f"{conflict_path}"),
                         anchor=check)
                     return result
+        # TRIAL-R58 IC-SIBLING-CONFLICTS (protobuf-0046's forensics):
+        # a multi-conflict topic (a Piper sync) stops the rebase with
+        # EVERY sibling file marker-laden; the case models only
+        # conflict_path, and the markers stood into the toolchain
+        # probe — all three texts failed IDENTICALLY on
+        # descriptor.pb.cc, a file whose real commits (the merge,
+        # both parents, the base) are all CLEAN: the tree_unbuildable
+        # verdict read OUR construction, not the corpus. The
+        # resolution is the merge commit's own blob — the human's fix
+        # to files outside the case's conflict, the S30-233 leak
+        # doctrine the both_changed overlays already follow ("a
+        # narrow leak, the price of a tree that builds"). The case
+        # path stays unmerged: it is the orchestrator's to resolve.
+        sibling_resolutions: list = []
+        if conflict_path:
+            st = _git(target_repo, "status", "--porcelain", "-z")
+            for ln in st.stdout.split("\0"):
+                if (not ln or ln[0:2] not in (
+                        "DD", "AU", "UD", "UA", "DU", "AA", "UU")):
+                    continue
+                p = ln[3:]
+                if not p or p == conflict_path:
+                    continue
+                import subprocess as _sp_sib
+                blob = _sp_sib.run(
+                    ["git", "-C", str(target_repo), "show",
+                     f"{merge_sha}:{p}"],
+                    capture_output=True,
+                    stdin=_sp_sib.DEVNULL)
+                target_file = os.path.join(str(target_repo), p)
+                if blob.returncode == 0:
+                    os.makedirs(os.path.dirname(target_file)
+                                or str(target_repo), exist_ok=True)
+                    with open(target_file, "wb") as fh:
+                        fh.write(blob.stdout)
+                    _git(target_repo, "add", "--", p)
+                    sibling_resolutions.append(p)
+                else:
+                    # the merge DELETED the sibling — the human's
+                    # resolution is its absence
+                    if _git(target_repo, "rm", "-q", "--", p
+                            ).returncode == 0:
+                        sibling_resolutions.append(f"-{p}")
         result = MaterializationResult(
             mode=SERIES_CONTEXT,
-            reason="materialized from the real ancestry",
+            reason=("materialized from the real ancestry"
+                    + (f" (+{len(sibling_resolutions)} sibling "
+                       "conflict(s) resolved from the merge)"
+                       if sibling_resolutions else "")),
             anchor=check,
-            series_length=check.topic_series_length)
+            series_length=check.topic_series_length,
+            siblings=sibling_resolutions or None)
         return result
     finally:
         # leave-no-trace on every non-success path (and on a crash).

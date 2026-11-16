@@ -153,11 +153,14 @@ def test_armed_and_anchored_materializes_series_context(
     on_disk = (repo / "a.py").read_text()
     assert "<<<<<<<" in on_disk
     assert "return 1" in on_disk and "return 21" in on_disk
-    # the mode RECORDED — never silent (the row's field reads this)
+    # the mode RECORDED — never silent (the row's field reads this);
+    # TRIAL-R58 IC-SIBLING-CONFLICTS added the siblings list (empty
+    # here — the fixture's topic conflicts only on the case path)
     assert _le._MATERIALIZATION_DIAG["s30-79-case"] == {
         "mode": "series_context",
         "reason": "materialized from the real ancestry",
-        "series_length": 2}
+        "series_length": 2,
+        "siblings": []}
     # the shared tail ran ONCE on the series path
     assert tail_calls == ["s30-79-case"]
 
