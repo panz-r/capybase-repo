@@ -31863,12 +31863,29 @@ attach_brief_advisory(prompt, _brief, _window)
                 except Exception:  # noqa: BLE001 — the ship stands
                     pass
                 else:
+                    # TRIAL-R61 IC-REPAIR-STAGE (the repro-confirmed
+                    # wedge): the repair runs AFTER the resolution's
+                    # staging — an unstaged write leaves the case file
+                    # DIRTY beyond the staged resolution, the pre-
+                    # continue stash deliberately excludes the
+                    # result's own files, and `git rebase --continue`
+                    # then refuses on every iteration ("You must edit
+                    # all merge conflicts...") until the s27-51
+                    # watchdog bounds it — prusaslier-0070/0148 lost
+                    # 0.99-sim content to exactly this. The repair IS
+                    # part of the resolution: stage it.
+                    try:
+                        self.git.stage_paths([path])
+                        _staged_repair = True
+                    except Exception:  # noqa: BLE001 — best-effort
+                        _staged_repair = False
                     self.journal.emit(
                         "both_sides_line_repair",
                         {
                             "path": path,
                             "repaired_count": len(records),
                             "inserts": records,
+                            "staged": _staged_repair,
                         },
                         step_index=self.step,
                         path=path,

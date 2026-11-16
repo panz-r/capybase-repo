@@ -370,6 +370,51 @@ class MaterializationResult:
     siblings: "list[str] | None" = None
 
 
+def _resolve_sibling_conflicts(target_repo, merge_sha: str,
+                               conflict_path: str) -> list:
+    """TRIAL-R58 IC-SIBLING-CONFLICTS + TRIAL-R61 IC-SIBLING-FALLBACK:
+    every porcelain-unmerged path that is NOT the case path gets the
+    MERGE COMMIT's own blob written and staged — the human's fix to
+    files outside the case's conflict (the S30-233 leak doctrine); a
+    sibling the merge DELETED is git rm'd ("-"-prefixed). Runs on ANY
+    stopped real-ancestry rebase (the series path AND the armed
+    fallback's — R61's two UNVERIFIED rows rode the fallback, whose
+    rebase conflicts on siblings just the same and had no pass). The
+    case path stays unmerged: the orchestrator's to resolve."""
+    resolutions: list = []
+    if not conflict_path:
+        return resolutions
+    st = _git(target_repo, "status", "--porcelain", "-z")
+    for ln in st.stdout.split("\0"):
+        if (not ln or ln[0:2] not in (
+                "DD", "AU", "UD", "UA", "DU", "AA", "UU")):
+            continue
+        p = ln[3:]
+        if not p or p == conflict_path:
+            continue
+        import subprocess as _sp_sib
+        blob = _sp_sib.run(
+            ["git", "-C", str(target_repo), "show",
+             f"{merge_sha}:{p}"],
+            capture_output=True,
+            stdin=_sp_sib.DEVNULL)
+        target_file = os.path.join(str(target_repo), p)
+        if blob.returncode == 0:
+            os.makedirs(os.path.dirname(target_file)
+                        or str(target_repo), exist_ok=True)
+            with open(target_file, "wb") as fh:
+                fh.write(blob.stdout)
+            _git(target_repo, "add", "--", p)
+            resolutions.append(p)
+        else:
+            # the merge DELETED the sibling — the human's resolution
+            # is its absence
+            if _git(target_repo, "rm", "-q", "--", p
+                    ).returncode == 0:
+                resolutions.append(f"-{p}")
+    return resolutions
+
+
 def materialize_series_context(source_repo, merge_sha: str,
                                target_repo,
                                conflict_path: str = "",
@@ -575,36 +620,8 @@ def materialize_series_context(source_repo, merge_sha: str,
         # doctrine the both_changed overlays already follow ("a
         # narrow leak, the price of a tree that builds"). The case
         # path stays unmerged: it is the orchestrator's to resolve.
-        sibling_resolutions: list = []
-        if conflict_path:
-            st = _git(target_repo, "status", "--porcelain", "-z")
-            for ln in st.stdout.split("\0"):
-                if (not ln or ln[0:2] not in (
-                        "DD", "AU", "UD", "UA", "DU", "AA", "UU")):
-                    continue
-                p = ln[3:]
-                if not p or p == conflict_path:
-                    continue
-                import subprocess as _sp_sib
-                blob = _sp_sib.run(
-                    ["git", "-C", str(target_repo), "show",
-                     f"{merge_sha}:{p}"],
-                    capture_output=True,
-                    stdin=_sp_sib.DEVNULL)
-                target_file = os.path.join(str(target_repo), p)
-                if blob.returncode == 0:
-                    os.makedirs(os.path.dirname(target_file)
-                                or str(target_repo), exist_ok=True)
-                    with open(target_file, "wb") as fh:
-                        fh.write(blob.stdout)
-                    _git(target_repo, "add", "--", p)
-                    sibling_resolutions.append(p)
-                else:
-                    # the merge DELETED the sibling — the human's
-                    # resolution is its absence
-                    if _git(target_repo, "rm", "-q", "--", p
-                            ).returncode == 0:
-                        sibling_resolutions.append(f"-{p}")
+        sibling_resolutions = _resolve_sibling_conflicts(
+            target_repo, merge_sha, conflict_path)
         result = MaterializationResult(
             mode=SERIES_CONTEXT,
             reason=("materialized from the real ancestry"

@@ -1716,6 +1716,22 @@ def _materialize_case(case: Case, repo: Path, *, crate_source: Path | None = Non
         # topic's own other-file changes is what a real replay sees)
         _materialize_conflict(case, repo, crate_source=crate_source,
                               pre_merge_baseline=True)
+        # TRIAL-R61 IC-SIBLING-FALLBACK: the fallback's rebase is a
+        # REAL-ANCESTRY rebase too — it can conflict on siblings just
+        # like the series path (R61's two UNVERIFIED rows: the case
+        # file resolved and staged, the siblings left UU, rebase
+        # --continue refusing "mark them as resolved" until the
+        # s27-51 watchdog bounded it; near-oracle content at
+        # 0.97-0.99 lost to bookkeeping). The same shared pass runs.
+        from capybase.materialization import _resolve_sibling_conflicts
+        _sib = _resolve_sibling_conflicts(
+            repo, case.merge_sha,
+            (getattr(case, "conflict_path", "") or case.path))
+        if _sib:
+            _MATERIALIZATION_DIAG[case.id]["siblings"] = _sib
+            _MATERIALIZATION_DIAG[case.id]["reason"] += (
+                f" (+{len(_sib)} sibling conflict(s) resolved from "
+                f"the merge)")
         return
     _materialize_conflict(case, repo, crate_source=crate_source)
 

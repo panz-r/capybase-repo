@@ -205,12 +205,17 @@ class _FakeGit:
     def __init__(self, files):
         self.files = dict(files)
         self.writes = []
+        self.staged = []
 
     def read_worktree_file(self, path):
         return self.files[path]
 
     def write_worktree_file(self, path, data):
+        self.files[path] = bytes(data)
         self.writes.append((path, bytes(data)))
+
+    def stage_paths(self, paths):
+        self.staged.extend(paths)
 
 
 _CUR = (
@@ -265,6 +270,12 @@ def test_line_loss_check_repairs_the_zenodo_kwarg():
     assert "both_sides_line_repair" in kinds
     rec = [p for et, p in o.journal.events
            if et == "both_sides_line_repair"][0]
+    # TRIAL-R61 IC-REPAIR-STAGE: the repair is part of the resolution
+    # — the path is STAGED after the write (the unstaged write left
+    # the case file dirty beyond the staged resolution and wedged
+    # `rebase --continue` on prusaslier-0070/0148)
+    assert o.git.staged == ["conflict.py"]
+    assert rec["staged"] is True
     assert rec["repaired_count"] == 1
     assert rec["inserts"][0]["line"].strip() == 'username="defaultuser",'
     assert "both_sides_line_loss" not in kinds
