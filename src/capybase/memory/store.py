@@ -177,17 +177,27 @@ class ExperienceStore:
         """
         if not self.path.is_file():
             return
-        with open(self.path, encoding="utf-8") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line:
-                    continue
+        # RR57-86: BYTES + per-line decode INSIDE the barrier — the
+        # store writes ensure_ascii=False (raw UTF-8 CJK); a crash or
+        # ENOSPC mid-append tears a line MID-CHARACTER, and the
+        # UnicodeDecodeError raised at the TEXT iterator (outside the
+        # try) crashed the ENTIRE corpus-load — accepted()/__len__/
+        # count_unreadable/calibration's rejected() all raised, and
+        # context_builder's per-build try converted it into silently
+        # zero few-shot for the rest of the session. A torn byte is a
+        # named-skip row like any other unreadable.
+        with open(self.path, "rb") as fh:
+            for raw_line in fh:
                 try:
+                    line = raw_line.decode("utf-8").strip()
+                    if not line:
+                        continue
                     payload = json.loads(line)
                     row = (Experience.from_dict(payload)
                            if isinstance(payload, dict) else None)
-                except (json.JSONDecodeError, KeyError, ValueError,
-                        TypeError, OverflowError, AttributeError):
+                except (UnicodeDecodeError, json.JSONDecodeError,
+                        KeyError, ValueError, TypeError, OverflowError,
+                        AttributeError):
                     row = None
                 yield row
 

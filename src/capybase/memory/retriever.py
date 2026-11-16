@@ -110,6 +110,20 @@ def tokenize(text: str) -> list[str]:
             raw_tokens.extend(p.lower() for p in parts)
         elif chunk.isalpha():
             raw_tokens.append(chunk.lower())
+    # RR57-87: the CJK fallback — the ASCII class consumed CJK runs as
+    # separators, so a Chinese/Korean document tokenized to NOTHING
+    # (only synthetic field names survived) and a CJK query returned
+    # []: the row unreachable by its content forever, silently. CJK
+    # runs ride as bigrams (the lexical-grain compromise: single
+    # chars match too promiscuously, bigrams carry the shape).
+    for cjk_run in re.findall(
+            r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+", text):
+        joined = cjk_run.lower()
+        if len(joined) == 1:
+            raw_tokens.append(joined)
+        else:
+            raw_tokens.extend(joined[i:i + 2]
+                              for i in range(len(joined) - 1))
     return [
         t
         for t in raw_tokens
@@ -659,6 +673,13 @@ def _dbsf_scores(
 
 
 class HybridRetriever:
+    # RR57-88: the fusion's scores are RANK-BASED (RRF max ~2/60, DBSF
+    # <= 1 by construction but not cosine) — a cosine-scale floor
+    # (repair_retrieval_min_similarity=0.55) dropped EVERYTHING on this
+    # path: the repair few-shot seat silently void. Consumers skip
+    # scale-mismatched floors.
+    score_scale = "rank"
+
     """Fuses lexical (BM25) and semantic (embedding) retrieval.
 
     BM25 and embeddings catch complementary failures: BM25 nails exact-identifier
@@ -873,8 +894,14 @@ class QualityFilteredRetriever:
             return []
         rc = self._retry_count_by_key() if self.max_retries >= 0 else {}
         out: list[tuple[float, HistoricalExample]] = []
+        # RR57-88: the floor applies on the wrapped retriever's OWN
+        # scale — a rank-based fusion (RRF max ~2/60) against the
+        # cosine-default 0.55 was a vacuous always-firing guard that
+        # voided the seat; the retry-count filter still applies.
+        _rank_scale = getattr(
+            self.inner, "score_scale", "similarity") == "rank"
         for score, ex in scored:
-            if score < self.min_score:
+            if not _rank_scale and score < self.min_score:
                 continue
             if self.max_retries >= 0:
                 if rc.get(_identity_key(ex), 1 << 30) > self.max_retries:
