@@ -86,10 +86,16 @@ def test_same_line_both_modify_is_complex():
 
 def test_disjoint_insertions_are_simple():
     """Disjoint non-overlapping edits are trivial → simple (deterministically
-    mergeable, zero LLM judgment needed)."""
+    mergeable, zero LLM judgment needed).
+    LAW-MOVED (RR57-27): the composition rules (disjoint_edits &
+    friends) are no longer PROVABLY SAFE — the feasibility probe
+    feeding the trivial band now accepts only the side-selection
+    rules, so disjoint insertions classify by their shape band
+    instead. The resolver still merges them deterministically at
+    runtime; only the escalation-exempt routing changed."""
     c = classify(_disjoint_unit())
-    assert c.difficulty == "simple"
-    assert c.band == "trivial"
+    assert c.difficulty == "complex"
+    assert c.band != "trivial"
 
 
 def test_one_sided_change_is_simple():

@@ -807,7 +807,16 @@ def test_lint_vs_refactor_does_not_fire_on_one_sided_change():
 
 def test_lint_vs_refactor_handles_full_file_base():
     """When the base is the full file and sides are hunks (diff3 refinement
-    not stored), the subsequence check finds the lint side's content."""
+    not stored), the subsequence check finds the lint side's content.
+    LAW-MOVED (RR57-56): lint candidacy now requires the side's line
+    ops vs base to carry no pure DELETE of substantive lines — the
+    old fixture's cur_hunk was a strict SUBSEQUENCE of full_base
+    (the surrounding lines "deleted"), the exact token-contiguous
+    head/tail-deletion face that reverted a real deletion one rung
+    after delete_side declined to force the LLM. The SAME-AXIS shape
+    below (full-file sides, the lint a line REPLACE) keeps the
+    seat's intent: the full-file base finds the lint content and the
+    refactor side wins verbatim."""
     full_base = (
         "#pragma once\n"
         "#include <vector>\n"
@@ -817,21 +826,20 @@ def test_lint_vs_refactor_handles_full_file_base():
         "}\n"
         "void other() { return; }\n"
     )
-    # Current hunk: linted version of old_api (and → &&)
-    cur_hunk = (
-        "    assert(cursor != nullptr && cursor < limit);\n"
-        "    return *cursor;\n"
-    )
-    # Replayed hunk: refactored iterator-based API
-    rep_hunk = (
+    # Current full-file side: old_api's line linted (and → &&) — a
+    # REPLACE, the token substitution lint exists to certify
+    cur_full = full_base.replace(" and ", " && ")
+    # Replayed full-file side: old_api refactored to the iterator API
+    rep_full = full_base.replace(
+        "    assert(cursor != nullptr and cursor < limit);\n"
+        "    return *cursor;\n",
         "    auto result = *current;\n"
         "    std::advance(current, 1);\n"
-        "    return result;\n"
-    )
+        "    return result;\n")
     from capybase.structural_resolver import _try_lint_vs_refactor
-    result = _try_lint_vs_refactor(full_base, cur_hunk, rep_hunk, lang="cpp")
+    result = _try_lint_vs_refactor(full_base, cur_full, rep_full, lang="cpp")
     assert result is not None, "should fire: current is lint of base content"
-    assert result == rep_hunk, "should take the refactor (replayed) side"
+    assert result == rep_full, "should take the refactor (replayed) side"
 
 
 # ---------------------------------------------------------------------------

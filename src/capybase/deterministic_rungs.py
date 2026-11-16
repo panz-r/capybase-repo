@@ -817,7 +817,14 @@ def _try_gcc_fixit_repair(
     if cc is None:
         return None  # no compiler → can't get fix-its
 
-    spliced = _resolved_buffer(original, accepted)
+    # RR57-60: the house "splice may fail on bad spans" guard — the
+    # ten sibling sites wear it; this bare call let a ValueError from
+    # splice_all_resolutions kill the final deterministic beam
+    # mid-ladder (the four rungs after fixit never ran for the round).
+    try:
+        spliced = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001 — splice may fail on bad spans
+        return None
     if not spliced:
         return None
 
@@ -1758,10 +1765,10 @@ def _try_restore_common_lines(
     cand_stripped = {l.strip() for l in cand_lines}
 
     # Phase 1: restore common lines (both sides agreed)
-    missing_common = [
+    missing_common = sorted(
         l for l in common_lines if l.strip() and l.strip() not in cand_stripped
         and not _restore_would_duplicate(l, cand_lines, language)
-    ]
+    )
     # Phase 2: restore side-specific lines
     # For current-specific: the replayed side must NOT have deleted the base
     # line at the same position. Since these are additions (not in base),
@@ -1775,20 +1782,24 @@ def _try_restore_common_lines(
     # "B = 20" — they're different versions of the same base line "B = 2").
     _structural_skip = {"{", "}", "};", ")", "(", "};", "}; "}
 
-    missing_cur_specific = [
+    # RR57-62: sorted before the [:3]/[:2] caps — the SET-derived
+    # order varied with PYTHONHASHSEED across processes (which lines
+    # get restored was cross-run nondeterminism in a deterministic
+    # rung).
+    missing_cur_specific = sorted(
         l for l in cur_specific
         if l.strip() and l.strip() not in cand_stripped
         and l.strip() not in _structural_skip
         and not _is_modification_duplicate(l.strip(), base_set, cand_stripped)
         and not _restore_would_duplicate(l, cand_lines, language)
-    ]
-    missing_rep_specific = [
+    )
+    missing_rep_specific = sorted(
         l for l in rep_specific
         if l.strip() and l.strip() not in cand_stripped
         and l.strip() not in _structural_skip
         and not _is_modification_duplicate(l.strip(), base_set, cand_stripped)
         and not _restore_would_duplicate(l, cand_lines, language)
-    ]
+    )
 
     all_missing = missing_common[:3] + missing_cur_specific[:2] + missing_rep_specific[:2]
     if not all_missing:
@@ -1801,7 +1812,15 @@ def _try_restore_common_lines(
     ]
     # Try restoring each missing line
     result = candidate_text
+    # RR57-62: the restored line wears the CANDIDATE's convention — a
+    # CRLF side's line shipped its trailing \r into an otherwise-LF
+    # buffer (RR40-35's law, carried here).
+    _cand_crlf = "\r\n" in (candidate_text or "")
     for line in all_missing:
+        if _cand_crlf and "\r" not in line and line.strip():
+            line = line + "\r"
+        elif not _cand_crlf:
+            line = line.rstrip("\r")
         cand_now = result.split("\n")
         if line.strip() in {l.strip() for l in cand_now}:
             continue  # already present (maybe from a previous iteration)
@@ -1880,7 +1899,9 @@ def _try_alternation_collapse(
             "resolved_text": text,
             "candidate_id": cand.candidate_id + f":altcol-{side_name[:4]}",
             "prompt_version": "deterministic_alternation_collapse",
-            "provenance": "deterministic_side_consistency_repair",
+            # RR57-62's cosmetic rider: the rung stamped its sibling's
+            # provenance (a copy-paste) — its own registered class now.
+            "provenance": "deterministic_alternation_collapse",
             "explanation": (
                 f"alternation collapse: kept the {side_name} side's "
                 f"alternative (both were concatenated)"),
@@ -2494,9 +2515,18 @@ def _parameter_coherence_decline_reason(
     rung SHOULD fire (the caller proceeds)."""
     import re as _re_ic22d
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
-    m = _re_ic22d.search(
-        r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?\s+was not declared in this scope",
-        msgs)
+    # RR57-61: BOTH trigger classes — the member twin ('X' is not a
+    # member of 'Y', 0121's second coherence error) is in-scope for
+    # the try; the old journal-only check answered
+    # not_the_not_declared_class for a class the try FIRES on, and a
+    # real decline (sym-present, both-declare) journaled the wrong
+    # band.
+    m = (_re_ic22d.search(
+        r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?"
+        r"\s+was not declared in this scope", msgs)
+        or _re_ic22d.search(
+        r"error:\s*['\"\u2018\u2019]?(\w+)['\"\u2018\u2019]?"
+        r"\s+is not a member of", msgs))
     if not m:
         return "not_the_not_declared_class"
     sym = m.group(1)
@@ -2640,8 +2670,12 @@ def _quoted_def_signature(msgs: str) -> "str | None":
         "[\\u2018\\u2019'\\\"]",
         msgs)
     if m is None:
+        # RR57-41: the clang wording's fallback CAPTURES the name —
+        # the old groupless pattern matched and .group(1) raised
+        # IndexError out of the seat on exactly the class the rung
+        # registers as in-scope.
         m = _re_q.search(
-            "out-of-line definition of\\s+'[^']+'", msgs)
+            "out-of-line definition of\\s+'([^']+)'", msgs)
     return m.group(1).strip() if m else None
 
 
@@ -2652,6 +2686,46 @@ def _arm_sig_tail(arm_text: str):
     if m is None:
         return None
     return (m.group(1).strip(), m)
+
+
+def _arm_sig_tail_for(arm_text: str, method: "str | None"):
+    """RR57-43: the arm's signature tail BOUND to the diagnostic's
+    method — the tail anchored at the method's own parameter span,
+    never the arm's FIRST `)...{` (a multi-method arm's first tail
+    belongs to the wrong method; the diagnostic names m2 while the
+    first tail is m1's — the rung re-qualified m1 and swapped its
+    body while the actual mismatch went untouched). A FRAGMENT arm
+    (the 0139 shape — the marker span is the def's parameter TAIL,
+    the method name absent) falls back to the legacy first-tail: the
+    arm IS the named method's fragment."""
+    if not method:
+        return _arm_sig_tail(arm_text)  # no name to bind — legacy
+    _found = False
+    for mm in __import__("re").finditer(
+            rf"\b{__import__('re').escape(method)}\s*\(", arm_text):
+        _found = True
+        ps = _paren_span(arm_text, mm.end() - 1)
+        if ps is None:
+            continue
+        m = _ARM_SIG_TAIL_RE.match(arm_text, ps[1] - 1)
+        if m is not None:
+            return (m.group(1).strip(), m)
+    if not _found:
+        return _arm_sig_tail(arm_text)  # a fragment arm — legacy
+    return None
+
+
+def _weave_method(msgs: str) -> "str | None":
+    """RR57-43: the method name the mismatch diagnostic quotes — the
+    weaver binds its tails to THIS name."""
+    quoted = _quoted_def_signature(msgs)
+    if not quoted:
+        return None
+    mq = __import__("re").search(r"([\w:]+)::(\w+)\s*\(", quoted)
+    if mq is not None:
+        return mq.group(2)
+    mq = __import__("re").match(r"\s*(\w+)\s*\(", quoted)
+    return mq.group(1) if mq else None
 
 
 def _norm_ws(t: str) -> str:
@@ -2667,12 +2741,14 @@ def _signature_tail_weave_decline_reason(
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
     if not _DECLDEF_MISMATCH_RE.search(msgs):
         return "not_the_mismatch_class"
+    _method = _weave_method(msgs)
     hits = 0
     for unit, cand in accepted:
         if unit.marker_span is None:
             continue
         cur, rep = unit.current.text or "", unit.replayed.text or ""
-        ct, rt = _arm_sig_tail(cur), _arm_sig_tail(rep)
+        ct, rt = (_arm_sig_tail_for(cur, _method),
+                  _arm_sig_tail_for(rep, _method))
         if ct is None or rt is None:
             continue
         if ct[0] == rt[0]:
@@ -2683,7 +2759,34 @@ def _signature_tail_weave_decline_reason(
         hits += 1
     if hits == 0:
         return "no_weavable_unit"
-    return "ambiguous_units" if hits > 1 else None
+    if hits > 1:
+        return "ambiguous_units"
+    # RR57-45: the try's LAST decline leg, computed here too (the
+    # single-source law) — a weave that reproduces the used arm
+    # verbatim is a no-op and the try declines without firing.
+    for unit, cand in accepted:
+        if unit.marker_span is None:
+            continue
+        cur, rep = unit.current.text or "", unit.replayed.text or ""
+        ct, rt = (_arm_sig_tail_for(cur, _method),
+                  _arm_sig_tail_for(rep, _method))
+        if ct is None or rt is None or ct[0] == rt[0]:
+            continue
+        res = _norm_ws(cand.resolved_text or "")
+        if res not in (_norm_ws(cur), _norm_ws(rep)):
+            continue
+        used_quals = ct[0] if res == _norm_ws(cur) else rt[0]
+        other_text = rep if res == _norm_ws(cur) else cur
+        m_other = _arm_sig_tail_for(other_text, _method)
+        if m_other is None:
+            continue
+        m_other = m_other[1]
+        woven = (other_text[:m_other.start()]
+                 + ")" + (f" {used_quals}" if used_quals else "") + " {"
+                 + other_text[m_other.end():])
+        if _norm_ws(woven) == res:
+            return "woven_noop"
+    return None
 
 
 def _file_wide_rename_buffer(buf: str, sym: str, hint: str) -> "str | None":
@@ -2726,6 +2829,33 @@ def _try_signature_tail_weave(
     msgs = "\n".join(getattr(f, "message", "") or "" for f in failures)
     if not _DECLDEF_MISMATCH_RE.search(msgs):
         return None
+    # RR57-42: the ambiguous_units conservative law is ENFORCED in
+    # the try path, not just journaled — the old loop fired on the
+    # FIRST weavable unit while the decline-reason seat said
+    # "ambiguous" (two weavable units, the wrong one woven, the
+    # per-signature tried-tag burned, the correct unit's weave never
+    # attempted). Count the weavable hits first; >1 declines whole.
+    # RR57-43: the tails are BOUND to the diagnostic's method —
+    # never the arms' first `)...{` (a multi-method arm re-qualified
+    # the wrong method while the actual mismatch went untouched).
+    _method = _weave_method(msgs)
+    _weavable = 0
+    for unit, cand in accepted:
+        if unit.marker_span is None:
+            continue
+        cur, rep = unit.current.text or "", unit.replayed.text or ""
+        if not cur.strip() or not rep.strip():
+            continue
+        ct, rt = (_arm_sig_tail_for(cur, _method),
+                  _arm_sig_tail_for(rep, _method))
+        if ct is None or rt is None or ct[0] == rt[0]:
+            continue
+        res = _norm_ws(cand.resolved_text or "")
+        if res not in (_norm_ws(cur), _norm_ws(rep)):
+            continue
+        _weavable += 1
+        if _weavable > 1:
+            return None
     fired = False
     out: list[tuple[ConflictUnit, CandidateResolution]] = []
     for unit, cand in accepted:
@@ -2736,7 +2866,8 @@ def _try_signature_tail_weave(
         if not cur.strip() or not rep.strip():
             out.append((unit, cand))
             continue
-        ct, rt = _arm_sig_tail(cur), _arm_sig_tail(rep)
+        ct, rt = (_arm_sig_tail_for(cur, _method),
+                  _arm_sig_tail_for(rep, _method))
         if ct is None or rt is None or ct[0] == rt[0]:
             out.append((unit, cand))
             continue
@@ -2748,7 +2879,7 @@ def _try_signature_tail_weave(
         used_quals = ct[0] if used == "current" else rt[0]
         other_text = rep if used == "current" else cur
         other_name = "replayed" if used == "current" else "current"
-        m_other = _arm_sig_tail(other_text)[1]
+        m_other = _arm_sig_tail_for(other_text, _method)[1]
         woven = (other_text[:m_other.start()]
                  + ")" + (f" {used_quals}" if used_quals else "") + " {"
                  + other_text[m_other.end():])
@@ -2849,8 +2980,26 @@ def _try_decldef_mismatch_repair(
     try:
         buffer = _resolved_buffer(original, accepted)
     except Exception:  # noqa: BLE001 - splice may fail on bad spans
+        # RR57-81: NAMED — never the empty-reason null.
+        if decline is not None:
+            decline.append("splice_failed")
         return None
-    dm = _re_dd.search(rf"\b{_re_dd.escape(method)}\s*\(", buffer)
+    # RR57-43: the buffer anchor is CLASS-SCOPED before it is bare —
+    # an earlier same-named overload (`process(double)` beside the
+    # diagnostic's `process(int, int)`) won the old first-match and
+    # burned the ONE rewrite the law allows on the wrong overload.
+    # Full scope first, the trailing class segment second (an
+    # intra-namespace def carries only the tail), bare name last.
+    _cls_full = mq.group(1)
+    _cls_tail = _cls_full.rsplit("::", 1)[-1]
+    dm = None
+    for _pat in (
+            rf"{_re_dd.escape(_cls_full)}::{_re_dd.escape(method)}\s*\(",
+            rf"{_re_dd.escape(_cls_tail)}::{_re_dd.escape(method)}\s*\(",
+            rf"\b{_re_dd.escape(method)}\s*\("):
+        dm = _re_dd.search(_pat, buffer)
+        if dm is not None:
+            break
     if dm is None:
         if decline is not None:
             decline.append("no_def_in_buffer")
@@ -2865,9 +3014,14 @@ def _try_decldef_mismatch_repair(
     # params and the body (`) : helper(1) {`) — the opener allows one
     qm = _re_dd.match(
         r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)"
-        r"(?::[^{;}]*)?\{",
+        r"(?::([^{;}]*))?\{",
         after)
     if qm is None:
+        # RR57-81: the def opener failed to parse (`auto f() -> int {`,
+        # macros, first-anchor misses) — a NAMED decline, never the
+        # empty-reason `reason: null` the window claimed to eliminate.
+        if decline is not None:
+            decline.append("no_body_opener")
         return None  # the def's opener doesn't open a body here
     def_params = buffer[ps[0] + 1:ps[1] - 1]
     def_quals = qm.group(1).strip()
@@ -2900,20 +3054,35 @@ def _try_decldef_mismatch_repair(
                 continue
             header_found = True
             method_in_header = False
+            # RR57-43: the header scan is CLASS-SCOPED when the class
+            # block is findable — a same-named method in an earlier
+            # class's block won the old whole-file first-match and the
+            # aligned-check compared the WRONG overload.
+            _scan = htxt
+            _cm = _re_dd.search(
+                rf"\b(?:class|struct)\s+{_re_dd.escape(_cls_tail)}\b",
+                htxt)
+            if _cm is not None:
+                _ce = htxt.find("};", _cm.end())
+                if _ce != -1:
+                    _scan = htxt[_cm.end():_ce]
             _decls = []
             for hm in _re_dd.finditer(
-                    rf"\b{_re_dd.escape(method)}\s*\(", htxt):
+                    rf"\b{_re_dd.escape(method)}\s*\(", _scan):
                 method_in_header = True
-                hp = _paren_span(htxt, hm.end() - 1)
+                # the indices are _scan-relative — every read stays
+                # on _scan (an htxt read with a scan offset probed
+                # past the class close and the removal arm fired)
+                hp = _paren_span(_scan, hm.end() - 1)
                 if hp is None:
                     continue
-                htail = htxt[hp[1]:]
+                htail = _scan[hp[1]:]
                 hq = _re_dd.match(
                     r"\s*((?:\b(?:const|noexcept|override|final)\b\s*)*)"
                     r"\s*[;={]", htail)
                 if hq is None:
                     continue
-                _decls.append((htxt[hp[0] + 1:hp[1] - 1],
+                _decls.append((_scan[hp[0] + 1:hp[1] - 1],
                                hq.group(1).strip()))
             # IC-DECLDEF-V2: OVERLOAD-shape matching — the header may
             # declare the NAME under a different overload (0120: the
@@ -2990,16 +3159,27 @@ def _try_decldef_mismatch_repair(
     dropped = (_names(def_params) - _names(decl_params)) - {
         "const", "noexcept", "override", "final", "typename"}
     body_start = ps[1] + qm.end()
-    body_probe = buffer[body_start:body_start + 4000]
+    # RR57-82: the probe covers the MEMBER-INITIALIZER LIST too — an
+    # initializer that uses a def-only parameter (`) : helper(x) {`)
+    # is as body-dependent as a body use.
+    body_probe = buffer[ps[1]:body_start + 4000]
     if any(_re_dd.search(rf"\b{_re_dd.escape(n)}\b", body_probe)
            for n in dropped):
         if decline is not None:
             decline.append("body_uses_dropped_param")
         return None
+    # RR57-82: the ctor's MEMBER-INITIALIZER LIST rides through the
+    # rewrite — the old rebuild (params + quals + `{`) silently
+    # ERASED the list, shipping semantics neither side carried (a
+    # default-constructed member that may still compile). The quals
+    # still align to the DECLARATION (the header's authority); the
+    # init list comes from the def (declarations never carry one).
+    _def_init = (qm.group(2) or "").strip()
     new_def = (buffer[:ps[0]]
                + f"({decl_params}) "
-               + (f"{decl_quals} " if decl_quals else "") + "{"
-               + buffer[body_start:])
+               + (f"{decl_quals} " if decl_quals else "")
+               + (f": {_def_init} " if _def_init else "")
+               + "{" + buffer[body_start:])
     wf_unit = unit.model_copy(
         update={"marker_span": None, "unit_kind": "whole_file"})
     wf_cand = CandidateResolution(

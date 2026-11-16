@@ -2145,7 +2145,13 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             # ``stmt_start_byte`` survives internal braces (only advances at ``;``
             # or when a ``}`` closes to depth 0), so it always points at the
             # declaration keyword.
-            if brace_depth == 0 and bracket_depth == 0 and not stack and language is not None:
+            if (brace_depth == 0 and bracket_depth == 0 and paren_depth == 0
+                    and not stack and language is not None):
+                # RR57-24: paren_depth guards the classifiers — a `;`
+                # inside parentheses (the for-header's `i < n;`) is
+                # mid-expression, not a statement end; classifying
+                # there tore the loop into pseudo-field/pseudo-
+                # function fragments that fed entity_disjoint.
                 stmt_start = stmt_start_byte
                 # Skip a leading newline so the body doesn't start with "\n"
                 # (which would make _raw_header_body_split treat the declaration
@@ -2237,7 +2243,10 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             # move the tracker, or the outer ``;`` would slice from mid-statement
             # and the field name recovery would fail. The tracker is only
             # meaningful for top-level statements.
-            if brace_depth == 0 and bracket_depth == 0:
+            if brace_depth == 0 and bracket_depth == 0 and paren_depth == 0:
+                # RR57-24: the paren guard here too — a for-header's
+                # `;` is mid-expression; the tracker's own law says
+                # top level only.
                 stmt_start_byte = i + 1
             # In-container associated-item detection: a ``;`` inside an open
             # container (impl/trait/mod/extern/interface) may terminate a

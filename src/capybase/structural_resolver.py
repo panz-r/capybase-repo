@@ -329,10 +329,28 @@ def _try_lint_vs_refactor(
             return False
         return "".join(side.split()) == "".join(base.split())
 
+    def _deletes_substantive(side: str) -> bool:
+        """RR57-56: lint candidacy requires the side's raw line ops to
+        carry no pure DELETE of substantive lines — a head/tail
+        deletion is token-contiguous in base and read as "lint",
+        reverting the deletion wholesale one rung after delete_side
+        deliberately declined to force the LLM judgment. REPLACES are
+        the token substitutions lint exists to certify (same lines,
+        new tokens); only net line deletions disqualify."""
+        from capybase.diff import line_matcher
+        _b, _s = base.splitlines(), side.splitlines()
+        return any(
+            any(l.strip() for l in _b[i1:i2])
+            for tag, i1, i2, _j1, _j2
+            in line_matcher(_b, _s).get_opcodes()
+            if tag == "delete")
+
     cur_is_lint = (cur_changed and _lint_match(cur_n)
-                   and not _indent_only(current))
+                   and not _indent_only(current)
+                   and not _deletes_substantive(current))
     rep_is_lint = (rep_changed and _lint_match(rep_n)
-                   and not _indent_only(replayed))
+                   and not _indent_only(replayed)
+                   and not _deletes_substantive(replayed))
     if cur_is_lint and not rep_is_lint:
         return replayed  # current is purely lint → take the refactor
     if rep_is_lint and not cur_is_lint:
@@ -606,7 +624,14 @@ def _resolve_structurally_core(
     # conflict at line granularity and we can combine them safely.
     if cur_changed and rep_changed:
         merged = _try_disjoint_merge(base, current, replayed)
-        if merged is not None:
+        if merged is not None and not _identifier_inconsistent(
+                base, current, replayed, merged,
+                getattr(unit, "language", None)):
+            # RR57-23: disjoint line ranges are precisely where a
+            # rename (the def line) and an added/modified use (a
+            # different line) land on DIFFERENT sides — the everyday
+            # orphan shape. The RR53-08 gate is mandatory for
+            # compositions; the line-range composers now honor it.
             return StructuralResolution(rule="disjoint_edits", text=merged)
 
         # Rule 5: zealous per-base-line 3-way merge. Stronger than
@@ -615,7 +640,11 @@ def _resolve_structurally_core(
         # touched). Returns None on any genuine two-sided disagreement or
         # ambiguous pure insertion, so the LLM handles it.
         merged = _try_zealous_merge(base, current, replayed)
-        if merged is not None:
+        if merged is not None and not _identifier_inconsistent(
+                base, current, replayed, merged,
+                getattr(unit, "language", None)):
+            # RR57-23: the zealous composer joins the family — the
+            # gate declines orphan-carrying merges into the LLM.
             return StructuralResolution(rule="zealous_merge", text=merged)
 
         # Rule 6: entity-level disjoint resolution (Weave/Aura).
@@ -629,7 +658,16 @@ def _resolve_structurally_core(
         # resolve deterministically. Declines the moment two sides touch the
         # SAME entity (a genuine intra-entity conflict → existing resolvers).
         merged = _try_entity_disjoint(unit, declines=declines)
-        if merged is not None:
+        if merged is not None and not _identifier_inconsistent(
+                base, current, replayed, merged,
+                getattr(unit, "language", None)):
+            # RR57-11: the identifier-consistency gate every sibling
+            # ladder honors — the carver behind entity extraction can
+            # tear a C-style for-loop into pseudo-field/pseudo-function
+            # fragments and the compositor CERTIFIES the mangle (the
+            # renamed induction var orphaning the body's uses); the
+            # gate fires on exactly such texts. Declines fall through
+            # to the later rules (the LLM sees both sides).
             return StructuralResolution(rule="entity_disjoint", text=merged)
 
         # Rule 6b: refactoring-aware composition (RefMerge). Fires
@@ -641,7 +679,12 @@ def _resolve_structurally_core(
         # Declines the moment any overlapping pair isn't a clean partition (both
         # modified the body, both renamed differently, a signature change, …).
         merged = _try_refactoring_aware_merge(unit, declines=declines)
-        if merged is not None:
+        if merged is not None and not _identifier_inconsistent(
+                base, current, replayed, merged,
+                getattr(unit, "language", None)):
+            # RR57-11: Rule 6b joins 6 in honoring the identifier
+            # gate — an ungated certification here ships the same
+            # orphan-carrying mangle the sibling ladders decline.
             return StructuralResolution(rule="refactoring_aware_merge", text=merged)
 
         # Rule 7: token-level disjoint resolution (Summer, layer 3).
@@ -815,6 +858,11 @@ def _deferred_core_depth(unit: ConflictUnit) -> int:
         return 0
 
 
+_TRIVIAL_SAFE_RULES = frozenset({
+    "delete_side", "identical_sides", "one_sided_change",
+})
+
+
 def deterministically_mergeable(unit: ConflictUnit) -> bool:
     """Whether the structural resolver can merge ``unit`` with zero LLM calls.
 
@@ -827,9 +875,20 @@ def deterministically_mergeable(unit: ConflictUnit) -> bool:
     A partial resolution with a DEFERRED CORE does not count: the contested
     lines still need an LLM call (partial_disjoint_merge's split mode), so
     routing such units to the cheap path would starve them.
+
+    RR57-27: trivial must mean PROVABLY SAFE, not merely resolved —
+    the composition rules (entity_disjoint, disjoint_edits,
+    zealous_merge, refactoring_aware_merge, ...) are certified only
+    after the full validation pipeline; a feasibility probe with no
+    gate and no verify must not route them to the no-LLM band
+    (the trivial band never escalates, so a certified-but-mangled
+    resolution would ride the cheap path with zero LLM scrutiny).
+    Only the side-selection rules qualify.
     """
     res = resolve_structurally(unit)
-    return bool(res.resolved) and res.deferred_core is None
+    if not res.resolved or res.deferred_core is not None:
+        return False
+    return getattr(res, "rule", None) in _TRIVIAL_SAFE_RULES
 
 
 def _accept_deletion(base: str, current: str, replayed: str) -> str | None:
@@ -899,7 +958,27 @@ def _accept_deletion(base: str, current: str, replayed: str) -> str | None:
         _n_deleted = len(_base_l) - len(deleter.splitlines())
         if (_n_changed <= 2 and _n_deleted >= 5
                 and _n_dropped > 0):
-            return deleter
+            # RR57-54: the relaxation is SPAN-AWARE — the keeper's
+            # changed base lines must lie INSIDE the deleter's
+            # deleted span (the protobuf-0053 calibration: the
+            # rename collateral to the deleted block). A keeper edit
+            # ADJACENT to the deleted region — exactly the geometry
+            # git conflicts on — is a real change the deletion would
+            # silently drop; decline to the finer rungs
+            # (disjoint_edits composes both intents) or the LLM.
+            _keep_ops = line_matcher(_base_l, _keep_l).get_opcodes()
+            _keeper_changed = set()
+            for tag, i1, i2, j1, j2 in _keep_ops:
+                if tag != "equal":
+                    _keeper_changed.update(range(i1, i2))
+            _del_ops = line_matcher(
+                _base_l, deleter.splitlines()).get_opcodes()
+            _del_spans = set()
+            for tag, i1, i2, j1, j2 in _del_ops:
+                if tag in ("delete", "replace"):
+                    _del_spans.update(range(i1, i2))
+            if _keeper_changed and _keeper_changed <= _del_spans:
+                return deleter
     return None
 
 
@@ -1138,11 +1217,25 @@ def _try_insertion_within_deletion(
 
         # Check whether the inserted lines reference any identifier
         # defined in the deleted block
+        # RR57-57: the SIX-KEYWORD regex is gone — names bound by
+        # ASSIGNMENT (`cfg_c = init_c()`), let/val/fn/type/enum/trait
+        # in the deleted block were invisible to the decline and the
+        # salvage shipped references bound nowhere (py_compile-green,
+        # runtime NameError). _binding_names is the in-file extractor
+        # that already covers every binding class (blank-first, per
+        # the RR55-05 phantom-binding law).
         import re as _re_p4
-        deleted_names = set(
-            _re_p4.findall(
-                r"(?:def|class|function|struct|import|from)\s+([A-Za-z_]\w*)",
-                deleted_block))
+        from capybase.adapters.structural import (
+            _blank_text_strings as _bts_p4, _blank_comments as _bc_p4)
+        # the union: _binding_names for the ASSIGNMENT class + the
+        # declaration keywords (the old six, plus the binding
+        # keywords the report named — let/val/fn/type/enum/trait/
+        # interface/impl; class coverage _binding_names lacks)
+        deleted_names = _binding_names(
+            _bc_p4(_bts_p4(deleted_block))) | set(_re_p4.findall(
+            r"(?:def|class|function|struct|import|from|fn|let|val"
+            r"|type|enum|trait|interface|impl)\s+([A-Za-z_]\w*)",
+            deleted_block))
         # Only check names that were actually DELETED (not the survivors
         # the deleter kept — a reference to a surviving import is fine)
         surviving = set(dl_)  # lines the deleter kept
@@ -1152,7 +1245,13 @@ def _try_insertion_within_deletion(
                    if ln not in surviving)}
         inserted_text = "\n".join(
             ln for lines in ins_by_block.values() for ln in lines)
-        for name in actually_deleted_names:
+        # RR57-57 corollary: names the INSERTION itself binds are
+        # self-contained — its own def/class name and its own
+        # parameters (`self` on every inserted method) are not
+        # references to the deleted block's bindings.
+        inserted_own = _binding_names(
+            _bc_p4(_bts_p4(inserted_text)))
+        for name in actually_deleted_names - inserted_own:
             # RR4-21: WORD-BOUNDARY reference check — the raw substring
             # test declined on any textual containment (a deleted 'get'
             # colliding with 'widget', an 'id' with 'identity'), sending
@@ -2125,9 +2224,20 @@ def _identifier_inconsistent(
         SAME receiver — ``config.w`` is another object's field, never
         ``self.w``'s orphan)? Call-head-only occurrences (``id(obj)``,
         ``send(w)``) are external function references, not orphans —
-        RR55-05 B6's escape, generalized: builtin or not."""
+        RR55-05 B6's escape, generalized: builtin or not.
+        RR57-25: the call-head escape applies ONLY to names the base
+        never bound — when base_bindings proves the name was locally
+        bound (a def/class/assignment the merge renamed away), a
+        remaining call head is a renamed-away local's stale call: an
+        orphan, not an external reference. BUILTINS keep the escape
+        (RR55-05 B6): once the merge renames the shadowing local
+        away (``id = get()`` -> ``uid = get()``), ``id(obj)`` resolves
+        to the builtin again — the legitimate call beside a rename."""
+        _call_escape = (n not in base_bindings
+                        or n in _LEG_BUILTIN_ESCAPE)
         for m in re.finditer(rf"\b{re.escape(n)}\b", merged_free):
-            if merged_free[m.end():m.end() + 4].lstrip()[:1] != "(":
+            _is_call = merged_free[m.end():m.end() + 4].lstrip()[:1] == "("
+            if not _is_call or not _call_escape:
                 return True
         return any(p[1] == n and p in own_pairs for p in merged_pairs)
 
@@ -2160,8 +2270,15 @@ def _identifier_inconsistent(
                 continue
             if n in side_bindings:
                 return True  # the merge dropped the side's own binding
-            if any(base_counts[b] - side_counts.get(b, 0) == side_counts[n]
-                   for b in base_bindings):
+            if side_counts[n] > 0 and any(
+                    base_counts[b] - side_counts.get(b, 0) == side_counts[n]
+                    for b in base_bindings):
+                # RR57-11 fallout, fixed: the count leg requires n to
+                # HAVE free uses — an attr-introduced name counts ZERO
+                # on the attr-blanked counter, and `0 == 0` fired on
+                # every unchanged base binding (the correct
+                # both-sides-add-methods rust impl declined out of
+                # entity_disjoint into an insertion_union mangle).
                 return True  # a base binding's uses renamed onto n
     return False
 
@@ -2246,8 +2363,17 @@ def _try_mechanical_reapply_merge(
     bt = _tokenize_with_macros(base)
     ct = _tokenize_with_macros(current)
     rt = _tokenize_with_macros(replayed)
-    cur_ops = _token_change_ops(bt, ct)
-    rep_ops = _token_change_ops(bt, rt)
+    # RR57-58: the RAW op table (RR31-F1's law, token_disjoint's
+    # own) — the old normalized compare folded NULL→nullptr /
+    # and→&& to EQUAL, so the mechanical side's equivalence-class
+    # substitutions were invisible to the ops, never reapplied onto
+    # the rewrite, and silently half-lost in an accepted merge.
+    # Classification AND splice both consume the raw table; the
+    # fold flag is token_disjoint's lint-only early decline (an
+    # equivalence-only side here IS the mechanical side — the
+    # rule's whole point).
+    cur_ops, _ = _raw_ops_with_folds(bt, ct)
+    rep_ops, _ = _raw_ops_with_folds(bt, rt)
     if not cur_ops or not rep_ops:
         return None
     # Decline delete-side conflicts (one side empty): a deletion is not a
@@ -3990,6 +4116,7 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
     from collections import Counter as _Counter
     _base_n = _Counter(ln.strip() for ln in wf_base if ln.strip())
     _cur_n = _Counter(ln.strip() for ln in wf_cur if ln.strip())
+    _rep_n = _Counter(ln.strip() for ln in wf_rep if ln.strip())
     out: list[str] = []
     rep_buffer: list[str] = []
     i = 0
@@ -4011,7 +4138,17 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
             (k for k in range(i, len(cur_lines))
              if cur_lines[k].strip() == key), None) if key else None
         if match is not None:
-            out.extend(cur_lines[i:match])
+            # RR57-55: the retraction law is SYMMETRIC — a base line
+            # REPLAYED deleted is never re-injected from current's
+            # in-between stream either (the old walk emitted
+            # current's kept copy between anchors, resurrecting
+            # replayed's deliberate retraction; the RR39-11 gate
+            # below only guarded current's retractions).
+            _seg = [ln for ln in cur_lines[i:match]
+                    if not (ln.strip() and
+                            _base_n.get(ln.strip(), 0)
+                            > _rep_n.get(ln.strip(), 0))]
+            out.extend(_seg)
             out.extend(rep_buffer)
             rep_buffer = []
             out.append(cur_lines[match])
@@ -5190,6 +5327,10 @@ class _EntityMergeCtx:
     # corrupts the splice).
     lead_lines: tuple = ()
     flat_bodies: bool = False
+    # RR57-34: the file's own line convention (file_eol over the raw
+    # side texts) — the reassembly joins content lines with it, so a
+    # CRLF corpus keeps CRLF and an LF corpus is byte-identical.
+    eol: str = "\n"
 
 
 def _first_entity_lead_end(enc_lines: list, lang: "str | None") -> int:
@@ -5203,6 +5344,59 @@ def _first_entity_lead_end(enc_lines: list, lang: "str | None") -> int:
             continue
         return i
     return len(enc_lines)
+
+
+_C_TYPE_PREFIXES = (
+    "int ", "char ", "float ", "double ", "bool ", "void ", "long ",
+    "short ", "unsigned ", "signed ", "static ", "const ", "auto ",
+    "let ", "var ", "final ", "struct ", "class ", "enum ", "union ",
+    "typedef ", "template ", "impl ", "fn ", "pub ", "trait ",
+    "interface ", "virtual ", "inline ", "extern ",
+)
+_C_CONTROL_STARTS = (
+    "if", "for", "while", "switch", "else", "do", "case", "catch",
+    "return", "throw", "goto", "continue", "break", "delete",
+)
+_PY_DECL_RE = re.compile(
+    r"^\s*(?:@[\w.]+(?:\([^)]*\))?\s*\n\s*)*"
+    r"(?:async\s+)?(?:def\s+\w+|class\s+\w+)")
+
+
+def _declaration_shaped(entity, lang: str) -> bool:
+    """RR57-24: whether an enumerated entity is a DECLARATION (the
+    grain entity merging exists for) rather than a statement the
+    carver minted into a pseudo-entity — an assignment-with-call
+    ``x = open();`` (function 'open'), a torn control-flow fragment
+    (``i < m;`` as a field). Reads the entity's first body line;
+    python wants a ``def``/``class`` (decorators allowed), C-family
+    wants a type-prefixed declaration or a call-headed signature —
+    never an assignment or control-flow statement."""
+    body = (getattr(entity, "body", "") or "").strip()
+    if not body:
+        return False
+    first = body.split("\n", 1)[0].strip()
+    if lang == "python":
+        return bool(_PY_DECL_RE.match(first))
+    if any(first.startswith(k) for k in _C_CONTROL_STARTS):
+        return False
+    head = first.split("(", 1)[0]
+    if "=" in head and not any(first.startswith(t)
+                               for t in _C_TYPE_PREFIXES):
+        return False  # an assignment (`x = open`, `sum += arr`) — not a decl
+    return ("(" in first
+            or any(first.startswith(t) for t in _C_TYPE_PREFIXES))
+
+
+def _statement_block_sides(base_ents, cur_ents, rep_ents,
+                           lang: str) -> bool:
+    """RR57-24: True when NO entity across the three sides is
+    declaration-shaped — the sides are a statement block, and entity
+    merging statements certifies reorders and body-drops."""
+    ents = list(base_ents or []) + list(cur_ents or []) + \
+        list(rep_ents or [])
+    if not ents:
+        return True
+    return not any(_declaration_shaped(e, lang) for e in ents)
 
 
 def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
@@ -5257,6 +5451,29 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         _base_text = unit.base.text or ""
         _cur_text = unit.current.text or ""
         _rep_text = unit.replayed.text or ""
+
+    # RR57-34: ONE LINE LAW across enumeration, identity comparison,
+    # and reassembly. The parser's entity spans on CRLF text attach
+    # the next line's ``\r\n`` to each later entity's body
+    # (``'\\r\\nint b;'``), so a CRLF side's entities compare
+    # different from their LF twins, identities duplicate, and the
+    # reassembly emits stray ``\\r`` cells with double terminators.
+    # Normalize every text the entity path touches to content lines
+    # (union_text.file_lines — endings stripped, phantom popped) and
+    # carry the file's own convention (file_eol) for the reassembly
+    # join: content bytes preserved exactly, the convention preserved
+    # end to end, LF inputs byte-identical to the raw path (their
+    # cells never carried ``\r``).
+    from capybase.union_text import file_eol, file_lines, join_lines
+    _eol = file_eol(_base_text, _cur_text, _rep_text)
+
+    def _one_law(t: str) -> str:
+        return join_lines(file_lines(t), "\n") if t else t
+
+    _base_text = _one_law(_base_text)
+    _cur_text = _one_law(_cur_text)
+    _rep_text = _one_law(_rep_text)
+    enc_text = _one_law(enc_text)
 
     # RR-N-22: THE FRAMING EMISSION LAW. The merged entity bodies
     # return inside the container's framing (header + close) only
@@ -5329,9 +5546,23 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
             rep_ents = structural.enumerate_entities(
                 _rep_text, lang, container_span=_r_span) or rep_ents
 
+    # RR57-24: THE STATEMENT-BLOCK DECLINE. The carver's `;`
+    # classification can mint pseudo-entities from plain statements —
+    # an assignment-with-call `x = open();` reads as function 'open';
+    # a torn control-flow fragment reads as a field — and the entity
+    # walk then merges STATEMENTS as container children: both sides'
+    # blocks appended at the end (a reorder past close()), divergent
+    # header fragments spliced (a loop body dropped). Entity merging
+    # exists for DECLARATION additions to a container; when no side
+    # carries a single declaration-shaped entity, the sides are a
+    # statement block and both entity rules decline (the LLM sees
+    # both sides).
+    if _statement_block_sides(base_ents, cur_ents, rep_ents, lang):
+        return None
+
     # Decline on duplicate identities: two entities sharing an identity (e.g.
-    # Java/C++/Python method overloads, re-definitions) collide silently in the
-    # identity-keyed dicts below, dropping all but one — a missed-conflict
+    # Java/C++/Python method overloads, re-definitions) collide silently in
+    # the identity-keyed dicts below, dropping all but one — a missed-conflict
     # data-loss bug. Decline so the conflict escalates to the line/LLM resolvers.
     try:
         from capybase.adapters.abstract_parser import has_duplicate_identities
@@ -5418,6 +5649,7 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
         emit_trailer=emit_trailer,
         lead_lines=lead_lines,
         flat_bodies=flat_bodies,
+        eol=_eol,
     )
 
 
@@ -5669,7 +5901,8 @@ def _try_entity_disjoint(unit: ConflictUnit,
     merged = _rebuild_container(
         enc_text, [e.body for e in merged_ids], lang,
         emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer,
-        lead_lines=ctx.lead_lines, flat_bodies=ctx.flat_bodies)
+        lead_lines=ctx.lead_lines, flat_bodies=ctx.flat_bodies,
+        eol=ctx.eol)
     if merged is not None:
         _deletion_census(declines, deleted_by_both, "entity_disjoint")
     return merged
@@ -5900,7 +6133,8 @@ def _try_refactoring_aware_merge(unit: ConflictUnit,
     merged = _rebuild_container(
         enc_text, [e.body for e in merged_ids], lang,
         emit_header=ctx.emit_header, emit_trailer=ctx.emit_trailer,
-        lead_lines=ctx.lead_lines, flat_bodies=ctx.flat_bodies)
+        lead_lines=ctx.lead_lines, flat_bodies=ctx.flat_bodies,
+        eol=ctx.eol)
     if merged is not None:
         _deletion_census(declines, _m_deleted_both, "refactoring_aware_merge")
     return merged
@@ -5931,6 +6165,7 @@ def _rebuild_container(
     enclosing_text: str, entity_bodies: list[str], language: str,
     *, emit_header: bool = True, emit_trailer: bool = True,
     lead_lines: tuple = (), flat_bodies: bool = False,
+    eol: str = "\n",
 ) -> str | None:
     """Rebuild a container's text from its framing + the merged entity bodies.
 
@@ -5976,13 +6211,13 @@ def _rebuild_container(
     if _is_bare_function_header(enc_lines[0]):
         # Bare-function conflict: emit the entity bodies flat, separated by a
         # blank line (module-level convention), no wrapper.
-        return "\n\n".join(entity_bodies) if entity_bodies else ""
+        return (eol + eol).join(entity_bodies) if entity_bodies else ""
     # A flat module of top-level fields (const/static/let/type/var) is NOT a
     # container with framing — there's no class/impl header to splice around.
     # Treating the first field as a "header" and re-emitting it would duplicate
     # the field definition. Emit flat like the bare-function case.
     if _first_real_keyword(enc_lines[0]) in _FIELD_DECL_KEYWORDS:
-        return "\n\n".join(entity_bodies) if entity_bodies else ""
+        return (eol + eol).join(entity_bodies) if entity_bodies else ""
     # RR55-20/23: the GUARD-FORCED seats (statement blocks — the first
     # line is an entity body's own first line, or a comment/blank run
     # tree-sitter excludes from every body) emit FLAT like the
@@ -5995,7 +6230,7 @@ def _rebuild_container(
     if flat_bodies:
         parts = [ln for ln in lead_lines]
         parts.extend(entity_bodies)
-        return "\n".join(parts) if parts else ""
+        return eol.join(parts) if parts else ""
     # The body indent is the leading whitespace of the first body line (the
     # convention under which the container's entities nest). tree-sitter's entity
     # body slice EXCLUDES this leading indent on the def/header line but KEEPS
@@ -6022,9 +6257,9 @@ def _rebuild_container(
         if blines:
             # Prepend the container's body indent to the def/header line only.
             blines[0] = body_indent + blines[0] if blines[0].strip() else blines[0]
-        out.append("\n".join(blines))
+        out.append(eol.join(blines))
     out.extend(trailer_lines)
-    return "\n".join(out)
+    return eol.join(out)
 
 
 def _container_trailer(

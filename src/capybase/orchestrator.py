@@ -2247,8 +2247,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # validators miss — FULL verify.
         _STRUCTURE_PRESERVING_RULES = frozenset({
             "delete_side", "identical_sides", "one_sided_change",
-            "disjoint_edits", "zealous_merge", "entity_disjoint",
-            "refactoring_aware_merge",
+            # RR57-26: the four composition rules REMOVED from the
+            # fast path — RR57-11's torn for-loop, RR57-23's orphan
+            # composition, and RR57-24's body-drop/reorder/duplication
+            # mangles all came from exactly these rules, and their
+            # outputs were skipping syntax/AST scrutiny on the
+            # whitelist's strength. They now receive FULL verify;
+            # the whole-file build gate stays the backstop.
         })
         _fast = result.rule in _STRUCTURE_PRESERVING_RULES
         # token_disjoint is a recombinant token splice — it ALWAYS gets full
@@ -17693,32 +17698,44 @@ attach_brief_advisory(
         promise. ``extra`` keys merge into the pass event so a rung's
         diagnostic payload (variant/overlap, explanation) survives.
         """
+        # RR57-44: EVERY pair is revalidated — the old `det[0]` seat
+        # verified an already-accepted pair when the rung returned
+        # the FULL list with the repaired pair at its original index
+        # (a multi-unit weave at index >0 journaled a pass for a
+        # candidate never checked — the exact journal-honesty
+        # failure S30-247 was written to kill). Ship safety was held
+        # by the whole-file gates; the rung's OWN re-gate was a
+        # no-op. It no longer is.
         unit_new, cand_new = det[0]
-        try:
-            v = self.verification.verify(unit_new, cand_new)
-        except Exception as exc:  # noqa: BLE001 — gate error ⇒ decline
-            self.journal.emit(
-                f"{rung_label}_revalidation_error",
-                {"candidate_id": cand_new.candidate_id,
-                 "error": f"{type(exc).__name__}: {exc}"[:200]},
-                step_index=self.step, path=path, unit_id=unit_new.unit_id,
-            )
-            return None
-        if not v.passed:
-            self.journal.emit(
-                f"{rung_label}_failed_revalidation",
-                {"candidate_id": cand_new.candidate_id,
-                 "hard_failures": [
-                     getattr(f, "message", str(f))[:160]
-                     for f in (v.hard_failures or [])][:4]},
-                step_index=self.step, path=path, unit_id=unit_new.unit_id,
-            )
-            return None
+        for unit_new, cand_new in det:
+            try:
+                v = self.verification.verify(unit_new, cand_new)
+            except Exception as exc:  # noqa: BLE001 — gate error ⇒ decline
+                self.journal.emit(
+                    f"{rung_label}_revalidation_error",
+                    {"candidate_id": cand_new.candidate_id,
+                     "error": f"{type(exc).__name__}: {exc}"[:200]},
+                    step_index=self.step, path=path,
+                    unit_id=unit_new.unit_id,
+                )
+                return None
+            if not v.passed:
+                self.journal.emit(
+                    f"{rung_label}_failed_revalidation",
+                    {"candidate_id": cand_new.candidate_id,
+                     "hard_failures": [
+                         getattr(f, "message", str(f))[:160]
+                         for f in (v.hard_failures or [])][:4]},
+                    step_index=self.step, path=path,
+                    unit_id=unit_new.unit_id,
+                )
+                return None
         payload = {
-            "candidate_id": cand_new.candidate_id,
+            "candidate_id": det[0][1].candidate_id,
             "passed": True,
-            "whole_file_repair_for": unit_new.unit_id,
+            "whole_file_repair_for": det[0][0].unit_id,
             "revalidated": True,
+            "verified_candidates": [c.candidate_id for _, c in det],
             rung_label: True,
         }
         if extra:
@@ -17726,7 +17743,7 @@ attach_brief_advisory(
         self.journal.emit(
             "candidate_validated",
             payload,
-            step_index=self.step, path=path, unit_id=unit_new.unit_id,
+            step_index=self.step, path=path, unit_id=det[0][0].unit_id,
         )
         return det
 

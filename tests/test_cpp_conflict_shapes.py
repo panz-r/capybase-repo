@@ -484,14 +484,17 @@ def test_rr51_02_no_first_line_duplication_on_plain_additions():
     framing check degenerated (enc_text IS cur's text, so the header
     line trivially sits in the union of all sides' lines) and the
     rebuild prepended a copy of the first statement — probed
-    count('x = f();') == 2 with NO rename anywhere. The shared-preamble
-    guard kills the framing emission when the first line is itself an
-    enumerated entity body: count == 1 now."""
+    count('x = f();') == 2 with NO rename anywhere.
+    LAW-MOVED (RR57-24): the entity path now DECLINES statement-block
+    sides outright (the pseudo-entity feed is dead one level deeper
+    than the framing guard this seat pinned) — the shape resolves
+    through insertion_union, whose output is the same correct union
+    with count == 1. The duplication disease stays dead."""
     r = resolve_structurally(_unit(
         "x = f();", "x = f();\ny = g();", "x = f();\nz = h();"))
-    assert r.resolved and r.rule == "entity_disjoint", r.rule
+    assert r.resolved and r.rule == "insertion_union", r.rule
+    assert r.text == "x = f();\ny = g();\nz = h();", r.text
     assert r.text.count("x = f();") == 1, r.text
-    assert "y = g();" in r.text and "z = h();" in r.text
 
 
 def test_rr51_10_the_second_caller_no_duplication_under_refactoring_aware():
@@ -500,14 +503,16 @@ def test_rr51_10_the_second_caller_no_duplication_under_refactoring_aware():
     (multi-line statements clear the ≥8-char rename gate) routed into
     refactoring_aware_merge with the complete first statement
     DUPLICATED (probed count==2 both directions, flipped by a
-    whitespace-only churn). The shared-preamble guard covers both
-    rebuild callers: this exact churn shape now composes both sides'
-    edits with count == 1."""
+    whitespace-only churn).
+    LAW-MOVED (RR57-24): statement-block sides now DECLINE out of the
+    entity rules — this churn shape composes through token_disjoint
+    with BOTH sides' edits and count == 1. The duplication disease
+    stays dead."""
     base = "a = f();\nb = g(\n    argument_value);"
     cur = "a = f();\nb = h(\n    argument_value); "    # cur renames g->h
     rep = "a = f();\nb = g( \n    argument_value_v2);"  # modify + churn
     r = resolve_structurally(_unit(base, cur, rep))
-    assert r.resolved and r.rule == "refactoring_aware_merge", r.rule
+    assert r.resolved and r.rule == "token_disjoint", r.rule
     assert r.text.count("a = f();") == 1, r.text
     # both sides' edits composed: the rename AND the argument change
     assert "b = h(" in r.text and "argument_value_v2" in r.text, r.text
@@ -677,15 +682,17 @@ def test_rr55_23_guard_forced_emission_is_flat():
     so every merged entity's first line gained stray spaces (the
     parent shipped '    a = f(' beside '    b = h(' — 4 spaces,
     compiles, corrupts splice alignment; the single-line RR51-02 pin
-    fixture hid it). Guard-forced emission is FLAT now, like the
-    bare-function/field paths."""
+    fixture hid it).
+    LAW-MOVED (RR57-24): statement-block sides now DECLINE out of the
+    entity rules entirely — the flat-emission machinery this seat
+    pinned is unreachable for statements BY DESIGN (the pseudo-entity
+    feed is dead); the rule returns None and the shape composes
+    through the later rules. The no-stray-indent law itself stays
+    pinned for declaration-shaped fixtures by the entity_resolution
+    family."""
     from capybase.structural_resolver import _try_refactoring_aware_merge
     base = "a = f(\n    arg0);\nb = g(\n    argument_value);"
     cur = "a = f(\n    arg0);\nb = h(\n    argument_value); "
     rep = "a = f(\n    arg0);\nb = g( \n    argument_value_v2);"
     out = _try_refactoring_aware_merge(_unit(base, cur, rep))
-    assert out is not None, out
-    assert out.splitlines()[0] == "a = f(", out  # no stray indent
-    assert "\n    b = h(" not in out, out
-    # both sides' edits composed under the flat emission
-    assert "b = h(" in out and "argument_value_v2" in out, out
+    assert out is None, out  # RR57-24: statements are not entity-domain

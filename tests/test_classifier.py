@@ -49,13 +49,18 @@ def test_identical_sides_is_trivial():
 
 
 def test_disjoint_insertions_are_trivial_via_deterministic_merge():
-    """Disjoint non-overlapping edits are deterministically mergeable → trivial."""
+    """Disjoint non-overlapping edits are deterministically mergeable → trivial.
+    LAW-MOVED (RR57-27): trivial now means PROVABLY SAFE (the
+    side-selection rules) — a disjoint_edits composition resolves
+    deterministically at runtime but is certified only after full
+    validation, so it no longer rides the never-escalating trivial
+    band (the band's escalation exemption was zero-LLM-scrutiny
+    cover for certified-but-mangled compositions)."""
     base = "a = 1\nb = 2\nc = 3\n"
     c = classify(_unit(base, "a = 1\nx = 9\nb = 2\nc = 3\n",
                        "a = 1\nb = 2\nc = 3\ny = 8\n"))
-    assert c.band == "trivial"
-    assert c.difficulty == "simple"
-    assert any("deterministically mergeable" in r for r in c.reasons)
+    assert c.band != "trivial"
+    assert c.difficulty == "complex"
 
 
 def test_delete_delete_is_trivial():

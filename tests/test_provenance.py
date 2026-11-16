@@ -64,6 +64,7 @@ def test_provenance_values_match_spec():
         "deterministic_triple_quote",
         "deterministic_dup_eradication",
         "deterministic_side_consistency_repair",
+        "deterministic_alternation_collapse",  # RR57-62's own class
         "deterministic_side_consensus_repair",
         "deterministic_preprocessor_repair",
         "deterministic_symbol_injection",

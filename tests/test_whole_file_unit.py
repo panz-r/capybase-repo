@@ -326,6 +326,12 @@ def test_rr26_19_residual_append_keeper_falls_to_insertion_within_deletion():
     # relaxation — the insertion survives the deletion downstream
     assert _accept_deletion(base, deleter, append_keeper) is None
     # the rewrite keeper (a 1-line replace — the protobuf-0053 shape)
-    # still supersedes the substantial deletion
+    # LAW-MOVED (RR57-54): this leg's rewrite sits OUTSIDE the deleter's
+    # deleted span (the import block) — `def app`/`return 1` are lines
+    # the deleter KEPT — the exact out-of-span edit the report named:
+    # accepting the deletion silently dropped a real adjacent change
+    # one rung after delete_side's contract said the LLM must judge.
+    # It declines now; the in-span 0053 shape (the rename INSIDE the
+    # deleted block) still supersedes (pinned in the RR57 wave file).
     rewrite_keeper = base.replace("    return 1\n", "    return 11\n")
-    assert _accept_deletion(base, deleter, rewrite_keeper) == deleter
+    assert _accept_deletion(base, deleter, rewrite_keeper) is None

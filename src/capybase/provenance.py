@@ -72,6 +72,7 @@ ResolutionProvenance = Literal[
     "deterministic_triple_quote",
     "deterministic_dup_eradication",
     "deterministic_side_consistency_repair",
+    "deterministic_alternation_collapse",
     "deterministic_side_consensus_repair",
     "deterministic_preprocessor_repair",
     "deterministic_symbol_injection",
@@ -146,6 +147,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_triple_quote",
     "deterministic_dup_eradication",
     "deterministic_side_consistency_repair",
+    "deterministic_alternation_collapse",
     "deterministic_side_consensus_repair",
     "deterministic_preprocessor_repair",
     "deterministic_symbol_injection",
@@ -223,6 +225,7 @@ PROVENANCE_LABELS: dict[str, str] = {
     "deterministic_cc_repair": "deterministic cc repair (gcc-diagnostic)",
     "deterministic_dup_eradication": "deterministic duplicate-definition eradication",
     "deterministic_side_consistency_repair": "deterministic side-consistency repair",
+    "deterministic_alternation_collapse": "deterministic alternation collapse (S27-extend)",
     "deterministic_side_consensus_repair": "deterministic side-consensus repair",
     "deterministic_preprocessor_repair": "deterministic preprocessor repair",
     "deterministic_dead_code_repair": (
