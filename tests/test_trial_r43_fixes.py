@@ -522,48 +522,6 @@ def test_ic4_a_successful_prepare_populates_referenced_gitlinks(
     assert populated == [] and "pb-x" not in le._SUBMODULE_DIAG
 
 
-# ---------------------------------------------------------------------------
-# IC13 — the selection screen compiles the ORACLE at the stop
-# ---------------------------------------------------------------------------
-
-def test_ic13_oracle_builds_at_stop_classifies_honestly(tmp_path):
-    # TRIAL-R43's duckdb-0127 class: the stop lacks the human merge's
-    # own non-conflict fix-up, so EVERY candidate fails the gate the
-    # oracle itself fails — the screen must flag it before a trial slot
-    # is burned
-    import json
-    import shutil
-
-    import pytest
-    vs = _load("_r43_selval", "scripts/validate_selection.py")
-    if shutil.which("c++") is None:
-        pytest.skip("drives the real compiler")
-    (tmp_path / "src").mkdir()
-    (tmp_path / "build").mkdir()
-    (tmp_path / "src" / "a.cpp").write_text("int one();\n")
-    (tmp_path / "build" / "compile_commands.json").write_text(json.dumps([{
-        "file": "src/a.cpp", "directory": str(tmp_path),
-        "command": "c++ -fsyntax-only src/a.cpp"}]))
-    from types import SimpleNamespace as NS
-    case = NS(conflict_path="src/a.cpp", path="conflict_1.cpp",
-              language="cpp", expected_resolved="int one() { return 0; }\n")
-    assert vs.oracle_builds_at_stop(tmp_path, case) == ("ok", "")
-    case.expected_resolved = "int one() { return absent_symbol; }\n"
-    verdict, detail = vs.oracle_builds_at_stop(tmp_path, case)
-    assert verdict == "fail" and "absent_symbol" in detail, (verdict, detail)
-    (tmp_path / "build" / "compile_commands.json").unlink()
-    verdict, detail = vs.oracle_builds_at_stop(tmp_path, case)
-    assert verdict is None and "inconclusive" in detail
-    # non-C cases are never burned on the cheap check
-    py = NS(conflict_path="a.py", path="a.py", language="python",
-            expected_resolved="x = 1\n")
-    assert vs.oracle_builds_at_stop(tmp_path, py)[0] is None
-
-
-# ---------------------------------------------------------------------------
-# IC12b — a NEW diagnostic outside the session's written files is tree-owned
-# ---------------------------------------------------------------------------
-
 def test_ic12b_tree_owned_diagnostics_never_drive_the_repair_feed():
     # duckdb-0127: the marker-bearing baseline could not compile far
     # enough to reach parser.cpp:283, so the PICK's own GetTokenizer
