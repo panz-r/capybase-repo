@@ -2844,6 +2844,13 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         print("!! CAPYBASE_HATCH_SIDE_SHARE_BAR=1: the convergence "
               "hatch accepts cycling candidates only when built from "
               "the sides' content (union share >= 0.5).")
+    # R68-IC2 (duckdb-0094): the takeover union bar (flag-gated).
+    cfg.features.takeover_union_bar = (
+        os.environ.get("CAPYBASE_TAKEOVER_UNION_BAR", "") == "1")
+    if cfg.features.takeover_union_bar:
+        print("!! CAPYBASE_TAKEOVER_UNION_BAR=1: a compile-clean "
+              "takeover keeping less than half the conflict union "
+              "flags the step for review (the write stands).")
     if cfg.features.semantic_investigation:
         print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
               "investigation is ON for this run (advisory briefs; "

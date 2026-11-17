@@ -971,13 +971,50 @@ def _rebase_continue_empty(cont) -> bool:
 
 
 
+def _takeover_union_bar_flag(orch, path, side, original, buffer,
+                             result) -> None:
+    """R68-IC2 (CAPYBASE_TAKEOVER_UNION_BAR, default OFF — the
+    duckdb-0094 registration, option (c)): a compile-clean takeover is
+    the shippable state when the merge cannot build, but its loss can
+    be SILENT — the union share rides the journal as telemetry-only
+    (S31-D2's law) and the assurance pass is vacuous without tests.
+    Under the flag, a takeover keeping less than the bar (0.5, the
+    hatch bar's precedent) of the conflict union FLAGS the step: the
+    write stands (compile-clean is still the best shippable state),
+    the escalation is the honesty, not a revert. The S28-149 drift
+    rescue's landing is deliberately out of scope — the registration
+    named the F1 takeover path alone."""
+    if not getattr(getattr(orch.config, "features", None),
+                   "takeover_union_bar", False):
+        return
+    try:
+        from capybase.merge_intent import conflict_union_presence
+        share = conflict_union_presence(original or "", buffer)
+    except Exception:  # noqa: BLE001 — the bar is advisory telemetry
+        share = None
+    if share is None or share >= 0.5:
+        return
+    result.escalated = True
+    result.reason = (
+        f"takeover union bar: the compile-clean {side} takeover kept "
+        f"only {share:.0%} of the conflict union — flagged for review")
+    try:
+        orch.journal.emit(
+            "takeover_union_bar",
+            {"path": path, "side": side, "share": round(share, 4),
+             "bar": 0.5},
+            step_index=getattr(orch, "step", 0), path=path)
+    except Exception:  # noqa: BLE001 — never break the landing
+        pass
+
+
 def _recovery_strategy_for(recovery_retry_count: int, prev_candidate) -> str:
     """S28-157's recovery ladder: draw 1 the reframed prompt, draw 2+ the
     reduced-context variant (half the prompt budget). TRIAL-R41 fix 12: a
-    previous draw cut off at the LENGTH limit goes straight to the reduced
-    variant — the reframe is the same size and truncates again (tikv-0015:
-    two same-size retries truncated before the third draw's 10 KB prompt
-    finished)."""
+    previous draw cut off at the LENGTH limit goes straight to the
+    reduced-context variant — the reframe is the same size and truncates
+    again (tikv-0015: two same-size retries truncated before the third
+    draw's 10 KB prompt finished)."""
     truncated = prev_candidate is not None and (
         getattr(prev_candidate, "finish_reason", None) == "length"
         or (getattr(prev_candidate, "failure_kind", "") or "") == "truncated")
@@ -14770,6 +14807,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # but never landed — every F1 tier-1 takeover
                                 # in the sprint-24 cycle-A/B specimens was
                                 # silently discarded this way.)
+                                # R68-IC2: flag-gated honesty on the
+                                # landing — a low-union takeover flags
+                                # the step (the write itself stands).
+                                _takeover_union_bar_flag(
+                                    self, path, _f1_side,
+                                    units[0].original_worktree_text or "",
+                                    buffer, result)
                                 self._write_and_stage(
                                     path, buffer, result, accepted=accepted)
                                 continue

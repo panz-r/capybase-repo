@@ -1322,6 +1322,12 @@ class FeaturesConfig(BaseModel):
     # right-novel candidates; the bar arms only in trials (where the
     # polars-0014 class lives) until a loss-based refinement earns it.
     hatch_side_share_bar: bool = False
+    # R68-IC2 (the duckdb-0094 registration, option (c)): the takeover
+    # union bar — a compile-clean takeover that keeps less than 0.5 of
+    # the conflict union FLAGS the step (the write stands; the
+    # escalation is the honesty, not a revert). Default OFF; armed in
+    # trials until the loss data earns (or retires) it.
+    takeover_union_bar: bool = False
     # RAG experience replay (few-shot retrieval from past accepted merges).
     # Default ON (sprint-21 golden path); retrieval is inert until the
     # store holds min_examples_for_retrieval examples. Single gate: the old
