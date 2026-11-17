@@ -29023,6 +29023,26 @@ attach_brief_advisory(prompt, _brief, _window)
         if adj is None or (adj.get("verdict") == "superseded"
                            and adj.get("confidence", 0.0)
                            >= ADJUDICATION_CONFIDENCE_FLOOR):
+            # R72-IC1 (the union bar's THIRD landing): an ACCEPTED
+            # collapse keeps its standing law — but under the flag a
+            # union-poor one flags the step (the write stands; the
+            # honesty, not a revert). The "keep" path above escalates
+            # by its own adjudication; THIS is the silent-accept arm
+            # (superseded verdicts and unanswered adjudications).
+            if getattr(getattr(self.config, "features", None),
+                       "takeover_union_bar", False):
+                _sc_orig = ((units[0].original_worktree_text or "")
+                            if units else "")
+                try:
+                    from capybase.merge_intent import (
+                        conflict_union_presence as _sc_cup)
+                    _sc_share = _sc_cup(_sc_orig, buffer)
+                except Exception:  # noqa: BLE001 — telemetry, never fatal
+                    _sc_share = None
+                if _sc_share is not None and _sc_share < 0.5:
+                    _takeover_union_bar_flag(
+                        self, path, det["collapsed_to"], _sc_orig,
+                        buffer, result)
             return False
         dropped = ("current" if det["collapsed_to"] == "replayed" else "replayed")
         dropped_churn = (det["current_churn"] if dropped == "current"
