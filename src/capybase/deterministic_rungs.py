@@ -983,13 +983,15 @@ def _try_deterministic_cc_repair(
     )
     from capybase.conflict_model import CandidateResolution
 
-    # Gate: C/C++ language + a classifiable parse error.
+    # Gate: a classifiable parse error first, then the language law —
+    # R69-IC1: C/C++ keeps every category; rust admits ONLY
+    # missing_semicolon (the one-token class whose repair is
+    # language-portable — the brace/paren classes run through C-shaped
+    # validators and stay C-only).
     if fault_idx < 0 or fault_idx >= len(accepted):
         return None
     unit, _old_cand = accepted[fault_idx]
     _lang = unit.language
-    if not is_c_family(_lang):
-        return None
     # Find the first classifiable failure message.
     category = None
     error_line = None
@@ -1002,6 +1004,9 @@ def _try_deterministic_cc_repair(
             break
     if category is None:
         return None  # no classifiable parse error → defer to existing repairs/LLM
+    if not is_c_family(_lang) and not (
+            _lang in ("rust",) and category == "missing_semicolon"):
+        return None
 
     # Build the whole-file buffer to repair.
     try:
@@ -1018,8 +1023,11 @@ def _try_deterministic_cc_repair(
     if category == "missing_semicolon" and target_idx is not None:
         # Insert ';' at end of the line before the error line (gcc points AT
         # the token after the missing ';', so the missing ';' goes on the
-        # PREVIOUS non-empty line).
-        for i in range(target_idx, max(target_idx - 3, -1), -1):
+        # PREVIOUS non-empty line). R69-IC1: the window is FOUR lines —
+        # a blank line between the statement and the next token eats a
+        # step (rustc's arrow can point past it: polars-0010's
+        # `use std::hash::Hash` sat 3 lines back with a blank between).
+        for i in range(target_idx, max(target_idx - 4, -1), -1):
             if i < len(lines) and lines[i].rstrip():
                 candidate_line = lines[i].rstrip()
                 if not candidate_line.endswith(";") and not candidate_line.endswith("{") \
@@ -1152,7 +1160,16 @@ def _try_deterministic_cc_repair(
     # Validate: the repair must produce brace-balanced output.
     if repaired is None:
         return None
-    if not _braces_balanced(repaired, _lang):
+    if category == "missing_semicolon":
+        # R69-IC1: a ';' insertion cannot touch braces — validate
+        # EQUIVALENCE instead (the raw brace delta must be unchanged).
+        # The absolute C-shaped balance check can misread rust content
+        # (raw strings, lifetimes), and the rust admission is exactly
+        # the one-token class where equivalence is the honest law.
+        if (repaired.count("{") - repaired.count("}")
+                != spliced.count("{") - spliced.count("}")):
+            return None
+    elif not _braces_balanced(repaired, _lang):
         return None  # repair introduced a new imbalance → unsafe
 
     # Return as a whole-file unit (same pattern as brace repair).

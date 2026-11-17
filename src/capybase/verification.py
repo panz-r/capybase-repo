@@ -2350,9 +2350,12 @@ def _classify_ccs_parse_error(msg: str) -> str | None:
     if not msg:
         return None
     # Strip all quote-like chars so patterns match token content directly.
+    # R69-IC1: rustc wraps tokens in BACKTICKS ("expected `;`, found
+    # keyword `use`") — stripping them lets the existing "expected ;"
+    # pattern match rustc's phrasing of the same defect.
     normalized = msg.translate(str.maketrans({
         "\u2018": " ", "\u2019": " ", "\u201c": " ", "\u201d": " ",
-        "'": " ", '"': " ",
+        "'": " ", '"': " ", "`": " ",
     })).lower()
     # Collapse double spaces from the stripping.
     while "  " in normalized:
@@ -8818,6 +8821,12 @@ def _parse_cc_error_line(msg: str) -> int | None:
     m = _CC_ERROR_LINE_RE.search(msg)
     if m:
         return int(m.group(1))
+    # R69-IC1: rustc carries the location AFTER an arrow ("error:
+    # expected `;`, found keyword `use` (--> /tmp/x.rs:10:20)") —
+    # no gcc-style prefix, no trailing ": error".
+    m3 = re.search(r"-->\s*\S+?:(\d+):(\d+)", msg)
+    if m3:
+        return int(m3.group(1))
     # Fallback: "line N" pattern (used by the brace-coherence gate's message)
     m2 = re.search(r"line\s+(\d+)", msg)
     if m2:
