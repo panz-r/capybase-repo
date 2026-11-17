@@ -1715,7 +1715,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         """
         if not self.strictness.strict:
             return ""
-        band = self._classification_band(unit)
+        band = self._strictness_band(unit)
         ok, reason = self.strictness.accept_pre_llm(
             unit, cand, validation, band=band
         )
@@ -1736,6 +1736,25 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             from capybase.classifier import classify
             return classify(unit).band  # type: ignore[arg-type]
         except Exception:  # noqa: BLE001 - advisory for the strictness gate
+            return None
+
+    def _strictness_band(self, unit: ConflictUnit) -> "str | None":
+        """RR57-32: the STRICTNESS gate's band, computed INDEPENDENTLY
+        of routing.enabled — the unattended escalate_bands default
+        ("hard conflicts need a human") was dead under shipped
+        defaults (routing off → _classification_band returned None →
+        ``None in ("hard",)`` False → ZERO band escalations, ever;
+        hard-band candidates rode only the confidence floor while the
+        config comment promised a hold). The rules classifier is
+        cheap and deterministic; the routing-gated seats keep their
+        own helper.
+        """
+        try:
+            from capybase.classifier import classify
+            return classify(unit).band  # type: ignore[arg-type]
+        except Exception:  # noqa: BLE001 — the strictness gate stays
+            # advisory: a failed classification never blocks the
+            # confidence floor's own verdict
             return None
 
     def _journal_class_member_candidate(self, unit: ConflictUnit) -> None:
@@ -24385,7 +24404,13 @@ attach_brief_advisory(prompt, _brief, _window)
             cand_hash = ""
             if cand.resolved_text:
                 cand_hash = _hashlib.sha256(
-                    cand.resolved_text.encode("utf-8")
+                    # R66-IC1 (guzzle-0022): total on ANY candidate
+                    # content — a lone surrogate (refused at the parse
+                    # seam since; reachable here only via a non-model
+                    # construction path) hashes deterministically here
+                    # instead of crashing the case; surrogatepass is
+                    # injective on text, so cache identity stays exact.
+                    cand.resolved_text.encode("utf-8", "surrogatepass")
                 ).hexdigest()[:16]
             prior_val = outcome._candidate_validation_cache.get(cand_hash)
             if prior_val is not None:
@@ -24672,7 +24697,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 norm_text = _normalize_for_convergence(
                     cand.resolved_text, unit.language)
                 norm_hash = _hashlib.sha256(
-                    norm_text.encode("utf-8")
+                    # R66-IC1 class: total on any text (surrogatepass
+                    # is injective; RR17-46 — non-UTF-8 file bytes ride
+                    # as lone surrogates, so normalized text can carry
+                    # them even with the parse seam's refusal).
+                    norm_text.encode("utf-8", "surrogatepass")
                 ).hexdigest()[:16]
                 outcome._seen_normalized_hashes[norm_hash] = (
                     outcome._seen_normalized_hashes.get(norm_hash, 0) + 1
@@ -25630,7 +25659,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # retry/escalate, only tightens accept.
                 ok, why = self.strictness.should_accept(
                     unit, cand, validation,
-                    band=self._classification_band(unit),
+                    band=self._strictness_band(unit),
                     deterministic=False,
                 )
                 if not ok:
@@ -28650,9 +28679,16 @@ attach_brief_advisory(prompt, _brief, _window)
                     str(getattr(f, "message", "") or "")
                     for f in (val.hard_failures or [])][:2]})
             return None
+        # RR57-08(c)/S30-43: the flip arm's own law, aligned to this
+        # arm — the verify gate JUDGES, it does not rewrite; a
+        # validator-mutated resolved_text at this seat DISQUALIFIES
+        # (the old code adopted the mutation silently, the one-line
+        # law inconsistency between arms at the same gate).
         _rt = getattr(val, "resolved_text", None)
         if _rt is not None:
-            merged = _rt
+            _decline("verifier_mutation", {
+                "note": "S30-43: the gate judges, it does not rewrite"})
+            return None
         from capybase.conflict_model import CandidateResolution
         wf_unit = accepted[0][0].model_copy(
             update={"marker_span": None, "unit_kind": "whole_file"})

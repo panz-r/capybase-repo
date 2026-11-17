@@ -313,9 +313,11 @@ def test_line_loss_write_failure_keeps_the_ship():
 
 
 def test_repair_helper_shapes():
-    """Multiplicity (want 2, have 1 — one insert), the blank-between
-    neighbors leg, and the recovery of the exact RAW line with its
-    indentation from the side's text."""
+    """RR57-08(b) truth-pass: the blank-between neighbors leg and the
+    recovery of the exact RAW line with its indentation from the
+    side's text. (The old first sentence claimed a multiplicity
+    shape — want 2, have 1 — this body never exercises: the
+    missing-next fail-open inserts nothing here.)"""
     cur = ("def f():\n"
            "    x = 1\n"
            "\n"

@@ -129,7 +129,14 @@ def _reconstruct_sides_from_markers(marker_text: str) -> tuple[str, str]:
         _mk = _is_mk(_ml)
         if _mk == "<<<<<<<":
             _in_cur, _in_rep, _in_base = True, False, False
-        elif _mk == "|||||||":
+        elif _mk == "|||||||" and _in_cur:
+            # RR57-28: a diff3 base section begins only INSIDE a
+            # conflict block (the second scanner's own law —
+            # _marker_section_states requires state == "current";
+            # s27-85 documented this exact class for =======). A
+            # stray column-0 |||||||| outside a block is CONTENT —
+            # the old unguarded flip silently dropped everything
+            # after it from the reconstruction.
             _in_cur, _in_rep, _in_base = False, False, True
         elif _mk == "=======" and (_in_cur or _in_base):
             # s27-85: the divider is only a divider INSIDE a conflict block

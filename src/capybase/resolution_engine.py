@@ -3060,6 +3060,55 @@ def build_retry_prompt(
 PROMPT_RECOVERY = "cegis_recovery.v1"
 
 
+def _reply_bool(v) -> bool:
+    """RR57-46's string-table law at the REPLY-parse seats — a small
+    model's {"preserved_current_side": "false"} read bool("false") ->
+    True (the vote inverted); only JSON booleans plus the explicit
+    "true"/"false" strings parse, anything else falls to the field's
+    documented default (never truthy-by-shape)."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+        return v.strip().lower() == "true"
+    return False if v is None else bool(v)
+
+
+# R65-IC2 (SALVAGE-IF-COMPLETE, the TRIAL-R65 libuv-0018 post-mortem):
+# a finish_reason=length reply can still hold a COMPLETE merge — the
+# "resolved_text" value CLOSED itself and the cut landed later, in the
+# metadata tail (attempt 1 carried a merge one line off the 0.964
+# take; the envelope law discarded it whole). The body group
+# (?:[^"\\]|\\.)* cannot run past an unescaped quote, so a match means
+# the value terminated ITSELF — a cut-mid-value reply (no closing
+# quote), a raw newline, or an invalid escape fails the json.loads
+# re-parse and reads as unsalvageable (the retry law keeps it).
+# json-repair is deliberately NOT consulted: guessing a close for an
+# unterminated value is exactly what this law refuses. The key must
+# sit at a JSON MEMBER position (after `{` or `,`): a JSON-escaped
+# echo (\"resolved_text\") cannot match the pattern at all (the
+# backslash before the closer breaks the key), but a length-cut
+# reply can carry RAW quotes inside another field's broken value —
+# the member-position anchor declines that echo instead of
+# salvaging its junk (bounded by the gates either way, but wrong
+# salvage wastes the retry the truncated law would arm).
+_SALVAGE_CLOSED_RESOLVED_RE = re.compile(
+    r'(?:^|[{,])\s*"resolved_text"\s*:\s*"((?:[^"\\]|\\.)*)"')
+
+
+def _salvage_closed_resolved_text(text: str):
+    """The merge value that closed its own JSON string literal inside
+    a truncated envelope — None when the reply holds no such value
+    (cut mid-value, empty, or invalid escapes)."""
+    m = _SALVAGE_CLOSED_RESOLVED_RE.search(text)
+    if m is None:
+        return None
+    try:
+        value = json.loads('"' + m.group(1) + '"')
+    except ValueError:
+        return None
+    return value if value.strip() else None
+
+
 def _prev_failure_bullet(prev_candidate) -> str:
     """The recovery prompt's fallback bullet for the previous draw's
     failure, phrased from the engine's own kind vocabulary (RR42-38).
@@ -4917,6 +4966,22 @@ class ResolutionEngine:
         self._repair_failure_history: dict[str, list[str]] = {}
         self._repair_prev_texts: dict[str, list[str]] = {}
 
+    def _effective_max_tokens(self) -> int:
+        """The completion cap for the NEXT model call.
+
+        R65-IC1 (libuv-0018): a truncated retry on a SMALL prompt
+        doubled the completion cap once — the reply budget was the
+        binding constraint (reasoning tokens + a long merge ate
+        max_tokens while the prompt sat at 674t of 8192; the
+        prompt-side halving freed nothing and the byte-identical
+        retry truncated identically). Once-only: the flag resets as
+        consumed, bounded at 8192.
+        """
+        if getattr(self, "_completion_boost", 1) > 1:
+            self._completion_boost = 1
+            return min(self.config.max_tokens * 2, 8192)
+        return self.config.max_tokens
+
     def build_attempt_prompt(
             self,
             unit: ConflictUnit,
@@ -4943,6 +5008,7 @@ class ResolutionEngine:
             """
             prompt_trims: list[dict] = []
             _halved_note: list[dict] = []
+            _boost_note: dict = {}
             _budget = budget or self.token_budget
             # TRIAL-R41 fix 12: a draw after a LENGTH truncation asks over
             # half the budget (the reduced-context recovery's rule) — the
@@ -4956,14 +5022,40 @@ class ResolutionEngine:
                          == "length"
                          or (getattr(prev_candidate, "failure_kind", "")
                              or "") == "truncated")):
-                _budget = TokenBudget(
-                    total=_budget.total // 2,
-                    reserved_for_completion=_budget.reserved_for_completion)
-                _halved_note = [{
+                # R65-IC1: the halving frees COMPLETION room only when
+                # the prompt CROWDS the window — on a small prompt the
+                # halved budget trims nothing, the retry is
+                # byte-identical, and it truncates identically
+                # (libuv-0018: 674t prompt, halved 8192->4096, three
+                # identical truncations then two empties -> escalate on
+                # a take the oracle scored 0.964). Halve only when the
+                # halved budget would actually constrain the prompt;
+                # ALWAYS arm the once-only completion-cap boost — when
+                # the prompt is small, the REPLY cap was the binding
+                # constraint.
+                _prev_est = getattr(self, "_last_prompt_est", None)
+                _halved_avail = (_budget.total // 2) \
+                    - _budget.reserved_for_completion
+                # unknown estimate (a bare-stub engine, a first-ever
+                # retry): keep the R41 law — halve (conservative)
+                if _prev_est is None or _prev_est > _halved_avail:
+                    _budget = TokenBudget(
+                        total=_budget.total // 2,
+                        reserved_for_completion=(
+                            _budget.reserved_for_completion))
+                    _halved_note = [{
+                        "section": "budget",
+                        "detail": (
+                            "previous draw truncated at the length limit: "
+                            f"prompt budget halved to {_budget.total}t")}]
+                    prompt_trims += _halved_note
+                self._completion_boost = 2
+                _boost_note = {
                     "section": "budget",
-                    "detail": ("previous draw truncated at the length limit: "
-                               f"prompt budget halved to {_budget.total}t")}]
-                prompt_trims += _halved_note
+                    "detail": (
+                        "truncated retry: completion cap doubled to "
+                        f"{min(self.config.max_tokens * 2, 8192)}t")}
+                prompt_trims.append(_boost_note)
             # Near-miss ephemeral rule (S28-128): the rejected deterministic
             # draft may seed an attempt ONLY while the model has produced no
             # usable candidate of its own — a genuine LLM hypothesis supersedes
@@ -5085,7 +5177,11 @@ class ResolutionEngine:
                     seam_candidate_text=(
                         getattr(prev_candidate, "resolved_text", None)
                         if prev_candidate else None))
-                prompt_trims = _halved_note + list(prompt_trims or [])
+                # R65-IC1: the boost note rides the retry path's rebuilt
+                # trims too (the early prompt_trims append is discarded here)
+                prompt_trims = (_halved_note
+                                + ([_boost_note] if _boost_note else [])
+                                + list(prompt_trims or []))
                 prof_tag = active_profile().tag()
                 if _factoring_active(unit):
                     pv += "#f"
@@ -5319,12 +5415,15 @@ class ResolutionEngine:
         # hygiene leg: the ONE script-aware estimator (the old private
         # len//4 was the estimate the guards banned — a debug line is
         # no seat for a second arithmetic).
+        # R65-IC1: the LAST prompt's estimate, stashed for the truncated-
+        # retry decision (halve the prompt only when it actually crowds).
+        self._last_prompt_est = estimate_tokens(prompt)
         _log.debug(
             "prompt_size unit=%s version=%s chars=%d tokens~=%d parent=%s",
             unit.unit_id,
             prompt_version,
             len(prompt),
-            estimate_tokens(prompt),
+            self._last_prompt_est,
             unit.structural_metadata.get("parent_unit_id") or "-",
         )
         candidates: list[CandidateResolution] = []
@@ -5557,7 +5656,7 @@ class ResolutionEngine:
                 messages,
                 model=self.config.model,
                 temperature=temperature,
-                max_tokens=self.config.max_tokens,
+                max_tokens=self._effective_max_tokens(),
                 json_mode=self._request_json_mode(),
                 n=n,
             )
@@ -5828,7 +5927,7 @@ class ResolutionEngine:
                 messages,
                 model=self.config.model,
                 temperature=temperature,
-                max_tokens=self.config.max_tokens,
+                max_tokens=self._effective_max_tokens(),
                 json_mode=self._request_json_mode(),
             )
         except Exception as exc:  # noqa: BLE001 - degrade to retryable failure
@@ -5934,25 +6033,49 @@ class ResolutionEngine:
         # truncated, sim=1.00 merge lost to the escalate).
         _raw_stripped = (resp.text or "").strip()
         if len(_raw_stripped) < 10:
+            # R65-IC3: carry the finish signal onto the EMPTY record
+            # too — an empty body cut at length is the same completion-
+            # budget disease as a truncation (libuv-0018's rounds 4-5),
+            # and the retry-arming seat already reads finish_reason ==
+            # "length". The s27-74 CLASSIFICATION is untouched: the
+            # kind stays "empty" (never "truncated"), the empty
+            # recovery strategies still own the reply.
             return _failed_candidate(
                 unit, self.config.model, prompt_version,
                 "model returned empty response (transport/endpoint "
                 "failure, not a considered refusal)",
                 resp.text, failure_kind="empty",
+                finish_reason=getattr(resp, "finish_reason", None),
             )
         if finish == "length":
-            return _failed_candidate(
-                unit, self.config.model, prompt_version,
-                "model output truncated (finish_reason=length); increase max_tokens",
-                resp.text, failure_kind="truncated",
+            # R65-IC2 (SALVAGE-IF-COMPLETE): before the whole-reply
+            # discard, look for a resolved_text value that CLOSED itself
+            # (the cut landed in the metadata tail). Salvaged text rides
+            # the ordinary construction path — reembed, gates, risk —
+            # exactly as a terse-but-complete reply; the metadata votes
+            # are absent and read by the RR57-46 skip law. No closed
+            # value: the truncation retry law stands untouched.
+            _salvaged = _salvage_closed_resolved_text(resp.text or "")
+            if _salvaged is None:
+                return _failed_candidate(
+                    unit, self.config.model, prompt_version,
+                    "model output truncated (finish_reason=length); "
+                    "increase max_tokens",
+                    resp.text, failure_kind="truncated",
+                    finish_reason=finish,
+                )
+            data = {"resolved_text": _salvaged}
+            warnings = ["salvaged a complete resolved_text from a "
+                        "finish_reason=length reply (the merge value "
+                        "closed; the metadata tail did not)"]
+        else:
+            _profile = active_profile()
+            data, warnings = coerce_candidate_dict(
+                resp.text,
+                layout=_profile.output_layout.value,
+                repair_mode=_profile.parse_repair_mode.value
+                if hasattr(_profile, "parse_repair_mode") else "auto_repair",
             )
-        _profile = active_profile()
-        data, warnings = coerce_candidate_dict(
-            resp.text,
-            layout=_profile.output_layout.value,
-            repair_mode=_profile.parse_repair_mode.value
-            if hasattr(_profile, "parse_repair_mode") else "auto_repair",
-        )
         has_edits = isinstance(data, dict) and bool(data.get("edits"))
         if not data or ("resolved_text" not in data and not has_edits):
             warnings = warnings or ["response missing resolved_text and edits"]
@@ -5977,7 +6100,7 @@ class ResolutionEngine:
                 ["JSON parsed but resolved_text is empty"],
                 failure_kind="empty",
             )
-        needs_human = bool(data.get("needs_human", False))
+        needs_human = _reply_bool(data.get("needs_human", False))
         resolved_text = str(data.get("resolved_text", ""))
         if "#f" in (prompt_version or ""):
             # S28-136: the factored protocol — re-expand the @An
@@ -6057,6 +6180,47 @@ class ResolutionEngine:
                 "one-item list")
             return [str(v)]
 
+        # R66-IC1 (guzzle-0022, TRIAL-R66): the model can emit a lone
+        # surrogate escape ('\uDEFE' parses cleanly in Python's json) —
+        # the text can never be written to the worktree, and the first
+        # strict encode (the no-op validation-cache hash) crashed the
+        # whole CASE as INFRA_LOST. Refuse the candidate at the seam as
+        # a retryable parse failure; the repair ladder re-asks with the
+        # failure bullet. Legitimate non-ASCII (CJK, combining classes)
+        # encodes fine and passes untouched. REVIEW follow-up (the
+        # R66-IC1 class sweep): the EDIT strings ride the same law — a
+        # surrogate smuggled in a search/replace pair enters the
+        # applied text AFTER this seat (edits-mode resolved_text is
+        # empty here) and crashes the write path one screen later.
+        _encodable_texts = [resolved_text] if resolved_text else []
+        if has_edits:
+            # RR39-24's wire-intake type law applies HERE too: a list
+            # keeps its items, null/absent reads as none, a scalar is
+            # its one-item list — `for _ev in 3` would crash the unit
+            # (the very disease that law cured one screen below).
+            _edits_v = data.get("edits")
+            _edits_list = (_edits_v if isinstance(_edits_v, list)
+                           else [] if _edits_v is None else [_edits_v])
+            for _ev in _edits_list:
+                if isinstance(_ev, dict):
+                    _encodable_texts += [str(_ev.get("search", "")),
+                                         str(_ev.get("replace", ""))]
+                else:
+                    _encodable_texts.append(str(_ev))
+        for _tx in _encodable_texts:
+            try:
+                _tx.encode("utf-8")
+            except UnicodeEncodeError as _ue:
+                return _failed_candidate(
+                    unit, self.config.model, prompt_version,
+                    "model output is not encodable text "
+                    f"({_ue.reason}; a merge must be writable UTF-8)",
+                    resp.text, [f"lone surrogate at char {_ue.start} "
+                                "of the candidate text"],
+                    failure_kind="parse_failed",
+                    finish_reason=getattr(resp, "finish_reason", None),
+                )
+
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:{uuid.uuid4().hex[:6]}",
             unit_id=unit.unit_id,
@@ -6067,8 +6231,9 @@ class ResolutionEngine:
             resolved_text=resolved_text,
             explanation=str(data.get("explanation", "")),
             repair_plan=str(data.get("plan", "")),
-            preserved_current_side=bool(data.get("preserved_current_side", True)),
-            preserved_replayed_commit_side=bool(
+            preserved_current_side=_reply_bool(
+                data.get("preserved_current_side", True)),
+            preserved_replayed_commit_side=_reply_bool(
                 data.get("preserved_replayed_commit_side", True)
             ),
             dropped_current_side_details=_rationale_list(
@@ -6077,7 +6242,8 @@ class ResolutionEngine:
                 "dropped_replayed_commit_details"),
             assumptions=_rationale_list("assumptions"),
             needs_human=needs_human,
-            suspected_validator_error=bool(data.get("suspected_validator_error", False)),
+            suspected_validator_error=_reply_bool(
+                data.get("suspected_validator_error", False)),
             # RR36-03 (RF-723): finite-walled — a NaN rode into the consensus
             # rank key, where NaN tuple comparisons degrade the documented
             # highest-confidence order to enumeration order
@@ -6136,6 +6302,7 @@ def _failed_candidate(
     warnings: list[str] | None = None,
     *,
     failure_kind: str = "request_failed",
+    finish_reason: str | None = None,
 ) -> CandidateResolution:
     # Transport errors (HTTP 400/500, connection refused, timeout) are
     # infrastructure failures, NOT model decisions. Setting needs_human=True on
@@ -6145,6 +6312,10 @@ def _failed_candidate(
     # the model's actual (in)ability. Surfaced in the C live-eval
     # (sqlite-history-0005): a 148KB prompt hit HTTP 400, classified as
     # needs_human instead of a transport error.
+    # R65-IC3: finish_reason rides the failed record when the seat has
+    # it — an empty-with-length reply is the completion-budget disease
+    # wearing the empty classification, and the retry-arming seat reads
+    # the signal off prev_candidate.
     _is_transport = failure_kind in ("request_failed",)
     return CandidateResolution(
         candidate_id=f"{unit.unit_id}:{uuid.uuid4().hex[:6]}",
@@ -6157,6 +6328,7 @@ def _failed_candidate(
         raw_response=raw,
         parse_warnings=warnings or [reason],
         failure_kind=failure_kind,
+        finish_reason=finish_reason or "",
     )
 
 

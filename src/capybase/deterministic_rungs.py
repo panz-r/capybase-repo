@@ -1043,6 +1043,33 @@ def _try_deterministic_cc_repair(
         if target_idx < len(lines) and lines[target_idx].strip() == "}":
             del lines[target_idx]
             repaired = "\n".join(lines)
+        else:
+            # R68-IC1 (duckdb-0094, TRIAL-R68): a stray '}' that CLOSED
+            # the scope makes gcc point at the NEXT line instead —
+            # "expected unqualified-id before ..." / "expected
+            # declaration before ..." — one line LATE. Walk back to the
+            # nearest stray '}' within 3 lines: a '}'-ONLY line is
+            # deleted whole; a line LEADING with the brace glued to the
+            # next statement (the splice joining a newline-less merge:
+            # '}\tif (...) {') loses the brace and keeps the statement.
+            # The shared brace-balance validation below declines a
+            # wrong pick (deleting a LEGITIMATE closer leaves the
+            # imbalance in place) and the caller's verify loop is the
+            # outer safety, exactly as for every other hypothesis here.
+            for _i in range(target_idx, max(target_idx - 4, -1), -1):
+                if _i < 0 or _i >= len(lines):
+                    continue
+                if lines[_i].strip() == "}":
+                    del lines[_i]
+                    repaired = "\n".join(lines)
+                    break
+                if lines[_i].startswith("}"):
+                    # single-token deletion: ONLY the brace char goes,
+                    # everything after it (the tab, the statement)
+                    # stays byte-honest
+                    lines[_i] = lines[_i][1:]
+                    repaired = "\n".join(lines)
+                    break
 
     elif category == "stray_character" and target_idx is not None:
         # gcc reports: "stray '@' in program" or "stray '\200' in program"

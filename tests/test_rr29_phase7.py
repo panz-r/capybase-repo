@@ -101,7 +101,7 @@ def test_rr29_33_r3_accept_consults_strictness_and_records():
     from capybase.orchestrator import Orchestrator as _Orch
     stub._strictness_blocks_pre_llm = \
         _Orch._strictness_blocks_pre_llm.__get__(stub)
-    stub._classification_band = _Orch._classification_band.__get__(stub)
+    stub._strictness_band = _Orch._strictness_band.__get__(stub)
     unit = NS(unit_id="src/a.rs:1:0", path="src/a.rs")
     cand = NS(candidate_id="c1")
     val = NS(passed=True)

@@ -427,11 +427,10 @@ def test_the_union_never_drops_a_side():
 
 
 def test_search_produces_full_union_not_subset():
-    # The search space is order-preserving interleavings of ALL lines from
-    # both sides (full union, not subsets). The shrinkage guard that was here
-    # before could never fire because every candidate contains all lines.
-    # This test verifies the search correctly returns a candidate that
-    # includes ALL lines from both sides.
+    # RR57-08(a): the deterministic UNION (RR55-14) — the exhaustive
+    # interleaving search this docstring once taught is DELETED; the
+    # result carries ALL lines from both sides by construction (full
+    # union, not subsets). This test verifies exactly that property.
     ours = "x = 1"
     theirs = "\n".join(f"v{i} = {i}" for i in range(6))
     r = resolve_by_combination_search(

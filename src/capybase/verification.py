@@ -2316,6 +2316,14 @@ _CCS_PARSE_ERROR_CATEGORIES: dict[str, str] = {
     "expected ;": "missing_semicolon",
     "expected identifier or ( before }": "extra_close_brace",
     "expected identifier or (": "extra_close_brace",
+    # R68-IC1 (duckdb-0094, TRIAL-R68): a stray '}' that CLOSED the
+    # scope surfaces as the NEXT construct appearing where a
+    # declaration cannot be — gcc points one line LATE. The repair's
+    # brace-balance validation declines wrong picks (a missing ';'
+    # before a definition pairs with an "expected ;" diagnostic that
+    # matches earlier in this table).
+    "expected unqualified-id before": "extra_close_brace",
+    "expected declaration before": "extra_close_brace",
     "stray": "stray_character",
     "unterminated": "unterminated_literal",
     "missing terminating": "unterminated_literal",
@@ -8631,7 +8639,10 @@ def _real_semantics_check(
         return None
     import hashlib as _hash_cc
     text_hash = _hash_cc.sha256(
-        spliced_text.encode("utf-8")).hexdigest()[:16]
+        # R66-IC1 class: total on any text — spliced content includes
+        # the surrounding FILE, and RR17-46's read path legitimately
+        # carries non-UTF-8 bytes as lone surrogates.
+        spliced_text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
     suffix = ".cpp" if _speaks_cpp(language, path, spliced_text) else ".c"
     # Route 1: the file's own entry.
     entry = cc.get(path)

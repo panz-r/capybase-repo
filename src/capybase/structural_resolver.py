@@ -2129,6 +2129,28 @@ def _binding_names(blanked: str) -> set:
     names.update(_RE_WITH_AS.findall(blanked))
     names.update(_RE_EXCEPT_AS.findall(blanked))
     names.update(_RE_IMPORT_PLAIN.findall(blanked))
+    # RR57-05: the LOOSE classes, the _RE_KWARG precedent — walrus,
+    # annotated assigns, lambda params, comprehension targets, and the
+    # augmented-assign family. None of these reach _RE_ASSIGN_LHS (the
+    # := / ':' / '+=' shapes don't match its '='-anchored grammar), so
+    # a rename touching only them shipped orphaned references in a
+    # CERTIFIED merge (the RR55-01 disease for the unnamed classes —
+    # law A never found the name in base_bindings, law B's swap arm
+    # had no donor).
+    names.update(re.findall(r"\(([A-Za-z_]\w*)[ \t]*:=", blanked))
+    names.update(re.findall(
+        r"^[ \t]*([A-Za-z_]\w*)[ \t]*:(?!=)", blanked, re.M))
+    for m in re.finditer(r"lambda[ \t]+([A-Za-z_]\w*(?:[ \t]*,[ \t]*"
+                         r"[A-Za-z_]\w*)*)", blanked):
+        names.update(x for x in re.findall(r"[A-Za-z_]\w*", m.group(1))
+                     if x != "lambda")
+    names.update(re.findall(
+        r"for[ \t]+([A-Za-z_]\w*)[ \t]+in", blanked))
+    for m in re.finditer(
+            r"^([ \t]*[A-Za-z_]\w*(?:[ \t]*,[ \t]*[A-Za-z_]\w*)*)"
+            r"[ \t]*[-+*/%|&^]?=[ \t]*[^=]", blanked, re.M):
+        for seg in re.findall(r"[A-Za-z_]\w*", m.group(1)):
+            names.add(seg)
     for m in _RE_IMPORT_FROM.finditer(blanked):
         for seg in m.group(1).split(","):
             tail = seg.split(" as ", 1)
@@ -2236,7 +2258,11 @@ def _identifier_inconsistent(
         _call_escape = (n not in base_bindings
                         or n in _LEG_BUILTIN_ESCAPE)
         for m in re.finditer(rf"\b{re.escape(n)}\b", merged_free):
-            _is_call = merged_free[m.end():m.end() + 4].lstrip()[:1] == "("
+            # RR57-06: UNBOUNDED whitespace — the old 4-char window
+            # misread a call head with >= 4 spaces before the paren
+            # (``id     (obj)``) as a free occurrence and declined a
+            # legal composition.
+            _is_call = re.match(r"[ \t]*\(", merged_free[m.end():]) is not None
             if not _is_call or not _call_escape:
                 return True
         return any(p[1] == n and p in own_pairs for p in merged_pairs)
@@ -4284,16 +4310,18 @@ def _try_directive_union(unit) -> str | None:
     # RR29-17 documented: a uses_foo.h both sides anchored AFTER the
     # #define it consumes landed BEFORE it. A single shared anchor
     # reproduces the old emission exactly.
-    _shared_seen: set[str] = set()
-
     def _emit_anchor(idx: int) -> None:
+        # RR57-36: current's run rides VERBATIM — the shared lines sit
+        # exactly where current put them. The old three-phase emission
+        # (current's distinct, then shared, then replayed's) hoisted a
+        # shared directive PAST current's own additions — the
+        # intra-anchor relocation RR29-17/RR39-23 fixed cross-anchor;
+        # include order can be semantic (this rule's own docstring
+        # says so). Replay's run follows with its shared lines
+        # suppressed (current's verbatim copy already carries them).
         cur_run = cur_ins.get(idx, [])
         rep_run = rep_ins.get(idx, [])
-        out.extend(ln for ln in cur_run if ln not in shared)
-        for ln in dict.fromkeys(cur_run):
-            if ln in shared and ln not in _shared_seen:
-                _shared_seen.add(ln)
-                out.append(ln)
+        out.extend(cur_run)
         out.extend(ln for ln in rep_run if ln not in shared)
 
     for i, bl in enumerate(base_lines):
@@ -5363,7 +5391,16 @@ def _first_entity_lead_end(enc_lines: list, lang: "str | None") -> int:
     when the text opens on real content."""
     prefixes = _comment_line_prefixes(lang)
     for i, ln in enumerate(enc_lines):
-        if not ln.strip() or ln.lstrip().startswith(prefixes):
+        if (not ln.strip() or ln.lstrip().startswith(prefixes)
+                # RR57-04: a stripped BARE ``*`` line — the javadoc
+                # separator. It can never join the prefix tuple
+                # (RR53-02's law: ``*p;`` is code-initial), but in a
+                # LEAD run it is the comment's own separator — the
+                # sibling-seat law RF-949 applied 80 lines away
+                # (RR55-06) and missed here: the separator ended the
+                # lead at index 2 and the flat rebuild DROPPED the
+                # comment tail.
+                or ln.strip() == "*"):
             continue
         return i
     return len(enc_lines)

@@ -1211,6 +1211,9 @@ def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():
     eng = object.__new__(ResolutionEngine)
     eng.token_budget = TokenBudget(total=8192,
                                    reserved_for_completion=2048)
+    # R65-IC1 law-moved: the truncated-retry branch reads the config's
+    # completion cap for the boost note
+    eng.config = NS(model="m", max_tokens=2048)
     eng._log_prompt = lambda *a, **k: None
     eng._repair_failure_history = {}
     eng._repair_prev_texts = {}

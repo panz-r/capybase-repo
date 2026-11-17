@@ -1180,6 +1180,10 @@ class _AStrState:
     cpp_raw_delim: str = ""
     in_line_comment: bool = False
     in_block_comment: bool = False
+    # RR57-33: the canonical language — the Rust-lifetime skip (and the
+    # C++ digit-separator skip) are language-gated now, and the 'string'
+    # languages treat ' as a string opener.
+    lang: str = ""
 
 
 def _advance_string_comment(
@@ -1284,31 +1288,44 @@ def _advance_string_comment(
         st.in_str = "`"
         return i + 1, True
     if ch == "'":
-        # Rust char-literal vs lifetime (and JS/Python quoted strings which
-        # never reach here as a bare ``'`` outside a string). A char literal
-        # is ``'X'`` (single content char + closing ``'``); a lifetime is
-        # ``'ident`` with NO closing ``'`` (e.g. ``'a``, ``'static``).
+        # RR57-33: the ' handling is LANGUAGE-GATED (the old shape was
+        # rust-only but un-gated — idiomatic JS/TS/Dart 'single-quoted
+        # strings' matched the lifetime shape on the OPENER (' + alpha,
+        # next != ', prev non-alnum) while the CLOSER (prev alnum)
+        # entered char state and swallowed code to the next ' or EOF:
+        # the whole file tore to zero units, and two sides with
+        # different string placement tore DIFFERENTLY — the entity
+        # rules certified on empty or mismatched entity sets).
+        _g = (getattr(st, "lang", "") or "")
+        if _g in ("javascript", "typescript", "dart"):
+            # a STRING language: ' opens a string exactly like "
+            st.in_str = "'"
+            return i + 1, True
         nxt1 = src[i + 1] if i + 1 < n else ""
         nxt2 = src[i + 2] if i + 2 < n else ""
         prev = src[i - 1] if i > 0 else ""
-        # Lifetime: ' + identifier-start char, NOT immediately closed by '.
+        # Rust char-literal vs lifetime: a char literal is ``'X'``
+        # (single content char + closing ``'``); a lifetime is
+        # ``'ident`` with NO closing ``'`` (``'a``, ``'static``).
+        # GATED to rust (the report's probes: JS 'hello', C 'ab', the
+        # 'use strict' prologue — none of them are lifetimes).
         if (
-            (nxt1.isalpha() or nxt1 == "_")
+            _g == "rust"
+            and (nxt1.isalpha() or nxt1 == "_")
             and nxt2 != "'"
             and not (prev.isalnum() or prev == "_")
         ):
             # Rust lifetime ('a / 'static) — don't enter string state.
             return i + 1, True
-        # C++14 digit separator (1'000'000, 0x1F'0000, 0b1010'1010): a hex-digit
-        # ' hex-digit run. Don't enter char-literal state — it would swallow the
-        # digits until the next ' and corrupt the brace scan, silently dropping
-        # subsequent declarations. Covers decimal AND hex letters (A-F).
-        # The nxt2 != "'" guard distinguishes a digit separator from a char
-        # literal: b'a' / b'0' have prev/nxt1 both hex (b, a) BUT a closing '
-        # at nxt2 — without this guard, the byte-char-literal b'X' (idiomatic
-        # in Rust match arms) would skip char state and the closing ' would
-        # swallow the rest of the file.
-        if prev in _HEXDIGITS and nxt1 in _HEXDIGITS and nxt2 != "'":
+        # C++14 digit separator (1'000'000, 0x1F'0000, 0b1010'1010): a
+        # hex-digit ' hex-digit run — gated to C/C++. The nxt2 != "'"
+        # guard distinguishes a digit separator from a char literal:
+        # b'a' / b'0' have prev/nxt1 both hex BUT a closing ' at nxt2
+        # (the byte-char-literal b'X', idiomatic in Rust match arms —
+        # which never reaches this arm, but the guard stays).
+        if (_g in ("c", "cpp", "rust")
+                and prev in _HEXDIGITS and nxt1 in _HEXDIGITS
+                and nxt2 != "'"):
             return i + 1, True
         st.in_str = "char"
         return i + 1, True
@@ -1778,7 +1795,8 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
     paren_depth = 0  # track () so we don't misread a ``{`` inside a call
     bracket_depth = 0  # track [] so a ``;`` inside [T; N] isn't a statement terminator
     # String/comment state machine (extracted to _AStrState + _advance_string_comment).
-    strst = _AStrState()
+    from capybase.langs import canonical_language as _can_lang
+    strst = _AStrState(lang=_can_lang(language))
     # Statement-start byte for the in-pass field emitter. Tracks the start
     # of the current top-level statement: advances past ``;`` and past a ``}``
     # that closes back to depth 0, but NOT past ``{``/``}`` inside a statement
@@ -1810,6 +1828,14 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
 
     def cur_row_at(byte_idx: int) -> int:
         return _row_at(_line_index, byte_idx)
+
+    # RR57-37 (D5): the STRING/COMMENT MASK, offset-preserving — built
+    # incrementally beside the state machine (every char the machine
+    # handles becomes a space here). _find_decl_start's rfind runs over
+    # the MASK, so a ``"; "``/``{ }`` inside a comment or string can
+    # never cut a declaration body INSIDE the comment (the tier probe:
+    # body = "don't */\nfunction f() { ... }").
+    _masked = list(src)
 
     while i < n:
         ch = src[i]
@@ -1982,6 +2008,8 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
         # --- string/comment state machine (takes precedence over brace logic) ---
         new_i, handled = _advance_string_comment(src, i, n, ch, nxt, strst)
         if handled:
+            if new_i > i:
+                _masked[i:new_i] = " " * (new_i - i)
             i = new_i
             continue
 
@@ -1998,14 +2026,25 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 # Close all open units.
                 while stack:
                     _close_a_unit(stack.pop(), brace_depth + 1, src, units, stack, language, _line_index)
-                # Reset statement state.
+                # Reset statement state. RR57-37 (D7): the depth
+                # counters and BOTH statement trackers reset with the
+                # buffer — a `foo(1,` before the marker used to leave
+                # paren_depth open forever (the import gate at
+                # paren_depth == 0 never re-opened; a phantom function
+                # rode the stale stmt_start), exactly the
+                # marker-laden-file class this parser eats. Family B
+                # resets its cont_depth at the same boundary.
                 buf = ""
+                paren_depth = 0
+                bracket_depth = 0
                 # Skip the rest of this line.
                 nl = src.find("\n", i)
                 i = nl + 1 if nl >= 0 else n
                 row += 1
                 if nl >= 0:
                     line_start = nl + 1
+                stmt_start_byte = i
+                inner_stmt_start = i
                 continue
 
         # --- track braces / parens ---
@@ -2018,13 +2057,21 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             if classified is not None:
                 # Declaration-level brace. Push a new unit.
                 kind, name, container_only = classified
-                decl_start = _find_decl_start(src, i, line_start)
+                decl_start = _find_decl_start(
+                    src, i, line_start, masked="".join(_masked))
                 # For Go (no ``;``), ``stmt_start_byte`` is advanced past each
                 # newline-terminated statement, so it's a tighter floor than the
                 # ``;``/``}``-based ``_find_decl_start`` walk (which falls back
                 # to byte 0 when no separator precedes the decl — e.g. ``package
                 # main`` before ``func main()``). Use it as a floor so the body
                 # starts at the declaration, not a prior top-level statement.
+                # (RR57-37 D5 CURED at _find_decl_start itself: the
+                # separator rfinds run over the offset-preserving
+                # string/comment MASK — a ";"/"{"/"}" inside a comment
+                # or literal is never a boundary, while the
+                # #[derive]-style attributes (NOT string/comment
+                # content) stay in the body, the law the blanket
+                # statement floor broke.)
                 if language == "go":
                     decl_start = max(decl_start, stmt_start_byte)
                 attr_row = pending_attr_row
@@ -3470,7 +3517,10 @@ def _classify_keywordless_method(
     return (kind, name_tok, False)
 
 
-def _find_decl_start(src: str, brace_idx: int, line_start: int) -> int:
+def _find_decl_start(
+    src: str, brace_idx: int, line_start: int,
+    masked: "str | None" = None,
+) -> int:
     """Byte offset where the declaration on this line begins.
 
     Walks back to the start of the current statement. The token buffer is reset
@@ -3480,16 +3530,23 @@ def _find_decl_start(src: str, brace_idx: int, line_start: int) -> int:
     starts right after the impl's opening ``{``, so its decl start is the ``fn``
     line — NOT the impl line.
 
+    RR57-37 (D5): the SEPARATOR rfinds run over the offset-preserving
+    string/comment MASK when given — a ``"; "``/``{ }`` inside a
+    comment or string literal is a space there, never a boundary (the
+    honest cure the blanket stmt_start floor could not be: the floor
+    regressed the attribute-body law).
+
     Also skips full ``//`` comment lines and C++ access-specifier labels
     (``public:``/``private:``/``protected:``) that precede the declaration.
     Without this, a trailing comment on the previous declaration's line or a
     ``public:`` label leaked into this declaration's body, corrupting the
     fingerprint used for rename detection.
     """
+    _sep_src = masked if masked is not None else src
     cut = max(
-        src.rfind(";", 0, brace_idx),
-        src.rfind("}", 0, brace_idx),
-        src.rfind("{", 0, brace_idx),
+        _sep_src.rfind(";", 0, brace_idx),
+        _sep_src.rfind("}", 0, brace_idx),
+        _sep_src.rfind("{", 0, brace_idx),
         0,
     )
     # Skip the separator itself.
@@ -3579,9 +3636,11 @@ _A_FIELD_RE = re.compile(
     r"^(?:(?:pub(?:\([^)]*\))?|export|public|private|static|final|readonly|unsafe|inline|mut|extern)\s+)*"
     r"(?:const|static|type|let|var|val)\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\b"
     # An optional generic parameter list may follow the name (Rust/TS type
-    # aliases: ``type Map<K, V> = ...``). The ``<...>`` is balanced so nested
-    # generics (``type M<K, V> = HashMap<K, V>``) don't stop the match early.
-    r"(?:\s*<[^=]*>)?"
+    # aliases: ``type Map<K, V> = ...``). Balanced to ONE nesting level, and
+    # RR57-37 (D9) ``=``-TOLERANT — the old ``[^=]*`` tail could not cross
+    # the ``=`` inside TS default generics (``type Foo<T = string> = Bar``
+    # yielded ZERO units — the common React ``type Props<T = ...>`` shape).
+    r"(?:\s*<(?:[^<>]|<[^<>]*>)*>)?"
     # Anchor: the name (or its generic list) must be followed by a type
     # annotation (``:``) or an assignment (``=``) or end-of-statement. This
     # rejects Java/C++ typed fields (``static final int N``) where backtracking
@@ -3640,6 +3699,12 @@ def _typed_field_name_from_buf(buf: str, language: str | None) -> list[str]:
         return []
     t = buf.strip().rstrip(";").strip()
     if not t:
+        return []
+    # RR57-37 (D4): a ``using`` directive/alias is NOT a field —
+    # ``using System;`` / ``using namespace std;`` / ``using H = X;``
+    # minted junk field identities (System/std/H) into enumeration
+    # where they collide with real entities.
+    if t.startswith("using ") or t == "using":
         return []
     # A typed FIELD has no parameter list. If the statement contains ``(`` it's
     # a method/function signature (possibly with trailing qualifiers like
@@ -3839,7 +3904,16 @@ def _emit_a_expression_body_units(
                 _collect_containers(u.children)
 
     _collect_containers(units)
+    # RR57-37 (D6): the scan matches MASKED lines — a declaration-shaped
+    # line inside a docstring/"""-string minted a phantom member (the
+    # tier probe: a `""" fun sample() = 1 """` docstring yielded
+    # function 'sample'; one side adding a doc line certified a
+    # duplicated-text add). multiline_string_line_mask is the Family-B
+    # discipline this file already imports.
+    _masked = multiline_string_line_mask(source, language)
     for row, line in enumerate(lines):
+        if row < len(_masked) and _masked[row]:
+            continue  # a string/comment line — never a declaration
         # Skip lines inside a string/comment heuristically — a ``fun`` inside a
         # multi-line string would be a false positive. Best-effort: require the
         # match to start at the line's first non-space token.

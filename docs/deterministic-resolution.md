@@ -478,7 +478,6 @@ RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`proven
 | `deterministic_decl_signature_repair` | (younger deterministic family member — see provenance.py) |
 | `deterministic_parameter_coherence` | (younger deterministic family member — see provenance.py) |
 | `deterministic_include_local_dedup` | (younger deterministic family member — see provenance.py) |
-| `deterministic_use_dedup` | Deterministic repair beam (use dedup) |
 | `deterministic_source_current_only` | Source-derived portfolio: assembled from current-only lines |
 | `deterministic_source_replayed_only` | Source-derived portfolio: replayed-only lines |
 | `deterministic_source_current_only_stage` | (younger deterministic family member — see provenance.py) |
@@ -486,8 +485,6 @@ RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`proven
 | `deterministic_source_current_only_fallback` | (younger deterministic family member — see provenance.py) |
 | `deterministic_source_replayed_only_fallback` | (younger deterministic family member — see provenance.py) |
 | `deterministic_storage_class_relocation` | (younger deterministic family member — see provenance.py) |
-| `deterministic_exact` | (younger deterministic family member — see provenance.py) |
-| `deterministic_exact_reuse` | (younger deterministic family member — see provenance.py) |
 | `deterministic_near_one_sided` | (younger deterministic family member — see provenance.py) |
 | `deterministic_wholesale_floor_current` | (younger deterministic family member — see provenance.py) |
 | `deterministic_wholesale_floor_replayed` | (younger deterministic family member — see provenance.py) |

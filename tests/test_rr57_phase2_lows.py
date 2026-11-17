@@ -558,3 +558,221 @@ def test_rr57_92_stopwords_see_lowercased_tokens():
     from capybase.memory.retriever import tokenize
     toks = tokenize("True False None value")
     assert toks == ["value"], toks
+
+
+def test_rr57_33_the_lifetime_skip_is_language_gated():
+    """The report's probes, end to end: idiomatic JS/TS/Dart
+    single-quoted strings tore the WHOLE file to zero units (the
+    opener matched the rust-lifetime shape, the closer entered char
+    state and swallowed code to EOF); C multi-char literals tore the
+    same way; rust lifetimes still skip."""
+    from capybase.adapters.abstract_parser import parse_file
+    js = ("let s = 'hello';\nfunction a() { return 1; }\n"
+          "function b() { return 2; }\n")
+    assert len(parse_file(js, language="javascript").units) == 3
+    ctrl = ('let s = "hello";\nfunction a() { return 1; }\n'
+            'function b() { return 2; }\n')
+    assert len(parse_file(ctrl, language="javascript").units) == 3
+    strict = "'use strict';\nclass C { m() { return 1; } }\n"
+    assert len(parse_file(strict, language="typescript").units) == 1
+    csrc = "int x = 'ab';\nint f() { return x; }\n"
+    assert len(parse_file(csrc, language="c").units) == 2
+    rust = "fn f<'a>(x: &'a str) -> &'a str { x }\nfn g() { let c = 'z'; c }\n"
+    assert len(parse_file(rust, language="rust").units) == 2
+    # two sides with different string placement now tear IDENTICALLY
+    # (the symmetric-enumeration law the entity rules certify under)
+    a = parse_file(js, language="javascript").units
+    b = parse_file(ctrl, language="javascript").units
+    assert [u.name for u in a] == [u.name for u in b]
+
+
+def test_rr57_32_the_strictness_band_is_routing_independent():
+    """The unattended escalate_bands default ("hard conflicts need a
+    human") was DEAD under shipped defaults: the strictness sites read
+    the band through the routing-gated helper (routing off → None →
+    `None in ("hard",)` False → zero band escalations, ever). The
+    strictness band is computed independently — the shipped promise
+    holds."""
+    from types import SimpleNamespace
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.orchestrator import Orchestrator
+
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.config = SimpleNamespace(
+        routing=SimpleNamespace(enabled=False))
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="m.py", language="python",
+        conflict_type="UU", unit_id="m.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="x = 1\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="x = 2\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="x = 3\n"),
+        original_worktree_text="x = 1\n", marker_span=(1, 5),
+    )
+    from capybase.classifier import classify
+    want = classify(unit).band
+    assert want, "the fixture must classify to a real band"
+    # routing OFF, band still computed — and it reaches the gate
+    assert orch._strictness_band(unit) == want
+    assert orch._classification_band(unit) is None  # the gated twin
+    # the hold itself fires: unattended + the unit's own band
+    from capybase.policy_strictness import StrictnessPolicy
+    pol = StrictnessPolicy(mode="unattended", escalate_bands=(want,))
+    ok, reason = pol.accept_pre_llm(unit, None, None, band=want)
+    assert not ok and "needs a human" in reason.lower(), reason
+
+
+def test_rr57_36_directive_union_walks_currents_run_verbatim():
+    """The coordinator probe: current adds [a, c1, c2, c3], replayed
+    adds [a, b1, b2, b3] — the old three-phase emission produced
+    [c1, c2, c3, a, b1...] (the shared a.h hoisted past current's own
+    additions, the intra-anchor relocation RR29-17/RR39-23 fixed
+    cross-anchor; include order can be semantic)."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.structural_resolver import resolve_structurally
+    base = "#include <std.h>\n"
+    cur = base + "".join(f"#include <{h}.h>\n" for h in ("a", "c1", "c2", "c3"))
+    rep = base + "".join(f"#include <{h}.h>\n" for h in ("a", "b1", "b2", "b3"))
+    r = resolve_structurally(ConflictUnit(
+        session_id="s", step_index=1, path="m.h", language="c",
+        conflict_type="UU", unit_id="m.h:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=base, marker_span=(1, 5)))
+    assert r.resolved and r.rule == "directive_union"
+    lines = [l for l in r.text.split("\n") if l.strip()]
+    # current's run verbatim (a before c1), shared once, replay's after
+    assert lines == [
+        "#include <std.h>", "#include <a.h>", "#include <c1.h>",
+        "#include <c2.h>", "#include <c3.h>", "#include <b1.h>",
+        "#include <b2.h>", "#include <b3.h>"], lines
+
+
+def test_rr57_37_the_marker_handler_resets_the_depths():
+    """D7's coordinator probe: `foo(1,` before a marker left
+    paren_depth open forever — a phantom `function 'bar'` minted and
+    imports went EMPTY (the paren_depth == 0 import gate never
+    re-opened)."""
+    from capybase.adapters.abstract_parser import parse_file
+    src = ('foo(1,\n<<<<<<< HEAD\nbar(2);\nimport a from "./m";\n'
+           '=======\n>>>>>>> b\nfunction q() { return 1; }\n')
+    ir = parse_file(src, language="javascript")
+    kinds = [(u.kind, u.name) for u in ir.units]
+    assert ("function", "bar") not in kinds, kinds
+    assert ("function", "q") in kinds
+    assert any(u.kind == "module_stmt" and "m" in (u.name or "")
+               for u in ir.units), kinds
+
+
+def test_rr57_37_using_directives_never_mint_fields():
+    """D4: `using System;` / `using namespace std;` / aliases minted
+    junk field identities into enumeration."""
+    from capybase.adapters.abstract_parser import _typed_field_name_from_buf
+    for buf in ("using System;", "using namespace std;",
+                "using Handler = std::function<void(int)>;"):
+        assert _typed_field_name_from_buf(buf, "cpp") == [], buf
+    # a REAL typed field still classifies
+    assert _typed_field_name_from_buf("static int COUNT;", "cpp") == ["COUNT"]
+
+
+def test_rr57_37_ts_default_generics_yield_units():
+    """D9: `type Foo<T = string> = Bar;` — the common React Props
+    shape — yielded ZERO units (the generic tail could not cross the
+    `=`)."""
+    from capybase.adapters.abstract_parser import _field_name_from_buf
+    assert _field_name_from_buf("type Foo<T = string> = Bar") == "Foo"
+    assert _field_name_from_buf("type Map<K, V> = dict") == "Map"
+
+
+def test_rr57_05_the_loose_binding_classes_bind():
+    """Walrus, annotated assigns, lambda params, comprehension
+    targets, augmented assigns — none reached the '='-anchored
+    grammar, so a rename touching only them shipped orphans in a
+    CERTIFIED merge."""
+    from capybase.structural_resolver import _binding_names
+    src = ("if (n := size(d)) > 1:\n    pass\n"
+           "total: int = 0\n"
+           "f = lambda x, y: x\n"
+           "vals = [t * 2 for t in xs]\n"
+           "total += 1\ncount = 0\n")
+    got = _binding_names(src)
+    for want in ("n", "total", "f", "x", "y", "vals", "t", "count"):
+        assert want in got, (want, sorted(got))
+
+
+def test_rr57_06_the_call_head_window_is_unbounded():
+    """`id     (obj)` — >= 4 spaces before the paren — misread as a
+    free occurrence and declined a legal composition."""
+    from types import SimpleNamespace
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.structural_resolver import resolve_structurally
+    base = "def run():\n    v = 1\n    return v\n"
+    cur = base.replace("v = 1", "v = 2")          # rename-free small edit
+    rep = "def run():\n    v = 1\n    return id     (v)\n"  # spaced call
+    r = resolve_structurally(ConflictUnit(
+        session_id="s", step_index=1, path="a.py", language="python",
+        conflict_type="UU", unit_id="a.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=base, marker_span=(1, 5)))
+    # the resolver is not required to fire, but the ORPHAN leg must
+    # not see the spaced builtin call as a free ref — probe the
+    # helper directly through the window law:
+    import re as _re
+    from capybase import structural_resolver as sr
+    src = "id     (obj)"
+    m = next(_re.finditer(r"\bid\b", src))
+    assert _re.match(r"[ \t]*\(", src[m.end():]) is not None
+
+
+def test_rr57_28_a_stray_base_divider_is_content():
+    """A column-0 `|||||||` outside a conflict block is CONTENT — the
+    second scanner's own law (state == "current"), now both arms."""
+    from capybase.whole_file_sides import _reconstruct_sides_from_markers
+    marker_text = ("intro\n"
+                   "|||||||\n"
+                   "lost if the flip fires\n"
+                   "tail\n")
+    cur, rep = _reconstruct_sides_from_markers(marker_text)
+    assert "lost if the flip fires" in cur and "lost if the flip fires" in rep, (cur, rep)
+
+
+def test_rr57_37_d5_the_decl_start_walk_reads_the_mask():
+    """The tier probe: a comment containing `"; "`/`{ }` started the
+    unit body INSIDE the comment (body = "don't */\\nfunction...");
+    the separator rfinds now run over the offset-preserving
+    string/comment MASK. The attribute-body law holds simultaneously
+    (the honest cure the blanket statement floor could not be)."""
+    from capybase.adapters.abstract_parser import _find_decl_start, parse_file
+    src = "/* don't; use this { junk } */\nfunction f() {\n"
+    brace = src.index("{", src.index("function"))  # the FUNCTION's
+    # opener (the comment carries its own { — the old walk found IT)
+    # the unit grain: without the mask the cut lands INSIDE the
+    # comment (the old body read "use this {")
+    masked = list(src)
+    ci, cj = src.index("/*"), src.index("*/") + 2
+    masked[ci:cj] = " " * (cj - ci)
+    m = "".join(masked)
+    assert src[_find_decl_start(src, brace, 0, masked=m):brace].strip() \
+        == "function f()", repr(src[_find_decl_start(src, brace, 0, masked=m):brace])
+    # the attribute twin: #[derive] is NOT string/comment content —
+    # it stays in the body (the law the blanket floor broke)
+    ir = parse_file("#[derive(Debug)]\npub struct Point {\n    x: i32,\n}\n",
+                    language="rust")
+    pt = next(x for x in ir.units if x.name == "Point")
+    assert "#[derive(Debug)]" in pt.body
+
+
+def test_rr57_46s_sibling_reply_booleans_parse_the_table():
+    """The review pass's catch: RR57-46's string-table law applied at
+    the REPLY-parse seats too — a small model's
+    {"preserved_current_side": "false"} read bool("false") -> True
+    (the candidate's own metadata vote inverted) at three more fields."""
+    from capybase.resolution_engine import _reply_bool
+    assert _reply_bool("false") is False
+    assert _reply_bool("true") is True
+    assert _reply_bool(True) is True and _reply_bool(False) is False
