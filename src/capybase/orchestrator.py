@@ -971,6 +971,42 @@ def _rebase_continue_empty(cont) -> bool:
 
 
 
+def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
+    """R71-IC2 (the weave the prusaslicer-0012 adjudication asked
+    for): a union-RICH whole-side candidate that fails verification
+    ONLY on the duplicate-definition class gets ONE eradication pass
+    BEFORE the portfolio declines it — both live sides failed on the
+    same duplicate ('method custom_options defined more than once'),
+    the composition held 0.986-of-oracle, and the machinery shipped a
+    0.041-share skeleton because no seat fed the duplicate to the rung
+    built for it. Returns (repaired_buf, repaired_val) or None (the
+    decline stands, exactly as before)."""
+    from capybase.deterministic_rungs import (
+        _try_duplicate_eradication_repair)
+    from capybase.marker_sides import _resolved_buffer as _rb
+    try:
+        repaired = _try_duplicate_eradication_repair(
+            list(val.hard_failures), original, cand_list, 0,
+            journal=lambda n, p: orch.journal.emit(
+                n, p, step_index=getattr(orch, "step", 0), path=path))
+    except Exception:  # noqa: BLE001 — the decline stands on any fault
+        return None
+    if repaired is None:
+        return None
+    try:
+        buf = _rb(original, repaired)
+    except Exception:  # noqa: BLE001
+        return None
+    spans = [(u.marker_span, c.resolved_text)
+             for u, c in repaired if u.marker_span]
+    rval = orch.verification.verify_file(
+        path, language, original, spans,
+        repo_root=str(orch.git.repo), whole_text=buf)
+    if not rval.passed:
+        return None
+    return buf, rval
+
+
 def _pick_portfolio_side(passing: list, bar_armed: bool):
     """R71-IC1 (CAPYBASE_TAKEOVER_UNION_BAR's second landing, the
     prusaslicer-0012 lesson): the cross-unit side portfolio used to
@@ -14065,6 +14101,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                     ) or _ARITY_ERROR_RE.search(_wf_failures_text) is not None
                     if wf_retries == 0 and _wf_is_cross_unit:
                         _portfolio_passers: list = []
+                        _pbar = bool(getattr(
+                            getattr(self.config, "features", None),
+                            "takeover_union_bar", False))
                         for _side, _cand_list in _whole_file_side_candidates(
                             units,
                             on_decline=lambda s, u, sh: _emit_wf_side_decline(
@@ -14105,19 +14144,43 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 self._write_worktree_only(
                                     path, _wf_buf, accepted=_cand_list)
                             if not _wf_val.passed:
-                                # Visibility: the cross-unit portfolio used
-                                # to decline silently, hiding WHY whole-side
-                                # candidates failed (protobuf-0043's chain).
-                                self.journal.emit(
-                                    "whole_file_portfolio_candidate",
-                                    {"side": _side, "declined": "verify",
-                                     "hard_failures": [
-                                         f.message
-                                         for f in _wf_val.hard_failures
-                                     ][:3]},
-                                    step_index=self.step, path=path,
-                                )
-                                continue
+                                # R71-IC2 (flag-gated under the union
+                                # bar): a union-RICH side failing only
+                                # on the duplicate class gets the
+                                # eradication weave BEFORE the decline —
+                                # the prusaslicer-0012 cure (both sides
+                                # failed the same duplicate; the rung
+                                # built for it was never fed).
+                                _weaved = None
+                                if _pbar:
+                                    _dupish = any(
+                                        ("defined more than once" in (
+                                            getattr(f, "message", "") or ""))
+                                        or ("redefinition of" in (
+                                            getattr(f, "message", "") or ""))
+                                        or ("duplicate definition" in (
+                                            getattr(f, "message", "") or ""))
+                                        for f in _wf_val.hard_failures)
+                                    if _dupish:
+                                        _weaved = _portfolio_dup_weave(
+                                            self, path, language, original,
+                                            _cand_list, _wf_val)
+                                if _weaved is None:
+                                    # Visibility: the cross-unit portfolio
+                                    # used to decline silently, hiding WHY
+                                    # whole-side candidates failed
+                                    # (protobuf-0043's chain).
+                                    self.journal.emit(
+                                        "whole_file_portfolio_candidate",
+                                        {"side": _side, "declined": "verify",
+                                         "hard_failures": [
+                                             f.message
+                                             for f in _wf_val.hard_failures
+                                         ][:3]},
+                                        step_index=self.step, path=path,
+                                    )
+                                    continue
+                                _wf_buf, _wf_val = _weaved
                             # Also run the build test if configured.
                             _wf_build_ok = True
                             _wf_build = self._resolve_per_file_build(path)
@@ -14136,9 +14199,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # other side evaluated too; among takes
                                 # that all compile, content preservation
                                 # wins.
-                                _pbar = bool(getattr(
-                                    getattr(self.config, "features", None),
-                                    "takeover_union_bar", False))
                                 if not _pbar:
                                     accepted = _cand_list
                                     buffer = _wf_buf

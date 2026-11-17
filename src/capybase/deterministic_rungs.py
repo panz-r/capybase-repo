@@ -1496,9 +1496,13 @@ def _try_duplicate_eradication_repair(
         msg = getattr(f, "message", "") or ""
         # S30-22: the python validator's own shape —
         # "line N: variable 'X' defined more than once ..." — names the
-        # entity AND its kind in one match.
+        # entity AND its kind in one match. R71-IC2 (prusaslicer-0012):
+        # METHOD joins the kind list — the C++ duplicate validator's
+        # phrasing ("method 'custom_options' defined more than once")
+        # declined no_name_in_diagnostic while the adjudication was
+        # asking for exactly this eradication.
         _pm = _re_dup.search(
-            r"\b(variable|function|class)\s+'([A-Za-z_]\w*)'", msg)
+            r"\b(variable|function|class|method)\s+'([A-Za-z_]\w*)'", msg)
         if _pm:
             kind = _pm.group(1)
             name = _pm.group(2)
