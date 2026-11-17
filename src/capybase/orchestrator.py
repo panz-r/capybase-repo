@@ -971,6 +971,28 @@ def _rebase_continue_empty(cont) -> bool:
 
 
 
+def _pick_portfolio_side(passing: list, bar_armed: bool):
+    """R71-IC1 (CAPYBASE_TAKEOVER_UNION_BAR's second landing, the
+    prusaslicer-0012 lesson): the cross-unit side portfolio used to
+    take the FIRST passing side — current-first by construction, and
+    a deletion-heavy side compiles VACUOUSLY (the pre-continue build
+    for the live case was literally `true`), so the churn-majority
+    side never got a chance while the adjudication and the add_add
+    consult both pointed at it. Flag OFF: the standing law (first
+    passer). Flag ON: the first passer with union share >= 0.5, else
+    the highest-share passer — among sides that all compile, content
+    preservation wins. `passing` is [(side, share, ...)] in
+    evaluation order; returns the chosen entry or None."""
+    if not passing:
+        return None
+    if not bar_armed:
+        return passing[0]
+    for entry in passing:
+        if entry[1] >= 0.5:
+            return entry
+    return max(passing, key=lambda e: e[1])
+
+
 def _takeover_union_bar_flag(orch, path, side, original, buffer,
                              result) -> None:
     """R68-IC2 (CAPYBASE_TAKEOVER_UNION_BAR, default OFF — the
@@ -14042,6 +14064,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                         )
                     ) or _ARITY_ERROR_RE.search(_wf_failures_text) is not None
                     if wf_retries == 0 and _wf_is_cross_unit:
+                        _portfolio_passers: list = []
                         for _side, _cand_list in _whole_file_side_candidates(
                             units,
                             on_decline=lambda s, u, sh: _emit_wf_side_decline(
@@ -14102,26 +14125,76 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _wf_ok, _ = self._run_raw_test(_wf_build)
                                 _wf_build_ok = _wf_ok
                             if _wf_build_ok:
-                                accepted = _cand_list
-                                buffer = _wf_buf
-                                # P5 v2b (sprint-23): the portfolio accept is
-                                # verified (verify_file + build above) — record
-                                # it for the resurrection guard's resolved-file
-                                # provenance (zenodo-0063 completed via this
-                                # surface and was never recorded).
-                                if not hasattr(self, "_resolved_validated_paths"):
-                                    self._resolved_validated_paths: set[str] = set()
-                                self._resolved_validated_paths.add(path)
-                                self.journal.emit(
-                                    "whole_file_portfolio",
-                                    {"side": _side,
-                                     "n_units": len(_cand_list),
-                                     "via": "phase2_fallback"},
-                                    step_index=self.step, path=path,
-                                )
-                                # Signal success — break out of the while.
-                                file_validation = _wf_val
-                                break
+                                # R71-IC1 (CAPYBASE_TAKEOVER_UNION_BAR's
+                                # second landing, the prusaslicer-0012
+                                # lesson): flag OFF keeps the standing
+                                # first-passer law. Flag ON, collect the
+                                # passers with their union shares and let
+                                # _pick_portfolio_side choose — a
+                                # union-poor first passer (a deletion-
+                                # heavy side compiles VACUOUSLY) gets the
+                                # other side evaluated too; among takes
+                                # that all compile, content preservation
+                                # wins.
+                                _pbar = bool(getattr(
+                                    getattr(self.config, "features", None),
+                                    "takeover_union_bar", False))
+                                if not _pbar:
+                                    accepted = _cand_list
+                                    buffer = _wf_buf
+                                    if not hasattr(self,
+                                                   "_resolved_validated_paths"):
+                                        self._resolved_validated_paths: set[str] = set()
+                                    self._resolved_validated_paths.add(path)
+                                    self.journal.emit(
+                                        "whole_file_portfolio",
+                                        {"side": _side,
+                                         "n_units": len(_cand_list),
+                                         "via": "phase2_fallback"},
+                                        step_index=self.step, path=path,
+                                    )
+                                    # Signal success — break out of the while.
+                                    file_validation = _wf_val
+                                    break
+                                try:
+                                    from capybase.merge_intent import (
+                                        conflict_union_presence)
+                                    _pshare = conflict_union_presence(
+                                        original, _wf_buf)
+                                except Exception:  # noqa: BLE001
+                                    _pshare = None
+                                _portfolio_passers.append(
+                                    (_side, _pshare if _pshare is not None
+                                     else 1.0, _cand_list, _wf_buf, _wf_val))
+                                if _pshare is None or _pshare >= 0.5:
+                                    break   # healthy (or unmeasurable) — stop
+                                continue        # union-poor: try the other side
+                        if _portfolio_passers:
+                            _pick = _pick_portfolio_side(
+                                _portfolio_passers, True)
+                            _side, _pshare, _cand_list, _wf_buf, _wf_val = _pick
+                            accepted = _cand_list
+                            buffer = _wf_buf
+                            if not hasattr(self, "_resolved_validated_paths"):
+                                self._resolved_validated_paths: set[str] = set()
+                            self._resolved_validated_paths.add(path)
+                            self.journal.emit(
+                                "whole_file_portfolio",
+                                {"side": _side,
+                                 "n_units": len(_cand_list),
+                                 "union_share": round(_pshare, 4),
+                                 "picked_by": "union_share"
+                                 if len(_portfolio_passers) > 1 else None,
+                                 "via": "phase2_fallback"},
+                                step_index=self.step, path=path,
+                            )
+                            # R68-IC2's law at THIS landing too: a landed
+                            # union-poor takeover flags the step (the
+                            # write stands).
+                            _takeover_union_bar_flag(
+                                self, path, _side, original, buffer, result)
+                            # Signal success — break out of the while.
+                            file_validation = _wf_val
                         if file_validation.passed:
                             break
                         # (The true-side portfolio already ran at first
