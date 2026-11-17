@@ -142,6 +142,11 @@ def test_file_level_arm_takes_churn_winner_side_file(tmp_path: Path):
     cfg = Config()
     cfg.model.model = "fake"
     cfg.tests.required = False
+    # graduated 2026-11-17: the regeneration rung and the
+    # context-owned fault round now default ON — this arm is the
+    # fallback, tested in isolation
+    cfg.features.artifact_regeneration = False
+    cfg.features.context_fault_round = False
     orch = Orchestrator(
         cfg, repo=str(repo), resolution_engine=ResolutionEngine(cfg.model),
         out=lambda *_a, **_k: None,

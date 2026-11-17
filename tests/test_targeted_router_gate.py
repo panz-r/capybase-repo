@@ -400,6 +400,19 @@ def _on_config(tmp, *, on=True) -> Config:
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
     cfg.features.structural_resolution = False
+    # ZERO-FLAGS GRADUATION (2026-11-17): the twelve graduated
+    # mechanisms now default ON (the trial-proven world). These laws
+    # were pinned in the ISOLATED pre-graduation world — the fixture
+    # holds it explicit (a conjunction of mechanisms collides here,
+    # not a single one).
+    cfg.features.semantic_investigation = False
+    for _f in ("empty_side_decision", "intent_contradiction_consult",
+               "add_add_consult", "conflict_shape_gate",
+               "cap_boundary_select", "stall_frame_decision",
+               "side_collapse_merge_route", "artifact_regeneration",
+               "context_fault_round", "hatch_side_share_bar",
+               "takeover_union_bar"):
+        setattr(cfg.features, _f, False)
     if on:
         cfg.policy_v1_snapshot = str(_witness_snapshot(
             tmp / "witness-snapshot.json"))

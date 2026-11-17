@@ -48,6 +48,7 @@ def _config(repo: Path, gate: str) -> Config:
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
     cfg.features.structural_resolution = False
+    cfg.features.stall_frame_decision = False
     return cfg
 
 

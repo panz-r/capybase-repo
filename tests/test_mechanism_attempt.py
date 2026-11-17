@@ -323,6 +323,7 @@ def test_the_live_flow_journals_attempts(tmp_path):
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
     cfg.features.structural_resolution = False
+    cfg.features.semantic_investigation = False
 
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",

@@ -541,9 +541,12 @@ _C_BUILD_EXCUSE: dict[str, str] = {}
 # 0127/nlohmann (t40), duckdb-0001 (t46).
 _KEEP_BEST_REPEATS = os.environ.get("CAPYBASE_KEEP_BEST", "1") != "0"
 
-# S28-244 (queue item 10): the UNVERIFIED relabel (pilot-gated, default
-# OFF; CAPYBASE_UNVERIFIED_RELABEL=1) — escalated + oracle-undecidable
-# (None) + sim >= 0.80 reads UNVERIFIED, completing S28-192.
+# S28-244 (queue item 10): the UNVERIFIED relabel (STILL FLAG-GATED,
+# default OFF — the 2026-11-17 graduation deliberately EXCLUDED it:
+# verdict-label semantics are the user's registered policy territory
+# (the oracle-dead label family), and the relabel never fired in 11
+# armed trials) — escalated + oracle-undecidable (None) + sim >= 0.80
+# reads UNVERIFIED, completing S28-192.
 _UNVERIFIED_RELABEL = os.environ.get(
     "CAPYBASE_UNVERIFIED_RELABEL", "") == "1"
 
@@ -1385,8 +1388,10 @@ _DEP_RELAX_DIAG: dict[str, dict] = {}
 # disarmed flag, a prepare that succeeded, or no demand in the output);
 # lifted onto the row's `submodules` field by the case loop
 _SUBMODULE_DIAG: dict[str, dict] = {}
-# C-0A2 slice 2 (S30-79): SERIES-CONTEXT MATERIALIZATION — default
-# OFF; CAPYBASE_SERIES_MATERIALIZATION=1 arms it. Anchored cases
+# C-0A2 slice 2 (S30-79): SERIES-CONTEXT MATERIALIZATION — GRADUATED
+# 2026-11-17 under the zero-flags law (self-gating: anchored cases
+# only, every refusal carries its reason; CAPYBASE_SERIES_
+# MATERIALIZATION=0 opts out). Anchored cases
 # (merge_sha + a local clone) materialize from the REAL ancestry
 # (capybase.materialization.materialize_series_context — the
 # case-equivalence gates there guarantee the stopped rebase IS the
@@ -1398,7 +1403,7 @@ _SUBMODULE_DIAG: dict[str, dict] = {}
 # synthetic history — impossible on the real one); the
 # CAPYBASE_DEP_RELAX=0 posture adopts them.
 _SERIES_MATERIALIZATION = os.environ.get(
-    "CAPYBASE_SERIES_MATERIALIZATION", "") == "1"
+    "CAPYBASE_SERIES_MATERIALIZATION", "1") != "0"
 # The per-case materialization outcome (mode/reason/series_length),
 # keyed by case.id — the case loop lifts it onto the row.
 _MATERIALIZATION_DIAG: dict[str, dict] = {}
@@ -2730,127 +2735,51 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # flag remains ONLY for a deliberate, journaled A/B with a re-seeded
     # and freshness-validated store (next sprint's design).
     cfg.features.rag = False
-    # M15-5 first live milestone: the semantic-investigation seat —
-    # OPT-IN via env (the A/B/C discipline: A/B rows stay byte-identical;
-    # C is a deliberate, journaled experiment). Fail-open: with no
-    # systemone endpoint configured the seat runs deterministic B-mode;
-    # the `semantic_investigation` journal event is the audit trail.
+    # ── GRADUATED MECHANISMS (the zero-flags law, 2026-11-17: flags
+    # live only during initial test and trial runs — a mechanism's
+    # own triggers and gates are the when; env =0 stays as the
+    # demonstrated-pressing-need kill switch, the S28-253 house
+    # pattern). Twelve features graduated on the arc's live evidence
+    # (fires noted per mechanism): semantic_investigation (632
+    # events/364 journals), empty_side_decision (182/104), the
+    # intent-contradiction consult (1/1, precise shape), add_add
+    # (21/21), conflict_shape_gate (49/38), cap_boundary_select
+    # (14/11), stall_frame (55/55), side_collapse_merge (32 declines
+    # + 1 taken — both paths live), artifact_regeneration (41+48),
+    # context_fault_round (127/106), hatch_side_share_bar (0 fires in
+    # 11 armed trials — shape-starved, trigger precise), the union
+    # bar (5/5, flag-don't-revert proven at two landings). The
+    # run scripts carry NO flag lines for these anymore.
     cfg.features.semantic_investigation = (
-        os.environ.get("CAPYBASE_SEMANTIC_INVESTIGATION", "") == "1")
-    # S31-DESIGN: the empty_side regional-deletion decision fork —
-    # same opt-in discipline. Fail-open: with no systemone endpoint
-    # (or a refusal/abstention) the arm's honest skip is byte-identical;
-    # the `empty_side_decision` journal event is the audit trail.
+        os.environ.get("CAPYBASE_SEMANTIC_INVESTIGATION", "1") != "0")
     cfg.features.empty_side_decision = (
-        os.environ.get("CAPYBASE_EMPTY_SIDE_DECISION", "") == "1")
-    if cfg.features.empty_side_decision:
-        print("!! CAPYBASE_EMPTY_SIDE_DECISION=1: the empty_side "
-              "regional-deletion decision fork is ON for this run "
-              "(one choice question at the ambiguous arm; the accept "
-              "stack stays the authority).")
-    # R32-F2 (same opt-in discipline, fail-open): the
-    # intent-contradiction consult — a deterministic small-side take
-    # landing against a dominant rewrite the era vote names the OTHER
-    # (low) side for is a genuinely open intent question (duckdb-0143:
-    # every deterministic instrument pointed at the barely-changed
-    # side; the human kept the 5.6x-churn rewrite, 0.8855 in hand).
-    # One bounded choice question; a confident take-rewrite replaces
-    # the buffer with the deterministic wholesale construction.
+        os.environ.get("CAPYBASE_EMPTY_SIDE_DECISION", "1") != "0")
     cfg.features.intent_contradiction_consult = (
-        os.environ.get("CAPYBASE_INTENT_CONTRADICTION_CONSULT", "")
-        == "1")
-    # R35-F1 (same opt-in discipline, fail-open): the add/add intent
-    # consult — an empty-base file (both sides created it) is a
-    # genuinely open intent question; one bounded choice question, a
-    # confident take replaces the buffer with that side's wholesale
-    # construction (the extraction-time stash), else the structural
-    # answer stands. add_add_file_taken / add_add_consult_declined
-    # journal events are the audit trail.
+        os.environ.get("CAPYBASE_INTENT_CONTRADICTION_CONSULT", "1")
+        != "0")
     cfg.features.add_add_consult = (
-        os.environ.get("CAPYBASE_ADD_ADD_CONSULT", "") == "1")
-    if cfg.features.add_add_consult:
-        print("!! CAPYBASE_ADD_ADD_CONSULT=1: the add/add intent "
-              "consult is ON for this run (one choice question per "
-              "empty-base file; the accept stack stays the "
-              "authority).")
-    if cfg.features.intent_contradiction_consult:
-        print("!! CAPYBASE_INTENT_CONTRADICTION_CONSULT=1: the "
-              "intent-contradiction consult is ON for this run (one "
-              "choice question when a small-side deterministic take "
-              "contradicts a dominant rewrite's era evidence).")
-    # S30-DECISION-SEATS: the two polars-0015 seats — same opt-in
-    # discipline (A/B rows byte-identical; C is a deliberate, journaled
-    # experiment). Both fail-open to today's behavior with no systemone
-    # endpoint; the conflict_shape_decision / cap_boundary_select
-    # journal events are the audit trail.
+        os.environ.get("CAPYBASE_ADD_ADD_CONSULT", "1") != "0")
     cfg.features.conflict_shape_gate = (
-        os.environ.get("CAPYBASE_CONFLICT_SHAPE_GATE", "") == "1")
-    if cfg.features.conflict_shape_gate:
-        print("!! CAPYBASE_CONFLICT_SHAPE_GATE=1: the conflict-shape "
-              "gate is ON for this run (one shape question per unit at "
-              "soft-only rejections; preservation heuristics demote to "
-              "advisories on mutual rewrites; hard gates unchanged).")
+        os.environ.get("CAPYBASE_CONFLICT_SHAPE_GATE", "1") != "0")
     cfg.features.cap_boundary_select = (
-        os.environ.get("CAPYBASE_BOUNDARY_SELECT", "") == "1")
-    if cfg.features.cap_boundary_select:
-        print("!! CAPYBASE_BOUNDARY_SELECT=1: the cap-boundary select "
-              "is ON for this run (one ranking question over validated "
-              "candidates at the advisory-only boundary; the accept "
-              "stack stays the authority).")
-    # S31-DESIGN3: the stall frame fork — same opt-in discipline.
-    # Fail-open: every decline leaves the honest escalation unchanged;
-    # the stall_frame_probe/stall_coherence_decision events are the
-    # audit trail.
+        os.environ.get("CAPYBASE_BOUNDARY_SELECT", "1") != "0")
     cfg.features.stall_frame_decision = (
-        os.environ.get("CAPYBASE_STALL_FRAME_DECISION", "") == "1")
-    if cfg.features.stall_frame_decision:
-        print("!! CAPYBASE_STALL_FRAME_DECISION=1: the stall frame fork "
-              "is ON for this run (feasibility probes; the wire only "
-              "on the both-clean tie; the gate stays the authority).")
-    # TRIAL-R55 IC-ADVISORY-ROUTE: same opt-in discipline, fail-open —
-    # a both-rewrite take whose side-collapse adjudication is a
-    # CONFIDENT neither (>= 0.90, "a manual weave is required") gets
-    # ONE bounded model merge round before the take stands; the verify
-    # gate judges the product and every decline keeps the take
-    # byte-identical (the zenodo-0090 lesson: the consult diagnosed
-    # the weave at 0.95 and the take shipped anyway).
+        os.environ.get("CAPYBASE_STALL_FRAME_DECISION", "1") != "0")
     cfg.features.side_collapse_merge_route = (
-        os.environ.get("CAPYBASE_SIDE_COLLAPSE_MERGE", "") == "1")
-    if cfg.features.side_collapse_merge_route:
-        print("!! CAPYBASE_SIDE_COLLAPSE_MERGE=1: the confident-neither "
-              "model merge route is ON for this run (one bounded weave "
-              "round over a both-rewrite take the adjudicator rejected "
-              "at >= 0.90; the verify gate judges the product; every "
-              "decline keeps the take).")
-    # S31-DESIGN4 (γ2): the artifact regeneration rung — same
-    # opt-in; every decline leaves the honest skip unchanged.
+        os.environ.get("CAPYBASE_SIDE_COLLAPSE_MERGE", "1") != "0")
     cfg.features.artifact_regeneration = (
-        os.environ.get("CAPYBASE_ARTIFACT_REGENERATION", "") == "1")
-    if cfg.features.artifact_regeneration:
-        print("!! CAPYBASE_ARTIFACT_REGENERATION=1: generated-artifact "
-              "conflicts are regenerated by the tree's own generators "
-              "this run (the gate judges the product).")
-    # S31-DESIGN5 (α2b): the context-owned-fault round.
+        os.environ.get("CAPYBASE_ARTIFACT_REGENERATION", "1") != "0")
     cfg.features.context_fault_round = (
-        os.environ.get("CAPYBASE_CONTEXT_FAULT_ROUND", "") == "1")
-    if cfg.features.context_fault_round:
-        print("!! CAPYBASE_CONTEXT_FAULT_ROUND=1: context-owned "
-              "composition faults get one bounded repair round before "
-              "the escalation (the gate judges the product).")
-    # S31T7-F2b: the hatch's side-share bar (flag-gated).
+        os.environ.get("CAPYBASE_CONTEXT_FAULT_ROUND", "1") != "0")
     cfg.features.hatch_side_share_bar = (
-        os.environ.get("CAPYBASE_HATCH_SIDE_SHARE_BAR", "") == "1")
-    if cfg.features.hatch_side_share_bar:
-        print("!! CAPYBASE_HATCH_SIDE_SHARE_BAR=1: the convergence "
-              "hatch accepts cycling candidates only when built from "
-              "the sides' content (union share >= 0.5).")
-    # R68-IC2 (duckdb-0094): the takeover union bar (flag-gated).
+        os.environ.get("CAPYBASE_HATCH_SIDE_SHARE_BAR", "1") != "0")
     cfg.features.takeover_union_bar = (
-        os.environ.get("CAPYBASE_TAKEOVER_UNION_BAR", "") == "1")
-    if cfg.features.takeover_union_bar:
-        print("!! CAPYBASE_TAKEOVER_UNION_BAR=1: a compile-clean "
-              "takeover keeping less than half the conflict union "
-              "flags the step for review (the write stands).")
+        os.environ.get("CAPYBASE_TAKEOVER_UNION_BAR", "1") != "0")
+    # R75-IC1 (duckdb-0020): the churn-fallback evidence flip —
+    # GRADUATED with the batch (TRIAL-R76's armed draw: zero trigger
+    # shapes, correct silence, zero harm; the when is byte evidence).
+    cfg.features.churn_evidence_flip = (
+        os.environ.get("CAPYBASE_CHURN_EVIDENCE_FLIP", "1") != "0")
     if cfg.features.semantic_investigation:
         print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
               "investigation is ON for this run (advisory briefs; "

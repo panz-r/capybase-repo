@@ -133,7 +133,9 @@ def test_r35f1_flag_and_shape_gate_the_seam(tmp_path):
     no events, the answer stands."""
     from capybase.orchestrator import StepResult
     unit, cand = _add_add_world()
-    orch = _orch(tmp_path, "r35f1-off")  # feature off by default
+    orch = _orch(tmp_path, "r35f1-off")
+    # graduated 2026-11-17: the flag-off control arm is explicit
+    orch.config.features.add_add_consult = False
     _stash(orch)
     orch._write_and_stage(
         "new.py", STRUCTURAL, StepResult(step_index=1),

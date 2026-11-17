@@ -454,7 +454,9 @@ def test_r32f2_wire_failure_never_touches_the_write(tmp_path, monkeypatch):
 
 def test_r32f2_the_flag_gates_the_seam(tmp_path):
     unit, cand, era, original, take, _ = _r32f2_world()
-    orch = _orch(tmp_path, "r32f2-off")  # feature off by default
+    orch = _orch(tmp_path, "r32f2-off")
+    # graduated 2026-11-17: the flag-off control arm is explicit
+    orch.config.features.intent_contradiction_consult = False
     orch._step_file_era = {"m.cpp": era}
     orch._write_and_stage(
         "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])

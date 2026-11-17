@@ -1066,6 +1066,45 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
         pass
 
 
+def _churn_evidence_flip(orch, path, side, text, sides, compiling):
+    """R75-IC1 (CAPYBASE_CHURN_EVIDENCE_FLIP, default OFF — the
+    duckdb-0020 catch): the churn fallback's selection is evidence-
+    blind. In the live case it re-shipped the EXACT replayed bytes
+    that had already failed the session's Phase-2 tree build (the
+    tree's current-era .cpp companion could not compile against the
+    replayed-era signatures) while CURRENT was the only probe-clean
+    side and the tier-2 adjudicator had said "neither" at confidence
+    1.0. Under the flag, when the fallback's chosen bytes are byte-
+    identical to a buffer that already failed a tree build this
+    session (``orch._failed_tree_buffers``) AND the other side
+    passed the compile probe, the OTHER side is taken instead
+    (journal: churn_fallback_evidence_flip — the write stands either
+    way; the flip only changes WHICH probe-clean side ships).
+    Default OFF keeps the standing churn law byte-identically."""
+    if not getattr(getattr(orch.config, "features", None),
+                   "churn_evidence_flip", False):
+        return None
+    failed = getattr(orch, "_failed_tree_buffers", None) or {}
+    recorded = failed.get(path)
+    if recorded is None or text is None or text != recorded:
+        return None
+    other = "replayed" if side == "current" else "current"
+    other_text = sides.get(other, "") or ""
+    if not other_text.strip() or not compiling.get(other):
+        return None
+    if other_text == text:
+        return None  # byte-identical sides — a flip is a no-op
+    try:
+        orch.journal.emit(
+            "churn_fallback_evidence_flip",
+            {"path": path, "from_side": side, "to_side": other,
+             "evidence": "chosen bytes failed a session tree build"},
+            step_index=getattr(orch, "step", 0), path=path)
+    except Exception:  # noqa: BLE001 — never break the landing
+        pass
+    return other
+
+
 def _recovery_strategy_for(recovery_retry_count: int, prev_candidate) -> str:
     """S28-157's recovery ladder: draw 1 the reframed prompt, draw 2+ the
     reduced-context variant (half the prompt budget). TRIAL-R41 fix 12: a
@@ -13885,6 +13924,22 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # exists. (The 120s cap that produced
                                     # the timeout is ALSO an S30-240
                                     # straggler — removed at _run_raw_test.)
+                                # R75-IC1: remember the exact bytes that
+                                # failed a REAL tree build this session
+                                # (a timeout or a missing build system is
+                                # not a compile verdict on the bytes) —
+                                # the churn-fallback evidence flip
+                                # consults this record.
+                                if (not _build_ok and buffer
+                                        and (_build_output or "")
+                                        and "timed out after"
+                                        not in (_build_output or "")
+                                        and not _imbs_p2(_build_output)):
+                                    try:
+                                        self._failed_tree_buffers[path] = buffer
+                                    except AttributeError:
+                                        self._failed_tree_buffers = {
+                                            path: buffer}
                                 _error_probe = [
                                     ln for ln in (_build_output or "").splitlines()
                                     if "error" in ln.lower()
@@ -15243,6 +15298,20 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _heuristic_side = _hf_side_from_pipe
                                 _heuristic_text = (_sides_f1 or {}).get(
                                     _heuristic_side, "")
+                                # R75-IC1 (duckdb-0020): the fallback's
+                                # choice is evidence-blind — bytes that
+                                # already failed a session tree build
+                                # must not beat a probe-clean side.
+                                _flip_side = _churn_evidence_flip(
+                                    self, path, _heuristic_side,
+                                    _heuristic_text, _sides_f1 or {},
+                                    (dict(_compiling)
+                                     if isinstance(_compiling, dict)
+                                     else {}))
+                                if _flip_side is not None:
+                                    _heuristic_side = _flip_side
+                                    _heuristic_text = (_sides_f1 or {}).get(
+                                        _heuristic_side, "")
                                 if _heuristic_text.strip() and _takeover_land(
                                         self, path, _heuristic_side,
                                         _heuristic_text, _sides_f1,
@@ -28656,12 +28725,17 @@ attach_brief_advisory(prompt, _brief, _window)
         a genuine WEAVE (not either arm verbatim); the composed file
         must pass the SAME whole-file gauntlet the flip's other side
         passes. Returns the staging tuple ("model_merge",
-        [(wf_unit, wf_cand)], merged_text) or None — every decline
+        [(wf_unit, wf_cand)], merged_text, validation) or None —
+        every decline
         journals ``side_collapse_merge_declined`` with its reason and
         the take stands unchanged (RR57-02: the write→verify window
         RESTORES the pre-gate worktree bytes on the verify_failed
         decline and on any abort inside the window — the unverified
-        candidate never leaks past the gate)."""
+        candidate never leaks past the gate). The trailing
+        ``validation`` (R75-IC3) is the seat's own whole-file gauntlet
+        result — the whole-side-repair landing returns it in its
+        ``(accepted, buffer, validation)`` contract without re-paying
+        the build; the side-collapse landing ignores it."""
         def _decline(reason: str, extra: "dict | None" = None):
             self.journal.emit(
                 "side_collapse_merge_declined",
@@ -28906,7 +28980,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         "taken": taken, "adjudication": adj})
         except Exception:  # noqa: BLE001
             pass
-        return ("model_merge", [(wf_unit, wf_cand)], merged)
+        return ("model_merge", [(wf_unit, wf_cand)], merged, val)
 
     def _check_side_collapse(
         self,
@@ -29590,7 +29664,10 @@ attach_brief_advisory(prompt, _brief, _window)
           (confidence >= 0.70) — ``keep`` or no verdict declines;
         - both verify → the both-sides repair adjudication must pick a
           side with confidence >= 0.70; ``neither`` (the woven class)
-          or a low-confidence/unparseable answer declines.
+          or a low-confidence/unparseable answer declines — except
+          that a CONFIDENT neither (>= 0.90) under the armed merge
+          route runs ONE bounded weave round first (R75-IC3, the
+          seat's second landing; every seat decline still declines).
 
         NEVER pre-emptive: the caller gates on an actual compile-flavored
         failure (``_is_compile_flavored_failure``); churn numbers alone
@@ -29793,6 +29870,27 @@ attach_brief_advisory(prompt, _brief, _window)
                 step_index=self.step, path=path,
             )
         if choice is None:
+            # R75-IC3 (duckdb-0020; the R71-registered wiring, the
+            # merge route's SECOND landing): a CONFIDENT neither
+            # (>= 0.90 — the side-collapse landing's own bar) is the
+            # adjudicator NAMING the woven class ("both sides
+            # introduced non-overlapping functional changes"); the
+            # region-scoped model merge seat runs ONE bounded round
+            # BEFORE the decline — the verify gate inside the seat
+            # judges the product, and every seat decline falls through
+            # to this decline byte-identically. Unarmed (the standing
+            # law): kept-neither, exactly as before.
+            _adj = adj_info or {}
+            if (_adj.get("choice") == "neither"
+                    and _safe_conf(_adj.get("confidence", 0.0)) >= 0.90
+                    and bool(getattr(
+                        getattr(self.config, "features", None),
+                        "side_collapse_merge_route", False))):
+                _mm = self._both_rewrite_model_merge(
+                    path, language, base_text, sides, buffer,
+                    "spliced_merge", _adj, accepted or [], original)
+                if _mm is not None:
+                    return _mm[1], _mm[2], _mm[3]
             _decline_restored(
                 _restore_spliced, self.journal,
                 "whole_side_repair_declined",
@@ -30029,6 +30127,17 @@ attach_brief_advisory(prompt, _brief, _window)
             choice = ok_sides[0]
             via = "single_validating_side"
         side, text, val = choice, sides[choice], outcomes[choice][1]
+        # R75-IC1's SECOND landing (the duckdb-0020 re-proof's draw):
+        # the nearest_side/churn_tiebreak choice is the same evidence-
+        # blind selection the churn fallback had — bytes that already
+        # failed a session tree build must not beat a probe-clean side
+        # here either (same helper, same flag, same journal event).
+        _str_flip = _churn_evidence_flip(
+            self, path, side, text, sides,
+            {s: bool(ok) for s, (ok, _v) in outcomes.items()})
+        if _str_flip is not None:
+            side = _str_flip
+            text, val = sides[side], outcomes[side][1]
         # R38-F1: the take DECLINES when it resurrects content the
         # current side deleted (sqlite-0011: a 0.994 buffer was
         # superseded for a 0.72 take the end-of-rebase stop refused).
@@ -30248,6 +30357,30 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt = _subsumption_adjudication_prompt(
                 path, language, base_text, winner,
                 sides.get(winner, ""), sides.get(loser, ""), delta=_delta)
+            # R75-IC2 (duckdb-0061): the v2 route's window pre-flight
+            # at this seat too — a whole-side subsumption prompt over a
+            # generated multi-hundred-KB header is many times the
+            # window; the doomed call died as a raw HTTP 400
+            # (midband_subsumption_adjudication_failed, the accept arm
+            # failing open) instead of declining cleanly with the
+            # estimates journaled. Same downstream outcome (None — the
+            # caller's accept/fail-open law untouched), one fewer
+            # dead round trip. The output estimate is SIZED to the
+            # reply (a one-sentence JSON verdict — the sample ask's
+            # own 2048 floor, NOT config.max_tokens, which can exceed
+            # the window and make the guard unsatisfiable); the 256
+            # drift margin is the v2 guard's own.
+            _mc = getattr(self.resolution_engine, "config", None)
+            _window = int(getattr(_mc, "context_window", 0) or 0) or 8192
+            _ptok = estimate_tokens(prompt)
+            _otok = 2048
+            if _ptok + _otok > _window - 256:
+                self.journal.emit(
+                    "midband_subsumption_prompt_over_window",
+                    {"prompt_tokens~": _ptok, "output_tokens~": _otok,
+                     "window": _window, "estimator": ESTIMATOR_CLASS},
+                    step_index=self.step, path=path)
+                return None
             # Decision prompts bill a large hidden pre-fill against the
             # completion budget on the local server (742-802 tokens measured
             # for a one-sentence JSON on a 5K-char prompt, scaling up with
