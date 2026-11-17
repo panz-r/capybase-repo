@@ -15,6 +15,7 @@ The cardinal invariant::
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -212,24 +213,56 @@ class TokenBudget(BaseModel):
         # the user budgeted to keep (silent config non-fidelity, the
         # RR38-09 shape's surviving half).
         _reserve = max(0, int(getattr(model_cfg, "completion_reserve", 1024)))
+        # RR57-68: a NEGATIVE configured context_window (the unclamped
+        # twin of the RR35-13 reserve fix) silently disabled window
+        # enforcement — every `total - reserve` check underflowed and
+        # passed. max(0, ...) keeps the misconfiguration honest (an
+        # unusable 0, never a negative free-for-all).
         return cls(
-            total=int(getattr(model_cfg, "context_window", 0) or 0),
+            total=max(0, int(getattr(model_cfg, "context_window", 0) or 0)),
             reserved_for_completion=max(0, _reserve),
         )
+
+
+#: RF-964 / RR57-15/47: the estimator's identity, journaled at every
+#: pre-call size guard so a journaled estimate reads against the
+#: arithmetic that produced it (a two-bucket script-aware heuristic,
+#: NOT a tokenizer).
+ESTIMATOR_CLASS = "chars//3+dense//1-v1"
+
+# The dense bucket: scripts a mainstream tokenizer cannot compress —
+# CJK ideographs/kana/punctuation, Hangul, and the fullwidth forms
+# have no whitespace for BPE to merge across, so a codepoint is ~1
+# token each. Everything else keeps the //3 conservative bucket (code
+# runs 3-4 chars/token; //3 errs HIGH, the safe direction for guards).
+_DENSE_RE = re.compile(
+    "[\u1100-\u115f\u2e80-\u303f\u3041-\u33ff\u3400-\u4dbf"
+    "\u4e00-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff"
+    "\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6"
+    "\U00020000-\U0002a6df]+")
 
 
 def estimate_tokens(text: str) -> int:
     """Rough token estimate, minimum 1 for any non-empty text.
 
-    A conservative heuristic. Real tokenizers run 3-4 chars/token by
-    language, and CODE sits at the low end — the old //4 measured 15-25%
-    UNDER for source text, so budgets silently overfilled and server-side
-    truncation hit the output contract. //3 errs high instead: we trim a
-    touch more than strictly necessary, which is the safe direction (an
-    over-long prompt truncates silently on the server side; a
-    slightly-trimmed prompt just loses a little augmentation). s27-83.
+    A conservative heuristic, TWO buckets (RR57-15/47, RF-964): dense
+    codepoints — CJK/Hangul/fullwidth — count ~1 token EACH (the old
+    single len//3 bucket measured them ~3x under and the pre-call
+    size guards passed exactly the doomed HTTP-400 calls they exist
+    to stop), and everything else keeps the //3 chars-per-token law:
+    real tokenizers run 3-4 chars/token by language and CODE sits at
+    the low end — the old //4 measured 15-25% UNDER for source text,
+    so budgets silently overfilled and server-side truncation hit the
+    output contract. //3 errs high instead: we trim a touch more than
+    strictly necessary, which is the safe direction (an over-long
+    prompt truncates silently on the server side; a slightly-trimmed
+    prompt just loses a little augmentation). s27-83; the dense bucket
+    is RR57-15's fix.
     """
-    return max(1, len(text) // 3) if text else 0
+    if not text:
+        return 0
+    dense = len(text) - len(_DENSE_RE.sub("", text))
+    return max(1, dense + (len(text) - dense) // 3)
 
 
 class ContextBundle(BaseModel):
@@ -378,14 +411,15 @@ class CandidateResolution(BaseModel):
     llm_latency_ms: float | None = None
     # Distinguishes a genuine model refusal (``"model_refusal"``) from a
     # transient/technical failure (``"request_failed"``, ``"parse_failed"``,
-    # ``"truncated"``) — and an LSP/type-check failure (``"lsp_failed"``). Risk
-    # policy retries technical and LSP failures but escalates genuine refusals.
+    # ``"truncated"``). Risk policy retries technical failures but
+    # escalates genuine refusals. (RR57-69: an ``"lsp_failed"`` member
+    # lived here with no emitter anywhere — dead vocabulary, dropped.)
     # ``"no_op_repair"`` = the model's SEARCH/REPLACE was a no-op (search ==
     # replace), producing a candidate identical to the previous one — an
     # immediate-escalate signal (the loop is stuck). Empty when well-formed.
     failure_kind: Literal[
         "", "model_refusal", "request_failed", "parse_failed", "truncated",
-        "lsp_failed", "no_op_repair", "empty",
+        "no_op_repair", "empty",
     ] = ""
     # Token-window trims applied to the prompt that produced this candidate
     # (e.g. few-shot/deps/anchor dropped to fit the context window). Empty when
@@ -548,8 +582,16 @@ def reembed_in_placement(text: str, placement: "dict | None") -> str:
     # from the file entirely (the producer always writes the key,
     # but the placement is a hand/journal-reachable seam). Only a
     # placement with NO common ground on either flank returns raw.
-    prefix = placement.get("prefix") or []
-    suffix = placement.get("suffix") or []
+    # RR57-68: the journal/hand seam (RR20-65) can deliver a frame as
+    # a STRING — list() would char-split it into one-character
+    # "lines". A string frame is ONE line, never its characters.
+    def _frame(v) -> list:
+        if isinstance(v, str):
+            return [v] if v else []
+        return v or []
+
+    prefix = _frame(placement.get("prefix"))
+    suffix = _frame(placement.get("suffix"))
     if not prefix and not suffix:
         return text
     core = text.split("\n")

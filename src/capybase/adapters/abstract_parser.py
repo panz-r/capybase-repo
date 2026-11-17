@@ -3126,10 +3126,19 @@ def _skip_leading_noise(src: str, start: int, end: int) -> int:
         if src[j] == "#" and j + 1 < n and src[j + 1] == "[":
             depth = 0
             k = j
+            # RR57-38: string literals are BLANKED in the walk — an
+            # attribute like ``#[doc = "x ["]`` carries brackets INSIDE
+            # its string, and the naive count swallowed the item after
+            # the attribute.
             while k < n:
-                if src[k] == "[":
+                c = src[k]
+                if c == '"':
+                    k += 1
+                    while k < n and src[k] != '"':
+                        k += 2 if src[k] == "\\" else 1
+                elif c == "[":
                     depth += 1
-                elif src[k] == "]":
+                elif c == "]":
                     depth -= 1
                     if depth == 0:
                         k += 1
@@ -3950,22 +3959,37 @@ def _emit_module_stmt_line(
     line_end = src.find("\n", line_start_byte)
     if line_end < 0:
         line_end = n
-    line_text = src[line_start_byte:line_end]
+    # RR57-38: multi-line import blocks — a Rust ``use foo::{`` or a
+    # Go/JS ``import (`` block does not close on its first line, and
+    # the old single-line consumption truncated the statement (the
+    # unit's name read 'foo::' / '<import>'). Extend until the
+    # brackets/parens/braces balance (or the source ends).
+    text_end = line_end
+    while text_end < n:
+        seg = src[line_start_byte:text_end]
+        if (seg.count("[") <= seg.count("]")
+                and seg.count("(") <= seg.count(")")
+                and seg.count("{") <= seg.count("}")):
+            break
+        nxt = src.find("\n", text_end + 1)
+        text_end = n if nxt < 0 else nxt
+    line_text = src[line_start_byte:text_end]
+    extra_rows = line_text.count("\n")
     units.append(
         StructuralUnit(
             kind=KIND_MODULE_STMT,
             name=_extract_a_import_name(line_text.strip()),
-            span=(row, row),
+            span=(row, row + extra_rows),
             body=line_text,
             fingerprint=unit_body_fingerprint(line_text),
         )
     )
-    i = line_end + 1
-    row += 1
+    i = text_end + 1
+    row += 1 + extra_rows
     # Guard the bounds: when the line was the last line (no trailing newline),
-    # ``line_end == n`` and ``src[line_end]`` would overflow.
-    if line_end < n and src[line_end] == "\n":
-        line_start_byte = line_end + 1
+    # ``text_end == n`` and ``src[text_end]`` would overflow.
+    if text_end < n and src[text_end] == "\n":
+        line_start_byte = text_end + 1
     return i, row, line_start_byte
 
 

@@ -232,10 +232,15 @@ def declaration_name(signature: str | None) -> str | None:
         if s2 == s:
             break
         s = s2
-    for kw in _DECL_KEYWORDS:
-        if s.startswith(kw + " "):
-            s = s[len(kw) + 1 :]
-            break
+    # RR57-83: the keyword lead accepts ANY whitespace run (the old
+    # ``kw + " "`` match missed ``def  name`` — a multi-space
+    # signature kept the keyword glued into the name), and the lead
+    # set carries the interface/type/extension declarations.
+    m = re.match(
+        r"^(?:async\s+def|def|class|fn|struct|enum|trait|mod|function"
+        r"|func|interface|type|extension)\s+", s)
+    if m:
+        s = s[m.end():]
     # a Go method receiver precedes the name: func (r *T) Name(
     if s.startswith("("):
         s = re.sub(r"^\([^)]*\)\s*", "", s)
@@ -437,10 +442,18 @@ def duplicate_definitions(
             body_stripped = (u.body or "").strip()
             # RR37-21: the canonical gate, not a raw tuple
             from capybase.langs import canonical_language as _can
-            if _can(language) == "python":
-                is_def = True
-            else:
+            # RR57-83: the brace test is the C/C++ HEADER pattern's
+            # own (declaration ``;`` vs braced definition) — applied to
+            # every non-Python language it let a TORN first unit (parse
+            # cut mid-body, no brace) read as a mere declaration, and
+            # the duplicate verdict vanished exactly on the parse
+            # failure that matters most. Python and every other
+            # language has no forward declarations: a named unit IS a
+            # definition.
+            if _can(language) in ("c", "cpp"):
                 is_def = "{" in body_stripped
+            else:
+                is_def = True
             # IC7 (TRIAL-R42): a Rust item under #[cfg(...)] is a
             # compile-time ALTERNATIVE (`#[cfg(feature = "mysql")] fn
             # connect` beside its `#[cfg(not(...))]` twin) — legal, never
@@ -653,7 +666,12 @@ def match_entities(
     consumed_targets: set[tuple[str, str]] = set()
     for src in sources:
         # 1. Exact (kind, name) match — always takes priority over a rename.
-        exact = target_by_name.get((src.kind, src.name))
+        # RR57-83: an ANONYMOUS unit (name "") never same-name-matches —
+        # every anonymous entity shares the identity (kind, "") and the
+        # exact tier paired them last-wins; the rename tier's body
+        # guards are the only honest pairing for nameless units.
+        exact = (target_by_name.get((src.kind, src.name))
+                 if src.name else None)
         if exact is not None:
             out.append(EntityMatch(source=src, target=exact, kind=MATCH_SAME_NAME))
             continue
@@ -1398,10 +1416,13 @@ COMMIT_UNKNOWN = "unknown"
 
 #: Test-file path patterns (path-relative basename or directory). A conflict
 #: whose path matches AND touches no non-test exports is a ``test_only`` commit.
-_TEST_PATH_PATTERNS = (
-    "test_", "_test.py", "_test.rs", "/tests/", "tests/", "\\tests\\",
-    "spec_", "_spec.py",
-)
+# RR57-83: COMPONENT-ANCHORED — the old substring smoke let
+# ``latest_``/``greatest_``/``special_`` through (``test_``/``spec_``
+# are substrings of them) and FEATURE commits misrouted to test_only.
+# A test path carries test/spec as a WHOLE component: a path segment,
+# or a ``_``/``.``-separated token of the basename.
+_TEST_PATH_RE = re.compile(
+    r"(?:^|[\\/._-])(?:tests?|specs?)(?:[\\/._-]|$)")
 
 #: Config-file extensions. A conflict in one of these is a ``config_update``
 #: (the change is a value/key edit, not code structure).
@@ -1409,8 +1430,7 @@ _CONFIG_EXTS = (".toml", ".yaml", ".yml", ".json", ".ini", ".cfg", ".conf", ".en
 
 
 def _is_test_path(path: str) -> bool:
-    p = path.lower()
-    return any(pat in p for pat in _TEST_PATH_PATTERNS)
+    return bool(_TEST_PATH_RE.search(path.lower()))
 
 
 def _is_config_path(path: str) -> bool:
@@ -2027,11 +2047,6 @@ def _blank_text_strings(text: str) -> str:
     def _blank_raw(m: re.Match) -> str:
         return " " * len(m.group(0))
     text = _blank_raw_strings(text)
-
-    # (2) Track string spans for f-string interpolation restoration.
-    string_spans: list[tuple[int, int]] = []
-    for m in _STRING_LIT_RE.finditer(text):
-        string_spans.append((m.start(), m.end()))
 
     # (3) Blank all strings (length-preserving). Handle f-string prefixes.
     def _blank_match(m: re.Match) -> str:

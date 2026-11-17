@@ -54,7 +54,17 @@ def file_eol(*texts: str) -> str:
 
 
 def join_lines(lines: list[str], eol: str) -> str:
-    """Rejoin content lines on the file's own convention."""
+    """Rejoin content lines on the file's own convention.
+
+    RR57-48's law, stated: NOT a round-trip with ``file_lines`` for
+    any terminated file — ``file_lines`` pops the trailing
+    terminator's phantom cell, so the caller owns re-attaching the
+    suffix (docs_union's either-side terminator carries the law
+    correctly today; a new consumer that splices
+    ``join_lines(file_lines(t))`` in as the whole file silently
+    drops the trailing newline). When an exact inverse is what you
+    need, the CELLS grid (``line_cells``/``join_cells``) is the
+    round-trip pair."""
     return eol.join(lines)
 
 

@@ -170,7 +170,12 @@ class TestProvenanceCoverage:
         assert self._unclassified({"deterministic_planted_rung"}) == {
             "deterministic_planted_rung"}
         # the frozen original sample stays mapped (the legacy spellings
-        # beyond the registered vocabulary)
+        # beyond the registered vocabulary). RR57-39's strict rekey:
+        # the deterministic-prefixed legacy spellings classify through
+        # the RR19-55 least-privilege fall-through (HEURISTIC — still
+        # mapped, never None); compiler_fixit — never stamped, not a
+        # registered value, no deterministic prefix — is evidence-
+        # graded (None) like its model siblings.
         known = [
             "exact_history_reuse",
             "deterministic_structural",
@@ -184,7 +189,6 @@ class TestProvenanceCoverage:
             "deterministic_preprocessor_repair",
             "deterministic_storage_class_relocation",
             "deterministic_fixit",
-            "compiler_fixit",
         ]
         for prov in known:
             sc = safety_class_for(prov)
@@ -192,7 +196,8 @@ class TestProvenanceCoverage:
             assert isinstance(sc, SafetyClass)
 
         # Model provenances → None (evidence-graded, not class-graded)
-        for model_prov in ("plain_llm", "plain_llm+intent_coverage", ""):
+        for model_prov in ("plain_llm", "plain_llm+intent_coverage", "",
+                           "compiler_fixit"):
             assert safety_class_for(model_prov) is None
 
     def test_rr19_55_unlisted_deterministic_defaults_least_privilege(self):

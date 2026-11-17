@@ -124,29 +124,33 @@ class SafetyClass(Enum):
 #: Provenance-prefix → safety class. The deterministic beam's provenance
 #: strings map onto D-classes; plain_llm/mixed are None (evidence-graded,
 #: not class-graded — the acceptance tiers already handle them).
+#: RR57-39: keyed STRICTLY from PROVENANCE_VALUES (every key a
+#: registered value — a never-stamped key here graded stamps is_valid
+#: would reject); the deterministic-prefixed legacy spellings
+#: (deterministic_side_pick rides prompt_version, never provenance)
+#: classify through the RR19-55 least-privilege fall-through.
 _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # D0 — exact algebra
     "exact_history_reuse": SafetyClass.EXACT,
-    "deterministic_exact": SafetyClass.EXACT,
-    # RR19-55: the acceptance tier-A fixtures' spelling of exact reuse —
-    # previously uncataloged, riding the (now HEURISTIC) unlisted
-    # default; cataloged to its true class (the coverage guard's
-    # catalog-lockstep law).
-    "deterministic_exact_reuse": SafetyClass.EXACT,
-    # RR27-07: the bare spelling (an externally-configured profile's
-    # stamp) is the same D0 algebra — unmapped it read None and
-    # DECLASSIFIED exact reuse to model-assisted
-    "exact_reuse": SafetyClass.EXACT,
+    "exact_reuse": SafetyClass.EXACT,   # RR27-07: the external-profile
+    #                                   # stamp (see the block comment)
+    # RR19-55/RR27-07: exact reuse's spellings are D0 (an externally-
+    # configured profile's stamp declassified to model-assisted when
+    # unmapped). RR57-39: the fixture-only spellings
+    # (deterministic_exact, deterministic_exact_reuse — no producer in
+    # src/) left the registration surfaces with the dead values; the
+    # fixtures stamp exact_history_reuse. The BARE spelling stays as
+    # the one documented EXTERNAL-PROFILE exception (RR27-07's pinned
+    # law: an externally-configured profile stamps it; not a
+    # registered value, classified anyway — declassifying it to None
+    # handed exact reuse to the model-assisted tiers).
     # D1 — structure-preserving transplants
     "deterministic_structural": SafetyClass.STRUCTURAL,
-    "deterministic_side_pick": SafetyClass.STRUCTURAL,
-    "deterministic_block_capture": SafetyClass.STRUCTURAL,
     "block_capture": SafetyClass.STRUCTURAL,
     # D2 — policy choices (census-validated fixed policies among valid
     # options; s27-71: the produced mechanism strings were riding the
     # unlisted-deterministic STRUCTURAL default, contradicting the class
     # table's own doctrine — seeds/unions pick by POLICY, not transplant)
-    "deterministic_policy": SafetyClass.POLICY,
     "deterministic_near_one_sided": SafetyClass.POLICY,
     "deterministic_docs_union": SafetyClass.POLICY,
     "deterministic_list_union": SafetyClass.POLICY,
@@ -203,7 +207,6 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # RR42-33: R2's use-statement dedup rode the unlisted HEURISTIC
     # fall-through — found by the source-enumerating coverage guard;
     # cataloged consciously with its dedup family (a deletion repair)
-    "deterministic_use_dedup": SafetyClass.HEURISTIC,
     "deterministic_brace_repair": SafetyClass.HEURISTIC,
     "deterministic_pystring_repair": SafetyClass.HEURISTIC,
     "deterministic_boundary_glue": SafetyClass.HEURISTIC,
@@ -214,8 +217,6 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     # ^ RR15-47 follow-up: stamped since S28-133, classified never —
     # the repair family's D3 home, same doctrine as brace/pystring.
     "deterministic_storage_class_relocation": SafetyClass.HEURISTIC,
-    "compiler_fixit": SafetyClass.HEURISTIC,
-    "deterministic_fixit": SafetyClass.HEURISTIC,
     "deterministic_gcc_fixit": SafetyClass.HEURISTIC,
     "deterministic_rename": SafetyClass.HEURISTIC,
     "deterministic_expected_token": SafetyClass.HEURISTIC,
@@ -247,15 +248,38 @@ def safety_class_for(provenance: str | None) -> SafetyClass | None:
     p = (provenance or "").strip().lower()
     if not p:
         return None
-    # s27-72 (sixth pass): repair rungs append "+"-suffixed pipeline stages
-    # (deterministic_gcc_fixit+file_linker, ...+intent_coverage, ...) — try
-    # the full string, then each "+"-separated base, before defaulting.
-    for candidate_key in [p] + p.split("+"):
-        candidate_key = candidate_key.strip()
+
+    def _class_of(key: str) -> "SafetyClass | None":
         for prefix, cls in _PROVENANCE_SAFETY.items():
-            if (candidate_key == prefix
-                    or candidate_key.startswith(prefix + ":")):
+            if (key == prefix
+                    or key.startswith(prefix + ":")):
                 return cls
+        return None
+
+    # s27-72 (sixth pass): repair rungs append "+"-suffixed pipeline stages
+    # (deterministic_gcc_fixit+file_linker, ...+intent_coverage, ...) — a
+    # cataloged COMPOSITE matches as a unit first, else each stage
+    # classifies on its own. RR57-68: the composite's class is the
+    # MIN-PRIVILEGE intersect of its classifiable stages — the old
+    # first-match-wins let `exact_reuse+combination_search` ride its
+    # FIRST component's D0 (and the D0/D1 confidence-floor exemption
+    # with it) while the second stage is a D3 search; EXACT now
+    # requires every stage exact. Stages that classify to None are
+    # PIPELINE DECORATIONS (RR29-82: "+intent_coverage" is pipeline
+    # provenance, not a new mechanism) — transparent: they add no
+    # privilege and subtract none; a stamp with NO classifiable stage
+    # falls through to the defaults below.
+    full = _class_of(p)
+    if full is not None:
+        return full
+    _RANK = {SafetyClass.EXACT: 0, SafetyClass.STRUCTURAL: 1,
+             SafetyClass.POLICY: 2, SafetyClass.HEURISTIC: 3}
+    stage_classes = [
+        _class_of(part.strip()) for part in p.split("+")
+        if part.strip()]
+    classifiable = [c for c in stage_classes if c is not None]
+    if classifiable:
+        return max(classifiable, key=lambda c: _RANK[c])
     if p.startswith("deterministic"):
         # RR19-55: least privilege for unlisted mechanisms. The old
         # STRUCTURAL (D1) default fed Tier A AUTO-APPLY (acceptance:

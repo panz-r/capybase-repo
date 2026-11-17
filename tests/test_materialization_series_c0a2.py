@@ -674,6 +674,9 @@ def test_rr25_14_sha256_preserves_target_and_octopus(tmp_path):
     res2 = materialize_series_context(
         src2, merge2, tgt2, conflict_path="f.py",
         current_text="base\n", replayed_text="base\n")
+    # RR57-17: the decline asserted on the RESULT (it was only ever
+    # implied by the untouched directory below)
+    assert res2.mode == LEGACY_FLATTENED and res2.reason, res2.reason
     # the merge has no anchored-path difference... build one that
     # DOES anchor but rebases clean (topic touched another file)
     _git(src2, "checkout", "-q", "-b", "topic2", "topic~1")

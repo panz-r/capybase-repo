@@ -11,12 +11,10 @@ called**. Ordered by risk: the upstream-of-everything tests (lazy build,
 multistep resolution) come first because everything downstream depends on them.
 """
 
-from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import pytest
 
 from capybase.config import Config
 from capybase.orchestrator import Orchestrator
@@ -191,7 +189,8 @@ def test_future_probe_path_traversal_rejected(repo: Path):
     and assert the no-signal result WITHOUT the probe touching anything outside
     the worktree (probed=False, the safe sentinel)."""
     from capybase.git_backend import GitBackend
-    from capybase.history import FutureApplyResult, ReplayCommit, future_apply_probe
+    from capybase.history import ReplayCommit, future_apply_probe
+    # RR55-24: FutureApplyResult left the line (dead); the live two stay
 
     (repo / "f.txt").write_text("x\n")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "base")

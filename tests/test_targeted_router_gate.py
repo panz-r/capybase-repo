@@ -883,14 +883,30 @@ def test_criterion1_reads_the_result_trees(gate):
     (the resolved result lives at report.candidate_oid in the scratch
     repo), so it stayed green under divergent accepted content. The
     records must carry exactly the report's candidate_oid: the fold
-    above then fails on any real accepted-result divergence."""
+    above then fails on any real accepted-result divergence.
+
+    RR57-53: the assert used to re-derive the record through
+    _result_tree — the SAME helper that built it, unfalsifiable by
+    construction (edit the helper back to the main ref and the
+    assert follows it). The derivation is INLINE here: rev-parse the
+    candidate commit's tree in the leg's own ODB at assert time, so
+    a helper regression and the record part ways loudly."""
     for r in gate["records"]:
         for leg in ("on", "off"):
             rep = r[leg]["rep"]
-            assert r[leg]["tree"] == _result_tree(
-                rep, r[leg]["repo"]), (
-                r["case"], leg, "the record's tree must BE the result "
-                "tree, never the untouched main ref")
+            where = (getattr(rep, "scratch_repo", "")
+                     or str(r[leg]["repo"]))
+            if rep.candidate_oid:
+                inline = subprocess.run(
+                    ["git", "-C", str(where), "rev-parse",
+                     f"{rep.candidate_oid}^{{tree}}"],
+                    capture_output=True, text=True).stdout.strip()
+                assert r[leg]["tree"] == inline, (
+                    r["case"], leg, "the record's tree must BE the "
+                    "result tree, never the untouched main ref")
+            else:
+                assert r[leg]["tree"] == "", (
+                    r["case"], leg, "no candidate means no result tree")
             if not rep.escalated:
                 assert r[leg]["tree"], (
                     r["case"], leg, "an accepted leg must carry a "

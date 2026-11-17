@@ -5,7 +5,6 @@ from __future__ import annotations
 from capybase.conflict_model import CandidateResolution, VerificationFailure
 from capybase.consensus import (
     Cluster,
-    ConsensusReport,
     cluster,
     normalize,
     rank_by_consensus,

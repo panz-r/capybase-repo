@@ -11,9 +11,7 @@ acceptance exactly equal to a (config-off) proposer's output
 covered what the model did".
 """
 
-from __future__ import annotations
 
-import json
 import os
 from collections import Counter
 from pathlib import Path
@@ -21,7 +19,6 @@ from types import SimpleNamespace
 
 from tests.conftest import git
 
-from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
 from capybase.resolution_engine import ResolutionEngine
@@ -199,7 +196,6 @@ def test_tree_parity_and_zero_work(tmp_path):
     EXACTLY the counterfactual_shadow events (the shadow is
     the only difference; no validator, no model call, no
     acceptance rides it)."""
-    import shutil
     repo_on = _authors_repo(tmp_path, "on")
     repo_off = _authors_repo(tmp_path, "off")
     cfg = _witness_cfg(tmp_path)
@@ -232,7 +228,6 @@ def test_sabotaged_b_cannot_change_the_tree(tmp_path, monkeypatch):
     """B's result PROVABLY cannot leak: a sabotaged proposer
     returning garbage journals a differs row and changes
     nothing — the tree is byte-identical to the clean run."""
-    import shutil
     from capybase import counterfactual as cf_mod
     repo_s = _authors_repo(tmp_path, "sabotaged")
     repo_c = _authors_repo(tmp_path, "clean")
@@ -547,7 +542,6 @@ def test_the_remaining_direct_emitters_fire_the_shadow(
     live (accepted, ZERO counterfactual events under the
     switch). All five wired; each acceptance now fires exactly
     one counterfactual event with both proposers' rows."""
-    from collections import Counter
 
     from tests.conftest import git
     from capybase.orchestrator import Orchestrator

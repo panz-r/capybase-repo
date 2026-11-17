@@ -23,7 +23,6 @@ earns exactly ONE model-armed whole-file repair round before the
 escalation stands (the defer-to-ladder precedent's file-level twin).
 """
 
-from __future__ import annotations
 
 from types import SimpleNamespace
 
@@ -190,7 +189,6 @@ def test_only_pure_side_takes_vote():
 def _portfolio_orch(tmp_path, *, file_era=None):
     """The minimal orchestrator for driving _try_source_candidate_portfolio:
     a recording journal, a passing unit gate, and the file-era cache."""
-    import inspect
     orch = object.__new__(Orchestrator)
     orch.journal = _RecJournal()
     orch.step = 1
@@ -534,7 +532,6 @@ def _floor_unit():
 
 
 def _floor_orch(tmp_path, monkeypatch):
-    import tempfile
     import capybase.orchestrator as orch_mod
     from capybase.config import Config
     from capybase.orchestrator import StepResult

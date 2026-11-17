@@ -260,36 +260,10 @@ def test_locate_shadow_test_ignores_non_python():
 
 
 # ---------------------------------------------------------------------------
-# Risk routing for lsp_failed
+# RR57-69: the lsp_failed risk-routing pins are GONE with the
+# vocabulary — no emitter anywhere ever minted the kind (the LSP
+# technical-retry arm was dead code wearing a routing pin).
 # ---------------------------------------------------------------------------
-
-
-def test_risk_retries_lsp_failed():
-    from capybase.conflict_model import VerificationResult
-    from capybase.risk import RiskEngine
-
-    res = VerificationResult(
-        candidate_id="c", unit_id="u", passed=False,
-        hard_failures=[], features={},
-    )
-    decision = RiskEngine(max_retries_per_unit=2).decide(
-        res, retry_count=0, failure_kind="lsp_failed"
-    )
-    assert decision.action == "retry"
-
-
-def test_risk_escalates_lsp_failed_after_max():
-    from capybase.conflict_model import VerificationResult
-    from capybase.risk import RiskEngine
-
-    res = VerificationResult(
-        candidate_id="c", unit_id="u", passed=False,
-        hard_failures=[], features={},
-    )
-    decision = RiskEngine(max_retries_per_unit=2).decide(
-        res, retry_count=2, failure_kind="lsp_failed"
-    )
-    assert decision.action == "escalate"
 
 
 # ---------------------------------------------------------------------------

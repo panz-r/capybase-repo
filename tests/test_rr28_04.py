@@ -18,7 +18,10 @@ def test_rr28_04_crlf_and_wide_bytes_survive_the_splice():
     buf = 'a\r\nb\r\n{ "s": "\u2028x" }\r\n'
     merged = MergeContextBuilder.apply_replacements(
         buf, [(1, 1)], {1: "REPL"})
-    assert merged == 'a\r\nREPL\n{ "s": "\u2028x" }\r\n', repr(merged)
+    # RR57-91 LAW-MOVED: the buffer's CRLF convention re-applies to
+    # the REPLACED region's lines (the old expectation pinned the
+    # mixed-EOL bug — an LF-only replacement line in a CRLF file).
+    assert merged == 'a\r\nREPL\r\n{ "s": "\u2028x" }\r\n', repr(merged)
     # pre-fix: 'a\nREPL\n{ "s": "\nx" }\n' — every wide byte gone
 
 

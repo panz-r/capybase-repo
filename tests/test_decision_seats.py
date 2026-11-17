@@ -162,7 +162,11 @@ def test_shape_question_vocabulary_and_state():
     assert VERDICT_INSUFFICIENT_EVIDENCE in q.options
     assert q.allow_none is True
     # descriptions are identity-only: every shape option describes the
-    # structural relationship, none mentions consequences
+    # structural relationship, none mentions consequences — RR57-39:
+    # the loop was VACUOUS on an empty mapping; the contract carries
+    # only with descriptions to check
+    assert q.criteria_descriptions, (
+        "the fixture must carry criteria descriptions")
     for key, desc in q.criteria_descriptions.items():
         low = desc.lower()
         assert "accept" not in low and "retry" not in low
@@ -903,14 +907,20 @@ def test_rr15_28_session_key_not_unit_capped():
     the session cap governs it; real units keep their per-unit cap."""
     from capybase.decisions import Budget
     b = Budget(questions_per_unit=8, questions_per_session=200)
+    # RR57-48: drive the REAL ask-recording path (_tick is the wire
+    # ask's only bookkeeping seat) — the old hand-increment of the
+    # counters re-implemented production bookkeeping (the RR43-32
+    # disease: deleting the real ask-recording wiring left this pin
+    # green).
     for _ in range(15):
-        b.session_asks += 1
-        b.unit_asks["session"] = b.unit_asks.get("session", 0) + 1
+        b._tick("session", False, 0.0)
     assert b.refusal("session") is None          # past 8, under 200
-    b.session_asks = 200
+    for _ in range(185):                         # 200 wire asks total
+        b._tick("session", False, 0.0)
     assert b.refusal("session") == "budget:session_questions_exhausted"
     b2 = Budget()
-    b2.unit_asks["unit-1"] = 8
+    for _ in range(8):                           # real units keep the cap
+        b2._tick("unit-1", False, 0.0)
     assert b2.refusal("unit-1") == "budget:unit_questions_exhausted"
 
 
@@ -955,10 +965,14 @@ def test_rr20_52_digest_cuts_on_line_boundaries():
     lines = [f"line_{i:03d} {'x' * 41}" for i in range(60)]
     text = "\n".join(lines) + "\n"
     d = _digest(text, limit=400)
-    # every emitted line is a WHOLE original line (no fragments)
+    # every emitted content line is a WHOLE original line (no
+    # fragments) — RR57-48: the band markers ("[... lines total]")
+    # are named as their own class, not vacuously disjoined away
     for ln in d.splitlines():
-        if ln.startswith("line_") or ln.startswith("["):
-            assert ln in lines or ln.startswith("["), ln
+        if ln.startswith("line_"):
+            assert ln in lines, ln
+        elif ln.startswith("["):
+            assert "lines total" in ln or "…" in ln, ln
     assert "[… " in d and "lines total" in d
     head = d.splitlines()[0]
     tail = [l for l in d.splitlines() if l.startswith("line_")][-1]

@@ -338,14 +338,8 @@ def test_oversized_guard_uses_hunk_not_full_file():
         'pub const VERSION: &str = "1.29.0";\n'
         ">>>>>>> replayed\n"
     )
-    padding_after = "\n".join(f"// line {i}" for i in range(400, 795))
-    full_text = padding + "\n" + conflict_block + padding_after
-    lines = full_text.split("\n")
-    # The marker block spans lines 400-404 (0-based: 400 is <<<<<<<).
-    # Find the marker start/end.
-    start = next(i for i, l in enumerate(lines) if l.startswith("<<<<<<<"))
-    end = next(i for i, l in enumerate(lines) if l.startswith(">>>>>>>"))
-
+    # RR57-17: the first small-file fixture (full_text/lines/start/
+    # end) was a dead cluster — the unit below uses the _big twins.
     cfg = Config()
     # An 8K window with 2K reserve → available = 6144 tokens. The full file
     # is ~800 lines × ~10 chars = 8000 chars = 2000 tokens — would fit even
@@ -846,7 +840,10 @@ def test_unit_count_aware_retry_budget_caps_calls(repo):
         from capybase.conflict_extractor import ConflictExtractor
         ext = ConflictExtractor(orch2.git)
         step_units = ext.extract_file_units("app.py", 1, "test-session")
-        if step_units:
+        # RR57-17: the budget law asserted only INSIDE the guard — a
+        # no-units regression passed having checked nothing.
+        assert step_units, "the fixture must carry the conflict unit"
+        if True:
             unit = step_units[0]
             outcome = orch2._resolve_unit(unit, max_retries=0)
             assert outcome.accepted is None  # escalated
@@ -2647,18 +2644,31 @@ def test_p6b_splice_level_delimiter_repair(conflicted_repo):
         _cand(") + extra(1)", cid="stray-close"),
     ])
     _cfg = _self_consistency_config(repo)
+    # RR57-17: the delimiter TRIGGER enabled (the sister's shape — the
+    # per-unit python syntax check produces the "unmatched ')'" the
+    # splice-level repair exists for; hermetic _config disables it,
+    # and without the trigger the repair never attempts and the old
+    # can't-fail pair greened with the mechanism deleted).
+    _cfg.validation.enable_per_unit_syntax_check = True
     orch = Orchestrator(
         _cfg, repo=str(repo), resolution_engine=engine,
         out=lambda *_a, **_k: None,
     )
     result = orch.run()
-    # Either the repair fixed it (accept) or the case escalated — but the
-    # repair must have been ATTEMPTED (journal) when the failure was
-    # delimiter-shaped. With the tiny fixture the outcome may vary by
-    # what validates; assert no crash + markers resolved or preserved.
+    # RR57-17: the repair ATTEMPT is pinned, not just "no crash" —
+    # the old pair (escalated is a bool; the file exists) could not
+    # fail with the repair DELETED. Mirrors the brace sister: the
+    # accepted branch carries the repair event; the escalated branch
+    # is acceptable only when the delimiter failure or its repair is
+    # journaled.
+    journal = orch.paths.journal.read_text(encoding="utf-8")
     final = (repo / "app.py").read_text()
-    assert isinstance(result.escalated, bool)
     assert final  # file present
+    if not result.escalated:
+        assert "p6b_splice_delimiter_repair" in journal
+    else:
+        assert ("delimiter" in journal
+                or "p6b_splice_delimiter_repair" in journal)
 
 
 def test_p6b_splice_level_brace_repair(conflicted_repo):
@@ -2928,7 +2938,6 @@ def test_cascade_mechanism_error_contains_and_journals(repo):
     from capybase.config import Config
     from capybase.orchestrator import Orchestrator
     from capybase.resolution_engine import ResolutionEngine
-    from tests.test_interactive_fallback import _config as _fb_config  # noqa: F401
 
     cfg = Config()
     cfg.model.model = "fake"

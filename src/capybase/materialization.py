@@ -370,6 +370,20 @@ class MaterializationResult:
     siblings: "list[str] | None" = None
 
 
+def _path_in_tree(target_repo, merge_sha: str, path: str) -> bool:
+    """RR57-51: presence of ANY entry kind at the path in the merge's
+    tree (ls-tree non-empty) — the deletion arm's disambiguator. A
+    kept GITLINK sibling (mode 160000; submodule commits live in the
+    submodule's ODB, so ``git show`` fails 'bad object' on them,
+    live-probed in RR22-21) is PRESENT: blob_in_tree answers False
+    for gitlinks by its own census law, which is the wrong predicate
+    here — this seat asks 'did the merge keep the path at all?'."""
+    from capybase.git_backend import run_git_bytes
+    r = run_git_bytes(target_repo, "ls-tree", merge_sha, "--", path,
+                      env=plumbing_env())
+    return r.returncode == 0 and bool(r.stdout.strip())
+
+
 def _resolve_sibling_conflicts(target_repo, merge_sha: str,
                                conflict_path: str) -> list:
     """TRIAL-R58 IC-SIBLING-CONFLICTS + TRIAL-R61 IC-SIBLING-FALLBACK:
@@ -380,38 +394,73 @@ def _resolve_sibling_conflicts(target_repo, merge_sha: str,
     stopped real-ancestry rebase (the series path AND the armed
     fallback's — R61's two UNVERIFIED rows rode the fallback, whose
     rebase conflicts on siblings just the same and had no pass). The
-    case path stays unmerged: the orchestrator's to resolve."""
+    case path stays unmerged: the orchestrator's to resolve.
+
+    RR57-50/51/52: the porcelain parses through run_git_bytes (a
+    path never passes the replace-decode decoder — a non-UTF-8
+    sibling filename mangled `p`, the show failed, and the DELETION
+    arm fired on a KEPT file); a rename record's ORIG_PATH tail is
+    consumed as its continuation (``status -z`` emits ``XY new\\0
+    orig\\0`` — the bare tail token masqueraded as a status record
+    whenever the path's first two chars spelled one); the blob read
+    rides the wall (run_git_bytes — a hung ``git show`` on NFS
+    alternates stalled wall-less, RF-870's own lesson); the ``git
+    add`` returncode is CHECKED (no record claims a staged
+    resolution while the index stays unmerged); and the deletion arm
+    fires only on TREE-PROVEN absence — a kept-but-unreadable
+    sibling (the gitlink class) is recorded ``+?``, never rm'd with
+    a lying ``-`` record."""
     resolutions: list = []
     if not conflict_path:
         return resolutions
-    st = _git(target_repo, "status", "--porcelain", "-z")
-    for ln in st.stdout.split("\0"):
-        if (not ln or ln[0:2] not in (
-                "DD", "AU", "UD", "UA", "DU", "AA", "UU")):
+    from capybase.git_backend import run_git_bytes
+    st = run_git_bytes(target_repo, "-c", "rerere.enabled=false",
+                       "status", "--porcelain", "-z",
+                       env=plumbing_env())
+    if st.returncode != 0:
+        return resolutions
+    tokens = st.stdout.split(b"\0")
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        i += 1
+        if not tok:
             continue
-        p = ln[3:]
+        xy = tok[0:2].decode("ascii", "replace")
+        if "R" in xy:
+            # the rename's ORIG_PATH rides as a second NUL token — a
+            # CONTINUATION of this record, never its own
+            i += 1
+            continue
+        if xy not in ("DD", "AU", "UD", "UA", "DU", "AA", "UU"):
+            continue
+        p = tok[3:].decode("utf-8", "surrogateescape")
         if not p or p == conflict_path:
             continue
-        import subprocess as _sp_sib
-        blob = _sp_sib.run(
-            ["git", "-C", str(target_repo), "show",
-             f"{merge_sha}:{p}"],
-            capture_output=True,
-            stdin=_sp_sib.DEVNULL)
+        blob = run_git_bytes(
+            target_repo, "show", f"{merge_sha}:{p}",
+            env=plumbing_env())
         target_file = os.path.join(str(target_repo), p)
         if blob.returncode == 0:
             os.makedirs(os.path.dirname(target_file)
                         or str(target_repo), exist_ok=True)
             with open(target_file, "wb") as fh:
                 fh.write(blob.stdout)
-            _git(target_repo, "add", "--", p)
-            resolutions.append(p)
-        else:
-            # the merge DELETED the sibling — the human's resolution
-            # is its absence
+            if _git(target_repo, "add", "--", p).returncode == 0:
+                resolutions.append(p)
+            # a failed add leaves the sibling honestly unmerged and
+            # unnamed — no record claims a staged resolution
+        elif not _path_in_tree(target_repo, merge_sha, p):
+            # tree-proven absence: the merge DELETED the sibling —
+            # the human's resolution is its absence
             if _git(target_repo, "rm", "-q", "--", p
                     ).returncode == 0:
                 resolutions.append(f"-{p}")
+        else:
+            # present but unreadable — the kept-GITLINK class (git
+            # show refuses submodule commits): NEVER rm a kept path;
+            # the loud "+?" form names the unreadable sibling
+            resolutions.append(f"+?{p}")
     return resolutions
 
 

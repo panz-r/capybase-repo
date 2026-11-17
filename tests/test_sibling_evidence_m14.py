@@ -600,7 +600,6 @@ def test_rr17_62_the_census_runs_one_diff_not_one_per_ordinal():
     threaded to every correlate_site call; a direct correlate_site
     caller still computes its own."""
     import capybase.sibling_evidence as se
-    from dataclasses import replace as _replace
 
     calls = {"n": 0}
     real_sm = se.difflib.SequenceMatcher
@@ -613,7 +612,6 @@ def test_rr17_62_the_census_runs_one_diff_not_one_per_ordinal():
         def get_opcodes(self):
             return self._m.get_opcodes()
 
-    import difflib as _dl
     real_module = se.difflib
 
     class _Proxy:

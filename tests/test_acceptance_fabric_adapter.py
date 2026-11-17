@@ -57,7 +57,7 @@ class _Outcome:
 def _tier_a_outcomes():
     # RR28-14: the marker-oracle key completes the fixture (the
     # marker census presence the tier always implicitly assumed)
-    return [_Outcome("u1", "deterministic_exact_reuse",
+    return [_Outcome("u1", "exact_history_reuse",
                      {"syntax_passed": True,
                       "syntax_checked": True,
                       "syntax_tool": "py 3.11",
@@ -113,7 +113,7 @@ def test_tier_c_both_faces():
     critical catch), and verifier disagreement contests (proof
     passed against the verifier's self-doubt: CONTESTED is exactly
     what stop-and-review means)."""
-    broken = [_Outcome("u1", "deterministic_exact_reuse",
+    broken = [_Outcome("u1", "exact_history_reuse",
                        {"syntax_passed": False,
                         "syntax_checked": True})]
     fab, _ev, policy = _adapt(broken)
@@ -122,7 +122,7 @@ def test_tier_c_both_faces():
     assert fab.claim_state(key) == ClaimState.REFUTED
     assert shadow_parity(policy, fab, ["u1"], CAND) == (True, [])
 
-    markers = [_Outcome("u2", "deterministic_exact_reuse",
+    markers = [_Outcome("u2", "exact_history_reuse",
                         {"syntax_passed": True,
                          "syntax_checked": True,
                          "markers_remaining": True})]
@@ -135,7 +135,7 @@ def test_tier_c_both_faces():
     assert fab2.claim_state(key2) == ClaimState.CONTESTED
     assert shadow_parity(policy2, fab2, ["u2"], CAND) == (True, [])
 
-    suspect = [_Outcome("u3", "deterministic_exact_reuse",
+    suspect = [_Outcome("u3", "exact_history_reuse",
                         {"syntax_passed": True,
                          "syntax_checked": True}, suspect=True)]
     fab3, _ev3, policy3 = _adapt(suspect)

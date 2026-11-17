@@ -11,7 +11,7 @@ def test_rr28_14_marker_oracle_mirror_and_the_whole_file_key():
     from unittest.mock import Mock
     from capybase.acceptance import decide
 
-    def mk(features, prov="deterministic_exact", unit="u1"):
+    def mk(features, prov="exact_history_reuse", unit="u1"):
         o = Mock()
         o.superseded = False
         o.accepted = Mock(provenance=prov,

@@ -1602,8 +1602,33 @@ class VerifierModelValidator:
                 message="verifier model returned unparseable verdict; skipped",
                 features={"verifier_checked": False},
             )
-        preserves_current = bool(data.get("preserves_current", True))
-        preserves_replayed = bool(data.get("preserves_replayed", True))
+        # RR57-46: stringified booleans coerce TRUTHILY — a small
+        # model's {"preserves_current": "false"} read bool("false")
+        # -> True, suppressing the drop flag in the pass direction;
+        # and a MISSING key defaulted True, so a truncated-then-
+        # repaired partial verdict also read pass. Only JSON booleans
+        # (plus an explicit string table) count; any other shape —
+        # including absence — is an unparseable verdict -> skip-with-
+        # telemetry, never default-pass.
+        def _as_bool(v: "object") -> bool:
+            if isinstance(v, bool):
+                return v
+            if isinstance(v, str) and v.strip().lower() in (
+                    "true", "false"):
+                return v.strip().lower() == "true"
+            raise ValueError(f"unparseable boolean: {v!r}")
+
+        try:
+            preserves_current = _as_bool(data.get("preserves_current"))
+            preserves_replayed = _as_bool(data.get("preserves_replayed"))
+        except ValueError:
+            return VerificationCheckResult(
+                name=self.name,
+                passed=True,
+                severity=getattr(cfg, "verifier_severity", "warning"),
+                message="verifier model returned unparseable verdict; skipped",
+                features={"verifier_checked": False},
+            )
         # RR36-02 (RF-723): the finite wall — a "nan" string (past any
         # strict-decoder wall upstream) or a bare NaN token read NaN, and
         # risk's `NaN >= threshold` is False: a budget-exhausted critic

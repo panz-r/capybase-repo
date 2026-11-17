@@ -24,8 +24,6 @@ import json
 import pytest
 
 
-import os
-
 
 @pytest.fixture(autouse=True)
 def _no_patch_map(monkeypatch):

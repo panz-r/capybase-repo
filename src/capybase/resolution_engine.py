@@ -514,8 +514,11 @@ def _base_as_delta(base: str, survivor: str, side_name: str) -> str:
     form is NOT strictly smaller — annotation included (the win
     condition is exact)."""
     import difflib as _dl
+    # RR57-69 (the file's own RR7-36 law): split("\n") — splitlines
+    # tears a side at \x0c/\x85/\u2028 INSIDE string literals, and
+    # this text ships as the prompt's diff view of the side.
     diff = list(_dl.unified_diff(
-        base.splitlines(), survivor.splitlines(),
+        base.split("\n"), survivor.split("\n"),
         fromfile="BASE", tofile=side_name, lineterm=""))
     if not diff:
         return base                     # identical texts: nothing to save
@@ -763,8 +766,11 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
             if not annotation:
                 return ""
             if attempt >= 1:
+                # RR57-69: split("\n") — the annotation ships in
+                # the prompt (RR7-36's law: splitlines tears at
+                # \x0c/\x85/\u2028 inside literals).
                 annotation = "\n".join(
-                    ln for ln in annotation.splitlines()
+                    ln for ln in annotation.split("\n")
                     if not ln.startswith("Required: preserve"))
             return annotation + "\n\n"
 
@@ -860,8 +866,9 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
         # so it doesn't over-constrain a second repair. The structure/change
         # inventory above it stays — that's orientation.
         if attempt >= 1:
+            # RR57-69: split("\n") — RR7-36's law (this text ships).
             annotation = "\n".join(
-                ln for ln in annotation.splitlines()
+                ln for ln in annotation.split("\n")
                 if not ln.startswith("Required: preserve")
             )
         return annotation + "\n\n"
@@ -3057,7 +3064,7 @@ def _prev_failure_bullet(prev_candidate) -> str:
     """The recovery prompt's fallback bullet for the previous draw's
     failure, phrased from the engine's own kind vocabulary (RR42-38).
     Only a refusal is a self-report: any other kind outside the
-    vocabulary (lsp_failed, no_op_repair, none at all) reads neutral."""
+    vocabulary (no_op_repair, none at all) reads neutral."""
     from capybase.verification import _ENGINE_FAILURE_WORDS
     kind = (getattr(prev_candidate, "failure_kind", "") or "")
     if not kind and getattr(prev_candidate, "finish_reason", None) == "length":
@@ -4443,9 +4450,21 @@ def parse_plans(text: str) -> list[dict] | None:
         return None
     # Keep only well-formed plan dicts with at least a strategy or steps.
     cleaned = [p for p in plans if isinstance(p, dict) and (p.get("strategy") or p.get("steps"))]
-    if len(cleaned) < 2:
+    # RR57-69: DUPLICATES don't count — 2 of the plan-search slots
+    # burning on byte-identical prompts is zero planning-axis
+    # diversity wearing its costume. Dedup by (strategy, steps);
+    # fewer than 2 DISTINCT plans falls back to single-intent mode.
+    seen: set = set()
+    distinct: list[dict] = []
+    for p in cleaned:
+        key = (str(p.get("strategy") or ""), str(p.get("steps") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        distinct.append(p)
+    if len(distinct) < 2:
         return None
-    return cleaned
+    return distinct
 
 
 # RR39-31: the critic sees the EXPANDED sides — the
@@ -5296,13 +5315,16 @@ class ResolutionEngine:
         # Prompt-size diagnostic (oversized-splitting Problem 3): surface the
         # actual byte/token cost of the prompt the model receives, so the eval
         # can tell whether a rejected-by-guard case would have fit the window
-        # (guard is a false proxy) or genuinely needs splitting. ~4 chars/token.
+        # (guard is a false proxy) or genuinely needs splitting. RR57-47's
+        # hygiene leg: the ONE script-aware estimator (the old private
+        # len//4 was the estimate the guards banned — a debug line is
+        # no seat for a second arithmetic).
         _log.debug(
             "prompt_size unit=%s version=%s chars=%d tokens~=%d parent=%s",
             unit.unit_id,
             prompt_version,
             len(prompt),
-            len(prompt) // 4,
+            estimate_tokens(prompt),
             unit.structural_metadata.get("parent_unit_id") or "-",
         )
         candidates: list[CandidateResolution] = []
@@ -5483,6 +5505,14 @@ class ResolutionEngine:
             return [t] * n
         high = self.config.sampling_temperature
         low = self.config.temperature
+        if temperature_override is not None:
+            # RR57-69: the override is ESCAPE HEAT (the truncation
+            # loop-breaker +0.35, the shatter +0.5) — it used to
+            # vanish entirely under the portfolio, no-op-ing the
+            # breaker exactly when diversity was on. Blended into the
+            # exploratory arm: the high samples never sit BELOW the
+            # override, the conservative arm keeps the base.
+            high = max(high, temperature_override)
         if high <= low:
             # No diversity to exploit (misconfigured); fall back to uniform.
             return [temperature_override if temperature_override is not None else low] * n
@@ -5634,8 +5664,14 @@ class ResolutionEngine:
         # --- Pass 1: extract intents ---
         intents = self._call_intent(unit, context)
         if intents is None:
-            # Intent pass failed — degrade to single-pass.
-            return self.propose(unit, context)
+            # Intent pass failed — degrade to single-pass, FORGING the
+            # caller's asks (RR57-69: the old bare propose() dropped
+            # n_samples — a self-consistency batch silently degenerated
+            # to config.samples, the diversity axis collapsing exactly
+            # on the degradation path — and the raised temperature).
+            return self.propose(
+                unit, context, n_samples=n_samples,
+                temperature_override=temperature)
         n = max(1, int(round(n_samples)))  # RR39-56: float-safe loop bound
         temp = temperature if temperature is not None else self.config.sampling_temperature
         # --- PlanSearch: sample N distinct plans → one code per plan.

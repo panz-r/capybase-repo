@@ -83,7 +83,7 @@ def _series(tmp_path):
     return plan, dmap, shas, ce, fabric
 
 
-def test_the_elimination_never_flips_validity(tmp_path):
+def test_the_elimination_never_flips_validity():
     """THE LAW: violations eliminate from the speculative search;
     they NEVER turn a locally valid candidate into a
     current-invalid one — and current validation OUTRANKS."""
@@ -104,7 +104,7 @@ def test_the_elimination_never_flips_validity(tmp_path):
 
 
 def test_constraints_derive_from_the_counterexample(tmp_path):
-    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    _, dmap, _, ce, _ = _series(tmp_path)
     without_map = derive_constraints(ce)
     kinds = {(c.kind, c.entity) for c in without_map}
     assert (MAPPABLE_EVOLUTION, "foo") in kinds
@@ -121,7 +121,7 @@ def test_constraints_derive_from_the_counterexample(tmp_path):
 
 
 def test_the_machine_check_fails_closed(tmp_path):
-    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    _, _, _, ce, _ = _series(tmp_path)
     constraints = derive_constraints(ce)
     # an entity ABSENT from the maintains map is violated
     violated = violated_constraints(constraints, {})
@@ -134,7 +134,7 @@ def test_the_machine_check_fails_closed(tmp_path):
 
 
 def test_the_model_task_package_is_bounded_and_fixed(tmp_path):
-    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    _, _, _, ce, fabric = _series(tmp_path)
     big = SeriesCounterexample(
         originating_commit=ce.originating_commit,
         failure_family="residual",
@@ -162,7 +162,7 @@ def test_the_complete_when(tmp_path):
     valid, but it does not keep the implicated entity mappable) is
     rejected BEFORE series replay — the admission decision exists
     pre-replay and no replay is invoked for it."""
-    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    _, dmap, shas, ce, fabric = _series(tmp_path)
     seen = fabric.for_reconsideration(shas["C1"])
     assert len(seen) == 1 and seen[0].counterexample_id == \
         ce.counterexample_id
@@ -190,7 +190,7 @@ def test_the_complete_when(tmp_path):
 def test_an_unstamped_counterexample_never_packages(tmp_path):
     """Only RECORDED counterexamples become model tasks — an
     unstamped one has no id, no provenance, and refuses."""
-    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    _, _, shas, ce, fabric = _series(tmp_path)
     from capybase.series_counterexample import SeriesCounterexample
     unstamped = SeriesCounterexample(
         originating_commit=shas["C3"], failure_family="residual",
@@ -213,7 +213,7 @@ def test_admission_gates_the_explicit_replay(tmp_path):
     composition), asserting the real law: a trajectory that MAINTAINS
     every constraint's entity admits; one that touches nothing
     eliminates — the maintains-map evidence class decides."""
-    plan, dmap, shas, ce, fabric = _series(tmp_path)
+    _, dmap, _, ce, _ = _series(tmp_path)
     constraints = derive_constraints(ce, dmap=dmap)
     assert constraints, "the fixture minted no constraints"
     # the trajectory's evidence: touched_files hold BARE paths, texts
@@ -427,7 +427,7 @@ def test_rr16_06_root_level_non_tuple_files_are_paths():
     identifiers keep the fail-closed text law."""
     from types import SimpleNamespace as NS
     from capybase.backward_feed import (
-        ADMITTED, ELIMINATED, admission_over_trajectory, derive_constraints,
+        ADMITTED, ELIMINATED, admission_over_trajectory,
     )
 
     def cx(regions=(), symbols=()):

@@ -972,7 +972,9 @@ def test_probe_capabilities_detailed_measures_signals():
 
     # 3 good JSON responses, 2 with thinking tags
     good = '{"resolved_text": "x = 1"}'
-    thinking = '<think>reasoning</think>\\n{"resolved_text": "y = 2"}'
+    # RR57-22: a REAL newline — the old double-backslash made the
+    # witness a one-line string unlike any real response.
+    thinking = '<think>reasoning</think>\n{"resolved_text": "y = 2"}'
     client = _Client([good, good, good, thinking, thinking])
     cfg = ModelConfig(model="m")
     result, cap = probe_capabilities_detailed(client, cfg, n_samples=5)

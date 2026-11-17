@@ -110,6 +110,15 @@ class Experience:
             raise ValueError(
                 f"experience outcome must be one of "
                 f"{cls.OUTCOME_VOCAB}, got {outcome!r}")
+        # RR57-92: parse_success is a REAL boolean or the row is
+        # unreadable — bool("false") coerced a drifted writer's string
+        # to True (the silent-0/1 class the outcome vocabulary banned
+        # at RR38-50).
+        _ps = d.get("parse_success", True)
+        if not isinstance(_ps, bool):
+            raise ValueError(
+                f"experience parse_success must be a bool, "
+                f"got {type(_ps).__name__}")
         for label in ("provenance", "region_kind", "conflict_shape",
                       "layout_used", "failure_mode", "path",
                       "session_id", "unit_id", "language"):
@@ -132,7 +141,7 @@ class Experience:
             provenance=str(d.get("provenance", "")),
             region_kind=str(d.get("region_kind", "")),
             conflict_shape=str(d.get("conflict_shape", "")),
-            parse_success=bool(d.get("parse_success", True)),
+            parse_success=_ps,
             layout_used=str(d.get("layout_used", "")),
             samples_used=int(d.get("samples_used", 1)),
             failure_mode=str(d.get("failure_mode", "")),
@@ -143,11 +152,17 @@ class ExperienceStore:
     """Append-only JSONL corpus of labeled resolution outcomes.
 
     Records are written under ``store_path`` (default
-    ``.rebase-agent/memory/experiences.jsonl``). The store is intentionally
-    simple — one JSON object per line — so it can be grepped and consumed by
-    offline tooling without a database. **Not safe for concurrent writes from
-    multiple processes** (no file lock); each capybase session should use its
-    own store path, or the store should be written by a single process.
+    ``.rebase-agent/memory/experiences.jsonl`` — PER-REPO SHARED: the
+    corpus is the point, every session of the repo appends to it). The
+    store is intentionally simple — one JSON object per line — so it can
+    be grepped and consumed by offline tooling without a database.
+    **Not safe for concurrent writes from multiple processes** (no file
+    lock): concurrent capybase sessions over one repo must serialize
+    their writes through a single process, or pin distinct store paths
+    — a torn mid-character append is a named-skip row (RR57-86), but
+    two interleaved writers can lose rows whole (RR57-92: the guidance
+    now states the default's real contract instead of contradicting
+    it).
     """
 
     def __init__(self, store_path: str | Path) -> None:

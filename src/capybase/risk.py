@@ -218,15 +218,17 @@ class RiskEngine:
         # bounded exactly once per unit by default and escalates unchanged
         # when the reframed ask also comes back empty.
         # Scope: CONTENT empties only (parse_failed / no failure kind).
-        # Transport failures (request_failed, truncated) and external
-        # checker failures (lsp_failed) also produce empty candidates, but
-        # there was no content to reframe — a recovery prompt can't fix a
-        # transport error, and stealing them from the technical branch
-        # broke its retry_count contract (the V8 CASE_TIMEOUT invariant,
-        # pinned by test_run_escalates_fast_on_repeated_transient_failures).
+        # Transport failures (request_failed, truncated) also produce
+        # empty candidates, but there was no content to reframe — a
+        # recovery prompt can't fix a transport error, and stealing them
+        # from the technical branch broke its retry_count contract (the
+        # V8 CASE_TIMEOUT invariant, pinned by
+        # test_run_escalates_fast_on_repeated_transient_failures).
+        # (RR57-69: an "lsp_failed" kind lived here with NO emitter
+        # anywhere — the LSP technical-retry arm was dead vocabulary.)
         if (
             feats.get("empty_resolution")
-            and failure_kind not in ("request_failed", "truncated", "lsp_failed")
+            and failure_kind not in ("request_failed", "truncated")
             and self.enable_recovery_retry
             and recovery_retry_count < self.max_recovery_retries_per_unit
         ):
@@ -241,7 +243,7 @@ class RiskEngine:
         # Includes LSP/type-check failures: a candidate that introduces new
         # type errors is almost always a small localized mistake the model can
         # fix on retry with the diagnostic feedback.
-        if failure_kind in ("request_failed", "parse_failed", "truncated", "lsp_failed"):
+        if failure_kind in ("request_failed", "parse_failed", "truncated"):
             reason = (
                 result.hard_failures[0].message
                 if result.hard_failures

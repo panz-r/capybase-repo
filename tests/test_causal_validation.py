@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from capybase.causal_validation import (
     Diagnostic,
-    ROLE_DERIVATIVE,
     DiagnosticFingerprint,
     Relation,
     ValidationConclusion as VC,
@@ -610,7 +609,7 @@ def test_delta_new_families_count():
     """The delta's family count: two NEW roots of different fingerprints
     with one sharing a derivative each -> the families track the roots,
     and the derivatives ride along."""
-    from capybase.causal_validation import ROLE_ROOT
+    from capybase.causal_validation import ROLE_DERIVATIVE, ROLE_ROOT
     base = ev(VO.PASS)
     cand = ev(VO.FAIL, [gcc("boom one", path="a.cpp"),
                         Diagnostic(tool="make", message="target failed",

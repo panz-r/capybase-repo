@@ -33,8 +33,6 @@ def _no_patch_map(monkeypatch):
     # passes + the rescue) is default-ON; THIS suite tests the
     # resolver's own machinery (the layer's designated fall-through),
     # so it runs with the layer off.
-    import os
-
     monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
 
 

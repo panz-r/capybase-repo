@@ -41,7 +41,14 @@ def _load_runner():
         _ROOT / "scripts" / "live_eval_realworld.py")
     mod = importlib.util.module_from_spec(spec)
     sys.modules["live_eval_realworld_scaffold"] = mod
-    spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    try:
+        spec.loader.exec_module(mod)  # type: ignore[arg-type]
+    except BaseException:
+        # RR57-10: never strand a HALF-INITIALIZED module under the
+        # scaffold name (the RR47-19 law's sibling — a failed exec
+        # left the broken module cached for every later import).
+        sys.modules.pop("live_eval_realworld_scaffold", None)
+        raise
     return mod
 
 
@@ -66,8 +73,7 @@ def test_the_judge_basics():
     # the hunk-collage (the disputed lines only) is not the file
     hunks = "\n".join(
         ln for ln in marker.splitlines()
-        if ln.startswith(("<<<<<<<", "=======", ">>>>>>>"))
-        or False)
+        if ln.startswith(("<<<<<<<", "=======", ">>>>>>>")))
     assert scaffold_presence(marker, hunks) == 0.0
     # a whole-file conflict has no scaffold to judge — None, vacuous
     whole = "a\n<<<<<<<\nb\n=======\nc\n>>>>>>>\nd\n"
@@ -135,7 +141,11 @@ ORIGINAL = (
 
 
 def _orch(tmp_path, name):
-    repo = Path(tempfile.mkdtemp(prefix=f"{name}-")) / "r"
+    # RR57-09: the repo lives INSIDE pytest's tmp_path (the old bare
+    # mkdtemp minted ~15 initialized git trees per suite run into
+    # $TMPDIR with zero cleanup — the scratch-leak class).
+    repo = Path(tempfile.mkdtemp(prefix=f"{name}-",
+                                 dir=str(tmp_path))) / "r"
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     (repo / "k.txt").write_text("x\n")
@@ -546,7 +556,7 @@ def test_s31_c1_the_round_is_latched_and_gated(tmp_path):
     never calls the model; a granted gate runs the whole-file repair
     exactly once."""
     from capybase.orchestrator import Orchestrator
-    from tests.test_micro_cegis import _FakeGit, _RecJournal
+    from tests.test_micro_cegis import _RecJournal
 
     calls = []
 
@@ -566,7 +576,6 @@ def test_s31_c1_the_round_is_latched_and_gated(tmp_path):
         orch._whole_file_repair = _Rec(outcome=outcome)
         return orch
 
-    units = _FakeGit.__new__  # unused; accepted can be a bare list
     accepted, original = [("u", "c")], "orig"
     snap_reliable = {"mechanisms": {"source_candidate_portfolio": {
         "solve_rate": 0.9, "n": 100, "contexts": {}}}}
@@ -674,7 +683,7 @@ def _r28f1_cand(model, prov, text):
         resolved_text=text, provenance=prov)
 
 
-def test_rr28_f1_whole_side_takeover_joins_the_designed_take_bar():
+def test_rr28_f1_whole_side_takeover_joins_the_designed_take_bar(tmp_path):
     """R28-F1 (fails pre-fix): the floor's bar class follows the
     LANDING'S SHAPE, not the provenance string — a DETERMINISTIC
     candidate on a WHOLE-FILE unit (marker_span None, the exact unit
@@ -690,7 +699,7 @@ def test_rr28_f1_whole_side_takeover_joins_the_designed_take_bar():
     drops ARE suspicious — only the whole-file landing joins."""
     marked, take = _r28f1_shapes()
     import tempfile
-    orch = _orch(Path(tempfile.mkdtemp(prefix="r28f1-victim-")), "r28f1-v")
+    orch = _orch(tmp_path, "r28f1-victim")
     result = StepResult(step_index=1)
     orch._write_and_stage(
         "m.py", take, result,
@@ -705,7 +714,7 @@ def test_rr28_f1_whole_side_takeover_joins_the_designed_take_bar():
     assert (Path(orch.git.repo) / "m.py").read_text() == take
 
 
-def test_rr28_f1_the_alien_take_still_refuses_at_the_take_bar():
+def test_rr28_f1_the_alien_take_still_refuses_at_the_take_bar(tmp_path):
     """R28-F1 control: the 0.20 take bar still catches the wrong-file
     shape — a whole-file deterministic take at share ~0.0 refuses and
     the conflicted original is restored (the floor's founding class,
@@ -713,7 +722,7 @@ def test_rr28_f1_the_alien_take_still_refuses_at_the_take_bar():
     marked, _take = _r28f1_shapes()
     alien = "x = 1\n"
     import tempfile
-    orch = _orch(Path(tempfile.mkdtemp(prefix="r28f1-alien-")), "r28f1-a")
+    orch = _orch(tmp_path, "r28f1-alien")
     result = StepResult(step_index=1)
     orch._write_and_stage(
         "m.py", alien, result,
@@ -727,7 +736,7 @@ def test_rr28_f1_the_alien_take_still_refuses_at_the_take_bar():
     assert (Path(orch.git.repo) / "m.py").read_text() == marked
 
 
-def test_rr28_f1_model_merges_and_unit_level_structural_keep_070():
+def test_rr28_f1_model_merges_and_unit_level_structural_keep_070(tmp_path):
     """R28-F1 controls (green both sides): a MODEL merge at 0.6667 on
     a whole-file unit still refuses at the 0.70 bar, and a
     deterministic STRUCTURAL candidate at 0.6667 on a UNIT-LEVEL unit
@@ -751,8 +760,7 @@ def test_rr28_f1_model_merges_and_unit_level_structural_keep_070():
              _r28f1_cand("deterministic",
                          "deterministic_source_replayed_only", alien),
              alien)):
-        orch = _orch(Path(tempfile.mkdtemp(prefix=f"r28f1-{tag}-")),
-                     "r28f1-c")
+        orch = _orch(tmp_path, f"r28f1-{tag}")
         result = StepResult(step_index=1)
         orch._write_and_stage("m.py", buf, result,
                               accepted=[(unit, cand)])

@@ -201,12 +201,12 @@ def test_downgrade_never_waives_the_sessions_own_prune_decline():
             elif declined:
                 orch._dr_declined = {"app.py": declined}
             findings = orch._resurrection_scan(
-                start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+                start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
                 result_oid=ctx["result_oid"], backup_ref="capybase/backup/x")
             assert findings
             events = _emits(orch)
             result = orch._handle_resurrections(
-                findings, start_oid=ctx["base_oid"],
+                findings, start_oid=ctx["start_oid"],
                 backup_ref="capybase/backup/x")
             kinds = [e[0] for e in events]
             assert result.escalated is expect_stop, (declined, kinds)

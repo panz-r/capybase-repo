@@ -133,6 +133,58 @@ def test_two_pass_multiple_samples():
     assert all(c.prompt_version == PROMPT_CODE for c in cands)
 
 
+def test_rr57_69_intent_failure_fallback_forges_n_samples():
+    """RR57-69: the intent-failure fallback dropped n_samples — a
+    self-consistency batch of 3 silently degenerated to config.samples
+    on exactly the degradation path. The fallback forges the caller's
+    ask: 3 samples out, not 1."""
+    client = ScriptedClient([
+        "not json at all",                       # intent pass fails
+        '{"resolved_text": "    return 1"}',     # the fallback draws 3
+        '{"resolved_text": "    return 2"}',
+        '{"resolved_text": "    return 3"}',
+    ])
+    cfg = ModelConfig(samples=1, two_pass=True, parallel_samples=False)
+    engine = ResolutionEngine(cfg, client=client)
+    cands = engine.propose_two_pass(_unit(), _ctx(), n_samples=3)
+    assert len(cands) == 3
+    assert len(client.calls) == 4                # 1 intent + 3 drawn
+
+
+def test_rr57_69_temperature_override_blends_into_the_high_arm():
+    """RR57-69: under diverse_sampling the override (the truncation
+    loop-breaker +0.35, the shatter +0.5) vanished entirely — the
+    breaker no-op'd exactly when the portfolio was on. The
+    exploratory arm never sits below the override; the conservative
+    arm keeps the base."""
+    cfg = ModelConfig(samples=4, two_pass=True, diverse_sampling=True,
+                      temperature=0.2, sampling_temperature=0.9)
+    engine = ResolutionEngine(cfg, client=ScriptedClient([]))
+    temps = engine._sample_temperatures(4, temperature_override=1.3)
+    assert temps == [1.3, 1.3, 0.2, 0.2], temps
+    # below the high arm: the portfolio's own high stands
+    assert engine._sample_temperatures(2, 0.5) == [0.9, 0.2]
+
+
+def test_rr57_69_parse_plans_rejects_duplicate_plans():
+    """RR57-69: two byte-identical plans are zero planning-axis
+    diversity — 2 of the plan-search slots burning on the same prompt
+    is the costume of one. Fewer than 2 DISTINCT plans falls back to
+    single-intent mode (None)."""
+    from capybase.resolution_engine import parse_plans
+    dup = ('{"plans": [{"strategy": "s", "steps": [1]}, '
+           '{"strategy": "s", "steps": [1]}]}')
+    assert parse_plans(dup) is None
+    distinct = ('{"plans": [{"strategy": "a", "steps": [1]}, '
+                '{"strategy": "b", "steps": [2]}]}')
+    got = parse_plans(distinct)
+    assert got is not None and len(got) == 2
+    # distinct STRATEGY with identical steps is still two plans
+    semi = ('{"plans": [{"strategy": "a", "steps": [1]}, '
+            '{"strategy": "b", "steps": [1]}]}')
+    assert len(parse_plans(semi)) == 2
+
+
 # ---------------------------------------------------------------------------
 # Parallel sampling
 # ---------------------------------------------------------------------------

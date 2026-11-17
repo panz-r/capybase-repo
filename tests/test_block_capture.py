@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 
 from capybase.conflict_model import ConflictSide, ConflictUnit, ContextBundle
 from capybase.config import Config

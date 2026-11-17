@@ -260,9 +260,11 @@ def test_zealous_resolves_mixed_one_sided_and_disjoint():
     current = "a = 9\nb = 1\nc = 1"
     replayed = "a = 1\nb = 1\nc = 9"
     r = resolve_structurally(_unit(base, current, replayed))
-    if r.resolved:
-        assert r.rule in ("disjoint_edits", "zealous_merge")
-        assert r.text == "a = 9\nb = 1\nc = 9"
+    # RR57-17: a never-resolving regression used to pass having
+    # checked nothing (the asserts sat inside the guard).
+    assert r.resolved, (r.rule, r.text)
+    assert r.rule in ("disjoint_edits", "zealous_merge")
+    assert r.text == "a = 9\nb = 1\nc = 9"
 
 
 def test_two_sided_overlapping_span_merges_disjointly_with_both_sides():
@@ -929,10 +931,13 @@ def test_r40_disjoint_preserves_trailing_newline():
     current = "line1\nMODIFIED\nline3\n"
     replayed = "line1\nline2\nCHANGED\n"
     r = resolve_structurally(_unit(base, current, replayed))
-    if r.rule == "disjoint_edits":
-        assert (r.text or "").endswith("\n"), (
-            f"trailing newline lost: {r.text!r}"
-        )
+    # RR57-17: the law's ONLY e2e carrier asserted inside the rule
+    # guard — if disjoint_edits stopped firing on this exact shape,
+    # the pin evaporated with a green check.
+    assert r.resolved and r.rule == "disjoint_edits", (r.resolved, r.rule)
+    assert (r.text or "").endswith("\n"), (
+        f"trailing newline lost: {r.text!r}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1390,9 +1395,9 @@ def test_refined_sides_preferred_over_whole_file():
     refined_rep = "#include <header_b.h>\n"
 
     # Without refinement: the whole-file diff is replace-heavy → unresolved.
-    u_raw = _unit(large_base, large_cur, large_rep)
-    r_raw = resolve_structurally(u_raw)
-    # (May or may not resolve on raw sides — the point is refined should be better.)
+    u_raw = _unit(large_base, large_cur, large_rep)  # the raw twin
+    # (RR57-17: the dead r_raw binding is gone — the contrast's raw
+    # side was asserted nowhere; the refined side carries the pin.)
 
     # With refinement: the tight hunk has clean inserts → insertion_union fires.
     u_refined = _unit_with_refined(
@@ -1522,10 +1527,14 @@ def test_partial_disjoint_offset_points_to_correct_occurrence_when_core_recurs()
     cur = "PRE\nLINE\nX\nX"     # cur: POST -> X (tail change) + core="X" kept
     rep = "PRE\nLINE\nY\nPOST"  # rep: X -> Y (core change)
     result = _try_partial_disjoint_merge(base, cur, rep)
-    if result is None or result.deferred_core is None:
-        # The decomposition depends on the overlap-detection internals; if this
-        # particular shape doesn't trigger a deferred core, skip gracefully —
-        # the offset correctness is already covered by the test above.
+    # RR57-17: the early return let a never-defers regression
+    # silently untest the law. The honest invariant for this
+    # recurring-core shape: EITHER the decomposition defers the core
+    # (the offset law's case, asserted below) or it declines WHOLE —
+    # a RESOLUTION with no deferred core is exactly the regression.
+    assert result is None or result.deferred_core is not None, (
+        "resolved without deferring the recurring core")
+    if result is None:
         return
     core_base, core_cur, core_rep = result.deferred_core
     off = result.deferred_core_offset

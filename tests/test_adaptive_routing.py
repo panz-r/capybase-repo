@@ -36,7 +36,12 @@ class _SpliceClient(_Client):
     answer = "t = 20"
 
 
-def _config(tmp_path) -> Config:
+def _config(tmp_path=None) -> Config:
+    """RR57-39 reconciliation: the tmp_path param is inert in THIS
+    body but is a CROSS-FILE CONTRACT — four sibling suites import
+    this helper and pass their fixture (counterfactual_shadow,
+    decision_provenance_m11, degradation_chain_m11, stop_policy);
+    removal broke them, so the param stays, named for what it is."""
     cfg = Config()
     cfg.model.model = "fake"
     cfg.tests.required = False
@@ -412,7 +417,8 @@ def test_the_live_model_budget_gate(tmp_path):
     the REQUIRED final gate still ran (the reservation)."""
     from capybase.orchestrator import Orchestrator
 
-    repo = _authors_repo(tmp_path, "budget")   # generic-ish conflict
+    # RR57-39: the full repo build here was never driven (its own
+    # comment admitted the shape) — budget2 below is the fixture.
     cfg = _config(tmp_path)
     cfg.budget.model_calls = 0
     # a NON-list conflict so the model path is reached: reuse
@@ -522,7 +528,7 @@ def test_the_obligations_digest_rides_the_cache():
 
     orch = _StubOrch()
 
-    def unit_with(obls):
+    def unit_with():   # RR57-39: the obls param was inert
         return SimpleNamespace(
             unit_id="u1", path="p",
             base=SimpleNamespace(text="b"),
@@ -534,15 +540,15 @@ def test_the_obligations_digest_rides_the_cache():
         obligations=[SimpleNamespace(kind="symbol_survival",
                                      symbol="f")]))
     orch._history_snapshots = {"u1": snap}
-    d1 = orch._unit_obligations_digest(unit_with(None))
-    d2 = orch._unit_obligations_digest(unit_with(None))
+    d1 = orch._unit_obligations_digest(unit_with())
+    d2 = orch._unit_obligations_digest(unit_with())
     assert d1 == d2                        # identical results
     # a changed obligation set -> the digest changes (content-derived)
     snap2 = SimpleNamespace(future_obligations=SimpleNamespace(
         obligations=[SimpleNamespace(kind="import",
                                      symbol="g")]))
     orch._history_snapshots = {"u1": snap2}
-    d3 = orch._unit_obligations_digest(unit_with(None))
+    d3 = orch._unit_obligations_digest(unit_with())
     assert d3 != d1
     # RR38-71: no cache object, no hit/miss stats — the digest is
     # computed unconditionally (the retired cache's key was

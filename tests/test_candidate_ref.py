@@ -45,7 +45,7 @@ class FailingClient:
             {"resolved_text": "    x\n<<<<<<< still\n"}))
 
 
-def _config(repo: Path) -> Config:
+def _config() -> Config:
     cfg = Config()
     cfg.model.model = "fake"
     cfg.tests.required = True
@@ -87,10 +87,10 @@ def test_candidate_success_retains_branch_and_never_touches_source(
     main_before = _branch_oid(repo, "main")
 
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged_block)])
+        _config().model, client=CyclingClient([_payload(merged_block)])
     )
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
 
     assert report.would_succeed, report.summary()
     # THE contract: source untouched.
@@ -140,9 +140,9 @@ def test_candidate_escalation_deletes_candidate_and_never_touches_source(
     repo = py_repo_before_rebase["repo"]
     feat_before = _branch_oid(repo, "feat")
 
-    engine = ResolutionEngine(_config(repo).model, client=FailingClient())
+    engine = ResolutionEngine(_config().model, client=FailingClient())
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
 
     assert report.escalated
     assert _branch_oid(repo, "feat") == feat_before
@@ -162,10 +162,10 @@ def test_candidate_summary_prints_expected_oid_cas(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged_block = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged_block)])
+        _config().model, client=CyclingClient([_payload(merged_block)])
     )
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert report.would_succeed
     line = next(
         ln for ln in report.summary().splitlines() if "update-ref" in ln)
@@ -179,10 +179,10 @@ def test_candidates_dir_layout(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged_block = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged_block)])
+        _config().model, client=CyclingClient([_payload(merged_block)])
     )
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     state_path = Path(report.state_path)
     assert CANDIDATES_DIR in str(state_path)
     assert state_path.is_relative_to(repo if isinstance(repo, Path) else Path(repo))
@@ -199,10 +199,10 @@ def _successful_candidate(repo, merged_block):
     """Run a candidate to success; return (report, feat_before)."""
     feat_before = _branch_oid(repo, "feat")
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged_block)])
+        _config().model, client=CyclingClient([_payload(merged_block)])
     )
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert report.would_succeed, report.summary()
     return report, feat_before
 
@@ -352,17 +352,16 @@ def test_reuse_returns_retained_candidate_without_rerunning(
             calls["n"] += 1
             return LLMResponse(text=_payload(merged))
 
-    from capybase.adapters.llm_openai import LLMResponse as _R
 
-    engine = ResolutionEngine(_config(repo).model, client=CountingClient())
+    engine = ResolutionEngine(_config().model, client=CountingClient())
     first = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert first.would_succeed
     assert calls["n"] > 0
     feat_before = _branch_oid(repo, "feat")
 
     second = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert second.reused  # RR46-34: the subsumed `or` arm deleted
     assert second.candidate_oid == first.candidate_oid
     assert second.llm_calls == 0
@@ -379,13 +378,13 @@ def test_fresh_flag_reruns_despite_matching_candidate(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     first = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert first.would_succeed and not first.reused
 
     second = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine, reuse=False)
+        _config(), repo, "main", resolution_engine=engine, reuse=False)
     assert not second.reused and second.would_succeed
     assert second.session_id != first.session_id
 
@@ -398,9 +397,9 @@ def test_toolchain_mismatch_blocks_reuse(py_repo_before_rebase, monkeypatch):
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     first = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert first.would_succeed
 
     # Simulate a changed environment (a compiler appeared/disappeared).
@@ -413,7 +412,7 @@ def test_toolchain_mismatch_blocks_reuse(py_repo_before_rebase, monkeypatch):
 
     monkeypatch.setattr(cref, "_toolchain_fingerprint", _changed)
     second = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert not second.reused and second.would_succeed
 
 
@@ -424,9 +423,9 @@ def test_interrupted_state_is_never_reused(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     first = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     # Corrupt the retained state into an interrupted shape.
     sp = Path(first.state_path)
     state = json.loads(sp.read_text())
@@ -434,7 +433,7 @@ def test_interrupted_state_is_never_reused(py_repo_before_rebase):
     sp.write_text(json.dumps(state))
 
     second = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert not second.reused and second.would_succeed
 
 
@@ -442,9 +441,9 @@ def test_state_records_transitions(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     state = json.loads(Path(report.state_path).read_text())
     names = [t["name"] for t in state["transitions"]]
     assert names == ["snapshot", "completed"]
@@ -503,9 +502,9 @@ def test_promote_refuses_tier_b_without_approve(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert report.would_succeed
     assert report.policy_tier == "B", report.policy_reasons
 
@@ -564,9 +563,9 @@ def test_publish_lease_pushes_and_local_source_untouched(
     repo, bare = _repo_with_remote(py_repo_before_rebase, tmp_path)
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert report.would_succeed
     feat_before = _branch_oid(repo, "feat")
 
@@ -586,9 +585,9 @@ def test_publish_lease_refuses_when_remote_moved(
     repo, bare = _repo_with_remote(py_repo_before_rebase, tmp_path)
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert report.would_succeed
 
     # The remote MOVED after the snapshot (someone else pushed).
@@ -612,9 +611,9 @@ def test_publish_tier_b_refuses_without_approve(py_repo_before_rebase, tmp_path)
     repo, bare = _repo_with_remote(py_repo_before_rebase, tmp_path)
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     report = run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     assert report.would_succeed and report.policy_tier == "B"
 
     from capybase.candidate_ref import publish_candidate
@@ -629,9 +628,9 @@ def test_publish_dry_run_transfers_nothing(py_repo_before_rebase, tmp_path):
     repo, bare = _repo_with_remote(py_repo_before_rebase, tmp_path)
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
     run_candidate_rebase(
-        _config(repo), repo, "main", resolution_engine=engine)
+        _config(), repo, "main", resolution_engine=engine)
     remote_before = _remote_ref_oid(bare)
 
     from capybase.candidate_ref import publish_candidate
@@ -653,7 +652,7 @@ def test_rr16_24_interrupted_run_writes_a_state_file(py_repo_before_rebase,
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
     engine = ResolutionEngine(
-        _config(repo).model, client=CyclingClient([_payload(merged)]))
+        _config().model, client=CyclingClient([_payload(merged)]))
 
     def _boom(self, *a, **k):
         raise KeyboardInterrupt("simulated interrupt")
@@ -661,7 +660,7 @@ def test_rr16_24_interrupted_run_writes_a_state_file(py_repo_before_rebase,
     monkeypatch.setattr(Orchestrator, "rebase", _boom)
     try:
         run_candidate_rebase(
-            _config(repo), repo, "main", resolution_engine=engine)
+            _config(), repo, "main", resolution_engine=engine)
     except KeyboardInterrupt:
         pass
     # the retained candidates dir: every candidate dir carries a state

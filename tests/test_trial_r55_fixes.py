@@ -188,7 +188,6 @@ def test_diff_overlay_paths_shapes(tmp_path):
 # repaired at their unique adjacent-context site (zenodo-0090's kwarg)
 # ---------------------------------------------------------------------------
 
-import pytest  # noqa: E402
 
 from capybase.orchestrator import Orchestrator  # noqa: E402
 
@@ -358,7 +357,7 @@ def test_repair_helper_shapes():
 from capybase.conflict_model import (  # noqa: E402
     ConflictSide, ConflictUnit, VerificationResult)
 from capybase.orchestrator import (  # noqa: E402
-    Orchestrator, _true_stage_sides as _real_true_stage_sides)
+    Orchestrator)
 
 _MERGE_SIDES_BASE = "\n".join(f"line{i} = {i}" for i in range(20)) + "\n"
 # >= 5 changed lines per side (the gate's both-rewrite shape floor)

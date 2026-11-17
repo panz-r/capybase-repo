@@ -600,8 +600,11 @@ def test_preservation_coverage_nothing_added_is_1():
 # ---------------------------------------------------------------------------
 
 
-def _coverage_unit(resolved, *, replayed=None):
-    """A unit where the replayed side adds 2 functions and the candidate may drop them."""
+def _coverage_unit(*, replayed=None):
+    """A unit where the replayed side adds 2 functions and the candidate may drop them.
+
+    RR57-48: the inert ``resolved`` param is gone — the unit's shape
+    never read it (the candidate carries the resolved text)."""
     base = "def main():\n    return 1\n"
     rep = replayed or "def main():\n    return 1\n\ndef keep():\n    return 2\n\ndef drop():\n    return 3\n"
     from capybase.conflict_model import ConflictSide, ConflictUnit
@@ -621,7 +624,7 @@ def _coverage_result(resolved, *, floor=0.5, replayed=None):
     from capybase.conflict_model import CandidateResolution
 
     ctx = VerificationContext(
-        unit=_coverage_unit(resolved, replayed=replayed),
+        unit=_coverage_unit(replayed=replayed),
         candidate=CandidateResolution(
             candidate_id="c", unit_id="u", model_name="m", prompt_version="v",
             resolved_text=resolved,

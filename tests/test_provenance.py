@@ -74,7 +74,6 @@ def test_provenance_values_match_spec():
         "deterministic_decldef_alignment",
         "deterministic_parameter_coherence",
         "deterministic_include_local_dedup",
-        "deterministic_use_dedup",
         "deterministic_source_current_only",
         "deterministic_source_replayed_only",
         "deterministic_source_current_only_stage",
@@ -86,8 +85,6 @@ def test_provenance_values_match_spec():
         "deterministic_source_current_only_fallback",
         "deterministic_source_replayed_only_fallback",
         "deterministic_storage_class_relocation",
-        "deterministic_exact",
-        "deterministic_exact_reuse",
         "deterministic_near_one_sided",
         "deterministic_wholesale_floor_current",
         "deterministic_wholesale_floor_replayed",
@@ -400,13 +397,15 @@ def test_rr26_06_production_tags_and_none_symmetry():
         PROVENANCE_LABELS, PROVENANCE_VALUES, is_valid,
         provenance_label)
 
+    # RR57-39: deterministic_exact/deterministic_exact_reuse left
+    # with the dead values (no producer in src/; the fixtures migrated
+    # to exact_history_reuse)
     for tag in (
             "deterministic_source_current_only_fallback",
             "deterministic_source_replayed_only_fallback",
             "deterministic_storage_class_relocation",
-            "deterministic_exact",
-            "deterministic_exact_reuse",
-            "deterministic_near_one_sided"):
+            "deterministic_near_one_sided",
+            "exact_history_reuse"):
         assert tag in PROVENANCE_VALUES
         assert tag in PROVENANCE_LABELS
         assert is_valid(tag)

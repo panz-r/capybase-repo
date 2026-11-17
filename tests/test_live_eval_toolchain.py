@@ -732,12 +732,11 @@ class TestUnverifiedGuDoor:
     GATE_UNAVAILABLE. GU stays sub-threshold and when the relabel is
     off."""
 
-    def _row(self, sim, marker_free=True, relabel=True):
-        r = _M.CaseResult(id="x", language="rust", dataset="d",
-                          escalated=True, matches_oracle=sim,
-                          marker_free=marker_free, oracle_builds=False)
-        import types
-        return r
+    def _row(self, sim, marker_free=True):
+        # RR57-39: the relabel param was inert, the types import dead
+        return _M.CaseResult(id="x", language="rust", dataset="d",
+                             escalated=True, matches_oracle=sim,
+                             marker_free=marker_free, oracle_builds=False)
 
     def test_high_sim_marker_free_reads_unverified(self, monkeypatch):
         monkeypatch.setattr(_M, "_UNVERIFIED_RELABEL", True)

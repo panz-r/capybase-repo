@@ -665,12 +665,13 @@ def test_split_points_inside_open_construct_are_dropped():
     pts2 = _side_entity_split_points(side2, "c")
     assert all(p not in (1, 2) for p in pts2), pts2
     # g's line (4) IS a safe boundary: prefix closed f's brace.
-    assert 4 in pts2 or pts2 == [], pts2
+    assert 4 in pts2, pts2   # RR57-39: the or-[] disjunct let a
+    #                            totally broken scanner pass
 
     # String literals must not count toward depth.
     side3 = 'char *s = "}{";\nint x = 1;\nint y = 2;\n'
     pts3 = _side_entity_split_points(side3, "c")
-    assert 1 in pts3 or pts3 == [], pts3
+    assert 1 in pts3, pts3   # RR57-39: same disjunct cure
 
 
 def test_split_declines_when_no_structure_side_is_continuation():
@@ -881,7 +882,7 @@ def test_fu_rr_f05_lopsided_giant_splits_at_statements():
     # the structured side's content survives across the chunks
     joined = "\n".join(s.current.text for s in subs)
     assert "void giant(void) {" in joined
-    assert "v_0 = 0;" in joined and f"v_89 = 89;" in joined
+    assert "v_0 = 0;" in joined and "v_89 = 89;" in joined
 
 
 def test_fu_rr_f05_both_sided_statement_giants_stay_whole():
@@ -949,9 +950,12 @@ def test_fu_rr_f05_review_mirror_giant_splits():
     assert "void giant(void) {" in joined
     assert "r_0 = 0;" in joined and "r_89 = 89;" in joined
     # the broadcast side is empty across the chunks (the padded-empty
-    # doctrine) and every chunk still carries replayed content
+    # doctrine) and every chunk still carries replayed content —
+    # RR57-39: BOTH halves asserted (the empty-current side was
+    # never checked)
     for s in subs:
         assert (s.replayed.text or "").strip()
+        assert not (s.current.text or "").strip()
     spans = sorted(s.marker_span for s in subs)
     assert spans[0][0] == span[0] and spans[-1][1] == span[1]
 

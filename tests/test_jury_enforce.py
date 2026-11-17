@@ -13,7 +13,6 @@ needed for binding/hash validation, the test uses
 hashes + source-comment provenance resolve.
 """
 
-from __future__ import annotations
 
 import pytest
 
@@ -26,8 +25,8 @@ from capybase.jury_enforce import (
     HumanReviewOutcome, aggregate, canonical_record_hash,
     counterexample_to_failure,
 )
-from capybase.jury_evidence import build_evidence_packet, EvidenceItem, EvidencePacket
-from capybase.shadow_jury import JurorVerdict, VERDICTS
+from capybase.jury_evidence import build_evidence_packet
+from capybase.shadow_jury import JurorVerdict
 
 
 # ---------------------------------------------------------------------------
@@ -266,7 +265,6 @@ class TestFailClosed:
         ctx = _ctx(ledger=ledger)
         router = EnforcementRouter()
         # Monkeypatch the chair to emit a bogus route.
-        from capybase.shadow_jury import RoutingDecision
         original = router.chair.route
         def _bogus(*a, **kw):
             d = original(*a, **kw)

@@ -25,11 +25,11 @@ from capybase.upstream_check import (
     verify_upstream_report,
 )
 
+# RR57-93 LAW-MOVED: marker + evolution parse on the SAME line.
 STRONG_PROOF = (
-    "proven evolution: foo -> bar "
-    "(attributed edit + 7 migrated sites)",
-    "the new form subsumes the effect: bar(a) covers every call "
-    "foo(a) served")
+    "proven evolution: foo -> bar (attributed edit + 7 migrated "
+    "sites); the new form subsumes the effect: bar(a) covers every "
+    "call foo(a) served",)
 WEAK_PROOF = ("failed to locate the old form anywhere in the "
               "target",)
 

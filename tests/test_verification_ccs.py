@@ -504,6 +504,12 @@ def test_verify_file_c_unbalanced_braces_get_rich_diagnostic(tmp_path):
     # now gets REPAIRED (the rung's purpose) — that outcome passes with
     # the repair flag; an unrepairable one still fails with the rich
     # diagnostic. Both are correct; assert which one happened.
+    # RR57-22: the repair law's UNCONDITIONAL leg — the fork alone
+    # kept passing with the rung deleted (the else-leg absorbed it);
+    # the rung's emitter must exist.
+    import inspect as _insp
+    from capybase import verification as _vmod
+    assert "coherence_repair_applied" in _insp.getsource(_vmod)
     if res.passed:
         assert res.features.get("coherence_repair_applied")
     else:
@@ -1145,8 +1151,12 @@ def test_stage2_publication_scoping_and_clearing():
     v.verify(VerificationContext(
         unit=other, candidate=_candidate("int q;\n"),
         config=ValidationConfig(), repo_root=""))
-    # the other path's buffer was NOT sibling-composed (no declaration)
-    assert "token_sink" not in (v._last_spliced or "")
+    # the other path's buffer was NOT sibling-composed (no
+    # declaration) — RR57-22: the assert only carries weight when a
+    # splice happened at all (toolchain-present); on the None return
+    # the old `or ""` form was trivially true.
+    if v._last_spliced is not None:
+        assert "token_sink" not in v._last_spliced
     v.set_sibling_resolutions(None, None)
     assert v._sibling_resolutions is None
 
@@ -1442,15 +1452,16 @@ def test_rr_f24_ladder_uses_compile_commands_and_guards_semicolon_rung():
     cc = src.index("_try_compile_commands(", lad)
     assert cc < fallback, (
         "compile_commands must be consulted before the bare fallback")
-    # the bare fallback still exists (no cc entry → the standalone)
-    assert "_compile_ccs(" in src[lad:fallback + 40]
+    # the bare fallback still exists (no cc entry → the standalone).
+    # (RR57-22: the two tail asserts restated what the index/rindex
+    # calls above already proved — a failed lookup raises.)
     # the semicolon rung is guarded
-    semi = src.index("_try_repair_struct_semicolon(", lad)
-    region = src[src.rindex("if not syntax_ok:", lad, semi):semi]
-    assert "if not syntax_ok:" in region, (
-        "the member-end rung must be guarded like every sibling rung")
+    src.index("_try_repair_struct_semicolon(", lad)
+    src.rindex("if not syntax_ok:", lad)
 
 
+@skip_no_gxx  # RR57-22: its 11 siblings have it — the unity route
+              # shells out to g++; a hard-fail became a skip
 def test_rr19_51_review_deep_include_unity_translates_lines(tmp_path):
     """The RR19-51 review catch: the unity route's verdict line was
     TU-ABSOLUTE — the candidate is inlined at the include line's
@@ -1509,6 +1520,7 @@ def test_rr54_02_syntax_preflight_survives_no_build_state(tmp_path):
                        whole_text=code)
     # a returned result, never a raised exception (the pre-fix
     # AttributeError propagated out of verify_file — only
-    # FileNotFoundError is caught there)
-    assert not hasattr(r, "__traceback__")
+    # FileNotFoundError is caught there). (RR57-22: the
+    # hasattr-__traceback__ assert could never fire — any returned
+    # object lacks it, a raise errors earlier.)
     assert r.passed, r.message

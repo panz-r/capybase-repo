@@ -37,7 +37,15 @@ class EmbeddingsNotSupportedError(RuntimeError):
 
 
 class EmbeddingsClient(Protocol):
-    """Minimal contract: embed one or more texts into equal-length vectors."""
+    """Minimal contract: embed one or more texts into equal-length vectors.
+
+    RR57-92: ``model`` names the embedding SPACE — the vector cache
+    keys it (RR38-47's stale-vector law). A wrapper that ducks it away
+    keys ``""`` and a model swap serves the old space forever; carry
+    the field (the config's model at construction).
+    """
+
+    model: str
 
     def embed(self, texts: str | list[str]) -> list[list[float]]: ...
 
@@ -58,6 +66,10 @@ class OpenAIEmbeddingsClient:
     def __init__(self, config: ModelConfig, *, timeout: float = 30.0) -> None:
         self.config = config
         self.timeout = timeout
+        # RR57-92: the Protocol's model field — the cache keys the
+        # embedding space through the CLIENT, not a config chain a
+        # wrapper client doesn't carry.
+        self.model = config.model
 
     def embed(self, texts: str | list[str]) -> list[list[float]]:
         inputs = [texts] if isinstance(texts, str) else list(texts)

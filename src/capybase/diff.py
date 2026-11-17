@@ -39,12 +39,16 @@ Algorithm (per raygard's reconstruction of git's xdiffhistogram):
    descending order so only one survives per pile).
 4. Recurse on the prefix (before the first matched pair) and the suffix (after
    the last), skipping the matched run.
-5. **Refine the gaps**: between the histogram anchors, run a standard LCS pass
-   (difflib on the sub-region) to catch matches the anchoring
-   didn't surface. This is the standard hybrid git itself uses — histogram for
-   anchoring, Myers/LCS for gap refinement. The anchors *change which
-   sub-regions the refinement sees*, so the final opcodes differ from a pure
-   difflib diff.
+
+There is NO gap-refinement step, and none is needed (RR57-68): the
+patience LIS runs over the FULL candidate cross-product (step 2 admits
+every shareable pair), so its result is already a maximal common
+subsequence — a ``_refine_gaps`` pass over the unmatched gaps lived
+here for years claiming to be "the histogram+Myers hybrid git itself
+uses" while calling no difflib at all (its gap LCS recursed into this
+same anchoring) and adding ZERO pairs (probed across the corpus); the
+story was retracted twice and is now deleted with the code that
+carried it.
 
 All functions are pure. No I/O, no globals. The matcher memoizes its result on
 construction.
@@ -253,7 +257,9 @@ class HistogramMatcher:
         if self._matches is None:
             if _HAS_C:
                 raw = _c.histogram_match(self._a, self._b)
-                # The C path already includes gap refinement; sort for stability.
+                # The C path mirrors this same anchoring (its internal
+                # gap refinement is the same no-op — RR57-68); sort
+                # for stability.
                 self._matches = sorted(raw) if raw else []
             else:
                 self._matches = _histogram_diff(self._a, self._b)
@@ -321,11 +327,10 @@ def _histogram_diff(a: list, b: list) -> list[tuple[int, int]]:
     if not candidates:
         return []
     matches = _patience_lis(candidates)
-    # Refine gaps: the anchors leave unmatched runs. Fill with a standard LCS
-    # (difflib on each sublist) so the matching is maximal. This is the
-    # histogram+Myers hybrid — the anchors change which sub-regions difflib
-    # sees, producing different (better) opcodes than pure-Myers difflib.
-    matches = _refine_gaps(a, b, matches)
+    # RR57-68: no gap refinement — the LIS ran over the FULL candidate
+    # cross-product above, so it already IS the maximal common
+    # subsequence (the deleted _refine_gaps pass added 0 pairs and its
+    # "histogram+Myers hybrid" story described code that never ran).
     return matches
 
 
@@ -368,53 +373,6 @@ def _patience_lis(
         k = pred[k]
     result.reverse()
     return result
-
-
-def _refine_gaps(
-    a: list, b: list, matches: list[tuple[int, int]],
-) -> list[tuple[int, int]]:
-    """Fill unmatched gaps between histogram anchors with LCS matches.
-
-    The histogram anchors split a×b into regions: a prefix (0,0)→first match,
-    gaps between consecutive matches, and a suffix after the last. Within each
-    gap there may be common elements the rare-element anchoring skipped (it
-    anchors on ONE element per recursion, not all). A standard LCS pass
-    (difflib) on each gap's sublist catches them.
-
-    This is the hybrid git uses: histogram selects high-confidence anchors,
-    Myers/LCS refines the remainder. The anchors change which sub-regions
-    difflib sees, so the result differs from a pure difflib diff of the whole.
-    """
-    all_matches: list[tuple[int, int]] = []
-    prev_a = prev_b = 0
-    for ai, bj in matches:
-        if ai > prev_a and bj > prev_b:
-            # Gap region: a[prev_a:ai] vs b[prev_b:bj]. Run LCS on the sublist.
-            gap = _lcs_pairs(a[prev_a:ai], b[prev_b:bj])
-            all_matches.extend((prev_a + ga, prev_b + gb) for ga, gb in gap)
-        all_matches.append((ai, bj))
-        prev_a, prev_b = ai + 1, bj + 1
-    # Trailing suffix.
-    if prev_a < len(a) and prev_b < len(b):
-        gap = _lcs_pairs(a[prev_a:], b[prev_b:])
-        all_matches.extend((prev_a + ga, prev_b + gb) for ga, gb in gap)
-    all_matches.sort()
-    return all_matches
-
-
-def _lcs_pairs(a: list, b: list) -> list[tuple[int, int]]:
-    """LCS matching pairs of two sublists (gap refinement, pure-Python path).
-
-    Used only on the small gap regions between histogram anchors (typically a
-    handful of lines). Uses the same histogram matching recursively — no difflib.
-    The anchors have already resolved the ambiguity; this catches the remaining
-    common elements within each gap.
-    """
-    if not a or not b:
-        return []
-    if _HAS_C:
-        return _c.histogram_match(a, b)
-    return _histogram_diff(a, b)
 
 
 # ---------------------------------------------------------------------------

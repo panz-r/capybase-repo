@@ -683,7 +683,7 @@ def test_r39_rf_fstring_interpolation_preserved():
     the immediate preceding char is ``f`` (taken as a lone ``f`` prefix whose
     char-before is ``r``, an identifier → rejected). Now recognizes the 2-char
     ``rf``/``fr`` prefix so interpolation symbols survive."""
-    from capybase.adapters.structural import referenced_symbols, _blank_text_strings
+    from capybase.adapters.structural import referenced_symbols
     # rf"..." interpolation must survive.
     refs = referenced_symbols('x = rf"val {important_sym}"', "python")
     assert "important_sym" in refs, f"rf-string interpolation lost; got {refs}"

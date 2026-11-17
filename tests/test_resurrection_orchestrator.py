@@ -12,7 +12,6 @@ dedicated scan is needed.
 
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -37,7 +36,6 @@ def _make_resurrection_repo(repo: Path) -> dict:
     (repo / "app.py").write_text(base)
     git(repo, "add", "app.py")
     git(repo, "commit", "-q", "-m", "base")
-    base_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
 
     git(repo, "branch", "feat")  # keep base reachable for merge-base
     (repo / "app.py").write_text("def useful():\n    return 1\n\n")
@@ -62,8 +60,12 @@ def _make_resurrection_repo(repo: Path) -> dict:
     git(repo, "commit", "-q", "-m", "result: resurrects dead()")
     result_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
 
+    # RR57-84: the key once said "base_oid" while carrying the
+    # REPLAYED-branch head (start_oid) — a name/payload inversion at
+    # the fixture's own seam; renamed to what it is.
     return {
-        "base_oid": start_oid, "onto_oid": main_oid, "result_oid": result_oid,
+        "start_oid": start_oid, "onto_oid": main_oid,
+        "result_oid": result_oid,
     }
 
 
@@ -76,14 +78,15 @@ def _orch(repo: Path, *, policy: str = "stop") -> Orchestrator:
     return orch
 
 
-def test_resurrection_scan_finds_the_resurrection():
-    with tempfile.TemporaryDirectory() as d:
+def test_resurrection_scan_finds_the_resurrection(tmp_path):
+    # RR57-84: anchored under tmp_path (RR46-34's discipline)
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
         orch = _orch(repo)
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"],
+            start_oid=ctx["start_oid"],
             onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"],
             backup_ref="capybase/backup/x",
@@ -96,18 +99,19 @@ def test_resurrection_scan_finds_the_resurrection():
         assert any("delete dead()" in f.deleting_commit for f in findings)
 
 
-def test_stop_policy_escalates_and_writes_bundle():
-    with tempfile.TemporaryDirectory() as d:
+def test_stop_policy_escalates_and_writes_bundle(tmp_path):
+    # RR57-84: anchored under tmp_path (RR46-34's discipline)
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
         orch = _orch(repo, policy="stop")
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         result = orch._handle_resurrections(
-            findings, start_oid=ctx["base_oid"], backup_ref="capybase/backup/x"
+            findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
         )
         assert result.escalated
         assert "resurrection" in (result.reason or "")
@@ -120,18 +124,19 @@ def test_stop_policy_escalates_and_writes_bundle():
         assert "delete dead()" in text
 
 
-def test_warn_policy_does_not_escalate():
-    with tempfile.TemporaryDirectory() as d:
+def test_warn_policy_does_not_escalate(tmp_path):
+    # RR57-84: anchored under tmp_path (RR46-34's discipline)
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
         orch = _orch(repo, policy="warn")
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         result = orch._handle_resurrections(
-            findings, start_oid=ctx["base_oid"], backup_ref="capybase/backup/x"
+            findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
         )
         assert not result.escalated  # warn continues
         # Bundle still written for post-hoc review.
@@ -139,8 +144,9 @@ def test_warn_policy_does_not_escalate():
         assert bundle.exists()
 
 
-def test_scan_disabled_when_feature_off():
-    with tempfile.TemporaryDirectory() as d:
+def test_scan_disabled_when_feature_off(tmp_path):
+    # RR57-84: anchored under tmp_path (RR46-34's discipline)
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
@@ -148,20 +154,20 @@ def test_scan_disabled_when_feature_off():
         cfg.validation.enable_resurrection_detection = False
         orch = Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         assert findings == []
 
 
-def test_lockfiles_are_exempt_from_resurrection_scanning():
+def test_lockfiles_are_exempt_from_resurrection_scanning(tmp_path):
     """Cargo.lock/go.sum 'resurrections' are dependency entries reappearing
     after a version bump — mechanical merge noise, not silently-undone code
     deletion (axum-0017: 103-marker Cargo.lock conflict SAFE_STOPped the
     rebase on 143 lines of version pins). The scan must not produce findings
     for a lockfile, while the SAME content shape in a code file still does.
     """
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         # Build the genuine-resurrection shape twice: as Cargo.lock
         # (exempt) and as app.py (flagged).
         for fname, expect_findings in (("Cargo.lock", False), ("app.py", True)):
@@ -215,23 +221,23 @@ def _emits(orch) -> list[tuple[str, dict]]:
     orch.journal.emit = _cap
     return events
 
-def test_resolved_file_provenance_downgrades_stop_to_warn():
+def test_resolved_file_provenance_downgrades_stop_to_warn(tmp_path):
     """A flagged path the session explicitly resolved and validated is an
     explicit merge choice, not a silent undo — stop downgrades to warn."""
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
         orch = _orch(repo, policy="stop")
         orch._resolved_validated_paths = {"app.py"}
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         assert findings
         events = _emits(orch)
         result = orch._handle_resurrections(
-            findings, start_oid=ctx["base_oid"], backup_ref="capybase/backup/x"
+            findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
         )
         assert not result.escalated
         downgrades = [e for e in events
@@ -240,42 +246,42 @@ def test_resolved_file_provenance_downgrades_stop_to_warn():
         assert "resolved-file provenance" in downgrades[0][1]["reason"]
 
 
-def test_untouched_file_keeps_hard_stop():
+def test_untouched_file_keeps_hard_stop(tmp_path):
     """Findings in files the session never resolved keep the hard stop —
     that is the truly silent restoration class."""
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
         orch = _orch(repo, policy="stop")
         # No _resolved_validated_paths: the session resolved nothing.
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         result = orch._handle_resurrections(
-            findings, start_oid=ctx["base_oid"], backup_ref="capybase/backup/x"
+            findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
         )
         assert result.escalated
         assert not [e for e in _emits(orch)
                     if e[0] == "resurrection_downgrade"]
 
 
-def test_partial_resolution_keeps_hard_stop():
+def test_partial_resolution_keeps_hard_stop(tmp_path):
     """ALL flagged paths must be resolved+validated — a finding in an
     untouched file blocks the downgrade even if others are covered."""
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _make_resurrection_repo(repo)
         orch = _orch(repo, policy="stop")
         orch._resolved_validated_paths = {"some/other/file.py"}
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         result = orch._handle_resurrections(
-            findings, start_oid=ctx["base_oid"], backup_ref="capybase/backup/x"
+            findings, start_oid=ctx["start_oid"], backup_ref="capybase/backup/x"
         )
         assert result.escalated
 
@@ -315,30 +321,32 @@ def _natural_shape_repo(repo: Path) -> dict:
     git(repo, "add", "app.py")
     git(repo, "commit", "-q", "-m", "result: silent resurrection")
     result_oid = git(repo, "rev-parse", "HEAD").stdout.strip()
-    return {"base_oid": start_oid, "onto_oid": main_oid,
+    # RR57-84: start_oid is the REPLAYED head, not the base (the
+    # name/payload inversion fixed at the sibling fixture too)
+    return {"start_oid": start_oid, "onto_oid": main_oid,
             "result_oid": result_oid}
 
 
-def test_rr_f32_natural_carried_resurrection_stops():
+def test_rr_f32_natural_carried_resurrection_stops(tmp_path):
     """RR-F-32's core: the replayed blob carries the dead code by
     definition (it forked before onto's cleanup), so the old full-blob
     coverage check read ~1.0 and downgraded EVERY genuine clean-merge
     resurrection to warn — the stop guard was dead for exactly the
     class it exists to catch. The downgrade arm is removed; the natural
     shape now escalates under the stop policy."""
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         ctx = _natural_shape_repo(repo)
         orch = _orch(repo, policy="stop")
         findings = orch._resurrection_scan(
-            start_oid=ctx["base_oid"], onto_oid=ctx["onto_oid"],
+            start_oid=ctx["start_oid"], onto_oid=ctx["onto_oid"],
             result_oid=ctx["result_oid"], backup_ref="capybase/backup/x",
         )
         assert findings, "the natural shape must still be flagged"
         events = _emits(orch)
         result = orch._handle_resurrections(
-            findings, start_oid=ctx["base_oid"],
+            findings, start_oid=ctx["start_oid"],
             backup_ref="capybase/backup/x")
         assert result.escalated, (
             "a carried-content resurrection is NOT replayed's explicit "
@@ -346,7 +354,7 @@ def test_rr_f32_natural_carried_resurrection_stops():
         assert not [e for e in events if e[0] == "resurrection_downgrade"]
 
 
-def test_rr_f32_replayed_authored_content_never_reaches_handler():
+def test_rr_f32_replayed_authored_content_never_reaches_handler(tmp_path):
     """The other side of the contract: when the replayed side EXPLICITLY
     carried the content as its own restructuring (dead() moved below
     useful() — difflib marks its lines as ADDED relative to base), the
@@ -355,7 +363,7 @@ def test_rr_f32_replayed_authored_content_never_reaches_handler():
     all. (This is why the handler-side added-lines re-check the report
     blueprint proposed would be dead code — the scan already owns the
     rule, per block.)"""
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=str(tmp_path)) as d:
         repo = Path(d)
         git(repo, "init", "-q", "-b", "main")
         base = ("def dead():\n    do_thing()\n    cleanup()\n\n\n"

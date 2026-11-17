@@ -13,8 +13,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from capybase.adapters.llm_openai import LLMResponse
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
@@ -33,15 +31,7 @@ class ResolvingClient:
              "self_reported_confidence": 0.9}))
 
 
-class FailingClient:
-    def complete(self, messages, *, model, temperature, max_tokens,
-                 json_mode):
-        raise AssertionError("the model must never be drawn by these gates")
-
-    calls = 0
-
-
-def _config(repo: Path, pre_continue: str) -> Config:
+def _config(pre_continue: str) -> Config:
     cfg = Config()
     cfg.model.model = "fake"
     cfg.tests.required = True
@@ -94,7 +84,7 @@ def test_no_new_regression_continues_with_degraded_evidence(
     and the journal shadows BOTH interpretations from the same run."""
     monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
     repo = _value_conflict_repo(tmp_path, "nnr")
-    cfg = _config(repo, _FAILING_SAME)
+    cfg = _config(_FAILING_SAME)
     client = ResolvingClient()
     report = run_candidate_rebase(
         cfg, repo, "main",
@@ -122,7 +112,7 @@ def test_candidate_regression_blocks_with_new_diagnostics(tmp_path, monkeypatch)
     cmd = ("sh -c \"grep -q KEEP flag.txt; rc=$?; "
            "[ $rc -ne 0 ] && echo 'error: candidate-only failure in "
            "flag.txt' >&2; exit $rc\"")
-    cfg = _config(repo, cmd)
+    cfg = _config(cmd)
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,
@@ -152,7 +142,7 @@ def test_kill_switch_restores_the_legacy_gate(tmp_path, monkeypatch):
     no causal event is journaled."""
     monkeypatch.setenv("CAPYBASE_CAUSAL_VALIDATION", "0")
     repo = _value_conflict_repo(tmp_path, "kill")
-    cfg = _config(repo, _FAILING_SAME)
+    cfg = _config(_FAILING_SAME)
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,
@@ -170,7 +160,7 @@ def test_baseline_cache_hits_on_the_second_call(tmp_path):
     the same tree never re-materializes the worktree; a different
     command misses."""
     repo = _value_conflict_repo(tmp_path, "cache")
-    cfg = _config(repo, "true")
+    cfg = _config("true")
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
     ev1, cached1 = orch._causal_baseline_evidence("pre_continue", "true", None)
     ev2, cached2 = orch._causal_baseline_evidence("pre_continue", "true", None)
@@ -222,7 +212,7 @@ def test_p30_no_new_regression_reachable_end_to_end(tmp_path, monkeypatch):
     git(repo, "checkout", "-q", "feat")
     cmd = ("sh -c \"grep -q KEEP flag.txt || "
            "{ echo 'error: PRE-EXISTING: flag gate is broken'; exit 1; }\"")
-    cfg = _config(repo, cmd)
+    cfg = _config(cmd)
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,
@@ -279,7 +269,7 @@ def test_p31_flaky_regression_downgrades_to_unknown(tmp_path, monkeypatch):
 
     monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
     repo = _value_conflict_repo(tmp_path, "p31-down")
-    cfg = _config(repo, "sh -c 'exit 1' # pytest")
+    cfg = _config("sh -c 'exit 1' # pytest")
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
 
     failed_run = NS(passed=False, returncode=1, timed_out=False,
@@ -329,7 +319,7 @@ def test_p31_reproduced_regression_confirms(tmp_path, monkeypatch):
     authority path arms."""
     monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
     repo = _value_conflict_repo(tmp_path, "p31-conf")
-    cfg = _config(repo, _cand_only_fail_cmd(pytest_word=True))
+    cfg = _config(_cand_only_fail_cmd(pytest_word=True))
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,
@@ -348,7 +338,7 @@ def test_p31_deterministic_validators_never_confirm_run(tmp_path,
     entirely — its failures are trusted on the first comparison."""
     monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
     repo = _value_conflict_repo(tmp_path, "p31-det")
-    cfg = _config(repo, _cand_only_fail_cmd(pytest_word=False))
+    cfg = _config(_cand_only_fail_cmd(pytest_word=False))
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,
@@ -374,7 +364,7 @@ def test_p52_cc_index_absolute_cmake_entries_repo_relative(tmp_path):
     import json as _json
 
     repo = _value_conflict_repo(tmp_path, "ccidx")
-    cfg = _config(repo, "true")
+    cfg = _config("true")
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
     resolved = str(orch.git.repo)                      # the resolved root
     build_dir = resolved + "/build"

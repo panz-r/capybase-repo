@@ -36,6 +36,7 @@ from capybase.conflict_model import (
     VerificationFailure,
     VerificationResult,
     VerificationWarning,
+    ESTIMATOR_CLASS,
     estimate_tokens,
 )
 from capybase.context_builder import (
@@ -21303,7 +21304,7 @@ attach_brief_advisory(prompt, _brief, _window)
         return cand
 
     def _try_decomposed_resolve(
-        self, unit, outcome, cand=None,
+        self, unit, cand=None,
     ) -> "CandidateResolution | None":
         """M12-6 (S30-46): THE DECOMPOSED RESOLVE — an oversized unit
         splits at its interior entity-components; each non-identical
@@ -21419,13 +21420,16 @@ attach_brief_advisory(prompt, _brief, _window)
         )
         return out
 
-    def _accept_decomposed_resolve(self, unit, outcome):
+    def _accept_decomposed_resolve(self, unit):
         """M12-6: the decomposed candidate's FULL accept machinery —
         verify + strictness + the accept records — shared by both
         oversized engagement sites (pre- and post-construction). The
-        whole-file gate at the file level remains the authority."""
+        whole-file gate at the file level remains the authority.
+        RR57-84: the outcome parameter is GONE — it was threaded to
+        _try_decomposed_resolve which never read it (the window's
+        hygiene seat)."""
         return self._accept_rescue_candidate(
-            unit, self._try_decomposed_resolve(unit, outcome),
+            unit, self._try_decomposed_resolve(unit),
             "decomposed_resolve",
             "oversized: decomposed into entity-components")
 
@@ -23679,7 +23683,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # The assembled candidate walks the FULL accept
                 # machinery; the whole-file gate stays the authority.
                 if (_dco := self._accept_decomposed_resolve(
-                        unit, outcome)) is not None:
+                        unit)) is not None:
                     return _dco
                 # S30-47: the delete-vs-rewrite shape's adjudication
                 # (the empty-current oversized units the decomposition
@@ -24041,7 +24045,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 # the whole-file gate at the file level
                                 # remains the acceptance authority.
                                 if (_dco := self._accept_decomposed_resolve(
-                                        unit, outcome)) is not None:
+                                        unit)) is not None:
                                     return _dco
                                 outcome.escalated = True
                                 outcome.retry_count = retry_count
@@ -25328,10 +25332,11 @@ attach_brief_advisory(prompt, _brief, _window)
             # UNPARSEABLE (failure_kind=parse_failed, empty text, coerced
             # needs_human=True) is the endpoint choking on the prompt — not a
             # considered refusal. The oversized arm must see it.
-            _refusal = (
-                "needs_human" in (cand.failure_kind or "")
-                or getattr(cand, "needs_human", False)
-            )
+            # RR57-69: the old `"needs_human" in failure_kind`
+            # substring conjunct was dead by construction — the
+            # failure_kind Literal forbids that value; the flag is the
+            # only live signal.
+            _refusal = bool(getattr(cand, "needs_human", False))
             _oversized_parse_fail = (
                 _empty_oversized and _tok_est >= 1500
                 and (cand.failure_kind or "") in ("parse_failed", "truncated")
@@ -26247,7 +26252,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                 )
             elif cand.failure_kind in (
-                "request_failed", "truncated", "parse_failed", "lsp_failed",
+                "request_failed", "truncated", "parse_failed",
             ):
                 # Technical/transport failures route on the retry_count budget
                 # (risk.py routes these failure kinds via retry_count < budget).
@@ -28402,14 +28407,19 @@ attach_brief_advisory(prompt, _brief, _window)
         size guard declines BEFORE the call when the arms cannot fit
         the window (``prompt_over_window`` with the estimates
         journaled — honest telemetry, no doomed HTTP round trip), and
-        the completion ask is capped to the window the prompt leaves
-        (the TRIAL-R41 fix-12 law). Each unit's merged region must be
+        the completion ask funds the guard's OWN completion estimate
+        within what the window leaves (RR57-16 — the old 2,048
+        default truncated exactly the merges the route exists for).
+        Each unit's merged region must be
         a genuine WEAVE (not either arm verbatim); the composed file
         must pass the SAME whole-file gauntlet the flip's other side
         passes. Returns the staging tuple ("model_merge",
         [(wf_unit, wf_cand)], merged_text) or None — every decline
         journals ``side_collapse_merge_declined`` with its reason and
-        the take stands unchanged."""
+        the take stands unchanged (RR57-02: the write→verify window
+        RESTORES the pre-gate worktree bytes on the verify_failed
+        decline and on any abort inside the window — the unverified
+        candidate never leaks past the gate)."""
         def _decline(reason: str, extra: "dict | None" = None):
             self.journal.emit(
                 "side_collapse_merge_declined",
@@ -28431,12 +28441,14 @@ attach_brief_advisory(prompt, _brief, _window)
             "into one correct region that preserves BOTH sides' "
             "changes. Output ONE fenced code block per region, in "
             "order, nothing else."]
-        arms_bytes = 0
+        arms_tok = 0
         for i, u in enumerate(units, 1):
             base_a = u.base.text or ""
             cur_a = u.current.text or ""
             rep_a = u.replayed.text or ""
-            arms_bytes += len(base_a) + len(cur_a) + len(rep_a)
+            arms_tok += (estimate_tokens(base_a)
+                         + estimate_tokens(cur_a)
+                         + estimate_tokens(rep_a))
             parts.append(
                 f"\n--- REGION {i} ({u.unit_id}) ---\n"
                 f"BASE (the region's common ancestor):\n"
@@ -28447,25 +28459,43 @@ attach_brief_advisory(prompt, _brief, _window)
         prompt = "\n".join(parts) + (
             f"\n\nOutput exactly {len(units)} fenced ```{lang} "
             "block(s), region 1 first.")
-        # the size guard: prompt + a doubled-arms completion must fit
-        # the engine's real window (chars//4 — the engine's own
-        # diagnostic estimator); a 256-token margin for drift
+        # the size guard: prompt + an arms-sized completion must fit
+        # the engine's real window; a 256-token margin for drift.
+        # RR57-15/RF-964: the ONE script-aware estimator — the old
+        # inline len//4 was ~4x UNDER for CJK arms and the guard
+        # passed exactly the doomed 400s it exists to stop; the
+        # estimator class is journaled so an estimate reads against
+        # the arithmetic that produced it. The completion estimate is
+        # a HALF-arms merge (arms tokens // 2), also script-aware.
         _mc = getattr(self.resolution_engine, "config", None)
         window = int(getattr(_mc, "context_window", 0) or 0) or 8192
-        prompt_tok = len(prompt) // 4
-        out_tok = max(256, arms_bytes // 2 + 64)
+        prompt_tok = estimate_tokens(prompt)
+        out_tok = max(256, arms_tok // 2 + 64)
         if prompt_tok + out_tok > window - 256:
             _decline("prompt_over_window", {
                 "units": len(units),
                 "prompt_tokens~": prompt_tok,
-                "output_tokens~": out_tok, "window": window})
+                "output_tokens~": out_tok, "window": window,
+                "estimator": ESTIMATOR_CLASS})
             return None
+        # RR57-16: the ask honors the guard's OWN completion estimate
+        # — the old min(model_max, window - prompt_tok) asked for the
+        # configured default (2,048) even when the guard had sized
+        # the completion at ~4.5k: the reply truncated below its
+        # estimated need, the final fence never closed, and the route
+        # died at block_count_mismatch AFTER the paid call. The ask
+        # is max(out_tok, model_max) capped by what the window leaves
+        # (the guard's margin law makes the cap ≥ out_tok whenever it
+        # passed, so no completion_over_cap leg is reachable here).
+        # max(out_tok, …) also neutralizes a NEGATIVE configured
+        # max_tokens (RR57-18: int(x) is truthy — `x or 2048` never
+        # caught it; the max floors the ask at the guarded estimate).
+        _model_max = int(getattr(_mc, "max_tokens", 0) or 0) or 2048
+        _ask = min(window - prompt_tok, max(out_tok, _model_max))
         try:
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=False,
-                max_tokens=max(256, min(
-                    int(getattr(_mc, "max_tokens", 0) or 2048) or 2048,
-                    window - prompt_tok)))
+                max_tokens=max(256, _ask))
             raw = resp.text if hasattr(resp, "text") else str(resp)
         except Exception as exc:  # noqa: BLE001 — fail-open
             _decline("model_call_failed",
@@ -28549,13 +28579,36 @@ attach_brief_advisory(prompt, _brief, _window)
         except Exception:  # noqa: BLE001 — fail-open: bad spans
             _decline("splice_failed")
             return None
+        # RR57-02: the write→verify window must never LEAK the
+        # unverified candidate — the verify_failed decline (and any
+        # exception aborting inside the window) RESTORES the pre-gate
+        # worktree bytes, making the arm's own law ("every decline
+        # keeps the take byte-identical") true on its most likely
+        # decline leg. The capture is DISK-truth (read what is there),
+        # not an assumption that the worktree holds `buffer`.
+        _pre_path = Path(str(self.git.repo)) / path
+        _pre_bytes = _pre_path.read_bytes() if _pre_path.exists() else None
+
+        def _restore_pre_gate() -> None:
+            if _pre_bytes is None:
+                if _pre_path.exists():
+                    _pre_path.unlink()
+            else:
+                self.git.write_worktree_file(path, _pre_bytes)
+
         self._write_worktree_only(path, merged, accepted=None)
-        val = self.verification.verify_file(
-            path, language, orig_for_verify, [],
-            repo_root=str(self.git.repo), whole_text=merged,
-            pristine_side_texts=[
-                t for t in sides.values() if t.strip()])
-        if not val.passed:
+        _passed = False
+        try:
+            val = self.verification.verify_file(
+                path, language, orig_for_verify, [],
+                repo_root=str(self.git.repo), whole_text=merged,
+                pristine_side_texts=[
+                    t for t in sides.values() if t.strip()])
+            _passed = bool(val.passed)
+        finally:
+            if not _passed:
+                _restore_pre_gate()
+        if not _passed:
             _decline("verify_failed", {
                 "failures": [
                     str(getattr(f, "message", "") or "")

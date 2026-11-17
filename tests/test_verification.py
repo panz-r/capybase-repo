@@ -169,7 +169,7 @@ def test_flags_drop_replayed_but_tweaked():
     preservation = [w for w in res.warnings if w.validator == "preservation_heuristic"]
     # The preservation validator may pass (advisory) but still produce the detail.
     # The both_sides_represented validator is the one that blocks.
-    assert any(w.validator == "both_sides_represented" for w in res.warnings)
+    # (RR57-22: the exact repeat of the assert above is gone.)
     assert res.features["dropped_a_side"] is True
     assert res.features["dropped_replayed_additions"] is True
     assert res.features["dropped_current_additions"] is False
@@ -829,11 +829,6 @@ def _smell_engine(severity="warning"):
     return VerificationEngine.default(cfg)
 
 
-def _py_unit():
-    return _unit(
-        "def f():\n    pass", "    return 1", "    return 2",
-        "def f():\n<<<<<<< H\n    return 1\n=======\n    return 2\n>>>>>>> b\n",
-    )
 
 
 def test_smell_detect_nan_comparison():

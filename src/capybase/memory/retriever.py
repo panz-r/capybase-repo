@@ -85,7 +85,8 @@ _STOPWORDS = frozenset(
         "on", "for", "with", "and", "or", "not", "if", "else", "elif", "while",
         "for", "try", "except", "finally", "with", "as", "pass", "break",
         "continue", "lambda", "yield", "global", "nonlocal", "assert", "del",
-        "raise", "True", "False", "None", "fn", "let", "mut", "pub", "impl",
+        # RR57-92: lowercase — the table sees lowercased tokens only
+        "raise", "true", "false", "none", "fn", "let", "mut", "pub", "impl",
         "struct", "enum", "trait", "mod", "use", "match", "where", "ref",
         "move", "const", "static", "type", "async", "await", "box", "dyn",
     }
@@ -433,8 +434,13 @@ class EmbeddingRetriever:
                 # RR38-47: the key folds the EMBEDDER's model — the
                 # cache is per-embedding-space; a model swap re-embeds
                 # instead of serving the old space forever.
-                _embed_model = getattr(
-                    getattr(self.client, "config", None), "model", "")
+                # RR57-92: the Protocol's model FIELD first (a
+                # wrapper client keys "" through the config chain —
+                # RR38-47's stale-vector threat, latent).
+                _embed_model = (
+                    getattr(self.client, "model", "")
+                    or getattr(
+                        getattr(self.client, "config", None), "model", ""))
                 keys = [
                     _example_key_str(e.example, model=_embed_model)
                     for e in accepted
@@ -768,7 +774,10 @@ class HybridRetriever:
                 continue
             total = lex_scores.get(key, 0.0) + emb_scores.get(key, 0.0)
             fused.append((total, ex))
-        fused.sort(key=lambda t: -t[0])
+        # RR57-92: the CONTENT key breaks fused ties — the set's
+        # iteration order rode PYTHONHASHSEED into which examples
+        # entered the k=3 prompt.
+        fused.sort(key=lambda t: (-t[0], _example_key(t[1])))
         return fused[:k]
 
     def retrieve(
@@ -884,7 +893,11 @@ class QualityFilteredRetriever:
         # pass the max_retries gate on session 1's count
         out: dict[tuple, int] = {}
         for exp in self.store.accepted():
-            out.setdefault(_identity_key(exp.example), exp.retry_count)
+            k = _identity_key(exp.example)
+            # RR57-92: full-identity collisions aggregate by MAX —
+            # first-wins keyed whichever session iterated first (the
+            # gate's count must be the identity's worst observation).
+            out[k] = max(out.get(k, exp.retry_count), exp.retry_count)
         return out
 
     def _filtered(

@@ -140,20 +140,29 @@ class SharedBuilderCore:
             for ne in _nes:
                 if not isinstance(ne, str):
                     continue
-                m = _re_ne.search(r"line\s+(\d+)", ne)
-                if m:
-                    try:
-                        return int(m.group(1))
-                    except ValueError:
-                        pass
+                # RR57-91: the COORDINATE arm first — a prose
+                # "line N" mention (a note, a quote, a hint) used to
+                # beat the compiler's own :N:M: coordinate in the
+                # same diagnostic.
                 m = _re_ne.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", ne)
                 if m:
                     try:
                         return int(m.group(1))
                     except ValueError:
                         pass
+                m = _re_ne.search(r"line\s+(\d+)", ne)
+                if m:
+                    try:
+                        return int(m.group(1))
+                    except ValueError:
+                        pass
         import re
-        m = re.search(r"line\s+(\d+)", msg)
+        # RR57-91: the COORDINATE arms outrank the prose arm — a
+        # message carrying both (probed: prose "line 41" beside a
+        # `:42:10:` coordinate) fed every consumer the WRONG line;
+        # one value feeds attribution, windowing, and the snippet
+        # (the shared-parse law makes them agree on the wrong line).
+        m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", msg)
         if m:
             try:
                 return int(m.group(1))
@@ -168,7 +177,7 @@ class SharedBuilderCore:
                 return int(m.group(1))
             except ValueError:
                 pass
-        m = re.search(r":(\d+):\d+:\s*(?:fatal\s+)?error", msg)
+        m = re.search(r"line\s+(\d+)", msg)
         if m:
             try:
                 return int(m.group(1))
@@ -432,6 +441,13 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         # an (possibly empty) dict, never None for the parseable class —
         # the caller distinguishes the unparseable decline (None) from the
         # malformed-ids decline ({}), exactly as the inlined code did.
+        # RR57-91: a replacement ECHOING the builder's own elision
+        # sentinel is a decline — the old guard knew the conflict
+        # markers but not its own scaffolding, and an echoed
+        # "... [lines N-M elided — unchanged] ..." spliced the
+        # sentinel into the merged bytes.
+        if any("elided — unchanged" in v for v in by_id.values()):
+            return None
         return by_id
 
     @staticmethod
@@ -468,8 +484,15 @@ Every shown region must appear exactly once; copy a region verbatim when it need
         for i, (s, e) in enumerate(regions, start=1):
             out_lines.extend(buf_lines[pos:s])
             if i in by_id:
-                out_lines.extend(
-                    _resolved_splice_lines(by_id[i], followed=True))
+                rep = _resolved_splice_lines(by_id[i], followed=True)
+                if "\r\n" in (composed_buffer or ""):
+                    # RR57-91 (the RR7-37 class): a CRLF buffer's
+                    # model-replaced regions shipped LF-only lines —
+                    # mixed EOL in one file. The buffer's convention
+                    # re-applies to the replacement's lines.
+                    rep = [ln if (ln.endswith("\r") or ln == "")
+                           else ln + "\r" for ln in rep]
+                out_lines.extend(rep)
             else:
                 out_lines.extend(buf_lines[s:e + 1])
             pos = e + 1
@@ -582,7 +605,7 @@ class ResolveContextBuilder:
             lo = max(0, start - self.context_lines)
             hi = min(len(lines) - 1, end + self.context_lines)
             lo = _clamp_low(lo, start, siblings)
-            hi = _clamp_high(hi, end, siblings, len(lines) - 1)
+            hi = _clamp_high(hi, end, siblings)
             primary_lines = lines[lo : hi + 1]
         else:
             primary_lines = lines
@@ -915,6 +938,10 @@ def _sanitize_subject(subject: str, max_len: int = 80) -> str:
     s = s.replace("\n", " ").replace("\r", " ")
     # Escape backticks so it can't break out of a code fence.
     s = s.replace("`", "\\`")
+    # RR57-91: the subject renders into a DOUBLE-QUOTED slot — the
+    # quote itself must escape or a crafted subject closes the slot
+    # and appends its own line to the prompt.
+    s = s.replace('"', '\\"')
     if len(s) > max_len:
         s = s[:max_len - 1] + "…"
     return s
@@ -1110,9 +1137,10 @@ def _clamp_low(lo: int, block_start: int, siblings: list[tuple[int, int]]) -> in
 
 
 def _clamp_high(
-    hi: int, block_end: int, siblings: list[tuple[int, int]], last_line: int
+    hi: int, block_end: int, siblings: list[tuple[int, int]]
 ) -> int:
-    """Lower ``hi`` so it doesn't enter a sibling block that starts just below."""
+    """Lower ``hi`` so it doesn't enter a sibling block that starts just below.
+    (RR57-84/91: the last_line parameter never fed an arm — dropped.)"""
     for s_start, s_end in siblings:
         if s_start > block_end and s_start <= hi:
             hi = min(hi, s_start - 1)

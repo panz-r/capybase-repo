@@ -1,7 +1,9 @@
 """Acceptance-strictness policy (#10): how boldly capybase auto-accepts a merge.
 
-A wrapper around :class:`capybase.risk.RiskEngine` that tightens the ``accept``
-decision per the configured :class:`PolicyMode`. The same candidate may be
+The acceptance-strictness policy that tightens the ``accept`` decision per
+the configured :class:`PolicyMode` — composed WITH the caller's
+:class:`capybase.risk.RiskEngine` by the orchestrator (RR57-39 truth-pass:
+this module wraps no engine; the policy sees only the accept branch). The same candidate may be
 accepted in interactive mode (a human is at the terminal) but escalated in
 unattended/CI mode (no human in the loop mid-step), with an explicit reason.
 
@@ -40,12 +42,14 @@ PolicyMode = Literal["interactive", "dry_run", "ci", "unattended"]
 
 @dataclass
 class StrictnessPolicy:
-    """Wraps a RiskEngine, tightening the accept branch per ``mode``.
+    """Tightens the accept branch per ``mode`` — the engine half lives
+    OUTSIDE (RR57-39 truth-pass: the orchestrator composes this policy
+    with its RiskEngine; this dataclass wraps no engine).
 
     Construct once from config; the orchestrator sets ``self.deterministic`` per
     candidate (whether a pre-LLM rule produced it) before calling
-    :meth:`should_accept`. Inert in interactive/dry_run mode (returns the wrapped
-    decision unchanged), so the default behavior is unaffected.
+    :meth:`should_accept`. Inert in interactive/dry_run mode (the accept
+    branch passes through unchanged), so the default behavior is unaffected.
     """
 
     mode: PolicyMode
@@ -58,9 +62,21 @@ class StrictnessPolicy:
         # construction, or one capitalized entry ("Hard") silently
         # disables the unattended escalation rung for every hard
         # conflict with no signal anywhere.
-        self.escalate_bands = tuple(
+        # RR57-39: normalized is not VALIDATED — a typo'd "hadr"
+        # silently never escalates (RR38-18's residual). The bands
+        # must spell the classifier's Band literal.
+        from typing import get_args as _get_args
+        from capybase.classifier import Band as _Band
+        _valid = set(_get_args(_Band))
+        bands = tuple(
             b.strip().lower() for b in self.escalate_bands
             if isinstance(b, str) and b.strip())
+        bad = [b for b in bands if b not in _valid]
+        if bad:
+            raise ValueError(
+                f"escalate_bands entries must be one of "
+                f"{sorted(_valid)}, got {bad}")
+        self.escalate_bands = bands
 
     @property
     def strict(self) -> bool:
@@ -107,8 +123,9 @@ class StrictnessPolicy:
     ) -> tuple[bool, str]:
         """Should an LLM-produced candidate be accepted under this mode?
 
-        The wrapped engine has already decided ``accept`` (this is only called on
-        the accept branch). In strict modes this may OVERRIDE to escalate.
+        The caller's engine has already decided ``accept`` (this is only
+        called on the accept branch). In strict modes this may OVERRIDE
+        to escalate.
         Returns ``(accept, reason)`` — ``reason`` is empty when accepted, the
         escalation rationale when overridden.
         """

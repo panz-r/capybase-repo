@@ -563,12 +563,14 @@ def test_from_dict_prefers_nested_when_both_present():
     assert p.max_tokens == 222
 
 
-def test_retrieval_section_independent_of_capability_validation():
-    """The retrieval section's embedding calibration survives even when the
-    capability section is invalid — independent invalidation means a bad
-    max_tokens doesn't discard a good retrieval calibration. (The whole-profile
-    loader rejects on ANY problem, but the SECTIONS validate independently,
-    so a future per-section loader can keep the good parts.)"""
+def test_retrieval_section_validates_on_its_own_knobs():
+    """RR57-10 retitle: the body pins the retrieval SECTION's own
+    validation — it carries no load-bearing knobs, so a well-formed
+    retrieval profile reports no problems. (The old name/docstring
+    claimed cross-section independence under an invalid capability
+    section — a property unreachable at today's whole-profile
+    loader, which rejects on ANY problem; the combined-load leg is
+    the future per-section loader's to add.)"""
     from capybase.calibration_profile import RetrievalProfile
     ret = RetrievalProfile(embedding_min_similarity=0.7,
                            embedding_calibration={"threshold": 0.7})

@@ -56,6 +56,8 @@ class _Git:
 
 class _FakeOrch:
     step = 1
+    # NOT dead: production's _step_merged_paths reaches it through
+    # self (an Attribute load — RR57-84's scan-class lesson)
     _step_merged_paths = Orchestrator._step_merged_paths
 
     def __init__(self, repo: Path) -> None:
@@ -351,7 +353,15 @@ def test_restore_plan_rescue_landing_fails_open_on_mismatch(tmp_path):
     orch.git = _RestoreGit(tmp_path, restore_ok=False)
     ok = orch._restore_plan_rescue_landing(
         {"src/vdbe.c": (b"markers", ["rec"])}, ["src/vdbe.c"])
-    assert ok is False          # the caller journals loudly, fails open
+    assert ok is False
+    # RR57-84: the "journals loudly" half was unasserted doctrine —
+    # pinned at the source grain: the failed restore is EMITTED
+    # (plan_rescue_restore carries restored:False), never silent.
+    import inspect
+    from capybase import orchestrator as _orch_src
+    _src = inspect.getsource(_orch_src)
+    assert '"plan_rescue_restore"' in _src
+    assert '"restored": _ok_restore' in _src
 
 
 def test_restore_plan_rescue_landing_without_snapshot_cleans_writes(tmp_path):
@@ -385,7 +395,6 @@ def test_rr5_29_micro_path_ambiguous_stem_declines(tmp_path):
     """The micro-repair seam: an ambiguous stem returns None (no
     wrong-file splice) under BOTH list orders; a unique stem keeps
     today's match."""
-    from capybase.orchestrator import Orchestrator
     f = Orchestrator._micro_path_for_stem   # unbound: uses no self state
     assert f(object(), ["src/parser.c", "include/parser.h"], "parser") is None
     assert f(object(), ["include/parser.h", "src/parser.c"], "parser") is None

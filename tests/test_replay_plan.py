@@ -20,11 +20,13 @@ from capybase.replay_plan import (
     verify_replay_plan,
 )
 
+# RR57-93 LAW-MOVED: the strong bar demands the marker AND the
+# evolution parse on the SAME line (a negated marker-line + a separate
+# parse-line used to pass the bar).
 STRONG_PROOF = (
-    "proven evolution: compute -> compute_fast "
-    "(attributed edit + 7 migrated sites)",
-    "the new form subsumes the effect: compute_fast(a) covers "
-    "every call compute(a) served")
+    "proven evolution: compute -> compute_fast (attributed edit + 7 "
+    "migrated sites); the new form subsumes the effect: "
+    "compute_fast(a) covers every call compute(a) served",)
 WEAK_PROOF = ("failed to locate the old form anywhere in the "
               "target",)
 

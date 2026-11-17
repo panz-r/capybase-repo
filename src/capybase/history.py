@@ -280,9 +280,12 @@ def _coarse_kind(node_type: str | None, signature: str | None) -> str:
             return "function"
         if sig.startswith("class "):
             return "class"
-        if sig.startswith(("fn ", "pub fn ", "async fn ")):
+        if sig.startswith((
+                "fn ", "pub fn ", "async fn ", "pub async fn ")):
             return "function"
-        if sig.startswith(("struct ", "enum ", "trait ")):
+        if sig.startswith((
+                "struct ", "pub struct ", "enum ", "pub enum ",
+                "trait ", "pub trait ")):
             return "class"
         if sig.startswith("impl "):
             return "impl"
@@ -504,7 +507,13 @@ class HistoryQueryService:
         if not name:
             return False, "none"
         haystack = f"{commit.subject} {commit.body_summary}".lower()
-        return (name.lower() in haystack, "heuristic")
+        # RR57-91: \b-bounded — the old substring test matched region
+        # "map" inside "hashmap" (recall without the boundary is a
+        # false-touch).
+        import re as _re_touch
+        return (bool(_re_touch.search(
+            r"\b" + _re_touch.escape(name.lower()) + r"\b", haystack)),
+            "heuristic")
 
     def _diff_touches_span(self, commit: ReplayCommit, key: RegionKey) -> bool | None:
         """Whether the future commit's diff for ``key.path`` overlaps the span.
@@ -985,7 +994,10 @@ def nonconflicting_commit_hunks(
     ]
     used = estimate_tokens(parts[0])
     for h in others:
-        section = f"@@ line {h['start']} @@\n" + "\n".join(h["lines"])
+        # RR57-91: the pipeline is 1-based — the hunk header rides
+        # start+1 (the old 0-based header pointed every consumer one
+        # line early).
+        section = f"@@ line {h['start'] + 1} @@\n" + "\n".join(h["lines"])
         t = estimate_tokens(section)
         if used + t > max_tokens:
             break
@@ -993,4 +1005,10 @@ def nonconflicting_commit_hunks(
         used += t
     if len(parts) == 1:
         return ""
-    return "\n".join(parts)
+    # RR57-91: commit content is UNTRUSTED DATA riding into the
+    # prompt — wrapped like every sibling advisory block (a commit
+    # message/diff can carry instruction-shaped text; the header
+    # stays outside the wrap).
+    from capybase.model_probes import UNTRUSTED_BEGIN, UNTRUSTED_END
+    return "\n".join(
+        [parts[0], UNTRUSTED_BEGIN, *parts[1:], UNTRUSTED_END])

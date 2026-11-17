@@ -423,6 +423,11 @@ def revise_strategy(strategy: RepairStrategy,
                             if d in index_map])
         for old_i in sorted_kept]
     if not surviving_ops and refuted_objects:
+        # RR57-93 (verified unreachable): revision.py pairs every
+        # CONTRADICTED change 1:1 with a refuted object, so an
+        # all-dropped survivor set with refutations cannot arise from
+        # the live revision shape — kept as the honest floor for any
+        # future producer that breaks the pairing.
         kind = STRATEGY_UNKNOWN
         objective = _objective_for(STRATEGY_UNKNOWN, [])
         adaptation = (
@@ -450,7 +455,15 @@ def revise_strategy(strategy: RepairStrategy,
             kind = strategy.kind
             adaptation = strategy.proposed_adaptation
         else:
-            if len(families) == 1 and next(iter(families)) in _family_kind:
+            if {o.op for o in surviving_ops} == {
+                    "update_declaration_definition", "adapt_callsite"}:
+                # RR57-93: the propagate-signature SURVIVOR PAIR keeps
+                # its coordinated name — the family recompute (minus
+                # adapt_callsite) read the pair as a bare definition
+                # update, disagreeing with the original classifier's
+                # own kind in the journals.
+                kind = STRATEGY_PROPAGATE_SIGNATURE
+            elif len(families) == 1 and next(iter(families)) in _family_kind:
                 kind = _family_kind[next(iter(families))]
             else:
                 kind = STRATEGY_COORDINATED_LOCAL_REPAIR

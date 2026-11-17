@@ -20,7 +20,7 @@ def test_rr27_07_failing_tests_stop_and_dropped_obligations_block_a():
     from capybase.acceptance import decide, evidence_envelope
     from capybase.langs import safety_class_for
 
-    def mk(prov="deterministic_exact", warnings=None, unit="u1",
+    def mk(prov="exact_history_reuse", warnings=None, unit="u1",
            feats=None):
         o = Mock()
         o.superseded = False
@@ -35,7 +35,7 @@ def test_rr27_07_failing_tests_stop_and_dropped_obligations_block_a():
 
     # the failing test gate STOPS every tier (pre-fix: A/AUTO_APPLY
     # for D0, B for model-assisted)
-    for prov in ("deterministic_exact", "llm"):
+    for prov in ("exact_history_reuse", "llm"):
         d = decide([mk(prov)], tests_passed=False)
         assert (d.tier, d.decision) == ("C", "STOP"), (prov, d.tier)
 

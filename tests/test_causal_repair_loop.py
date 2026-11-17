@@ -435,10 +435,19 @@ def test_p54_gate_artifacts_never_enter_the_fingerprint(tmp_path):
     with_artifact["build/output.o"] = "\x00\x01binary"   # a gate artifact
     assert candidate_fingerprint(base) == \
         candidate_fingerprint(dict(base))     # stability
-    # the contract: the loop fingerprints candidate_texts, which the
-    # driver builds from CLUSTER file paths only — an artifact path is
-    # never in that set; pinned at the helper level by key-set equality
-    assert set(with_artifact) - set(base) == {"build/output.o"}
+    # RR57-21: the law EXERCISES production code now. The helper half:
+    # the fingerprint IS sensitive to an artifact key — so the
+    # driver's exclusion is load-bearing, never vacuous.
+    assert candidate_fingerprint(base) != \
+        candidate_fingerprint(with_artifact)
+    # The driver half (source grain): the causal loop's candidate set
+    # derives from the cluster's merged + diagnostic paths ONLY — an
+    # untracked gate artifact can never enter through a worktree
+    # listing.
+    import inspect
+    from capybase import orchestrator as _orch_src
+    assert ("paths = sorted(set(merged) | set(diag_paths))"
+            in inspect.getsource(_orch_src))
 
 
 def test_p54_stall_declines_before_applying(tmp_path, monkeypatch):
@@ -1241,7 +1250,13 @@ def test_rr5_25_unmeasured_failed_gate_never_earns_progress():
     import inspect
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator._try_causal_repair)
-    assert "prev_key if not ok else" in src, (
+    # RR57-22: the pin anchors the SEMANTIC shape (a conditional
+    # expression whose arms carry the previous key and a fresh
+    # synthesis), not a local's spelling — a rename broke the old
+    # substring with no behavior change.
+    import re as _re_pin
+    assert _re_pin.search(
+        r"\w+ if not \w+ else\s+lineage_progress_key", src), (
         "the unmeasured failed gate must synthesize the PREVIOUS key "
         "(equality -> STALL), not the perfect key")
     # the contract through the real verdict: equality never continues

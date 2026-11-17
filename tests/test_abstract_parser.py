@@ -1901,17 +1901,8 @@ def test_multi_container_diff_distinct_methods_no_conflict():
     """Two classes each with methods; left touches a method in A, right touches
     a method in B. No structural conflict (distinct identities). Verifies global
     identity keying across containers works for the intended no-collision case."""
-    base = (
-        "class A:\n"
-        "    def run(self):\n"
-        "        return 1\n"
-        "\n"
-        "class B:\n"
-        "    def run(self):\n"
-        "        return 2\n"
-    )
-    # NOTE: duplicate method name (run in A and B) → duplicate-identity decline.
-    # So this specific case declines. Use distinct names to test multi-container.
+    # RR57-17: the duplicate-name specimen above was a dead binding
+    # pinning nothing — the case declines and the test uses base2.
     base2 = (
         "class A:\n"
         "    def start(self):\n"
@@ -3961,7 +3952,6 @@ def test_r28_no_duplicate_conflict_when_one_side_collides_with_two():
     conflicts = [a for a in diff.aligned if a.change_kind == sd._CHANGE_KIND_ADDED_BOTH_CONFLICT]
     assert len(conflicts) == 1, f"expected one conflict, got {len(conflicts)}: {[(a.left.name, a.right.name) for a in conflicts]}"
     # Z must survive as a plain add (not swallowed or doubled).
-    names = [u.name for u in diff.aligned if u.left is not None or u.right is not None]
     assert "Z" in diff.required_units, f"Z lost from required_units; got {diff.required_units}"
 
 
@@ -4264,7 +4254,7 @@ def test_r37_trivial_body_renames_require_substantial_content():
     # Trivial body (}): must NOT pair.
     old = [mk("alpha", "fn alpha() {\n    /* TODO */\n}\n")]
     new = [mk("omega", "fn omega() {\n    /* other */\n}\n")]
-    renames, removed = detect_renames_2way(old, new, lang="rust")
+    renames, _ = detect_renames_2way(old, new, lang="rust")
     assert not renames, f"trivial-body stubs falsely paired; got {renames}"
 
 

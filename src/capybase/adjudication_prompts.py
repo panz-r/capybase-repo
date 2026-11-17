@@ -61,9 +61,13 @@ def _safe_conf(value) -> float:
     Unparseable confidence is a low-confidence answer, never a crash.
     RR36-02's sweep (RF-723): NaN/inf/bool are unparseable too — a "nan"
     passed every `conf < 0.70` decline gate (NaN compares False) and the
-    adjudication ACTED as confident."""
+    adjudication ACTED as confident.
+    RR57-68: finite but OUT-OF-RANGE confidences (1.5, 99, -2.0) rode
+    every floor gate unclamped — a 0-10-scale answer of 1 read as
+    1.0-confident. Clamped to [0, 1]; the over-range side collapses to
+    1.0 honestly, the negative to 0.0 (the decline direction)."""
     from capybase.numeric import finite_float
-    return finite_float(value, 0.0)
+    return min(1.0, max(0.0, finite_float(value, 0.0)))
 
 def _json_decision_footer(schema: str) -> str:
     """The decision-prompt footer shared by every adjudication prompt
@@ -274,6 +278,10 @@ def _subsumption_adjudication_prompt(
         lines = _difflib.unified_diff(
             base_text.splitlines(), side_text.splitlines(), lineterm="", n=2)
         body = list(lines)[2:]  # drop ---/+++ headers
+        if not body and base_text != side_text:
+            # RR57-68: splitlines is blind to terminators — an
+            # EOL-only change must not render as an EMPTY arm
+            return _eol_only_arm(base_text, side_text)
         if len(body) <= max_diff_lines:
             return _fence_safe("\n".join(body))
         return _fence_safe(
@@ -315,11 +323,26 @@ def _clip_side_diff(base_text: str, side_text: str, max_diff_lines: int = 150) -
 
     body = list(_difflib.unified_diff(
         base_text.splitlines(), side_text.splitlines(), lineterm="", n=2))[2:]
+    if not body and base_text != side_text:
+        return _eol_only_arm(base_text, side_text)
     if len(body) <= max_diff_lines:
         return _fence_safe("\n".join(body))
     return _fence_safe(
         "\n".join(body[:max_diff_lines])
         + f"\n... ({len(body) - max_diff_lines} more diff lines truncated)")
+
+
+def _eol_only_arm(base_text: str, side_text: str) -> str:
+    """RR57-68: splitlines() is blind to line TERMINATORS — an
+    EOL-only change (LF→CRLF) rendered as an EMPTY diff arm and the
+    adjudicator was told "its changes vs BASE" over a body that
+    showed nothing. Name the class and the two conventions."""
+    def _conv(t: str) -> str:
+        crlf = t.count("\r\n")
+        return f"{crlf} CRLF / {t.count(chr(10)) - crlf} LF lines"
+    return (f"(line-terminator-only change — no line-content "
+            f"differences; base: {_conv(base_text)}, side: "
+            f"{_conv(side_text)})")
 
 def _whole_side_repair_prompt_single(
     path: str,

@@ -71,13 +71,22 @@ def meets_obsolete_bar(evidence: tuple[str, ...]) -> bool:
     (the upstream_check._symbols_from parse): ``proven evolution:
     old -> new`` with non-empty symbols, alongside the subsumption
     marker — a negation-framed line parses nothing and declines."""
-    if _OBSOLETE_SUBSUMPTION_MARKER not in "\n".join(evidence or ()):
-        return False
     # lazy: upstream_check imports this module for its own belt —
     # a module-level import would cycle
     from capybase.upstream_check import _symbols_from
-    old, new = _symbols_from(evidence)
-    return bool(old and new)
+    # RR57-93: the marker AND the parse on the SAME line — the old
+    # join-level marker test let a NEGATED line containing the marker
+    # pass the strong bar while a DIFFERENT line supplied the parse
+    # (OBSOLETE_WITH_PROOF silently dropped the obligation; latent —
+    # no default caller feeds proofs — but the RR28-15 docstring's
+    # claim was false for exactly this shape).
+    for ln in (evidence or ()):
+        if _OBSOLETE_SUBSUMPTION_MARKER not in ln:
+            continue
+        old, new = _symbols_from((ln,))
+        if old and new:
+            return True
+    return False
 
 
 @dataclass(frozen=True)

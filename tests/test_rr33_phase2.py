@@ -16,7 +16,7 @@ def _obligations_outcome():
     from unittest.mock import Mock
     o = Mock()
     o.superseded = False
-    o.accepted = Mock(provenance="deterministic_exact",
+    o.accepted = Mock(provenance="exact_history_reuse",
                       suspected_validator_error=False)
     # RR37-55 moved the formula to producer identity + features (the
     # prose shape below was acceptance's OWN stop reason, not a
@@ -63,7 +63,7 @@ def test_rr33_03_tests_failed_has_a_fabric_record():
 
     o = Mock()
     o.superseded = False
-    o.accepted = Mock(provenance="deterministic_exact",
+    o.accepted = Mock(provenance="exact_history_reuse",
                       suspected_validator_error=False)
     o.validation = Mock(
         features={"syntax_passed": True, "markers_remaining": False},
@@ -140,7 +140,7 @@ def test_rr33_05_the_tally_applies_the_superseded_filter():
     def _outcome(superseded):
         o = Mock()
         o.superseded = superseded
-        o.accepted = Mock(provenance="deterministic_exact")
+        o.accepted = Mock(provenance="exact_history_reuse")
         o.validation = Mock(features={"syntax_passed": True,
                                       "markers_remaining": False},
                             warnings=[])

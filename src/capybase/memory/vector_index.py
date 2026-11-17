@@ -357,11 +357,19 @@ class SqliteVecCache(VectorCache):
             keys: list[str] = []
             for emb, key in rows:
                 # sqlite-vec stores floats as a packed blob; unpack to a list.
-                import struct
+                # RR57-92: PER-ROW try — one corrupt blob used to raise
+                # out of the whole loop and the except returned the
+                # COLD cache forever (the row never left the table;
+                # zero healing callers). A bad row skips; the rest
+                # serve.
+                try:
+                    import struct
 
-                n = len(emb) // 4
-                vecs.append(list(struct.unpack(f"{n}f", emb)))
-                keys.append(key)
+                    n = len(emb) // 4
+                    vecs.append(list(struct.unpack(f"{n}f", emb)))
+                    keys.append(key)
+                except Exception:  # noqa: BLE001 — skip the corrupt row
+                    continue
             return vecs, keys
         except Exception:  # noqa: BLE001 - cache is best-effort
             return [], []
@@ -380,11 +388,22 @@ class SqliteVecCache(VectorCache):
                 self._drop_table()
                 self._ensure_table(dim)
             with self.conn:
+                # RR57-92: dedup-by-key — every process re-ran add()
+                # over the same corpus and INSERTed duplicates without
+                # bound (a rebuild was the only check, and nothing
+                # called it). An already-present key skips.
+                _have = {
+                    r[0] for r in self.conn.execute(
+                        "SELECT content_key FROM vec_examples").fetchall()}
                 for vec, key in zip(vectors, keys):
+                    if key in _have:
+                        continue
                     self.conn.execute(
-                        "INSERT INTO vec_examples(embedding, content_key) VALUES (?, ?)",
+                        "INSERT INTO vec_examples(embedding, content_key) "
+                        "VALUES (?, ?)",
                         (sv.serialize_float32(vec), key),
                     )
+                    _have.add(key)
         except Exception:  # noqa: BLE001 - never break the run for a cache write
             pass
 
@@ -505,17 +524,29 @@ def build_cached_vectors(
         missing_texts = [signatures[i] for i in missing_idx]
         missing_keys = [keys[i] for i in missing_idx]
         try:
-            new_vecs = embedder.embed(missing_texts)
-            if len(new_vecs) != len(missing_idx):
-                # Embedding returned a short list (endpoint hiccup) — keep only
-                # what we got aligned, skip the rest this run.
-                new_vecs = new_vecs[: len(missing_idx)]
-                missing_keys = missing_keys[: len(new_vecs)]
-                missing_idx = missing_idx[: len(new_vecs)]
-            for k, v in zip(missing_keys, new_vecs):
-                cached[k] = v
-            cache.add(new_vecs, missing_keys)
-        except Exception:  # noqa: BLE001 - embed failure → use cached subset
+            # RR57-92: the re-embed cliff rides the BATCH client — the
+            # old ONE request for the whole corpus hit the server's
+            # per-request cap (a failure silently voided few-shot for
+            # the run), and each bounded batch that lands is CACHED
+            # before the next leaves (a later batch's failure keeps
+            # the earlier batches' vectors).
+            from capybase.memory.embeddings import BatchEmbeddingClient
+            batcher = BatchEmbeddingClient(embedder)
+            bs = batcher.batch_size
+            for i in range(0, len(missing_texts), bs):
+                seg_t = missing_texts[i:i + bs]
+                seg_k = missing_keys[i:i + bs]
+                seg_v = batcher.client.embed(seg_t)
+                if len(seg_v) != len(seg_t):
+                    # a short batch (endpoint hiccup) keeps its aligned
+                    # head only
+                    seg_v = seg_v[: len(seg_t)]
+                    seg_k = seg_k[: len(seg_v)]
+                for k, v in zip(seg_k, seg_v):
+                    cached[k] = v
+                cache.add(seg_v, seg_k)
+        except Exception:  # noqa: BLE001 - embed failure → the cached
+            # subset (the batches that landed are already persisted)
             pass
 
     out_vecs: list[list[float]] = []
