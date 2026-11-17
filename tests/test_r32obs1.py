@@ -83,8 +83,11 @@ def test_r32_obs1_the_repair_seat_passes_the_composed_range():
     _whole_file_repair) passes the fault unit's composed range from
     the S30-173 ranges it already computed."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
-    i = src.index("_try_deterministic_dead_code_repair(\n                failures")
-    seg = src[i:i + 400]
+    # RR57-62 law-moved: the call rides the C4 _rung wrapper (a
+    # lambda) — anchor on the rung's own name and read the range
+    # wiring through it
+    i = src.index("lambda: _try_deterministic_dead_code_repair(")
+    seg = src[i:i + 500]
     assert "composed_range=(" in seg
     assert "_composed_ranges[fault_idx]" in seg
 

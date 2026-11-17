@@ -12887,6 +12887,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                          "n_accepted": len(accepted)},
                         step_index=result.step_index, path=path,
                     )
+                else:
+                    # RR57-62: the decline is JOURNALED, never silent
+                    self.journal.emit(
+                        "majority_side_rescue_declined",
+                        {"n_escalated": len(escalated_units)},
+                        step_index=result.step_index, path=path,
+                    )
             if escalated_units:
                 # S28-233/243 (queue item 4, flag-gated): THE
                 # TERMINAL-PATH ARMS — the deterministic arms engage at
@@ -17892,6 +17899,23 @@ attach_brief_advisory(
         _sig = f"{_sig}:{_buf_hash & 0xffffff}"
         _tried = self._wf_repair_tried.setdefault((self.step, path), set())
 
+        # RR57-62: the phase-2 rungs speak the C4 law — a declined rung
+        # is TRIED for this (failure-signature, buffer) and never
+        # re-runs on the unchanged buffer; every decline is JOURNALED
+        # (the dup_eradication observability precedent — the old bare
+        # None was silent AND repeatable every round).
+        def _rung(key, run):
+            _k = f"{key}:{_sig}"
+            if _k in _tried:
+                return None
+            out = run()
+            if out is None:
+                _tried.add(_k)
+                self.journal.emit(
+                    "wf_rung_declined", {"rung": key},
+                    step_index=self.step, path=path)
+            return out
+
         # Deterministic brace repair: run BEFORE the attribution gate. The brace
         # repair operates on the whole-file spliced buffer — it doesn't need
         # fault attribution to a specific unit. The #1 cause of whole-file
@@ -19812,32 +19836,34 @@ attach_brief_advisory(
             # directive from a unit-scoped view. Conservative: acts only on C/C++ and
             # when one edit fully balances. Same whole-file-unit contract as brace
             # repair above.
-            det = _try_deterministic_preprocessor_repair(
-                failures, original, accepted, fault_idx
-            )
+            det = _rung(
+                "det_pp", lambda: _try_deterministic_preprocessor_repair(
+                    failures, original, accepted, fault_idx))
             if det is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, det, "det_pp",
                     "deterministic_preprocessor_repair")
                 if got is not None:
                     return got
+                _tried.add(f"det_pp:{_sig}")
             # Deterministic dead-statement deletion (S28-133): stacked-return
             # merges hard-fail the unreachable_code validator; the flagged
             # dead statements are deleted mechanically — zero model calls.
-            _dead = _try_deterministic_dead_code_repair(
-                failures, accepted, fault_idx, original=original,
-                composed_range=(
-                    _composed_ranges[fault_idx]
-                    if (_composed_ranges is not None
-                        and 0 <= fault_idx < len(_composed_ranges))
-                    else None),
-            )
+            _dead = _rung(
+                "det_dead", lambda: _try_deterministic_dead_code_repair(
+                    failures, accepted, fault_idx, original=original,
+                    composed_range=(
+                        _composed_ranges[fault_idx]
+                        if (_composed_ranges is not None
+                            and 0 <= fault_idx < len(_composed_ranges))
+                        else None)))
             if _dead is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, _dead, "det_dead",
                     "deterministic_dead_code_repair")
                 if got is not None:
                     return got
+                _tried.add(f"det_dead:{_sig}")
             # Deterministic prefix/suffix dedup repair (Phase 10): when the cargo
             # error is "expected identifier, found keyword `use`" (or similar), the
             # marker span excluded the enclosing wrapper (e.g. ``use crate::{``) and
@@ -19852,7 +19878,11 @@ attach_brief_advisory(
                     # The failing gate error (cargo/rustc) often carries no
                     # file:line the attribution can trust — the alternation
                     # may sit at ANY unit. Try every unit, not just the
-                    # attributed fault.
+                    # attributed fault. RR57-62: marked TRIED up front —
+                    # every accept path below RETURNS, so reaching past
+                    # the loop means no take; the C4b buffer hash gives a
+                    # changed buffer its fresh attempt.
+                    _tried.add(f"alternation:{_sig}")
                     for _ac_idx in range(len(accepted)):
                         _acu0, _acc0 = accepted[_ac_idx]
                         _ac_frags = {
@@ -19959,15 +19989,16 @@ attach_brief_advisory(
                             step_index=self.step, path=path)
                     except Exception:  # noqa: BLE001
                         pass
-            det = _try_deterministic_prefix_dedup(
-                failures, original, accepted, fault_idx
-            )
+            det = _rung(
+                "det_dedup", lambda: _try_deterministic_prefix_dedup(
+                    failures, original, accepted, fault_idx))
             if det is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, det, "det_dedup",
                     "deterministic_prefix_dedup")
                 if got is not None:
                     return got
+                _tried.add(f"det_dedup:{_sig}")
             # Boundary-echo strip (the generalization of prefix_dedup): when the
             # candidate's resolved_text begins/ends with a run of lines that already
             # exist immediately outside the marker span, the splice duplicates them.
@@ -20088,14 +20119,15 @@ attach_brief_advisory(
             # compiler-identified line. Targets the 36 WHOLE_FILE_FAILED C cases
             # at avg sim 0.978 where the model's output is semantically correct
             # but has a small structural defect.
-            det = _try_deterministic_cc_repair(
-                failures, original, accepted, fault_idx,
-            )
+            det = _rung(
+                "det_cc", lambda: _try_deterministic_cc_repair(
+                    failures, original, accepted, fault_idx))
             if det is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, det, "det_cc", "deterministic_cc_repair")
                 if got is not None:
                     return got
+                _tried.add(f"det_cc:{_sig}")
             # Side-consistency repair: restore common lines the model dropped, delete
             # invented lines. Uses the merge itself as a structural prior — every
             # inserted line comes from base/current/replayed (provenance-backed).
@@ -20108,10 +20140,10 @@ attach_brief_advisory(
                 _sc_sides = _true_stage_sides(self.git, path)
             except Exception:  # noqa: BLE001 — best-effort
                 _sc_sides = None
-            det = _try_side_consistency_repair(
-                failures, original, accepted, fault_idx,
-                file_sides=_sc_sides,
-            )
+            det = _rung(
+                "det_sconsist", lambda: _try_side_consistency_repair(
+                    failures, original, accepted, fault_idx,
+                    file_sides=_sc_sides))
             if det is not None:
                 unit_new, cand_new = det[0]
                 # S30-156a: THE REAL GATE. The hardcoded passed:true
@@ -20146,18 +20178,22 @@ attach_brief_advisory(
                 )
                 if _sc_passed:
                     return det
+                # its verify gate declined the repair — tried for this
+                # signature+buffer (RR57-62)
+                _tried.add(f"det_sconsist:{_sig}")
             # Side-consensus repair: when both sides agree on a structural property
             # (brace delta, trailing semicolons, macro continuations) but the
             # candidate disagrees, the consensus is a high-confidence repair signal.
-            det = _try_side_consensus_repair(
-                failures, original, accepted, fault_idx,
-            )
+            det = _rung(
+                "det_consensus", lambda: _try_side_consensus_repair(
+                    failures, original, accepted, fault_idx))
             if det is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, det, "det_consensus",
                     "deterministic_side_consensus_repair")
                 if got is not None:
                     return got
+                _tried.add(f"det_consensus:{_sig}")
         # deterministic_only: skip the LLM re-resolve. Used for the final
         # repair attempt after the LLM budget is exhausted — the cheap O(n)
         # deterministic repairs above may still close the case (a recurring

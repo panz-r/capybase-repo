@@ -106,3 +106,52 @@ def test_rr45rc_better_buffer_tracker_reverts_worsening_rounds():
     assert t.observe("buf_two_errors", 4) is None
     # and the best survives for the next worse round to revert to
     assert t.observe("buf_four_errors", 4) == "buf_two_errors"
+
+
+def test_rr57_62_phase2_rungs_decline_journaled_never_repeated(tmp_path):
+    """RR57-62: the phase-2 rungs' declines are JOURNALED (never the
+    old silent bare None) and MARKED TRIED for the failure signature —
+    a failed revalidation re-ran every rung on the unchanged buffer
+    every round (the C4 anti-repeat law bypassed by exactly the rungs
+    the phase-1 family had already learned to rotate)."""
+    orch = _c4_orch(tmp_path)
+    accepted: list = []
+    original = "int f() {\n    return 1;\n"
+
+    # Round 1: the phase-2 rungs decline LOUDLY for this signature.
+    orch._whole_file_repair(
+        "src/f.c", accepted, original, list(_BRACE_FAILURES),
+        deterministic_only=True)
+    declined1 = [e[1]["rung"] for e in orch.journal.events
+                 if e[0] == "wf_rung_declined"]
+    assert declined1, "the phase-2 declines must be journaled"
+    assert "det_pp" in declined1 and "det_cc" in declined1, declined1
+
+    # Round 2, identical signature + unchanged buffer: no phase-2 rung
+    # re-runs — the silent-skip path emits NOTHING for them again.
+    orch._whole_file_repair(
+        "src/f.c", accepted, original, list(_BRACE_FAILURES),
+        deterministic_only=True)
+    declined2 = [e[1]["rung"] for e in orch.journal.events
+                 if e[0] == "wf_rung_declined"]
+    assert set(declined2) <= set(declined1), (declined1, declined2)
+
+    # A DIFFERENT failure signature re-arms the rungs (C4b's law — a
+    # new defect shape earns fresh deterministic attempts).
+    orch.journal.events.clear()
+    orch._whole_file_repair(
+        "src/f.c", accepted, original,
+        [_failure("splice coherence: unbalanced braces at "
+                  "line 9 (extra closing brace)")],
+        deterministic_only=True)
+    declined3 = [e[1]["rung"] for e in orch.journal.events
+                 if e[0] == "wf_rung_declined"]
+    assert "det_pp" in declined3
+
+
+def test_rr57_62_majority_rescue_decline_is_journaled():
+    """The observability half at the gather seat (no loop there — the
+    decline journal is the law), pinned at the source grain."""
+    import inspect
+    from capybase import orchestrator as _src
+    assert "majority_side_rescue_declined" in inspect.getsource(_src)

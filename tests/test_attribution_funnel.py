@@ -377,6 +377,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "cascade_mechanism_error", "causal_confirmation_error",
         "causal_validation_error",
         "closure_declined", "combination_declined",
+        # RR57-62: the phase-2 rungs' decline observability (the C4
+        # journals — outcome-shaped names, not funnel outcomes)
+        "majority_side_rescue_declined", "wf_rung_declined",
         "comment_fast_path_applied", "defer_to_ladder_declined",
         "defer_to_ladder_engaged", "defer_to_ladder_error",
         "defer_to_ladder_rescued", "era_election_engaged",
