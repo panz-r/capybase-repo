@@ -492,8 +492,9 @@ RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`proven
 | `deterministic_wholesale_floor_current` | (younger deterministic family member — see provenance.py) |
 | `deterministic_wholesale_floor_replayed` | (younger deterministic family member — see provenance.py) |
 | `deterministic_side_flip_adjudicated` | (younger deterministic family member — see provenance.py) |
-| `model_decomposed` | (younger deterministic family member — see provenance.py) |
-| `model_context_merge` | (younger deterministic family member — see provenance.py) |
+| `model_merge_adjudicated` | (RR57-19: the confident-neither weave's own row — the confident-neither model merge over marker regions, registered in all four code seats; model-produced, evidence-graded) |
+| `model_decomposed` | (model-produced — evidence-graded, see provenance.py) |
+| `model_context_merge` | (model-produced — evidence-graded, see provenance.py) |
 | `deterministic_delete_adjudicated` | (younger deterministic family member — see provenance.py) |
 | `deterministic_replay_adjudicated` | (younger deterministic family member — see provenance.py) |
 | `deterministic_source_cur_rep` | Source-derived portfolio: current-then-replayed |
