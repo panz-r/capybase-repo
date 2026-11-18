@@ -167,8 +167,13 @@ class SeriesLineageStore:
     def append(self, lineage: SeriesLineage) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
+            # RR60-04: ensure_ascii — the JSON escape round-trips losslessly
+            # through this store's own tolerant loader (whose read is
+            # replace-decoded); a raw carrier byte raised at the
+            # strict-encoding handle and the lineage entry silently
+            # never landed for the carrier class.
             fh.write(json.dumps(lineage.to_dict(),
-                                ensure_ascii=False) + "\n")
+                                ensure_ascii=True) + "\n")
 
     def load(self) -> list[SeriesLineage]:
         """Tolerant read: a corrupt line skips, never fails."""

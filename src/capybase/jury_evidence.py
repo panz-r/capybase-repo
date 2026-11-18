@@ -161,7 +161,13 @@ def _extract_code_blocks(
             continue
         block_text = "\n".join(chunk)
         label = f"L{start_idx + ci + 1}-{start_idx + ci + len(chunk)}"
-        h = hashlib.sha256(block_text.encode()).hexdigest()[:16]
+        # RR60-04: surrogatepass (the injective-on-text hash law) — the
+        # frozen buffer's code window carries RR57-29 carriers for
+        # any non-UTF-8 file under the comment pass; the strict seat
+        # raised out of the UNGUARDED packet build at the top of the
+        # per-claim iteration (before the jurors' try).
+        h = hashlib.sha256(
+            block_text.encode("utf-8", "surrogatepass")).hexdigest()[:16]
         blocks.append((label, block_text, h))
         if len(blocks) >= max_blocks:
             break

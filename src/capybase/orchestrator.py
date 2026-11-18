@@ -4614,7 +4614,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 continue  # this side fails validation; skip it
             # Write the spliced file so the test gate runs against it.
             spliced = splice_resolution(unit.original_worktree_text, unit.marker_span, side_text)
-            self.git.write_worktree_file(unit.path, spliced.encode("utf-8"))
+            # RR60-04: the probe write carries carriers — matching the
+            # restore half of this same loop (original_bytes as
+            # bytes); the strict seat silently never fired for
+            # carrier files.
+            self.git.write_worktree_file(
+                unit.path, spliced.encode("utf-8", "surrogateescape"))
             # Invalidate stale Python bytecode after writing: each probe rewrites
             # the conflicted .py with a different side's content, and two writes
             # within the same mtime tick (sub-second) leave a STALE .pyc from the
@@ -7526,7 +7531,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 state = plan.obligation_states.get(op.obligation_id)
                 digest = _hl.sha256(
                     "\n".join(op.content)
-                    .encode("utf-8")).hexdigest()
+                    .encode("utf-8",
+                            "surrogateescape")).hexdigest()
                 store.append(SeriesLineage(
                     series_id=self.session_id,
                     original=EntityRegion("", op.file, src),
@@ -7596,7 +7602,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             if m:
                 current_digest = _hl.sha256(
                     "\n".join(lines[cur[0] - 1:cur[1]])
-                    .encode("utf-8")).hexdigest()
+                    .encode("utf-8",
+                            "surrogateescape")).hexdigest()
                 if current_digest != m.group(1):
                     stale += 1      # the content moved on
                     continue

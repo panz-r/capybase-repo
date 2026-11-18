@@ -251,7 +251,13 @@ def _write_review_bundle_impl(
     # half-written artifact indistinguishable from a complete one).
     import os as _os_atomic
     _tmp = out.with_name(out.name + ".partial")
-    _tmp.write_text("\n".join(lines), encoding="utf-8")
+    # RR60-04: the bundle embeds the conflict sides verbatim —
+    # carriers for non-UTF-8 files; the strict write lost the
+    # HUMAN-REVIEW deliverable for exactly the files a human
+    # most needs to see (contained by the never-raises wrapper,
+    # silently).
+    _tmp.write_bytes("\n".join(lines).encode(
+        "utf-8", "surrogateescape"))
     _os_atomic.replace(_tmp, out)
     return out
 

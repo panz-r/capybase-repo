@@ -75,8 +75,11 @@ def propose_block_insertion(
     Returns an :class:`ImportUnionResult`. Never raises.
     """
     try:
+        # RR60-04: the union hashes carry carriers (surrogateescape —
+        # one idiom with the after-hash below; the strict seats
+        # declined the whole import-union for carrier files)
         before_hash = hashlib.sha256(
-            (resolved_text or "").encode("utf-8")
+            (resolved_text or "").encode("utf-8", "surrogateescape")
         ).hexdigest()[:16]
 
         # --- Filter to additive non-import executable obligations. ---
@@ -369,7 +372,7 @@ def propose_block_insertion(
             )
 
         after_hash = hashlib.sha256(
-            edited_text.encode("utf-8")
+            edited_text.encode("utf-8", "surrogateescape")
         ).hexdigest()[:16]
         return ImportUnionResult(
             status=STATUS_APPLIED, text=edited_text,

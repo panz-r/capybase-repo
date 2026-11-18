@@ -112,8 +112,16 @@ def sides_digest(unit) -> str:
     import hashlib
 
     def _digest(text):
+        # RR60-04: surrogatepass — the R66-IC1 injective-on-text hash
+        # law (journal.store_gate_buffer's own precedent). The sides
+        # ride RR57-29 surrogateescape carriers for any unit whose
+        # text carries non-UTF-8 bytes (a whole_file unit's sides are
+        # the entire file); the strict seat raised UnicodeEncodeError
+        # and — at _cascade_mechanism's unguarded state_key bracket —
+        # killed the whole case through the containment seam's own
+        # instrumentation.
         return hashlib.sha256(
-            text.encode("utf-8")).hexdigest()[:12]
+            text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
     # RR24-84: the HUNK-LEVEL view when the refiner ran — the
     # whole-file sides hashed identical-hunk units differently
