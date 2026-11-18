@@ -230,6 +230,18 @@ def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
                 while j < n and depth > 0:
                     depth += toks[j].count("(") - toks[j].count(")")
                     j += 1
+                if j < n and toks[j] in ("if", "else"):
+                    # RR60-02: the python conditional-expression
+                    # spelling — the group is a TERNARY VALUE ARM
+                    # and the pre-group word is its callee: head it
+                    # (`foo(x) if c else bar(y)` heads foo). The
+                    # condition rule walked past the arm and landed
+                    # the tail's LAST callee, so different callees
+                    # under a shared ternary tail coalesced — the
+                    # same-API-migration grouping disease the
+                    # rewrite exists to cure, on the ternary
+                    # spelling.
+                    return head
                 if any(re.fullmatch(r"\w+", t) for t in toks[j:]):
                     head = ""      # the pre-group word was a keyword
                     i = j

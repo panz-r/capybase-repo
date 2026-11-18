@@ -198,6 +198,41 @@ def test_rr58_34_condition_group_head_is_the_callee():
     assert "foo" in texts and "baz" in texts
 
 
+def test_rr60_02_ternary_tail_heads_the_value_arm_callee():
+    """RR60-02's probe (the wave-13 rewrite's residue): the python
+    conditional-expression spelling — `foo(x) if c else bar(y)` heads
+    the VALUE ARM's callee (foo), never the tail's last callee: two
+    DIFFERENT callees under a shared ternary tail stay TWO rules
+    (the parent walked past the arm and landed bar for both,
+    coalescing them — the same-API-migration disease on the ternary
+    spelling)."""
+    from capybase.experience import (
+        PROVENANCE_DETERMINISTIC_PROVEN, RepairExperience)
+    from capybase.mining import mine_patterns
+
+    def rec(old, new):
+        return RepairExperience(
+            provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+            problem_keys=("D0:a.py:x",), problem_evidence=(),
+            plan_id="p", plan_origin="deterministic",
+            mechanisms=("typed_REPLACE_REGION",),
+            files=("a.py",), rewrites=((old, new),), rounds=1)
+
+    rules = mine_patterns(
+        [rec(f"r = foo({v}) if fast else bar(y);",
+             f"r = foo2({v}) if fast else bar(y);")
+         for v in ("1", "2", "3")]
+        + [rec(f"r = qux({v}) if fast else bar(y);",
+               f"r = qux2({v}) if fast else bar(y);")
+           for v in ("4", "5", "6")],
+        min_support=3)
+    # two rules — one per value-arm callee, never one merged under
+    # the shared ternary tail's last callee
+    assert len(rules) == 2
+    texts = " ".join(r.pattern_old for r in rules)
+    assert "foo" in texts and "qux" in texts
+
+
 def test_rr58_20_model_probes_strip_via_the_shared_iterator():
     """The calibration strip adopts _iter_fenced_blocks: a tilde
     fence and a trailing-space tag both strip (the hand-rolled
