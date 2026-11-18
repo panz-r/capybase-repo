@@ -1494,8 +1494,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             try:
                 import json as _json
                 from pathlib import Path as _P
-                snap = _json.loads(_P(_v1_path).read_text(
-                    encoding="utf-8", errors="replace"))
+                # RR59-04's companion: the forensic override loads
+                # disk truth (a minted snapshot is silent policy
+                # evidence); strictness moves to the JSON layer.
+                snap = _json.loads(_P(_v1_path).read_bytes().decode(
+                    "utf-8", "surrogateescape"))
                 if (isinstance(snap, dict)
                         and self._v1_snapshot_ok(snap)):
                     self._v1_snapshot = snap
@@ -13703,28 +13706,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                         if not hasattr(self, "_resolved_validated_paths"):
                             self._resolved_validated_paths: set[str] = set()
                         self._resolved_validated_paths.add(path)
-                        # S28-358 (flag-gated): stash the gate-passing
-                        # buffer. The t44 duckdb-0001 anatomy: the SAME
-                        # bytes passed the gate in one repeat and failed in
-                        # the other; the failure cascaded into the repair
-                        # ladder and finally the side-takeover rescue
-                        # REPLACED the near-oracle content with a worse
-                        # answer — nothing remembered the buffer had passed
-                        # verify_file once this session. The stash is a
-                        # GATE fact only (never a preservation heuristic,
-                        # S28-341); 3 entries per path, newest last.
-                        try:
-                            _gpc_sha = hashlib.sha1(
-                                buffer.encode("utf-8")).hexdigest()[:16]
-                            _gpc = getattr(self, "_gate_pass_cache", None)
-                            if _gpc is None:
-                                _gpc = self._gate_pass_cache = {}
-                            _lst = _gpc.setdefault(path, [])
-                            if _gpc_sha not in {s for s, _ in _lst}:
-                                _lst.append((_gpc_sha, buffer))
-                                del _lst[:-3]
-                        except Exception:  # noqa: BLE001 — stash is best-effort
-                            pass
+                        # S28-358: the stash is its own seat (the
+                        # t44 rescue memory, pinnable at the law).
+                        self._gate_pass_stash(path, buffer)
                     # Causal attribution: record whether the previous repair
                     # mechanism changed the failure shape. NOT_ENGAGED = first
                     # iteration (no prior mechanism); CLEARED = the prior repair
@@ -15601,8 +15585,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # the buffer refreshes, the escalation
                             # NEVER SETS (the flow continues to the
                             # probe, which for c/cpp merely re-proves)
-                            buffer = (Path(self.git.repo) / path).read_text(
-                                encoding="utf-8", errors="replace")
+                            # RR59-04: the refresh feeds the ship gate
+                            # AND the eventual write — disk-truth
+                            # bytes (the RR58-02 read idiom the front
+                            # door already carries), never the mint.
+                            buffer = (Path(self.git.repo) / path).read_bytes(
+                            ).decode("utf-8", "surrogateescape")
                             spans_and_texts = []
                         else:
                             # S31-DESIGN4 γ2-v2 (nlohmann-0005's find): when
@@ -15623,9 +15611,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                 result, "units_by_path", {})
                                                 or {}).keys())):
                                         buffer = (Path(self.git.repo)
-                                                  / path).read_text(
-                                            encoding="utf-8",
-                                            errors="replace")
+                                                  / path).read_bytes(
+                                            ).decode(
+                                            "utf-8", "surrogateescape")
                                         spans_and_texts = []
                                         _regen_ok = True
                                 except Exception:  # noqa: BLE001 — never
@@ -16185,6 +16173,37 @@ attach_brief_advisory(prompt, _brief, _budget)
             return hits[0]
         return None
 
+    def _gate_pass_stash(self, path: str, buffer: str) -> None:
+        """S28-358: stash the gate-passing buffer (the t44 rescue memory).
+
+        The t44 duckdb-0001 anatomy: the SAME bytes passed the gate in
+        one repeat and failed in the other; the failure cascaded into
+        the repair ladder and finally the side-takeover rescue REPLACED
+        the near-oracle content with a worse answer — nothing remembered
+        the buffer had passed verify_file once this session. The stash
+        is a GATE fact only (never a preservation heuristic, S28-341);
+        3 entries per path, newest last. Best-effort by design.
+
+        RR59-01: the identity hash surrogate-escape-encodes — the
+        RR58-02 sweep's surviving member. A carrier (the NORMAL form
+        of a non-UTF-8 side post-Phase-1) strict-raised here and the
+        best-effort guard swallowed it: the near-oracle dropped from
+        the rescue memory on exactly the cases that thrash the ladder.
+        The stash is session-local, so the encoding form is free.
+        """
+        try:
+            _gpc_sha = hashlib.sha1(
+                buffer.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+            _gpc = getattr(self, "_gate_pass_cache", None)
+            if _gpc is None:
+                _gpc = self._gate_pass_cache = {}
+            _lst = _gpc.setdefault(path, [])
+            if _gpc_sha not in {s for s, _ in _lst}:
+                _lst.append((_gpc_sha, buffer))
+                del _lst[:-3]
+        except Exception:  # noqa: BLE001 — stash is best-effort
+            pass
+
     def _micro_inject_missing_symbols(self, merged_paths, errors) -> bool:
         """C1 (sprint-22): deterministic missing-symbol injection.
 
@@ -16224,8 +16243,12 @@ attach_brief_advisory(prompt, _brief, _budget)
             if path is None:
                 continue
             try:
-                buffer = (Path(self.git.repo) / path).read_text(
-                    encoding="utf-8", errors="replace")
+                # RR59-04: the inject's substrate — one symbol edit
+                # must not re-encode the whole non-UTF-8 file through
+                # the mint (disk-truth bytes; the writer already
+                # round-trips carriers).
+                buffer = (Path(self.git.repo) / path).read_bytes(
+                ).decode("utf-8", "surrogateescape")
             except OSError:
                 continue
             language = ("rust" if path.endswith(".rs") else "c")
@@ -16987,8 +17010,11 @@ attach_brief_advisory(prompt, _brief, _budget)
         merged_paths = self._step_merged_paths(result)
         file_p = Path(self.git.repo) / path
         try:
-            snapshot = file_p.read_text(encoding="utf-8",
-                                        errors="replace")
+            # RR59-04: the substrate snapshot feeds _restore — disk
+            # truth, or the decline hands the escalation a minted
+            # tree under the byte-identical claim.
+            snapshot = file_p.read_bytes().decode(
+                "utf-8", "surrogateescape")
         except OSError:
             return _decline("declined_unreadable_buffer", path)
         # S31-IMPROVE-R + R4: the SEAM-LEVEL entry diagnostics (the
@@ -17007,7 +17033,12 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 []) or []))
 
         def _write_and_gate(text: str, *, stage: bool = True) -> bool:
-            file_p.write_text(text, encoding="utf-8")
+            # RR59-04: the probe writes a SIDE's whole file — the
+            # carrier sides (latin-1, CRLF) strict-raise here (the
+            # R66-IC1 crash posture) and a partial write escapes the
+            # restore; bytes round-trip exactly.
+            file_p.write_bytes(
+                text.encode("utf-8", "surrogateescape"))
             try:
                 # RR-F-04: the probes pass stage=False — a passing probe
                 # is feasibility evidence ONLY and must not git-add the
@@ -17019,7 +17050,10 @@ attach_brief_advisory(prompt, _brief, _budget)
 
         def _restore():
             try:
-                file_p.write_text(snapshot, encoding="utf-8")
+                # RR59-04: the restore's byte-identity claim — the
+                # snapshot's own encode domain, exact bytes back.
+                file_p.write_bytes(
+                    snapshot.encode("utf-8", "surrogateescape"))
             except OSError:
                 pass
 
@@ -17353,8 +17387,10 @@ attach_brief_advisory(prompt, _brief, _budget)
         _entry_snapshots: dict[str, str | None] = {}
         for _p in merged_paths:
             try:
-                _entry_snapshots[_p] = (Path(self.git.repo) / _p).read_text(
-                    encoding="utf-8", errors="replace")
+                # RR59-04: the rollback pair's read half — disk truth
+                # (the write half encodes the same domain below).
+                _entry_snapshots[_p] = (Path(self.git.repo) / _p).read_bytes(
+                ).decode("utf-8", "surrogateescape")
             except OSError:
                 _entry_snapshots[_p] = None   # absent at entry (a delete)
 
@@ -17366,7 +17402,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                         if _fp.exists():
                             _fp.unlink()
                     else:
-                        _fp.write_text(_text, encoding="utf-8")
+                        # RR59-04's double defect, write half: the
+                        # decline must hand the honest escalation the
+                        # PRE-SEAM tree, byte-identical — bytes of
+                        # the snapshot's own domain (the read above
+                        # mints nothing to launder).
+                        _fp.write_bytes(
+                            _text.encode("utf-8", "surrogateescape"))
                 except OSError:
                     pass
             self._micro_patched_paths = []
@@ -17451,8 +17493,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                 if path is None or not lineno:
                     continue
                 try:
-                    buffer = (Path(self.git.repo) / path).read_text(
-                        encoding="utf-8", errors="replace")
+                    # RR59-04: disk-truth bytes — the delete's splice
+                    # ships through the carrier-round-trip writer.
+                    buffer = (Path(self.git.repo) / path).read_bytes(
+                    ).decode("utf-8", "surrogateescape")
                 except OSError:
                     continue
                 new_buffer = _micro_delete_unused_function(
@@ -17478,8 +17522,12 @@ attach_brief_advisory(prompt, _brief, _budget)
             if path is None or not lineno:
                 continue
             try:
-                buffer = (Path(self.git.repo) / path).read_text(
-                    encoding="utf-8", errors="replace")
+                # RR59-04: same law as the sibling reads — the sides
+                # are carriers (Phase-1) and the buffer must be too,
+                # or the verbatim-duplicate match against base_text
+                # compares across encode domains.
+                buffer = (Path(self.git.repo) / path).read_bytes(
+                ).decode("utf-8", "surrogateescape")
             except OSError:
                 continue
             sides, base_text = self._micro_stage_sides(path)
@@ -17518,8 +17566,11 @@ attach_brief_advisory(prompt, _brief, _budget)
             if path is None:
                 continue
             try:
-                buffer = (Path(self.git.repo) / path).read_text(
-                    encoding="utf-8", errors="replace")
+                # RR59-04: the journal's ctx excerpt rides disk truth
+                # (the forensics keep the carrier, write_artifact
+                # encodes it back).
+                buffer = (Path(self.git.repo) / path).read_bytes(
+                ).decode("utf-8", "surrogateescape")
             except OSError:
                 continue
             buf_lines = buffer.splitlines()
@@ -27824,8 +27875,11 @@ attach_brief_advisory(prompt, _brief, _window)
             # snapshotted `buffer`, making the ".before" name a lie). A missing
             # file (new path) has no prior content to snapshot.
             try:
+                # RR59-04's companion: the ".before" audit trail keeps
+                # the carrier (write_artifact encodes it back) — a
+                # minted prior diverges from the bytes it audits.
                 prior = self.git.read_worktree_file(path).decode(
-                    "utf-8", errors="replace"
+                    "utf-8", "surrogateescape"
                 )
                 self.journal.store_snapshot(
                     f"{path.replace('/', '__')}.before", prior
