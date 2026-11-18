@@ -2467,13 +2467,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # validators miss — FULL verify.
         _STRUCTURE_PRESERVING_RULES = frozenset({
             "delete_side", "identical_sides", "one_sided_change",
-            # RR57-26: the four composition rules REMOVED from the
-            # fast path — RR57-11's torn for-loop, RR57-23's orphan
-            # composition, and RR57-24's body-drop/reorder/duplication
-            # mangles all came from exactly these rules, and their
-            # outputs were skipping syntax/AST scrutiny on the
-            # whitelist's strength. They now receive FULL verify;
-            # the whole-file build gate stays the backstop.
+            # RR57-26 (RR58-23's rewrite — the stale event-narrative
+            # replaced by the standing law): ONLY the side-selection
+            # rules keep the fast path; EVERY composition rule takes
+            # FULL syntax/AST verify (the torn-for-loop, orphan-
+            # composition, and body-drop/reorder/duplication mangles
+            # all traced to compositions skipping scrutiny), with the
+            # whole-file build gate as the backstop.
         })
         _fast = result.rule in _STRUCTURE_PRESERVING_RULES
         # token_disjoint is a recombinant token splice — it ALWAYS gets full

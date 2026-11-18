@@ -135,8 +135,12 @@ class Journal:
         # a rival's next write).
         try:
             with open(tmp, "wb") as fh:
+                # RR58-22: str data encodes surrogateescape — the
+                # RR57-29 carriers reach the forensic artifacts and a
+                # strict encode loses the artifact (the contained
+                # sibling the report named).
                 fh.write(data if isinstance(data, bytes)
-                         else data.encode("utf-8"))
+                         else data.encode("utf-8", "surrogateescape"))
                 fh.flush()
                 _os.fsync(fh.fileno())
             _os.replace(tmp, target)
@@ -215,7 +219,14 @@ class Journal:
         splice is detectable without opening the artifact.
         """
         import hashlib as _hl
-        key = _hl.sha256(buffer.encode("utf-8")).hexdigest()[:16]
+        # RR58-22: the forensic hash takes carriers — a surrogate-
+        # carrying buffer raised UnicodeEncodeError HERE and lost the
+        # gate-buffer artifact on exactly the crash it exists to
+        # capture (R66-IC1's surrogatepass hash law — injective on
+        # text; the artifact WRITE rides write_artifact's
+        # surrogateescape bytes path).
+        key = _hl.sha256(
+            buffer.encode("utf-8", "surrogatepass")).hexdigest()[:16]
         art = self.write_artifact(
             self.paths.snapshots,
             f"gate-buffer-{_safe(path)}.r{wf_retry}.{key}.txt", buffer)
