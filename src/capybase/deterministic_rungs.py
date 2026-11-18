@@ -13,6 +13,15 @@ from __future__ import annotations
 import re
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit
+
+
+def _failure_messages(failures) -> str:
+    """RR61-03: ONE failure-message join (the _msg twins' unification
+    — the numbered local re-import (_re157) and the two identical
+    closures were the drift-prone spelling wave 12 dropped from
+    decisions.py for the same reason)."""
+    return "\n".join(
+        getattr(f, "message", "") or str(f) for f in (failures or []))
 from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_slice_bounds, _python_seam_delimiter_variants, _unescape_fixit_text
 from capybase.edit_patterns import _is_statement_line, _same_statement_head
 from capybase.langs import is_c_family
@@ -195,13 +204,8 @@ def _try_include_local_dedup(
     (never guesses). Returns (repaired, "include_local") or
     (None, reason).
     """
-    import re as _re157
-
-    def _msg(f):
-        return getattr(f, "message", "") or str(f)
-
-    msgs = "\n".join(_msg(f) for f in (failures or []))
-    if not _re157.search(r"redefinition|redefine|duplicate", msgs, _re157.I):
+    msgs = _failure_messages(failures)
+    if not re.search(r"redefinition|redefine|duplicate", msgs, re.I):
         return None, "not_redefinition"
     if not accepted:
         return None, "no_units"
@@ -229,10 +233,10 @@ def _try_include_local_dedup(
     # a FULL definition opens a body (`class X {` / `struct X final {`);
     # a bare FORWARD DECLARATION is exactly `class X;` (a trailing //
     # comment is tolerated — `class Foo;  // fwd` is a decl, not a def)
-    _rx_def = _re157.compile(
+    _rx_def = re.compile(
         r"^\s*(?:class|struct)\s+(?:final\s+)?([A-Za-z_]\w*)"
         r"\s*(?:final\s*)?\{")
-    _rx_fwd = _re157.compile(
+    _rx_fwd = re.compile(
         r"^\s*(?:class|struct)\s+([A-Za-z_]\w*)\s*;\s*(?://.*)?$")
     full_defs: set[str] = set()
     fwd_decls: set[str] = set()
@@ -252,7 +256,7 @@ def _try_include_local_dedup(
         t = ln.strip()
         if not t.startswith("#include") or t in base_inc:
             continue
-        m = _re157.match(r'#include\s+[<"]([^">]+)[">]', t)
+        m = re.match(r'#include\s+[<"]([^">]+)[">]', t)
         if not m or not m.group(1).endswith((".h", ".hpp", ".hh", ".hxx")):
             continue
         hdr = _P157(repo_root) / m.group(1)
@@ -344,20 +348,15 @@ def _try_identical_block_dedup(
     exists; the LATER copy is removed. Returns (repaired, "deduped") or
     (None, reason). Deterministic, zero model requests; validated by the
     caller's whole-file gate."""
-    import re as _re
-
-    def _msg(f):
-        return getattr(f, "message", "") or str(f)
-
-    msgs = "\n".join(_msg(f) for f in (failures or []))
     # S31T4-IMPROVE α2a (libuv-0056's find): clang says "defined more
     # than once" where gcc says "redefinition" — the old trigger
     # missed the clang wording entirely, so the rung declined on
     # failures it was built to repair.
-    if not _re.search(
+    msgs = _failure_messages(failures)
+    if not re.search(
             r"redefinition|redefine|duplicate|"
             r"defined more than once|already defined|"
-            r"defined multiple times", msgs, _re.I):
+            r"defined multiple times", msgs, re.I):
         return None, "not_redefinition"
     # S28-206 redesign (the pilot's FAIL): the duplicated block must
     # carry the redefinition's NAMED symbol — parse "redefinition of
@@ -376,12 +375,12 @@ def _try_identical_block_dedup(
     # scan: the dedup is a narrow repair for a named-redefinition
     # failure, and it declines rather than guessing which duplicate
     # is the echo.
-    named = _re.search(r"redefinition of ['\u2018]([^'\u2019]+)['\u2019]", msgs)
+    named = re.search(r"redefinition of ['\u2018]([^'\u2019]+)['\u2019]", msgs)
     if not named:
         # α2a: the clang/gcc sibling wordings — the quoted name BEFORE
         # the phrase ("function 'X' defined more than once", "'X' has
         # already been defined", "'X' redefined").
-        named = _re.search(
+        named = re.search(
             r"[`'\u2018]([A-Za-z_][\w:.]*)[`'\u2019][^.\n]{0,40}"
             r"(?:defined more than once|already been defined|redefined"
             r"|defined multiple times)",
@@ -535,7 +534,7 @@ def _try_deterministic_pystring_repair(
     detected = None
     import re as _re
     for f in failures:
-        m = _re.search(r"detected at line (\d+)",
+        m = re.search(r"detected at line (\d+)",
                        getattr(f, "message", "") or "")
         if m:
             detected = int(m.group(1))
@@ -2786,7 +2785,7 @@ def _params_shape_match(want: str, got: str) -> bool:
     _ident = r"[A-Za-z_]\w*"
 
     def _toks(s: str):
-        return _re.findall(rf"{_ident}|[&*]", s)
+        return re.findall(rf"{_ident}|[&*]", s)
 
     def _segs(s: str):
         return [x.strip() for x in s.split(",") if x.strip()]
@@ -2796,7 +2795,7 @@ def _params_shape_match(want: str, got: str) -> bool:
         return False
     for w, g in zip(ws, gs):
         wt, gt = _toks(w), _toks(g)
-        if len(gt) >= 2 and _re.fullmatch(_ident, gt[-1]):
+        if len(gt) >= 2 and re.fullmatch(_ident, gt[-1]):
             gt = gt[:-1]  # drop the parameter NAME (types quote nameless)
         if wt != gt:
             return False

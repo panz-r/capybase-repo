@@ -272,35 +272,28 @@ def _expand_to_safe_boundary(
         if lines[i].startswith("}"):
             new_lo = i
             break
-    return new_lo, _expand_hi_to_safe_boundary(lines, hi)
-
-
-def _expand_hi_to_safe_boundary(
-    lines: list[str], hi: int,
-) -> int:
-    """Expand the hi window boundary downward to a safe C structural boundary.
-
-    Symmetric to the lo expansion in _expand_to_safe_boundary: avoids cutting
-    mid-comment, mid-string, mid-macro, or mid-statement.
-    """
-    safe_starts = ("#", "typedef", "struct", "enum", "union", "class",
-                   "static ", "extern ", "int ", "void ", "char ", "double ",
-                   "float ", "long ", "short ", "unsigned ", "const ",
-                   "#define", "#include", "#ifdef", "#ifndef", "#if ", "#endif",
-                   "#else", "#elif", "#pragma")
+    # RR61-03: the hi half inline (the extraction stranded its own
+    # context — the safe-boundary concept lives across both halves,
+    # and the split sibling's docstring cross-referenced the half
+    # you weren't reading). Symmetric to the lo expansion above.
+    new_hi = hi
     for i in range(hi, min(hi + 10, len(lines))):
         if i >= len(lines):
-            return min(hi, len(lines) - 1)
+            new_hi = min(hi, len(lines) - 1)
+            break
         stripped = lines[i].strip()
         if not stripped:
-            return i
+            new_hi = i
+            break
         if any(stripped.startswith(s) for s in safe_starts):
-            return i
+            new_hi = i
+            break
         if i + 1 < len(lines) and lines[i].rstrip().endswith("\\"):
             continue
         if stripped == "}":
-            return i + 1  # include the closing brace
-    return hi
+            new_hi = i + 1  # include the closing brace
+            break
+    return new_lo, new_hi
 
 
 def _unproject_separators(
