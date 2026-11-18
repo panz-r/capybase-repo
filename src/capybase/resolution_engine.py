@@ -3120,15 +3120,39 @@ _SALVAGE_CLOSED_RESOLVED_RE = re.compile(
 def _salvage_closed_resolved_text(text: str):
     """The merge value that closed its own JSON string literal inside
     a truncated envelope — None when the reply holds no such value
-    (cut mid-value, empty, or invalid escapes)."""
-    m = _SALVAGE_CLOSED_RESOLVED_RE.search(text)
-    if m is None:
-        return None
-    try:
-        value = json.loads('"' + m.group(1) + '"')
-    except ValueError:
-        return None
-    return value if value.strip() else None
+    (cut mid-value, empty, invalid escapes, or RR58-29's in-value
+    dict literal)."""
+    for m in _SALVAGE_CLOSED_RESOLVED_RE.finditer(text):
+        if _inside_json_string(text, m.start()):
+            continue  # an inner dict literal, not the envelope's member
+        try:
+            value = json.loads('"' + m.group(1) + '"')
+        except ValueError:
+            return None
+        return value if value.strip() else None
+    return None
+
+
+def _inside_json_string(text: str, pos: int) -> bool:
+    """RR58-29: is ``text[pos]`` inside a JSON string VALUE? The
+    unescaped-quote count before pos is odd exactly then (keys and
+    values alternate; the value's own opening quote is unclosed at
+    pos). A length-cut reply carrying JSON-manipulating SOURCE can
+    hold a complete ``{"resolved_text": "junk()"}`` dict literal
+    INSIDE another field's broken value — the member-position anchor
+    matched it and salvaged the junk (wasting the truncated retry
+    the law arms)."""
+    n = 0
+    i = 0
+    while i < pos:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == '"':
+            n += 1
+        i += 1
+    return n % 2 == 1
 
 
 def _prev_failure_bullet(prev_candidate) -> str:
@@ -5001,8 +5025,21 @@ class ResolutionEngine:
         """
         if getattr(self, "_completion_boost", 1) > 1:
             self._completion_boost = 1
-            return min(self.config.max_tokens * 2, 8192)
+            return self._boosted_cap()
         return self.config.max_tokens
+
+    def _boosted_cap(self) -> int:
+        """RR58-28: the boost's OWN arithmetic — the cap doubles,
+        bounded by the WINDOW, never below the base. The old
+        ``min(max_tokens * 2, 8192)`` was wrong at both ends: at the
+        default max_tokens=8192 it returned 8192 unchanged while the
+        trim note claimed a doubling (the false journal), and for any
+        configured cap above 8192 it actively SHRANK the completion
+        budget (16384 -> 8192), guaranteeing the identical
+        re-truncation the once-only medicine exists to break."""
+        mt = int(self.config.max_tokens or 0)
+        window = int(getattr(self.config, "context_window", 0) or 0) or 8192
+        return max(mt, min(mt * 2, max(window - 1024, 1024)))
 
     def build_attempt_prompt(
             self,
@@ -5075,8 +5112,8 @@ class ResolutionEngine:
                 _boost_note = {
                     "section": "budget",
                     "detail": (
-                        "truncated retry: completion cap doubled to "
-                        f"{min(self.config.max_tokens * 2, 8192)}t")}
+                        "truncated retry: completion cap boosted to "
+                        f"{self._boosted_cap()}t")}
                 prompt_trims.append(_boost_note)
             # Near-miss ephemeral rule (S28-128): the rejected deterministic
             # draft may seed an attempt ONLY while the model has produced no

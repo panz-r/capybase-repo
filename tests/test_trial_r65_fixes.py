@@ -75,7 +75,7 @@ def test_r65_ic1_small_prompt_does_not_halve_but_boosts():
         attempt=1)
     details = " | ".join(t["detail"] for t in trims)
     assert "halved" not in details, details      # nothing to halve
-    assert "completion cap doubled to 4096t" in details, details
+    assert "completion cap boosted to 4096t" in details, details
     # the boost is consumed ONCE by the next call
     assert eng._effective_max_tokens() == 4096
     assert eng._effective_max_tokens() == 2048
@@ -96,14 +96,20 @@ def test_r65_ic1_crowding_prompt_still_halves():
         attempt=1)
     details = " | ".join(t["detail"] for t in trims)
     assert "prompt budget halved to 4096t" in details, details
-    assert "completion cap doubled" in details, details
+    assert "completion cap boosted" in details, details
 
 
-def test_r65_ic1_boost_bounded_at_8192():
+def test_r65_ic1_boost_bounded_by_the_window():
+    """RR58-28: the absolute-8192 ceiling is dead (it no-op'd at the
+    default and SHRANK above it); the bound is the WINDOW (minus the
+    1024 prompt reserve) and never below the base."""
     eng = _engine(max_tokens=6000)
     assert eng._effective_max_tokens() == 6000
     eng._completion_boost = 2
-    assert eng._effective_max_tokens() == 8192   # the ceiling
+    assert eng._effective_max_tokens() == 7168   # 8192 window - 1024
+    eng2 = _engine(max_tokens=16384)
+    eng2._completion_boost = 2
+    assert eng2._effective_max_tokens() == 16384  # never a shrink
 
 
 def test_r65_ic3_empty_with_length_carries_the_signal():
@@ -140,7 +146,7 @@ def test_r65_ic3_empty_with_length_arms_the_boost():
             "detail": {}})()],
         attempt=1)
     details = " | ".join(t["detail"] for t in trims)
-    assert "completion cap doubled to 4096t" in details, details
+    assert "completion cap boosted to 4096t" in details, details
     assert "halved" not in details, details
 
 
@@ -163,5 +169,5 @@ def test_r65_ic3_empty_without_length_still_does_not_arm():
             "detail": {}})()],
         attempt=1)
     details = " | ".join(t["detail"] for t in trims)
-    assert "completion cap doubled" not in details, details
+    assert "completion cap boosted" not in details, details
     assert "halved" not in details, details
