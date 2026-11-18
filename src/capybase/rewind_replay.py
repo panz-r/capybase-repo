@@ -31,7 +31,7 @@ import os
 import subprocess
 from dataclasses import dataclass
 
-from capybase.lookahead import plumbing_env
+from capybase.lookahead import _git_bounded, plumbing_env
 
 #: the unmerged-stage roles (git ls-files -u stage numbers)
 STAGE_BASE = 1
@@ -124,10 +124,9 @@ def hash_blob(text: str, repo=None) -> str:
     # a -z parse) crashed UnicodeEncodeError; the hash is over
     # BYTES anyway, and git answers in hex
     raw = text.encode("utf-8", "surrogateescape")
-    r = subprocess.run(
-        cmd,
-        input=raw, capture_output=True, check=False,
-        env=plumbing_env())
+    # RR58-21: the session-kill law (bytes in/out; expiry reads as
+    # a failed call).
+    r = _git_bounded(cmd, cwd=".", env=plumbing_env(), input=raw)
     return (r.stdout.decode("utf-8", "replace").strip()
             if r.returncode == 0 else "")
 

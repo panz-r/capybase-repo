@@ -874,17 +874,19 @@ def test_rr37_25_series_plan_git_consumes_stdin_and_replaces(tmp_path,
     strict text=True raised UnicodeDecodeError on one non-UTF-8 byte
     in a commit subject."""
     import subprocess as _sp
+    import capybase.adapters.lsp as lsp_mod
     import capybase.series_plan as sp
     repo = _subject_repo(tmp_path)
     seen = {}
-    real_run = _sp.run
+    real_popen = lsp_mod.subprocess.Popen
 
     def _rec(cmd, **kw):
-        r = real_run(cmd, **kw)
+        # RR58-21: the seat routes through _run_bounded (lsp's
+        # Popen) — the stdin/env laws unchanged at the new seam.
         seen["stdin"] = kw.get("stdin")
         seen["env"] = kw.get("env")
-        return r
-    monkeypatch.setattr(sp.subprocess, "run", _rec)
+        return real_popen(cmd, **kw)
+    monkeypatch.setattr(lsp_mod.subprocess, "Popen", _rec)
     r = sp._git(repo, "show", "HEAD:f.txt")
     assert seen["stdin"] == _sp.DEVNULL
     assert seen["env"] is not None        # plumbing_env, RR22-33

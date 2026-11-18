@@ -82,10 +82,13 @@ def run_git_bytes(cwd, *args, env: dict | None = None) \
         full_env.update(env)
     cmd = ["git", "-C", str(cwd), *args]
     wall = GitBackend(cwd, check_git=False).timeout_seconds
+    # RR58-21: an UNSET wall (0/None) meant unbounded — floor at the
+    # strict-law ceiling so the tail is never wall-unset.
+    wall = wall or 300
     try:
         return subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL,
-            env=full_env, timeout=wall or None)
+            env=full_env, timeout=wall)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(
             cmd, -1, stdout=b"", stderr=b"git command timed out")

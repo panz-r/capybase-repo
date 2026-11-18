@@ -66,23 +66,23 @@ def test_rr35_29_a_dead_sha_counts_as_an_error_not_a_root():
     both probes and was classified C_ROOT_COMMIT — an ERROR laundered
     into a positive census claim under the module's own
     EVERY-OUTCOME-COUNTED law."""
+    from types import SimpleNamespace as NS
     import capybase.sibling_runtime as sr
 
-    class _Run:
-        def __init__(self, rc):
-            self.returncode = rc
-
-    def _fake_run(cmd, **k):
-        # the sha probe fails, everything else would run
-        if "--verify" in cmd and cmd[-1] != f"{cmd[-1]}":
-            pass
-        needle = cmd[-1]
+    def _fake_git(argv, *, cwd, timeout=60, env=None, text=False,
+                  input=None):
+        # RR58-21: the seats route through _git_bounded — the same
+        # needle logic at the new seam (the sha probe fails,
+        # everything else would run).
+        needle = argv[-1]
         if needle.endswith("^2") or needle.endswith("^"):
-            return _Run(1)      # parent probes fail
-        return _Run(1) if "deadbeef" in needle else _Run(0)
+            rc = 1            # parent probes fail
+        else:
+            rc = 1 if "deadbeef" in needle else 0
+        return NS(returncode=rc, stdout=b"", stderr=b"")
 
-    real = sr.subprocess.run
-    sr.subprocess.run = _fake_run
+    real = sr._git_bounded
+    sr._git_bounded = _fake_git
     try:
         m = sr.mine_commit("/nowhere", "deadbeef")
         assert m.status == sr.C_ERROR
@@ -92,7 +92,7 @@ def test_rr35_29_a_dead_sha_counts_as_an_error_not_a_root():
         assert census.errors == 1
         assert census.root_commits == 0     # pre-fix: 1
     finally:
-        sr.subprocess.run = real
+        sr._git_bounded = real
 
 
 def test_rr35_30_a_malformed_guard_entry_refuses():

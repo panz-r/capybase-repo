@@ -258,15 +258,17 @@ def test_the_environment_is_pinned_and_scrubbed(
     git's stderr) and the git-context variables stripped: a planted
     GIT_DIR must never redirect the scratch's git at another
     repository."""
+    import capybase.adapters.lsp as lsp_mod
     import capybase.lookahead as L
     seen = {}
-    real = subprocess.run
+    real = lsp_mod.subprocess.Popen
 
     def rec(*a, **kw):
         seen["env"] = kw.get("env")
         return real(*a, **kw)
 
-    monkeypatch.setattr(L.subprocess, "run", rec)
+    # RR58-21: the runners route through _run_bounded (lsp's Popen)
+    monkeypatch.setattr(lsp_mod.subprocess, "Popen", rec)
     src = Src(tmp_path)
     # plant AFTER the fixture exists: the poison must reach only the
     # provider's scratch invocations, not the fixture's own git

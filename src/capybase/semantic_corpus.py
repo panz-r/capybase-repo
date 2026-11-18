@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from capybase.counterexample import Counterexample
+from capybase.adapters.lsp import _run_bounded  # RR58-21
 
 #: the default corpus root (the module note's path)
 DEFAULT_CORPUS_ROOT = "/var/tmp/capybase-semantic-corpus"
@@ -354,12 +355,18 @@ class SemanticCorpus:
             # materialize from the corpus alone) — and the
             # pinned, scrubbed env keeps the run context fully
             # determined by cwd and these flags.
+            from capybase.adapters.lsp import _run_bounded
             from capybase.lookahead import plumbing_env
-            subprocess.run(
+            # RR58-21: the session-kill law with the check=True
+            # contract preserved (an expiry raises the same
+            # CalledProcessError a failure would).
+            _p, _exp = _run_bounded(
                 ["git", "-c", "user.email=corpus@capybase",
                  "-c", "user.name=capybase-corpus", *args],
-                cwd=repo, capture_output=True, check=True,
-                text=True, env=plumbing_env())
+                timeout=120, cwd=repo, env=plumbing_env(), text=True)
+            if _exp or _p.returncode != 0:
+                raise subprocess.CalledProcessError(
+                    _p.returncode, _p.args, _p.stdout, _p.stderr)
 
         def commit_tree(tree: dict, message: str) -> str:
             # the clear phase scopes to INSIDE the repo: rglob
@@ -386,10 +393,13 @@ class SemanticCorpus:
                 target.write_text(text, encoding="utf-8")
             run("add", "-A")
             run("commit", "-q", "--allow-empty", "-m", message)
-            return subprocess.run(
-                ["git", "rev-parse", "HEAD"], cwd=repo,
-                capture_output=True, text=True,
-                check=True).stdout.strip()
+            _p, _exp = _run_bounded(
+                ["git", "rev-parse", "HEAD"], timeout=60, cwd=repo,
+                text=True)
+            if _exp or _p.returncode != 0:
+                raise subprocess.CalledProcessError(
+                    _p.returncode, _p.args, _p.stdout, _p.stderr)
+            return _p.stdout.strip()
 
         run("init", "-q", "-b", "main")
         s = commit_tree(fixture.s_tree, "S (the fixture)")

@@ -132,10 +132,9 @@ def _objects_dir(source_repo: str) -> str:
     # needs: the scratch reads the source's object FILES.
     git_file = os.path.join(src, ".git")
     if os.path.isfile(git_file):
-        r = subprocess.run(
+        r = _git_bounded(
             ["git", "-C", src, "rev-parse", "--git-path", "objects"],
-            capture_output=True, text=True, check=False,
-            env=plumbing_env())
+            cwd=src, env=plumbing_env(), text=True)
         if r.returncode == 0 and r.stdout.strip():
             p = r.stdout.strip()
             p_abs = p if os.path.isabs(p) else \
@@ -179,11 +178,11 @@ class _Scratch:
             # would break every old-git scratch init).
             init_args: tuple = ("init", "-q")
             try:
-                r_fmt = subprocess.run(
+                r_fmt = _git_bounded(
                     ["git", "-C", str(source_repo), "rev-parse",
                      "--show-object-format"],
-                    capture_output=True, text=True, check=False,
-                    env=plumbing_env())
+                    cwd=str(source_repo), env=plumbing_env(),
+                    text=True)
                 if (r_fmt.returncode == 0
                         and r_fmt.stdout.strip() == "sha256"):
                     init_args = ("init", "-q",
@@ -222,17 +221,24 @@ class _Scratch:
                 "allowlist — the side-effect boundary refuses it")
         if budget is not None:
             budget.spend()
-        return subprocess.run(
+        # RR58-21: the temp-repo runner joins the session-kill law
+        # (bytes mode, input passthrough; an expiry reads as a failed
+        # git call — returncode -9 after the group kill).
+        proc, _expired = _run_bounded(
             ["git",
              "-c", f"core.hooksPath={self._hooks}",
              "-c", "core.autocrlf=false",
              "-c", "core.fileMode=false",
              *args],
-            cwd=self.path, capture_output=True,
-            check=False, input=input_bytes, env=plumbing_env())
+            timeout=120, cwd=self.path, env=plumbing_env(),
+            input=input_bytes, text=False)
+        return proc
 
     def close(self):
         shutil.rmtree(self.path, ignore_errors=True)
+
+
+from capybase.adapters.lsp import _run_bounded  # RR58-21
 
 
 def plumbing_env() -> dict:
@@ -262,6 +268,19 @@ def plumbing_env() -> dict:
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_ATTR_NOSYSTEM"] = "1"
     return env
+
+def _git_bounded(argv, *, cwd, timeout=60, env=None, text=False,
+                input=None):
+    """RR58-21 (RF-973's documented tail): the local-git runners get
+    the session-kill law — start_new_session + killpg on expiry, BYTES
+    output (the -z porcelain laws), and an expiry reads as a failed
+    probe (returncode -9 after the group kill), so every caller's own
+    failure vocabulary stays the authority."""
+    from capybase.adapters.lsp import _run_bounded
+    proc, _expired = _run_bounded(
+        argv, timeout=timeout, cwd=str(cwd), env=env, text=text,
+        input=input)
+    return proc
 
 
 def _text(raw: bytes) -> str:

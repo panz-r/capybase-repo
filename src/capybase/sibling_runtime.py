@@ -47,7 +47,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass, field
 
-from capybase.lookahead import plumbing_env
+from capybase.lookahead import _git_bounded, plumbing_env
 from capybase.materialization import blob_in_tree as _in_tree
 from capybase.materialization import read_blob
 from capybase.sibling_evidence import (
@@ -121,10 +121,10 @@ def _changed_paths(repo, sha: str) -> "tuple[str, list]":
     """The commit's changed paths vs its first parent, BYTES -z
     (the quotepath law) — (status, paths); a listing failure is
     the named refusal, never a guess."""
-    r = subprocess.run(
+    r = _git_bounded(
         ["git", "-C", str(repo), "diff-tree", "-r", "--root",
          "--no-commit-id", "--name-only", "-z", sha],
-        capture_output=True, check=False, env=plumbing_env())
+        cwd=repo, env=plumbing_env())
     if r.returncode != 0:
         return C_LISTING_FAILED, []
     return C_MINED, [
@@ -172,10 +172,9 @@ def mine_commit(repo, sha: str,
     # a merge is inexpressible as a replay patch — mining its
     # first-parent diff would launder the UPSTREAM side's edits
     # as the topic's own
-    probe = subprocess.run(
+    probe = _git_bounded(
         ["git", "-C", str(repo), "rev-parse", "-q", "--verify",
-         f"{sha}^2"], capture_output=True, check=False,
-        env=plumbing_env())
+         f"{sha}^2"], cwd=repo, env=plumbing_env())
     if probe.returncode == 0:
         m.status = C_MERGE_SHAPED
         m.note = "a merge commit's diff is not the topic's edit"
@@ -193,14 +192,12 @@ def mine_commit(repo, sha: str,
     # about the series) under the module's own EVERY-OUTCOME-COUNTED
     # law. Disambiguate with one cheap probe: the sha itself must
     # resolve; only sha-resolves-while-parent-fails is a root.
-    sha_probe = subprocess.run(
+    sha_probe = _git_bounded(
         ["git", "-C", str(repo), "rev-parse", "-q", "--verify",
-         f"{sha}"], capture_output=True, check=False,
-        env=plumbing_env())
-    root_probe = subprocess.run(
+         f"{sha}"], cwd=repo, env=plumbing_env())
+    root_probe = _git_bounded(
         ["git", "-C", str(repo), "rev-parse", "-q", "--verify",
-         f"{sha}^"], capture_output=True, check=False,
-        env=plumbing_env())
+         f"{sha}^"], cwd=repo, env=plumbing_env())
     if sha_probe.returncode != 0:
         m.status = C_ERROR
         m.note = ("the sha resolves to nothing (pruned, "

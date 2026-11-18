@@ -63,11 +63,12 @@ def _git(repo, *args):
     extraction stays OK, and the true region reads NO_KNOWN_DOWNSTREAM
     with no unknown flag anywhere — quoting would LIE about the path's
     identity (rewind_replay's own law, the S30-80b probe)."""
-    from capybase.lookahead import plumbing_env
-    r = subprocess.run(
+    from capybase.lookahead import _git_bounded, plumbing_env
+    # RR58-21: the session-kill law (bytes out, the decode below
+    # unchanged; an expiry reads as a failed call).
+    r = _git_bounded(
         ["git", "-c", "core.quotepath=false", "-C", str(repo), *args],
-        capture_output=True, stdin=subprocess.DEVNULL, check=False,
-        env=plumbing_env())
+        cwd=repo, env=plumbing_env())
     return subprocess.CompletedProcess(
         r.args, r.returncode,
         stdout=r.stdout.decode("utf-8", "replace"),
