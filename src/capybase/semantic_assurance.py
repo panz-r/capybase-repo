@@ -305,15 +305,17 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
     if env_overrides:
         env.update(env_overrides)
     try:
-        proc = subprocess.run(
-            command, cwd=str(workdir), capture_output=True,
-            text=True, timeout=timeout, env=env,
-            # DEVNULL (the S29-347b review find): a probe that
-            # reads stdin (input() in a test file — L0's direct
-            # execution makes the seam reachable) must hit an
-            # immediate, uniform EOFError, never inherit the
-            # parent's terminal and block until the timeout
-            stdin=subprocess.DEVNULL)
+        # RR58-18 (RF-973): the behavior probe runs candidate code —
+        # the session-kill law (start_new_session + killpg on
+        # expiry), not direct-child-only subprocess.run; the
+        # DEVNULL stdin wall and the env ride unchanged.
+        from capybase.adapters.lsp import _run_bounded
+        proc, _timed_out = _run_bounded(
+            command, timeout=timeout, cwd=str(workdir), env=env)
+        if _timed_out:
+            raise subprocess.TimeoutExpired(
+                command, timeout,
+                output=proc.stdout, stderr=proc.stderr)
         vector = BehaviorVector(
             exit_code=proc.returncode,
             stdout=proc.stdout[-4000:], stderr=proc.stderr[-4000:])

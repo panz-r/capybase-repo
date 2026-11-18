@@ -132,8 +132,13 @@ def test_rr57_57_assignment_bound_reference_declines():
     """The report's direct probe: the deleted block binds by
     ASSIGNMENT (`config = load_settings()`); the insertion's
     `print(config.api_key)` references it — the salvage declines."""
+    # RR58-23: the deleted block is >= 5 lines (min_deletion_lines)
+    # — the old 2-line block declined BEFORE the binding law ran, so
+    # the pin was green at parent too (vacuous).
+    _deleted = ["config = load_settings()", "use(config);",
+                "value = config.value", "apply(value);", "close(config);"]
     base = "\n".join([f"keep_{i}();" for i in range(3)]
-                     + ["config = load_settings()", "use(config);"]
+                     + _deleted
                      + [f"tail_{i}();" for i in range(4)]) + "\n"
     deleter = "\n".join([f"keep_{i}();" for i in range(3)]
                         + [f"tail_{i}();" for i in range(4)]) + "\n"

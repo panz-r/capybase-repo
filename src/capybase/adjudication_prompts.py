@@ -190,8 +190,12 @@ def _delta_evidence_block(
     if variants:
         rows = []
         for line, near in variants[:6]:
-            rows.append(f"  + {line.strip()[:100]}")
-            rows.append(f"      {winner_label} has: {near[:100]}")
+            # RR58-17: the evidence rows ride OUTSIDE fences —
+            # _fence_safe them like the arms (a side line carrying
+            # ``` re-injects a fence into the act-on-verdict prompt).
+            rows.append(f"  + {_fence_safe(line.strip()[:100])}")
+            rows.append(
+                f"      {winner_label} has: {_fence_safe(near[:100])}")
         parts.append(
             f"### Deterministic evidence — {len(variants)} more line(s) "
             f"{loser_label} added have a close variant in "
@@ -398,7 +402,9 @@ def _side_failure_block(side_failures) -> str:
         return ""
     parts = []
     for side in ("current", "replayed"):
-        msgs = [str(m)[:120] for m in (side_failures.get(side) or [])[:3]]
+        # RR58-17: the failure rows ride outside fences too.
+        msgs = [_fence_safe(str(m)[:120])
+                for m in (side_failures.get(side) or [])[:3]]
         if msgs:
             parts.append(
                 f"NOTE — the {side.upper()} side itself fails our "

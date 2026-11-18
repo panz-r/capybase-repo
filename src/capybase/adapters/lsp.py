@@ -76,7 +76,8 @@ class LspRunner(Protocol):
 _CARGO_HARD_CEILING_S = 3600
 
 
-def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL):
+def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
+                 env=None):
     """RR57-78: the runner-wide bounded subprocess — start_new_session
     + killpg on expiry. subprocess.run CANNOT recover from a timeout
     whose grandchildren hold the captured pipes (its internal
@@ -89,7 +90,8 @@ def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL):
     import signal
     proc = subprocess.Popen(
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, start_new_session=True, cwd=cwd, stdin=stdin)
+        text=True, start_new_session=True, cwd=cwd, stdin=stdin,
+        env=env)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

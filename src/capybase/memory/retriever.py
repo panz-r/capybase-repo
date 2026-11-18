@@ -393,6 +393,10 @@ class EmbeddingRetriever:
         self.store = store
         self.client = client  # EmbeddingsClient (Protocol); typed loose to avoid import cycle
         self.min_similarity = float(min_similarity)
+        # RR58-19 (RF-975 leg d): the abstain-vs-empty telemetry —
+        # "" (never called), "ok: k=K", or "abstained: corpus=N /
+        # unreadable=1 / floor_dropped=D".
+        self.last_retrieval_status: str = ""
         # An optional EmbeddingCalibration (typed loose to avoid the import cycle
         # with embeddings_calibration). When present and carrying an isotonic fit,
         # retrieve_scored applies the transform to each raw cosine BEFORE the
@@ -492,13 +496,21 @@ class EmbeddingRetriever:
         if self._accepted is None:
             self._build()
         assert self._accepted is not None and self._vectors is not None
+        # RR58-19 (RF-975 leg d): the abstain-vs-empty telemetry — []
+        # meant >= 4 distinct causes with no marker; the status rides
+        # beside the result for the orchestrator's journal seat.
+        self.last_retrieval_status = ""
         if not self._accepted or not self._vectors:
+            self.last_retrieval_status = (
+                f"abstained: corpus={len(self._accepted or [])}")
             return []
         try:
             q_vec = self.client.embed(query)  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001 - transient embed failure → no few-shot
+            self.last_retrieval_status = "abstained: unreadable=1"
             return []
         if not q_vec:
+            self.last_retrieval_status = "abstained: unreadable=1"
             return []
         q = q_vec[0]
         # Apply the calibration transform if a fit is present; else raw cosine.
@@ -517,9 +529,15 @@ class EmbeddingRetriever:
         ]
         scored.sort(key=lambda t: -t[0])
         # Return the top-k scored pairs (above the floor) — scores preserved.
-        return [
+        kept = [
             (s, exp.example) for s, exp in scored[:k] if s >= floor
         ]
+        if not kept and scored:
+            self.last_retrieval_status = (
+                f"abstained: floor_dropped={len(scored)}")
+        elif kept:
+            self.last_retrieval_status = f"ok: k={len(kept)}"
+        return kept
 
     def retrieve(
         self, query: str, *, k: int = 3, language: str | None = None,

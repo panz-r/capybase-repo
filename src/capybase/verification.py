@@ -12077,14 +12077,17 @@ class VerificationEngine:
         # run (the test imports the module from disk), restore after.
         try:
             with temp_worktree_file(repo_root, path, whole):
-                proc = subprocess.run(
+                # RR58-18 (RF-973): the pytest shadow runs the same
+                # class of candidate code as cargo's grandchildren-
+                # holding-pipes twins — route through _run_bounded
+                # (start_new_session + killpg on expiry) like the
+                # rust twin explicitly does.
+                from capybase.adapters.lsp import _run_bounded
+                proc, _shadow_expired = _run_bounded(
                     ["python3", "-m", "pytest", target, "-q"],
-                    capture_output=True,
-                    stdin=subprocess.DEVNULL,  # RR39-09 carry: candidate
-                    text=True,                 # code never reads stdin
-                    timeout=120,
-                    cwd=repo_root,
-                )
+                    timeout=120, cwd=repo_root)
+                if _shadow_expired:
+                    return  # the group is dead; no verdict this run
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return
         features["shadow_tests_run"] = True
