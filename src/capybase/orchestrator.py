@@ -1038,6 +1038,32 @@ def _pick_portfolio_side(passing: list, bar_armed: bool):
     return passing[0]
 
 
+def _portfolio_land_pick(orch, path, result, original, passers):
+    """RR58-33's wiring seat (R71-IC1's loop landing, extracted so the
+    law is pinnable): the pick through _pick_portfolio_side, the
+    accept bookkeeping, the journal (union_share NULL on a
+    measurement fault — RR58-30; picked_by naming the preference),
+    and the union bar's flag at THIS landing (R68-IC2's law). The
+    loop's remaining unpinned surface is the iteration itself; the
+    share-collection contract rides the passers' shape."""
+    _pick = _pick_portfolio_side(passers, True)
+    _side, _pshare, _cand_list, _wf_buf, _wf_val = _pick
+    if not hasattr(orch, "_resolved_validated_paths"):
+        orch._resolved_validated_paths = set()
+    orch._resolved_validated_paths.add(path)
+    orch.journal.emit(
+        "whole_file_portfolio",
+        {"side": _side,
+         "n_units": len(_cand_list),
+         "union_share": (
+             round(_pshare, 4) if _pshare is not None else None),
+         "picked_by": "union_share" if len(passers) > 1 else None,
+         "via": "phase2_fallback"},
+        step_index=orch.step, path=path)
+    _takeover_union_bar_flag(orch, path, _side, original, _wf_buf, result)
+    return _side, _pshare, _cand_list, _wf_buf, _wf_val
+
+
 def _takeover_union_bar_flag(orch, path, side, original, buffer,
                              result) -> None:
     """R68-IC2 (CAPYBASE_TAKEOVER_UNION_BAR, default OFF — the
@@ -14366,31 +14392,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     break   # healthy (or unmeasurable) — stop
                                 continue        # union-poor: try the other side
                         if _portfolio_passers:
-                            _pick = _pick_portfolio_side(
-                                _portfolio_passers, True)
-                            _side, _pshare, _cand_list, _wf_buf, _wf_val = _pick
+                            # RR58-33: the landing's wiring extracted —
+                            # pick, bookkeeping, journal, and the union
+                            # bar flag in ONE pinnable seat.
+                            (_side, _pshare, _cand_list, _wf_buf,
+                             _wf_val) = _portfolio_land_pick(
+                                self, path, result, original,
+                                _portfolio_passers)
                             accepted = _cand_list
                             buffer = _wf_buf
-                            if not hasattr(self, "_resolved_validated_paths"):
-                                self._resolved_validated_paths: set[str] = set()
-                            self._resolved_validated_paths.add(path)
-                            self.journal.emit(
-                                "whole_file_portfolio",
-                                {"side": _side,
-                                 "n_units": len(_cand_list),
-                                 "union_share": (
-                                    round(_pshare, 4)
-                                    if _pshare is not None else None),
-                                 "picked_by": "union_share"
-                                 if len(_portfolio_passers) > 1 else None,
-                                 "via": "phase2_fallback"},
-                                step_index=self.step, path=path,
-                            )
-                            # R68-IC2's law at THIS landing too: a landed
-                            # union-poor takeover flags the step (the
-                            # write stands).
-                            _takeover_union_bar_flag(
-                                self, path, _side, original, buffer, result)
                             # Signal success — break out of the while.
                             file_validation = _wf_val
                         if file_validation.passed:

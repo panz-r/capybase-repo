@@ -117,3 +117,48 @@ def test_rr58_33_the_dup_weave_seat_repairs_and_controls_decline():
             NS(message="p.cpp:3:9: error: expected ',' found '}'")]))
     assert out2 is None
     ms_mod._resolved_buffer = _orig_rb
+
+
+def test_rr58_33_the_landing_wiring_end_to_end():
+    """RR58-33's WIRING pin (the loop landing, extracted into
+    _portfolio_land_pick): the collected passers flow through the
+    REAL pick → the journal carries union_share + picked_by → the
+    union bar flag fires at THIS landing on a union-poor pick. The
+    gate → pick → journal → flag chain, one seat."""
+    from capybase.orchestrator import _portfolio_land_pick
+
+    ORIGINAL_WIRING = (
+        "pre();\n<<<<<<< H\ncur_line();\n=======\nrep_one();\nrep_two();\n"
+        "rep_three();\nrep_four();\n>>>>>>> b\npost();\n")
+    # the live shape: a vacuous current passer vs a union-rich replayed
+    CUR_TAKE = "pre();\ncur_line();\npost();\n"
+    REP_TAKE = ("pre();\nrep_one();\nrep_two();\nrep_three();\n"
+                "rep_four();\npost();\n")
+    passers = [
+        ("current", 0.04, [NS(unit_id="c")], CUR_TAKE, NS(passed=True)),
+        ("replayed", 0.98, [NS(unit_id="r")], REP_TAKE, NS(passed=True)),
+    ]
+    events: list = []
+    o = _orch(events)
+    res = NS(escalated=False, reason="")
+    side, share, cands, buf, _val = _portfolio_land_pick(
+        o, "p.cpp", res, ORIGINAL_WIRING, passers)
+    assert side == "replayed" and share == 0.98
+    assert "rep_four" in buf
+    assert res.escalated is False           # union-rich: no flag
+    wfp = [p for n, p in events if n == "whole_file_portfolio"]
+    assert wfp and wfp[0]["picked_by"] == "union_share"
+    assert wfp[0]["union_share"] == 0.98
+
+    # the union-poor single passer: the SAME seat flags (the write
+    # stands — the bar's law at this landing)
+    events2: list = []
+    o2 = _orch(events2)
+    res2 = NS(escalated=False, reason="")
+    side2, share2, _c, buf2, _v = _portfolio_land_pick(
+        o2, "p.cpp", res2, ORIGINAL_WIRING,
+        [("current", 0.25, [NS(unit_id="c")], CUR_TAKE,
+          NS(passed=True))])
+    assert (side2, share2) == ("current", 0.25)
+    assert res2.escalated is True
+    assert any(n == "takeover_union_bar" for n, _p in events2)
