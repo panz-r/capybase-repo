@@ -778,13 +778,24 @@ def classify_deletion_stability(
     # deletion was transient (the content was re-introduced). This catches both
     # the simple "deleted then re-added" and the "deleted, re-added, deleted
     # again" patterns — in both, there's a present→absent→present transition.
+    # RR58-41: the walk's state arms only AFTER the block's FIRST
+    # presence — an absence BEFORE any presence (a block the branch
+    # itself introduced mid-window, absent at merge-base) is not a
+    # deletion event, so [absent, present, absent] (introduced, then
+    # deliberately deleted, never re-added) classifies STABLE per
+    # this function's own taxonomy. The parent counted the leading
+    # absence as a deletion, classified transient, and the
+    # resurrection guard went blind to a real resurrection.
+    seen_present = False
     seen_absent = False
     for is_present in present:
-        if not is_present:
+        if is_present:
+            if seen_absent:
+                # Block reappeared after a genuine absence → transient.
+                return "transient"
+            seen_present = True
+        elif seen_present:
             seen_absent = True
-        elif seen_absent:
-            # Block reappeared after being absent → transient.
-            return "transient"
 
     # The block was present in early commits, then went absent and never
     # reappeared → stable (deliberate permanent deletion).

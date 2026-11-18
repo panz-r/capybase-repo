@@ -153,6 +153,26 @@ def _wholesale_side_buffer(accepted, side: str) -> str | None:
         return None
 
 
+def _model_made(candidate, model_id: str | None) -> bool:
+    """RR40-09's shared exemption test: the configured model id (the
+    RR30-30 model seat) OR an LLM provenance under the shared module
+    law (provenance.LLM_PROVENANCES, base-decomposed —
+    model_decomposed, micro_patch_repair and llm_whole_file_region
+    carry mechanism model_names the id test cannot see).
+
+    RR58-43: this is the MODULE-level law — intent_contradiction_due
+    used the bare id test one seat over, and its consult could fire
+    on (and take_rewrite replace) a model-produced merge."""
+    from capybase.provenance import LLM_PROVENANCES, base_provenance
+
+    if model_id and str(getattr(candidate, "model_name", "") or "") \
+            == model_id:
+        return True
+    prov = str(getattr(candidate, "provenance", "") or "")
+    return prov in LLM_PROVENANCES \
+        or base_provenance(prov) in LLM_PROVENANCES
+
+
 def composition_fallback(
     buffer: str, accepted, era_vote, *, model_id: str | None = None,
 ) -> tuple[str | None, str, dict] | None:
@@ -171,21 +191,10 @@ def composition_fallback(
     # structural, so a MIXED file (model merges plus one trivial
     # structural resolution) fired and the wholesale side replaced
     # EVERY unit, wiping the model's merges. Any model-produced
-    # candidate exempts the file: the configured model id (the RR30-30
-    # model seat) or an LLM provenance under the shared module law
-    # (provenance.LLM_PROVENANCES, base-decomposed — model_decomposed,
-    # micro_patch_repair and llm_whole_file_region carry mechanism
-    # model_names the id test cannot see). Takes stay in the designed
-    # class (the R31 victim composes a take with structural units).
-    from capybase.provenance import LLM_PROVENANCES, base_provenance
-
-    def _model_made(c) -> bool:
-        if model_id and str(getattr(c, "model_name", "") or "") == model_id:
-            return True
-        prov = str(getattr(c, "provenance", "") or "")
-        return prov in LLM_PROVENANCES or base_provenance(prov) in LLM_PROVENANCES
-
-    if any(_model_made(c) for _u, c in accepted):
+    # candidate exempts the file (the module-level _model_made law).
+    # Takes stay in the designed class (the R31 victim composes a
+    # take with structural units).
+    if any(_model_made(c, model_id) for _u, c in accepted):
         return None
     keeps = _side_keep_ratios(buffer, accepted)
     if keeps is None or keeps[0] >= _LOSSY_BAR or keeps[1] >= _LOSSY_BAR:
@@ -221,14 +230,17 @@ def intent_contradiction_due(accepted, buffer, era_evidence,
     genuinely open intent question (duckdb-0143: era 12-0 replayed at
     churn 183 vs current's dominant 993/1575; the human kept the
     rewrite, 0.8855 in hand, and the deterministic stack took replayed
-    verbatim, 0.5747). Every leg is required: a model candidate
-    (model_name == the configured model id) means the model seat was
-    already consulted; union >= 0.5 or an era vote naming the HIGH
-    side is the census's nine-right-of-ten class and never fires."""
+    verbatim, 0.5747). Every leg is required: a model candidate —
+    the configured model id OR any LLM provenance under the shared
+    _model_made law (RR58-43: the bare id test one seat over missed
+    exactly the candidates RR40-09 named, and a confident
+    take_rewrite could replace a model-produced merge) — means the
+    model seat was already consulted; union >= 0.5 or an era vote
+    naming the HIGH side is the census's nine-right-of-ten class and
+    never fires."""
     if not accepted or era_evidence is None:
         return None
-    if any(str(getattr(c, "model_name", "") or "") == model_id
-           for _u, c in accepted):
+    if any(_model_made(c, model_id) for _u, c in accepted):
         return None
     vote = era_evidence.get("vote")
     if vote not in ("current", "replayed"):

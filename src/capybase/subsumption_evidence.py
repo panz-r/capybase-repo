@@ -368,8 +368,14 @@ def gather_winner_tree(repo, path: str, language: str | None, winner: str,
                  "REBASE_HEAD^", rev, "--",
                  posixpath.dirname(path) or ".")
         if r.returncode == 0:
-            paths += [p for p in r.stdout.decode("utf-8", "replace")
-                      .split("\0") if p and p != path and p not in paths]
+            # RR58-44: PATHS decode surrogateescape (the roster's path
+            # law) — replace mints U+FFFD into a non-UTF-8 path and the
+            # cat-file below cannot resolve a path that no longer
+            # byte-matches the index (the file silently drops from the
+            # winner tree; the moved/adopted evidence under-fires).
+            paths += [p for p in r.stdout.decode(
+                "utf-8", "surrogateescape").split("\0")
+                if p and p != path and p not in paths]
     except (OSError, subprocess.SubprocessError):
         pass
     tree: dict[str, str] = {}
@@ -385,6 +391,6 @@ def gather_winner_tree(repo, path: str, language: str | None, winner: str,
         if (r.returncode != 0 or not blob or b"\0" in blob[:8000]
                 or len(blob) > TREE_MAX_FILE_BYTES):
             continue
-        tree[p] = blob.decode("utf-8", "replace")
+        tree[p] = blob.decode("utf-8", "surrogateescape")
         total += len(blob)
     return tree
