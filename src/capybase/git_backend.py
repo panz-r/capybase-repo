@@ -976,10 +976,14 @@ class GitBackend:
         self._run_ok(["rm", "-f", "--", path], what="git rm")
 
     def staged_paths(self) -> list[str]:
-        out = self._run_ok(
+        # RR60-05: -z listings decode surrogateescape (RR58-44's
+        # roster path law, at the module that produced the law's
+        # original cure) — git emits -z WITHOUT quoting, so a
+        # non-UTF-8 path arrives as raw bytes and _run's shared
+        # replace decode minted U+FFFD into the returned name.
+        out = self._run_raw(
             ["diff", "--cached", "--name-only", "-z"],
-            what="diff --cached --name-only",
-        )
+        ).decode("utf-8", "surrogateescape")
         return [p for p in out.split("\0") if p]
 
     def last_touch(self, path: str, *, ref: str = "HEAD") -> tuple[str, str]:
@@ -1050,12 +1054,17 @@ class GitBackend:
         the merge) touched, rather than diffing the whole tree. Wraps
         ``git diff --name-only``. Returns ``[]`` on any error (advisory).
         """
-        res = self._run(
-            ["diff", "--name-only", "-z", old, new], what="diff --name-only"
-        )
-        if not res.ok:
+        # RR60-05: the -z listing decodes surrogateescape (the roster
+        # path law) — a minted name silently dropped the file from
+        # the deletion-intent scan (the RR58-44 consequence, one seat
+        # over from where the law was written).
+        try:
+            out = self._run_raw(
+                ["diff", "--name-only", "-z", old, new],
+            ).decode("utf-8", "surrogateescape")
+        except GitError:
             return []
-        return [p for p in res.stdout.split("\0") if p]
+        return [p for p in out.split("\0") if p]
 
     def blob_oid_at(self, rev: str, path: str) -> str | None:
         """The OID of ``path``'s blob at ``rev``, or ``None`` if absent.
