@@ -3083,9 +3083,11 @@ PROMPT_RECOVERY = "cegis_recovery.v1"
 def _reply_bool(v) -> bool:
     """RR57-46's string-table law at the REPLY-parse seats — a small
     model's {"preserved_current_side": "false"} read bool("false") ->
-    True (the vote inverted); only JSON booleans plus the explicit
-    "true"/"false" strings parse, anything else falls to the field's
-    documented default (never truthy-by-shape)."""
+    True (the vote inverted): JSON booleans plus the explicit
+    "true"/"false" strings parse EXACTLY. Everything else falls to
+    bool(v) shape-truthiness (RR58-25's docstring truth: None ->
+    False, 0/"" falsy, any OTHER string — "maybe" — truthy; the
+    table governs the boolean WORDS, not arbitrary prose)."""
     if isinstance(v, bool):
         return v
     if isinstance(v, str) and v.strip().lower() in ("true", "false"):

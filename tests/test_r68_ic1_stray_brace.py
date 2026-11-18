@@ -124,15 +124,34 @@ def test_r68_ic1_glued_leading_brace_the_live_shape():
     assert repaired.count("}") == broken.count("}") - 1
 
 
-def test_r68_ic1_no_stray_brace_in_range_declines():
-    """Control: when no '}'-only line sits within the walk-back window
-    (the imbalance is elsewhere — a missing '{'), the repair declines
-    and the ladder continues; a wrong pick cannot fire."""
+def test_r68_ic1_validator_veto_declines_the_wrong_pick():
+    """RR58-37 reframed: line 5 IS a `}`-only line at the pointed
+    index — a candidate IS picked (the namespace's legitimate closer
+    deleted) and the decline comes from the post-repair BALANCE VETO
+    (`{` 2 vs `}` 1 → _braces_balanced False), not the walk-back."""
     broken = ("namespace duckdb {\n"
               "void f()\n"
               "\tint x = 1;\n"
               "\tif (x) { g(); }\n"
               "}\n")
+    out = _try_deterministic_cc_repair(
+        [NS(message=ERR)], "", _accepted(broken), 0)
+    assert out is None
+
+
+def test_r68_ic1_true_empty_window_declines():
+    """RR58-37's missing control: the walk-back's EMPTY-WINDOW path —
+    no `}`-bearing line (neither `}`-only nor `}`-leading) anywhere
+    in the pointed window (the imbalance is a missing '{') —
+    `repaired` stays None and the rung declines by THAT mechanism."""
+    broken = ("namespace duckdb {\n"
+              "void f()\n"
+              "\tint x = 1;\n"
+              "\tif (x) g();\n"
+              "\tint y = 2;\n")
+    assert not any(
+        ln.strip() == "}" or ln.startswith("}")
+        for ln in broken.split("\n")[1:5])   # the window is empty
     out = _try_deterministic_cc_repair(
         [NS(message=ERR)], "", _accepted(broken), 0)
     assert out is None

@@ -597,7 +597,11 @@ def _lost_both_sides_lines(cur: bytes, rep: bytes,
         c: Counter = Counter()
         if len(b) > 50 * 1024 * 1024:
             return c  # pathological-input guard: skip, report nothing
-        for raw in b.decode("utf-8", "replace").splitlines():
+        # RR58-24: the repair pass speaks surrogateescape CELLS — a
+        # replace-decode here minted U+FFFD into the counted line, so
+        # a non-UTF-8 both-sides line was detected lost but could
+        # never match the repair's cell and stayed lost silently.
+        for raw in b.decode("utf-8", "surrogateescape").splitlines():
             s = raw.strip()
             if s:
                 c[s] += 1

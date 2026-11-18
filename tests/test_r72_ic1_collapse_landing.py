@@ -44,14 +44,6 @@ def _orch(armed: bool, events: list):
     return o
 
 
-def _run(orch, buffer):
-    units = [NS(unit_id="u", original_worktree_text=ORIGINAL)]
-    return orch._check_side_collapse(
-        "p.cpp", "cpp", units, buffer, NS(escalated=False, reason=""),
-        accepted=[(units[0], NS(provenance="plain_llm",
-                                 model_name="m"))])
-
-
 def test_r72_ic1_union_poor_accepted_collapse_flags(monkeypatch):
     """The accept arm (adjudication unanswered) under the flag: the
     collapse is ACCEPTED (returns False — the write stands) but the
@@ -67,7 +59,6 @@ def test_r72_ic1_union_poor_accepted_collapse_flags(monkeypatch):
                                      "replayed_churn": 30})
     res = NS(escalated=False, reason="")
     orch = _orch(True, events)
-    orch.paths = None
     # _check_side_collapse references write_review_bundle only on the
     # keep path; the accept arm must not need it
     ret = _run_into(orch, res)
@@ -102,3 +93,27 @@ def test_r72_ic1_flag_off_accept_stays_silent(monkeypatch):
     assert res.escalated is False
     # the probe journals (standing observability) — but no BAR event
     assert not any(n == "takeover_union_bar" for n, _ in events)
+
+
+def test_r72_ic1_superseded_verdict_accept_also_flags(monkeypatch):
+    """RR58-38's coverage half: the accept condition's OTHER entry —
+    a SUPERSEDED verdict at confidence >= the floor (not just the
+    unanswered adjudication) — accepts the collapse AND flags it
+    under the bar (the same contract, the other silent-accept door)."""
+    monkeypatch.setattr(
+        orch_mod, "_true_stage_sides",
+        lambda git, path: ({"current": "C", "replayed": "R"}, "BASE"))
+    monkeypatch.setattr(
+        orch_mod, "_detect_side_collapse",
+        lambda base, cur, rep, buf: {"collapsed_to": "current",
+                                     "current_churn": 10,
+                                     "replayed_churn": 30})
+    events: list = []
+    orch = _orch(True, events)
+    orch._adjudicate_subsumption = lambda *a, **k: {
+        "verdict": "superseded", "confidence": 0.9}
+    res = NS(escalated=False, reason="")
+    ret = _run_into(orch, res)
+    assert ret is False                    # the superseded accept stands
+    assert res.escalated is True           # but the step flags
+    assert any(n == "takeover_union_bar" for n, _p in events)

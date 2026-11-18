@@ -394,7 +394,12 @@ class JuryPipelineMixin:
             except Exception:  # noqa: BLE001 — fast-path failure is advisory
                 pass
             else:
-                # RR57-71: a LENGTH-CHANGING fast-path apply (the Python
+                # RR57-71, re-classified by RR58-25: probe-proven
+                # UNREACHABLE at this seat (fast-path applies are
+                # always no-ops here — the coordinator's live probe:
+                # byte-identical buffer, skipped=[no_resolved_entry])
+                # — kept as belt-and-braces ONLY. The original note:
+                # a LENGTH-CHANGING fast-path apply (the Python
                 # sole-statement pass-guard shortens the buffer) shifts
                 # every later offset — the frontier's resolved-side byte
                 # spans were computed against the PRE-apply buffer and
