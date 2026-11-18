@@ -7577,10 +7577,28 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         path = (self._series_store_path())
         if not path.is_file():
             return
-        entries = SeriesLineageStore(path).load()
+        store = SeriesLineageStore(path)
+        entries = store.load()
         if not entries:
             return
         texts = view["target_texts"]
+        # RR61-04: the module judge's TREE IDENTITY — the promotion
+        # protocol needs the tree being verified against; empty on
+        # any git failure (an empty identity never promotes, the
+        # module's own staleness law)
+        try:
+            tree_id = self.git._run_ok(
+                ["rev-parse", f"{view.get('head')}^{{tree}}"],
+                what="consult: target tree").strip()
+        except Exception:  # noqa: BLE001 — fail-open, never the consult
+            tree_id = ""
+        # RR61-04: the ENTITY LEG — the module judge's bracket check,
+        # armed for entity-bearing entries (the live writer produces
+        # region-only entries where it is a no-op by design; the
+        # wiring exists so a future entity-bearing writer cannot
+        # outlive the module's own contract — the inline check
+        # could not see a renamed entity under a matching digest)
+        from capybase.series_lineage import verify_lineage
         # RR16-13: (path, span) pairs — the old bare-span set collided
         # across files (File A's (10, 20) matched File B's lineage hit).
         src_spans = {(o.path, o.source_span)
@@ -7613,8 +7631,28 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             else:
                 stale += 1  # no digest evidence — unverifiable, no hit
                 continue
+            if (e.current.entity or e.original.entity) and any(
+                    "brackets entity" in r
+                    for r in verify_lineage(
+                        e, original_texts=texts, current_texts=texts)):
+                stale += 1      # the entity moved or was renamed —
+                continue        # the module judge's leg
             if (e.original.path, e.original.span) in src_spans:
                 hits += 1
+                # RR61-04: THE PROMOTION APPEND — the module's own
+                # protocol ("a fresh copy carrying the new
+                # last_verified_tree ... persisting the promotion is
+                # the caller's append") finally executing: a
+                # verified hit against this tree persists as the
+                # entry's fresh copy; latest_lineages dedups the
+                # superseded states on every later read
+                if tree_id:
+                    try:
+                        from dataclasses import replace as _dc_r
+                        store.append(_dc_r(
+                            e, last_verified_tree=tree_id))
+                    except Exception:  # noqa: BLE001 — fail-open
+                        pass
         self._shadow_emit(
             "series_lineage_used",
             {"commit": view["stopped"], "hits": hits,
