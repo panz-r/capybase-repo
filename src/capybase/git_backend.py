@@ -776,7 +776,13 @@ class GitBackend:
         Output columns per record: ``<mode> <oid> <stage>\t<path>``. We group
         by path and synthesize a mode string from the set of stages present.
         """
-        out = self._run_ok(["ls-files", "-u", "-z"], what="ls-files -u -z")
+        # RR60-05's completion (the review's catch): the unmerged
+        # listing is a -z path listing too — the shared replace
+        # decode minted U+FFFD into non-UTF-8 path KEYS (the replay-
+        # plan landing's own restore loop consumes them).
+        out = self._run_raw(
+            ["ls-files", "-u", "-z"],
+        ).decode("utf-8", "surrogateescape")
         # Output is NUL-separated records of the form
         # "<mode> <oid> <stage>\t<path>".
         by_path: dict[str, UnmergedPath] = {}
@@ -1205,14 +1211,17 @@ class GitBackend:
         raises — history is advisory). The ``index`` field is added by the caller.
         """
         try:
-            out = self._run_ok(
+            # RR60-05's completion: the replayed-sequence log is a -z
+            # listing (paths arrive unquoted) — surrogateescape keeps
+            # the path tokens byte-faithful for the blob lookups the
+            # plan machinery makes against them.
+            out = self._run_raw(
                 [
                     "log", "--reverse", "-z",
                     "--format=%H%x09%P%x09%s%x09%b",
                     "--name-status", f"{base_oid}..{tip_oid}",
                 ],
-                what="log (replayed sequence)",
-            )
+            ).decode("utf-8", "surrogateescape")
         except Exception:  # noqa: BLE001 - history is advisory
             return []
         return self._parse_replayed_sequence(out)

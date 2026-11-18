@@ -77,7 +77,12 @@ def parse_patch(raw: bytes | str) -> list[ChangeGroup]:
     """Parse a unified diff into per-file ChangeGroups. Malformed hunks
     raise ValueError — the caller feeds git's own output."""
     if isinstance(raw, bytes):
-        raw = raw.decode("utf-8", errors="replace")
+        # RR60-04's family completion (the review's catch): the
+        # patch carries the commit's raw hunks — a carrier file's
+        # content rides the hunks into the plan's obligations and
+        # the transport's landing writes; the replace decode minted
+        # the whole tier.
+        raw = raw.decode("utf-8", errors="surrogateescape")
     groups: list[ChangeGroup] = []
     group: dict | None = None
     # per-hunk accumulators

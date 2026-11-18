@@ -44,7 +44,10 @@ def _read_lines(git: GitBackend, tree: str, path: str) -> list[str] | None:
     # axis (\x0c, U+2028, ...) split content lines here and in every grid
     # downstream, and the "\n" rejoin DESTROYED the byte while the
     # preimage gate (sharing the same axis) passed self-consistently
-    return file_lines(blob.decode("utf-8", errors="replace"))
+    # RR60-04's family completion: the source-version lines feed the
+    # obligations' source content — the same carrier law as the
+    # target texts in rescue_bundle.
+    return file_lines(blob.decode("utf-8", errors="surrogateescape"))
 
 
 def _file_mapping(
@@ -276,6 +279,11 @@ def rescue_bundle(
                 blob = git.read_blob(target_tree, path)
                 if blob is not None:
                     target_bytes[path] = blob
+                    # RR60-04's family completion: the target texts
+                    # feed BOTH the transport landing's writes AND
+                    # the lineage consult's digest input (the RR60-04
+                    # digest pair cannot match for carrier files
+                    # while this seat mints).
                     target_texts[path] = blob.decode(
-                        "utf-8", errors="replace")
+                        "utf-8", errors="surrogateescape")
     return groups, mapped_by_path, target_texts, target_bytes

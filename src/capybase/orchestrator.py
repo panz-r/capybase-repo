@@ -5510,12 +5510,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     pass
             self._stop_spinner()
         # S30-76: the recovery loop's entry move — freeze at the
-        # FIRST non-backtracked escalation (flag-gated, never
+        # FIRST non-backtracked escalation (never
         # blocking; the attribution/origin/branch stages follow).
         self._freeze_escalation_snapshot(result)
         # S30-81: the read-only recovery stages — the discovery,
         # the eligibility gate + attribution, the origin selection
-        # (flag-gated, never blocking, every decline named).
+        # (never blocking, every decline named).
         self._series_recovery_consider(result)
         # 5. On a successful finish (conflicts resolved and replayed), surface
         #    the backup branch so the user can reclaim it after confirming.
@@ -7282,7 +7282,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _body = "\n".join(lines)
             if _eol.get(path, True):
                 _body += "\n"
-            _p.write_text(_body, encoding="utf-8")
+            # RR60-04's family completion: the landing writes carry
+            # carriers (the transport's texts are carrier-faithful
+            # now) — a strict write raised (the R66-IC1 posture) or,
+            # pre-fix, shipped the mint.
+            _p.write_bytes(
+                _body.encode("utf-8", "surrogateescape"))
         _gate, _gnote = "unavailable", "empty construction"
         if new_texts:
             _gate, _gnote = self._transport_landing_gate(
@@ -12991,7 +12996,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                     unit.structural_metadata["sibling_resolutions"] = list(
                         _sibling_resolved[_parent]
                     )
-                # S28-312b/316 era-preference (pilot-gated): the file's
+                # S28-312b/316 era-preference: the file's
                 # already-resolved units elect a dominant era by UNIT
                 # plurality; the election rides structural_metadata into the
                 # prompt (the engine renders the era-consistency line).
@@ -13151,7 +13156,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                         step_index=result.step_index, path=path,
                     )
             if escalated_units:
-                # S28-233/243 (queue item 4, flag-gated): THE
+                # S28-233/243 (queue item 4): THE
                 # TERMINAL-PATH ARMS — the deterministic arms engage at
                 # the session's terminal escalation exit (the per-unit
                 # loop's give-up), not only at Phase 2's repair loop
@@ -13243,7 +13248,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             if escalated_units:
                 # S28-337/339: the deferred header-cap escalations get the
                 # file-level deterministic ladder before the escalation
-                # stands (flag-gated, zero model requests; the gate is the
+                # stands (zero model requests; the gate is the
                 # authority — a decline leaves everything untouched). A
                 # rescue clears the escalation and flows to the normal
                 # splice + Phase-2 validation below (the terminal-arms
@@ -14283,7 +14288,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 self._write_worktree_only(
                                     path, _wf_buf, accepted=_cand_list)
                             if not _wf_val.passed:
-                                # R71-IC2 (flag-gated under the union
+                                # R71-IC2 (under the union
                                 # bar): a union-RICH side failing only
                                 # on the duplicate class gets the
                                 # eradication weave BEFORE the decline —
@@ -14627,8 +14632,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                         step_index=self.step,
                         path=path,
                     )
-                    # S28-309/310: the self-refuting-gate fallback (rust,
-                    # pilot-gated). When the file gate fails the merge but
+                    # S28-309/310: the self-refuting-gate fallback (rust).
+                    # When the file gate fails the merge but
                     # rust-analyzer passes the same text, the session gate
                     # has refuted itself (polars-0015: cargo check failed
                     # all four texts, rust-analyzer passed all four) —
@@ -15080,7 +15085,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # but never landed — every F1 tier-1 takeover
                                 # in the sprint-24 cycle-A/B specimens was
                                 # silently discarded this way.)
-                                # R68-IC2: flag-gated honesty on the
+                                # R68-IC2: honesty on the
                                 # landing — a low-union takeover flags
                                 # the step (the write itself stands).
                                 _takeover_union_bar_flag(
@@ -15649,7 +15654,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     f"whole-file validation failed for {path}: "
                                     + "; ".join(f.message for f in file_validation.hard_failures)
                                 )
-                        # S28-239.1 (queue item 1, pilot-gated): BUILD-WHAT-
+                        # S28-239.1 (queue item 1): BUILD-WHAT-
                         # YOU-SHIP — the escalation cites the LAST whole-file
                         # validation, which may predate the buffer's final
                         # state (fmt-0003: the shipped buffer compiled clean
@@ -17754,7 +17759,7 @@ attach_brief_advisory(
         except Exception:  # noqa: BLE001 - splice may fail on bad spans
             return None
         sides, base_text = self._micro_stage_sides(path)
-        # S28-197 (the declaration mode, pilot-gated): for NOT-DECLARED
+        # S28-197 (the declaration mode): for NOT-DECLARED
         # failures the right fix class is the DECLARING LINE from the
         # pristine sides — the dry-run proved the tokenizer family's
         # declarations exist verbatim (replayed:376 `Tokenizer
@@ -18558,7 +18563,7 @@ attach_brief_advisory(
                         {"reason": "failed_revalidation"},
                         step_index=self.step, path=path,
                     )
-            # S28-206 (pilot-gated): the identical-block dedup — a splice
+            # S28-206: the identical-block dedup — a splice
             # ECHO duplicates a whole block byte-identically (fmt-0003's
             # TEST(...) at 299 AND 304, a cross-era fixed point) and the
             # compiler reports redefinition. Removing the later copy is a
@@ -18651,7 +18656,7 @@ attach_brief_advisory(
             # reason). The compiler names the symbol; the pristine stage
             # sides carry its declaration; splice it verbatim.
             if f"symbol_inject:{_sig}" not in _tried:
-                # S28-365 D3 (flag-gated): the starved-census arbitration —
+                # S28-365 D3: the starved-census arbitration —
                 # when the failures name the absent symbol with the
                 # TYPE-shape ("does not name a type"), the DELETION rung
                 # (later in this beam) is the honest first move: a type the
@@ -26541,7 +26546,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 # prompt's shape, F1 found no compiling
                                 # side; the defect is in the CANDIDATE'S
                                 # OWN BYTES). One focused re-ask with the
-                                # typed plan; flag-gated, latched once.
+                                # typed plan; latched once.
                                 _tp_outcome = self._try_model_typed_plan(
                                     unit, context, outcome, cand,
                                     validation, retry_count)
