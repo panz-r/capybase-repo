@@ -345,9 +345,16 @@ class MergeContextBuilder:
         if len(hunks) > 6 and regions:
             def _rank(ib):
                 i, b = ib
-                mid = (b.start + b.replayed_end) / 2.0
+                # RR58-01: rank on the block's REAL extent — MarkerBlock
+                # has no `replayed_end` field (the RR57-85 fix read a
+                # field that never existed; both context-merge doors
+                # swallowed the AttributeError and the ranking never
+                # ran anywhere). The whole-block span [start, end] is
+                # the region the composed ranges splice into.
+                bs, be = b.span
+                mid = (bs + be) / 2.0
                 overlap = any(
-                    not (e < b.start or s > b.replayed_end)
+                    not (e < bs or s > be)
                     for s, e in regions)
                 dist = min(
                     min(abs(mid - s), abs(mid - e))

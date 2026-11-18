@@ -1105,6 +1105,46 @@ def _churn_evidence_flip(orch, path, side, text, sides, compiling):
     return other
 
 
+def _envelope_merge_fence(raw: str, unit) -> "str | None":
+    """RR58-05 (RR57-13's residual, cured): the single-region ENVELOPE
+    selection for a reply with more fences than units — BOUND, not
+    first-to-last. The old envelope staged everything between the
+    first and last fence line, including model COMMENTARY between the
+    merge fence and a later aside ("merge … Note, e.g.: aside") — on
+    the route's no-compile-gate markdown/docs heart the prose shipped
+    as the region. The bound selection: the earliest fence pair whose
+    body intersects BOTH arms' significant lines (the merge fence —
+    an embedded example rides inside it when the both-arm lines span
+    across it; the earliest valid close excludes the prose and the
+    aside). None when no fence pair binds — the caller declines with
+    ``envelope_tried`` telemetry."""
+    lines = raw.splitlines()
+    fl = [i for i, ln in enumerate(lines)
+          if ln.lstrip().startswith("```")]
+
+    def _sig(t) -> set:
+        return {ln.strip() for ln in str(t or "").splitlines()
+                if ln.strip()}
+
+    cur = _sig(getattr(getattr(unit, "current", None), "text", "") or "")
+    rep = _sig(getattr(getattr(unit, "replayed", None), "text", "") or "")
+    if not cur or not rep:
+        return None
+    # RR58-04's law at this seat too: bind on SIDE-UNIQUE lines
+    # (shared scaffolding binds nothing); a side whose arm is a
+    # strict subset falls back to its full set (identical-arms
+    # units have no unique lines to bind).
+    cur_key = (cur - rep) or cur
+    rep_key = (rep - cur) or rep
+    for ia in range(len(fl)):
+        for ib in range(ia + 1, len(fl)):
+            body = {ln.strip() for ln in lines[fl[ia] + 1:fl[ib]]
+                    if ln.strip()}
+            if (body & cur_key) and (body & rep_key):
+                return "\n".join(lines[fl[ia] + 1:fl[ib]])
+    return None
+
+
 def _recovery_strategy_for(recovery_retry_count: int, prev_candidate) -> str:
     """S28-157's recovery ladder: draw 1 the reframed prompt, draw 2+ the
     reduced-context variant (half the prompt budget). TRIAL-R41 fix 12: a
@@ -22071,7 +22111,8 @@ attach_brief_advisory(prompt, _brief, _window)
 
     def _component_merge_ask(self, unit, key, cur_bodies, rep_bodies):
         """ONE component-scoped merge ask: both sides' bodies in, the
-        merged body out (a fenced code block; the last fence wins)."""
+        merged body out (a fenced code block; the LONGEST fence,
+        content-bound to both sides — RR57-01/40/58-04's laws)."""
         lang = unit.language or ""
         prompt = (
             f"You are merging ONE component of a larger conflicted "
@@ -22114,6 +22155,24 @@ attach_brief_advisory(prompt, _brief, _window)
         def _sq(t) -> str:
             return "".join(str(t or "").split())
         if _sq(merged) in (_sq(cur_bodies), _sq(rep_bodies)):
+            return None
+        # RR58-04 (RR57-40's faces 1 and 3, closed): CONTENT-BIND the
+        # selected fence — the merge must carry at least one
+        # SIDE-UNIQUE significant line from EACH body (shared
+        # scaffolding lines sit in both sides and bind nothing). Face
+        # 1: a merge embedding a fenced example tears at the inner
+        # fence and the longest fragment is the example's torn half —
+        # one side's unique lines only, the other side's edit
+        # silently gone. Face 3: an aside fence longer than the merge
+        # stages the aside — neither side's unique lines. A fence
+        # without a side-unique line from both bodies is not their
+        # merge.
+        def _lines_of(t) -> set:
+            return {ln.strip() for ln in str(t or "").splitlines()
+                    if ln.strip()}
+        _c, _r = _lines_of(cur_bodies), _lines_of(rep_bodies)
+        _m = _lines_of(merged)
+        if not (_m & (_c - _r) and _m & (_r - _c)):
             return None
         return merged
 
@@ -28833,11 +28892,9 @@ attach_brief_advisory(prompt, _brief, _window)
             # names the extractor (never the model).
             _env = []
             if len(units) == 1 and len(fences) > 1:
-                _lines = raw.splitlines()
-                _fl = [i for i, ln in enumerate(_lines)
-                       if ln.lstrip().startswith("```")]
-                if len(_fl) >= 2:
-                    _env = ["\n".join(_lines[_fl[0] + 1:_fl[-1]])]
+                _bound = _envelope_merge_fence(raw, units[0])
+                if _bound is not None:
+                    _env = [_bound]
             if len(_env) == len(units) and _env:
                 fences = _env
                 _naive = False

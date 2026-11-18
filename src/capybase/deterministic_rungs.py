@@ -2721,9 +2721,13 @@ def _quoted_def_signature(msgs: str) -> "str | None":
         # RR57-41: the clang wording's fallback CAPTURES the name —
         # the old groupless pattern matched and .group(1) raised
         # IndexError out of the seat on exactly the class the rung
-        # registers as in-scope.
+        # registers as in-scope. RR58-06: the CURLY-quoted form too
+        # (the local backends' emission — the ASCII-only fallback
+        # missed it and the method fell to the legacy first-tail).
         m = _re_q.search(
-            "out-of-line definition of\\s+'([^']+)'", msgs)
+            "out-of-line definition of\\s*[\u2018\u2019'\\\"]"
+            "([^\u2018\u2019'\\\"\\n]+)[\u2018\u2019'\\\"]",
+            msgs)
     return m.group(1).strip() if m else None
 
 
@@ -2736,7 +2740,8 @@ def _arm_sig_tail(arm_text: str):
     return (m.group(1).strip(), m)
 
 
-def _arm_sig_tail_for(arm_text: str, method: "str | None"):
+def _arm_sig_tail_for(arm_text: str, method: "str | None",
+                      want_params: "str | None" = None):
     """RR57-43: the arm's signature tail BOUND to the diagnostic's
     method — the tail anchored at the method's own parameter span,
     never the arm's FIRST `)...{` (a multi-method arm's first tail
@@ -2745,7 +2750,10 @@ def _arm_sig_tail_for(arm_text: str, method: "str | None"):
     body while the actual mismatch went untouched). A FRAGMENT arm
     (the 0139 shape — the marker span is the def's parameter TAIL,
     the method name absent) falls back to the legacy first-tail: the
-    arm IS the named method's fragment."""
+    arm IS the named method's fragment. RR58-07: when the diagnostic
+    quotes a PARAMETER SHAPE, only a span whose own parameters match
+    (whitespace-normalized) binds — an overload-shaped arm with the
+    same name but different params is the wrong method too."""
     if not method:
         return _arm_sig_tail(arm_text)  # no name to bind — legacy
     _found = False
@@ -2755,12 +2763,43 @@ def _arm_sig_tail_for(arm_text: str, method: "str | None"):
         ps = _paren_span(arm_text, mm.end() - 1)
         if ps is None:
             continue
+        if want_params is not None and not _params_shape_match(
+                want_params, arm_text[mm.end():ps[1] - 1]):
+            continue  # RR58-07: overload shape mismatch
         m = _ARM_SIG_TAIL_RE.match(arm_text, ps[1] - 1)
         if m is not None:
             return (m.group(1).strip(), m)
     if not _found:
         return _arm_sig_tail(arm_text)  # a fragment arm — legacy
     return None
+
+
+def _params_shape_match(want: str, got: str) -> bool:
+    """RR58-07: does the span's parameter list carry the diagnostic's
+    quoted shape? Token comparison (identifiers + ``&``/``*``) with
+    the span side's trailing parameter NAME dropped — diagnostics
+    quote types namelessly (``m(Matcher&)`` against the arm's
+    ``Matcher &a``) while overloads differ in the TYPE tokens
+    (``f(int)`` vs ``f(double)``)."""
+    _re = __import__("re")
+    _ident = r"[A-Za-z_]\w*"
+
+    def _toks(s: str):
+        return _re.findall(rf"{_ident}|[&*]", s)
+
+    def _segs(s: str):
+        return [x.strip() for x in s.split(",") if x.strip()]
+
+    ws, gs = _segs(want), _segs(got)
+    if len(ws) != len(gs):
+        return False
+    for w, g in zip(ws, gs):
+        wt, gt = _toks(w), _toks(g)
+        if len(gt) >= 2 and _re.fullmatch(_ident, gt[-1]):
+            gt = gt[:-1]  # drop the parameter NAME (types quote nameless)
+        if wt != gt:
+            return False
+    return True
 
 
 def _weave_method(msgs: str) -> "str | None":
@@ -2772,8 +2811,29 @@ def _weave_method(msgs: str) -> "str | None":
     mq = __import__("re").search(r"([\w:]+)::(\w+)\s*\(", quoted)
     if mq is not None:
         return mq.group(2)
+    # RR58-06: clang's quoted form 'G::method' (no parameter list —
+    # the vocabulary RR57-41 made crash-free). Both param-requiring
+    # patterns miss it; falling to the legacy first-tail here
+    # re-qualified the WRONG method (RR57-43's disease, alive on
+    # exactly this dialect). The last ::-segment is the method.
+    mq = __import__("re").search(r"([\w:]+)::(\w+)\s*$", quoted.strip())
+    if mq is not None:
+        return mq.group(2)
     mq = __import__("re").match(r"\s*(\w+)\s*\(", quoted)
     return mq.group(1) if mq else None
+
+
+def _weave_method_params(msgs: str) -> "str | None":
+    """RR58-07: the parameter shape the diagnostic quotes (the text
+    inside the quoted signature's parens, whitespace-normalized) —
+    None when the wording carries no parameter list ('G::method')."""
+    quoted = _quoted_def_signature(msgs)
+    if not quoted:
+        return None
+    mq = __import__("re").search(
+        r"[\w:]+\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*$",
+        quoted.strip())
+    return _norm_ws(mq.group(1)) if mq is not None else None
 
 
 def _norm_ws(t: str) -> str:
@@ -2790,13 +2850,14 @@ def _signature_tail_weave_decline_reason(
     if not _DECLDEF_MISMATCH_RE.search(msgs):
         return "not_the_mismatch_class"
     _method = _weave_method(msgs)
+    _params = _weave_method_params(msgs)   # RR58-07: the quoted shape
     hits = 0
     for unit, cand in accepted:
         if unit.marker_span is None:
             continue
         cur, rep = unit.current.text or "", unit.replayed.text or ""
-        ct, rt = (_arm_sig_tail_for(cur, _method),
-                  _arm_sig_tail_for(rep, _method))
+        ct, rt = (_arm_sig_tail_for(cur, _method, _params),
+                  _arm_sig_tail_for(rep, _method, _params))
         if ct is None or rt is None:
             continue
         if ct[0] == rt[0]:
@@ -2816,8 +2877,8 @@ def _signature_tail_weave_decline_reason(
         if unit.marker_span is None:
             continue
         cur, rep = unit.current.text or "", unit.replayed.text or ""
-        ct, rt = (_arm_sig_tail_for(cur, _method),
-                  _arm_sig_tail_for(rep, _method))
+        ct, rt = (_arm_sig_tail_for(cur, _method, _params),
+                  _arm_sig_tail_for(rep, _method, _params))
         if ct is None or rt is None or ct[0] == rt[0]:
             continue
         res = _norm_ws(cand.resolved_text or "")
@@ -2887,6 +2948,7 @@ def _try_signature_tail_weave(
     # never the arms' first `)...{` (a multi-method arm re-qualified
     # the wrong method while the actual mismatch went untouched).
     _method = _weave_method(msgs)
+    _params = _weave_method_params(msgs)   # RR58-07: the quoted shape
     _weavable = 0
     for unit, cand in accepted:
         if unit.marker_span is None:
@@ -2894,8 +2956,8 @@ def _try_signature_tail_weave(
         cur, rep = unit.current.text or "", unit.replayed.text or ""
         if not cur.strip() or not rep.strip():
             continue
-        ct, rt = (_arm_sig_tail_for(cur, _method),
-                  _arm_sig_tail_for(rep, _method))
+        ct, rt = (_arm_sig_tail_for(cur, _method, _params),
+                  _arm_sig_tail_for(rep, _method, _params))
         if ct is None or rt is None or ct[0] == rt[0]:
             continue
         res = _norm_ws(cand.resolved_text or "")
@@ -2914,8 +2976,8 @@ def _try_signature_tail_weave(
         if not cur.strip() or not rep.strip():
             out.append((unit, cand))
             continue
-        ct, rt = (_arm_sig_tail_for(cur, _method),
-                  _arm_sig_tail_for(rep, _method))
+        ct, rt = (_arm_sig_tail_for(cur, _method, _params),
+                  _arm_sig_tail_for(rep, _method, _params))
         if ct is None or rt is None or ct[0] == rt[0]:
             out.append((unit, cand))
             continue

@@ -1408,6 +1408,14 @@ def _assoc_item_func_name(stmt_text: str) -> str | None:
         if paren_open > 0:
             name_part = joined[:paren_open].rstrip()
             name_part = _strip_trailing_generics(name_part)
+            # RR58-16: an `=` in the pre-param prefix is an
+            # ASSIGNMENT, not a declaration — an assignments-with-call
+            # buffer reached the keywordless fallback and minted the
+            # phantom ('method', 'getHandler') identity. (Pure-virtual
+            # ``= 0`` rides AFTER the params and is already stripped
+            # by _strip_trailing_signature_tokens.)
+            if "=" in name_part:
+                return None
             pre = name_part.split()
             # A preceding return type (Java/C++: ``void bar()``) OR a trailing
             # TS-style ``: type`` annotation on the original line. A lone
@@ -2306,10 +2314,17 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             elif (
                 brace_depth > 0
                 and bracket_depth == 0
+                and paren_depth == 0
                 and stack
                 and _in_assoc_item_container(stack)
                 and language not in (None, "c", "h")
             ):
+                # RR58-16: the top-level emitter's own paren guard
+                # (RR57-24) at the IN-CONTAINER seat too — a `;`
+                # inside parentheses (an assignment-with-call's
+                # argument list) is mid-expression, not a statement
+                # boundary; emitting there minted the phantom
+                # ('method', 'getHandler') identity.
                 # Go interface methods are keywordless and ``;``-separated on a
                 # single line: ``type R interface { Read(); Close() }``. The
                 # generic associated-item emitter (which looks for fn/const

@@ -59,10 +59,12 @@ def test_rr57_64_mixed_noop_batch_keeps_the_real_fix():
 
 def test_rr57_65_and_66_balanced_band_under_a_near_miss():
     """A 600-line primary under a tight budget with a near-miss draft:
-    the band keeps BOTH flanks (the head-biased slice lost the post
-    side), and the total fits the measured budget (nm rides the sum —
-    the budget seats at test_rr40/test_context_fit pin the sum
-    behaviorally; this pin holds the band law)."""
+    the band keeps the CONFLICT-CENTERED lines (RR58-03 cured the
+    far-edges slice: the old band kept ctx_line_0/599 — the window's
+    edges — and dropped the conflict's nearest flanks), and the total
+    fits the measured budget (nm rides the sum — the budget seats at
+    test_rr40/test_context_fit pin the sum behaviorally; this pin
+    holds the band law)."""
     u = _unit()
     u.structural_metadata["sibling_resolutions"] = [
         "def sibling_%d():\n    return %d\n" % (i, i) * 3
@@ -74,9 +76,13 @@ def test_rr57_65_and_66_balanced_band_under_a_near_miss():
     parts = _resolve_prompt_parts(u, _ctx(primary=primary),
                                   budget=budget)
     data = parts["data"]
-    assert "ctx_line_0 " in data or "ctx_line_0=" in data \
-        or "ctx_line_0" in data  # the head flank survives
-    assert "ctx_line_599" in data  # the TAIL flank survives too
+    # RR58-03: the far EDGES are the dropped lines, never the kept
+    # ones; the kept band centers on the conflict (no marker in this
+    # synthetic window → the center fallback).
+    assert "ctx_line_0 " not in data and "ctx_line_0=" not in data
+    assert "ctx_line_599" not in data
+    assert "context above trimmed" in data or \
+        "context below trimmed" in data
     total = estimate_tokens(parts["intro"] + parts["data"]
                             + parts["contract"] + parts["rules"]) + 12
     assert total <= budget.available

@@ -66,7 +66,10 @@ def test_rr57_41_clang_wording_does_not_crash():
 # RR57-42
 # ------------------------------------------------------------------
 
-_ERR = "a.cpp:9:1: error: no declaration matches \u2018A::m(int)\u2019"
+# RR58-07: the diagnostic quotes the ARMS' parameter shape — the old
+# fixture paired 'A::m(int)' with m(Matcher &a) arms, which is the
+# overload-mismatch disease RR58-07's binding now (correctly) refuses.
+_ERR = "a.cpp:9:1: error: no declaration matches \u2018A::m(Matcher&)\u2019"
 
 _W1_CUR = "void m(Matcher &a) const { body_a(a); }"
 _W1_REP = "void m(Matcher &a) { body_r(a); }"

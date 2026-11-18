@@ -1526,6 +1526,32 @@ def _compose_resolve_prompt(
     return intro + data + contract + rules
 
 
+def _conflict_centered_band(plines: list, k: int) -> str:
+    """RR58-03 (RR57-66's WEAK-REPAIR, cured): the truncation band for
+    a conflict-surrounding window, CENTERED ON THE CONFLICT. The
+    window arrives symmetric around the conflict; the old
+    ``plines[:_h] + plines[-_t:]`` kept the window's far edges and
+    dropped the middle — exactly the collapsed marker plus its
+    nearest flanks, the lines the "truncate to the lines nearest the
+    conflict" law demands. Anchors on the first marker-prefixed line
+    when one survives in the window; else the window's center."""
+    if k >= len(plines):
+        return "\n".join(plines)
+    k = max(1, k)
+    center = next(
+        (i for i, ln in enumerate(plines)
+         if ln.startswith(("<<<<<<<", "|||||||", "=======", ">>>>>>>"))),
+        len(plines) // 2)
+    lo = max(0, min(center - k // 2, len(plines) - k))
+    hi = lo + k
+    parts = plines[lo:hi]
+    if lo > 0:
+        parts = ["... (context above trimmed)"] + parts
+    if hi < len(plines):
+        parts = parts + ["... (context below trimmed)"]
+    return "\n".join(parts)
+
+
 def _compact_context_text(text: str, language: str | None = None) -> str:
     """Sprint-20 S20.9: strip full-line comments and collapse blank runs
     from a CONTEXT section — never the conflict sides.
@@ -1829,22 +1855,16 @@ def _fit_to_budget(
         # truncated (the old unconditional append journaled
         # "truncated to 25/25 lines" — a telemetry lie).
         def _band(k: int) -> str:
-            # RR57-66: a BALANCED band, not a head slice — the window is
-            # symmetric around the conflict, so the kept lines come from
-            # BOTH flanks nearest it (the old plines[:kept] shaved the
-            # tail first: every post-conflict line died before any
-            # pre-conflict line, losing exactly the forward context
-            # showing how the merged region is consumed). The marker
-            # line rides the MEASURED text (an unmeasured ellipsis
-            # overflowed the budget by its own tokens).
-            if k >= len(plines):
-                return "\n".join(plines)
-            _h, _t = k // 2, k - k // 2
-            parts = plines[:_h]
-            if _t:
-                parts = parts + ["... (middle context trimmed)"] \
-                    + plines[-_t:]
-            return "\n".join(parts)
+            # RR57-66: a BALANCED band, not a head slice — and RR58-03:
+            # the band CENTERS ON THE CONFLICT, not the window's far
+            # edges. The old plines[:_h] + plines[-_t:] kept the far
+            # edges and dropped the conflict-centered middle (the
+            # collapsed marker plus the nearest flanks) — inverting
+            # the "lines nearest the conflict" law this trim exists
+            # to implement. The marker line rides the MEASURED text
+            # (an unmeasured ellipsis overflowed the budget by its
+            # own tokens).
+            return _conflict_centered_band(plines, k)
 
         while kept > 1 and estimate_tokens(anchor + siblings + dep_block + shot + hist + obls + intent + nm + _band(kept)) > available_for_augmentation:
             kept -= 1

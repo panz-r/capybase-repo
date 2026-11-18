@@ -108,17 +108,17 @@ def test_rewrite_vs_edit_resolves_via_mechanical_reapply_composition():
 def test_rewrite_vs_edit_mechanical_reapply_declines():
     """RR50-07: the result is EXAMINED now (the old body's guarded `pass`
     could not fail). The observed law on this shape — 1-line base, cur
-    keeps the line and adds four more, rep renames the call — is an
-    entity_disjoint resolution, NOT mechanical_reapply (whose
-    line-expansion guard declines: the rule is pinned absent)."""
+    keeps the line and adds four more, rep renames the call — resolved
+    via entity_disjoint UNTIL RR58-16 removed the phantom method
+    entity the assignment minted (`result = old_func(x);` classified
+    as a bodyless signature); the same bytes now compose via
+    mechanical_reapply's rename path. The output law is unchanged."""
     base = "result = old_func(x);"
     cur = "result = old_func(x);\nint a = 1;\nint b = 2;\nint c = 3;\nreturn result;"
     rep = "result = new_func(x);"
     r = resolve_structurally(_unit(base, cur, rep))
     assert r.resolved, "the disjoint-additions shape resolves"
-    assert r.rule == "entity_disjoint", r.rule
-    # the named guard law: mechanical_reapply does NOT take this shape
-    assert r.rule != "mechanical_reapply_merge"
+    assert r.rule == "mechanical_reapply_merge", r.rule
     # both sides' content rides (cur's additions, rep's rename)
     assert "int a = 1;" in r.text and "new_func" in r.text
     # RR51-03 landed (re-pinned AGAIN — the second anticipated move):
