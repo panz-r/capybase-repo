@@ -82,3 +82,38 @@ def test_rr58_29_the_genuine_closed_value_still_salvages():
              '"note": "the tail was cu')
     assert _salvage_closed_resolved_text(reply) == (
         "int merged_side() {\n    return cur() + rep();\n}\n")
+
+
+def test_rr58_22_empty_seat_reads_the_derived_finish():
+    """RR58-22's IC3 leg: the empty seat carries the DERIVED finish
+    signal (response attr, meta, choices — the sibling's derivation),
+    not the raw attribute — an adapter exposing finish_reason only in
+    meta no longer leaves the empty-with-length arm dark."""
+    from types import SimpleNamespace as NS
+    from capybase.resolution_engine import ResolutionEngine
+
+    e = ResolutionEngine.__new__(ResolutionEngine)
+    e.config = NS(model="fake", max_tokens=2048, temperature=0.0)
+    # the reply: empty body, NO finish_reason attribute, meta carries
+    # finish_reason=length
+    resp = NS(text="", raw={"choices": [{"finish_reason": "length"}]})
+    cand = e._candidate_from_response(
+        NS(unit_id="u:1:0", path="p.py", language="python"),
+        "v1", resp)
+    assert (cand.finish_reason or "") == "length"
+
+
+def test_rr58_22_the_boost_never_leaks_across_units():
+    """RR58-22's mirror-leak cure: the boost keyed to the arming
+    unit — an unrelated unit's draw gets the BASE cap (the boost
+    stays armed), the arming unit's own draw consumes it."""
+    e = _engine(2048)
+    e._completion_boost = 2
+    e._completion_boost_unit = "file_a.c:1:0"
+    # the unrelated unit: base cap, boost SURVIVES
+    assert e._effective_max_tokens("file_b.c:2:0") == 2048
+    assert e._completion_boost == 2
+    # the arming unit: the boosted cap, consumed once
+    assert e._effective_max_tokens("file_a.c:1:0") == 4096
+    assert e._completion_boost == 1
+    assert e._effective_max_tokens("file_a.c:1:0") == 2048

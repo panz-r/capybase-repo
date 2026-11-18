@@ -5012,7 +5012,7 @@ class ResolutionEngine:
         self._repair_failure_history: dict[str, list[str]] = {}
         self._repair_prev_texts: dict[str, list[str]] = {}
 
-    def _effective_max_tokens(self) -> int:
+    def _effective_max_tokens(self, unit_id=None) -> int:
         """The completion cap for the NEXT model call.
 
         R65-IC1 (libuv-0018): a truncated retry on a SMALL prompt
@@ -5024,8 +5024,16 @@ class ResolutionEngine:
         consumed, bounded at 8192.
         """
         if getattr(self, "_completion_boost", 1) > 1:
-            self._completion_boost = 1
-            return self._boosted_cap()
+            # RR58-22 (the mirror-leak cure): the boost is keyed to
+            # the UNIT whose truncated retry armed it — an unrelated
+            # unit's fresh draw never consumes it (the one over-budget
+            # draw the report named), and the arming unit's own retry
+            # (prompt built with the boost note) does.
+            _key = getattr(self, "_completion_boost_unit", None)
+            if unit_id is None or _key is None or _key == unit_id:
+                self._completion_boost = 1
+                self._completion_boost_unit = None
+                return self._boosted_cap()
         return self.config.max_tokens
 
     def _boosted_cap(self) -> int:
@@ -5109,6 +5117,7 @@ class ResolutionEngine:
                             f"prompt budget halved to {_budget.total}t")}]
                     prompt_trims += _halved_note
                 self._completion_boost = 2
+                self._completion_boost_unit = unit.unit_id
                 _boost_note = {
                     "section": "budget",
                     "detail": (
@@ -5715,7 +5724,7 @@ class ResolutionEngine:
                 messages,
                 model=self.config.model,
                 temperature=temperature,
-                max_tokens=self._effective_max_tokens(),
+                max_tokens=self._effective_max_tokens(unit.unit_id),
                 json_mode=self._request_json_mode(),
                 n=n,
             )
@@ -5986,7 +5995,7 @@ class ResolutionEngine:
                 messages,
                 model=self.config.model,
                 temperature=temperature,
-                max_tokens=self._effective_max_tokens(),
+                max_tokens=self._effective_max_tokens(unit.unit_id),
                 json_mode=self._request_json_mode(),
             )
         except Exception as exc:  # noqa: BLE001 - degrade to retryable failure
@@ -6104,7 +6113,11 @@ class ResolutionEngine:
                 "model returned empty response (transport/endpoint "
                 "failure, not a considered refusal)",
                 resp.text, failure_kind="empty",
-                finish_reason=getattr(resp, "finish_reason", None),
+                # RR58-22: the DERIVED signal (response attr, meta,
+                # choices — the sibling's own derivation above), not
+                # the raw attribute: an adapter carrying finish_reason
+                # only in meta left the empty-with-length arm dark.
+                finish_reason=(finish or None),
             )
         if finish == "length":
             # R65-IC2 (SALVAGE-IF-COMPLETE): before the whole-reply

@@ -1,5 +1,8 @@
 # Sprint-18 failing cases — journal-grounded diagnosis and sprint-19 fix designs
 
+<!-- RR58-26's de-referencing: the line-number citations below
+     were stripped to FILE anchors — the prose names the functions;
+     line refs drifted by thousands of lines across the campaign. -->
 Method: full-event archaeology over the preserved flight journals
 (`/tmp/capybase-live/s18/val/flights*/`, both batches — 25 runs across the
 seven failing cases), cross-referenced against the code seams that emitted
@@ -37,10 +40,10 @@ source portfolio, the other oversized-skipped (8656 essential > 6144
 available tokens) — then the same silent gaps (327s, 304s, 342s).
 
 Each silent ~300s gap is one full-tree `make -j4` timing out inside
-`verify_file` (`src/capybase/verification.py:4481` —
+`verify_file` (`src/capybase/verification.py` —
 `_build_timeout = 30 if target_tmpl else 300`; protobuf has no per-file
 target template and no compile_commands.json) and then *passing* via the
-`g++ -fsyntax-only` timeout fallback (`verification.py:4648-4668`). A cold
+`g++ -fsyntax-only` timeout fallback (`verification.py`). A cold
 protobuf tree under `-j4` needs far more than 300s, so **no build ever
 completed; every gate degraded to its tolerant fallback while burning
 wall clock**. ~1020 of 0067's 1337s were four sequential doomed builds
@@ -64,7 +67,7 @@ accumulated ~209s of build state across the two attempts): the merge's real
 compile defect surfaced. But the verdict parsed as `unknown` with empty
 diagnostics (the make output's error lines weren't extracted), and with
 `tests.required=False` the advisory gate let the rebase continue
-(`orchestrator.py:13901-13919` returns `run.passed`; the caller treats a
+(`orchestrator.py` returns `run.passed`; the caller treats a
 non-required failure as non-blocking). Result: ORACLE_DIVERGENT at sim 0.997
 — a build-broken merge shipped with the defect visible in the journal.
 
@@ -79,7 +82,7 @@ is unjournaled.
 All 3 runs identical and fast (23 events, ~5s): the core unit's structural
 candidate failed validation, single-side declined (non-empty base), and the
 LLM resolution prompt measured **15.5K/16.3K tokens vs the 8192 window** →
-`llm_skipped_oversized_prompt` (`orchestrator.py:11415-11431`, the
+`llm_skipped_oversized_prompt` (`orchestrator.py`, the
 post-construction guard; `llm_skipped_oversized` at `11257-11275` is the
 separate essential-tokens guard that fired on 0071). The unit escalates
 before any candidate exists, so the file never reaches
@@ -104,15 +107,15 @@ first-empty fast-fail → `current_only` accepted (the bug fixed in 66b780b);
 then whole-file `cargo check` found 2 real errors (`#[deprecated]` on trait
 impls, `ManuallyDrop` misuse), `whole_file_repair` fired — and **skipped
 itself**: `"fault attribution: error outside all unit spans (tiered mode)"`
-(`orchestrator.py:10243-10267`). Two independent defects:
+(`orchestrator.py`). Two independent defects:
 
 1. The escalation input was the contaminated empty-fallback candidate
    (post-66b780b this run would escalate honestly at the unit, or resolve
    properly if the endpoint answers).
 2. The tiered-mode skip's `_is_build_test` carve-out
-   (`orchestrator.py:10255`) only matches `validator == "build_test"` —
+   (`orchestrator.py`) only matches `validator == "build_test"` —
    the whole-file cargo check stamps `validator="syntax"` with a
-   `cargo check` message prefix (`verification.py:4943`), so in-file
+   `cargo check` message prefix (`verification.py`), so in-file
    compile errors whose line attribution falls outside marker spans skip
    the one bounded model repair and escalate instead. In Rust the whole
    crate is one TU; "outside all unit spans" for an in-file error is a
@@ -134,7 +137,7 @@ All 6 runs (both batches): resolution call transport-killed → empty
 fast-fail side-pick (fixed, 66b780b) → collapse detector fired correctly
 (buffer 100% contained in current, 0% of replayed's new lines kept) →
 adjudication call transport-killed → `adjudication: null` → designed
-conservative accept (`orchestrator.py:13329-13331`). Post-fix, an outage
+conservative accept (`orchestrator.py`). Post-fix, an outage
 escalates at resolution before any buffer exists, so the guard is never
 starved during outage windows. Residual: if resolution *succeeds* but the
 adjudication call *alone* dies, accept-on-null still ships.
@@ -156,8 +159,8 @@ escalations; that reasoning covers "no endpoint / unparseable", not
 Mechanism: a session-scoped build-state tracker.
 
 1. **Journal every build subprocess.** `verify_file`'s builds
-   (`verification.py:4466-4517`) and `_run_raw_test`'s Phase-2 run
-   (`orchestrator.py:13774`) currently emit nothing — the 300s gaps in
+   (`verification.py`) and `_run_raw_test`'s Phase-2 run
+   (`orchestrator.py`) currently emit nothing — the 300s gaps in
    every journal above. Emit `build_probe` events (cmd, duration, outcome:
    pass/fail/timeout/unavailable). Pure observability, no semantics.
 2. **One doomed full-build per session.** After the first full-tree build
@@ -171,7 +174,7 @@ Mechanism: a session-scoped build-state tracker.
    identical content decisions. On a warm/healthy repo (all historical
    sqlite/redis cases) nothing changes — their builds complete.
 3. **Raise the Phase-2 full-build cap for known-big trees, corpus-tuned.**
-   The 120s `_run_raw_test` cap (`orchestrator.py:13792`) predates
+   The 120s `_run_raw_test` cap (`orchestrator.py`) predates
    whole-tree protobuf use. A per-case override (the eval already layers
    corpus-tuned timeouts on top of the profile) beats a global raise.
 
@@ -185,7 +188,7 @@ The harness runs each case 3× (majority-of-3) from a fresh worktree —
 three identical cold builds per case. Config-level, no orchestrator change:
 
 - enable **ccache** for the C/C++ cases (`_ccache_env` already exists,
-  `verification.py:4471`) with a session-persistent cache dir — repeats 2-3
+  `verification.py`) with a session-persistent cache dir — repeats 2-3
   become near-instant, and Phase-2/verify builds within a run recompile
   only the merge-touched TU after the first full pass;
 - use **`-j$(nproc)`** or a corpus-tuned job count instead of the case's
@@ -219,7 +222,7 @@ oversized while an untried reduction exists.
 Two narrow hardenings, no gate-semantics change without calibration:
 
 1. **Parse the make output.** rc=2 with `diagnostics: []` lost the defect
-   (`orchestrator.py:13862-13876` journals whatever the runner parsed; the
+   (`orchestrator.py` journals whatever the runner parsed; the
    make error lines weren't extracted). Reuse `_classify_build_error_lines`
    on `tests_finished` output so compile errors in the output surface as
    diagnostics, regardless of verdict kind.
@@ -234,7 +237,7 @@ Two narrow hardenings, no gate-semantics change without calibration:
 
 ### D5 — Whole-file repair: recognize whole-file compile checks in the attribution carve-out (fixes 0109's class)
 
-Extend `_is_build_test` (`orchestrator.py:10255`) to include failures from
+Extend `_is_build_test` (`orchestrator.py`) to include failures from
 the whole-file compile check (validator `syntax` with the cargo/`cc` build
 message prefix — tag them at emission, e.g. `detail.source="whole_file_build"`,
 rather than string-matching). Effect: an in-file compile error outside
@@ -245,7 +248,7 @@ call by `_phase2_model_used`) instead of skip→escalate. Contamination note:
 
 ### D6 — Subsumption adjudication: technical retry before accept-on-null (0027 residual)
 
-In `_adjudicate_subsumption` (`orchestrator.py:13736-13757`): retry
+In `_adjudicate_subsumption` (`orchestrator.py`): retry
 `request_failed` transport failures 2× with short backoff (mirroring
 risk.decide's technical-retry ladder), and journal the distinction
 (`adjudication_transport_failed` vs unparseable vs absent). If retries
@@ -281,7 +284,7 @@ consequences that refine the diagnoses above:
   replayed deleted). Unit 1:1's FIRST candidate was current-verbatim —
   oracle-correct, validation-passing (confidence 0.95) — and the
   `preservation_heuristic` rejected it ("copies CURRENT verbatim, but
-  REPLAYED has unaccounted changes (deletion)"; risk.py:268 retry
+  REPLAYED has unaccounted changes (deletion)"; risk.py retry
   trigger), after which retries degraded into syntax errors. The
   heuristic is the sea-orm-0027 defense firing on a case where verbatim
   was right; it lacks the context the file-level WS4 adjudication has.
