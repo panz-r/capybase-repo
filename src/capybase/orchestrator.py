@@ -16332,11 +16332,14 @@ attach_brief_advisory(prompt, _brief, _budget)
             rep = self.git.read_blob("REBASE_HEAD", path)
             if cur is None or rep is None:
                 return None
+            # RR58-09: RR57-29's exact named disease was alive here —
+            # replace-decode minted U+FFFD and the CRLF normalize
+            # rewrote bytes; these sides SHIP whole-file through the
+            # stall frame's take. Surrogateescape, no normalize (the
+            # cells' own domain law).
             return {
-                "current": cur.decode(
-                    "utf-8", errors="replace").replace("\r\n", "\n"),
-                "replayed": rep.decode(
-                    "utf-8", errors="replace").replace("\r\n", "\n"),
+                "current": cur.decode("utf-8", "surrogateescape"),
+                "replayed": rep.decode("utf-8", "surrogateescape"),
             }
         except Exception:  # noqa: BLE001 — unreadable refs decline
             return None
@@ -16564,8 +16567,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                 raw = self.git.read_blob(ref_of[side], rel)
                 if raw is None:
                     return None          # all-or-nothing per side
-                out[rel] = raw.decode(
-                    "utf-8", errors="replace").replace("\r\n", "\n")
+                # RR58-09: the multi-frame blobs ship whole-file —
+                # surrogateescape cells, no CRLF rewrite (the disease
+                # RR57-29 named, at this seat's own twin).
+                out[rel] = raw.decode("utf-8", "surrogateescape")
             return out
 
         frame_text = {"current": None, "replayed": None}
@@ -16576,8 +16581,11 @@ attach_brief_advisory(prompt, _brief, _budget)
         snapshots = {}
         try:
             for rel in implicated + [path]:
-                snapshots[rel] = (repo / rel).read_text(
-                    encoding="utf-8", errors="replace")
+                # RR58-09 (the stall snapshot sibling): disk-truth
+                # bytes via surrogateescape — replace-decode here
+                # minted U+FFFD into the forensic artifact.
+                snapshots[rel] = (repo / rel).read_bytes().decode(
+                    "utf-8", "surrogateescape")
         except OSError:
             return None
 
@@ -16718,8 +16726,11 @@ attach_brief_advisory(prompt, _brief, _budget)
 
         try:
             file_p = Path(self.git.repo) / path
-            buffer = file_p.read_text(encoding="utf-8",
-                                      errors="replace")
+            # RR58-09 (the repair-buffer sibling): disk-truth bytes in
+            # the surrogateescape domain — replace-decode minted U+FFFD
+            # into the buffer the round then re-shipped.
+            buffer = file_p.read_bytes().decode(
+                "utf-8", "surrogateescape")
         except OSError:
             return _decline("declined_unreadable_buffer")
         errors = list(getattr(self, "_seam_entry_diagnostics", None)
@@ -27764,7 +27775,13 @@ attach_brief_advisory(prompt, _brief, _window)
                 )
             except (FileNotFoundError, OSError):
                 pass  # new file: nothing pre-existed to snapshot
-        self.git.write_worktree_file(path, buffer.encode("utf-8"))
+        # RR58-02: the writers take surrogateescape carriers —
+        # RR57-29's fix moved non-UTF-8 side texts into the
+        # surrogateescape domain; a bare encode here RAISED
+        # UnicodeEncodeError mid-resolve (the R66-IC1 crash
+        # posture). The idiom round-trips carriers exactly.
+        self.git.write_worktree_file(
+            path, buffer.encode("utf-8", "surrogateescape"))
         self.journal.emit(
             "file_written",
             {"path": path, "bytes": len(buffer)},
@@ -27907,7 +27924,13 @@ attach_brief_advisory(prompt, _brief, _window)
             if full.exists():
                 full.unlink()
             return
-        self.git.write_worktree_file(path, buffer.encode("utf-8"))
+        # RR58-02: the writers take surrogateescape carriers —
+        # RR57-29's fix moved non-UTF-8 side texts into the
+        # surrogateescape domain; a bare encode here RAISED
+        # UnicodeEncodeError mid-resolve (the R66-IC1 crash
+        # posture). The idiom round-trips carriers exactly.
+        self.git.write_worktree_file(
+            path, buffer.encode("utf-8", "surrogateescape"))
 
     def _capture_test_continuity_baseline(self) -> None:
         """Run the test suite on the pre-rebase tree and record passing node-IDs.

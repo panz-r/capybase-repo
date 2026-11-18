@@ -167,10 +167,15 @@ class ConflictExtractor:
             replayed_bytes = b""
         worktree_bytes = self.git.read_worktree_file(path)
 
-        base_text = base_bytes.decode("utf-8", errors="replace")
-        current_text = current_bytes.decode("utf-8", errors="replace")
-        replayed_text = replayed_bytes.decode("utf-8", errors="replace")
-        worktree_text = worktree_bytes.decode("utf-8", errors="replace")
+        # RR58-08: surrogateescape at the pipeline's FRONT DOOR —
+        # errors="replace" minted U+FFFD into every unit's sides
+        # before any merge (RF-965's strongest straggler: the whole
+        # downstream byte-fidelity campaign ran on already-corrupted
+        # text). Carriers ride exactly (RR57-03's cells idiom).
+        base_text = base_bytes.decode("utf-8", "surrogateescape")
+        current_text = current_bytes.decode("utf-8", "surrogateescape")
+        replayed_text = replayed_bytes.decode("utf-8", "surrogateescape")
+        worktree_text = worktree_bytes.decode("utf-8", "surrogateescape")
 
         blocks = parse_marker_blocks(worktree_text)
         units: list[ConflictUnit] = []
@@ -463,7 +468,7 @@ class ConflictExtractor:
         # raising, mirroring the add/add stage-1 tolerance.
         try:
             base_text = self.git.read_stage_blob(path, STAGE_BASE).decode(
-                "utf-8", errors="replace"
+                "utf-8", "surrogateescape"
             )
         except Exception:  # noqa: BLE001 — no base stage → empty
             base_text = ""
@@ -472,12 +477,12 @@ class ConflictExtractor:
             current_text = ""
             replayed_text = (
                 self.git.read_stage_blob(path, STAGE_REPLAYED)
-                .decode("utf-8", errors="replace")
+                .decode("utf-8", "surrogateescape")
             )
         else:  # UA: replayed deleted → empty; current (upstream) modified → keeper.
             current_text = (
                 self.git.read_stage_blob(path, STAGE_CURRENT)
-                .decode("utf-8", errors="replace")
+                .decode("utf-8", "surrogateescape")
             )
             replayed_text = ""
 
@@ -486,7 +491,7 @@ class ConflictExtractor:
         # the surviving side's stage text IS the worktree view.
         try:
             worktree_text = self.git.read_worktree_file(path).decode(
-                "utf-8", errors="replace"
+                "utf-8", "surrogateescape"
             )
         except OSError:
             worktree_text = current_text or replayed_text or ""
