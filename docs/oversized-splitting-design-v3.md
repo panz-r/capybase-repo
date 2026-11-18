@@ -134,7 +134,7 @@ The 18 large-*within-one-entity* cases (big function bodies, e.g.
 **cannot be split at entity boundaries** — they are inside one function.
 Their bottleneck is build verification × CEGIS iterations on a 35K-char file,
 which is the v2 tiered-verification problem, **already shipped and live in
-the eval** (`max_whole_file_repair_seconds` = 200s budget, rolling file
+the eval** (`max_whole_file_repair_seconds` — default 0.0/disabled since fb1d9520's WP1 truth pass; was 200s when shipped; rolling file
 deadline, header Phase-1 cap). This design does **not** re-litigate that.
 
 ### Net scope
@@ -275,7 +275,7 @@ build in Phase 2 is the backstop that catches it, exactly as v2 prescribes.
   `marker_span` contains it. With sub-units, blame is *more* precise (it pins
   the exact sub-function), and `_whole_file_repair` re-resolves only that
   sub-unit. This is a strict improvement.
-- The tiered Phase 2 budget (`max_whole_file_repair_seconds = 200s`, one model
+- The tiered Phase 2 budget (`max_whole_file_repair_seconds`, default 0.0/disabled — was 200s when shipped; one model
   re-resolve) bounds the final verification. No change.
 
 ### What does NOT change

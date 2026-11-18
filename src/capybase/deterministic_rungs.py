@@ -356,7 +356,8 @@ def _try_identical_block_dedup(
     # failures it was built to repair.
     if not _re.search(
             r"redefinition|redefine|duplicate|"
-            r"defined more than once|already defined", msgs, _re.I):
+            r"defined more than once|already defined|"
+            r"defined multiple times", msgs, _re.I):
         return None, "not_redefinition"
     # S28-206 redesign (the pilot's FAIL): the duplicated block must
     # carry the redefinition's NAMED symbol — parse "redefinition of
@@ -381,8 +382,9 @@ def _try_identical_block_dedup(
         # the phrase ("function 'X' defined more than once", "'X' has
         # already been defined", "'X' redefined").
         named = _re.search(
-            r"['\u2018]([A-Za-z_][\w:.]*)['\u2019][^.\n]{0,40}"
-            r"(?:defined more than once|already been defined|redefined)",
+            r"[`'\u2018]([A-Za-z_][\w:.]*)[`'\u2019][^.\n]{0,40}"
+            r"(?:defined more than once|already been defined|redefined"
+            r"|defined multiple times)",
             msgs)
     if not named:
         return None, "no_named_symbol"
@@ -1502,7 +1504,7 @@ def _try_duplicate_eradication_repair(
         # declined no_name_in_diagnostic while the adjudication was
         # asking for exactly this eradication.
         _pm = _re_dup.search(
-            r"\b(variable|function|class|method)\s+'([A-Za-z_]\w*)'", msg)
+            r"\b(variable|function|class|method)\s+[`']([A-Za-z_]\w*)`?", msg)
         if _pm:
             kind = _pm.group(1)
             name = _pm.group(2)

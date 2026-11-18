@@ -166,7 +166,10 @@ A model-free resolver applying provably-safe merge rules. Entry point:
 ### Rule 1 — `delete_side`
 One side cleanly deleted base content and the other side is `unchanged` or
 `deleted`. Accepts the deletion. Declines if the keeper side is `modified` or
-`added` (the keeper has load-bearing changes that a deletion would lose).
+`added` (the keeper has load-bearing changes that a deletion would lose) —
+with the span-aware relaxation (RR57-54): a keeper modified by <= 2 lines
+ENTIRELY INSIDE the deleted span still accepts (edits to content that is
+going away anyway are not load-bearing).
 
 ### Rule 2 — `identical_sides`
 Both sides have identical normalized text (whitespace-collapse equality). Emits
@@ -174,6 +177,13 @@ the non-empty side.
 
 ### Rule 3 — `one_sided_change`
 Exactly one side's normalized text diverges from base. Emits the diverging side.
+
+**The identifier-consistency gate (RR57-11/23, undocumented until
+RR58-13):** every composition rule below (Rules 4, 5, 6, 6b, 7)
+additionally passes `_identifier_inconsistent` — a candidate whose
+composed text re-declares an identifier one of its source sides
+introduced (or tears a declaration from its owner) declines, on top
+of the overlap/ambiguity declines each rule documents.
 
 ### Rule 4 — `disjoint_edits`
 Both sides changed base, but on **disjoint line ranges** (the sets of base-line
@@ -442,7 +452,7 @@ Every resolution carries a provenance string stamped at the point it was
 produced. The canonical set (`provenance.py:PROVENANCE_VALUES`, in display
 order):
 
-RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`provenance.py:PROVENANCE_VALUES`, counted) and misclassified `deterministic_list_union` (a DISTINCT member while rule-8's text folds list_union under structural). The MEMBERSHIP below is GENERATED from the source of truth (66 values; 41 of the younger family members carry placeholder meanings).
+RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`provenance.py:PROVENANCE_VALUES`, counted) and misclassified `deterministic_list_union` (a DISTINCT member while rule-8's text folds list_union under structural). The MEMBERSHIP below is GENERATED from the source of truth (67 values; 41 of the younger family members carry placeholder meanings).
 
 | Provenance | Meaning |
 |---|---|
@@ -510,6 +520,9 @@ RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`proven
 | `manual` | Human provided the resolution interactively |
 | `patch_map_transport` | (younger deterministic family member — see provenance.py) |
 | `replay_planner` | (younger deterministic family member — see provenance.py) |
+| `deterministic_alternation_collapse` | (younger deterministic family member — see provenance.py) |
+| `deterministic_decldef_alignment` | (younger deterministic family member — see provenance.py) |
+| `deterministic_signature_tail_weave` | (younger deterministic family member — see provenance.py) |
 
 LLM candidates improved by the post-candidate obligation primitives carry the
 primitive names as suffixes on the base provenance (e.g.

@@ -1023,10 +1023,19 @@ def _pick_portfolio_side(passing: list, bar_armed: bool):
         return None
     if not bar_armed:
         return passing[0]
-    for entry in passing:
+    # RR58-30: a None share is a MEASUREMENT FAULT, not a perfect
+    # union — it never satisfies the >= 0.5 short-circuit (the fault
+    # re-entered the first-passer bias exactly when measurement
+    # failed) and never wins a max() it cannot compare; a fault is
+    # chosen only when EVERY passer faulted (all-None: evaluation
+    # order — the first fault, matching the flag-off law).
+    measured = [e for e in passing if e[1] is not None]
+    for entry in measured:
         if entry[1] >= 0.5:
             return entry
-    return max(passing, key=lambda e: e[1])
+    if measured:
+        return max(measured, key=lambda e: e[1])
+    return passing[0]
 
 
 def _takeover_union_bar_flag(orch, path, side, original, buffer,
@@ -14255,6 +14264,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                             getattr(f, "message", "") or ""))
                                         or ("duplicate definition" in (
                                             getattr(f, "message", "") or ""))
+                                        # RR58-31: rustc's E0428
+                                        or ("defined multiple times" in (
+                                            getattr(f, "message", "") or ""))
                                         for f in _wf_val.hard_failures)
                                     if _dupish:
                                         _weaved = _portfolio_dup_weave(
@@ -14318,9 +14330,21 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         original, _wf_buf)
                                 except Exception:  # noqa: BLE001
                                     _pshare = None
+                                # RR58-30: a MEASUREMENT FAULT is not a
+                                # perfect union — the old None→1.0
+                                # coercion made a fault indistinguishable
+                                # from share 1.0 (the ≥0.5 short-circuit
+                                # broke, the other side was never
+                                # evaluated, and the accept journal
+                                # fabricated union_share: 1.0 where null
+                                # is honest). None rides through as
+                                # None; the picker's no-≥0.5 fallback
+                                # orders it FIRST (evaluated, not
+                                # preferred) and the journal writes
+                                # null.
                                 _portfolio_passers.append(
-                                    (_side, _pshare if _pshare is not None
-                                     else 1.0, _cand_list, _wf_buf, _wf_val))
+                                    (_side, _pshare, _cand_list,
+                                     _wf_buf, _wf_val))
                                 if _pshare is None or _pshare >= 0.5:
                                     break   # healthy (or unmeasurable) — stop
                                 continue        # union-poor: try the other side
@@ -14337,7 +14361,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 "whole_file_portfolio",
                                 {"side": _side,
                                  "n_units": len(_cand_list),
-                                 "union_share": round(_pshare, 4),
+                                 "union_share": (
+                                    round(_pshare, 4)
+                                    if _pshare is not None else None),
                                  "picked_by": "union_share"
                                  if len(_portfolio_passers) > 1 else None,
                                  "via": "phase2_fallback"},
