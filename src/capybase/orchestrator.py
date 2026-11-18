@@ -1066,7 +1066,8 @@ def _portfolio_land_pick(orch, path, result, original, passers):
 
 def _takeover_union_bar_flag(orch, path, side, original, buffer,
                              result) -> None:
-    """R68-IC2 (CAPYBASE_TAKEOVER_UNION_BAR, default OFF — the
+    """R68-IC2 (CAPYBASE_TAKEOVER_UNION_BAR, default ON since the
+    zero-flags graduation — env =0 is the kill switch; the
     duckdb-0094 registration, option (c)): a compile-clean takeover is
     the shippable state when the merge cannot build, but its loss can
     be SILENT — the union share rides the journal as telemetry-only
@@ -1119,7 +1120,8 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
 
 
 def _churn_evidence_flip(orch, path, side, text, sides, compiling):
-    """R75-IC1 (CAPYBASE_CHURN_EVIDENCE_FLIP, default OFF — the
+    """R75-IC1 (CAPYBASE_CHURN_EVIDENCE_FLIP, default ON since the
+    zero-flags graduation — env =0 is the kill switch; the
     duckdb-0020 catch): the churn fallback's selection is evidence-
     blind. In the live case it re-shipped the EXACT replayed bytes
     that had already failed the session's Phase-2 tree build (the
@@ -2000,8 +2002,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return
         self.journal.emit(
             "class_member_split_candidate",
-            {**cand,
-             "enabled": bool(True)},
+            {**cand},
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
 
@@ -13179,7 +13180,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                         {"path": path},
                         step_index=result.step_index, path=path,
                     )
-                elif True:
+                else:
                     # S29-117: THE TERMINAL BEAM — the arms carry two
                     # rungs; the full deterministic beam (the mismatch
                     # closer, indblock, the expected-token/rename
@@ -13460,10 +13461,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # total resolution + repair time per file, preventing the
                 # nested-retry budget explosion.
                 file_validation = None  # type: ignore[assignment]
-                # S28-239.1 (queue item 1): build-what-you-ship (pilot-gated,
-                # default OFF) — the pre-escalation final gate probe on the
-                # shipped buffer.
-                _ship_gate_enabled = True
+                # S28-239.1 (queue item 1): build-what-you-ship — the
+                # pre-escalation final gate probe on the shipped buffer
+                # (standing since the zero-flags graduation; the gate
+                # itself is the when).
                 # Causal attribution: track the failure signature across whole-
                 # file repair iterations so each repair mechanism's EFFECT can
                 # be recorded — did it actually change the failure shape, or
@@ -14140,11 +14141,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                             break
                     # S28-358: the session gate-pass cache rescue — before
                     # any repair spend, re-validate the session's stash of
-                    # gate-passing buffers (flag-gated; the gate is the
-                    # authority; the t44 duckdb-0001 cascade is the
-                    # fixture). A decline leaves the repair path untouched.
+                    # gate-passing buffers (the session's stash is the
+                    # when; the gate is the authority; the t44 duckdb-0001
+                    # cascade is the fixture). A decline leaves the repair
+                    # path untouched.
                     if (not file_validation.passed
-                            and True
                             and getattr(self, "_gate_pass_cache", {})
                             .get(path)):
                         try:
@@ -15654,8 +15655,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # fail re-proves the escalation on fresh evidence.
                         # Zero new model requests (a warm build; the
                         # single-flight registry bounds concurrency).
-                        if (_ship_gate_enabled
-                                and language in ("c", "cpp", "c++")
+                        if (language in ("c", "cpp", "c++")
                                 and (buffer or "").strip()):
                             import time as _sg_time
                             _sg_t0 = _sg_time.monotonic()
@@ -17372,8 +17372,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         # when the causal layer is off or produced nothing.
         errors = (list(getattr(self, "_last_gate_new_diagnostics", None) or [])
                   or list(getattr(self, "_last_attributed_merge_errors", []) or []))
-        enabled = bool(True)
-        if not errors or not enabled:
+        if not errors:
             return False
         self.journal.emit(
             "micro_cegis_started", {"errors": errors}, step_index=self.step)
@@ -17754,17 +17753,16 @@ attach_brief_advisory(
         # declarations exist verbatim (replayed:376 `Tokenizer
         # tokenizer(behavior, keyword_helper);` etc.) while the corpus
         # shows line_replace whack-a-moles 34/34 (each use-site swap
-        # renames the missing symbol). Under the flag the declaration
-        # search runs BEFORE line_replace, and line_replace is skipped
-        # for the not-declared class entirely (the P4a precedent: it is
-        # already skipped for implicit declarations — a use-site
-        # replacement cannot fix a missing declaration).
-        _decl_mode = bool(True)
+        # renames the missing symbol). The declaration search runs
+        # BEFORE line_replace, and line_replace is skipped for the
+        # not-declared class entirely (the P4a precedent: it is already
+        # skipped for implicit declarations — a use-site replacement
+        # cannot fix a missing declaration).
         _use_in_sides = False  # set by the v3.4 declaration block below
         _not_declared = any(sig in msgs for sig in (
             "was not declared", "undeclared identifier",
             "does not name a type", "unknown type name"))
-        if _decl_mode and _not_declared:
+        if _not_declared:
             from capybase.verification import (
                 hoist_local_declaration, inject_local_block,
                 inject_local_declaration, expand_declaration_block,
@@ -17911,15 +17909,15 @@ attach_brief_advisory(
         import re as _re_p4a
         _is_implicit_decl = bool(_re_p4a.search(
             r"implicit declaration", msgs, _re_p4a.I))
-        # S28-197: under the flag, the not-declared class skips
-        # line_replace too — a use-site swap cannot fix a missing
-        # declaration (it renames the missing symbol instead).
+        # S28-197: the not-declared class skips line_replace too — a
+        # use-site swap cannot fix a missing declaration (it renames
+        # the missing symbol instead).
         # v3.4: the artifact subclass (failing use line in NO side)
         # keeps line_replace — the use site itself is the corruption
         # and the sides' own line is the replacement (0126's
         # `cache.GetTokenizer()` hybrid exists in no side).
         _skip_replace = _is_implicit_decl or (
-            _decl_mode and _not_declared and _use_in_sides)
+            _not_declared and _use_in_sides)
         from capybase.verification import find_replacement_line
         _replace = None if _skip_replace else find_replacement_line(
             spliced, msgs, language,
@@ -18842,7 +18840,6 @@ attach_brief_advisory(
             # shadowed for pp-class failures — the nearest-preceding-unit
             # (history compressed)
             if (language in ("c", "cpp", "c++")
-                    and True
                     and f"treeabsent:{_sig}" not in _tried):
                 # S28-275(a): the era cascade ROTATES which error surfaces
                 # first, so the current round's list alone sees one shape
@@ -18938,7 +18935,6 @@ attach_brief_advisory(
             # oracle's own field — the dry run proved the fixture
             # oracle-exact.)
             if (language in ("c", "cpp", "c++")
-                    and True
                     and f"rename:{_sig}" not in _tried):
                 _tried.add(f"rename:{_sig}")
                 try:
@@ -19140,7 +19136,6 @@ attach_brief_advisory(
             # matcher.hpp:328). Parse, splice, re-gate conservatively
             # (accept only on pass). Zero model requests.
             if (language in ("c", "cpp", "c++")
-                    and True
                     and f"exptok:{_sig}" not in _tried):
                 _tried.add(f"exptok:{_sig}")
                 try:
@@ -19399,7 +19394,6 @@ attach_brief_advisory(
             # deeper-indented block, splice it after line N. Accept only on
             # pass. Zero model requests.
             if (language == "python"
-                    and True
                     and f"indblock:{_sig}" not in _tried):
                 _tried.add(f"indblock:{_sig}")
                 try:
@@ -19527,7 +19521,6 @@ attach_brief_advisory(
             # pass. Composes with the indblock rung through the beam
             # (each round re-gates; the S28-346 constraint).
             if (language == "python"
-                    and True
                     and f"parenclose:{_sig}" not in _tried):
                 _tried.add(f"parenclose:{_sig}")
                 try:
@@ -19626,7 +19619,6 @@ attach_brief_advisory(
             # route from the per-unit terminal exit into this section)
             # was never armed, NOT because of any flag.
             if (language == "python"
-                    and True
                     and f"mismatchclose:{_sig}" not in _tried):
                 _tried.add(f"mismatchclose:{_sig}")
                 try:
@@ -19937,7 +19929,6 @@ attach_brief_advisory(
                     except Exception:  # noqa: BLE001
                         pass
             if (language == "python"
-                    and True
                     and f"tripquote:{_sig}" not in _tried):
                 _tried.add(f"tripquote:{_sig}")
                 try:
@@ -21713,7 +21704,7 @@ attach_brief_advisory(prompt, _brief, _window)
             from capybase.deletion_union import propose_deletion_application
             _run_primitive(propose_deletion_application, "deletion_union",
                            language=lang or "")
-            if lang == "rust" and True:
+            if lang == "rust":
                 from capybase.attribute_meta_union import propose_attribute_meta_union
                 # RR-N-48: needs_other — the other side's text anchors each
                 # attribute union to the container the missing attribute sat
@@ -21721,11 +21712,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 # into the first).
                 _run_primitive(propose_attribute_meta_union, "attribute_meta_union", needs_other=True)
 
-            if lang == "rust" and True:
+            if lang == "rust":
                 from capybase.named_field_union import propose_named_field_union
                 _run_primitive(propose_named_field_union, "named_field_union", needs_other=True)
 
-            if lang == "rust" and True:
+            if lang == "rust":
                 from capybase.keyed_item_union import propose_keyed_item_union
                 _run_primitive(propose_keyed_item_union, "keyed_item_union", needs_other=True)
 
@@ -21734,12 +21725,12 @@ attach_brief_advisory(prompt, _brief, _window)
             # certificate) — unguarded it spliced unindented blocks
             # into python/YAML/shell files and certified a Rust
             # primitive that never ran. Guarded like its siblings.
-            if lang == "rust" and True:
+            if lang == "rust":
                 from capybase.block_insertion import propose_block_insertion
                 _run_primitive(propose_block_insertion, "block_insertion",
                                language=lang or "rust",
                                needs_other=True, base_text=base_text)
-            if lang == "toml" and True:
+            if lang == "toml":
                 from capybase.manifest_union import propose_manifest_union
                 _run_primitive(propose_manifest_union, "manifest_union",
                                needs_other=True, base_text=base_text)
@@ -25167,13 +25158,14 @@ attach_brief_advisory(prompt, _brief, _window)
                 ]
                 if blocking and not non_advisory:
                     # S31T7-F2/F2b (polars-0014's 0.03): THE SECOND
-                    # BAR — compiled is NOT close — FLAG-GATED: the
-                    # union share (a resolution must be BUILT FROM the
-                    # sides' content) >= 0.5, else the hatch declines.
+                    # BAR — compiled is NOT close: the union share
+                    # (a resolution must be BUILT FROM the sides'
+                    # content) >= 0.5, else the hatch declines.
                     # The full gate caught the false-positive class
                     # (novel-but-correct rewrites score 0 — the
-                    # semantic-stage fixture); default OFF, armed in
-                    # trials until a loss-based refinement earns it.
+                    # semantic-stage fixture); standing since the
+                    # zero-flags graduation (hatch_side_share_bar
+                    # default ON; env =0 the kill switch).
                     _hatch_share = 1.0
                     _hatch_cov: float | None = None
                     _bar_armed = bool(getattr(
@@ -26020,7 +26012,6 @@ attach_brief_advisory(prompt, _brief, _window)
             # already stashed).
             if (decision.action == "retry"
                     and unit.language == "python"
-                    and True
                     and validation is not None and not validation.passed
                     and validation.hard_failures
                     # S30-16b: a STALE pending entry (its unit's loop broke
@@ -29371,9 +29362,9 @@ attach_brief_advisory(prompt, _brief, _window)
         2. Asymmetry takeover — one side rewrote the file wholesale
            (full-file churn gates, see ``merge_intent.asymmetry_takeover_gates``)
            and the per-unit merge resurrected a large fraction of that side's
-           deletions. Journal-only until calibrated: gated behind
-           ``future.enable_true_side_asymmetry_takeover`` (default OFF); the
-           gate values are journaled either way as
+           deletions. Acting since daf8be05 (large-file efficiency):
+           ``future.enable_true_side_asymmetry_takeover`` default True;
+           the gate values are journaled either way as
            ``asymmetry_takeover_gate`` events.
 
         The index stages (2 = current, 3 = replayed) hold the pristine side
@@ -29438,7 +29429,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     trigger = "extreme_asymmetry"
                     asym_winner = ctx_p3["asymmetry_side"]
         if (phase1_fast_path and _is_lockfile_path(path)
-                and bool(True)):
+                ):
             # Sprint-20 S20.5 — lockfile generated-file takeover. Cargo.lock
             # is a @generated regeneration artifact: the meaningful merge
             # happens in the manifest, and the real-world lockfile oracle is

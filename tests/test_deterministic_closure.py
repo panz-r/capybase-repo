@@ -307,7 +307,7 @@ class TestRRF31SideSelectedOtherText:
         assert "+block_insertion" in (result.provenance or "")
 
 
-def test_rr14_35_block_insertion_gated_to_rust():
+def test_rr14_35_block_insertion_gated_to_rust(tmp_path):
     """RR14-35 (fails pre-fix): block_insertion dispatched
     unconditionally in _apply_deterministic_closure while its
     rust-native siblings (named_field/keyed_item/attribute_meta) were
@@ -315,17 +315,28 @@ def test_rr14_35_block_insertion_gated_to_rust():
     detection, brace balancing, the rust.block_insertion/v1
     certificate) and on python/YAML/shell files it spliced
     unindented blocks AND certified a Rust primitive that never ran.
-    The guard now matches its siblings."""
-    import inspect
-    import re
-    from capybase import orchestrator as orch_mod
-    src = inspect.getsource(
-        orch_mod.Orchestrator._apply_deterministic_closure)
-    guarded = re.search(
-        r'if lang == "rust" and True:\s*\n\s*from capybase\.'
-        r'block_insertion import propose_block_insertion', src)
-    assert guarded, "block_insertion must be lang-gated like its siblings"
-    # no UNGUARDED dispatch remains anywhere in the closure
-    assert not re.search(
-        r'(?<!if lang == "rust" and True:\s)\n\s{13}from capybase\.'
-        r'block_insertion', src)
+    The guard now matches its siblings.
+
+    RR59-03's sweep note: the pin was a SOURCE GREP on the fossil
+    spelling (`if lang == "rust" and True:`) — the literal the
+    October retirement left behind. The sweep deleted the literal
+    (RF-977's own condemnation: the grep pinned the spelling, not
+    the law), and the pin is BEHAVIORAL now: the rust shape fires
+    the primitive, the IDENTICAL shape as python never does."""
+    base = "fn a() {\n    let x = 1;\n}\n"
+    cur = "fn a() {\n    let x = 1;\n    emit_y();\n}\n"
+    rep = "fn a() {\n    let x = 1;\n}\nfn helper() {\n    9\n}\n"
+    resolved = "fn a() {\n    let x = 1;\n}\n// merged\n"
+    unit = _make_unit(base, cur, rep)
+    cand = _make_cand(resolved)
+    result = _closure(unit, cand, tmp_path)
+    assert "emit_y();" in result.resolved_text
+    assert "+block_insertion" in (result.provenance or "")
+
+    # the python control: the SAME shape, python-language — the
+    # primitive never dispatches, no splice, no rust certificate
+    py_unit = _make_unit(base, cur, rep, language="python", path="test.py")
+    py_cand = _make_cand(resolved)
+    py_result = _closure(py_unit, py_cand, tmp_path)
+    assert "+block_insertion" not in (py_result.provenance or "")
+    assert "certified" not in (py_result.provenance or "").lower()
