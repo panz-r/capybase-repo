@@ -177,8 +177,17 @@ class Journal:
         base = root / f"{_safe(unit_id)}.attempt{attempt}.txt"
         if not base.exists():
             return self.write_artifact(root, base.name, text)
+        # RR60-03: the dedupe reads reconstruct the carrier exactly —
+        # write_artifact encodes str surrogateescape, so the strict
+        # read here raised UnicodeDecodeError (a ValueError, NOT the
+        # OSError this guard names) on the second store to a slot
+        # whose first store carried RR57-29 carriers: the `.rN`
+        # degrade never ran and the raise escaped store_prompt/
+        # store_response into the unguarded resolve loop.
         try:
-            if base.read_text(encoding="utf-8") == text:
+            if base.read_text(
+                    encoding="utf-8",
+                    errors="surrogateescape") == text:
                 return base  # identical round — dedupe
         except OSError:
             pass
@@ -188,7 +197,9 @@ class Journal:
             if not alt.exists():
                 return self.write_artifact(root, alt.name, text)
             try:
-                if alt.read_text(encoding="utf-8") == text:
+                if alt.read_text(
+                        encoding="utf-8",
+                        errors="surrogateescape") == text:
                     return alt
             except OSError:
                 pass
@@ -253,7 +264,15 @@ class Journal:
         """
         import hashlib
         if isinstance(content, str):
-            data_bytes = content.encode("utf-8")
+            # RR60-03: the content hash surrogatepass-encodes — the
+            # R66-IC1 injective-on-text law store_gate_buffer carries
+            # one method over. The comment pass's frozen_code /
+            # candidate_before/after artifacts embed non-UTF-8 file
+            # content; the strict seat raised UnicodeEncodeError
+            # inside the advisory guard and the flight-recorder
+            # artifact was lost on exactly the crash it exists to
+            # capture (the shadow jury's replay evidence gone).
+            data_bytes = content.encode("utf-8", "surrogatepass")
         else:
             data_bytes = content
         if key is None:
