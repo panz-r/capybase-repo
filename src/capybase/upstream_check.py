@@ -141,18 +141,6 @@ def _lines(text: str) -> list[str]:
     return [ln.rstrip("\r") for ln in text.split("\n")]
 
 
-def _find_block(hay: list[str], block) -> "tuple[int, int] | None":
-    """Contiguous line-wise containment; 1-based inclusive range.
-    An empty block never proves anything."""
-    block = list(block or ())
-    if not block:
-        return None
-    n = len(block)
-    for i in range(len(hay) - n + 1):
-        if hay[i:i + n] == block:
-            return (i + 1, i + n)
-    return None
-
 
 #: FU-PH15-5: the adjacency window for a span-LOCAL postimage hit.
 #: The mapper's target spans anchor blocks tightly; a hit inside the

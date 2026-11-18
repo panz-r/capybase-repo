@@ -145,23 +145,6 @@ def _validate_snapshot(snapshot) -> None:
     _check(glob, "global")
 
 
-def _nonfinite_cost_count(snapshot) -> int:
-    """The TRAINED path's honest meter: learn() can inherit a
-    non-finite median/p90 from a tampered journal wall (json
-    accepts NaN literals; routing_dataset keeps float walls),
-    and a cost preference cannot honestly rank on one."""
-    count = 0
-    entries = list((snapshot.get("mechanisms") or {}).values()) \
-        + [snapshot.get("global")]
-    for entry in entries:
-        if not isinstance(entry, dict):
-            continue
-        for field in ("p90_wall_ms", "median_wall_ms"):
-            v = entry.get(field)
-            if v is not None and not _is_finite_num(v):
-                count += 1
-    return count
-
 
 def _validate_cost_weight(cost_weight) -> float:
     """A cost preference, not a cost INVERSION or a lie: the

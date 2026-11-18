@@ -29,7 +29,6 @@ Design contract (same as the Rust primitives):
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
 
 from capybase.import_union import ImportUnionResult, RISK_TIER_A
 from capybase.brace_utils import brackets_balanced

@@ -22,7 +22,6 @@ from capybase.adapters.abstract_parser import (
     StructuralUnit,
     _fingerprint_has_content,
     body_is_substantial,
-    _has_code_content,
     all_units_flat,
     has_duplicate_identities,
     parse_file,

@@ -25,7 +25,7 @@ plumbing, and the dead-end rule.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 #: THE FIXED SEQUENCE (closed — construction with any other stage
 #: set refuses; the order is the pipeline's own)

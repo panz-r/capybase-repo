@@ -1636,11 +1636,6 @@ def detect_cross_file_moves(
 # ---------------------------------------------------------------------------
 
 
-class SymbolResolver(Protocol):
-    """Locate definitions of symbols referenced in a conflict block."""
-
-    def resolve(self, names: list[str], language: str) -> list[RelatedSnippet]: ...
-
 
 # ---------------------------------------------------------------------------
 # Per-language reserved keywords (used by referenced_symbols to keep language
@@ -2044,8 +2039,6 @@ def _blank_text_strings(text: str) -> str:
     # a backreference captures the hash count / delimiter. C++ raw strings use
     # uppercase R; without this, a C++ rename touching a raw-string value leaks
     # content into fingerprints here too.
-    def _blank_raw(m: re.Match) -> str:
-        return " " * len(m.group(0))
     text = _blank_raw_strings(text)
 
     # (3) Blank all strings (length-preserving). Handle f-string prefixes.

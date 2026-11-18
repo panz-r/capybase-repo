@@ -255,28 +255,6 @@ class _LexState:
     fstring_depth: int = 0
 
 
-def _is_fstring_prefix(src: str, quote_idx: int) -> bool:
-    """True when the quote at ``quote_idx`` is preceded by an f-string prefix.
-
-    Recognized: ``f"``, ``rf"``, ``fr"``, ``F"``, ``RF"``, etc. — a standalone
-    ``f`` (optionally combined with ``r``/``R``) immediately before the quote,
-    with a word boundary before the prefix run.
-    """
-    j = quote_idx - 1
-    if j < 0:
-        return False
-    # Collect the prefix rune run (f, r, R, F — only these, in any order, up to 3).
-    runes: list[str] = []
-    while j >= 0 and src[j] in ("f", "F", "r", "R") and len(runes) < 3:
-        runes.append(src[j])
-        j -= 1
-    if not runes or "f" not in (r.lower() for r in runes):
-        return False
-    # Word boundary: the rune run must be preceded by a non-identifier char.
-    if j >= 0 and (src[j].isalnum() or src[j] == "_"):
-        return False
-    return True
-
 
 def _blank_strings_and_comments_scan(
     src: str,

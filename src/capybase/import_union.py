@@ -30,7 +30,6 @@ from ``change_accounting.derive_missing_obligations``.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -1104,22 +1103,6 @@ def _best_destination(dest_lines: list[str], prefix: tuple[str, ...]) -> str | N
                     break
     return best
 
-
-def _replace_line(text: str, old_line: str, new_line: str) -> tuple[str, bool]:
-    """Replace the first occurrence of ``old_line`` with ``new_line``.
-
-    Returns (new_text, success). Fails (returns original, False) when the old
-    line isn't found exactly.
-    """
-    lines = text.splitlines(keepends=True)
-    old_stripped = old_line.rstrip("\n")
-    for i, ln in enumerate(lines):
-        if ln.rstrip("\n") == old_stripped:
-            # Preserve the original line ending.
-            ending = "\n" if ln.endswith("\n") else ""
-            lines[i] = new_line.rstrip("\n") + ending
-            return "".join(lines), True
-    return text, False
 
 
 def _roundtrip_confirms(text: str, closed_leaves: list) -> bool:

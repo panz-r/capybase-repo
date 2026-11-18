@@ -20,7 +20,9 @@ from typing import Callable
 
 from capybase.adapters.string_lexer import enumerate_comment_spans
 from capybase.adapters.comment_classifier import (
-    classify_spans, CommentClass, ClassifiedComment, NON_DEFERABLE,
+    classify_spans,
+    CommentClass,
+    ClassifiedComment,
 )
 
 
@@ -762,7 +764,8 @@ def apply_comment_plan(
     splice point, and it enforces the invariant.
 
     Returns ``(result, skipped)`` — skipped lists
-    ``(lineage_id, operation, region_lines)`` for mutating actions whose
+    ``(cause, lineage_id, operation, region_lines)`` (RR31-12's
+    cause-prefixed 4-tuple) for mutating actions whose
     region exceeds :data:`COMMENT_ACTION_MAX_LINES` (S31F-FU4): these are
     treated as keeps, and the caller journals them.
     """
@@ -1356,7 +1359,8 @@ class ReconcileOutcome:
     attempts_made: int = 0
     final_plan: CommentPlan | None = None
     # S31F-FU4: mutating actions the blast-radius cap declined to apply
-    # — (lineage_id, operation, region_lines); carried so the §13
+    # — (cause, lineage_id, operation, region_lines), RR31-12's
+    # cause-prefixed 4-tuple; carried so the §13
     # report counts what ACTUALLY happened, not what the plan claimed.
     skipped_actions: list = field(default_factory=list)
     # §10 code-reopening: when the pass fails AND the frontier contained
@@ -1551,7 +1555,12 @@ def run_comment_cegis(
         try:
             frozen_fp = _executable_tokens(current_buffer, lang)
             import hashlib as _hashlib
-            fp_hash = _hashlib.sha256(frozen_fp.encode()).hexdigest()[:16]
+            # RR61-05's companion: the fingerprint surrogatepass — the
+            # frozen token stream can carry surrogates inside
+            # unicode identifiers; the advisory try then never
+            # swallows the FR1b trace entry for carrier files.
+            fp_hash = _hashlib.sha256(frozen_fp.encode(
+                "utf-8", "surrogatepass")).hexdigest()[:16]
             trace.append({"boundary": f"attempt_{attempt}", "kind": "fingerprint",
                           "content": _json.dumps(
                               {"fingerprint": fp_hash,

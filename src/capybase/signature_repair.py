@@ -182,10 +182,6 @@ def find_declaration_lines(
     return self_contained + with_call
 
 
-def _reindent(decl_line: str, usage_line: str) -> str:
-    """The declaration verbatim, re-indented to the usage line's indent."""
-    return " " * (len(usage_line) - len(usage_line.lstrip())) + decl_line.lstrip()
-
 
 def inject_declaration(
     buffer: str,

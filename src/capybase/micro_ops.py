@@ -218,8 +218,9 @@ def _try_signature_injection(
     ``applied_pairs`` when the gate declines.
     """
     from capybase.signature_repair import (
-        extract_signature_gaps, find_declaration_lines, inject_declaration,
-        undeclared_progress,
+        extract_signature_gaps,
+        find_declaration_lines,
+        inject_declaration,
     )
     # RR40-37: a raw string failure (or a None message) crashed the
     # pass with AttributeError — the RR40-24 coercion.

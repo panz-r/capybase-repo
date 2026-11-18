@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable
 
 from capybase.comment_claims import (
     Claim, classify_claim_origin, detect_kind, detect_modality,

@@ -25,9 +25,7 @@ def _resolved_buffer(
     when any unit is whole-file we take the (single) accepted resolution's
     text verbatim.
     """
-    from capybase.adapters.parsers import (
-        splice_all_resolutions, splice_all_resolutions_with_ranges,
-    )
+    from capybase.adapters.parsers import splice_all_resolutions
 
     if any(unit.marker_span is None for unit, _ in accepted):
         # Find the whole-file unit's resolution — it may not be at index 0

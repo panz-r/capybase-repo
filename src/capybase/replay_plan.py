@@ -169,7 +169,8 @@ class ReplayPlan:
                 op.obligation_id, op.file, op.span[0],
                 op.span[1], op.via,
                 hashlib.sha256(
-                    chr(31).join(op.content).encode()
+                    chr(31).join(op.content).encode(
+                        "utf-8", "surrogatepass")
                 ).hexdigest()[:8])
             for op in sorted(self.operations,
                              key=lambda o: (o.file, o.span,
@@ -195,7 +196,9 @@ class ReplayPlan:
         proof_signatures = [
             "proof:" + _framed(
                 oid, hashlib.sha256(
-                    chr(31).join(proof).encode()).hexdigest()[:8])
+                    chr(31).join(proof).encode(
+                        "utf-8", "surrogatepass")
+                ).hexdigest()[:8])
             for oid, proof in sorted(self.obsolete_proofs.items())]
         blob = "\x00".join(
             [self.source_commit, self.target_tree]
@@ -205,7 +208,13 @@ class ReplayPlan:
             + op_signatures
             + res_signatures
             + proof_signatures)
-        return f"replay-{hashlib.sha256(blob.encode()).hexdigest()[:12]}"
+        # RR61-05: the blob pin surrogatepass — op.content and the
+        # proof lines are carrier-faithful hunks since the fifth
+        # wave; the plan's IDENTITY (the experience store's dedup
+        # key) must compute for the carrier class or no carrier
+        # plan is ever learned.
+        return f"replay-{hashlib.sha256(blob.encode(
+            "utf-8", "surrogatepass")).hexdigest()[:12]}"
 
 
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:

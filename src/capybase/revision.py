@@ -31,12 +31,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from capybase.hypothesis import (
-    DETERMINISTIC,
     VERDICT_CONTRADICTED,
     VERDICT_INSUFFICIENT_EVIDENCE,
     VERDICT_SUPPORTED,
-    ClaimVerdict,
-    EvolutionHypothesis,
     HypothesisGraph,
 )
 from capybase.repair_strategy import RepairStrategy

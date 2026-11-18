@@ -38,7 +38,7 @@ import re
 from dataclasses import dataclass
 
 from capybase.counterexample import Counterexample
-from capybase.mining import CandidateRule, RegistryEntry
+from capybase.mining import CandidateRule
 
 
 @dataclass(frozen=True)

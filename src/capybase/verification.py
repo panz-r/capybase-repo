@@ -5320,7 +5320,6 @@ def _try_restore_side_includes(whole: str, sides) -> str | None:
     restore every side include line missing from the merge, inserted
     after the merge's last ``#include`` (or at the very top). One
     shot; None when nothing is missing."""
-    import re as _ri
     have = set(re.findall(r"^\s*#include\s.*$", whole, re.M))
     missing: list[str] = []
     for side in (sides or []):
@@ -10134,7 +10133,6 @@ class VerificationEngine:
                 # through to the full build below (which may reveal
                 # cross-file issues or better diagnostics).
             if not _cc_skip_build and build_cmd:
-                import subprocess as _sp_build
                 import time as _bs_time
 
                 _bs = getattr(self, "build_state", None)

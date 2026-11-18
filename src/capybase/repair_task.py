@@ -24,7 +24,7 @@ from __future__ import annotations
 import difflib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from capybase.cluster_repair import RepairApplication, _rewrite_identifier
 from capybase.repair_graph import RepairCluster, language_for
@@ -53,10 +53,6 @@ TYPED_KINDS = (
     "REPLACE_REGION",
     "FREEFORM",
 )
-
-#: Kinds this layer applies deterministically; the rest are P35's.
-APPLIABLE_KINDS = ("REPLACE_SYMBOL", "UPDATE_CALL", "DELETE_STALE_CALL",
-                   "REPLACE_REGION")
 
 #: P59: the FREEFORM demotion — the last rung's whole-file rewrite is
 #: bounded by a small diff budget (real changed lines, difflib-measured).

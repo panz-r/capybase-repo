@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from capybase.conflict_model import RiskDecision, VerificationResult
-from capybase.memory.store import Experience, ExperienceStore
+from capybase.memory.store import ExperienceStore
 from capybase.risk import RiskEngine
 from capybase.stats import sigmoid
 

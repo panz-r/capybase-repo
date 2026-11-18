@@ -48,8 +48,16 @@ class TransportVerdict(Enum):
 
 
 def _lines_hash(lines: tuple[str, ...] | list[str]) -> str:
+    # RR61-05: surrogatepass (the R66-IC1 injective-on-text hash law,
+    # mechanism_attempt's cured _digest the precedent one family
+    # over) — the hunk lines are carrier-faithful since the fifth
+    # byte-fidelity wave; the strict seat raised at PLAN BUILD for
+    # any carrier hunk, and the whole constructed-content rescue
+    # tier (guarded fail-open everywhere) silently declined for
+    # exactly the files the wave exists to rescue.
     return hashlib.sha256(
-        "\n".join(lines).encode("utf-8")).hexdigest()[:16]
+        "\n".join(lines).encode("utf-8",
+                                "surrogatepass")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)

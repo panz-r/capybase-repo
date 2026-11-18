@@ -39,10 +39,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from capybase.model_probes import (
-    UNTRUSTED_BEGIN as _WRAP_BEGIN,
-    UNTRUSTED_END as _WRAP_END,
-)
 from capybase.series_counterexample import MODEL_CONTEXT
 from capybase.series_plan import SENSITIVE
 

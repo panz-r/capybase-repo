@@ -26,7 +26,7 @@ are unit-testable without a model.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +300,6 @@ def build_atomize_prompt(
     terms (all/only/never/may/must, exact vs upper-bound quantities, conditions,
     units, ordering, side effects, API guarantees). Returns structured JSON.
     """
-    import json
     sources_block = ""
     if source_variants:
         sources_block = "\n\nSource comment variants (for origin classification):\n"

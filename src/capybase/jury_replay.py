@@ -39,10 +39,11 @@ from typing import Any
 from capybase.comment_claims import Claim
 from capybase.comment_reconciler import _executable_tokens
 from capybase.jury_enforce import (
-    EnforcementContext, EnforcementOutcome, EnforcementRouter,
+    EnforcementContext,
+    EnforcementRouter,
     canonical_record_hash,
 )
-from capybase.jury_evidence import EvidencePacket, EvidenceItem, validate_evidence_packet
+from capybase.jury_evidence import EvidencePacket, EvidenceItem
 from capybase.shadow_jury import JurorVerdict, _validated_confidence_band
 
 
@@ -291,10 +292,6 @@ class ReplayResult:
     # The aggregate recorded route (from the brief golden) vs reconstructed.
     recorded_routes: dict[str, int] = field(default_factory=dict)
     reconstructed_routes: dict[str, int] = field(default_factory=dict)
-
-    @property
-    def all_match(self) -> bool:
-        return all(c.match for c in self.claim_replays) and not self.skipped
 
 
 @dataclass

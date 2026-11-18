@@ -29,8 +29,6 @@ from dataclasses import dataclass, field
 
 from capybase.backward_feed import sibling_evidence_block
 from capybase.sibling_evidence import (
-    CORRELATED,
-    LADDER_GENERALIZED,
     MAX_LINES,
     TIER_REUSE_ONLY,
     correlate_sites,

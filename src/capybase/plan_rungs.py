@@ -37,7 +37,6 @@ RP2's verifier (mapping, spans, coverage, obligation preservation)
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from enum import IntEnum
 

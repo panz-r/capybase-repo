@@ -24,14 +24,13 @@ The two hard invariants (design §3, §9):
 
 from __future__ import annotations
 
-import json
 import hashlib
 import random
 from dataclasses import dataclass, field
 from typing import Callable
 
-from capybase.comment_claims import Claim, CLAIM_ORIGINS
-from capybase.jury_evidence import EvidencePacket, validate_evidence_packet, packet_to_dict
+from capybase.comment_claims import Claim
+from capybase.jury_evidence import EvidencePacket, packet_to_dict
 
 
 # ---------------------------------------------------------------------------

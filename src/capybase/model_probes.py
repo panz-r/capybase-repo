@@ -45,7 +45,6 @@ from capybase.semantic_probes import (
     KIND_MODEL_PROPOSED,
     ChangedSurface,
     GeneratedInput,
-    ProbeSpec,
     ProbeTemplate,
     _build_spec,
 )
@@ -322,9 +321,3 @@ def proposals_to_probes(proposals, surface: ChangedSurface,
     return out
 
 
-def probe_specs_summary(probes) -> str:
-    """A compact audit line per probe (the journal's
-    human-readable rider)."""
-    return "\n".join(
-        f"{p.probe_id} {p.input_class} {p.detail[:80]}"
-        for p in probes)

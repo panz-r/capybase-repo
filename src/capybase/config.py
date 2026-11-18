@@ -1113,6 +1113,7 @@ class MemoryConfig(BaseModel):
                 f"embedding_min_similarity must be a finite value in "
                 f"[0, 1] (got {v!r})")
         return v
+
     # The full embeddings-calibration envelope (EmbeddingCalibration.to_dict()),
     # carried from the profile so the retriever can apply the isotonic score
     # transform and use the calibrated red_threshold floor. Empty

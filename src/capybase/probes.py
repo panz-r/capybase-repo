@@ -848,18 +848,6 @@ def _resolve_under_config(
     return winner, latency_ms
 
 
-def _evaluate_mechanism_setting(client: Any, model_cfg: ModelConfig) -> Any:
-    """Resolve the whole corpus under ``model_cfg`` and return a SettingScore."""
-    from capybase.quality import evaluate_setting
-
-    def resolve_one(conflict, context, cfg):
-        winner, latency = _resolve_under_config(client, cfg, conflict, context)
-        if winner is None:
-            raise RuntimeError("no candidate produced")
-        return winner, None, latency
-
-    return evaluate_setting(resolve_one, model_cfg)
-
 
 def _compare_quality(a: Any, b: Any) -> int:
     """Compare two SettingScores on correctness then proxy ONLY (no latency).

@@ -42,12 +42,6 @@ from capybase.speculative import BRANCH_PASSED
 #: the search outcomes (closed)
 ORIGINAL_ESCALATION = "original_escalation"
 
-#: the five disproof components (the signature's fields)
-SIGNATURE_FIELDS = (
-    "family", "root_diagnostic", "implicated", "causal_cluster",
-    "residual_obligation",
-)
-
 
 @dataclass(frozen=True)
 class FailureSignature:

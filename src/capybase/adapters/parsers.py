@@ -922,9 +922,6 @@ def _walk_stack(value: str, k: int = 0):
     return n, over, (stack[-1] if stack else None)
 
 
-def _code_walk(value: str, k: int) -> tuple[int, bool]:
-    return _walk_stack(value, k)[0], _walk_stack(value, k)[1] is not None
-
 
 _JSON_TOKEN = re.compile(
     r'\s*(?:"(?:[^"\\]|\\.)*"|-?(?:\d+(?:\.\d+)?(?:[eE][+-]?\d+)?'

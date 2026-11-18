@@ -461,7 +461,6 @@ def _true_stage_sides(git_backend, path: str):
     the pristine side files, the only compilable whole-file candidates in
     that situation.
     """
-    import re as _re
 
     out: dict[str, str] = {}
     base_text = ""

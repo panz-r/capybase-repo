@@ -116,7 +116,8 @@ def test_family_line_axis_gate():
     family = {
         "docs_union.py": 0,
         "list_union.py": 0,
-        "import_union.py": 5,
+        "import_union.py": 4,   # RR61-01: the dead _replace_line
+                                # carried one; deleted with the census
         "manifest_union.py": 5,
         # RF-753 (RR38-21): ported to the family axis at allowlist
         # ZERO — the three shapes this module carried are now named

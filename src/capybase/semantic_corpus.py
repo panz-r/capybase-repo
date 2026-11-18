@@ -48,7 +48,6 @@ from capybase.counterexample import Counterexample
 from capybase.adapters.lsp import _run_bounded  # RR58-21
 
 #: the default corpus root (the module note's path)
-DEFAULT_CORPUS_ROOT = "/var/tmp/capybase-semantic-corpus"
 
 _CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 

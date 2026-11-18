@@ -29,11 +29,7 @@ Pure of I/O.
 
 from __future__ import annotations
 
-from capybase.import_union import (
-    parse_use_leaves,
-    _render_group_member,
-    _parse_visibility_and_attrs,
-)
+from capybase.import_union import parse_use_leaves, _parse_visibility_and_attrs
 from capybase.langs import is_c_family
 from capybase.brace_utils import \
     brackets_balanced, edit_preserves_balance

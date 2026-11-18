@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 #: the speculation event vocabulary (closed, append-only)
@@ -147,7 +147,6 @@ def capture_from_repo(repo, session_id: str, todo_position: int,
     plumbing (one source of truth: a planted GIT_DIR can never
     redirect the capture at another repository)."""
     from capybase.lookahead import plumbing_env
-    import os as _os
 
     def _git(*args):
         # RR41-15 (RF-775's law, all four legs): BYTES + tolerant

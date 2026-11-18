@@ -114,9 +114,6 @@ CLAIM_PREDICATES = (
 
 #: Default local bounds (chars are packet-wide: question + options +
 #: context + JSON overhead — the input limit includes question overhead).
-DEFAULT_MAX_PACKET_CHARS = 6000
-DEFAULT_MAX_OPTIONS = 16
-DEFAULT_MAX_CONTEXT_ITEMS = 12
 #: A question packet's total-char budget (the M15-9 budget classes are
 #: per-investigation; this is the transport-level bound a packet may
 #: spend across all its questions).
@@ -945,8 +942,6 @@ OUTCOME_REJECTED = "REJECTED"          # the server answered INVALIDLY
 #                                     0.99-confidence out-of-options
 #                                     answer is rejected exactly like a
 #                                     0.5 one (pinned).
-OUTCOME_CLASSES = (OUTCOME_OK, OUTCOME_UNINFORMED, OUTCOME_ABSTAINED,
-                   OUTCOME_REJECTED)
 
 #: error class -> outcome class (the complete mapping).
 _OUTCOME_OF_ERROR = {

@@ -40,7 +40,6 @@ as a discovery source.
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import PurePosixPath

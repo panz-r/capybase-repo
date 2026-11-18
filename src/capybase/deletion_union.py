@@ -22,8 +22,6 @@ Design contract (same as import_union):
 from __future__ import annotations
 
 import hashlib
-import re
-from dataclasses import dataclass, field
 
 from capybase.brace_utils import edit_preserves_balance
 from capybase.import_union import (

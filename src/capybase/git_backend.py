@@ -1072,21 +1072,6 @@ class GitBackend:
             return []
         return [p for p in out.split("\0") if p]
 
-    def blob_oid_at(self, rev: str, path: str) -> str | None:
-        """The OID of ``path``'s blob at ``rev``, or ``None`` if absent.
-
-        Byte-faithful equality primitive (s27-80): ``blob_at`` decodes with
-        errors="replace", so two DISTINCT blobs differing only in
-        invalid-UTF-8 bytes compare equal as bytes. The seeds family must
-        compare OIDs (what the harness does) or a corrupted
-        replacement-char file gets written as a "converged final state".
-        """
-        res = self._run(["rev-parse", f"{rev}:{path}"])
-        if not res.ok:
-            return None
-        oid = (res.stdout or "").strip()
-        return oid or None
-
     def blob_at(self, rev: str, path: str) -> bytes | None:
         """The raw content of ``path`` at ``rev``, or ``None`` if absent.
 
@@ -1371,9 +1356,6 @@ class GitBackend:
 
     # ------------------------------------------------------------------ rerere
 
-    def rerere_enabled(self) -> bool:
-        return self._run(["config", "--bool", "rerere.enabled"]).stdout.strip() == "true"
-
 
 def _branch_slug(label: str) -> str:
     """Sanitise ``label`` to a branch-name-safe slug for backup branch names.
@@ -1413,5 +1395,3 @@ def _synthesize_mode(stages: dict[int, str]) -> str:
     return "DD"  # stage 1 only: both sides deleted the file
 
 
-def default_backend(repo: str | Path = ".") -> GitBackend:
-    return GitBackend(repo)

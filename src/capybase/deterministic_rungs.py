@@ -15,7 +15,7 @@ import re
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.diagnostic_text import _FIXIT_RE, _count_gcc_errors, _fixit_slice_bounds, _python_seam_delimiter_variants, _unescape_fixit_text
 from capybase.edit_patterns import _is_statement_line, _same_statement_head
-from capybase.langs import is_c_family, is_cpp
+from capybase.langs import is_c_family
 from capybase.marker_sides import _resolved_buffer
 from capybase.verification import _braces_balanced
 from dataclasses import dataclass
@@ -580,7 +580,6 @@ def _try_deterministic_pystring_repair(
     if imb is not None and _py_string_imbalance(repaired) is not None:
         return None, "revalidation_failed"
     if imb is None:
-        from capybase.verification import _compile_python as _cp2
         if not _compile_python(repaired)[0]:
             return None, "revalidation_failed"
     wf_unit = unit.model_copy(update={"marker_span": None, "unit_kind": "whole_file"})

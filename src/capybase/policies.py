@@ -68,9 +68,6 @@ class DomainPolicy:
             rule_path=rule)
 
 
-def _states(fabric, keys):
-    return [(k, fabric.claim_state(k)) for k in keys]
-
 
 def _records(fabric, keys):
     ids: set[str] = set()

@@ -2839,23 +2839,6 @@ def _find_subsequence(haystack: list[str], needle: list[str]) -> int:
     return -1
 
 
-def _count_subsequence(haystack: list[str], needle: list[str]) -> int:
-    """Count non-overlapping occurrences of ``needle`` in ``haystack``."""
-    if not needle:
-        return 0
-    n, m = len(haystack), len(needle)
-    if m > n:
-        return 0
-    count = 0
-    i = 0
-    while i <= n - m:
-        if haystack[i:i + m] == needle:
-            count += 1
-            i += m
-        else:
-            i += 1
-    return count
-
 
 # ---------------------------------------------------------------------------
 # Partial-disjoint merge: resolve independent parts, shrink the conflict

@@ -24,10 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from capybase.patch_map.eligibility import (
-    EligibilityKind,
-    EligibilityReason,
-)
+from capybase.patch_map.eligibility import EligibilityKind
 from capybase.patch_map.residual import RESIDUAL_REASONS
 from capybase.union_text import file_lines
 from capybase.patch_map.transport import TransportPlan

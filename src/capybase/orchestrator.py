@@ -22,7 +22,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 import warnings
@@ -35,17 +34,17 @@ from capybase.conflict_model import (
     RiskDecision,
     VerificationFailure,
     VerificationResult,
-    VerificationWarning,
     ESTIMATOR_CLASS,
     estimate_tokens,
 )
 from capybase.context_builder import (
-    MergeContextBuilder,
-    ResolveContextBuilder,
-    _parse_failure_line,
+    MergeContextBuilder, ResolveContextBuilder,
+    _parse_failure_line,   # RR61-01 note: the seam import is
+                           # LIVE — tests bind it through this
+                           # namespace (the affinity class)
 )
 from capybase.escalation import write_review_bundle
-from capybase.git_backend import GitBackend, GitError, GitResult
+from capybase.git_backend import GitBackend, GitError
 import time as _cr_time
 
 # S30-154a: the causal ladder's problem-pace bounds (duckdb-0063's
@@ -76,7 +75,7 @@ from capybase import __version__
 from capybase.config import Config
 from capybase.consensus import rank_by_consensus
 from capybase.preflight import run_rebase_preflight
-from capybase.langs import is_c_family, is_cpp, any_of as _lang_any_of
+from capybase.langs import is_c_family
 from capybase.jury_pipeline import (
     JuryPipelineMixin as _JuryPipelineMixin)
 # RF-811 stage 5: the class-side concern mixins (the jury_pipeline
@@ -4828,7 +4827,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         the full validation pipeline; an invalid splice (e.g. keep_block on a
         block that doesn't fit the file) falls through to the LLM.
         """
-        from capybase.merge_intent import direction
         from capybase.resolution_engine import (
             PROMPT_BLOCK_CAPTURE,
             build_block_capture_prompt,
@@ -10278,10 +10276,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         invalidation set + resume NORMAL git-first. On ANY fail:
         the all-fail report through the bridged journal and the
         kept bookmark deleted — nothing merged."""
-        from capybase.adoption import (
-            SeriesAdoption,
-            verify_prefix,
-        )
+        from capybase.adoption import SeriesAdoption
         from capybase.speculative import (
             BRANCH_PASSED,
             SpeculativeBranch,
@@ -21401,7 +21396,6 @@ attach_brief_advisory(prompt, _brief, _window)
             units_of_file = getattr(self, "_units_by_path", {}).get(unit.path)
             if units_of_file is None or len(units_of_file) < 2:
                 return None
-            from capybase.verification import _blank_markers_one_side
             # The original's two sides: blank markers keeping the CURRENT
             # body gives one whole side; keeping REPLAYED gives the other.
             # _blank_markers (the underlying impl) comments out the second
@@ -23502,8 +23496,9 @@ attach_brief_advisory(prompt, _brief, _window)
             return True
         try:
             from capybase.mechanism_attempt import (
-                ELIGIBLE, REASON_WRONG_PHASE,
-                considered_payload as _cp)
+                REASON_WRONG_PHASE,
+                considered_payload as _cp,
+            )
             self.journal.emit(
                 "mechanism_considered",
                 _cp(mechanism=name,

@@ -76,10 +76,6 @@ class ExpansionHit:
     #: The matched line, stripped — named evidence, carried verbatim.
     line_text: str = ""
 
-    def to_evidence(self) -> dict:
-        return {"kind": self.kind, "repo_path": self.anchor.repo_path,
-                "line": self.anchor.line, "line_text": self.line_text}
-
 
 @dataclass
 class ExpansionResult:

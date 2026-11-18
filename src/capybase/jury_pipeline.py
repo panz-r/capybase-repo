@@ -631,8 +631,8 @@ class JuryPipelineMixin:
             return []
         try:
             from capybase.comment_claims import (
-                build_atomize_prompt, parse_atomized_claims,
-                parse_atomized_claims_verbose, classify_claim_origin,
+                build_atomize_prompt,
+                parse_atomized_claims_verbose,
             )
             from capybase.jury_evidence import build_evidence_packet
             from capybase.shadow_jury import (

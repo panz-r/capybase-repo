@@ -58,10 +58,10 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Mapping
 
 from capybase.calibration_profile import ModelProfile, apply_profile
-from capybase.config import Config, ModelConfig, default_config_dir
+from capybase.config import Config, default_config_dir
 
 PROVIDER_SUBDIR = "providers"
 

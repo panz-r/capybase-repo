@@ -21,11 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from capybase.hypothesis import (
-    DETERMINISTIC,
-    EvolutionHypothesis,
-    HypothesisGraph,
-)
+from capybase.hypothesis import EvolutionHypothesis, HypothesisGraph
 from capybase.decisions import (
     VERDICT_CONTRADICTED,
     VERDICT_INSUFFICIENT_EVIDENCE,

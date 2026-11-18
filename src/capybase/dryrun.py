@@ -38,7 +38,6 @@ never written; nothing capybase-named ever appears in the shared tempdir.
 from __future__ import annotations
 
 import logging
-import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 

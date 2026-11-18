@@ -38,7 +38,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import tempfile
 from dataclasses import dataclass
 
@@ -50,7 +49,6 @@ AMBIGUOUS = "AMBIGUOUS"
 BUDGET_EXHAUSTED = "BUDGET_EXHAUSTED"
 
 #: the classifications that deterministically open the two-commit gate
-GATE_OPEN = frozenset({CLEAN, ALREADY_SATISFIED})
 
 #: THE PLUMBING ALLOWLIST (the boundary's closed set)
 _PLUMBING = frozenset({

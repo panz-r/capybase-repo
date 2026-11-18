@@ -23,7 +23,7 @@ recorded before any switch.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from capybase.deterministic_model import (

@@ -88,7 +88,6 @@ from capybase.numeric import finite_float
 PROMPT_RESOLVE = "resolve_text_block.v6"
 PROMPT_RETRY = "cegis_retry.v6"
 # Two-pass prompting (Step 2): intent extraction then code generation.
-PROMPT_INTENT = "intent.v1"
 PROMPT_CODE = "code_from_intent.v1"
 # Targeted repair (Step 4): send back the broken candidate for surgical fixing.
 PROMPT_REPAIR = "cegis_repair.v2"
@@ -569,24 +568,6 @@ def _mask_sides_deferred(unit, cur: str, base: str, rep: str) -> tuple[str, str,
     except Exception:  # noqa: BLE001 — masking is advisory; never break the prompt
         return cur, base, rep
 
-
-def _mask_sides_if_enabled(unit) -> tuple[str, str, str]:
-    """Public test hook for the masking logic. Returns the three sides
-    (current, base, replayed) with DEFERRED comments masked when enabled.
-
-    Used by tests/test_comment_masking_wired.py to verify the masking happens
-    without constructing a full ConflictUnit + ContextBundle. Production code
-    goes through ``_prompt_sides`` (which calls this internally when the toggle
-    is on).
-    """
-    refined = getattr(unit, "refined_sides", None)
-    if refined is not None:
-        cur, base, rep = refined
-    else:
-        cur = getattr(unit.current, "text", "")
-        base = getattr(unit.base, "text", "")
-        rep = getattr(unit.replayed, "text", "")
-    return _mask_sides_deferred(unit, cur, base, rep)
 
 
 def _shape_hint_block(unit: ConflictUnit) -> str:

@@ -29,7 +29,6 @@ correctness. Never raises — degrades gracefully to an empty result.
 
 from __future__ import annotations
 
-import re
 
 from capybase.adapters.c_skeleton import (
     SkeletonResult,

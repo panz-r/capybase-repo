@@ -670,9 +670,6 @@ def _class_member_split_points(side_text: str, language: str) -> list[int]:
     def _in_class_body() -> bool:
         return bool(openers) and openers[-1][1]
 
-    def _class_body_depth() -> int:
-        return openers[-1][0] if openers else -1
-
     for i, raw in enumerate(lines):
         mline = masked[i] if i < len(masked) else raw
         stripped = raw.strip()
@@ -728,10 +725,6 @@ def _class_member_split_points(side_text: str, language: str) -> list[int]:
     # needed — specifiers may legitimately neighbor member starts.
     return sorted({p for p in points if p > 0})
 
-
-def _depth_of_line(raw: str) -> int:
-    """Indentation depth proxy: leading 2-space units (class-member style)."""
-    return (len(raw) - len(raw.lstrip(" "))) // 2
 
 
 def _opens_soon(lines: list[str], i: int, lookahead: int = 2) -> bool:

@@ -40,7 +40,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 from capybase.comment_claims import Claim
 from capybase.jury_evidence import EvidencePacket, validate_evidence_packet

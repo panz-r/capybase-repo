@@ -137,23 +137,25 @@ def test_config_has_mask_flag_default_true():
 
 
 # ---------------------------------------------------------------------------
-# _mask_sides_if_enabled — the prompt-builder integration
+# _mask_sides_deferred — the prompt-builder integration (the
+# dead _mask_sides_if_enabled test hook deleted with RR61-01;
+# these tests now drive the real producer _prompt_sides calls)
 # ---------------------------------------------------------------------------
 
 
 def test_mask_sides_blanks_deferred_prose_in_sides():
     """The conflict sides shown to the model have their deferred prose masked,
     so the model doesn't get confused by stale narration in either side."""
-    from capybase.resolution_engine import _mask_sides_if_enabled
+    from capybase.resolution_engine import _mask_sides_deferred
 
     class _FakeUnit:
         language = "rust"
-        base = type("S", (), {"text": "fn foo() {\n    // old prose\n    1\n}\n"})()
-        current = type("S", (), {"text": "fn foo() {\n    // current prose\n    1\n}\n"})()
-        replayed = type("S", (), {"text": "fn foo() {\n    // replayed prose\n    1\n}\n"})()
-        refined_sides = None
 
-    masked = _mask_sides_if_enabled(_FakeUnit())
+    masked = _mask_sides_deferred(
+        _FakeUnit(),
+        "fn foo() {\n    // current prose\n    1\n}\n",
+        "fn foo() {\n    // old prose\n    1\n}\n",
+        "fn foo() {\n    // replayed prose\n    1\n}\n")
     cur, base, rep = masked
     # Code visible.
     assert "fn foo()" in cur and "fn foo()" in base and "fn foo()" in rep
@@ -165,16 +167,16 @@ def test_mask_sides_blanks_deferred_prose_in_sides():
 
 def test_mask_sides_preserves_directives():
     """Machine directives in the sides survive masking (the model needs them)."""
-    from capybase.resolution_engine import _mask_sides_if_enabled
+    from capybase.resolution_engine import _mask_sides_deferred
 
     class _FakeUnit:
         language = "rust"
-        base = type("S", (), {"text": "fn foo() { 1 }\n"})()
-        current = type("S", (), {"text": "#![allow(dead_code)]\nfn foo() { 1 }\n"})()
-        replayed = type("S", (), {"text": "fn foo() { 1 }\n"})()
-        refined_sides = None
 
-    masked = _mask_sides_if_enabled(_FakeUnit())
+    masked = _mask_sides_deferred(
+        _FakeUnit(),
+        "#![allow(dead_code)]\nfn foo() { 1 }\n",
+        "fn foo() { 1 }\n",
+        "fn foo() { 1 }\n")
     cur, base, rep = masked
     assert "allow(dead_code)" in cur  # directive preserved
 
@@ -182,16 +184,12 @@ def test_mask_sides_preserves_directives():
 def test_mask_sides_returns_raw_when_unsupported_language():
     """For a language mask_deferable_comments doesn't handle, the sides are
     returned unchanged (graceful degradation — no wrong output)."""
-    from capybase.resolution_engine import _mask_sides_if_enabled
+    from capybase.resolution_engine import _mask_sides_deferred
 
     class _FakeUnit:
         language = "cobol"  # not in the supported set
-        base = type("S", (), {"text": "b"})()
-        current = type("S", (), {"text": "c"})()
-        replayed = type("S", (), {"text": "r"})()
-        refined_sides = None
 
-    masked = _mask_sides_if_enabled(_FakeUnit())
+    masked = _mask_sides_deferred(_FakeUnit(), "c", "b", "r")
     assert masked == ("c", "b", "r")  # unchanged
 
 

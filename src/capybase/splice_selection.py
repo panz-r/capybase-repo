@@ -230,9 +230,6 @@ def parse_splice_answer(
     return [str(c) for c in order], glue
 
 
-def _blocks_by_id(chunks: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    return {c["id"]: c for c in chunks}
-
 
 def materialize(
     chunks: list[dict[str, Any]],

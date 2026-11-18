@@ -49,7 +49,6 @@ from capybase.speculative import (
     BRANCH_PASSED,
     FLOOR_REFUSED as BRANCH_FLOOR_REFUSED,
     NO_DISTINCT_ALTERNATIVE,
-    SpeculativeBranch,
 )
 
 #: the outcome vocabulary (closed)

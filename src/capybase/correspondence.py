@@ -24,7 +24,7 @@ MOVED_AND_RENAMED, COPIED, DELETED, ADDED, AMBIGUOUS.
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from capybase.adapters.structural import _abstract_parse
@@ -248,10 +248,6 @@ def _classify(name: str, b_l, t_l, s_l, fp_t, fp_s) -> Correspondence:
         relation_final = "AMBIGUOUS"
     return Correspondence(nb, nt, ns, relation_final, tuple(ambiguity))
 
-
-def correspondence_summary(records: list[Correspondence]) -> Counter:
-    from collections import Counter
-    return Counter(r.relation for r in records)
 
 
 from collections import Counter  # noqa: E402

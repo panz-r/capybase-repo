@@ -36,13 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from capybase.continuity import ContinuityAssessment
-from capybase.lookahead import (
-    ALREADY_SATISFIED,
-    AMBIGUOUS,
-    BUDGET_EXHAUSTED,
-    CLEAN,
-    CONFLICT,
-)
+from capybase.lookahead import ALREADY_SATISFIED, CLEAN, CONFLICT
 from capybase.series_plan import (
     AUTHORITATIVE,
     DEPENDENT,

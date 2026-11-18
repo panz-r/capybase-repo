@@ -787,7 +787,6 @@ def repair_erases_edits(application, edits) -> list[str]:
     inside the edit's lines (the stale call in the merged region) is
     legitimate; only the disappearance of content the repair cannot
     account for (the free-form revert) is an erasure."""
-    import re as _re
 
     erased = []
     for e in edits:

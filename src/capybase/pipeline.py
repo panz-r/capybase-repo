@@ -72,30 +72,7 @@ class StageContext:
     step_index: int
 
 
-@dataclass
-class PreResolveContext(StageContext):
-    """Before any model call — structural/portfolio resolution."""
 
-    base_text: str = ""
-    current_text: str = ""
-    replayed_text: str = ""
-
-
-@dataclass
-class PostCandidateContext(StageContext):
-    """After the model produces candidates."""
-
-    candidates: list[Any] = field(default_factory=list)
-    failures: list[Any] = field(default_factory=list)
-
-
-@dataclass
-class PostValidateContext(StageContext):
-    """After candidate validation (pass or fail)."""
-
-    candidate: Any = None
-    passed: bool = False
-    failures: list[Any] = field(default_factory=list)
 
 
 @dataclass
@@ -122,17 +99,6 @@ class RepairExhaustedContext(StageContext):
     retry_budget: int = 0
     phase2_model_used: bool = False
 
-
-@dataclass
-class ModelFailureContext(StageContext):
-    """Model returned empty/refused/failed."""
-
-    failure_kind: str = ""
-    resolved_text: str = ""
-    raw_response: str = ""
-    sides: dict[str, str] = field(default_factory=dict)
-    base_text: str = ""
-    retry_count: int = 0
 
 
 @dataclass

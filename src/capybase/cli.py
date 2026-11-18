@@ -1838,12 +1838,7 @@ def main(argv: list[str] | None = None) -> int:
         import json as _json
         from pathlib import Path as _Path
 
-        from capybase.tier_a import (
-            MIN_JUDGED,
-            RATE_BAR,
-            consider_from_roots,
-            record_tier_a,
-        )
+        from capybase.tier_a import consider_from_roots, record_tier_a
         kwargs = {}
         if args.min_judged is not None:
             kwargs["min_judged"] = args.min_judged
@@ -1889,7 +1884,6 @@ def main(argv: list[str] | None = None) -> int:
             NOT_NOW,
             SHADOW_ONLY,
             consider_from_roots,
-            load_enforcement_decision,
             record_enforcement_decision,
         )
         kwargs = {}
@@ -1980,8 +1974,7 @@ def main(argv: list[str] | None = None) -> int:
         # LLM, no compilers).
         import json as _json
 
-        from capybase.harvest_metrics import (
-            fold_harvest_report, render_report)
+        from capybase.harvest_metrics import fold_harvest_report
         rep = fold_harvest_report(args.paths)
         print(_json.dumps(rep, indent=2))
         ru = rep["resolution_universe"]

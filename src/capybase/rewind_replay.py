@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess
 from dataclasses import dataclass
 
 from capybase.lookahead import _git_bounded, plumbing_env

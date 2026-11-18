@@ -78,10 +78,6 @@ class PolicyDecision:
     decision: str                # AUTO_APPLY | PROPOSE_FOR_REVIEW | STOP
     reasons: list[str] = field(default_factory=list)
 
-    @property
-    def needs_review(self) -> bool:
-        return self.decision != AUTO_APPLY
-
 
 def _name_units(ids: "list[str]") -> str:
     """RR38-69: the house display law's compliant spelling — name at

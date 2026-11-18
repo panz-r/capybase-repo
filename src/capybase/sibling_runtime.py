@@ -44,7 +44,6 @@ THE READING LAWS (the module's edges, each one earned):
 
 from __future__ import annotations
 
-import subprocess
 from dataclasses import dataclass, field
 
 from capybase.lookahead import _git_bounded, plumbing_env

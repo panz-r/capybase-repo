@@ -29,7 +29,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from capybase.embeddings_corpus import SimilarityProbe, probes
+from capybase.embeddings_corpus import probes
 from capybase.memory.retriever import _cosine
 from capybase.stats import (
     huber_isotonic_fit,

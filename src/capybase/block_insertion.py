@@ -26,7 +26,6 @@ Design contract (same as import_union / deletion_union):
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
 
 from capybase.brace_utils import edit_preserves_balance
 from capybase.import_union import (

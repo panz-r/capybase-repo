@@ -223,9 +223,6 @@ def attempt_payload(*, mechanism: str, fingerprint: str,
 ELIGIBLE = "eligible"
 REASON_WRONG_PHASE = "wrong_phase"
 REASON_UNSUPPORTED_LANGUAGE = "unsupported_language"
-REASON_MISSING_MAPPING = "missing_mapping"
-REASON_ALREADY_ATTEMPTED_SAME_STATE = \
-    ALREADY_ATTEMPTED_SAME_STATE
 REASON_BUDGET_EXHAUSTED = "budget_exhausted"
 
 

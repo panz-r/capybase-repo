@@ -21,8 +21,12 @@ from capybase.union_text import file_lines
 from capybase.patch_map.classifier import classify_group
 from capybase.patch_map.lcs import DiffBudgetExceeded, map_lines, \
     map_lines_tolerant
-from capybase.patch_map.types import ChangeGroup, FileMapping, MapReport, \
-    MappingKind, MappedChange
+from capybase.patch_map.types import (
+    ChangeGroup,
+    FileMapping,
+    MapReport,
+    MappedChange,
+)
 
 MAX_LINES = 20_000
 
