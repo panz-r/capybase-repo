@@ -28951,6 +28951,17 @@ attach_brief_advisory(prompt, _brief, _window)
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=False,
                 max_tokens=max(256, _ask))
+            # RR58-27 (the symmetry leg, adopted): the truncation gate
+            # _component_merge_ask has carried since RR57-40 — a reply
+            # cut mid-merge leaves the echoed-input fence as the last
+            # complete one; the count gate + content binding + verify
+            # backstop it structurally, but the one-line check makes
+            # the two seats symmetric and declines BEFORE the parse.
+            _fr = str(getattr(resp, "finish_reason", "") or "").lower()
+            if _fr in ("length", "max_tokens", "content_filter"):
+                _decline("truncated_reply",
+                         {"finish_reason": _fr})
+                return None
             raw = resp.text if hasattr(resp, "text") else str(resp)
         except Exception as exc:  # noqa: BLE001 — fail-open
             _decline("model_call_failed",

@@ -197,21 +197,45 @@ def mine_patterns(records, *, min_support: int = DEFAULT_MIN_SUPPORT) \
     # m1.new are ONE migration shape), so repairs of one API coalesce
     # and unrelated shapes never do
     def _head(text: str) -> str:
+        # RR17-35/RR17-39: a generic's angle bracket opens its
+        # parameter list exactly as '(' opens the arguments — the
+        # callee is the identifier a genuine opener attaches to.
+        # RR58-34 (the report's probe): the OPERATOR spellings (<=,
+        # <<) are mid-expression, and a '(' that opens a BALANCED
+        # GROUP before any callee (a condition: if (a <= b) foo(x))
+        # is not the call's opener — the old any-<-or-( break froze
+        # the head on the CONDITION WORD ("if"), and same-API
+        # migrations coalesced under it, never reaching min_support.
+        # A group with identifiers after its close is skipped; the
+        # callee is the word before the LAST group-less opener.
         toks = _tokens(text)
         head = ""
-        for tok in toks:
-            if re.match(r"\w", tok):
+        i = 0
+        n = len(toks)
+        while i < n:
+            tok = toks[i]
+            if re.fullmatch(r"\w+", tok):
                 head = tok
-            # RR17-35/RR17-39: a generic's angle bracket opens its
-            # parameter list exactly as '(' opens the arguments, and
-            # '<' arrives FIRST (execute<Task>(job), parse::<u32>(s))
-            # — breaking at '(' alone let the walk descend into the
-            # arguments, so the head became the LAST PARAMETER NAME
-            # and identical generic migrations grouped under their
-            # argument names, never reaching min_support. The head
-            # freezes at the last word before the FIRST opener.
-            if "(" in tok or "<" in tok:
-                break   # the callee was the last word token
+                i += 1
+                continue
+            # a generic opener: '<' not in operator spelling
+            if tok.startswith("<") and not tok.startswith(
+                    ("<=", "<<", "<>", "<-")):
+                return head
+            if "(" in tok:
+                # balance the group; if identifiers follow its
+                # close, it was a condition — skip and keep walking
+                depth = tok.count("(") - tok.count(")")
+                j = i + 1
+                while j < n and depth > 0:
+                    depth += toks[j].count("(") - toks[j].count(")")
+                    j += 1
+                if any(re.fullmatch(r"\w+", t) for t in toks[j:]):
+                    head = ""      # the pre-group word was a keyword
+                    i = j
+                    continue
+                return head
+            i += 1
         return head
 
     shaped: dict[tuple[str, str, str],

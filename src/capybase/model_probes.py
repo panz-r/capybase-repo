@@ -193,14 +193,14 @@ def parse_proposals(text: str, *, surface: ChangedSurface,
     # parsers' fenced-block machinery) strips the ``` wrapper before
     # STRICT parsing. The atomicity law is untouched: the whole payload
     # must still be one JSON array; the fence is wrapper, not content.
-    raw_text = text.strip()
-    if raw_text.startswith("```"):
-        fence_lines = raw_text.splitlines()
-        if fence_lines:
-            fence_lines = fence_lines[1:]
-        if fence_lines and fence_lines[-1].lstrip().startswith("```"):
-            fence_lines = fence_lines[:-1]
-        raw_text = "\n".join(fence_lines).strip()
+    # RR58-20's last seat (the report's calibration-only note):
+    # the SHARED fence iterator — tilde fences, the run-length law,
+    # and the unclosed fence refused structurally (the hand-rolled
+    # first/last-line strip failed closed, but blind).
+    from capybase.adapters.parsers import _iter_fenced_blocks
+    _blocks = [body for _l, body, _closed in
+               _iter_fenced_blocks(text.strip()) if _closed]
+    raw_text = (_blocks[0] if _blocks else text).strip()
     def _reject_constant(c: str):
         # RR25-12: NaN/Infinity/-Infinity are Python json's
         # non-standard extensions — RFC 8259 has no such

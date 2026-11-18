@@ -26,6 +26,7 @@ from capybase.orchestrator import (
 CUR = "def first():\n    return 1\n\ndef second():\n    return 2\n"
 REP = "def first():\n    return 10\n\ndef second():\n    return 20\n"
 MERGED = "def first():\n    return 1\n\ndef second():\n    return 20\n"
+ORIGINAL_MARKED = ("pre();\n<<<<<<< H\ncur_body();\n=======\nrep_body();\n>>>>>>> b\npost();\n")
 
 
 def _ask_orch(reply: str):
@@ -124,3 +125,98 @@ def test_rr58_05_unbound_reply_returns_none():
     reply = ("```text\njust some commentary\n```\n"
              "```text\nmore commentary\n```")
     assert _envelope_merge_fence(reply, _unit()) is None
+
+
+def test_rr58_27_truncated_reply_declines_before_the_parse():
+    """RR58-27's symmetry leg: the merge route declines a truncated
+    reply BEFORE the fence parse (the same one-line law
+    _component_merge_ask has carried since RR57-40) — the named
+    truncated_reply decline, nothing staged."""
+    import capybase.orchestrator as orch_mod
+    from capybase.orchestrator import Orchestrator
+    events: list = []
+    o = Orchestrator.__new__(Orchestrator)
+    o.journal = NS(emit=lambda n, p, **k: events.append((n, p)))
+    o.step = 1
+    o.resolution_engine = NS(
+        raw_complete=lambda *a, **k: NS(
+            text="```python\nhalf of a merge", finish_reason="length"),
+        config=NS(max_tokens=2048, context_window=8192,
+                  completion_reserve=2048))
+    o.config = NS(
+        features=NS(side_collapse_merge_route=True),
+        future=NS(enable_series_choice_points=False))
+    o._current_replay_item = lambda: None
+    o.verification = NS(verify_file=lambda *a, **k: NS(
+        passed=True, hard_failures=[], resolved_text=None))
+    o.git = NS(repo="/r", write_worktree_file=lambda *a: None)
+    unit = NS(
+        session_id="s", step_index=1, path="m.py", language="python",
+        unit_id="m.py:1:0", marker_span=(0, 3),
+        base=NS(text=""), current=NS(text=CUR), replayed=NS(text=REP),
+        original_worktree_text=ORIGINAL_MARKED)
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", "base", {"current": CUR, "replayed": REP},
+        "buffer", "replayed",
+        {"choice": "neither", "confidence": 0.95, "reason": "weave"},
+        [(unit, NS(resolved_text="buffer", provenance="plain_llm"))],
+        ORIGINAL_MARKED)
+    assert out is None
+    decls = [p for n, p in events
+             if n == "side_collapse_merge_declined"]
+    assert decls and decls[0]["reason"] == "truncated_reply"
+
+
+def test_rr58_34_condition_group_head_is_the_callee():
+    """RR58-34's probe (mining's _head): `if (a <= b) foo(x)` — the
+    head is the CALLEE (foo), never the condition word; two DIFFERENT
+    callees migrating under the same condition shape stay TWO rules
+    (the parent's any-<-or-( freeze headed both groups to "if" and
+    merged them into one condition-keyed group); operator '<='
+    never opens."""
+    from capybase.experience import (
+        PROVENANCE_DETERMINISTIC_PROVEN, RepairExperience)
+    from capybase.mining import mine_patterns
+
+    def rec(old, new):
+        return RepairExperience(
+            provenance=PROVENANCE_DETERMINISTIC_PROVEN,
+            problem_keys=("D0:a.py:x",), problem_evidence=(),
+            plan_id="p", plan_origin="deterministic",
+            mechanisms=("typed_REPLACE_REGION",),
+            files=("a.py",), rewrites=((old, new),), rounds=1)
+
+    rules = mine_patterns(
+        [rec(f"if (a <= {v}) foo(x);", f"if (a <= {v}) bar(x);")
+         for v in ("1", "2", "3")]
+        + [rec(f"if (a <= {v}) baz(y);", f"if (a <= {v}) qux(y);")
+           for v in ("4", "5", "6")],
+        min_support=3)
+    # two rules — one per callee, never one merged under "if"
+    assert len(rules) == 2
+    texts = " ".join(r.pattern_old for r in rules)
+    assert "foo" in texts and "baz" in texts
+
+
+def test_rr58_20_model_probes_strip_via_the_shared_iterator():
+    """The calibration strip adopts _iter_fenced_blocks: a tilde
+    fence and a trailing-space tag both strip (the hand-rolled
+    first/last-line strip never knew tilde); an unclosed fence
+    yields no body and the strict parse fails closed."""
+    import pytest
+
+    from capybase.model_probes import parse_proposals
+    from capybase.semantic_probes import ChangedSurface
+    surface = ChangedSurface(entity="cfg")
+    body = '[{"value": "tcp://h:1", "rationale": "endpoint"}]'
+    # backtick fence, trailing-space info string
+    proposals, _summary = parse_proposals("```json \n" + body + "\n```",
+                                          surface=surface)
+    assert len(proposals) == 1            # the strip worked
+    # tilde fence — the shared iterator's own law
+    proposals2, _s2 = parse_proposals("~~~json\n" + body + "\n~~~",
+                                      surface=surface)
+    assert len(proposals2) == 1
+    # unclosed: no body survives the iterator -> strict parse fails
+    with pytest.raises(ValueError, match="not strict JSON"):
+        parse_proposals("```json\n" + body, surface=surface)

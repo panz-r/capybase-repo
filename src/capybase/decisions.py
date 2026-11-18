@@ -613,7 +613,7 @@ class SystemOneClient:
         for q in questions:
             if self._local_guard_refusal(q) is not None:
                 return None
-        import json as _json_c4
+        _json_c4 = json  # RR58-34: the module import suffices
 
         state_lines: list[str] = []
         seen_lines: set[str] = set()
