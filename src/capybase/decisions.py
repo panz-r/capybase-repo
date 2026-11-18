@@ -164,10 +164,13 @@ def stdlib_transport(url: str, body: bytes, headers: Mapping[str, str],
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raise TransportError(f"http_{exc.code}") from exc
+    except json.JSONDecodeError as exc:
+        # RR58-34: JSONDecodeError SUBCLASSES ValueError — the broad
+        # ValueError arm below shadowed this one, so a malformed body
+        # was mislabeled "connection". The specific arm comes FIRST.
+        raise TransportError(f"non-json response: {exc}") from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise TransportError(f"connection: {exc}") from exc
-    except json.JSONDecodeError as exc:
-        raise TransportError(f"non-json response: {exc}") from exc
 
 
 @dataclass
@@ -428,12 +431,19 @@ class SystemOneClient:
         outcome.latency_ms = round(
             (time.monotonic() - started) * 1000.0, 1)
         if self.on_event is not None:
-            self.on_event(
-                "decision_outcome",
-                {"ok": outcome.ok, "error": outcome.error,
-                 "latency_ms": outcome.latency_ms,
-                 "kind": question.kind, "version": question.version},
-            )
+            # RR58-34: telemetry never raises out of ask() (the
+            # module's own never-raises law) — a raising sink is
+            # swallowed, the outcome still returns.
+            try:
+                self.on_event(
+                    "decision_outcome",
+                    {"ok": outcome.ok, "error": outcome.error,
+                     "latency_ms": outcome.latency_ms,
+                     "kind": question.kind,
+                     "version": question.version},
+                )
+            except Exception:  # noqa: BLE001
+                pass
         return outcome
 
     # --- internals -----------------------------------------------------

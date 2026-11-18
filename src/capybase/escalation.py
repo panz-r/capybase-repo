@@ -11,7 +11,8 @@ import math
 import re
 from pathlib import Path
 
-from capybase.conflict_model import CandidateResolution, ConflictUnit, VerificationResult
+from capybase.conflict_model import (
+    CandidateResolution, ConflictSide, ConflictUnit, VerificationResult)
 from capybase.session import SessionPaths
 
 
@@ -30,7 +31,7 @@ def write_review_bundle(
     resurrections: list | None = None,
     advisories: list[str] | None = None,
     reconciliation_report: str | None = None,
-) -> Path:
+) -> Path | None:
     """Advisory wrapper: never raises (s27-74, ninth pass). Every call site
     treats the bundle as best-effort — a disk-full/serialization failure
     must not turn a clean escalation into a traceback with a stale run

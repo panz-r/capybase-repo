@@ -1054,11 +1054,28 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
     if not getattr(getattr(orch.config, "features", None),
                    "takeover_union_bar", False):
         return
+    _measure_fault = False
     try:
         from capybase.merge_intent import conflict_union_presence
         share = conflict_union_presence(original or "", buffer)
     except Exception:  # noqa: BLE001 — the bar is advisory telemetry
         share = None
+        _measure_fault = True
+    if _measure_fault:
+        # RR58-36: the honesty layer's FAILURE is visible at every
+        # landing — a measurement FAULT (the exception arm) is
+        # journaled, never a silent skip (F1), a fabricated 1.0
+        # (phase2, cured by RR58-30), or a pre-measure veto (the
+        # accept arm, cured beside this helper). A None RETURN (a
+        # non-marker original) stays the clean R68-IC2 decline.
+        try:
+            orch.journal.emit(
+                "takeover_union_bar_fault",
+                {"path": path, "side": side},
+                step_index=getattr(orch, "step", 0), path=path)
+        except Exception:  # noqa: BLE001 — never break the landing
+            pass
+        return
     if share is None or share >= 0.5:
         return
     result.escalated = True
@@ -29211,18 +29228,16 @@ attach_brief_advisory(prompt, _brief, _window)
             # (superseded verdicts and unanswered adjudications).
             if getattr(getattr(self.config, "features", None),
                        "takeover_union_bar", False):
+                # RR58-36: call the helper BARE, F1-style — the inline
+                # pre-measure re-implemented (and silently vetoed) the
+                # helper's own gate whenever its measure faulted, and
+                # double-parsed the worktree per landing. The helper
+                # IS the gate; its own fault arm journals.
                 _sc_orig = ((units[0].original_worktree_text or "")
                             if units else "")
-                try:
-                    from capybase.merge_intent import (
-                        conflict_union_presence as _sc_cup)
-                    _sc_share = _sc_cup(_sc_orig, buffer)
-                except Exception:  # noqa: BLE001 — telemetry, never fatal
-                    _sc_share = None
-                if _sc_share is not None and _sc_share < 0.5:
-                    _takeover_union_bar_flag(
-                        self, path, det["collapsed_to"], _sc_orig,
-                        buffer, result)
+                _takeover_union_bar_flag(
+                    self, path, det["collapsed_to"], _sc_orig,
+                    buffer, result)
             return False
         dropped = ("current" if det["collapsed_to"] == "replayed" else "replayed")
         dropped_churn = (det["current_churn"] if dropped == "current"
