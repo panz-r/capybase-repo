@@ -220,26 +220,28 @@ def test_rr39_65_fenced_adjudication_json_parses():
 
 
 def test_rr39_66_fence_tag_trailing_space_matches():
-    """The seat's regex tolerates a trailing space after the language
-    tag. The review pass re-pointed the pin at the PRODUCTION literal
-    (extracted from the source, the RR39-21 sanctioned form — the old
-    pin compiled a local copy and never touched the seat)."""
-    import inspect
-    import re
-    from capybase import orchestrator as O
-    needle = "```[a-zA-Z0-9_+*-]*[^\\S\\r\\n]*\\r?\\n([\\s\\S]*?)```"
-    assert needle in inspect.getsource(O), (
-        "the fence regex literal lives at the component-merge seat")
-    pat = re.compile(needle)
-    raw = "```python \ndef f():\n    pass\n```"
-    assert pat.findall(raw), "the trailing-space fence header matches"
-    m2 = pat.findall("```rust\nfn a() {}\n```\ntail\n")
-    assert m2 and m2[0] == "fn a() {}\n"
+    """RR39-66, behavioral since RR58-20 adopted the shared fence
+    iterator (the old source-grep pin — RF-977's family — died with
+    the literal): a trailing space after the language tag
+    (```python ) still extracts the merge body."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+    cur = "def a():\n    return 1\n# cur tail\n"
+    rep = "def a():\n    return 10\n"
+    merged = "def a():\n    return 10\n# cur tail\n"
+    o = Orchestrator.__new__(Orchestrator)
+    o.resolution_engine = NS(
+        raw_complete=lambda *a, **k: NS(
+            text="```python \n" + merged + "\n```\n",
+            finish_reason="stop"),
+        config=NS(max_tokens=2048))
+    out = o._component_merge_ask(
+        NS(language="python", path="m.py",
+           current=NS(text=cur), replayed=NS(text=rep)),
+        "k", cur, rep)
+    assert out == merged.strip("\n")
 
 
-# ---------------------------------------------------------------------------
-# RR39-68/69 — value resolution
-# ---------------------------------------------------------------------------
 
 def test_rr39_68_try_guard_key_excludes_the_body():
     """The guard key for an ast.Try is its EXCEPTION SHAPE (handler

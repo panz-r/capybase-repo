@@ -22191,11 +22191,15 @@ attach_brief_advisory(prompt, _brief, _window)
         if _finish in ("length", "max_tokens", "content_filter"):
             return None
         raw = resp.text if hasattr(resp, "text") else str(resp)
-        # RR39-66: a trailing space after the language tag
-        # (```python ) failed the match entirely.
-        fences = re.findall(
-            r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```",
-                            raw, re.S)
+        # RR58-20 (RF-968's letter, adopted at this touched seat): the
+        # SHARED fence iterator — tilde fences and the run-length law
+        # the raw regex left as fail-closed blind spots, and the
+        # unclosed fence structurally refused (is_code_block False)
+        # instead of regex-invisible. The longest-fence, echo, and
+        # content-binding gates ride unchanged on the bodies.
+        from capybase.adapters.parsers import _iter_fenced_blocks
+        fences = [body for _l, body, _closed in _iter_fenced_blocks(raw)
+                  if _closed]
         if not fences:
             return None
         # RR57-01: the LONGEST fence — `fences[-1]` took the reply's
@@ -28942,10 +28946,22 @@ attach_brief_advisory(prompt, _brief, _window)
             _decline("model_call_failed",
                      {"error": f"{type(exc).__name__}: {exc}"[:120]})
             return None
-        fences = re.findall(
-            r"```[a-zA-Z0-9_+*-]*[^\S\r\n]*\r?\n([\s\S]*?)```",
-            raw, re.S)
-        if len(fences) != len(units):
+        from capybase.adapters.parsers import _iter_fenced_blocks
+        fences = [body for _l, body, _closed in _iter_fenced_blocks(raw)
+                  if _closed]
+        # RR58-20's tear guard: the shared iterator is CommonMark-
+        # correct — an inner fence of EQUAL run length closes its
+        # outer, so a reply embedding a fenced example can yield
+        # ONE torn block where the old regex yielded two (and the
+        # envelope saved it). Leftover fence lines beyond the
+        # yielded blocks' own pairs mean a torn structure: force
+        # the count-mismatch branch (the bound envelope), exactly
+        # the pre-adoption semantics.
+        _fence_lines = sum(
+            1 for ln in raw.splitlines()
+            if ln.strip().startswith(("```", "~~~")))
+        _torn = _fence_lines > 2 * len(fences)
+        if len(fences) != len(units) or _torn:
             # RR57-13: a merged region legitimately EMBEDDING a fenced
             # example (markdown/docs — the no-compile-gate class the
             # route serves) adds complete inner fence pairs; the naive
@@ -28957,7 +28973,10 @@ attach_brief_advisory(prompt, _brief, _window)
             # embedded replies still decline, with telemetry that
             # names the extractor (never the model).
             _env = []
-            if len(units) == 1 and len(fences) > 1:
+            # RR58-20: _torn admits the one-CLOSED-block shape (the
+            # CommonMark iterator closes an equal-run inner fence,
+            # leaving the doc's tail in an unterminated block).
+            if len(units) == 1 and (len(fences) > 1 or _torn):
                 _bound = _envelope_merge_fence(raw, units[0])
                 if _bound is not None:
                     _env = [_bound]
