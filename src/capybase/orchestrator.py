@@ -31295,6 +31295,9 @@ attach_brief_advisory(prompt, _brief, _window)
         _causal_applied_files: set[str] = set()
         # R50-IC1: the unowned files that already used their ONE chance
         _causal_unowned_tried: set[str] = set()
+        # TRIAL-R79: the unowned files that already SPENT their one
+        # MODEL chance (banked an op) — the intake cap's set
+        _causal_unowned_model: set[str] = set()
 
         def _restore_initial_if_applied() -> None:
             # guarded: a decline BEFORE any apply restores nothing (the
@@ -31446,6 +31449,33 @@ attach_brief_advisory(prompt, _brief, _window)
                          "coalesced": len(problem.keys) > 1},
                         step_index=self.step)
                     cluster = problem.cluster
+                    # TRIAL-R79 (duckdb-0189): THE UNOWNED MODEL-CHANCE
+                    # CAP. The era-mix sibling's errors (enum_util.cpp
+                    # naming V1_4_5 that no header in OUR materialized
+                    # tree defines — the sha's own tree has it) took
+                    # the causal loop for FIVE model calls: three
+                    # round-1 symbols each banked a REPLACE_SYMBOL op,
+                    # then deferral re-asked, then a fillin — every op
+                    # destined for the plan-time churn rejection. The
+                    # p38 golden stays the design law (an unowned
+                    # includer the merge broke gets ONE model chance,
+                    # one edit, re-gate clean) — so the cap is exactly
+                    # that: once an all-unowned cluster's files have
+                    # SPENT a model chance (an op banked), later
+                    # clusters on those files skip the MODEL seat
+                    # (deterministic rungs stay free; a decline does
+                    # not spend the chance — the golden's retry shape).
+                    _cl_unowned = {f for f in cluster.file_paths
+                                   if f not in merged}
+                    if (_cl_unowned
+                            and not (set(cluster.file_paths) - _cl_unowned)
+                            and _cl_unowned & _causal_unowned_model):
+                        self.journal.emit(
+                            "causal_repair_unowned_chance_spent",
+                            {"round": state.rounds + 1,
+                             "files": sorted(_cl_unowned)[:5]},
+                            step_index=self.step)
+                        continue
                     apps = attempt_cluster_repairs(
                         cluster, graph=graph, candidate_texts=cand_texts,
                         target_texts=target_texts,
@@ -31460,6 +31490,9 @@ attach_brief_advisory(prompt, _brief, _window)
                             cluster, graph, roots, cand_texts,
                             target_texts)
                         origin = "model"
+                        if apps:
+                            # the chance is spent only by BANKED work
+                            _causal_unowned_model |= _cl_unowned
                     if apps:
                         cluster_scope.update(cluster.file_paths)
                     applications.extend(apps)

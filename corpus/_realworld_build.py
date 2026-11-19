@@ -281,7 +281,16 @@ C_PREPARE_COMMANDS: dict[str, str] = {
     # allocator_traits-drift errors in unit-allocator — both lived in the
     # test tree. The CXX flags demote the type_error::create mismatches to
     # warnings. VERIFIED offline: rc=0, zero errors, full 38/38 recovery.
-    "nlohmann-json-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DJSON_BuildTests=OFF -DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive -Wno-error'",
+    # TRIAL-R79 forensics (nlohmann-0055): the era flag is
+    # era-CONDITIONAL — deep-history CMakeLists names the option
+    # BuildTests (sha 8d88a1da line 8), the modern name
+    # JSON_BuildTests postdates it, and CMake SILENTLY IGNORES
+    # unknown -D vars — so deep-history eras built the tests
+    # anyway and died on catch.hpp's altStackMem (the exact error
+    # Sprint-26 A3's flag exists to suppress). BOTH names ride now
+    # (the unknown one is ignored per era — harmless by CMake's
+    # own contract).
+    "nlohmann-json-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DJSON_BuildTests=OFF -DBuildTests=OFF -DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive -Wno-error'",
     "clickhouse-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     # S30-174: duckdb is a UNITY build (sources compile inside
     # build/**/ub_*.cpp TUs) — the export is what lets the per-unit

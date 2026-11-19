@@ -75,6 +75,34 @@ ever lands:
 Already cured: `protobuf-history-0046/0049` — the R58
 sibling-conflict marker class, fixed by `_resolve_sibling_conflicts`.)
 
+## Class B evidence, ran-and-escalated shape (documented, NOT excluded)
+
+TRIAL-R79's two ESCALATEs are the same era-mix root with a milder
+presentation — the tree's LANDABILITY is broken (the pre-continue
+build can never pass) while SCORING still measures the model (the
+scoring build excuses sibling-only errors). They carried real eval
+signal (both resolutions oracle-perfect), so they are documented
+here rather than excluded; they will not re-run (the never-run
+roster advances past them):
+
+- `duckdb-history-0189` — sha `691ff1f66e16`: sibling
+  `enum_util.cpp` fails (`V1_4_5` not a member) because the
+  materialized `storage_info.hpp` lacks the member the sha's own
+  copy DEFINES (`:139, V1_4_5 = 67`) — era-mix at **413**
+  both-changed overlay paths (the registered five carry single
+  digits; the deep-history cap-raise cases mix eras far more than
+  the recent-history originals ever did).
+- `nlohmann-json-history-0055` — sha `8d88a1da2a36`: the
+  pre-continue build died on `catch.hpp`'s `altStackMem` because
+  the era's CMake names the tests option `BuildTests` (line 8) —
+  the prepare's `-DJSON_BuildTests=OFF` postdates the era and CMake
+  silently ignores unknown `-D` vars. FIXED (the environment-fix
+  class): the prepare now passes BOTH option names.
+
+Watch: if the ran-and-escalated shape recurs across the deep-history
+batches, the pre-merge baseline's `both_changed` overlay deserves a
+materialization review of its own.
+
 ## The exclusion list (machine-greppable)
 
 ```
