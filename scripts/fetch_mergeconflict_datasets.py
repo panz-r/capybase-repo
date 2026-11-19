@@ -121,7 +121,10 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/serde-rs/serde",
-        merge_limit=200,
+        # S30+ (2026-11-19, the uniform raise): 200 scanned only recent
+        # history; every git-history family now scans 2000 (the corpus
+        # grows to availability instead of a per-family mint cap).
+        merge_limit=2000,
     ),
     "sea-orm-history": Dataset(
         id="sea-orm-history",
@@ -131,7 +134,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/SeaQL/sea-orm",
-        merge_limit=200,
+        merge_limit=2000,
     ),
     "clap-history": Dataset(
         id="clap-history",
@@ -141,7 +144,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT OR Apache-2.0",
         source_url="https://github.com/clap-rs/clap",
-        merge_limit=200,
+        merge_limit=2000,
     ),
     "tokio-history": Dataset(
         id="tokio-history",
@@ -151,8 +154,10 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/tokio-rs/tokio",
-        # tokio's history is very large; cap lower to keep the clone/scan tractable.
-        merge_limit=150,
+        # The old 150 kept the scan tractable on a cold clone; the clone
+        # is warm now (blob:none, cached) — 2000 matches every other
+        # family (the uniform raise).
+        merge_limit=2000,
     ),
     "requests-history": Dataset(
         id="requests-history",
@@ -162,7 +167,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="Apache-2.0",
         source_url="https://github.com/psf/requests",
-        merge_limit=200,
+        merge_limit=2000,
     ),
     "flask-history": Dataset(
         id="flask-history",
@@ -172,7 +177,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/pallets/flask",
-        merge_limit=200,
+        merge_limit=2000,
     ),
     "axum-history": Dataset(
         id="axum-history",
@@ -182,7 +187,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/tokio-rs/axum",
-        merge_limit=200,
+        merge_limit=2000,
     ),
     # --- C corpus (mined from real C projects). The mining machinery is
     # language-agnostic (classify_language already maps .c/.h -> "c"); these
@@ -230,7 +235,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/nlohmann/json",
-        merge_limit=500,
+        merge_limit=2000,
     ),
     "clickhouse-history": Dataset(
         id="clickhouse-history",
@@ -250,7 +255,7 @@ DATASETS: dict[str, Dataset] = {
         extractor="git_history",
         license="MIT",
         source_url="https://github.com/fmtlib/fmt",
-        merge_limit=500,
+        merge_limit=2000,
     ),
     "protobuf-history": Dataset(
         id="protobuf-history",
@@ -315,7 +320,21 @@ DATASETS: dict[str, Dataset] = {
         url="https://github.com/guzzle/guzzle.git",
         extract_subdir="guzzle", extractor="git_history",
         license="MIT", source_url="https://github.com/guzzle/guzzle",
-        merge_limit=60,
+        merge_limit=2000,
+    ),
+    # The 2026-11-19 add (the user's "one new repo" directive;
+    # probe-selected per the sprint-27 method — extraction yield
+    # tracks merge culture, not activity: django and pandas probed
+    # 0/150 conflicted merges (clean-merge cultures), symfony 13%
+    # with 92 php conflict files at depth 150 alone and 42k merges
+    # of runway — the strongest yield AND the deepest runway of the
+    # slate, deepening the thinnest corpus language).
+    "symfony-history": Dataset(
+        id="symfony-history", kind="git-history",
+        url="https://github.com/symfony/symfony.git",
+        extract_subdir="symfony", extractor="git_history",
+        license="MIT", source_url="https://github.com/symfony/symfony",
+        merge_limit=2000,
     ),
     "libuv-history": Dataset(
         id="libuv-history", kind="git-history",

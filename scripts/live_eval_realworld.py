@@ -113,6 +113,42 @@ from capybase.verification import (  # noqa: E402
 
 TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
 
+# The UNBUILDABLE register (2026-11-19, the user's directive: cases whose
+# materialized tree cannot build carry no capability signal and are excluded
+# from evals). corpus/UNBUILDABLE.md is TRACKED (the corpus data itself is
+# gitignored — the register cannot live beside the cases); its fenced
+# ``` block is the machine-readable id list. A missing register file is
+# NOT an error (a fresh checkout before any judgment) — the skip set is
+# simply empty then.
+_UNBUILDABLE_REGISTER = (
+    Path(__file__).resolve().parent.parent / "corpus" / "UNBUILDABLE.md")
+_UNBUILDABLE_IDS: set[str] | None = None
+
+
+def _unbuildable_ids() -> set[str]:
+    """The register's id set, read once per process. The fenced block
+    keeps the marking greppable by the fresh-written trial selection
+    scripts too (the /var/tmp EXCLUSIONS.txt mirror is scratch)."""
+    global _UNBUILDABLE_IDS
+    if _UNBUILDABLE_IDS is None:
+        ids: set[str] = set()
+        try:
+            text = _UNBUILDABLE_REGISTER.read_text(encoding="utf-8")
+            in_block = False
+            for line in text.splitlines():
+                if line.strip() == "```":
+                    in_block = not in_block
+                    continue
+                if in_block:
+                    tok = line.strip()
+                    if tok and not tok.startswith("#"):
+                        ids.add(tok)
+        except OSError:
+            pass
+        _UNBUILDABLE_IDS = ids
+    return _UNBUILDABLE_IDS
+
+
 
 def _model_involvement_split(total_calls, session_events):
     """S29-153/T11's split, extracted (RR49-15): comment-involved iff
@@ -1292,6 +1328,25 @@ def load_cases(
             continue
         required = ("base", "current", "replayed", "expected_resolved", "marker_original")
         if not all(k in d for k in required):
+            continue
+        # The UNBUILDABLE register (2026-11-19): excluded from evals by
+        # harness law, not just selection convention (the trial-selection
+        # scripts subtract the register; this is the belt that survives
+        # script drift). The register itself documents each case's
+        # evidence. An EXPLICIT --case request for a registered id is a
+        # loud refusal, never a silent skip — exit=0 while a requested
+        # case silently didn't run is the shard-4 subset-run hazard.
+        _unb = _unbuildable_ids()
+        if _unb and (d.get("id", f.stem) in _unb or f.stem in _unb):
+            if case_ids and (d.get("id", f.stem) in case_ids
+                             or f.stem in case_ids):
+                print(
+                    f"REFUSED: {d.get('id', f.stem)} is on the UNBUILDABLE "
+                    f"register ({_UNBUILDABLE_REGISTER}) — excluded from "
+                    f"evals by the 2026-11-19 directive; see the register "
+                    f"for the per-case evidence.",
+                    file=sys.stderr)
+                raise SystemExit(2)
             continue
         c = Case(
             id=d.get("id", f.stem),
