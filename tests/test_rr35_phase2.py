@@ -50,8 +50,13 @@ def test_rr35_02_the_preserve_seam_is_wired():
     cli_src = (SRC / "cli.py").read_text(encoding="utf-8")
     assert "existing_profile=_prior" in cli_src
     probes_src = (SRC / "probes.py").read_text(encoding="utf-8")
-    assert "existing_profile=(\n                existing_profile.prompt" \
+    # RR61-07's wave: the forwarding now UNWRAPS the section (the
+    # guard path returns the value as prompt_winner; the bare
+    # .prompt section crashed the pp_result construction one line
+    # before the note dispatch)
+    assert "existing_profile=(\n                # RR61-07" \
         in probes_src
+    assert "existing_profile.prompt.profile" in probes_src
 
 
 # ---------------------------------------------------------------- 03

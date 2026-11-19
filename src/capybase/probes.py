@@ -1013,6 +1013,52 @@ def _two_phase_factors(
     return out_factors
 
 
+#: RR61-08: the factor vocabulary's ONE encoding table — the catalog
+#: above defines WHAT is screened; this table encodes HOW each axis
+#: lands ("cfg" mutates ModelConfig, "profile" a PromptProfile field,
+#: with the coercer the old hand-listings applied). Both
+#: _apply_design_point and _decode_point iterate it: adding a 14th
+#: axis is one catalog entry + one row here, and the drift class the
+#: triple enumeration carried (an axis screened but never applied, or
+#: measured but whose winner silently fails to adopt) is gone.
+_FACTOR_ENCODERS: dict = {
+    "samples": ("cfg", "samples", int),
+    "diverse_sampling": ("cfg", "diverse_sampling", bool),
+    "prompt_variants": ("cfg", "prompt_variants", bool),
+    "enable_self_consistency": ("cfg", "enable_self_consistency", bool),
+    "output_layout": ("profile", "output_layout", None),
+    "instruction_position": ("profile", "instruction_position", None),
+    "history_framing": ("profile", "history_framing", None),
+    "example_limit": ("profile", "example_limit", int),
+    "rule_emphasis": ("profile", "rule_emphasis", None),
+    "conflict_summary_mode": ("profile", "conflict_summary_mode", None),
+    "side_ordering": ("profile", "side_ordering", None),
+    "parse_repair_mode": ("profile", "parse_repair_mode", None),
+    "retry_schedule": ("profile", "retry_schedule", None),
+}
+
+
+def _encode_factor_levels(levels: dict) -> tuple[dict, dict]:
+    """Split a design point's levels by the encoding table: the
+    (coerced) ModelConfig updates and the PromptProfile field
+    overrides. Un-tabled names pass through untouched to neither
+    half (the catalog's own names all table)."""
+    cfg_updates: dict = {}
+    profile_levels: dict = {}
+    for name, value in levels.items():
+        enc = _FACTOR_ENCODERS.get(name)
+        if enc is None:
+            continue
+        kind, key, coerce = enc
+        if coerce is not None:
+            value = coerce(value)
+        if kind == "cfg":
+            cfg_updates[key] = value
+        else:
+            profile_levels[key] = value
+    return cfg_updates, profile_levels
+
+
 def _apply_design_point(
     base_cfg: ModelConfig, point
 ) -> tuple[ModelConfig, "PromptProfile"]:
@@ -1027,31 +1073,12 @@ def _apply_design_point(
     from capybase.prompt_profile import PromptProfile, set_active_profile
 
     levels = point.levels
-    # Mechanism/sampling axes → ModelConfig fields.
-    cfg_updates = {}
-    if "samples" in levels:
-        cfg_updates["samples"] = int(levels["samples"])
-    if "diverse_sampling" in levels:
-        cfg_updates["diverse_sampling"] = bool(levels["diverse_sampling"])
-    if "prompt_variants" in levels:
-        cfg_updates["prompt_variants"] = bool(levels["prompt_variants"])
-    if "enable_self_consistency" in levels:
-        cfg_updates["enable_self_consistency"] = bool(levels["enable_self_consistency"])
+    # RR61-08: both encoders ride the ONE table — the mechanism
+    # axes land on ModelConfig, the prompt axes on PromptProfile
+    # (whose constructor defaults ARE the unset-axis fallbacks).
+    cfg_updates, profile_levels = _encode_factor_levels(levels)
     cfg = base_cfg.model_copy(update=cfg_updates) if cfg_updates else base_cfg
-    # Prompt axes → PromptProfile. All axes default to PromptProfile()'s defaults
-    # so a design point that doesn't set an axis keeps the production value.
-    _d = PromptProfile()
-    profile = PromptProfile(
-        output_layout=levels.get("output_layout", _d.output_layout),
-        instruction_position=levels.get("instruction_position", _d.instruction_position),
-        history_framing=levels.get("history_framing", _d.history_framing),
-        example_limit=int(levels.get("example_limit", _d.example_limit)),
-        rule_emphasis=levels.get("rule_emphasis", _d.rule_emphasis),
-        conflict_summary_mode=levels.get("conflict_summary_mode", _d.conflict_summary_mode),
-        side_ordering=levels.get("side_ordering", _d.side_ordering),
-        parse_repair_mode=levels.get("parse_repair_mode", _d.parse_repair_mode),
-        retry_schedule=levels.get("retry_schedule", _d.retry_schedule),
-    )
+    profile = PromptProfile(**profile_levels)
     set_active_profile(profile if profile != PromptProfile() else None)
     return cfg, profile
 
@@ -1185,29 +1212,14 @@ def _decode_point(point) -> tuple[dict, "PromptProfile"]:
     fields → MechanismChoices kwargs; prompt axes → PromptProfile). Factors not
     present in the point's levels fall back to DEFAULT_PROFILE / default mech.
     """
-    from capybase.prompt_profile import DEFAULT_PROFILE, PromptProfile
+    from capybase.prompt_profile import PromptProfile
 
     levels = point.levels
-    cfg_kwargs: dict[str, Any] = {}
-    if "samples" in levels:
-        cfg_kwargs["samples"] = int(levels["samples"])
-    if "diverse_sampling" in levels:
-        cfg_kwargs["diverse_sampling"] = bool(levels["diverse_sampling"])
-    if "prompt_variants" in levels:
-        cfg_kwargs["prompt_variants"] = bool(levels["prompt_variants"])
-    if "enable_self_consistency" in levels:
-        cfg_kwargs["enable_self_consistency"] = bool(levels["enable_self_consistency"])
-    profile = PromptProfile(
-        output_layout=levels.get("output_layout", DEFAULT_PROFILE.output_layout),
-        instruction_position=levels.get("instruction_position", DEFAULT_PROFILE.instruction_position),
-        history_framing=levels.get("history_framing", DEFAULT_PROFILE.history_framing),
-        example_limit=int(levels.get("example_limit", DEFAULT_PROFILE.example_limit)),
-        rule_emphasis=levels.get("rule_emphasis", DEFAULT_PROFILE.rule_emphasis),
-        conflict_summary_mode=levels.get("conflict_summary_mode", DEFAULT_PROFILE.conflict_summary_mode),
-        side_ordering=levels.get("side_ordering", DEFAULT_PROFILE.side_ordering),
-        parse_repair_mode=levels.get("parse_repair_mode", DEFAULT_PROFILE.parse_repair_mode),
-        retry_schedule=levels.get("retry_schedule", DEFAULT_PROFILE.retry_schedule),
-    )
+    # RR61-08: the SAME table the apply-side rides (DEFAULT_PROFILE
+    # is PromptProfile() — the fallbacks coincide by construction,
+    # verified when the table landed).
+    cfg_kwargs, profile_levels = _encode_factor_levels(levels)
+    profile = PromptProfile(**profile_levels)
     return cfg_kwargs, profile
 
 
@@ -1846,7 +1858,12 @@ def run_calibration(
             # RR35-02: the guard's preserve branch covers the PROMPT
             # too — the seam existed but the forwarding leg did not.
             existing_profile=(
-                existing_profile.prompt
+                # RR61-07's wave: UNWRAP the section — the param is a
+                # PromptProfile and the guard path RETURNS it as
+                # prompt_winner (the near-crash: the section reached
+                # the pp_result construction and raised on
+                # .output_layout one line before the note dispatch).
+                existing_profile.prompt.profile
                 if existing_profile is not None and model_cfg is not None
                 and existing_profile.model == model_cfg.model
                 else None),
@@ -1860,8 +1877,17 @@ def run_calibration(
                     getattr(choices, f) for f, _ in _CANDIDATE_MECHANISMS
                 )
             ),
-            detail=f"samples={choices.samples}, "
-                   f"{', '.join(f for f in ('two_pass','plan_search','prompt_variants','diverse_sampling','enable_self_consistency') if getattr(choices, f)) or 'all mechanisms off'}",
+            # RR61-07: the too-small guard's refusal RIDES the detail —
+            # the old synthesis replaced it with the preserved choices'
+            # shape ("samples=1, all mechanisms off"), so the notes
+            # dispatch could not tell a refusal from a run-and-lose and
+            # asserted a baseline comparison that never ran.
+            detail=(
+                (tp_result.detail + "; ")
+                if "corpus too small" in (tp_result.detail or "")
+                else ""
+            ) + f"samples={choices.samples}, "
+                f"{', '.join(f for f in ('two_pass','plan_search','prompt_variants','diverse_sampling','enable_self_consistency') if getattr(choices, f)) or 'all mechanisms off'}",
         )
         results.append(mech_result)
         pp_result = ProbeResult(
@@ -1940,6 +1966,18 @@ def run_calibration(
             _note(
                 "mechanisms skipped (%s); defaults recorded"
                 % mech_result.detail.split("(")[-1].split(")")[0])
+        elif "corpus too small" in (mech_result.detail or ""):
+            # RR61-07: the third shape — the too-small-corpus guard
+            # REFUSED to run the comparison and preserved the config
+            # precisely so a bigger corpus could re-enable selection;
+            # the stale else text asserted a baseline comparison that
+            # never ran (the note read as "the model is at its
+            # ceiling" when the truth was the opposite).
+            _note(
+                "mechanism selection refused (corpus below the "
+                f"{_MIN_CORPUS_FOR_MECHANISM_SELECTION}-conflict "
+                "floor); preserved config recorded — a larger "
+                "corpus re-enables selection")
         else:
             notes.append("no mechanism beat the single-sample "
                          "baseline; all left off")
