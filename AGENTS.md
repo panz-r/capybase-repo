@@ -56,16 +56,19 @@ to push.
 - Never rewrite history that has been pushed (but since the agent never pushes,
   this is naturally enforced).
 
-## Scratch hygiene (/tmp)
+## Scratch hygiene (/tmp is RAM — do not use it)
 
-The live harness materializes per-case repos under `/tmp` and large corpora
-need real headroom (clickhouse worktrees alone ~6.5G; the failure mode is a
-`Disk quota exceeded` SETUP_FAILED, which reads like a case verdict but is
-infrastructure). Before live runs:
+`/tmp` on this box is a **tmpfs**: every byte is RAM (2026-11-19, the user's
+law after an OOM kill took a live trial and a mining run — 16G of other-tool
+tmpfs + concurrent cpp builds + deep git walks crossed the line on 59G).
+All scratch goes under `/var/tmp` (disk-backed, 751G free):
 
-- Check `df -h /tmp` and keep ≥10G free; free stale scratch (dated session
-  dirs, vendor trees) rather than shrinking the run.
-- Clean your own scratch (`/tmp/a6val`-style validation dirs, `/var/tmp`
-  target caches) when a task finishes — don't leave them for the next run.
-- `du -sh /tmp/* | sort -rh | head` finds the consumers fast; week-old
-  session scratch in /tmp is fair game to remove (its work is committed).
+- Run scripts set `TMPDIR=/var/tmp/...` (Python's `tempfile` defaults to
+  `/tmp` otherwise) and `CAPYBASE_WORKTREE_DIR=/var/tmp/...` for the live
+  harness's per-case repos.
+- Heavy git walks (scenario mining, blob:none lazy-fetch re-mine) and heavy
+  builds (cpp cmake) **serialize** — never concurrently.
+- Clean your own scratch (`/var/tmp` target caches, probe dirs) when a task
+  finishes — don't leave it for the next run.
+- `du -sh /var/tmp/* | sort -rh | head` finds the consumers fast; week-old
+  session scratch is fair game to remove (its work is committed).

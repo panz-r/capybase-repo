@@ -158,13 +158,27 @@ def _git_env() -> dict:
     """s27-84: hermetic + locale-stable git env — a global
     rebase.backend=apply made _rebase_in_progress read every stop as
     done (all scenarios dropped as "clean rebase"); gpgsign broke every
-    --continue silently. Same isolation as the test shims."""
+    --continue silently. Same isolation as the test shims.
+
+    2026-11-19 (the cap-40 re-mine's blocker): the hermetic global
+    config also nulls the user's commiter identity — and a rebase
+    that RECREATES commits needs one, so every conflicted replay
+    died rc=128 at its first pick ("Please tell me who you are",
+    misread upstream as a lazy-fetch death; only fast-forward-clean
+    merges survived). The synthetic identity rides ENV (config-level
+    isolation intact — no rebase.backend/gpgsign leakage, none of
+    the user's identity in the throwaway worktrees' recreated
+    commits)."""
     import os
     env = dict(os.environ)
     env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["LC_ALL"] = "C"
     env["GIT_PAGER"] = "cat"
+    env["GIT_AUTHOR_NAME"] = "capybase scenario miner"
+    env["GIT_AUTHOR_EMAIL"] = "miner@capybase.invalid"
+    env["GIT_COMMITTER_NAME"] = "capybase scenario miner"
+    env["GIT_COMMITTER_EMAIL"] = "miner@capybase.invalid"
     return env
 
 
