@@ -11,16 +11,19 @@ catch defects BEFORE the splice (cheap) and produce better counterexamples than
 the bare ``ApplyError`` (which only signals "code changed", not which lineage
 is at fault or why).
 
-The five §9 verifiers implemented here:
+The seven §9 verifiers implemented here:
 
 - ``STALE_IDENTIFIER``   — a rewrite references an identifier not in the code.
 - ``INVALID_ANCHOR``     — an action targets a lineage not in the frontier.
 - ``UNACCOUNTED_COMMENT`` — a frontier lineage with no disposition.
 - ``DUPLICATE_COMMENT``  — one lineage with >1 disposition.
 - ``DIRECTIVE_CHANGED``  — a non-deferable comment was rewritten (defensive).
+- ``STYLE_VIOLATION``     — a rewrite breaks the language's comment style.
+- ``DOC_SIGNATURE_MISMATCH`` — a doc-signature rewrite altered the
+  documented behavior (implemented, runs on every plan).
 
-Out of scope (need an LLM jury or signature parser — future phase):
-``UNSUPPORTED_CLAIM``, ``DOC_SIGNATURE_MISMATCH``, ``DOCTEST_FAILURE``.
+Out of scope (need an LLM jury — future phase):
+``UNSUPPORTED_CLAIM``, ``DOCTEST_FAILURE``.
 """
 
 from __future__ import annotations

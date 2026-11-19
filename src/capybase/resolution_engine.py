@@ -7,7 +7,7 @@ versions can be compared in offline eval and recorded in training data.
 
 Prompt versions::
 
-    resolve_text_block.v1   — initial resolution request
+    resolve_text_block.v6   — initial resolution request
     cegis_retry.v1          — retry with concrete validator feedback
 """
 
@@ -4995,7 +4995,8 @@ class ResolutionEngine:
         max_tokens while the prompt sat at 674t of 8192; the
         prompt-side halving freed nothing and the byte-identical
         retry truncated identically). Once-only: the flag resets as
-        consumed, bounded at 8192.
+        consumed, bounded by the context window (RR58-28's _boosted_cap —
+        window minus the 1024 reserve, never below the base).
         """
         if getattr(self, "_completion_boost", 1) > 1:
             # RR58-22 (the mirror-leak cure): the boost is keyed to

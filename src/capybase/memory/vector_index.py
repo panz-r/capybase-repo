@@ -511,9 +511,11 @@ def build_cached_vectors(
 
     The cache is consulted first: any ``content_key`` already cached loads from
     disk. The remainder (keys not in the cache, or a cold cache) are embedded in
-    ONE batch via ``embedder.embed`` and persisted via ``cache.add``. If a cached
-    key is absent from the current ``keys`` set (the store pruned it), it's
-    dropped — so the returned lists are exactly ``len(keys)`` and aligned.
+    bounded ``BatchEmbeddingClient`` batches (RR57-92) and persisted via
+    ``cache.add``. If a cached key is absent from the current ``keys`` set
+    (the store pruned it), it's dropped; on embed failure the short-return
+    filters BOTH lists — they can be SHORTER than ``len(keys)`` and remain
+    aligned to each other.
 
     Never raises: an embed failure returns whatever cached vectors exist (the
     retriever then sees a partial corpus, which is correct — it just won't have

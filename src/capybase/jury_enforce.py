@@ -409,9 +409,10 @@ class EnforcementRouter:
             return "required contradiction juror produced no verdict"
         if p_verdict is None:
             return "required provenance juror produced no verdict"
-        # 2. Malformed verdict (verdict value outside the schema). The parser
-        # already normalizes unknown verdicts to NON_CHECKABLE, so a verdict
-        # outside VERDICTS here means the struct was hand-built wrong.
+        # 2. Malformed verdict (verdict value outside the schema). The
+        # parser RETURNS None on out-of-schema verdicts (RR17-60's
+        # fail-closed abstain — caught above), so a verdict outside
+        # VERDICTS here means the struct was hand-built wrong.
         from capybase.shadow_jury import VERDICTS
         if c_verdict.verdict not in VERDICTS:
             return f"contradiction verdict '{c_verdict.verdict}' outside schema"

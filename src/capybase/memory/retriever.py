@@ -372,9 +372,11 @@ class EmbeddingRetriever:
 
     Falls back gracefully: if embedding fails (endpoint down/unsupported, empty
     vectors), ``retrieve`` returns an empty list — the context builder then gets
-    no few-shot, exactly as when the corpus is too small. The caller (orchestrator)
-    selects this retriever only when ``probe_embeddings_support`` confirmed the
-    endpoint works, so in practice the fallback is for transient mid-run failures.
+    no few-shot, exactly as when the corpus is too small. Selection is
+    config-driven (``memory.retriever`` = embedding/hybrid — no probe at
+    selection time; the probe runs only in the offline harness), so
+    FIRST-USE failures (endpoint down, unsupported) hit this fallback too,
+    not just transient mid-run ones.
     """
 
     # Minimum cosine similarity to surface an example as a few-shot. Embeddings on

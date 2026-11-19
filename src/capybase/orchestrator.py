@@ -1133,7 +1133,8 @@ def _churn_evidence_flip(orch, path, side, text, sides, compiling):
     passed the compile probe, the OTHER side is taken instead
     (journal: churn_fallback_evidence_flip — the write stands either
     way; the flip only changes WHICH probe-clean side ships).
-    Default OFF keeps the standing churn law byte-identically."""
+    Default ON since the graduation (env =0 the kill switch); the
+    standing churn law applies when the flip's evidence gates decline."""
     if not getattr(getattr(orch.config, "features", None),
                    "churn_evidence_flip", False):
         return None
@@ -1376,7 +1377,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # M15-5/8/10: the semantic-investigation seat — ONE
         # CentralInvestigator per session (the ACCUMULATED state: shared
         # graph, never-restart registry, cross-unit revision), default
-        # OFF (config.features.semantic_investigation). When on, unit
+        # ON since the zero-flags graduation (env =0 the kill switch).
+        # When on, unit
         # briefs and merge-site briefs dispatch through the MECHANISM
         # BRACKET (the same attribution funnel, per-mechanism metrics,
         # and harvest aggregation every mechanism rides — no parallel
@@ -15784,8 +15786,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             # comments in a second CEGIS pass. The comment pass can ONLY modify
             # comments — the executable-token-equality invariant prevents any
             # code corruption. Skipped entirely when no deferred comments overlap
-            # the conflict region (zero overhead). Gated by
-            # config.future.enable_comment_reconciliation (default True).
+            # the conflict region (zero overhead).
             pre_comment_buffer = buffer
             buffer = self._reconcile_comments(
                 path, buffer, accepted, originals[path], units, language,
@@ -25366,9 +25367,10 @@ attach_brief_advisory(prompt, _brief, _window)
                     if _repaired:
                         _rc = cand.model_copy(update={"resolved_text": _repaired_text})
                         _rv = self.verification.verify(unit, _rc)
-                        # RR56-04: the sibling deterministic arms (:24155,
-                        # :24330, :24510, :24825) all gate acceptance on
-                        # the strictness policy — removing a character
+                        # RR56-04: the sibling deterministic arms (the
+                        # header-cap ladder's rungs — every arm that
+                        # calls _strictness_blocks_pre_llm) gate
+                        # acceptance on the strictness policy — removing a character
                         # from a header may alter types or drop
                         # obligations, and CI mode must not ship it
                         # unattended.
@@ -27312,7 +27314,7 @@ attach_brief_advisory(prompt, _brief, _window)
 
         Appends to ``outcome.resolution_attempts`` AND emits a uniform
         ``resolution_attempt`` journal event (mechanism, decision, reason). This
-        normalizes the 5 mechanisms' ad-hoc event vocabulary into one record so
+        normalizes the mechanisms' ad-hoc event vocabulary into one record so
         reports/metrics/dry-run consume a single shape. The candidate (if any) is
         also appended to the legacy ``outcome.attempts`` list for backward compat.
         """
@@ -29398,7 +29400,9 @@ attach_brief_advisory(prompt, _brief, _window)
     ):
         """Whole-file candidates from the merge index's pristine side blobs.
 
-        Two triggers, either of which engages the same verify/adjudicate/swap
+        Six triggers (dup_pathology, extreme_asymmetry, lockfile_takeover,
+        midband_subsumption, phase1_fast_path, asymmetry_takeover), any of
+        which engages the same verify/adjudicate/swap
         machinery:
 
         1. Cross-ordered-blocks pathology — duplicate identical-signature

@@ -1354,9 +1354,6 @@ class GitBackend:
             if record.strip():
                 yield record
 
-    # ------------------------------------------------------------------ rerere
-
-
 def _branch_slug(label: str) -> str:
     """Sanitise ``label`` to a branch-name-safe slug for backup branch names.
 

@@ -27,8 +27,9 @@ second guard.
 M13-3 (S30-54): THE DOWNSTREAM DEPENDENCY MAP — the static per-
 position marking of what the remaining series touches.
 
-No behavior change: nothing consumes this yet. The plan is
-re-derivable (journaled when the orchestrator adopts it).
+The M13 consumers (attribution, backward_feed, forecast,
+continuity, routing_features) walk this plan's vocabulary and
+structures; the orchestrator builds and journals it per stop.
 """
 
 from __future__ import annotations

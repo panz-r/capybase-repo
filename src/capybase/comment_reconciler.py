@@ -751,7 +751,7 @@ def apply_comment_plan(
     frontier: list[LedgerEntry],
     plan: CommentPlan,
     lang: str,
-) -> "tuple[str, list[tuple[str, str, int]]]":
+) -> "tuple[str, list[tuple[str, str, str, int]]]":  # RR31-12 4-tuples
     """Apply a CommentPlan to the resolved text, deterministically.
 
     Each action operates on the RESOLVED version's comment spans (byte offsets
@@ -778,7 +778,7 @@ def apply_comment_plan(
     # Collect all (start, end, replacement_text) edits, sorted by start (descending
     # so earlier offsets aren't shifted by later edits).
     edits: list[tuple[int, int, str]] = []
-    skipped: list[tuple[str, str, int]] = []
+    skipped: list[tuple[str, str, str, int]] = []   # RR31-12: cause-prefixed
     seen_lineage: set[str] = set()
     for action in plan.actions:
         entry = by_lineage.get(action.lineage_id)
@@ -1292,8 +1292,9 @@ def plan_norm_hash(plan: CommentPlan) -> str:
     Lowercases the ``text``, collapses whitespace, and keys on
     ``(lineage_id, operation, normalized_text)``. Catches a model cycling on
     the same essential disposition with surface-form variation (e.g. capitalizing
-    differently, rewording identically-meaning prose). Mirrors the code CEGIS's
-    ``_seen_normalized_hashes`` (orchestrator.py:5350-5380).
+    differently, rewording identically-meaning prose). Mirrors the code
+    CEGIS's ``_seen_normalized_hashes`` (the unit_outcomes-borne set;
+    its journal seats live in the orchestrator's mechanism regions).
     """
     triples = sorted(
         (a.lineage_id, a.operation, " ".join((a.text or "").lower().split()))

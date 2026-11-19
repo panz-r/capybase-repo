@@ -6,7 +6,10 @@ The early rules are exact (no guess); the later union/value rules use a
 deterministic 'newer' or ordered-union heuristic, but a wrong guess is still
 caught by the validation pipeline and falls through to the LLM — see the safety
 contract below. The complete dispatch order lives in :func:`resolve_structurally`;
-the rules, in firing order, are:
+the core rules are (an honest summary — the full, current order
+lives in ``resolve_structurally`` itself, which adds the text-additive,
+lint, insertion-within-deletion, convergent-addition, and mini-conflict
+forms around these):
 
 1. **delete_side** — one side deleted and the other is empty/base → take the
    surviving side (handles modify/delete).

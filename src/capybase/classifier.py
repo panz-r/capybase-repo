@@ -73,9 +73,9 @@ def classify(unit: "object", config: "object | None" = None) -> ConflictClassifi
     Pure: reads already-cached extraction signals (``conflict_features``,
     ``merge_direction``, ``severity``) off the unit's ``structural_metadata``,
     recomputing only the cheap same-identifier-overlap signal from signatures if
-    needed. ``config`` is accepted for signature parity with the legacy
-    ``classify_difficulty`` and future thresholds; it's currently unused (the
-    thresholds here are module constants).
+    needed. ``config`` is load-bearing: the deterministic-mergeability probe gates
+    on ``config.features.structural_resolution`` (the LLM-path test
+    posture depends on it); the THRESHOLDS remain module constants.
 
     Returns a :class:`ConflictClassification` with the legacy ``difficulty``
     label (backward-compatible), the richer ``band``, and the ``reasons`` list.

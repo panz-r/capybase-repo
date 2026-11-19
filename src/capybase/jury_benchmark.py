@@ -17,7 +17,7 @@ benchmark catches regressions when the prompts change.
 Usage:
     from capybase.jury_benchmark import MUTATION_CASES, evaluate_jury
     results = evaluate_jury(contradiction_juror, provenance_juror, chair)
-    print(results.summary())
+    print(summarize(results))
 """
 
 from __future__ import annotations

@@ -11,9 +11,10 @@ EXPOSES — every charge rides the ONE session journal as a
 (``ResolutionBudget``) answers remaining/exhausted from the
 ledger, and the offline fold (``fold_costs``) builds the
 evaluation table the registration names (PASS rate vs CPU time
-vs model calls vs validation time). NO POLICY CONSUMES THE
-BUDGET YET — flipping a routing decision to consult it is a
-later gated decision, never presumed here.
+vs model calls vs validation time). The budget IS consulted by
+policy: M10-7's eligibility gate (``_budget_blocks``) makes mechanisms
+ineligible from these totals against the config cap beside the
+resolution budget — the flip the v1 doctrine deferred, landed.
 
 THE SEAMS v1 instruments (each an honest boundary, not a
 scatter of call sites):

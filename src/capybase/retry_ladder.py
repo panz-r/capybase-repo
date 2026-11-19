@@ -1,8 +1,9 @@
 """R5 (sprint-23): alternate-presentation retry ladder.
 
-The retry budget currently buys nothing (measured prompt similarity
-0.85-0.95 across retries — the only variation is the error feedback
-block; the presentation is static). R5 rotates the PRESENTATION along
+The pre-R5 measurement (prompt similarity 0.85-0.95 across
+retries, presentation static) is history: ``retry_profile_variant``
+rotates the presentation per retry at production (the engine and the
+orchestrator's retry sites). R5 rotates the PRESENTATION along
 the calibrated prompt-factor axes on each retry, simultaneously with
 the accumulated feedback (CEGIS × presentation).
 

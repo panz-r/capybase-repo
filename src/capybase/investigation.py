@@ -18,8 +18,10 @@ candidates returned UNSCREENED — exactly the M15-10 B-arm behavior).
 No oracle access anywhere; every symbol the loop ever considers
 originated in a repository scan.
 
-This module is the embryo of M15-8's centralized investigator — the
-accumulated-state law lands there; here the loop is single-purpose.
+M15-8 LANDED HERE: ``CentralInvestigator`` (one investigator per
+case, the accumulated state) lives in this module — the old
+"single-purpose loop, the center lands elsewhere" posture is
+history.
 """
 
 from __future__ import annotations

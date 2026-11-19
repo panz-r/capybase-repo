@@ -35,10 +35,11 @@ source-anchored identity, the M15-3 composition substrate). A server
 that speaks only dq-1 rejects dq-2 questions and that rejection
 surfaces fail-open as an ordinary error outcome.
 
-This module is transport-complete but CALLER-FREE by design: no
-orchestrator site asks a question yet (M15-2..M15-8 add the seats, and
-until then the capability is configured-but-idle — readiness is never
-promoted to requirement before M15-10).
+The seats M15-2..M15-8 promised are LIVE: the orchestrator's
+decision-seats client and its ask sites, composition_guard's consults,
+the investigation seat, and observation's B-arm all ask questions
+through ``ask_question`` here (readiness became requirement at
+M15-10 — the pre-seat "configured-but-idle" posture is history).
 """
 
 from __future__ import annotations
