@@ -643,9 +643,11 @@ def _example_key_str(ex: HistoricalExample, *, model: str = "") -> str:
     """
     import json
 
+    # RR61-06: ensure_ascii — MUST match content_key exactly (the
+    # docstring's round-trip law); changed together with it.
     return json.dumps(
         [model, ex.base, ex.current, ex.replayed, ex.resolved],
-        ensure_ascii=False, separators=(",", ":"),
+        ensure_ascii=True, separators=(",", ":"),
     )
 
 

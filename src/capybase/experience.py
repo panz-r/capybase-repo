@@ -262,8 +262,11 @@ class ExperienceStore:
     def append(self, experience: RepairExperience) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as fh:
+            # RR61-06: ensure_ascii — carrier plans/rewrites raised at the
+            # strict handle inside the fail-open guards (journaled);
+            # the P74 miner's records lost for the carrier class.
             fh.write(json.dumps(experience.to_dict(),
-                                ensure_ascii=False) + "\n")
+                                ensure_ascii=True) + "\n")
 
     def load(self) -> list[RepairExperience]:
         """Tolerant read: a corrupt line skips, never fails — and

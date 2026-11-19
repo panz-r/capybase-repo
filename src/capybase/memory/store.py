@@ -172,7 +172,15 @@ class ExperienceStore:
         """Append one labeled outcome. Creates parent dirs as needed."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(experience.to_dict(), ensure_ascii=False) + "\n")
+            # RR61-06: ensure_ascii — the record rides the RR57-29 carrier
+            # sides verbatim (a whole_file unit's base is the ENTIRE
+            # file); ensure_ascii=False left each lone \udcXX raw and
+            # the strict handle raised UnicodeEncodeError inside the
+            # orchestrator's silent best-effort guard — the RAG corpus
+            # lost the carrier class without a trace. The escapes
+            # round-trip losslessly through the load barrier below.
+            fh.write(json.dumps(experience.to_dict(),
+                                ensure_ascii=True) + "\n")
 
     def _rows(self) -> "Iterator[Experience | None]":
         """The load barrier: yields each parsed Experience, or None

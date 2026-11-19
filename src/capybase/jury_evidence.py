@@ -415,7 +415,12 @@ def _frozen_window_hashes(frozen_code: str) -> frozenset:
     for start in range(len(frozen_lines)):
         for span in range(1, min(41, len(frozen_lines) - start + 1)):
             chunk = "\n".join(frozen_lines[start:start + span])
-            out.add(hashlib.sha256(chunk.encode()).hexdigest()[:16])
+            # REV-REPORT-51 §3.05: surrogatepass — the frozen-window hash of the
+            # SAME carrier buffer the cured block-hash seat one function
+            # over narrates as handled (the R66-IC1 injective law; the
+            # validator runs unguarded from the per-claim packet build).
+            out.add(hashlib.sha256(chunk.encode(
+                "utf-8", "surrogatepass")).hexdigest()[:16])
     return frozenset(out)
 
 
