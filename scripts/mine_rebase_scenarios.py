@@ -693,8 +693,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--min-commits", type=int, default=DEFAULT_MIN_COMMITS,
                    help=f"min source-side commits to keep a scenario (default {DEFAULT_MIN_COMMITS})")
     p.add_argument("--language", default="rust",
-                   choices=["rust", "python", "c", "cpp", "all"],
-                   help="filter scenarios by conflict-file language (default rust)")
+                   choices=["rust", "python", "c", "cpp", "php", "all"],
+                   help="filter scenarios by conflict-file language (default rust). "
+                        "php: the cap-40 re-mine's find — RR47-27 fixed the "
+                        "unmapped-value class in the FETCH script's twin gate; "
+                        "this one never got it, and guzzle/symfony died rc=2 "
+                        "(argparse) while _EXTS carried the real php mapping "
+                        "the whole time.")
     p.add_argument("--list", action="store_true", help="list registered datasets and exit")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)

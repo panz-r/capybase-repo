@@ -106,3 +106,25 @@ def test_the_env_isolates_config_but_carries_identity(monkeypatch):
     assert env["GIT_PAGER"] == "cat"
     assert env["GIT_AUTHOR_NAME"] == "capybase scenario miner"
     assert env["GIT_COMMITTER_EMAIL"] == "miner@capybase.invalid"
+
+
+def test_the_language_gate_accepts_php(monkeypatch, capsys):
+    """The cap-40 re-mine's twin-gate find (2026-11-20): RR47-27 fixed
+    the unmapped-value class in the FETCH script's --language choices;
+    the scenario miner's own gate never got it — guzzle/symfony died
+    rc=2 (argparse) while _EXTS carried the real php mapping the whole
+    time. Parent-RED: the same argv exits 2."""
+    import contextlib
+    import io
+    import importlib.util
+    import sys
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        "miner_php_gate", REPO / "scripts" / "mine_rebase_scenarios.py")
+    M = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "miner_php_gate", M)
+    spec.loader.exec_module(M)
+    with contextlib.redirect_stdout(io.StringIO()):
+        rc = M.main(["--dataset", "guzzle-history", "--language", "php",
+                     "--list"])
+    assert rc == 0
