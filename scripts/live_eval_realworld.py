@@ -2439,20 +2439,35 @@ def _materialize_conflict(case: Case, repo: Path, *, crate_source: Path | None =
 
     # Write the conflict file at its real path in all three versions.
     # (Overlays on top of the extracted tree.)
+    # TRIAL-R80 (guzzle-0420): the adds are FORCE adds. The synthetic
+    # worktree holds exactly what the REAL repo tracked — the
+    # `git archive` output (tracked files by construction), the topic
+    # overlays (tracked upstream), and the anchored conflict file
+    # (tracked upstream) — but an ERA .gitignore can exclude paths
+    # the real repo tracked BEFORE the rule landed (0420's era:
+    # `.gitignore:12 src/Guzzle/` "ignore services being tested",
+    # its `!`-negations unrescuable under git's parent-exclusion
+    # law). A fresh synthetic repo has no tracked-first immunity:
+    # `add -A` silently staged NOTHING for the anchored write, the
+    # 'current' commit went empty, and git failed rc 1 SILENTLY
+    # under -q — a 1-second SETUP_FAILED that read like a verdict.
+    # -f stages the tracked set the archive already proves; the
+    # ignore's other lines (cruft: phar, coverage) exist for the
+    # DEVELOPER tree, not the archive.
     (repo / case.path).parent.mkdir(parents=True, exist_ok=True)
     (repo / case.path).write_text(case.base)
-    _git(repo, "add", "-A")
+    _git(repo, "add", "-Af")
     _git(repo, "commit", "-q", "-m", "base")
     # current (upstream) commit — the branch HEAD advances to
     _git(repo, "checkout", "-q", "-b", "current")
     (repo / case.path).write_text(case.current)
-    _git(repo, "add", "-A")
+    _git(repo, "add", "-Af")
     _git(repo, "commit", "-q", "-m", "current")
     # replayed commit — off base, will be rebased onto current
     _git(repo, "checkout", "-q", "main")
     _git(repo, "checkout", "-q", "-b", "replayed")
     (repo / case.path).write_text(case.replayed)
-    _git(repo, "add", "-A")
+    _git(repo, "add", "-Af")
     # S31-DESIGN-R3: stamp the synthetic commit with the MINED original
     # subject (merge_sha^2 in the crate source) instead of the constant
     # "replayed" — a human rebasing sees the applied commit's subject
