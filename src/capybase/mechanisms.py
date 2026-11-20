@@ -67,6 +67,21 @@ class F1Tier1Takeover:
         if not current.strip() or not replayed.strip():
             return None
 
+        # TRIAL-R83 (php-0244): THE BUILT-ONCE YIELD. The takeover's
+        # doctrine is "one side barely changed, the other side IS the
+        # merge" — premised on NO compiling merge existing. A session
+        # gate-pass entry REFUTES the premise: a merge built this
+        # session (php-0244's was rescued THREE times through the
+        # same gate before a flaky sibling header and the rescue
+        # repeat-cap starved it into this takeover's path). Yield —
+        # the later stages (compile-clean with BOTH sides probed,
+        # the tier-2 ballot) or the honest escalation own the case;
+        # a side-copy never replaces a merge that has compiled. The
+        # census line rides the orchestrator's context construction
+        # (the mechanism protocol carries no journal of its own).
+        if getattr(ctx, "gate_pass_evidence", 0) > 0:
+            return None
+
         c_churn = _side_churn(ctx.base_text, current)
         r_churn = _side_churn(ctx.base_text, replayed)
         min_churn = min(c_churn, r_churn)

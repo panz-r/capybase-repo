@@ -9032,6 +9032,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
     def _gate_pass_cache_lookup(
         self, path: str, language, original: str, units: list, buffer: str,
         pristine_side_texts: list | None = None,
+        sibling_only_failure: bool = False,
     ):
         """S28-358: re-validate the session's gate-passing buffers for
         ``path``, newest first; return ``(accepted, buffer, validation)``
@@ -9070,7 +9071,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 _rescue_counts = self._gate_pass_rescue_counts = {}
             _rk = (path, _sha)
             _rn = _rescue_counts.get(_rk, 0)
-            if _rn >= 3:
+            if _rn >= 3 and not sibling_only_failure:
                 self.journal.emit(
                     "gate_pass_cache_declined",
                     {"path": path, "entries": len(entries),
@@ -9078,6 +9079,22 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                      "rescues": _rn},
                     step_index=self.step, path=path)
                 continue
+            # TRIAL-R83 (php-0244): the SIBLING-ONLY EXEMPTION — when
+            # the failure that led here names NO error in this file
+            # (a flaky sibling header: zend_vm_opcodes.h flapping on
+            # a merge that had ALREADY built), the flap is not
+            # evidence against the CONTENT: the rescue neither
+            # counts toward the repeat cap nor is blocked by it
+            # (redis-0032's oscillation law is about the content
+            # flapping; environment flapping is bounded by the wall
+            # ceiling, and the buffer is right — php-0244's was
+            # rescued 3x through the same gate before the cap
+            # starved it into a side-copy takeover).
+            if _rn >= 3 and sibling_only_failure:
+                self.journal.emit(
+                    "gate_pass_cache_sibling_exempt",
+                    {"path": path, "sha": _sha, "rescues": _rn},
+                    step_index=self.step, path=path)
             # whole_text bypasses the splice: the stash IS a full buffer
             try:
                 _val = self.verification.verify_file(
@@ -9091,7 +9108,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 continue
             if not _val.passed:
                 continue
-            _rescue_counts[_rk] = _rn + 1
+            if not sibling_only_failure:
+                _rescue_counts[_rk] = _rn + 1
             _unit = units[0].model_copy(update={
                 "marker_span": None, "unit_kind": "whole_file"})
             _cand = CandidateResolution(
@@ -14214,10 +14232,29 @@ attach_brief_advisory(prompt, _brief, _budget)
                     if (not file_validation.passed
                             and getattr(self, "_gate_pass_cache", {})
                             .get(path)):
+                        # TRIAL-R83: the sibling-only read — do the
+                        # failure's diagnostics name THIS file at all?
+                        # (php-0244: every failure named
+                        # zend_vm_opcodes.h — a generated sibling
+                        # header — while the merge's own file was
+                        # clean.) A basename match is the attribution;
+                        # no match = the flap is environment, not
+                        # content, and the rescue is exempt from the
+                        # repeat cap.
+                        import os as _os_gpc
+                        _base_gpc = _os_gpc.path.basename(path)
+                        _msgs_gpc = " \n ".join(
+                            str(getattr(_f, "message", "") or "")
+                            for _f in (file_validation.hard_failures
+                                       or [])[:8])
+                        _sib_only_gpc = bool(_msgs_gpc.strip()) and (
+                            _base_gpc not in _msgs_gpc
+                            and path not in _msgs_gpc)
                         try:
                             _gpc_hit = self._gate_pass_cache_lookup(
                                 path, language, original, units, buffer,
-                                pristine_side_texts=_pristine)
+                                pristine_side_texts=_pristine,
+                                sibling_only_failure=_sib_only_gpc)
                         except Exception:  # noqa: BLE001 — S28-372: the
                             # cache is best-effort; a failure here must
                             # fall through to the normal repair path
@@ -14950,7 +14987,29 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         retry_budget=wf_budget,
                                         phase2_model_used=getattr(
                                             self, "_phase2_model_used", False),
+                                        # TRIAL-R83: the gate-pass
+                                        # cache's size for this path —
+                                        # tier-1 dominance yields to a
+                                        # merge that has built this
+                                        # session (php-0244: a flaky
+                                        # sibling + the rescue cap
+                                        # starved a THREE-TIME-RESCUED
+                                        # merge into a side-copy).
+                                        gate_pass_evidence=len(
+                                            getattr(self, "_gate_pass_cache",
+                                                    {}).get(path, [])),
                                     )
+                                    if _pipe_ctx.gate_pass_evidence:
+                                        # the built-once yield's census
+                                        # line (TRIAL-R83): tier-1 will
+                                        # decline this path — a merge
+                                        # has built this session.
+                                        self.journal.emit(
+                                            "tier1_gate_pass_yield",
+                                            {"path": path,
+                                             "entries":
+                                                 _pipe_ctx.gate_pass_evidence},
+                                            step_index=self.step, path=path)
                                     _pipe = self._pipeline()
                                     # Tier-1's one shot: enabled for THIS
                                     # execute (Phase A), disabled for the

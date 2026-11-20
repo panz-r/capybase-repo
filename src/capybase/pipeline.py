@@ -98,7 +98,12 @@ class RepairExhaustedContext(StageContext):
     retry_count: int = 0
     retry_budget: int = 0
     phase2_model_used: bool = False
-
+    # TRIAL-R83 (php-0244): the session's gate-pass cache holds
+    # entries for this path — a buffer passed this session's gate
+    # (the merge BUILT, however flakily). Tier-1 churn dominance's
+    # premise ("no compiling merge exists; the dominant side IS the
+    # merge") is refuted by this evidence and must yield.
+    gate_pass_evidence: int = 0
 
 
 @dataclass
