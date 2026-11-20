@@ -129,14 +129,21 @@ def test_disjoint_edits_insertions_in_different_spots():
 
 def test_disjoint_edits_conservative_decline_is_named_not_silent():
     # The OLD fixture's shape: an insert and a same-line-adjacent change
-    # difflib groups as one replace — the resolver declines conservatively
-    # (deferred to the LLM, the never-silently-drop doctrine). Pinned as
-    # the DECLINE it actually is (RR42-41's honest-guard leg).
+    # difflib groups as one replace — the resolver used to decline
+    # conservatively (deferred to the LLM; RR42-41's honest-guard leg
+    # pinned the DECLINE it then was). TRIAL-R80's fragment_superset_merge
+    # (the late fallback) now owns the shape: the inserter is a verbatim
+    # superset (docstring only), the modifier preserves the line count
+    # (pass -> return 1) — the same intent-merge the RR42-41 sibling pin
+    # asserts on the kindly-grouped variant, now on the adjacent grouping
+    # too. BOTH intents asserted; the never-silently-drop doctrine keeps
+    # its vehicles in the overlapping-edit pins (rule None there).
     base = "def f():\n    pass"
     current = 'def f():\n    """doc"""\n    pass'
     replayed = "def f():\n    return 1"
     r = resolve_structurally(_unit(base, current, replayed))
-    assert not r.resolved and r.rule is None
+    assert r.resolved and r.rule == "fragment_superset_merge"
+    assert r.text == 'def f():\n    """doc"""\n    return 1'
 
 
 def test_disjoint_edits_overlapping_returns_unresolved():

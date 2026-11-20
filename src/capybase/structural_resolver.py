@@ -27,6 +27,15 @@ forms around these):
    ambiguous pure insertion. This is the rule that catches the case
    ``disjoint_edits`` must refuse: two edits that *overlap* in base-line span
    yet are still safe because one side matches base there.
+8. **fragment_superset_merge** (LATE FALLBACK, after mechanical_reapply) — one side is pure insertions over base
+   (a verbatim superset), the other modified base preserving its line
+   count: union them (splice the runs into the modifier at base
+   anchors). NOT gated by the shape router — the signature-fragment
+   shape (a param line added on one branch, the return type changed on
+   the other) routes ``rewrite_vs_edit`` by the imbalance heuristic,
+   which rightly skips token splices but wrongly took this whole-line
+   union with it (TRIAL-R80, serde-0040's unit 9 — the oracle's exact
+   answer, no model call).
 6. **entity_disjoint** / **refactoring_aware_merge** — entity-level
    counterparts of (4)/(5): partition the conflict by top-level entity and
    merge disjoint entity changes; when an overlap is purely a rename-vs-body-
@@ -734,6 +743,29 @@ def _resolve_structurally_core(
                 # reapplication composes onto the rewrite's lines and
                 # can orphan the mechanical side's names.
                 return StructuralResolution(rule="mechanical_reapply_merge", text=merged)
+
+        # Rule 8 (LATE FALLBACK): fragment-superset union (TRIAL-R80,
+        # serde-0040's unit 9). Sits AFTER every composition above so
+        # it never shadows a rule that fires — it owns exactly the
+        # shape everything else declines: one side is pure insertions
+        # over base (a verbatim superset), the other modified base
+        # preserving its line count. NOT gated by the shape router —
+        # the rewrite_vs_edit skip exists because TOKEN splices cross
+        # rewrite boundaries (clickhouse-0024); this rule inserts
+        # whole lines at base anchors into a line-count-preserving
+        # modification, safe on exactly the shapes that skip guards.
+        # The live miss: a 2-line signature fragment routed
+        # rewrite_vs_edit by the imbalance heuristic — token_disjoint
+        # rightly skipped, nothing else fired, and the model burned
+        # its budget on a block-contract-violating body. The oracle's
+        # answer here is mechanical; this rule costs no model call.
+        merged = _try_fragment_superset_merge(
+            base, current, replayed, declines=declines)
+        if merged is not None and not _identifier_inconsistent(
+                base, current, replayed, merged,
+                getattr(unit, "language", None)):
+            return StructuralResolution(
+                rule="fragment_superset_merge", text=merged)
 
         # File-level lint transform: when the FILE-level analysis detected a
         # lint pass (e.g. 17 and→&& changes across 6 regions), apply the
@@ -4834,6 +4866,61 @@ def _pure_insertion_runs(
         # base line i1; the inserted side-lines [j1, j2) are the run.
         runs.setdefault(i1, []).extend(side_lines[j1:j2])
     return runs
+
+
+def _try_fragment_superset_merge(
+    base: str, current: str, replayed: str, *, declines: list | None = None,
+) -> str | None:
+    """TRIAL-R80 (serde-0040's unit 9): the signature-fragment union.
+
+    One side is PURE INSERTIONS over base (a verbatim superset — it
+    only added lines); the other MODIFIED base with its line count
+    preserved. The two edits are independent by construction, so the
+    union is mechanical: splice the inserter's runs into the
+    modifier's text at their base-relative positions. THE LIVE SHAPE
+    the cascade missed: a 2-line signature fragment (A added the
+    ``container_attrs`` param; B changed ``) -> P<Expr> {`` to
+    ``) -> Result<P<Expr>, ()> {``) routed ``rewrite_vs_edit`` by the
+    shape router's imbalance heuristic — which correctly skips
+    token_disjoint (the token splice crosses rewrite boundaries;
+    clickhouse-0024) but took the WHOLE-LINE union with it. This rule
+    is safe exactly where that skip is warranted: it never splices
+    tokens across the modifier's boundary, it inserts whole lines at
+    base anchors into a line-count-preserving modification. Declines
+    (journaled, the census channel) when the modifier changed the
+    line count — positional anchors need the correspondence.
+    """
+    base_lines = base.split("\n")
+    if not base_lines or base_lines == [""]:
+        return None
+    for ins_side, mod_side in ((current, replayed), (replayed, current)):
+        if ins_side == mod_side:
+            continue
+        runs = _pure_insertion_runs(base_lines, ins_side.split("\n"))
+        if runs is None or not runs:
+            # not a strict pure-insert superset over a non-empty base
+            continue
+        mod_lines = mod_side.split("\n")
+        if len(mod_lines) != len(base_lines):
+            if declines is not None:
+                declines.append((
+                    "fragment_superset_declined",
+                    {"reason": "modifier_changed_line_count",
+                     "base_lines": len(base_lines),
+                     "modifier_lines": len(mod_lines)}))
+            continue
+        if mod_side == base:
+            continue  # one-sided (an earlier rule owns that shape)
+        out: list[str] = []
+        for i in range(len(base_lines) + 1):
+            out.extend(runs.get(i, []))
+            if i < len(mod_lines):
+                out.append(mod_lines[i])
+        merged = "\n".join(out)
+        if merged not in (mod_side, ins_side):
+            return merged
+        return None
+    return None
 
 
 def _try_zealous_merge(base: str, current: str, replayed: str) -> str | None:
