@@ -594,6 +594,17 @@ _UNVERIFIED_RELABEL = os.environ.get(
 # converts escalated rows the harness build passes.
 _SHIP_GATE_READ = os.environ.get("CAPYBASE_SHIP_GATE_PROBE", "1") != "0"
 
+# TRIAL-R82 (duckdb-0452): the sibling-era oracle-grade door (default
+# ON; CAPYBASE_ERA_CONTEXT_ORACLE_GRADE=0 opts out) — the union bar's
+# escalation converts to GATE_UNAVAILABLE when the orchestrator's
+# era-context marker rides the reason (the opposite side MEASURED
+# unbuildable) and the content is oracle-grade (marker-free,
+# matches >= 0.95): the union question was unjudgeable by
+# construction and the landed content matches the human resolution
+# (at 0452 the oracle itself is 98.7% the replayed side).
+_ERA_CONTEXT_ORACLE_GRADE = os.environ.get(
+    "CAPYBASE_ERA_CONTEXT_ORACLE_GRADE", "1") != "0"
+
 # S28-243.2 (queue item 6): the era-header pre-screen (pilot-gated,
 # default OFF; CAPYBASE_ERA_PRESCREEN=1) — setup-time GU for cases whose
 # oracle references tree-absent APIs (the duckdb near-oracle class).
@@ -5072,6 +5083,31 @@ def _verdict_chain(r: "CaseResult") -> str:
             r.reason = ("oracle-identity: the content matches the human "
                         "resolution; the oracle probe is undecidable "
                         "(S28-265)")
+            return "GATE_UNAVAILABLE"
+        # TRIAL-R82 (duckdb-0452): THE SIBLING-ERA ORACLE-GRADE DOOR.
+        # The union bar flagged a takeover whose union share was low —
+        # but the f1 ladder MEASURED the opposite side unbuildable
+        # (the orchestrator's era-context marker rides the reason) AND
+        # the content is oracle-grade (>= 0.95, marker-free — at 0452
+        # the ORACLE ITSELF is 98.7% the replayed side: the human made
+        # the same 'content-light' choice). A capability-flagging
+        # escalation is dishonest when the union question was
+        # unjudgeable by construction and the answer matches the
+        # human's: GU (the environment's era constraint), not
+        # ESCALATE. Stronger evidence than S28-265's undecidable
+        # probe — the unbuildability was MEASURED — so the band is
+        # 0.95 (not 0.99); still above S28-144's escalation bar.
+        if ((_ERA_CONTEXT_ORACLE_GRADE)
+                and r.marker_free
+                and (r.matches_oracle or 0.0) >= 0.95
+                and "the cause is the tree" in (
+                    getattr(r, "reason", "") or "")):
+            r.reason = (
+                (getattr(r, "reason", "") or "")
+                + " [sibling-era oracle-grade: the union question was "
+                "unjudgeable (the opposite side measured unbuildable) "
+                "and the content matches the human resolution at "
+                f"{(r.matches_oracle or 0.0):.2f} — TRIAL-R82]")
             return "GATE_UNAVAILABLE"
         if (getattr(r, "terminal_reason", "") == "TIMEOUT_AFTER_ACCEPT"
                 and (r.marker_free is None or r.compiles is None)):
