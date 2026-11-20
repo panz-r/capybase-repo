@@ -67,6 +67,7 @@ def test_provenance_values_match_spec():
         "deterministic_alternation_collapse",  # RR57-62's own class
         "deterministic_side_consensus_repair",
         "deterministic_preprocessor_repair",
+        "deterministic_unicode_ws_fold",  # TRIAL-R81's nbsp fold
         "deterministic_symbol_injection",
         "deterministic_block_dedup",
         "deterministic_decl_signature_repair",

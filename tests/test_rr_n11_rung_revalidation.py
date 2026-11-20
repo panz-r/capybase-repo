@@ -143,7 +143,9 @@ def test_rr_n11_all_deterministic_rungs_route_through_revalidation():
     _accept_wf_deterministic_repair (or an inline verify_file — the
     alternation/side-pick/side-consistency precedent)."""
     src = inspect.getsource(Orchestrator._whole_file_repair)
-    assert src.count("self._accept_wf_deterministic_repair(") == 17, (
+    # TRIAL-R81 added det_ws_fold (the nbsp fold): 17 -> 18, the law
+    # unchanged — the fold adopts ONLY through the shared accept.
+    assert src.count("self._accept_wf_deterministic_repair(") == 18, (
         src.count("self._accept_wf_deterministic_repair("))
     # and no rung still fabricates a pass:
     assert '"passed": True' not in src, (

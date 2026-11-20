@@ -269,6 +269,7 @@ from capybase.deterministic_rungs import (  # noqa: F401 — compat surface
     _try_deterministic_prefix_dedup,
     _try_deterministic_preprocessor_repair,
     _try_deterministic_pystring_repair,
+    _try_deterministic_unicode_ws_fold,
     _try_decl_signature_repair,
     _parameter_coherence_decline_reason,
     _try_parameter_coherence_repair,
@@ -1108,11 +1109,29 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
     result.reason = (
         f"takeover union bar: the compile-clean {side} takeover kept "
         f"only {share:.0%} of the conflict union — flagged for review")
+    # R81's duckdb window (0357/0369/0453): when the OPPOSITE side was
+    # MEASURED unbuildable in this tree (f1_side_verify_failed), the
+    # union-keeping answer was never available — the takeover is not a
+    # content-light CHOICE, it is the only buildable state. The flag
+    # stands (the honesty), but the REASON attributes the cause to the
+    # tree (the sibling-era shape: merge-blob siblings from the R58
+    # doctrine regressing APIs the pristine upstream text uses), not to
+    # the resolution's capability.
+    _unbuildable = getattr(orch, "_f1_unbuildable_sides", {}).get(path, ())
+    _other = "replayed" if side == "current" else "current"
+    if _other in _unbuildable:
+        result.reason += (
+            f"; context: the {_other} side itself does not build in "
+            f"this tree (f1 side verify) — the union-keeping "
+            f"resolution was unbuildable, the sibling-era shape; the "
+            f"flag is informational, the cause is the tree")
     try:
         orch.journal.emit(
             "takeover_union_bar",
             {"path": path, "side": side, "share": round(share, 4),
-             "bar": 0.5},
+             "bar": 0.5,
+             **({"opposite_side_unbuildable": True}
+                if _other in _unbuildable else {})},
             step_index=getattr(orch, "step", 0), path=path)
     except Exception:  # noqa: BLE001 — never break the landing
         pass
@@ -15001,6 +15020,20 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     },
                                                     step_index=self.step, path=path,
                                                 )
+                                                # R81's duckdb window: record
+                                                # WHICH side cannot build —
+                                                # the union bar reads this to
+                                                # attribute its flag honestly
+                                                # (a current side that cannot
+                                                # build makes the union-
+                                                # keeping answer unbuildable:
+                                                # the era-mix shape, not a
+                                                # capability concern).
+                                                if not hasattr(self,
+                                                               "_f1_unbuildable_sides"):
+                                                    self._f1_unbuildable_sides = {}
+                                                self._f1_unbuildable_sides.setdefault(
+                                                    path, set()).add(_f1_side)
                                                 _f1_side = None
                                                 _f1_text = ""
                                         else:
@@ -15048,6 +15081,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     },
                                                     step_index=self.step, path=path,
                                                 )
+                                                # R81's duckdb window (the
+                                                # B_sides twin of the A_tier1
+                                                # recording above): the union
+                                                # bar attributes its flag from
+                                                # this record.
+                                                if not hasattr(self,
+                                                               "_f1_unbuildable_sides"):
+                                                    self._f1_unbuildable_sides = {}
+                                                self._f1_unbuildable_sides.setdefault(
+                                                    path, set()).add(_side_name)
                                             _compiling[_side_name] = bool(_side_check.passed)
                                         self._f1_compile_clean_mech.set_compiling_sides(
                                             _compiling, path=path)
@@ -20303,6 +20346,22 @@ attach_brief_advisory(
                 if got is not None:
                     return got
                 _tried.add(f"det_pp:{_sig}")
+            # TRIAL-R81 (duckdb-0357): the nbsp fold — the model's
+            # U+00A0-for-space tokenization artifact (in no input
+            # text) killed an 86%-union merge because no rung owned
+            # the extended-character-in-identifier class. The fold is
+            # gate-checked by the ladder's own accept (a wrong fold
+            # declines at the build probe).
+            det = _rung(
+                "det_ws_fold", lambda: _try_deterministic_unicode_ws_fold(
+                    failures, original, accepted, fault_idx))
+            if det is not None:
+                got = self._accept_wf_deterministic_repair(
+                    path, det, "det_ws_fold",
+                    "deterministic_unicode_ws_fold")
+                if got is not None:
+                    return got
+                _tried.add(f"det_ws_fold:{_sig}")
             # Deterministic dead-statement deletion (S28-133): stacked-return
             # merges hard-fail the unreachable_code validator; the flagged
             # dead statements are deleted mechanically — zero model calls.

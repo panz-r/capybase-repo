@@ -75,6 +75,7 @@ ResolutionProvenance = Literal[
     "deterministic_alternation_collapse",
     "deterministic_side_consensus_repair",
     "deterministic_preprocessor_repair",
+    "deterministic_unicode_ws_fold",
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
     "deterministic_decl_signature_repair",
@@ -147,6 +148,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "deterministic_alternation_collapse",
     "deterministic_side_consensus_repair",
     "deterministic_preprocessor_repair",
+    "deterministic_unicode_ws_fold",
     "deterministic_symbol_injection",
     "deterministic_block_dedup",
     "deterministic_decl_signature_repair",
@@ -222,6 +224,7 @@ PROVENANCE_LABELS: dict[str, str] = {
     "deterministic_alternation_collapse": "deterministic alternation collapse (S27-extend)",
     "deterministic_side_consensus_repair": "deterministic side-consensus repair",
     "deterministic_preprocessor_repair": "deterministic preprocessor repair",
+    "deterministic_unicode_ws_fold": "deterministic unicode whitespace fold",
     "deterministic_dead_code_repair": (
         "deterministic dead-statement deletion (S28-133; registered "
         "retroactively — the rung stamped it since S28-133 through a "

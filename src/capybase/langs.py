@@ -213,6 +213,7 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_tree_absent_deletion": SafetyClass.POLICY,
     "deterministic_generated_file_side": SafetyClass.POLICY,
     "deterministic_preprocessor_repair": SafetyClass.HEURISTIC,
+    "deterministic_unicode_ws_fold": SafetyClass.HEURISTIC,
     "deterministic_dead_code_repair": SafetyClass.HEURISTIC,
     # ^ RR15-47 follow-up: stamped since S28-133, classified never —
     # the repair family's D3 home, same doctrine as brace/pystring.

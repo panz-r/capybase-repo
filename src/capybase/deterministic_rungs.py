@@ -3309,3 +3309,66 @@ def _try_decldef_mismatch_repair(
             + (f" + '{decl_quals}'" if decl_quals else "")),
     )
     return [(wf_unit, wf_cand)]
+
+
+def _try_deterministic_unicode_ws_fold(
+    failures: list,
+    original: str,
+    accepted: list[tuple[ConflictUnit, CandidateResolution]],
+    fault_idx: int,
+) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
+    """TRIAL-R81 (duckdb-0357): fold the model's nbsp-for-space artifact.
+
+    The live case: the model's accepted merge carried U+00A0 inside an
+    identifier context (``extended character \\u00a0 is not valid in an
+    identifier``) — the character appeared in NO input text (base/
+    current/replayed all clean), the classic LLM tokenization artifact
+    of emitting a non-breaking space where a plain space belonged. The
+    whole-file gate caught it correctly; every repair rung declined
+    (``not_the_mismatch_class`` — the diagnostics name a character
+    class no rung targets) and the case fell to the F1 takeover.
+
+    THE FOLD: when the failure shape names the extended-character-in-
+    identifier class AND the spliced buffer actually carries U+00A0,
+    replace U+00A0 with a plain space and hand the repaired buffer
+    back for the ladder's own re-gate (``_accept_wf_deterministic_
+    repair`` re-runs the build probe — a wrong fold declines there,
+    the rung is safe by the ladder's contract, not by its own wit).
+    """
+    if fault_idx < 0 or fault_idx >= len(accepted):
+        return None
+    _shape = any(
+        "not valid in an identifier" in (getattr(f, "message", "") or "")
+        and ("\u00a0" in (getattr(f, "message", "") or "")
+             or "extended character" in (getattr(f, "message", "") or ""))
+        for f in failures
+    )
+    if not _shape:
+        return None
+    try:
+        spliced = _resolved_buffer(original, accepted)
+    except Exception:  # noqa: BLE001 - splice may fail on bad spans
+        return None
+    if "\u00a0" not in spliced:
+        return None
+    repaired = spliced.replace("\u00a0", " ")
+    if repaired == spliced:
+        return None
+    unit, _old_cand = accepted[fault_idx]
+    wf_unit = unit.model_copy(update={"marker_span": None,
+                                      "unit_kind": "whole_file"})
+    wf_cand = CandidateResolution(
+        candidate_id=(getattr(_old_cand, "candidate_id", unit.unit_id)
+                      or unit.unit_id) + ":wsfold",
+        unit_id=unit.unit_id,
+        model_name=(getattr(_old_cand, "model_name", "deterministic")
+                    or "deterministic"),
+        resolved_text=repaired,
+        prompt_version="deterministic_unicode_ws_fold",
+        provenance="deterministic_unicode_ws_fold",
+        self_reported_confidence=0.0,
+        explanation=(
+            "deterministic U+00A0→space fold (the model's nbsp-for-space "
+            "tokenization artifact; the character is in no input text)"),
+    )
+    return [(wf_unit, wf_cand)]
