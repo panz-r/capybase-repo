@@ -156,6 +156,35 @@ def _cap_text(s: str, max_len: int) -> str:
 #: capture that never read the bytes cannot certify a byte-exact restore.
 _UNREADABLE = b"\0capybase:unreadable-capture\0"
 
+def _rebase_continue_empty(cont) -> bool:
+    """True when ``git rebase --continue`` failed because the pick is empty.
+
+    git's phrasings vary by version and land on either stream: "nothing to
+    commit", "The previous cherry pick commit is now empty", "no changes". A
+    fully-superseded resolution (e.g. the whole-file fast path taking the
+    rewriting side verbatim) produces exactly this — and without --skip the
+    rebase stays wedged mid-flight.
+
+    Deliberately does NOT match "rebase --skip": modern git's CONFLICT hint
+    text ("Resolve all conflicts manually ... or use git rebase --skip to
+    skip this commit") contains it, so matching the hint reads every
+    next-commit conflict as an empty pick and silently --skips a real commit
+    (multistep-rebase regression: step 2's conflict skipped b.py's change).
+    """
+    text = f"{getattr(cont, 'stdout', '') or ''}\n{getattr(cont, 'stderr', '') or ''}".lower()
+    # RR29-28: "no changes" alone is not empty-pick evidence — a
+    # real conflict's failure message can carry the phrase and the
+    # bare match silently --skipped a genuine pick (the docstring's
+    # own recorded regression shape). Require the phrase in the
+    # empty-pick CONTEXT: git's actual phrasing pairs it with nothing
+    # to stage/commit.
+    if "nothing to commit" in text or "is now empty" in text:
+        return True
+    return "no changes" in text and (
+        "nothing to" in text or "working tree" in text
+        or "nothing added" in text)
+
+
 class GitBackend:
     def __init__(self, repo: str | Path = ".", *, check_git: bool = True,
                  timeout_seconds: float | None = None) -> None:
@@ -731,6 +760,52 @@ class GitBackend:
         semantics for a fully-superseded pick is --skip.
         """
         return self._run(["rebase", "--skip"], what="rebase --skip")
+
+    def seed_rebase_message(self, message: str) -> bool:
+        """TRIAL-R88 (prusaslicer-0389): seed the stopped rebase's
+        message file when it is missing/blank. The empty-MESSAGE
+        continue failure: staged changes exist (the resolution is
+        correct and staged) but the message file is absent, so
+        ``GIT_EDITOR=true`` aborts ("Aborting commit due to empty
+        commit message"). A real message is never touched. Returns
+        True when the file was seeded.
+        """
+        try:
+            r = self._run(
+                ["rev-parse", "--git-path", "rebase-merge/message"],
+                what="rev-parse rebase message path")
+            if not r.ok:
+                return False
+            p = Path((r.stdout or "").strip())
+            if not p.is_absolute():
+                p = Path(self.repo) / p
+            if p.exists() and (p.read_text(errors="replace") or "").strip():
+                return False
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(message + "\n")
+            return True
+        except Exception:  # noqa: BLE001 — seeding is best-effort
+            return False
+
+    def continue_rebase_seeded(self, message: str):
+        """TRIAL-R88 (prusaslicer-0389's seat): continue the rebase;
+        on the empty-MESSAGE failure, seed and retry once.
+
+        Returns ``(cont, seeded)`` — ``cont`` is the final continue
+        result (the retry's, when seeding fired). --skip is never
+        taken here: the staged changes ARE the resolution.
+        """
+        cont = self.continue_rebase()
+        if (
+            cont.returncode != 0
+            and self.rebase_in_progress()
+            and "empty commit message" in (
+                f"{cont.stderr or ''}\n"
+                f"{getattr(cont, 'stdout', '') or ''}").lower()
+        ):
+            if self.seed_rebase_message(message):
+                return self.continue_rebase(), True
+        return cont, False
 
     def dirty_tracked_files(self) -> list[str]:
         """Unstaged modifications to tracked files (``git diff --name-only``).

@@ -45,6 +45,9 @@ from capybase.context_builder import (
 )
 from capybase.escalation import write_review_bundle
 from capybase.git_backend import GitBackend, GitError
+# TRIAL-R88 size re-triage: relocated verbatim to git_backend; the
+# re-export keeps every import site (and pin) alive.
+from capybase.git_backend import _rebase_continue_empty  # noqa: F401
 import time as _cr_time
 
 # S30-154a: the causal ladder's problem-pace bounds (duckdb-0063's
@@ -913,35 +916,6 @@ def _mark_parent_asymmetry(unit) -> bool:
     if meta.get("parent_has_deletions") and not meta.get("base_named"):
         meta["parent_has_asymmetry"] = True
     return bool(meta.get("parent_has_asymmetry"))
-
-
-def _rebase_continue_empty(cont) -> bool:
-    """True when ``git rebase --continue`` failed because the pick is empty.
-
-    git's phrasings vary by version and land on either stream: "nothing to
-    commit", "The previous cherry pick commit is now empty", "no changes". A
-    fully-superseded resolution (e.g. the whole-file fast path taking the
-    rewriting side verbatim) produces exactly this — and without --skip the
-    rebase stays wedged mid-flight.
-
-    Deliberately does NOT match "rebase --skip": modern git's CONFLICT hint
-    text ("Resolve all conflicts manually ... or use git rebase --skip to
-    skip this commit") contains it, so matching the hint reads every
-    next-commit conflict as an empty pick and silently --skips a real commit
-    (multistep-rebase regression: step 2's conflict skipped b.py's change).
-    """
-    text = f"{getattr(cont, 'stdout', '') or ''}\n{getattr(cont, 'stderr', '') or ''}".lower()
-    # RR29-28: "no changes" alone is not empty-pick evidence — a
-    # real conflict's failure message can carry the phrase and the
-    # bare match silently --skipped a genuine pick (the docstring's
-    # own recorded regression shape). Require the phrase in the
-    # empty-pick CONTEXT: git's actual phrasing pairs it with nothing
-    # to stage/commit.
-    if "nothing to commit" in text or "is now empty" in text:
-        return True
-    return "no changes" in text and (
-        "nothing to" in text or "working tree" in text
-        or "nothing added" in text)
 
 
 # ---------------------------------------------------------------------------
@@ -7336,7 +7310,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 "plan_rescue_stash",
                 {"commit": stopped, "files": _dirty,
                  "ok": bool(_sr.ok)}, self.step)
-        cont = self.git.continue_rebase()
+        cont, _ = self.git.continue_rebase_seeded(
+            "capybase: rebase continuation (seeded)")
         state_counts: dict[str, int] = {}
         for s in plan.obligation_states.values():
             state_counts[s.value] = state_counts.get(s.value, 0) + 1
@@ -7939,7 +7914,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return "fall_through"
         for path in sorted(set(unmerged) | set(results)):
             self.git._run_ok(["add", path], what=f"rescue stage {path}")
-        cont = self.git.continue_rebase()
+        cont, _ = self.git.continue_rebase_seeded(
+            "capybase: rebase continuation (seeded)")
         if not cont.ok:
             # A non-zero continue is NOT always a failure: git commits the
             # transported commit and keeps going — a stop at the NEXT
@@ -9095,6 +9071,23 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     "gate_pass_cache_sibling_exempt",
                     {"path": path, "sha": _sha, "rescues": _rn},
                     step_index=self.step, path=path)
+            # TRIAL-R88 (php-0226): THE SIBLING CEILING — the
+            # exemption's "bounded by the wall" bound cost a 2,300s
+            # timeout (an eternal sibling flap looped the same-key
+            # rescue 3,593 times; this path never increments the
+            # content counter). Sibling flaps carry their OWN
+            # generous cap of 8, never the content counter.
+            _sib_counts = getattr(
+                self, "_gate_pass_sibling_rescue_counts", None)
+            if _sib_counts is None:
+                _sib_counts = self._gate_pass_sibling_rescue_counts = {}
+            _sn = _sib_counts.get(_rk, 0)
+            if sibling_only_failure and _sn >= 8:
+                self.journal.emit(
+                    "gate_pass_cache_sibling_cap",
+                    {"path": path, "sha": _sha, "sibling_rescues": _sn},
+                    step_index=self.step, path=path)
+                continue
             # whole_text bypasses the splice: the stash IS a full buffer
             try:
                 _val = self.verification.verify_file(
@@ -9110,6 +9103,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 continue
             if not sibling_only_failure:
                 _rescue_counts[_rk] = _rn + 1
+            else:
+                # TRIAL-R88: the sibling-only rescue counts toward its
+                # OWN ceiling (never the content cap — R83's law).
+                _sib_counts[_rk] = _sn + 1
             _unit = units[0].model_copy(update={
                 "marker_span": None, "unit_kind": "whole_file"})
             _cand = CandidateResolution(
@@ -11768,7 +11765,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     {"paths": _pre_cont_unmerged[:10]},
                     step_index=self.step,
                 )
-            cont = self.git.continue_rebase()
+            # TRIAL-R88 (prusaslicer-0389): continue_rebase_seeded —
+            # on the empty-MESSAGE failure (staged resolution + absent
+            # message file) the git layer seeds a synthetic message
+            # and retries; --skip is never taken (the staged changes
+            # ARE the resolution).
+            cont, _msg_seeded = self.git.continue_rebase_seeded(
+                "capybase: rebase continuation (seeded)")
+            if _msg_seeded:
+                self.journal.emit(
+                    "rebase_message_seeded",
+                    {"returncode": cont.returncode},
+                    step_index=self.step,
+                )
             self.journal.emit(
                 "step_continued",
                 {"returncode": cont.returncode,
