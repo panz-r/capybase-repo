@@ -14,6 +14,10 @@ forms around these):
 1. **delete_side** — one side deleted and the other is empty/base → take the
    surviving side (handles modify/delete).
 2. **identical_sides** — current and replayed normalized-equal → emit that side.
+2.1. **ws_equivalent_sides** (TRIAL-R85, nlohmann-0052 #s0) — the sides carry
+   the SAME token sequence with different layout (a rebot/reformat table in
+   compact vs expanded style); in languages where a newline is provably not a
+   semantic boundary, take current (the target tree's style). Zero model calls.
 3. **one_sided_change** — only one side diverged from base → take the changed
    side; the other conceded. Resolves a large fraction of real conflicts.
 4. **disjoint_edits** — both sides changed, but on NON-overlapping line ranges
@@ -77,7 +81,8 @@ from capybase.merge_intent import classify_side, direction
 from capybase.langs import is_c_family
 
 Rule = Literal[
-    "identical_sides", "one_sided_change", "disjoint_edits", "zealous_merge",
+    "identical_sides", "ws_equivalent_sides",
+    "one_sided_change", "disjoint_edits", "zealous_merge",
     "entity_disjoint", "token_disjoint", "delete_side",
     # Refactoring-aware composition (RefMerge): when entity_disjoint
     # DECLINED on overlap, but the overlap is entirely a clean rename-vs-body-
@@ -266,6 +271,64 @@ def _normalize_cpp_lint(text: str, lang: str | None = None) -> str:
         text = _CPP_ALT_TOKEN_RE.sub(
             lambda m: _CPP_ALT_TOKEN_MAP[m.group(1)], text)
     return " ".join(_LINT_TOKEN_RE.findall(text))
+
+
+#: TRIAL-R85 (nlohmann-0052 #s0): languages where a newline is provably
+#: NOT a semantic boundary (brace/semicolon families). The
+#: ws-equivalent-sides rule folds away ALL whitespace — newlines
+#: included — so it must never fire where a line break changes the
+#: program (the _INDENTATION_SEMANTIC set) or the rendering (prose/
+#: markdown: a paragraph break IS content). Unknown/None declines
+#: (no assumed syntax — the no-assumed-syntax principle).
+_WS_EQUIV_LANGUAGES = _lang_any_of(
+    "c", "cpp", "rust", "php", "go", "java", "javascript", "typescript",
+)
+
+#: Degenerate-fragment floor: a token-equal match under 8 tokens is a
+#: coincidence-prone splinter, not a reformat table (the live case
+#: carried ~1000 tokens per side).
+_WS_EQUIV_MIN_TOKENS = 8
+
+
+def _try_ws_equivalent_sides(
+        current: str, replayed: str, *, lang: "str | None") -> "str | None":
+    """TRIAL-R85 (nlohmann-0052 unit #s0): the reformat conflict.
+
+    The live shape: base EMPTY, current = the rebot ``yybm`` lexer
+    table in 55-line compact style, replayed = the SAME table in
+    155-line expanded style — identical tokens, different layout.
+    identical_sides declines (its ``_normalize`` preserves newline
+    boundaries — correctly, for Python); every union/mechanical rule
+    declines (no shared base to anchor on); the model path then
+    starves on the window (the unit's sides alone ate 4298t of the
+    8192t window; four draws truncated to ≤248 bytes) and the case
+    escalated with markers.
+
+    THE RULE: when both sides carry the SAME token sequence under
+    the lint tokenizer (all whitespace — newlines included — folded
+    away, C++ alternative tokens canonicalized) in a language where
+    a newline is provably not a semantic boundary, the sides are the
+    same program in two layouts: take CURRENT (the target tree's own
+    style — the merge result lives in the target). Macro
+    line-continuations are safe by construction: the tokenizer keeps
+    the backslash as a token, so a continuation and its joined form
+    normalize DIFFERENTLY and the rule declines. A wrong guess
+    cannot ship regardless — the module contract still runs every
+    resolution through the full validation pipeline.
+    """
+    if not lang or lang not in _WS_EQUIV_LANGUAGES:
+        return None
+    if not current.strip() or not replayed.strip():
+        return None
+    if current == replayed:
+        return None  # identical raws are identical_sides' territory
+    cur_t = _normalize_cpp_lint(current, lang)
+    rep_t = _normalize_cpp_lint(replayed, lang)
+    if cur_t != rep_t:
+        return None
+    if len(cur_t.split()) < _WS_EQUIV_MIN_TOKENS:
+        return None  # degenerate splinter
+    return current
 
 
 def _try_lint_vs_refactor(
@@ -507,6 +570,16 @@ def _resolve_structurally_core(
         # Prefer the non-empty side; if both empty, empty is the resolution.
         text = current if current.strip() else replayed
         return StructuralResolution(rule="identical_sides", text=text)
+
+    # Rule 2.1 (TRIAL-R85, nlohmann-0052 #s0): whitespace-token-
+    # equivalent sides — the same tokens in two layouts (a rebot
+    # table's compact vs expanded style). A pure side-pick (never a
+    # union), so the parent-asymmetry skip does not apply: a picked
+    # side cannot Frankenstein. Fires before every union/mechanical
+    # rule so the reformat class never costs a model call.
+    _wseq = _try_ws_equivalent_sides(current, replayed, lang=_lang)
+    if _wseq is not None:
+        return StructuralResolution(rule="ws_equivalent_sides", text=_wseq)
 
     # Rule 2.7: text additive union — non-code files (markdown/prose) whose
     # both sides overwhelmingly added content. CHANGELOG-class merges are

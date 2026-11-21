@@ -7756,6 +7756,10 @@ class BuildStateTracker:
         self.single_flight = single_flight
         self._inflight: dict[str, _InFlightBuild] = {}
         self._inflight_lock = _th.Lock()
+        # TRIAL-R85 (duckdb-0483): the FLAP LEDGER — the last verdict
+        # per (cmd, content) key, for contradiction detection. Advisory
+        # telemetry + a failure-message stamp; never a verdict.
+        self._flap_ledger: dict[str, bool] = {}
 
     # -- S28-168 single-flight registry ---------------------------------
 
@@ -7768,6 +7772,32 @@ class BuildStateTracker:
         import hashlib as _hl
         return _hl.sha1(
             f"{cmd}\x00{content or ''}".encode("utf-8", "replace")).hexdigest()[:16]
+
+    def flap_key(self, cmd: str, content: "str | None") -> "str | None":
+        """TRIAL-R85: the flap ledger's key — cmd + content hash,
+        UNCONDITIONAL (single_flight off must not silence flap
+        detection the way build_key's None return would)."""
+        if not cmd:
+            return None
+        import hashlib as _hl
+        return _hl.sha1(
+            f"{cmd}\x00{content or ''}".encode("utf-8", "replace")).hexdigest()[:16]
+
+    def note_build_outcome(self, key: "str | None", ok: bool) -> bool:
+        """TRIAL-R85 (duckdb-0483): record a verdict in the flap ledger.
+
+        Returns True when THIS outcome CONTRADICTS the previous one for
+        the same key: the same command over the same content flipping
+        verdicts is an environment flap (the live evidence: fail/pass
+        pairs on identical enum_util.cpp content within the same
+        second — 23:15:42, 23:15:48→49, 23:17:06→08), never a content
+        signal. Benign race: a concurrent overwrite at worst leaves a
+        flap undetected (the ledger is advisory, never a verdict)."""
+        if key is None:
+            return False
+        prev = self._flap_ledger.get(key)
+        self._flap_ledger[key] = bool(ok)
+        return prev is not None and prev != bool(ok)
 
     def build_acquire(self, key: str | None, wait_s: float):
         """Claim the right to run a build for ``key``.
@@ -10668,6 +10698,28 @@ class VerificationEngine:
                                 _probe_tail = _probe_tail[:300]
                                 if _probe_tail:
                                     _probe_extra["errors"] = _probe_tail
+                            # TRIAL-R85 (duckdb-0483): THE FLAP DETECTION.
+                            # The ledger remembers the last verdict for this
+                            # exact (command, content); a contradiction is an
+                            # environment flap — the live evidence was
+                            # fail/pass pairs on IDENTICAL enum_util.cpp
+                            # content within the same second. Abstains carry
+                            # no verdict and skip the ledger. A flap on a
+                            # FAILING build stamps the failure message (the
+                            # repair loop's model prompt and the blame
+                            # classifiers both read it) so nobody chases the
+                            # phantom error (0189's five-call burn, 0483's
+                            # three); a flap on a PASS needs no defense.
+                            _flap_key = (_bs.flap_key(build_cmd, whole)
+                                         if not _build_infra_abstain else None)
+                            _flapped = _bs.note_build_outcome(
+                                _flap_key, bool(syntax_ok))
+                            if _flapped and not syntax_ok:
+                                _probe_extra["flap"] = True
+                                msg = (f"{msg}"
+                                       " [gate flap: identical content passed "
+                                       "this build earlier this session — the "
+                                       "failure is environmental, not content]")
                             _bs.record_probe(
                                 build_cmd,
                                 _bs_time.monotonic() - _bs_t0,

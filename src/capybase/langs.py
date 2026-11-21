@@ -196,6 +196,9 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "combination_search": SafetyClass.HEURISTIC,
     "deterministic_symbol_injection": SafetyClass.HEURISTIC,
     "deterministic_block_dedup": SafetyClass.HEURISTIC,
+    # TRIAL-R85: the starvation pre-flight's skip-carrier (a gate's
+    # synthetic empty candidate — never verified content).
+    "starvation_preflight": SafetyClass.HEURISTIC,
     "deterministic_decl_signature_repair": SafetyClass.HEURISTIC,
     "deterministic_parameter_coherence": SafetyClass.HEURISTIC,
     # TRIAL-R57 IC-DECLDEF-MISMATCH: the both-dead signature-tail

@@ -110,6 +110,7 @@ ResolutionProvenance = Literal[
     "ordered_splice",
     "history_augmented_llm",
     "plain_llm",
+    "starvation_preflight",
     "micro_patch_repair",
     "llm_whole_file_region",
     "manual",
@@ -183,6 +184,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "ordered_splice",
     "history_augmented_llm",
     "plain_llm",
+    "starvation_preflight",
     "micro_patch_repair",
     "llm_whole_file_region",
     "manual",
@@ -277,6 +279,10 @@ PROVENANCE_LABELS: dict[str, str] = {
     "exact_history_reuse": "exact history reuse",
     "history_augmented_llm": "history-augmented LLM",
     "plain_llm": "LLM",
+    # TRIAL-R85 (nlohmann-0052 #s0): the starvation pre-flight's
+    # synthetic skip-carrier (no model call — the draw was skipped
+    # because the fixed prompt content exceeded half the window).
+    "starvation_preflight": "starvation pre-flight (draw skipped)",
     "micro_patch_repair": "LLM micro-patch (build-error window)",
     "llm_whole_file_region": (
         "LLM whole-file region round (S31F-2: repair-against-base, "
@@ -314,6 +320,11 @@ DETERMINISTIC_PROVENANCES: frozenset[str] = frozenset(
 ) | frozenset({
     "exact_history_reuse", "combination_search", "test_gated_side",
     "block_capture", "ordered_splice",
+    # TRIAL-R85: the starvation pre-flight's skip-carrier — pure
+    # arithmetic (fixed content vs window), no model involvement; its
+    # empty text is never accepted as content, so the deterministic
+    # class is cosmetic bookkeeping, honestly machinery.
+    "starvation_preflight",
 })
 
 

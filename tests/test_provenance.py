@@ -106,6 +106,8 @@ def test_provenance_values_match_spec():
         "ordered_splice",
         "history_augmented_llm",
         "plain_llm",
+        # TRIAL-R85: the starvation pre-flight's skip-carrier.
+        "starvation_preflight",
         "micro_patch_repair",
         "llm_whole_file_region",
         "manual",

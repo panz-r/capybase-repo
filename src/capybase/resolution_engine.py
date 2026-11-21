@@ -1031,6 +1031,21 @@ def _sub_unit_function_context(unit: ConflictUnit) -> str:
 #: near_miss_used journal event (marker-in-prompt: one source of truth).
 _NM_MARKER = "### deterministic draft (validation REJECTED"
 
+#: TRIAL-R85 (nlohmann-0052 #s0): THE STARVATION PRE-FLIGHT — default ON
+#: (the zero-flags doctrine; env kill switch). When the prompt's own
+#: budget telemetry reports the FIXED content (sides + contract +
+#: skeleton) eating over half the context window, the completion ask
+#: cannot fit the unit's own answer on a prefill-billing endpoint
+#: (the live evidence: four draws truncated to <=248 bytes, 248 -> 0
+#: -> 0 -> 0, on a unit whose sides alone were 4298t of an 8192t
+#: window). The model call is skipped; the synthetic candidate
+#: carries the trims (the evidence the orchestrator journals) and
+#: rides the existing empty-resolution path — retries re-enter the
+#: pre-flight for free (no call) until the honest exhaustion path
+#: escalates.
+_STARVATION_PREFLIGHT = (
+    os.environ.get("CAPYBASE_STARVATION_PREFLIGHT", "1") != "0")
+
 
 def _near_miss_stash(unit: ConflictUnit) -> dict | None:
     """The validation-rejected deterministic draft stashed on this unit.
@@ -1718,6 +1733,14 @@ def _fit_to_budget(
     available_for_augmentation = (
         budget.available - overhead - essential - _skeleton_tokens)
 
+    # TRIAL-R85 (nlohmann-0052 #s0): the drop-all entry below now
+    # ALWAYS appends (a no-augmentation unit starves identically) and
+    # carries the MACHINE-READABLE starvation verdict — the fixed
+    # content (sides + contract + skeleton) alone eating over half
+    # the window means the completion ask cannot fit the unit's own
+    # answer on a prefill-billing endpoint; the pre-flight at
+    # _propose_impl reads this and skips the model draw (four live
+    # draws truncated to <=248 bytes before it existed).
     # If the essential content alone blows the window, drop ALL augmentations
     # and flag it. The sides still go (protect-the-conflict policy). The
     # skeleton block (global entity names) is preserved even here — it is the
@@ -1727,18 +1750,34 @@ def _fit_to_budget(
         # RR40-06: the drop flag covers EVERY augmentation section —
         # history/obligations/commit_intent/near-miss rode the
         # all-drop silently, with no trim telemetry for any of them.
-        if (structural_anchor or siblings_block or deps or few_shot
-                or primary_text or history or obligations
-                or commit_intent or near_miss_block):
-            trims.append({
-                "section": "all_augmentations",
-                "detail": (
-                    f"essential content ({essential}t) + overhead ({overhead}t)"
-                    f" + skeleton ({_skeleton_tokens}t) already meets/exceeds "
-                    f"window {budget.total}t; dropped all augmentation "
-                    f"sections (sides + skeleton protected)"
-                ),
-            })
+        _fixed = essential + overhead + _skeleton_tokens
+        _had_aug = bool(
+            structural_anchor or siblings_block or deps or few_shot
+            or primary_text or history or obligations
+            or commit_intent or near_miss_block)
+        # TRIAL-R85 (nlohmann-0052 #s0): the starvation verdict keys on
+        # the SIDES (essential — the model's read AND echo burden) on a
+        # REAL window (>= 1024t). A harness micro-window smaller than
+        # the contract boilerplate (the factoring pin's 300t vs 623t
+        # overhead) fires this branch on OVERHEAD, not sides: not
+        # starvation, degenerate config — the draw ships per the
+        # protect-the-conflict policy.
+        _starved = (budget.total >= 1024
+                    and essential > budget.total // 2)
+        trims.append({
+            "section": "all_augmentations",
+            "detail": (
+                f"essential content ({essential}t) + overhead ({overhead}t)"
+                f" + skeleton ({_skeleton_tokens}t) already meets/exceeds "
+                f"window {budget.total}t; "
+                + ("dropped all augmentation sections"
+                   if _had_aug else "no augmentation sections to drop")
+                + " (sides + skeleton protected)"
+            ),
+            "starved": _starved,
+            "fixed_tokens": _fixed,
+            "window_tokens": budget.total,
+        })
         return "", "", "", "", "", "", "", "", "", trims, _skeleton_block
 
     # Sprint-20 S20.9: compaction BEFORE the drop cascade. When the
@@ -5451,6 +5490,34 @@ class ResolutionEngine:
             failures=failures, prev_candidate=prev_candidate,
             attempt=attempt, shatter=shatter,
         )
+        # TRIAL-R85 (nlohmann-0052 #s0): THE STARVATION PRE-FLIGHT. The
+        # budget telemetry stamped "starved" on this prompt — the fixed
+        # content alone eats over half the window, so the completion
+        # cannot fit the unit's own answer. Skip the model call: the
+        # synthetic candidate carries the trims (the orchestrator
+        # journals them off the candidate) and rides the existing
+        # empty-resolution path; retries re-enter here for free until
+        # the honest exhaustion path escalates. Kill switch:
+        # CAPYBASE_STARVATION_PREFLIGHT=0.
+        if _STARVATION_PREFLIGHT and any(
+                isinstance(t, dict) and t.get("starved")
+                for t in (prompt_trims or [])):
+            return [CandidateResolution(
+                candidate_id=(unit.unit_id or "unit") + ":starved",
+                unit_id=unit.unit_id,
+                model_name="preflight",
+                prompt_version=prompt_version,
+                provenance="starvation_preflight",
+                resolved_text="",
+                finish_reason="starved",
+                failure_kind="empty",
+                prompt_trims=list(prompt_trims or []),
+                explanation=(
+                    "starvation pre-flight: the unit's fixed prompt content "
+                    "(sides + contract + skeleton) exceeds half the context "
+                    "window — the completion cannot fit its own answer; the "
+                    "model draw is skipped (TRIAL-R85)"),
+            )]
         # Prompt-size diagnostic (oversized-splitting Problem 3): surface the
         # actual byte/token cost of the prompt the model receives, so the eval
         # can tell whether a rejected-by-guard case would have fit the window
