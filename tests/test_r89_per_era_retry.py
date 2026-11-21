@@ -35,8 +35,11 @@ def test_the_retry_exists_and_is_scoped():
     assert 'pre_merge_baseline=False' in _SRC
     i = _SRC.index("per_era_rematerialize")
     seg = _SRC[i - 2000:i + 2000]
-    assert '"baseline") == "pre_merge"' in seg
-    assert "crate_source is not None" in seg
+    # TRIAL-R92: the retry became ONE closure serving both classifier
+    # branches — the gate reads != pre_merge now (decline) instead of
+    # == pre_merge (attempt)
+    assert '"baseline") != "pre_merge"' in seg
+    assert "crate_source is None" in seg
 
 
 def test_the_leak_is_stamped_never_silent():
@@ -50,8 +53,8 @@ def test_a_failed_retry_never_loops():
     """The guard: per_era_retry_failed on the probe dict blocks the
     branch on repeat runs (the INFRA row stands without re-grinding
     the rebuild)."""
-    assert _SRC.count('_cached_probe["per_era_retry_failed"] = True') >= 2
-    assert 'not _cached_probe.get("per_era_retry_failed")' in _SRC
+    assert _SRC.count('["per_era_retry_failed"] = True') >= 3
+    assert 'cached_probe.get("per_era_retry_failed")' in _SRC
 
 
 def test_the_infra_row_still_stands_when_the_retry_fails():

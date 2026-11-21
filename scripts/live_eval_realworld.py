@@ -5713,6 +5713,50 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 {"site": site, "duration_s": round(time.time() - _t0, 1)})
             return out
 
+        # TRIAL-R89 (tree_unbuildable) / TRIAL-R92 (era-header): the
+        # per-era retry as ONE closure — rebuild the case's tree on the
+        # MERGE-TREE baseline (the human merge's own tree, buildable by
+        # construction, its fixups in it) and re-probe fresh. Returns
+        # the FRESH probe dict when the rebuild ran, else None (a
+        # failed retry latches per_era_retry_failed on the input —
+        # repeat runs never re-grind). Gated on the pre_merge baseline
+        # (retrying an unarmed case's merge baseline with itself is a
+        # no-op) and a crate source. The provenance leak is stamped by
+        # the CALLER on success — never silent.
+        def _per_era_retry(cached_probe):
+            if (cached_probe.get("per_era_retry_failed")
+                    or crate_source is None
+                    or (_MATERIALIZATION_DIAG.get(case.id) or {}).get(
+                        "baseline") != "pre_merge"):
+                return None
+            import shutil as _sh_retry
+            _t0_retry = time.time()
+            _rebuilt = False
+            try:
+                _sh_retry.rmtree(repo, ignore_errors=True)
+                _materialize_conflict(
+                    case, repo, crate_source=crate_source,
+                    pre_merge_baseline=False)
+                _rebuilt = True
+            except Exception:
+                _rebuilt = False
+            _harness_builds.append({
+                "site": "per_era_rematerialize",
+                "duration_s": round(time.time() - _t0_retry, 1),
+                "outcome": "rebuilt" if _rebuilt else "failed"})
+            if not _rebuilt:
+                cached_probe["per_era_retry_failed"] = True
+                return None
+            _phase_stamp(case.id, "toolchain_probe")
+            _rp = _timed_harness_build(
+                "toolchain_probe", _toolchain_era_probe,
+                repo, case, has_crate=crate_source is not None)
+            _harness_builds[-1]["outcome"] = (
+                "dead" if (_rp or {}).get("toolchain_dead")
+                else ("unbuildable" if (_rp or {}).get(
+                    "tree_unbuildable") else "pass"))
+            return _rp
+
         # S28-268: the era signature memo — when run N recorded that this
         # case's terminal gate failures were a symbol-subset of the
         # probe's side failures (the era errors known before the first
@@ -5750,59 +5794,26 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             # TRIAL-R89 (duckdb-0194's commission; R79's registered
             # toolchain-probe-failure -> merge-baseline retry): the
             # leak-free pre-merge baseline's era-mix killed the tree
-            # (the V1_4_5 pocket: 413 both-changed overlays; five
-            # members, 330 duckdb draws left). Retry ONCE with the
-            # MERGE-TREE baseline — the human merge's actual tree,
-            # buildable by construction (its fixups are in it). The
-            # provenance leak (post-merge sibling content visible to
-            # the resolver) is STAMPED in the materialization diag —
-            # never silent, and strictly better than an INFRA row
-            # that consults no one.
-            if (not _cached_probe.get("per_era_retry_failed")
-                    and crate_source is not None
-                    and (_MATERIALIZATION_DIAG.get(case.id) or {}).get(
-                        "baseline") == "pre_merge"):
-                import shutil as _sh_retry
-                _t0_retry = time.time()
-                _rebuilt = False
-                try:
-                    _sh_retry.rmtree(repo, ignore_errors=True)
-                    _materialize_conflict(
-                        case, repo, crate_source=crate_source,
-                        pre_merge_baseline=False)
-                    _rebuilt = True
-                except Exception:
-                    _rebuilt = False
-                _harness_builds.append({
-                    "site": "per_era_rematerialize",
-                    "duration_s": round(time.time() - _t0_retry, 1),
-                    "outcome": "rebuilt" if _rebuilt else "failed"})
-                if _rebuilt:
-                    _phase_stamp(case.id, "toolchain_probe")
-                    _rp = _timed_harness_build(
-                        "toolchain_probe", _toolchain_era_probe,
-                        repo, case,
-                        has_crate=crate_source is not None)
-                    _harness_builds[-1]["outcome"] = (
-                        "dead" if (_rp or {}).get("toolchain_dead")
-                        else ("unbuildable" if (_rp or {}).get(
-                            "tree_unbuildable") else "pass"))
-                    if not ((_rp or {}).get("toolchain_dead")
-                            or (_rp or {}).get("tree_unbuildable")):
-                        _MATERIALIZATION_DIAG.setdefault(
-                            case.id, {}).update({
-                                "per_era_retry": "merge_baseline",
-                                "baseline": "merge(per_era_retry)"})
-                        _cached_probe = _rp
-                        _TOOLCHAIN_PROBE_CACHE[case.id] = _rp
-                        print(f"  [per-era retry] {case.id}: merge-baseline"
-                              f" tree builds — case proceeds (leak stamped"
-                              f" in materialization)", flush=True)
-                    else:
-                        _cached_probe["per_era_retry_failed"] = True
-                        _TOOLCHAIN_PROBE_CACHE[case.id] = _cached_probe
-                else:
-                    _cached_probe["per_era_retry_failed"] = True
+            # (the V1_4_5 pocket: 413 both-changed overlays). The
+            # retry closure rebuilds on the MERGE-TREE baseline; the
+            # leak is stamped in the diag — never silent, strictly
+            # better than an INFRA row that consults no one.
+            _rp = _per_era_retry(_cached_probe)
+            if _rp is not None and not (
+                    _rp.get("toolchain_dead")
+                    or _rp.get("tree_unbuildable")):
+                _MATERIALIZATION_DIAG.setdefault(
+                    case.id, {}).update({
+                        "per_era_retry": "merge_baseline",
+                        "baseline": "merge(per_era_retry)"})
+                _cached_probe = _rp
+                _TOOLCHAIN_PROBE_CACHE[case.id] = _rp
+                print(f"  [per-era retry] {case.id}: merge-baseline"
+                      f" tree builds — case proceeds (leak stamped"
+                      f" in materialization)", flush=True)
+            elif _rp is not None:
+                _cached_probe["per_era_retry_failed"] = True
+                _TOOLCHAIN_PROBE_CACHE[case.id] = _cached_probe
         if _cached_probe is not None and _cached_probe.get(
                 "tree_unbuildable"):
             # R50-EXPERIMENT IC-A: the oracle-dead row — infra-class,
@@ -5823,23 +5834,52 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             if _ERA_PRESCREEN:
                 _screen = _era_header_screen(repo, case, _cached_probe)
                 if _screen and _screen.get("era_header_dead"):
-                    res.harness_builds = _harness_builds or None
-                    res.toolchain_probe = {
-                        **(_cached_probe or {}), "era_header_screen": _screen}
-                    # S28-312/316: store HERE — the scoring-tail writer's
-                    # toolchain_probe precondition excludes the duckdb GU
-                    # family (no toolchain_probe), so the memo never cached
-                    # the rows it was built for. The read path at the top of
-                    # the pre-screen expects exactly this entry shape.
-                    try:
-                        _era_memo_store(case.id, {
-                            "spec_sha": _era_spec_sha(case),
-                            "flags_fp": _ERA_FLAGS_FINGERPRINT,
-                            "screen": _screen,
-                        })
-                    except Exception:  # noqa: BLE001 — cache is best-effort
-                        pass
-                    return _mark_era_header_dead(res, _screen, t0)
+                    # TRIAL-R92 (duckdb-0207): the SAME root cause as the
+                    # V1_4_5 pocket caught by a different classifier —
+                    # the oracle repeats an API the tree's compiler
+                    # rejects. The per-era retry gets this branch too:
+                    # rebuild on the merge baseline (the human merge
+                    # compiled against these APIs by construction) and
+                    # RE-SCREEN. Cleared → the case proceeds (leak
+                    # stamped); still dead → the honest mark stands.
+                    _still_dead = True
+                    _rp = _per_era_retry(_cached_probe)
+                    if _rp is not None:
+                        _rescreen = _era_header_screen(repo, case, _rp)
+                        if not (_rescreen or {}).get("era_header_dead"):
+                            _still_dead = False
+                            _MATERIALIZATION_DIAG.setdefault(
+                                case.id, {}).update({
+                                    "per_era_retry": "merge_baseline",
+                                    "baseline": "merge(per_era_retry)"})
+                            _cached_probe = _rp
+                            _TOOLCHAIN_PROBE_CACHE[case.id] = _rp
+                            print(f"  [per-era retry] {case.id}: merge-"
+                                  f"baseline tree clears the era-header "
+                                  f"screen — case proceeds (leak stamped)",
+                                  flush=True)
+                    if _still_dead:
+                        if _rp is not None:
+                            _cached_probe["per_era_retry_failed"] = True
+                            _TOOLCHAIN_PROBE_CACHE[case.id] = _cached_probe
+                        res.harness_builds = _harness_builds or None
+                        res.toolchain_probe = {
+                            **(_cached_probe or {}),
+                            "era_header_screen": _screen}
+                        # S28-312/316: store HERE — the scoring-tail writer's
+                        # toolchain_probe precondition excludes the duckdb GU
+                        # family (no toolchain_probe), so the memo never cached
+                        # the rows it was built for. The read path at the top of
+                        # the pre-screen expects exactly this entry shape.
+                        try:
+                            _era_memo_store(case.id, {
+                                "spec_sha": _era_spec_sha(case),
+                                "flags_fp": _ERA_FLAGS_FINGERPRINT,
+                                "screen": _screen,
+                            })
+                        except Exception:  # noqa: BLE001 — cache is best-effort
+                            pass
+                        return _mark_era_header_dead(res, _screen, t0)
         cfg = _config_for(case, has_crate=crate_source is not None)
         if _RELAXED_FLOOR:
             cfg.future.enable_floor_relaxed_band = True
