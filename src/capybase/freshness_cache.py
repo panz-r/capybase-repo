@@ -1,6 +1,10 @@
 """M10-8 (S29-355's registration): CACHE REPEATED EXPENSIVE
 FACTS, keyed by their real freshness fingerprints.
 
+RR51-09 — STATUS: the module's original consumer (M10-6's re-ask
+digest cache) was RETIRED (RR38-71, below); no consumer in
+production today. The law and counters are kept for the next one.
+
 v1's honest scope: the registration names "the analyses
 currently recomputed during rerouting" — M10-6's re-ask path
 recomputes the per-unit obligation/evidence digests on every

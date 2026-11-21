@@ -36,10 +36,11 @@ from capybase.config import Config, ModelConfig
 from capybase.orchestrator import Orchestrator
 from pydantic import ValidationError
 
-# Where `capybase calibrate` writes the profile when no explicit --profile
-# path is given. This is an OUTPUT path only — profiles are never loaded from
-# here; provider configs (<config_dir>/providers/<name>.json) are the
-# canonical profile source.
+# RR51-09: a retired repo-local write default, now help-text-only — the
+# unset-path behavior writes the config-dir artifact (cli.py's "no
+# repo-local ambient default"); provider configs are the canonical
+# profile source. The constant documents the OLD spelling for
+# --profile's help and has no production consumer.
 DEFAULT_PROFILE_PATH = ".rebase-agent/memory/model_profile.json"
 
 

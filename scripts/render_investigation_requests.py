@@ -31,7 +31,7 @@ sys.path.insert(0, str(_REPO_ROOT))
 sys.path.insert(0, str(_REPO_ROOT / "tests"))
 
 TESTDATA = _REPO_ROOT / "extracted-testdata" / "realworld"
-SCRATCH = Path("/tmp/wire-exhibits")
+SCRATCH = Path("/var/tmp/wire-exhibits")  # RR51-10: /tmp is RAM
 
 
 class _NS:

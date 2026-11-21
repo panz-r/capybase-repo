@@ -587,8 +587,10 @@ class ResolveContextBuilder:
         # builder has no journal access, so this is the seam for surfacing it.
         self.last_retrieval_error: str = ""
         # S28-138 Fix B: the replaying commit's non-conflicting hunks for the
-        # conflict's file (its actual edit content, the intent signal). Off by
-        # default; the A/B env gate flips it. Cached per (oid, path) — the
+        # conflict's file (its actual edit content, the intent signal).
+        # Hardwired on in production (orchestrator constructs with
+        # commit_intent_enabled=True; RR51-09: no env gate exists).
+        # Cached per (oid, path) — the
         # sides are iteration-invariant, so the diff is fetched once.
         self.commit_intent_enabled = commit_intent_enabled
         self.investigator = investigator

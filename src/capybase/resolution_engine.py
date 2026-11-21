@@ -8,7 +8,7 @@ versions can be compared in offline eval and recorded in training data.
 Prompt versions::
 
     resolve_text_block.v6   — initial resolution request
-    cegis_retry.v1          — retry with concrete validator feedback
+    cegis_retry.v6          — retry with concrete validator feedback
 """
 
 from __future__ import annotations

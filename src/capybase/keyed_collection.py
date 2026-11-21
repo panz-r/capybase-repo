@@ -2,7 +2,7 @@
 
 ONE lifecycle implementation for the five collection primitives
 (import union, named fields, keyed items, attributes, manifest
-arrays). Each primitive currently repeats: hash the preimage, filter
+arrays). Each primitive once repeated: hash the preimage, filter
 obligations, check idempotency, try the edit, validate locally, hash
 the output, build the certificate. This engine implements that
 lifecycle ONCE; the language-specific codec supplies only:
@@ -16,9 +16,8 @@ The engine enforces the EditTransaction's universal rules (source-hash
 CAS, bounds, no overlap) via :mod:`capybase.deterministic_model` and
 produces the uniform certificate.
 
-Ports run in SHADOW MODE first: the existing primitive stays
-authoritative; the engine's result is compared and divergences
-recorded before any switch.
+The ports SWITCHED (RR51-09): all five primitives ride the engine
+directly; shadow_compare remains the divergence archaeology.
 """
 
 from __future__ import annotations

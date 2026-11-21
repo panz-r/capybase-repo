@@ -294,8 +294,9 @@ def _histogram_diff(a: list, b: list) -> list[tuple[int, int]]:
     longest-increasing-subsequence on b-indices (each a-position's
     b-candidates emitted in descending order — the anchoring emerges
     from that emission order, not from any rarity computation; see the
-    RR15-15 comment below), then refines the gaps between anchors with
-    an LCS pass. See the module docstring.
+    RR15-15 comment below). There is NO gap-refinement step
+    (RR57-68 deleted it) — the LIS anchors are the answer. See the
+    module docstring. (RR51-07.)
     """
     if not a or not b:
         return []

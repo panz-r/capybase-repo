@@ -17,7 +17,7 @@ from capybase.verification import _braces_balanced
 def _fragment_share(original_text, side_text):
     """M12-5c: the span-None fragment check — the share of the file's
     undisputed scaffold a whole-file-shaped side text must carry
-    (>= 0.80 to seat — S30-243's windowed calibration; None =
+    (>= 0.70 to seat — S30-244b lowered it at every seat; None =
     unjudgeable, allowed). One implementation
     behind every admission seat."""
     try:

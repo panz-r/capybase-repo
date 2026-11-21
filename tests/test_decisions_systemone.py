@@ -149,7 +149,8 @@ def test_describe_carries_decisions_readiness(tmp_path):
     cfg = load_provider_file(_write_provider(tmp_path, PROVIDER_BODY))
     line = cfg.describe()
     assert "decisions=decision@http://decision-host:8080/v1" in line
-    assert "off until wired" in line
+    # RR51-05: the seats are wired — the operator string says so
+    assert "(decisions: wired)" in line
     body = {k: v for k, v in PROVIDER_BODY.items() if k != "systemone"}
     assert "decisions" not in load_provider_file(
         _write_provider(tmp_path, body)).describe()

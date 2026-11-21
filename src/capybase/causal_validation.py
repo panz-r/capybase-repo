@@ -159,9 +159,11 @@ def normalize_path(path: str | None, roots: tuple[str, ...] = ()) -> str | None:
     equal; LEXICALLY RESOLVES ``.``/``..`` segments (P52: cmake build
     mirrors emit ``build/src/../../..`` chains that refer to the
     source file — after the root strip the chain collapses to the
-    canonical repo-relative form); masks /tmp scratch paths as <tmp> —
+    canonical repo-relative form); masks temp scratch paths as <tmp> —
     AFTER the root strip, because candidate worktrees themselves live
-    under /tmp and must normalize to repo-relative, not to <tmp>. A
+    under the worktree root (TMPDIR-honored — /tmp or /var/tmp under
+    redirected runs, the AGENTS.md law; RR51-09) and must normalize to
+    repo-relative, not to <tmp>. A
     path that escapes every known root keeps its leading ``..``
     segments (visible and conservative: it will not match a canonical
     source path).

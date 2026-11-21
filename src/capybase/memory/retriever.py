@@ -641,7 +641,8 @@ def _example_key_str(ex: HistoricalExample, *, model: str = "") -> str:
     cached vector (keyed by this string) round-trips across process restarts.
     Kept here (rather than delegating) to avoid importing vector_index at module
     top — it lazily imports numpy/sqlite_vec; the retriever calls this only on
-    the cache path. The JSON form is identical: compact, ensure_ascii=False.
+    the cache path. The JSON form is identical: compact, ensure_ascii=True (RR51-05:
+    the round-trip law the docstring itself states).
     """
     import json
 

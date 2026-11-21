@@ -2,7 +2,8 @@
 defines.
 
 ``map_versions`` — given two trees and the changed paths, produce the
-source→target correspondence and the classified MappedChanges. Pure:
+source→target correspondence (``mapped_changes`` is always empty here;
+the classification is ``map_patch``'s job — RR51-07). Pure:
 reads blobs through GitBackend, mutates nothing.
 
 ``map_patch`` — join an already-parsed patch (ChangeGroups) with an

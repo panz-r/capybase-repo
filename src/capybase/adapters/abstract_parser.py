@@ -2493,10 +2493,10 @@ def _close_a_unit(
     ``close_brace_idx`` is the byte index of the ``}`` that closed this unit's
     scope (or ``len(src)`` at EOF for an unclosed/malformed unit). The body is
     sliced from the declaration start through that brace — precise, no
-    re-walk needed. Container-only units (impl/mod/namespace) are NOT emitted
-    as entities; their children pass through to the enclosing scope (mirroring
-    tree-sitter, where ``impl_item`` has no entity kind — only its body list is
-    enumerated). Child attachment is by brace-depth containment: a unit is a
+    re-walk needed. Container-only units (impl/mod/namespace) ARE emitted into the
+    tree as DISTINCT SCOPES (``is_container_scope=True``, children grouped —
+    RR51-07); they are not themselves enumerated as entities (consumers skip
+    container scopes when flattening). Child attachment is by brace-depth containment: a unit is a
     child of the deepest still-open frame opened at a shallower brace depth.
     """
     end_byte = close_brace_idx + 1 if close_brace_idx < len(src) else len(src)
@@ -2521,7 +2521,6 @@ def _close_a_unit(
 
     children = list(unit.children)
 
-    # Container-only units are not emitted as entities: hand their children to
     # Container-only units (impl/mod/namespace) are emitted into the tree as a
     # DISTINCT SCOPE (is_container_scope=True) so their children stay grouped —
     # ``fn make`` in ``impl A`` must not collide with ``fn make`` in ``impl B``.

@@ -29,13 +29,6 @@ from capybase.patch_map.residual import RESIDUAL_REASONS
 from capybase.union_text import file_lines
 from capybase.patch_map.transport import TransportPlan
 
-#: The change kinds that keep the whole-commit path: UNSUPPORTED, and
-#: BLOCKED reasons that say the REGION is not precise enough to place
-#: (one-sided boundary, spans overlap). The accounting counts them
-#: together — either blocks partial transport.
-_BLOCKING_KINDS = frozenset({EligibilityKind.UNSUPPORTED})
-
-
 @dataclass(frozen=True)
 class PartialAccounting:
     """The 12/3/5 view of one plan (the draft's obligation shape)."""

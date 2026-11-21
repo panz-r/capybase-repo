@@ -273,7 +273,9 @@ class run_lock_guard:
                 f"that process is really gone.")
         # RR20-11: atomic create-or-fail — the pre-check above is
         # only the fast refusal path; the ACQUISITION is exclusive by
-        # construction (os.link), so a simultaneous entrant that also
+        # construction (O_CREAT|O_EXCL, the POSIX-atomic create —
+        # RR23-03; RR51-07: the os.link era is two mechanisms old), so a
+        # simultaneous entrant that also
         # saw no live lock cannot clobber the winner's beacon. A loss
         # to a live run raises the same refusal as the fast path.
         if not _acquire_lock_file(self.repo):

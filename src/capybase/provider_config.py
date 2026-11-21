@@ -155,10 +155,12 @@ class ProviderConfig:
                 f"embeddings={self.embeddings_model}@{self.embeddings_base_url}"
             )
         if self.systemone_base_url:
-            # "off" until M15-2+ wires question seats; configured ≠ required.
+            # RR51-05: the decisions seats are WIRED and live (the
+            # M15-2+ landing; R88's sessions consume them) — the operator
+            # string says so now.
             bits.append(
                 f"decisions={self.systemone_model}@{self.systemone_base_url} "
-                "(readiness: off until wired)"
+                "(decisions: wired)"
             )
         return " ".join(bits)
 

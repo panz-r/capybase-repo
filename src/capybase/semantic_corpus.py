@@ -5,8 +5,9 @@ acceptable resolution): a growing benchmark of ACTUAL Capybase
 failure modes, replayable against every future version of the
 system.
 
-THE LAYOUT (the module note's): a root directory (the default
-is /var/tmp/capybase-semantic-corpus), one directory per case
+THE LAYOUT (the module note's): a root directory (no default
+ships — root is a required argument; RR51-09: the default constant
+died in 95b5c7d2's purge), one directory per case
 —
 
     <root>/<case_id>/
@@ -46,8 +47,6 @@ from pathlib import Path
 
 from capybase.counterexample import Counterexample
 from capybase.adapters.lsp import _run_bounded  # RR58-21
-
-#: the default corpus root (the module note's path)
 
 _CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 

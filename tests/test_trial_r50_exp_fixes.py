@@ -208,8 +208,11 @@ class TestOracleDeadRow:
         src = (REPO / "scripts" / "live_eval_realworld.py").read_text()
         # the classifier record, the probe return field, BOTH runner
         # branches (the pre-materialization cache skip + the post-probe
-        # branch), and the census outcome — six seats, all present
-        assert src.count('"tree_unbuildable"') == 6
+        # branch), and the census outcome — six seats, all present.
+        # TRIAL-R89: the per-era retry's branch adds three more reads
+        # (the retry's own probe-outcome census + post-retry re-check)
+        # — nine seats.
+        assert src.count('"tree_unbuildable"') == 9
         assert '_mark_tree_unbuildable(res, _cached_probe, t0)' in src
         # the classifier's record rides beside era_dead
         assert '"tree_unbuildable"' in src.split("rec[\"class\"] = "

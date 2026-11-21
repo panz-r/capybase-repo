@@ -55,9 +55,10 @@ def test_startup_sweep_covers_the_relocated_worktree_root(
     found_default = h._stale_worktree_dirs()
     assert len(found_default) == len(set(found_default))
     monkeypatch.setenv("CAPYBASE_WORKTREE_DIR", "")
-    assert worktree_root() == "/tmp"
+    # RR51-10: the default moved off the tmpfs (the /tmp-is-RAM law)
+    assert worktree_root() == "/var/tmp/capy-rw"
     monkeypatch.delenv("CAPYBASE_WORKTREE_DIR")
-    assert worktree_root() == "/tmp"
+    assert worktree_root() == "/var/tmp/capy-rw"
     # one spelling: every harness seat reads the root through the helper
     assert 'os.environ.get("CAPYBASE_WORKTREE_DIR"' not in _HARNESS.read_text()
 

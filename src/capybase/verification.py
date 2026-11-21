@@ -191,7 +191,8 @@ class ValidationConfig:
     # graduated; this bridge target defaults False and is populated from the
     # twin by from_dict, so an unbridged construction reads OFF). A
     # parse-failed C/C++ buffer retires its first full-build window without
-    # the 300s compile. NOTE: a field that exists only on config.py's
+    # the (retired 300s-cap) full build — builds run UNBOUNDED, S30-240.
+    # NOTE: a field that exists only on config.py's
     # pydantic twin is silently dropped by from_dict
     # (tests/test_validation_bridge_parity_s28.py guards the set).
     enable_syntax_preflight: bool = False
@@ -6216,7 +6217,8 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
     ``_compile_ccs`` (``gcc``/``g++ -fsyntax-only``).
 
     C/C++-only (``c``/``cpp``/``c++``); no-op (passes) for other languages.
-    Skips header files (never compiled standalone) and when the compiler is
+    Attempts header files too (include paths resolved — the old unconditional
+    skip is retired, RR51-07); skips only when the compiler is
     absent or the marker span is unknown. Defer to Phase B when braces are
     unbalanced. Semantic errors (undeclared identifiers, type mismatches) are
     filtered via ``_is_ccs_resolution_error`` and deferred to the whole-file
@@ -10960,9 +10962,10 @@ class VerificationEngine:
                         _cc_syntax_tool = cc
                         _cc_syntax_ms = int(
                             (_ev_time.perf_counter() - _ev_t0) * 1000)
-                    # Standalone gcc runs in /tmp with no -I flags, so it cannot
-                    # resolve project-internal headers (#include "json.h",
-                    # "server.h"). A missing-header fatal error is an artifact
+                    # Standalone gcc runs with the resolved -I paths
+                    # (repo root + conflict dir — the sibling-include
+                    # cure four lines up; RR51-07: the no-flags premise
+                    # retired). A missing-header fatal error is an artifact
                     # of compiling the fragment out of translation-unit context,
                     # NOT a parse defect — the same principle the per-unit
                     # CcsSyntaxValidator applies via _CCS_SEMANTIC_PATTERNS.
@@ -12366,7 +12369,8 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
       structure: a ``#[cfg(test)] mod tests`` in the crate-root file is just
       ``tests::``, not ``<stem>::tests::``, so a ``<stem>::`` filter silently
       filters out every test and exits 0). Since shadow tests are an advisory
-      sanity check (warning severity, never hard-reject), running the full
+      BLOCKING oracle (severity="error" legs, RR39-03; the advisory prose was the
+      dead aspiration — RR51-07), running the full
       suite is the correct, robust choice — a regression anywhere is worth
       surfacing before continuing a rebase. Returns ``None`` only when the repo
       has no ``Cargo.toml`` (not a cargo project → no cargo tests).

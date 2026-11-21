@@ -291,7 +291,15 @@ def cleanup_orphan_worktrees() -> int:
     blob = "\n".join(live_cmdlines)
     now = time.time()
     removed = 0
-    for wt in Path("/tmp").glob("capy-scen-*"):
+    # RR51-10: both eras' roots (TMPDIR-honoring runs plant /var/tmp;
+    # the /tmp-only glob was the TRIAL-R39 gap's twin)
+    _roots = {"/tmp", os.environ.get("TMPDIR") or "/var/tmp", "/var/tmp"}
+    _seen = set()
+    for _root in _roots:
+        for wt in Path(_root).glob("capy-scen-*"):
+            if wt in _seen:
+                continue
+            _seen.add(wt)
         if not wt.is_dir():
             continue
         if str(wt) in blob:
@@ -336,7 +344,10 @@ def tmp_free_gb() -> float:
     stdout) sailed the >= 10G gate and burned scenario spend on the
     Disk-quota-exceeded SETUP_FAILED rows the preflight exists to
     prevent."""
-    r = subprocess.run(["df", "-BG", "--output=avail", "/tmp"],
+    # RR51-10: measure the DISK-BACKED scratch root (the law home),
+    # not the tmpfs
+    _scratch = os.environ.get("TMPDIR") or "/var/tmp"
+    r = subprocess.run(["df", "-BG", "--output=avail", _scratch],
                        capture_output=True, text=True)
     if r.returncode != 0:
         return -1.0
@@ -354,8 +365,9 @@ def preflight(provider: str, datasets: list[str],
     # 1) Orphans first (cheap, and keeps later monitoring honest).
     cleanup_orphan_worktrees()
 
-    # 2) /tmp headroom (AGENTS.md: keep >=10G; clickhouse worktrees alone
-    # need real headroom — the ENOSPC run of s27-53).
+    # 2) scratch headroom (the disk-backed root, RR51-10: /tmp is RAM;
+    # clickhouse worktrees alone need real headroom — the ENOSPC run
+    # of s27-53).
     free = tmp_free_gb()
     # RR41-22 (the review pass: the first form assigned the message and
     # fell through — the refusal never printed, never returned, and the

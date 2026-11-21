@@ -5640,9 +5640,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         return _mark_tree_unbuildable(res, _cached_probe, t0)
     owns_td = td is None
     if owns_td:
-        # Worktrees live on the TMPFS (/tmp): fast builds, wiped on
-        # reboot (disposable by design — results/journals are disk-backed
-        # under /var/tmp). Env-overridable.
+        # Worktrees live on the DISK-BACKED /var/tmp/capy-rw
+        # (RR51-10: /tmp is tmpfs=RAM — the AGENTS.md law after the
+        # OOM; the old "fast builds, wiped on reboot" rationale is
+        # the retired design story). Env-overridable.
         td = tempfile.mkdtemp(
             prefix="capy-rw-",
             dir=_worktree_dir())
@@ -5744,6 +5745,64 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             # the early return precedes the scoring block's assignment.
             res.harness_builds = _harness_builds or None
             return _mark_toolchain_dead(res, _cached_probe, t0)
+        if _cached_probe is not None and _cached_probe.get(
+                "tree_unbuildable"):
+            # TRIAL-R89 (duckdb-0194's commission; R79's registered
+            # toolchain-probe-failure -> merge-baseline retry): the
+            # leak-free pre-merge baseline's era-mix killed the tree
+            # (the V1_4_5 pocket: 413 both-changed overlays; five
+            # members, 330 duckdb draws left). Retry ONCE with the
+            # MERGE-TREE baseline — the human merge's actual tree,
+            # buildable by construction (its fixups are in it). The
+            # provenance leak (post-merge sibling content visible to
+            # the resolver) is STAMPED in the materialization diag —
+            # never silent, and strictly better than an INFRA row
+            # that consults no one.
+            if (not _cached_probe.get("per_era_retry_failed")
+                    and crate_source is not None
+                    and (_MATERIALIZATION_DIAG.get(case.id) or {}).get(
+                        "baseline") == "pre_merge"):
+                import shutil as _sh_retry
+                _t0_retry = time.time()
+                _rebuilt = False
+                try:
+                    _sh_retry.rmtree(repo, ignore_errors=True)
+                    _materialize_conflict(
+                        case, repo, crate_source=crate_source,
+                        pre_merge_baseline=False)
+                    _rebuilt = True
+                except Exception:
+                    _rebuilt = False
+                _harness_builds.append({
+                    "site": "per_era_rematerialize",
+                    "duration_s": round(time.time() - _t0_retry, 1),
+                    "outcome": "rebuilt" if _rebuilt else "failed"})
+                if _rebuilt:
+                    _phase_stamp(case.id, "toolchain_probe")
+                    _rp = _timed_harness_build(
+                        "toolchain_probe", _toolchain_era_probe,
+                        repo, case,
+                        has_crate=crate_source is not None)
+                    _harness_builds[-1]["outcome"] = (
+                        "dead" if (_rp or {}).get("toolchain_dead")
+                        else ("unbuildable" if (_rp or {}).get(
+                            "tree_unbuildable") else "pass"))
+                    if not ((_rp or {}).get("toolchain_dead")
+                            or (_rp or {}).get("tree_unbuildable")):
+                        _MATERIALIZATION_DIAG.setdefault(
+                            case.id, {}).update({
+                                "per_era_retry": "merge_baseline",
+                                "baseline": "merge(per_era_retry)"})
+                        _cached_probe = _rp
+                        _TOOLCHAIN_PROBE_CACHE[case.id] = _rp
+                        print(f"  [per-era retry] {case.id}: merge-baseline"
+                              f" tree builds — case proceeds (leak stamped"
+                              f" in materialization)", flush=True)
+                    else:
+                        _cached_probe["per_era_retry_failed"] = True
+                        _TOOLCHAIN_PROBE_CACHE[case.id] = _cached_probe
+                else:
+                    _cached_probe["per_era_retry_failed"] = True
         if _cached_probe is not None and _cached_probe.get(
                 "tree_unbuildable"):
             # R50-EXPERIMENT IC-A: the oracle-dead row — infra-class,

@@ -17,9 +17,10 @@ Usage:
 
     result = pipeline.execute(Stage.POST_REPAIR_EXHAUSTION, context)
 
-Status (S28-85/86 reviews): only POST_REPAIR_EXHAUSTION is populated
-(the four F1 mechanisms); the remaining stages are the migration path
-for the inline cascade (S28-85's recorded architecture debt).
+Status (RR51-08): POST_REPAIR_EXHAUSTION is populated (the F1
+mechanisms) and PRE_ESCALATE is EXECUTED by the orchestrator (the
+no-progress rescue); the remaining stages are the migration path
+(S28-85's recorded architecture debt).
 """
 from __future__ import annotations
 

@@ -46,14 +46,14 @@ forms around these):
    modify split, compose the renamer's header with the modifier's body.
 7. **token_disjoint** — line-level generalization of (4) for token-aligned
    within-line edits.
-8. **text_value_resolution** — pure-prose value bumps (CHANGELOG headings,
+9. **text_value_resolution** — pure-prose value bumps (CHANGELOG headings,
    release notes) where there are no braces/``=``; takes the
    lexicographically-later token. Declines when one side is version-like and
    the other is prose (a heading reorganization, not a bump).
-9. **dependency_version_resolution** — TOML ``name = "X.Y.Z"`` (incl. inline
+10. **dependency_version_resolution** — TOML ``name = "X.Y.Z"`` (incl. inline
    tables and fenced TOML in Markdown) version-bump conflicts the prose rule's
    brace gate excludes; takes the semver-greater version.
-10. **list_union / dict_union / insertion_union** — both sides append distinct
+11. **list_union / dict_union / insertion_union** — both sides append distinct
     items/keys/lines at the same anchor; an opinionated deterministic ordering
     (current-appends before replayed-appends) resolves them.
 

@@ -47,21 +47,24 @@ SCRATCH_PREFIXES = (WORKTREE_PREFIX, CLASSIFIER_PREFIX)
 
 
 def worktree_root() -> str:
-    """The ONE reader of the eval's per-case worktree root (the tmpfs
-    by default; CAPYBASE_WORKTREE_DIR relocates big-tree corpora).
+    """The ONE reader of the eval's per-case worktree root. RR51-10:
+    the default moved OFF the tmpfs (/tmp is RAM — the AGENTS.md law,
+    2026-11-19's OOM) to the disk-backed /var/tmp/capy-rw;
+    CAPYBASE_WORKTREE_DIR still relocates big-tree corpora.
     Creation, the ENOSPC diagnosis, the startup dir sweep, and this
     module's cwd arm all ask here — the sweeps once hardcoded the
     default roots and a relocated run's killed trees leaked forever
     (TRIAL-R39: eleven php-src worktrees, 3.0G). An EMPTY override
     reads as unset: tempfile.mkdtemp(dir="") plants the tree in the
     caller's cwd, where no sweep looks."""
-    return os.environ.get("CAPYBASE_WORKTREE_DIR") or "/tmp"
+    return os.environ.get("CAPYBASE_WORKTREE_DIR") or "/var/tmp/capy-rw"
 
 
 def worktree_roots() -> tuple[str, ...]:
-    """Every root a capy-rw-* worktree can live under: the tmpfs, the
-    legacy /var/tmp root, and the configured one — realpath'd, since
-    /proc/<pid>/cwd reports the resolved path."""
+    """Every root a capy-rw-* worktree can live under: the pre-law
+    /tmp trees, /var/tmp (the law's home), and the configured one —
+    realpath'd, since /proc/<pid>/cwd reports the resolved path
+    (RR51-10: the sweep still covers both eras' trees)."""
     return tuple(dict.fromkeys(
         os.path.realpath(r) for r in ("/tmp", "/var/tmp", worktree_root())))
 

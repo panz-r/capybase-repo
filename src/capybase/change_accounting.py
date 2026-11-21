@@ -46,7 +46,7 @@ from dataclasses import dataclass
 CHANNELS = frozenset({"executable", "comment", "directive", "formatting"})
 
 #: The disposition of a change relative to the candidate.
-STATUSES = frozenset({"MISSING", "PRESENT"})
+STATUSES = frozenset({"MISSING", "PRESENT", "DROPPED_DELETION"})
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,9 @@ class BranchObligation:
     ``line`` is the verbatim changed line. ``channel`` drives whether it's an
     actionable code-phase obligation (executable/directive) or deferred/ignored
     (comment/formatting). ``status`` is MISSING (absent from the candidate —
-    the actionable signal) or PRESENT (already accounted for — no obligation).
+    the actionable signal), PRESENT (already accounted for — no obligation),
+    or DROPPED_DELETION (the whole-file deletion arm's marker — RR51-08
+    added it to the vocabulary it had omitted).
     ``side`` is which branch introduced it ("current" or "replayed").
 
     ``exclusive`` is True when the candidate already has a line at the same

@@ -18,8 +18,11 @@ Semantics:
 - Merge-commit files (``.md``/``.rst``/lockfiles) are excluded at the
   enumerator level: correspondence tracks SOURCE definitions.
 
-Relation taxonomy (the survey's): UNCHANGED, MODIFIED, RENAMED, MOVED,
-MOVED_AND_RENAMED, COPIED, DELETED, ADDED, AMBIGUOUS.
+Relation taxonomy (the survey's BASE kinds): UNCHANGED, MODIFIED,
+RENAMED, MOVED, MOVED_AND_RENAMED, DELETED, ADDED, AMBIGUOUS — the
+classifier additionally emits the composites below (DELETED_ON_TARGET/{rs},
+DELETED_ON_SOURCE/{rt}, MIXED({rt}|{rs}), {label}_AND_MODIFIED); COPIED is
+never emitted (RR51-08).
 """
 from __future__ import annotations
 

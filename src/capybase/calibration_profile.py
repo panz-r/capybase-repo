@@ -252,13 +252,13 @@ class SafetyProfile:
 
 
 class ModelProfile:
-    """Calibrated runtime settings for one model — a composite of four sections.
+    """Calibrated runtime settings for one model — a composite of five sections (RR51-08: safety joined).
 
     ``capability`` (endpoint probing), ``quality`` (mechanism A/B selection),
     ``retrieval`` (RAG calibration), and ``prompt`` (prompt-rendering A/B
     selection) are logically independent: each is produced by a different
     command (``calibrate`` vs ``calibrate-embeddings``), validated separately,
-    and may be invalidated without discarding the others. The four are persisted
+    and may be invalidated without discarding the others. The five are persisted
     together in one file (backward-compatible with the legacy flat format) but
     each section carries its own ``model``-match gate and validation, so
     ``calibrate-embeddings`` rewrites only the retrieval section and never
@@ -329,7 +329,7 @@ class ModelProfile:
         )
 
     def __eq__(self, other: object) -> bool:
-        """Structural equality over model + the four sections + metadata.
+        """Structural equality over model + the five sections + metadata.
 
         ``ModelProfile`` is no longer a dataclass (it has a flexible dual-form
         ``__init__``), so define equality explicitly for the round-trip tests

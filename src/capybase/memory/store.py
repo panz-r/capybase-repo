@@ -201,7 +201,8 @@ class ExperienceStore:
         if not self.path.is_file():
             return
         # RR57-86: BYTES + per-line decode INSIDE the barrier — the
-        # store writes ensure_ascii=False (raw UTF-8 CJK); a crash or
+        # store writes ensure_ascii=True (ASCII-escaped CJK; the RR61-06
+        # cure); a crash or
         # ENOSPC mid-append tears a line MID-CHARACTER, and the
         # UnicodeDecodeError raised at the TEXT iterator (outside the
         # try) crashed the ENTIRE corpus-load — accepted()/__len__/
