@@ -30104,26 +30104,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 "hard_failures": [
                     f.message for f in val.hard_failures][:3]}
             if not val.passed and language == "rust":
-                # S27-extend instrumentation: the in-session cargo env
-                # fails pristine sides that pass standalone (axum-0019 —
-                # offline reproduction exhausted including the full eval
-                # env). Capture the RAW cargo output + the cargo-relevant
-                # env subset so the delta is readable from the journal.
-                try:
-                    import subprocess as _sp_diag
-                    import os as _os_diag
-                    _diag = _sp_diag.run(
-                        ["cargo", "check", "--message-format=short"],
-                        cwd=str(self.git.repo),
-                        capture_output=True, text=True, timeout=None)
-                    _probe_payload["diag_rc"] = _diag.returncode
-                    _probe_payload["diag_tail"] = (
-                        (_diag.stderr or "")[-600:])
-                    _probe_payload["env"] = {
-                        k: v for k, v in _os_diag.environ.items()
-                        if k.startswith(("CARGO", "RUST", "CC", "PATH"))}
-                except Exception:  # noqa: BLE001 — diagnostic is best-effort
-                    pass
+                # S27-extend instrumentation (relocated to
+                # diagnostic_text by the TRIAL-R86 size re-triage).
+                from capybase.diagnostic_text import rust_cargo_probe_diag
+                _probe_payload.update(
+                    rust_cargo_probe_diag(self.git.repo))
             self.journal.emit(
                 "whole_side_probe", _probe_payload,
                 step_index=self.step, path=path,
@@ -30141,6 +30126,11 @@ attach_brief_advisory(prompt, _brief, _window)
                         step_index=self.step, path=path,
                     )
                     continue
+                # TRIAL-R86 (duckdb-0293): sunk-cost pass recorded —
+                # the rescue's deadline exemption reads it.
+                _rec = getattr(self, "_wsr_probe_passes", None) or {}
+                self._wsr_probe_passes = _rec
+                _rec[path] = (self.step, side)
                 verified.append((side, text, val))
         except Exception:
             # RR29-08: restore BEFORE re-raising — the caller's belt
@@ -30351,12 +30341,25 @@ attach_brief_advisory(prompt, _brief, _window)
             import time as _str_time
 
             if _str_time.monotonic() > wall_deadline - 120:
-                self.journal.emit(
-                    "side_takeover_rescue_declined",
-                    {"reason": "wall_deadline"},
-                    step_index=self.step, path=path,
-                )
-                return None
+                # TRIAL-R86 (duckdb-0293): the probe-verified exemption
+                # — a side that already file-validated this step is
+                # sunk cost; the wall caps MODEL iterations, not the
+                # probe's compilation time.
+                _rec = getattr(self, "_wsr_probe_passes", None) or {}
+                _hit = _rec.get(path)
+                if _hit is not None and _hit[0] == self.step:
+                    self.journal.emit(
+                        "side_takeover_rescue_deadline_exempt",
+                        {"probe_side": _hit[1]},
+                        step_index=self.step, path=path,
+                    )
+                else:
+                    self.journal.emit(
+                        "side_takeover_rescue_declined",
+                        {"reason": "wall_deadline"},
+                        step_index=self.step, path=path,
+                    )
+                    return None
         # S30-42(b): THE ABSTENTION-HANDOFF GUARD — a confident
         # `neither` from the whole-side adjudication BINDS: no side
         # substitution after the semantic layer said no side is right

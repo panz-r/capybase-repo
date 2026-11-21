@@ -831,3 +831,30 @@ def _categorize_failure_mode(accepted, outcome) -> str:
         return "json_escape"
 
     return "escalated"
+
+
+def rust_cargo_probe_diag(repo_root) -> dict:
+    """S27-extend instrumentation (relocated from orchestrator's wsr
+    probe loop by the TRIAL-R86 size re-triage — behavior identical).
+
+    The in-session cargo env fails pristine sides that pass standalone
+    (axum-0019 — offline reproduction exhausted including the full eval
+    env). Captures the RAW cargo output + the cargo-relevant env subset
+    so the delta is readable from the journal. Best-effort: any failure
+    returns an empty dict (diagnostics never block a probe).
+    """
+    try:
+        import subprocess as _sp
+        import os as _os
+        _diag = _sp.run(
+            ["cargo", "check", "--message-format=short"],
+            cwd=str(repo_root), capture_output=True, text=True,
+            timeout=None)
+        return {
+            "diag_rc": _diag.returncode,
+            "diag_tail": (_diag.stderr or "")[-600:],
+            "env": {k: v for k, v in _os.environ.items()
+                    if k.startswith(("CARGO", "RUST", "CC", "PATH"))},
+        }
+    except Exception:  # noqa: BLE001 — diagnostic is best-effort
+        return {}
