@@ -275,7 +275,7 @@ def main() -> int:
     # and non-atomic — the fork census got this fix, this twin didn't)
     import os as _os_c
     out = Path(os.environ.get("CAPYBASE_STALL_CENSUS_OUT",
-                              "/tmp/s31-stall-census.json"))
+                              "/var/tmp/s31-stall-census.json"))
     _tmp_c = out.with_suffix(".json.tmp")
     _tmp_c.write_text(json.dumps(
         {"stalls": rows, "unreadable_journal_lines": len(_UNREADABLE)},

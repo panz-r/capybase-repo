@@ -19,7 +19,7 @@ decision an upper bound is the honest instrument.
 
 Usage:
     .venv/bin/python scripts/audit_human_fixup_surface.py \
-        [--selection FILE] [--case ID ...] [--root REPO_ROOT]
+        [--selection FILE] [--case ID ...] 
 
 Default selection: /var/tmp/m15abc-selection.txt (the trial cohort) if
 present, else every case in extracted-testdata/realworld with a clone.

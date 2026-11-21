@@ -52,7 +52,7 @@ def _result():
 
 
 def test_r68_ic2_flag_off_default_lands_silent():
-    """Default OFF: the takeover lands exactly as before — no
+    """RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it. The takeover lands exactly as before — no
     escalation, no event (the flag is the entire change)."""
     events: list = []
     res = _result()

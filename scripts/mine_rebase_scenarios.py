@@ -28,7 +28,7 @@ are written to ``extracted-testdata/rebase-scenarios/`` (gitignored,
 clean-skip-when-empty, same contract as the realworld cases).
 
 CLI: ``python scripts/mine_rebase_scenarios.py --dataset {id|all}
---max-scenarios N --language {rust|python|all}``.
+--max-scenarios N --language {rust|python|c|cpp|php|all} (RR51-12)``.
 """
 
 from __future__ import annotations

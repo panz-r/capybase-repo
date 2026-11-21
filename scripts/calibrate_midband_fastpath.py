@@ -14,8 +14,8 @@ lowering the threshold.
 
 Usage:
   PYTHONPATH=src .venv/bin/python scripts/calibrate_midband_fastpath.py \
-      --verdicts /tmp/capybase-live/s17/baseline-r3.json \
-                 /tmp/capybase-live/s17/census/python.json \
+      --verdicts /var/tmp/capybase-live/s17/baseline-r3.json \
+                 /var/tmp/capybase-live/s17/census/python.json \
       [--band-lo 0.75] [--threshold 0.80]
 """
 from __future__ import annotations

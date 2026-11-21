@@ -170,7 +170,7 @@ def main() -> int:
         # clobber-prone and non-atomic)
         import os as _os_f
         out = Path(os.environ.get("CAPYBASE_FORK_CENSUS_OUT",
-                                  "/tmp/s31-fork-census.json"))
+                                  "/var/tmp/s31-fork-census.json"))
         _tmp_f = out.with_suffix(".json.tmp")
         _tmp_f.write_text(json.dumps(rows, indent=1), encoding="utf-8")
         _os_f.replace(_tmp_f, out)

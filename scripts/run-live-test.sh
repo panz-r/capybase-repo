@@ -49,8 +49,10 @@ CB_CONTEXT_LINES="${CB_CONTEXT_LINES:-20}"
 # built in (no tree-sitter, no extra install). Set CB_STRUCTURAL_ENABLED=true
 # to test the AST layer live.
 CB_STRUCTURAL_ENABLED="${CB_STRUCTURAL_ENABLED:-false}"
-# Multi-request pipeline (Steps 2-5). These default to off so the script works
-# with the simple single-sample path; set them to test the full pipeline.
+# Multi-request pipeline (Steps 2-5). Three of the four default off for the
+# simple single-sample path; CB_PARALLEL_SAMPLES defaults TRUE (RR51-12 —
+# the blanket "default to off" was false for it); set the rest for the
+# full pipeline.
 CB_SAMPLES="${CB_SAMPLES:-1}"
 CB_SAMPLING_TEMP="${CB_SAMPLING_TEMP:-0.7}"
 CB_TWO_PASS="${CB_TWO_PASS:-false}"

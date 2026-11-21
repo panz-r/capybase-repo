@@ -1,5 +1,5 @@
 """R75-IC1 — the churn-fallback evidence flip (duckdb-0020's catch:
-FLAG-GATED, default OFF).
+FLAG-GRADUATED (RR51-13: default ON, fb081396)).
 
 The live case (TRIAL-R75, ESCALATE, no-compile): the whole-file UU
 conflict's Phase-2 tree build FAILED on the staged replayed-only
@@ -52,7 +52,7 @@ def _orch(armed: bool, events: list, failed: dict | None):
 
 
 def test_r75_ic1_flag_off_stays_silent():
-    """Default OFF: the standing churn law is untouched — no flip, no
+    """RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it. The standing churn law is untouched — no flip, no
     event (the flag is the entire change)."""
     sides = _sides()
     events: list = []

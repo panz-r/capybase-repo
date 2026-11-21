@@ -73,10 +73,9 @@ exactly like a run where every decision failed.
 
 Readiness semantics: **absent = off, never a fallback.** A provider
 without a `systemone` section is perfectly valid; a half-configured one
-(`base_url` without `model` or vice versa) is refused. The capability
-stays configured-but-idle until the M15 question seats land; nothing
-ever requires it (required-role promotion is gated on the M15-10
-evaluation).
+(`base_url` without `model` or vice versa) is refused. The question seats are
+WIRED and live (RR51-11: the M15-2+ landing; production `ask_question`
+sites consume them); configured is live, never idle.
 
 Measure an endpoint's caps (latency by packet size, NONE semantics,
 version handling — a handful of decision calls, never generative):

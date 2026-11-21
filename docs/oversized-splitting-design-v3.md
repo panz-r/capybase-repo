@@ -319,9 +319,9 @@ validated against the eval).
 > **RR51-15 supersession (era text above retained):** the master flag was
 > REMOVED after validation — entity splitting is always-on and ADAPTIVE now;
 > there is no on/off switch and it cannot be A/B'd
-> (`src/capybase/config.py:742-747`: "Always-on and ADAPTIVE ... no master
-> on/off flag"). `entity_split_min_lines` and `entity_split_min_sub_lines`
-> are real and current (config.py:752/:757); `entity_split_src_max_tokens`
+> (`src/capybase/config.py`, the adaptive entity-split block — RR51-11 re-pointed
+> by name: "Always-on and ADAPTIVE ... no master on/off flag"). `entity_split_min_lines` and `entity_split_min_sub_lines`
+> are real and current (config.py, the `entity_split_min_lines` / `entity_split_min_sub_lines` fields); `entity_split_src_max_tokens`
 > never shipped — see its note at the field list below.
 
 1. **`conflict_extractor.py`** ✅ — `_split_units` (instance method) wired into

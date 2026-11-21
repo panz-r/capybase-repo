@@ -217,7 +217,7 @@ def test_rr32_17_armed_bar_declines_on_unreadable_sides():
     only measured when both stage sides READ — a git-side failure
     left the guard False and the hatch accepted recording
     'side-share 1.00': unknown as the perfect score (the bar is
-    flag-gated default OFF). An ARMED bar with unreadable sides
+    RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it.). An ARMED bar with unreadable sides
     declines the hatch with the named reason."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     i = src.index("_bar_armed and not (_hs_cur.strip()")

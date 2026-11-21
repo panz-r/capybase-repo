@@ -452,7 +452,7 @@ Every resolution carries a provenance string stamped at the point it was
 produced. The canonical set (`provenance.py:PROVENANCE_VALUES`, in display
 order):
 
-RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`provenance.py:PROVENANCE_VALUES`, counted) and misclassified `deterministic_list_union` (a DISTINCT member while rule-8's text folds list_union under structural). The MEMBERSHIP below is GENERATED from the source of truth (67 values; 41 of the younger family members carry placeholder meanings).
+RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`provenance.py:PROVENANCE_VALUES`, counted) and misclassified `deterministic_list_union` (a DISTINCT member while rule-8's text folds list_union under structural). The MEMBERSHIP below is GENERATED from the source of truth (69 values — RR51-11: deterministic_unicode_ws_fold (d67d6968) and starvation_preflight (TRIAL-R85) joined; 41 of the younger family members carry placeholder meanings).
 
 | Provenance | Meaning |
 |---|---|
@@ -567,7 +567,7 @@ A minimal re-implementation of the deterministic cascade needs:
 
 1. **Side classification** — diff each side against base to classify as
    unchanged/added/deleted/modified, then classify the conflict direction.
-2. **A structural rule engine** — the rules above (11 documented classes; 24 distinct `rule=` names are emitted — the undocumented 13 include `mini_conflict_deterministic`, `text_additive_union`, `mechanical_reapply_merge`, `lint_transform`, `brace_union`; RR47-46), tried in priority order,
+2. **A structural rule engine** — the rules above (11 documented classes; 26 distinct `rule=` names are emitted — RR51-11: fragment_superset_merge (b972eed6) and ws_equivalent_sides (TRIAL-R85) joined; the authoritative roster is `resolve_structurally` itself), tried in priority order,
    each returning `None` on any doubt. The critical rules for coverage are
    `disjoint_edits`, `entity_disjoint` (with rename detection),
    `refactoring_aware_merge` (rename + body-modify composition), and

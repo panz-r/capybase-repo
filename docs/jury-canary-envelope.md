@@ -71,9 +71,9 @@ reconciliation loop is `policy.comment_reconciliation_retries = 1`
 exist under other names — RR47-53's "resolved to no knob anywhere"
 was an overclaim in the other direction (the defect originates in the
 round-47 finding itself): `future.jury_comment_cegis_budget = 2`
-(config.py:923) carries the spec's EXACT value and bounds the
+(config.py, the `jury_comment_cegis_budget` field — RR51-11 re-pointed by name) carries the spec's EXACT value and bounds the
 comment-counterexample re-loop route (jury_pipeline:992);
-`policy.max_comment_to_code_repair_retries = 1` (config.py:262) is
+`policy.max_comment_to_code_repair_retries = 1` (config.py, the `max_comment_to_code_repair_retries` field) is
 the live code↔comment repair budget (the old name's direction
 inverted, value matching).
 

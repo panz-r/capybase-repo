@@ -1,6 +1,7 @@
 """S30-128: THE HARVEST PREFLIGHT — the launch conditions the
 ledger keeps citing, checked in ONE place before M11-8 runs (the
-user's call): the /tmp headroom (the AGENTS law: >=10G space,
+user's call): the scratch headroom on /var/tmp (RR51-10: the law
+moved off /tmp — it is RAM; >=10G space,
 and the observed failure class was 100% INODES), the corpus
 manifest (fail-fast, the stamp reported), the PROVIDER
 RESOLUTION (the sanctioned check — never an ad-hoc endpoint
@@ -26,12 +27,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "src"))
 
-TMP_MIN_FREE_GB = 10          # the AGENTS law
+TMP_MIN_FREE_GB = 10          # RR51-10: scratch moved to /var/tmp
 TMP_MIN_FREE_INODES = 100_000  # the observed failure class
 
 
 def check_tmp_space(min_gb: float = TMP_MIN_FREE_GB) -> dict:
-    free = shutil.disk_usage("/tmp").free
+    free = shutil.disk_usage("/var/tmp").free
     gb = free / (1 << 30)
     return {"check": "tmp_space",
             "free_gb": round(gb, 1), "min_gb": min_gb,
@@ -48,7 +49,7 @@ def check_tmp_inodes(
         min_free = int(os.environ.get(
             "CAPYBASE_TMP_MIN_FREE_INODES", TMP_MIN_FREE_INODES))
     try:
-        r = subprocess.run(["df", "-i", "/tmp"],
+        r = subprocess.run(["df", "-i", "/var/tmp"],
                            capture_output=True, text=True,
                            timeout=15)
     except subprocess.TimeoutExpired:

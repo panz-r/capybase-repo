@@ -71,7 +71,7 @@ def _run(monkeypatch, orch, *, sides=None, adj=None):
 
 
 def test_r75_ic3_flag_off_declines_standing_law(monkeypatch):
-    """Default OFF: the kept-neither declines exactly as before — the
+    """RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it. The kept-neither declines exactly as before — the
     seat is never offered (the flag is the entire change)."""
     events: list = []
     calls: list = []

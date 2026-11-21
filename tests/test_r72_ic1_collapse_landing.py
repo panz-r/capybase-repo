@@ -76,7 +76,7 @@ def _run_into(orch, res):
 
 
 def test_r72_ic1_flag_off_accept_stays_silent(monkeypatch):
-    """Default OFF: the accepted collapse continues staging exactly as
+    """RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it. The accepted collapse continues staging exactly as
     before — no escalation, no event."""
     events: list = []
     monkeypatch.setattr(

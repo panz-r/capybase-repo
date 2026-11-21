@@ -2,7 +2,7 @@
 """Deterministic-only structural sweep over the C++ corpus.
 
 Runs the full structural resolver pipeline (marker parse → build units →
-entity-split → diff3-refine → resolve) over all 88 C++ cases WITHOUT any
+entity-split → diff3-refine → resolve) over the corpus's cpp cases WITHOUT any
 model calls, git repo, or compiler. Reports a routing census: which rule
 fired for each sub-unit. Run before and after any resolver change to see
 the blast radius instantly.
@@ -11,7 +11,8 @@ Usage:
     .venv/bin/python scripts/structural_sweep_cpp.py [--no-diff3] [--out FILE]
 
 With --no-diff3: skip git merge-file --diff3 (truly git-free; coverage drops
-from ~100/335 to ~16/335 since most rules decline without the tight hunk base).
+(the corpus is 3,991 files since the cap-40 re-mine — the pre-re-mine
+~100/335 arithmetic is retired; the loader globs the whole corpus).
 """
 
 from __future__ import annotations

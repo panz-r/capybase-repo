@@ -35,9 +35,10 @@ first). Each layer declines to the next on any doubt. The cascade is:
 
 1. **Exact history reuse** — if an identical prior conflict was previously
    accepted, replay its resolution verbatim (re-validated).
-2. **Structural resolver** — 15 model-free rules (detailed below).
-3. **Combination search** — enumerates order-preserving interleavings of
-   the two sides for the best combination (difficulty-aware).
+2. **Structural resolver** — 26 model-free rules (detailed below; the
+   full current roster lives in `resolve_structurally` — RR51-11).
+3. **Combination union** — the DETERMINISTIC union of the two sides
+   (RR51-11: the interleaving search is deleted, RR55-14).
 4. **Test-gated side picker** — when a real build/test command is
    configured, builds each side as a candidate and uses the test result to
    discriminate.
@@ -61,7 +62,7 @@ deterministic-only pass runs as a last attempt.
 
 ---
 
-## Structural resolver — 15 model-free rules
+## Structural resolver — the rule roster (26 names; RR51-11)
 
 The structural resolver (`resolve_structurally`) dispatches rules in
 priority order. The first rule that applies wins; every rule runs the full

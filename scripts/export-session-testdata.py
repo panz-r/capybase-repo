@@ -20,7 +20,7 @@ candidate, this script joins three on-disk artifacts:
   validations/<unit>-file.json  the whole-file (cargo check / py_compile) verdict
 
 and emits one JSON per unit under ``extracted-testdata/sessions/`` in a shape
-``tests/session_loader.py`` consumes (which mirrors ``realworld_loader.py``).
+``corpus/session_loader.py`` consumes (RR51-12: moved by 8d048856) (which mirrors ``realworld_loader.py``).
 
 The 3-way sides come straight from the resolve prompt's literal section headers
 (``... body (exact, including leading spaces):``); the original conflict-marked

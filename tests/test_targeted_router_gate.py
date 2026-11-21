@@ -519,7 +519,7 @@ def test_zero_router_induced_stuck_sessions(gate):
             rep = r[leg]["rep"]
             # RR43-31 (RF-887): keyed on the JOURNAL'S structured
             # outcome — the old `rep.escalated or rep.would_succeed`
-            # was x or not x (candidate_ref.py:613 sets
+            # was x or not x (candidate_ref.py:612 sets
             # would_succeed = not escalated), so it proved only that
             # the function returned. The state file carries the real
             # terminal evidence: the outcome field AND the completed

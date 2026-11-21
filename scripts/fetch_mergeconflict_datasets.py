@@ -7,9 +7,9 @@
 # dependency on external data: it downloads open datasets (Zenodo, etc.), walks
 # each dataset's conflict representation, classifies conflicts by language,
 # filters to Rust, and emits one JSON test case per Rust conflict under
-# extracted-testdata/realworld/. tests/realworld_loader.py reads those JSON
-# cases; the parametrized tests/test_realworld_conflicts.py runs them through
-# the verifier (skipping cleanly when no data has been downloaded).
+# extracted-testdata/realworld/. corpus/realworld_loader.py reads those JSON
+# cases (RR51-12: the 8d048856 corpus/pytest split moved it out of tests/;
+# test_realworld_conflicts.py no longer exists).
 #
 # Everything this script writes (downloads/, external-datasets/,
 # extracted-testdata/) is gitignored — regenerated on demand, never committed.
@@ -1570,7 +1570,7 @@ def main(argv: list[str] | None = None) -> int:
                               allow_new=args.allow_new)
     print(f"==> done. {total_cases} case(s) written to {TESTDATA}")
     if total_cases == 0:
-        print("    (no test data generated; tests/test_realworld_conflicts.py will skip)")
+        print("    (no test data generated)")
 
     # Multi-commit rebase scenario mining (the history-aware corpus). Delegated to
     # the sibling script so the mining logic lives in one place. Only git-history

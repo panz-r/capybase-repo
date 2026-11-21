@@ -13,9 +13,10 @@
 # Behavior:
 # - runs the command under setsid+nohup (own session; terminal/zcode
 #   restarts cannot kill it);
-# - stdout+stderr -> /tmp/capybase-live/<name>/<name>.log;
-# - START/DONE(+exit code) markers -> /tmp/capybase-live/<name>/progress.log
-#   (the durable record a future session reads first);
+# - stdout+stderr -> /var/tmp/capybase-live/<name>/<name>.log;
+# - START/DONE(+exit code) markers -> /var/tmp/capybase-live/<name>/progress.log
+#   (the durable record a future session reads first — disk-backed,
+#   RR51-10: /tmp is RAM, a reboot would lose the forensics);
 # - refuses to start when a run of the same name is already active;
 # - prints the log path and exits immediately.
 set -euo pipefail
@@ -25,7 +26,7 @@ if [ $# -lt 2 ]; then
     exit 2
 fi
 NAME="$1"; shift
-BASE="/tmp/capybase-live/$NAME"
+BASE="/var/tmp/capybase-live/$NAME"  # RR51-10: /tmp is RAM
 mkdir -p "$BASE"
 
 if [ -e "$BASE/worker.pid" ] && kill -0 "$(cat "$BASE/worker.pid")" 2>/dev/null; then
