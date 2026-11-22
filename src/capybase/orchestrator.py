@@ -675,6 +675,15 @@ def _invalidate_pycache(repo_root: "str | Path", path: str) -> None:
 #: the header extensions whose units get the blind-CEGIS retry cap
 _HEADER_SUFFIXES = (".h", ".hpp", ".hh", ".hxx", ".H")
 
+#: TRIAL-R98-a: the implementation extensions the caller-context
+#: note also covers — duckdb-0390's class (a .cpp composition changed
+#: an overload an UNOWNED sibling .cpp calls; the session can no more
+#: repair the sibling than R49-IC2's header callers, so the first
+#: resolution is the only shot). C-family only: the grep machinery
+#: and its globs are c-family-shaped; other languages stay future
+#: work (ledgered).
+_CALLER_NOTE_SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx")
+
 #: RR44-06 (RF-909's prompt-content truth law): the header caller
 #: note's identifier stoplist, lowercased — C/C++ keywords and the
 #: ubiquitous std/common type names. The raw-region first-six was 4/6
@@ -11926,7 +11935,17 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         "references (unverified)"."""
         if "header_caller_note" in (unit.structural_metadata or {}):
             return
-        if not (path or "").endswith(_HEADER_SUFFIXES):
+        # TRIAL-R98-a (duckdb-0390): the note's law extends past
+        # headers — an IMPLEMENTATION file's composition can change
+        # an API an unowned sibling calls (function_binder.cpp's
+        # resolved overload broke bind_window_expression.cpp's call
+        # at :237, six authority-override rounds, honest escalate at
+        # sim .994). The grep is already bounded and excludes this
+        # file's own lines; a source region with no cross-file users
+        # greps nothing and the note stays absent.
+        if not ((path or "").endswith(_HEADER_SUFFIXES)
+                or (path or "").endswith(
+                    _CALLER_NOTE_SOURCE_SUFFIXES)):
             return
         try:
             import re as _re_ic2
@@ -11987,13 +12006,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             call_lines = [l for l in lines
                           if _use_re.search(_grep_content(l))]
             if call_lines:
-                head = ("HOW THE TREE USES THIS HEADER (call sites of "
+                head = ("HOW THE TREE USES THIS FILE (call sites of "
                         "the conflicted symbols; your resolution must "
                         "keep these compiling — files you cannot edit "
                         "depend on this API):")
                 shown = call_lines
             else:
-                head = ("HOW THE TREE REFERENCES THIS HEADER (word "
+                head = ("HOW THE TREE REFERENCES THIS FILE (word "
                         "mentions of the conflicted symbols in the "
                         "tree's sources — references, UNVERIFIED as "
                         "compile dependence):")

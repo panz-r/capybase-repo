@@ -478,7 +478,7 @@ def test_rr44_06_word_boundary_and_earned_framing(tmp_path):
         {"src/catalog.cpp": "auto &t = g->GetTokenizer();\n",
          "benchmark/bench.cpp": "void f() { int CONTEXTS = 1; }\n"},
         "const Tokenizer &GetTokenizer() const;\n")
-    assert "HOW THE TREE USES THIS HEADER" in note
+    assert "HOW THE TREE USES THIS FILE" in note
     assert "catalog.cpp" in note
     assert "GetTokenizer();" in note
     assert "CONTEXTS" not in note      # word-boundary law

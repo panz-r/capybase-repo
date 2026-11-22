@@ -145,7 +145,7 @@ def test_r49_ic2_header_units_get_the_caller_note(tmp_path):
     assert note, "the header unit must carry the caller note"
     assert "catalog.cpp:1278" in note
     assert "GetEntry" in note
-    assert "HOW THE TREE USES THIS HEADER" in note
+    assert "HOW THE TREE USES THIS FILE" in note
     # the unit's OWN file never rides (self-references are not callers)
     assert "src/inc/physical_operator_type.hpp" not in note
     # idempotent (the first stash wins)
@@ -159,10 +159,12 @@ def test_r49_ic2_non_headers_and_empty_greps_decline(tmp_path):
     from capybase.orchestrator import Orchestrator
     orch = Orchestrator.__new__(Orchestrator)
     orch.git = _GitStub("src/a.cpp:1: GetEntry\n")
-    # a non-header path: no note
+    # TRIAL-R98-a: an IMPLEMENTATION path now gets the note too (the
+    # 0390 law — a .cpp composition can break an unowned sibling's
+    # calls); the pre-R98-a "non-header: no note" premise is retired
     cu = _mk_unit(orch, path="src/catalog/catalog.cpp")
     orch._stash_header_caller_note(cu.path, cu)
-    assert "header_caller_note" not in cu.structural_metadata
+    assert "header_caller_note" in cu.structural_metadata
     # a header whose symbols grep nothing: no note
     orch.git = _GitStub("")
     hu = _mk_unit(orch)
