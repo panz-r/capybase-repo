@@ -1,7 +1,7 @@
 # Sprint-22 sharded harvest — results tracker
 
 Accumulates results across all shards. Each shard's entry is appended
-when it completes; the README table is generated from this file.
+when it completes.
 
 ## Shards
 

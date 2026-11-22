@@ -112,8 +112,7 @@ completion_reserve = 1024
 # are applied through PROVIDER CONFIGS at run time (never loaded from any
 # ambient path); `capybase calibrate` redoes the measurement (slow: runs the
 # corpus many times); `--dry-run` is a fast capabilities-only check. Delete
-# the profile to revert to the values here. All mechanisms default off
-# (samples = 1) until calibration turns one on.
+# the profile to revert to the values here.
 
 [policy]
 # Conflict modes (UU/AA/AU/UA) are deliberately NOT a config key: the set is

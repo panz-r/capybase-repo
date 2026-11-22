@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sprint-22 reround: the post-fix measurement harvest (README row 2).
+# Sprint-22 reround: the post-fix measurement harvest.
 #
 # Uniform commit, all four shards sequential, fresh result files (r2-*).
 # Mechanisms under test: R1 propagation+guard, C1 symbol injection, R2
