@@ -40,20 +40,6 @@ def _config(tmp_path, *, required=False) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-    # ZERO-FLAGS GRADUATION (2026-11-17): the twelve graduated
-    # mechanisms now default ON (the trial-proven world). These laws
-    # were pinned in the ISOLATED pre-graduation world — the fixture
-    # holds it explicit (a conjunction of mechanisms collides here,
-    # not a single one).
-    cfg.features.semantic_investigation = False
-    for _f in ("empty_side_decision", "intent_contradiction_consult",
-               "add_add_consult", "conflict_shape_gate",
-               "cap_boundary_select", "stall_frame_decision",
-               "side_collapse_merge_route", "artifact_regeneration",
-               "context_fault_round", "hatch_side_share_bar",
-               "takeover_union_bar"):
-        setattr(cfg.features, _f, False)
     return cfg
 
 
@@ -78,7 +64,7 @@ def _repo(tmp_path: Path, name: str) -> Path:
     return repo
 
 
-def _drive(repo, cfg, *, kill=None):
+def _drive(repo, cfg, *, kill=None, client=None):
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",
               "CAPYBASE_PATCH_MAP_TRANSPORT",
@@ -97,7 +83,7 @@ def _drive(repo, cfg, *, kill=None):
         return run_candidate_rebase(
             cfg, repo, "main",
             resolution_engine=ResolutionEngine(
-                cfg.model, client=_Client()))
+                cfg.model, client=client or _Client()))
     finally:
         for k, v in saved.items():
             if v is None:
@@ -642,7 +628,22 @@ def test_the_rust_conflict_declines_named_s29_377(tmp_path):
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "T")
     git(repo, "checkout", "-q", "feat")
-    report = _drive(repo, _config(tmp_path))
+
+    class _BothSidesClient(_Client):
+        """ZERO-FLAGS PURGE: with the hatch side-share bar graduated
+        ON, the shared one-sided answer ("t = 20") scores side-share
+        0.00 and the convergence escape hatch correctly declines it —
+        the rust recorded-out law needs a both-sides answer."""
+
+        def complete(self, messages, *, model, temperature,
+                     max_tokens, json_mode):
+            from capybase.adapters.llm_openai import LLMResponse
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "let t = 20;\n    let t2 = 30;",
+                 "explanation": "splice",
+                 "self_reported_confidence": 0.8}))
+
+    report = _drive(repo, _config(tmp_path), client=_BothSidesClient())
     assert report.escalated is False
     skips = [e["payload"] for e in _events(report)
              if e["event_type"]

@@ -212,7 +212,6 @@ def test_metrics_cli_command_prints_table(repo, monkeypatch):
     from capybase.memory.store import ExperienceStore
 
     cfg = Config()
-    cfg.features.rag = True
     git = GitBackend(str(repo))
     store = ExperienceStore.for_repo(str(git.repo), cfg.memory.store_path)
     store.append(_exp("accepted", "deterministic_structural"))
@@ -226,18 +225,20 @@ def test_metrics_cli_command_prints_table(repo, monkeypatch):
     assert "deterministic" in out.lower()
 
 
-def test_metrics_cli_when_memory_disabled(repo):
-    """`capybase metrics` reports gracefully when memory/rag is disabled."""
+def test_metrics_cli_runs_unconditionally(repo):
+    """THE ZERO-FLAGS PURGE (2026-11-22): rag graduated — the flag is
+    gone, `capybase metrics` always constructs the store (retrieval
+    stays inert until it holds examples) and never prints the old
+    'not configured' refusal."""
     import io
     from capybase.config import Config
     from capybase.cli import _run_metrics
 
     cfg = Config()
-    cfg.features.rag = False  # disabled
     buf = io.StringIO()
     rc = _run_metrics(cfg, repo=str(repo), out=buf)
     assert rc == 0
-    assert "not configured" in buf.getvalue()
+    assert "not configured" not in buf.getvalue()
 
 
 def test_rr15_05_rejected_outcomes_counted():

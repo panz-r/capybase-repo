@@ -1,7 +1,7 @@
 """Build a docs/results/<round>/ extract set from a harvest results JSON.
 
 Reproduces the s22r2 extract format (per-language JSONL with the
-recountable per-case fields) so the README row's numbers recompute from
+recountable per-case fields) so the round's headline numbers recompute from
 committed artifacts, plus a meta.json skeleton the caller completes with
 the round's mechanism/state summary.
 
@@ -28,7 +28,7 @@ _FIELDS = (
 )
 
 #: Buckets that mean "the LLM's text is the final resolution". NOT the
-#: README's llm column — the column is whole-process involvement (see
+#: round table's llm column — the column is whole-process involvement (see
 #: _llm_involved); kept for backward reference in extracts only.
 _LLM_BUCKETS = ("llm_one_shot", "llm_cegis")
 
@@ -80,7 +80,7 @@ def _flights_index(flights_root: Path | None) -> dict[str, list[str]]:
 
 
 def _llm_involved(rec: dict, flights_idx: dict[str, list[str]]) -> bool | None:
-    """The README llm column: did ANY model call happen during the case's
+    """The round table's llm column: did ANY model call happen during the case's
     whole resolution process? The complement (no call) is provably
     solvable without model access.
 
@@ -208,7 +208,7 @@ def _is_skip(rec: dict) -> bool:
     RR46-14: the UNVERIFIED verdict arm is GONE — the R51-IC3-corrected
     law decided such rows RIDE the denominator as unjudged (the tooling
     is terminal_reason-keyed everywhere; UNVERIFIED carries OTHER, not
-    an infra reason). This tool — the README table's builder — was
+    an infra reason). This tool — the round table's builder — was
     still embodying the losing side of a decided question (probed: the
     sim-1.0 UNVERIFIED row absent from total while the driver's own
     summary counts it); the unjudged count now prints on its own line.
@@ -269,7 +269,7 @@ def main() -> None:
         "--prior", default=None, metavar="JSON",
         help="The prior round's results JSON. Emits delta_pw_adj per "
              "language + total: difference of UNROUNDED P+W adj values, "
-             "rounded once (the README Δ convention).")
+             "rounded once (the round-table Δ convention).")
     args = ap.parse_args()
 
     records = json.loads(Path(args.results).read_text())
@@ -321,10 +321,10 @@ def main() -> None:
             stale.unlink()
             print(f"pruned stale extract: {stale.name}")
 
-    # README-table recount from the extracts themselves (single source).
+    # Round-table recount from the extracts themselves (single source).
     # SAFE_SKIP (git resolved cleanly on replay; verdict=ESCALATE +
     # terminal_reason=SAFE_SKIP) leaves the denominator, matching the
-    # README convention (676 loaded − 16 skips = 660).
+    # Round-table convention (676 loaded − 16 skips = 660).
     total = passes = working = era = gate_dead = 0
     verdictless = unjudged = 0          # RR46-13/14: count-and-name
     for lang, rows in by_lang.items():
@@ -351,8 +351,8 @@ def main() -> None:
               f"{unjudged}")
     denom_adj = total - era - gate_dead
 
-    # Per-language table (README rows). llm = whole-process model
-    # involvement (row flag, else the journal predicate) — the README's
+    # Per-language table (round rows). llm = whole-process model
+    # involvement (row flag, else the journal predicate) — the table's
     # definition; era-excluded denominators for adj/pw_adj, rounded once
     # from unrounded values (hand-rounding produced a wrong total row in
     # the 2026-09-18 README pass — these numbers are copy-paste, never
@@ -402,7 +402,7 @@ def main() -> None:
         and row["verdict"] not in ("ESCALATE", "ESCALATE_TOOLCHAIN"))
 
     # Δ P+W adj vs the prior round (--prior): difference of unrounded
-    # values, rounded once — the README Δ convention (documented so the
+    # values, rounded once — the round-table Δ convention (documented so the
     # displayed-difference vs raw-difference ambiguity that required a
     # 2026-09-18 audit cannot recur).
     delta: dict[str, float] | None = None
@@ -435,8 +435,9 @@ def main() -> None:
             (100.0 * (passes + working) / denom_adj if denom_adj else 0.0)
             - _pw_adj(prior_recs), 1)
 
-    # readme_table: the README's per-language table in its exact column
-    # order — copy-paste, never hand-built. Δ column only when --prior.
+    # readme_table: the round's per-language table in its exact column
+    # order — copy-paste, never hand-built (the variable's name is its
+    # original README consumer, pre-docs/results). Δ column when --prior.
     _DISPLAY_LANGS = ("python", "c", "cpp", "rust", "?")
     ordered = [l for l in _DISPLAY_LANGS if l in by_language] + \
               [l for l in sorted(by_language) if l not in _DISPLAY_LANGS]
@@ -557,7 +558,7 @@ def main() -> None:
                 meta.setdefault(k, v)
         except json.JSONDecodeError:
             pass
-    # Completeness warning BEFORE the README points readers here: s27's
+    # Completeness warning BEFORE the round notes point readers here: s27's
     # meta was never completed and a published "full list is in
     # docs/results/s27/meta.json" pointer was false (found 2026-09-18).
     missing = [f for f in ("description", "mechanism_commit", "state",
@@ -565,11 +566,11 @@ def main() -> None:
                            "outcome_summary") if not meta.get(f)]
     if missing:
         print(f"meta.json INCOMPLETE — missing: {', '.join(missing)} "
-              f"(complete before the README references this file)")
+              f"(complete before the round notes reference this file)")
     meta_path.write_text(json.dumps(meta, indent=2) + "\n")
     print(json.dumps({k: v for k, v in meta["recount"].items()
                       if k != "readme_table"}, indent=1))
-    print("\nREADME table (copy-paste):")
+    print("\nRound table (copy-paste):")
     print(readme_table)
 
 

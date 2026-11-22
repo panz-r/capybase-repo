@@ -208,3 +208,18 @@ def test_the_stamp_survives_the_resume_roundtrip():
     # and the field ordering tolerance: dataclasses with defaults
     # construct from kwargs regardless of declaration order
     assert dataclasses.is_dataclass(rebuilt)
+
+
+def test_rr51_31_the_no_result_fallback_is_stamped():
+    """RR51-31's code half: the S31-A1 no-result fallback row rides
+    _stamp_row like every in-process construction — the unstamped row
+    rode the child->parent rehydrate with empty corpus_manifest/
+    case_fingerprint, and the fingerprint-keyed harvest joins silently
+    dropped those cases. The structural pin (RR40-06's window shape):
+    the fallback's construction is wrapped."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent
+           / "scripts" / "live_eval_realworld.py").read_text(errors="replace")
+    i = src.index("worker produced no result")
+    seg = src[i - 400:i]
+    assert "_stamp_row(CaseResult(" in seg

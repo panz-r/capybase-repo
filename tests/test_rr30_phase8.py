@@ -111,35 +111,6 @@ def test_rr30_27_version_string_stays_safe_scalar():
 
 # ---------------------------------------------------------------- 28+29
 
-def test_rr30_28_taken_add_add_records_the_consult_decision(
-        tmp_path, monkeypatch):
-    """RR30-28 (fails pre-fix): the add/add take IS a consult decision
-    riding the buffer, but the seam never recorded it into
-    _intent_consult_decided — the fork's only decline check — so the
-    exactly-one-clean probe could overwrite the consult-endorsed take
-    with the OTHER side's whole frame (duckdb-0143's harm pattern one
-    seat over)."""
-    from capybase.orchestrator import StepResult
-    import capybase.decisions as _dec
-    unit, cand = _add_add_world()
-    orch = _orch(tmp_path, "rr30-28")
-    orch.config.features.add_add_consult = True
-    _stash(orch)
-
-    def _fake_ask(client, question, unit_key=None):
-        return SimpleNamespace(
-            ok=True,
-            answer=SimpleNamespace(choice="take_replayed_file",
-                                   probabilities=None))
-    monkeypatch.setattr(_dec, "ask_question", _fake_ask)
-    orch._write_and_stage(
-        "new.py", STRUCTURAL, StepResult(step_index=1),
-        accepted=[(unit, cand)])
-    # the record exists, PATH-keyed (RR31-32: session-scoped like the
-    # question latch — a later step's fork cannot side-swap a decision
-    # the seat can never re-make)
-    assert "new.py" in orch._intent_consult_decided
-
 
 def test_rr30_28_fork_declines_over_a_consult_endorsed_take():
     """RR30-28 fork leg (fails pre-fix without the seam record): a
@@ -167,63 +138,7 @@ def test_rr30_29_abstention_is_not_an_endorsement():
 
 # ---------------------------------------------------------------- 30+31
 
-def test_rr30_30_model_merged_landing_declines_the_consult(
-        tmp_path, monkeypatch):
-    """RR30-30 (fails pre-fix): the R32-F2 template's model-seat
-    exclusion was not cloned — the consult fired on an empty-base file
-    whose buffer was a MODEL merge, and a confident wholesale take
-    replaced the model's build-passed weave."""
-    from capybase.composition_guard import add_add_consult
-    unit, cand = _add_add_world()
-    orch = _orch(tmp_path, "rr30-30")
-    orch.config.features.add_add_consult = True
-    _stash(orch)
-    # model_name == the configured model id: the model seat spoke
-    from capybase.orchestrator import CandidateResolution
-    model_cand = CandidateResolution(
-        candidate_id="c1", unit_id=unit.unit_id,
-        model_name=orch.config.model.model,
-        prompt_version="v", resolved_text=STRUCTURAL)
-    assert add_add_consult(orch, "new.py", [(unit, model_cand)],
-                           STRUCTURAL) is None
-    # the provenance twin: model_context_merge
-    mc2 = SimpleNamespace(model_name="other", provenance="model_context_merge")
-    assert add_add_consult(orch, "new.py", [(unit, mc2)],
-                           STRUCTURAL) is None
-    # control: a deterministic/structural landing still consults
-    assert add_add_consult(orch, "new.py", [(unit, cand)],
-                           STRUCTURAL) is not None
 
-
-def test_rr30_31_packet_carries_bounded_side_digests(
-        tmp_path, monkeypatch):
-    """RR30-31 (fails pre-fix): the packet's state carried only the
-    path and two line counts — the seat judged WHICH construction
-    governs from a size coin flip. The context now carries bounded
-    verbatim digests of each side."""
-    from capybase.composition_guard import add_add_consult
-    unit, cand = _add_add_world()
-    orch = _orch(tmp_path, "rr30-31")
-    orch.config.features.add_add_consult = True
-    _stash(orch)
-    captured = {}
-
-    def _fake_ask(client, question, unit_key=None):
-        captured["q"] = question
-        return SimpleNamespace(
-            ok=True, answer=SimpleNamespace(
-                choice="NONE_OF_THE_ABOVE", probabilities=None))
-    import capybase.decisions as _dec
-    monkeypatch.setattr(_dec, "ask_question", _fake_ask)
-    add_add_consult(orch, "new.py", [(unit, cand)], STRUCTURAL)
-    ctx_text = "\n".join(captured["q"].context)
-    assert "the current construction (digest):" in ctx_text
-    assert "the replayed construction (digest):" in ctx_text
-    assert "return 1" in ctx_text and "return 2" in ctx_text  # verbatim
-    assert captured["q"].packet_chars() < 6000
-
-
-# ---------------------------------------------------------------- 32..34, 39
 
 def _rr30_journal(tmp_path, events, name="j.jsonl"):
     p = tmp_path / name

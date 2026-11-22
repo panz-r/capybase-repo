@@ -84,7 +84,6 @@ class _FakeOrch:
     def __init__(self, *, flag=True, clean_texts=(), diagnostics=(),
                  multi_file=False) -> None:
         self.config = Config()
-        self.config.features.stall_frame_decision = flag
         self.journal = _Journal()
         self.repo = Path(tempfile.mkdtemp(prefix="stall-fork-"))
         self.git = _Git(repo=self.repo)
@@ -164,12 +163,6 @@ def test_probes_restore_and_journal_the_pair():
     assert (fake.repo / fake.path).read_text() == fake.merged_text
     assert _decision(fake)[0][1]["outcome"] == "neither_feasible"
 
-
-def test_flag_off_is_inert():
-    fake = _FakeOrch(flag=False, clean_texts=("anything",))
-    assert _fork(fake) is False
-    assert fake.journal.events == []
-    assert fake._gate_calls == 0
 
 
 def test_latch_once_per_step_path():

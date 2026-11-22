@@ -283,8 +283,6 @@ def _config_for(scenario: Scenario, *, critic_enabled: bool = True) -> Config:
     cfg.tests.required = True
     cfg.tests.timeout_seconds = 300
     # Structural resolver + combination search: keep ON (production defaults).
-    cfg.features.structural_resolution = True
-    cfg.features.combination_search = True
     # Fix #3: grant more whole-file repair cycles for Rust (cargo) scenarios —
     # a two-hunk conflict where the deterministic brace repair (Fix #2) + the
     # enriched cross-hunk context (Fix #1) need a few shots to converge. A
@@ -303,7 +301,6 @@ def _config_for(scenario: Scenario, *, critic_enabled: bool = True) -> Config:
     # embeddings on a remote server). CAPYBASE_EMBED_MODEL selects the embedding
     # model id (defaults to "embed").
     if os.environ.get("CAPYBASE_EMBED", "").strip() in ("1", "true", "yes", "on"):
-        cfg.features.rag = True    # RR41-20: TrueNone was a fused True+None token from the WP2
         # schema migration — NameError per scenario under this
         # arm, every row escalated, exit code still 0
         cfg.memory.retriever = "hybrid"  # BM25 + dense fusion

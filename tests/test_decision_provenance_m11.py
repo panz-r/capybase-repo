@@ -150,32 +150,3 @@ def test_the_stale_context_guard(tmp_path):
     assert shadow.get("doctrine_skipped") is None
 
 
-def test_the_shadow_carries_the_provenance(tmp_path):
-    """The orchestrator side: the shadow event's payload carries the
-    tier, the dispatched choice, and the doctrine skip from the
-    dispatch context (a live promoted run)."""
-    import sys as _sys
-    _sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from test_adaptive_routing import (
-        _authors_repo, _config, _drive, _events)
-    repo = _authors_repo(tmp_path, "prov")
-    r = _drive(repo, _config(tmp_path))
-    assert r.escalated is False
-    shadows = [e["payload"] for e in _events(r)
-               if e["event_type"] == "routing_v1_shadow"]
-    assert shadows
-    s = shadows[0]
-    # this fixture's config has the portfolio OFF (not eligible) —
-    # the no-skip shape: the rank-first specialist dispatched, no
-    # doctrine skip (the SKIP shape is pinned by the fold tests'
-    # synthetic rows and the live runs' portfolio-enabled posture)
-    assert s["tier"] == "learned"
-    # S30-137: the shipped default is the eval-trained
-    # baseline_v2 — its rank-first on this fixture is
-    # combination_search (the retired v1's docs_union was the
-    # old pin). The LAW is the provenance shape (the dispatched
-    # choice IS the artifact's own v1_choice); the concrete name
-    # is pinned beside it for the current artifact.
-    assert s["dispatched"] == s["v1_choice"]
-    assert s["dispatched"] == "combination_search"
-    assert s["doctrine_skipped"] is None

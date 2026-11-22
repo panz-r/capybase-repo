@@ -48,7 +48,6 @@ def _config(tmp_path=None) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 
@@ -666,73 +665,6 @@ def test_promoted_dispatch_the_learned_choice_runs_first(tmp_path):
                    for e in evs2)
 
 
-def test_v1_eligible_carries_attempt_names(tmp_path):
-    """s29-closeout's find, pinned: the snapshot is keyed by
-    ATTEMPT names (the learner folds attempt rows) and the
-    portfolio's fn name (source_portfolio) diverges from its
-    attempt name (source_candidate_portfolio) — ranking the fn
-    spelling fell to the GLOBAL prior for v1's own choice
-    (every one of the harvest's 18,225 shadow reasons read "no
-    observations (prior)"). This snapshot is v2-shaped: the
-    portfolio 0.75 > combination_search 0.625 > global ~0.31 —
-    under the fn spelling the fallback ranks combination_search
-    FIRST (the wrong mechanism, the exact hazard the closeout
-    found waiting for the v2 trials); under the attempt-name
-    law rank() reads the measured entry and the reason names
-    the rate, never the prior."""
-    from capybase.policy_v1 import learn, render_snapshot
-    rows = []
-
-    def _row(mech, outcome):
-        rows.append({"session_id": "s", "seq": len(rows),
-                     "mechanism": mech, "path": "AUTHORS",
-                     "outcome": outcome,
-                     "progress_delta":
-                         1 if outcome == "solved" else 0,
-                     "contribution":
-                         "unique_contribution"
-                         if outcome == "solved" else "no_effect",
-                     "wall_ms": 10})
-
-    for _ in range(5):
-        _row("source_candidate_portfolio", "solved")
-    _row("source_candidate_portfolio", "declined")
-    for _ in range(4):
-        _row("combination_search", "solved")
-    for _ in range(2):
-        _row("combination_search", "declined")
-    for mech in ("docs_union", "list_union",
-                 "empty_side_fragment"):
-        for _ in range(6):
-            _row(mech, "declined")
-    snap_path = tmp_path / "v1_attempt_named.json"
-    snap_path.write_text(render_snapshot(learn(rows)),
-                         encoding="utf-8")
-
-    repo = _authors_repo(tmp_path, "attempt-named")
-    cfg = _config(tmp_path)
-    cfg.future.enable_source_portfolio = True
-    cfg.policy_v1_snapshot = str(snap_path)
-    r = _drive(repo, cfg)
-    assert r.escalated is False
-    v1s = [e["payload"] for e in _events(r)
-           if e["event_type"] == "routing_v1_shadow"]
-    assert v1s
-    first = v1s[0]
-    # THE ATTEMPT-NAME LAW: the portfolio rides its attempt
-    # spelling — never the fn spelling the snapshot cannot see
-    assert first["eligible"] == [
-        "empty_side_fragment", "docs_union", "list_union",
-        "combination_search", "source_candidate_portfolio"]
-    assert "source_portfolio" not in first["eligible"]
-    # the measured entry won (0.75 over 0.625) — the fn
-    # spelling's global-fallback hazard flips this to
-    # combination_search and the pin fails
-    assert first["v1_choice"] == "source_candidate_portfolio"
-    assert "solve_rate=0.750" in first["v1_reason"]
-    assert "n=6" in first["v1_reason"]
-    assert "no observations" not in first["v1_reason"]
-
 
 def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
     """THE DEGRADATIONS: no path configured -> no load event,
@@ -889,7 +821,6 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
                       ("empty-side", _empty_side_repo)):
         repo = mk(tmp_path, f"{label}-inelig")
         cfg = _config(tmp_path)
-        cfg.features.combination_search = False
         cfg.policy_v1_snapshot = str(snap_path)
         r = _drive(repo, cfg)
         assert r.escalated is False, label

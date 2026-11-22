@@ -95,27 +95,6 @@ def test_rr41_19_and_21_infra_rows_project_and_never_enter_denominators():
 # RR41-20 — the fused TrueNone token
 # ---------------------------------------------------------------------------
 
-def test_rr41_20_embeddings_arm_sets_rag_true(monkeypatch):
-    """`cfg.features.rag = TrueNone` — one fused True+None identifier
-    from the WP2 schema migration: parses fine, NameErrors at run.
-    Under CAPYBASE_EMBED=1 every scenario's _config_for died, main's
-    catch recorded escalated rows, and the exit fold counted escalated
-    as not-wrong — a totally dead arm exiting 0."""
-    monkeypatch.setenv("CAPYBASE_EMBED", "1")
-    L = _load("live_eval_rr41", "scripts/live_eval.py")
-    monkeypatch.setattr(L, "_require_provider", lambda: None)
-    monkeypatch.setattr(
-        L, "apply_to_config", lambda cfg, r: (cfg, {}, None))
-    sc = L.Scenario(name="c1", language="python", repo=Path("."),
-                    path="x.py", expect_substrings=[])
-    cfg = L._config_for(sc)
-    assert cfg.features.rag is True
-    assert cfg.memory.retriever == "hybrid"
-
-
-# ---------------------------------------------------------------------------
-# RR41-22 — the disk gate fails closed
-# ---------------------------------------------------------------------------
 
 def test_rr41_22_failed_df_probe_reports_unmeasurable(monkeypatch):
     """tmp_free_gb returned inf when the probe itself failed (df rc=1,

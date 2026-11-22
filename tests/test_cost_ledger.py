@@ -237,8 +237,6 @@ def test_the_live_flow_charges(tmp_path):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-
     saved = {k: os.environ.get(k) for k in
              ("CAPYBASE_REPLAY_PLANNER",
               "CAPYBASE_PATCH_MAP_TRANSPORT")}

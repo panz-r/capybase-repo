@@ -67,7 +67,6 @@ def test_r35f1_confident_take_replaces_the_structural_answer(
     import capybase.decisions as _dec
     unit, cand = _add_add_world()
     orch = _orch(tmp_path, "r35f1-take")
-    orch.config.features.add_add_consult = True
     _stash(orch)
 
     def _fake_ask(client, question, unit_key=None):
@@ -95,7 +94,6 @@ def test_r35f1_abstain_keeps_the_structural_answer(tmp_path, monkeypatch):
     import capybase.decisions as _dec
     unit, cand = _add_add_world()
     orch = _orch(tmp_path, "r35f1-none")
-    orch.config.features.add_add_consult = True
     _stash(orch)
 
     def _fake_ask(client, question, unit_key=None):
@@ -114,7 +112,6 @@ def test_r35f1_wire_failure_never_touches_the_write(
     import capybase.decisions as _dec
     unit, cand = _add_add_world()
     orch = _orch(tmp_path, "r35f1-wire")
-    orch.config.features.add_add_consult = True
     _stash(orch)
 
     def _boom(client, question, unit_key=None):
@@ -129,22 +126,14 @@ def test_r35f1_wire_failure_never_touches_the_write(
 
 
 def test_r35f1_flag_and_shape_gate_the_seam(tmp_path):
-    """Flag off, or the file not add/add (a base exists) -> no ask,
-    no events, the answer stands."""
+    """The file not add/add (a base exists) -> no ask, no events, the
+    answer stands. ZERO-FLAGS PURGE: the flag-off arm is deleted (no
+    off state; the shape arm below carries the seam law)."""
     from capybase.orchestrator import StepResult
     unit, cand = _add_add_world()
     orch = _orch(tmp_path, "r35f1-off")
-    # graduated 2026-11-17: the flag-off control arm is explicit
-    orch.config.features.add_add_consult = False
-    _stash(orch)
-    orch._write_and_stage(
-        "new.py", STRUCTURAL, StepResult(step_index=1),
-        accepted=[(unit, cand)])
-    assert _events(orch, "add_add_consult_declined") == []
-    assert _events(orch, "add_add_file_taken") == []
 
     orch2 = _orch(tmp_path, "r35f1-shape")
-    orch2.config.features.add_add_consult = True
     orch2._step_file_sides = {"new.py": {
         "current": CUR_FILE, "replayed": REP_FILE, "base": "old\n"}}
     orch2._write_and_stage(
@@ -161,7 +150,6 @@ def test_r35f1_already_taken_side_is_a_no_op(tmp_path, monkeypatch):
     import capybase.decisions as _dec
     unit, cand = _add_add_world()
     orch = _orch(tmp_path, "r35f1-noop")
-    orch.config.features.add_add_consult = True
     _stash(orch)
 
     def _fake_ask(client, question, unit_key=None):

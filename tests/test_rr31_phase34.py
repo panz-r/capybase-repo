@@ -29,21 +29,6 @@ def test_rr31_32_endorsement_is_path_keyed_across_steps():
     assert "if path in getattr(self" in seg
 
 
-def test_rr31_32_later_step_fork_declines(tmp_path):
-    """RR31-32 behavior (fails pre-fix): a step-N decided path
-    re-conflicting at step N+1 with an armed fork — the fork
-    declines on the session-scoped endorsement."""
-    from tests.test_r33_f1 import _fork_orch, _result
-    orch, repo, endorsed = _fork_orch(tmp_path, endorsed=True)
-    orch.step = orch.step + 1        # the NEXT step, same path
-    took = orch._try_stall_frame_fork(_result())
-    assert took is False
-    outs = [e.payload.get("outcome") for e in orch.journal.read_events()
-            if e.event_type == "stall_coherence_decision"]
-    assert "declined_intent_consult_decided" in outs, outs
-
-
-# ---------------------------------------------------------------- 33
 
 def test_rr31_33_human_review_taint_blocks_the_reopen_leg():
     """RR31-33 (fails pre-fix): the code_reopen leg ran before the

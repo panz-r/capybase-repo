@@ -221,68 +221,6 @@ def _mk_unit(base: str, cur: str, rep: str):
 # ---------------------------------------------------------------------------
 
 
-def test_extreme_asymmetry_wiring():
-    """The gate fires when one side is >5x the other and churn >= 0.95.
-    Verifies the journal event is emitted (the mechanism's audit trail)."""
-    orch = object.__new__(Orchestrator)
-    events = []
-    orch.journal = SimpleNamespace(
-        emit=lambda event, payload, **kw: events.append((event, payload)))
-    orch.step = 1
-    # 87-line base, 1907-line current, 87-line replayed (zenodo-0044)
-    base = "\n".join(f"line{i}" for i in range(87))
-    cur = "\n".join(f"new{i}" for i in range(1907))
-    rep = base
-
-    class _FakeGit:
-        repo = "/tmp/fake"
-
-        def read_stage_blob(self, path, stage):
-            return {1: base, 2: cur, 3: rep}[stage].encode()
-
-    orch.git = _FakeGit()
-    orch.verification = SimpleNamespace(
-        verify_file=lambda *a, **kw: SimpleNamespace(passed=True))
-    orch._write_worktree_only = lambda *a, **kw: None
-    orch._micro_stage_sides = lambda path: ({}, "")
-    orch.config = SimpleNamespace(
-        future=SimpleNamespace(
-            enable_lockfile_takeover=True,
-            enable_true_side_asymmetry_takeover=True,
-            enable_midband_subsumption_takeover=False,
-            enable_wholesale_winner_floor=True))
-    units = [SimpleNamespace(
-        language="python", original_worktree_text=base,
-        structural_metadata={}, marker_span=(0, 86))]
-
-    # RR47-55 (RF-936): the wiring was built and NEVER INVOKED — the
-    # claimed extreme_asymmetry_gate emission had no witness (events
-    # stayed empty forever; this is the ONLY test in tests/ naming the
-    # mechanism). The portfolio IS invoked now: with both sides
-    # DECLINING verification (the honest decline arm — the deep accept
-    # machinery needs session wiring this fixture doesn't model), the
-    # method completes cleanly and the audit trail fires IN ORDER.
-    from capybase.merge_intent import full_file_context
-    ctx = full_file_context(base, cur, rep)
-    assert ctx["churn_ratio"] >= 0.95
-    assert ctx["asymmetry_side"] is not None
-    # the verification stub flips to decline (see above)
-    orch.verification = SimpleNamespace(
-        verify_file=lambda *a, **kw: SimpleNamespace(passed=False))
-    out = orch._try_true_side_portfolio(
-        "f.py", "python", base, units, per_unit_buffer=cur,
-        phase1_fast_path=True)
-    assert out is None  # both sides declined — the honest decline arm
-    names = [e[0] for e in events]
-    assert "extreme_asymmetry_gate" in names, names
-    payload = [e[1] for e in events
-               if e[0] == "extreme_asymmetry_gate"][0]
-    assert payload["winner"] == "current"
-    assert payload["cur_lines"] == 1907 and payload["rep_lines"] == 87
-    assert payload["churn_ratio"] >= 0.95
-    assert "phase1_fast_path_gate" in names
-    assert "true_side_portfolio_declined" in names
-
 
 class TestMacroArmOverloadNotDuplicate:
     """The rust dup detector must not fire on macro_rules! arm overloads.

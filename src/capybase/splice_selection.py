@@ -307,3 +307,126 @@ def materialize(
         if g["after"] == "end":
             out.append("\n".join(_format_glue_lines(g["lines"])))
     return "\n".join(out)
+
+
+def _unit_local_line(accepted, err_line0: int):
+    """Map an assembled-buffer line to ``(unit, cand, local_line)`` for the
+    hunk rung — None when the line falls outside every unit's splice (the
+    original's own lines are not ours to substitute).
+
+    TRIAL-R94 (RF-811): relocated here from the orchestrator (then one
+    byte under its size tripwire — this relocation was part of the
+    headroom relief; the splice domain is this module's own — an
+    assembled-buffer line IS a splice coordinate). The re-export shim
+    in the orchestrator keeps the old import path alive."""
+    if err_line0 is None or err_line0 < 0:
+        return None
+    pos = 0
+    prev_end = -1
+    for u, c in sorted(
+            accepted,
+            key=lambda p: (p[0].marker_span is None,
+                           (p[0].marker_span or (0, 0))[0])):
+        span = u.marker_span
+        frag = (getattr(c, "resolved_text", "") or "").split("\n")
+        if span is None:
+            return (u, c, err_line0) if err_line0 < len(frag) else None
+        start, end = span
+        pos += start - (prev_end + 1)
+        if pos <= err_line0 < pos + len(frag):
+            return (u, c, err_line0 - pos)
+        pos += len(frag)
+        prev_end = end
+    return None
+
+
+def _hunk_substitute_at_line(
+    frag_text: str, base_text: str, other_text: str, local_line: int,
+) -> tuple[str, int, int] | None:
+    """S28-275(b): the hunk-level substitution mechanics.
+
+    The error line is located in the candidate's fragment, aligned to
+    base via difflib opcodes; the region substituted is the maximal
+    contiguous run of base range the OTHER side REWRITES (delete/replace
+    opcodes) containing that position — a one-line rename swaps one line,
+    a deleted block removes exactly the block. The whole-file side-pick
+    needs the ENTIRE other splice to verify — structurally impossible
+    when the other side carries its own era errors (0127) — this swaps
+    ONLY the error-site region.
+
+    Returns ``(new_frag_text, region_start, region_end)`` or None to
+    decline: the line sits in a fragment-only insert (no base alignment
+    to swap through — the point-edit rungs own those), the other side
+    AGREES with base at the error site (nothing to substitute), the
+    substitution is a no-op, or the region swallows most of the fragment
+    (the side-pick's territory, already declined)."""
+    from difflib import SequenceMatcher as _SM
+
+    frag = frag_text.split("\n")
+    base = base_text.split("\n")
+    other = other_text.split("\n")
+    if not frag or not base or not other:
+        return None
+    if not (0 <= local_line < len(frag)):
+        return None
+    bf = _SM(None, base, frag, autojunk=False).get_opcodes()
+    # the base position aligned to the error line (None when the line is
+    # a fragment-only insert — no base anchor to swap through)
+    b_pos = None
+    for tag, i1, i2, j1, j2 in bf:
+        if j1 <= local_line < j2:
+            if tag == "insert" or i2 <= i1:
+                return None
+            b_pos = i1 + (i2 - i1) * (local_line - j1) // (j2 - j1)
+            break
+    if b_pos is None:
+        return None
+    # the maximal contiguous non-equal runs of base→other (a run may
+    # absorb an interleaved insertion — its lines join the substitution)
+    runs: list[tuple[int, int, list[str]]] = []
+    cur = None
+    for otag, oi1, oi2, oj1, oj2 in _SM(
+            None, base, other, autojunk=False).get_opcodes():
+        if otag == "equal":
+            if cur is not None:
+                runs.append(cur)
+                cur = None
+            continue
+        lines = other[oj1:oj2] if otag != "delete" else []
+        if cur is not None and oi1 <= cur[1] + 1:
+            cur = (cur[0], max(cur[1], oi2), cur[2] + lines)
+        else:
+            if cur is not None:
+                runs.append(cur)
+            cur = (oi1, oi2, lines)
+    if cur is not None:
+        runs.append(cur)
+    run = next((r for r in runs if r[0] <= b_pos < r[1]), None)
+    if run is None:
+        return None  # the other side agrees with base at the error site
+    w0, w1, repl = run
+    # map the base range [w0, w1) to the fragment's coordinates via the
+    # base→frag opcodes (proportional at the containing opcode's edges)
+    f_lo = f_hi = None
+    for tag, i1, i2, j1, j2 in bf:
+        if tag == "insert" or i2 <= i1:
+            continue
+        if w0 < i2 and w1 > i1:
+            lo = max(w0, i1)
+            hi = min(w1, i2)
+            f_lo = j1 + (j2 - j1) * (lo - i1) // (i2 - i1)
+            f_hi = j1 + (j2 - j1) * (hi - i1) // (i2 - i1)
+    if f_lo is None or f_hi is None or f_hi <= f_lo:
+        return None
+    new_frag = frag[:f_lo] + repl + frag[f_hi:]
+    if new_frag == frag:
+        return None
+    if (f_hi - f_lo) > max(1, int(0.6 * len(frag))):
+        return None
+    return "\n".join(new_frag), f_lo, f_hi
+
+
+# TRIAL-R94-d (RF-811): relocated here from the orchestrator (the
+# splice domain — a hunk substitution IS a splice operation); the
+# re-export shim in the orchestrator keeps its import path and the
+# s28 pins alive.

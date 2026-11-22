@@ -55,7 +55,6 @@ def _config(repo: Path) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 

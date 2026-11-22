@@ -220,7 +220,9 @@ def test_rr32_17_armed_bar_declines_on_unreadable_sides():
     RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it.). An ARMED bar with unreadable sides
     declines the hatch with the named reason."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
-    i = src.index("_bar_armed and not (_hs_cur.strip()")
+    # graduated (the zero-flags purge): the bar is always armed — the
+    # window anchors on the unconditional unreadable-sides decline.
+    i = src.index("if not (_hs_cur.strip() and _hs_rep.strip()):")
     seg = src[i:i + 900]
     assert "side share unreadable" in seg
     assert "_unsafe_exclusive = True" in seg

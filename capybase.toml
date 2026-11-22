@@ -331,27 +331,10 @@ min_balance_for_sbcr_accept = 0.15
 
 # --- Feature switches (one controlling key per feature) ----------------------
 [features]
-# Deterministic structural pre-resolution (survey §6.4 layer 1): BEFORE the
-# LLM, attempt a model-free resolution (identical sides / one-sided change /
-# disjoint line edits). Safe-by-construction + validated — a guess that fails
-# validation falls through to the model (seeded with the rejected draft —
-# always on since S30-139, the flag law), so it only cuts LLM load,
-# never a worse merge. Default ON.
-structural_resolution = true
-# Search-based combination resolution (survey §4.1 SBCR): AFTER the structural
-# resolver declines, search order-preserving interleavings of the two sides for
-# the best combination (mean similarity to both parents). Covers the ~98.6% of
-# combination resolutions that add no new lines. Default ON.
-combination_search = true
 # Structural AST context injection: populate units with their enclosing AST
 # node so context/validators see logical blocks (knobs in [structural] above).
 # Default OFF (opt-in).
 structural_context = false
-# RAG experience replay (few-shot retrieval from past accepted merges; store
-# knobs in [memory] above). Single gate — no second flag needed. Default ON
-# (sprint-21 golden path); retrieval stays inert until the store holds
-# min_examples_for_retrieval examples.
-rag = true
 # Verifier-model critic: the LLM judge checking that a resolution preserves
 # both sides' semantic intent (the failure mode syntactic validators are blind
 # to). Default ON (opt-out).

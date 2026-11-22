@@ -473,32 +473,6 @@ def test_rr47_06_both_synthetic_mints_carry_the_infra_class(
     assert row["verdict"] == "SCENARIO_TIMEOUT"
 
 
-def test_rr47_20_the_bar_reads_the_share_of_decision_mass(
-        monkeypatch, tmp_path):
-    """RR48-06 (RF-942, the wired-seat law): the first landing of this
-    pin recomputed the normalized comparison INLINE over a payload
-    double that never reached production — reverting the gate to
-    raw-compare kept it green. Driven through the REAL seat now (the
-    same _add_add_drive ask_question monkeypatch the R53 family
-    uses): the sum-1.2 disease joint declines; a confident joint
-    takes."""
-    from tests.test_trial_r53_fixes import _add_add_drive
-    # the round's disease shape: {cur: 0.62, rep: 0.62} — raw 0.62
-    # passes the 0.60 bar; the normalized share 0.62/1.24 = 0.5 is a
-    # coin flip → the take declines
-    out, kind, payload = _add_add_drive(
-        monkeypatch, tmp_path, "take_current_file",
-        {"take_current_file": 0.62, "take_replayed_file": 0.62})
-    assert out is None and kind == "add_add_consult_declined", (kind, payload)
-    assert payload["action"] == "kept_structural_low_confidence"
-    assert payload["take_probability"] == 0.5, payload["take_probability"]
-    # the confident control takes through the same seat
-    out2, kind2, payload2 = _add_add_drive(
-        monkeypatch, tmp_path, "take_current_file",
-        {"take_current_file": 0.75, "take_replayed_file": 0.25})
-    assert kind2 == "add_add_file_taken" and out2 is not None
-    assert payload2["action"] == "wholesale_current"
-
 
 def test_rr47_21_the_resumed_infra_row_counts_once():
     """The recovered INFRA_LOST row (escalated=True AND

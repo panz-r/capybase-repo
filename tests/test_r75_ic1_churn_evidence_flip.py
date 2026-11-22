@@ -51,18 +51,6 @@ def _orch(armed: bool, events: list, failed: dict | None):
     return o
 
 
-def test_r75_ic1_flag_off_stays_silent():
-    """RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it. The standing churn law is untouched — no flip, no
-    event (the flag is the entire change)."""
-    sides = _sides()
-    events: list = []
-    out = _churn_evidence_flip(
-        _orch(False, events, {"/p": sides["replayed"]}),
-        "/p", "replayed", sides["replayed"], sides,
-        {"current": True, "replayed": True})
-    assert out is None
-    assert events == []
-
 
 def test_r75_ic1_known_failed_bytes_flip_to_the_probe_clean_side():
     """THE LIVE SHAPE: the chosen side's bytes already failed a

@@ -284,7 +284,10 @@ def train_snapshot(roots) -> "tuple[dict, dict]":
 #: the default. This is the m10 harvest's v2-trained snapshot
 #: (18,081 observations; strictly dominating the retired v1's
 #: 1,039 — same 13 mechanisms, order-only: it feeds the learned
-#: ROUTER and the shadow's alternative ranking, never a gate).
+#: ROUTER, the shadow's alternative ranking, and the S31-C1 post-stop
+#: spend gate — orchestrator._post_stop_spend_gate reads this
+#: portfolio's per-context solve_rate to decide whether the post-stop
+#: model round is spent).
 #: The v1 shipped artifact is RETIRED (no fallback leg: the real
 #: fallback is the graceful degrade to the unlearned order,
 #: journaled — a missing/corrupt baseline degrades, never

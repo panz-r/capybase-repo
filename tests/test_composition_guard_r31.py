@@ -396,7 +396,6 @@ def test_r32f2_the_wiring_victim_takes_the_rewrite(tmp_path, monkeypatch):
     answer was the rewrite, in hand the whole time). Fails pre-fix."""
     unit, cand, era, original, take, cur_block = _r32f2_world()
     orch = _orch(tmp_path, "r32f2-victim")
-    orch.config.features.intent_contradiction_consult = True
     orch._step_file_era = {"m.cpp": era}
 
     def _fake_ask(client, question, unit_key=None):
@@ -422,7 +421,6 @@ def test_r32f2_the_wiring_victim_takes_the_rewrite(tmp_path, monkeypatch):
 def test_r32f2_declines_keep_the_deterministic_answer(tmp_path, monkeypatch):
     unit, cand, era, original, take, _ = _r32f2_world()
     orch = _orch(tmp_path, "r32f2-keep")
-    orch.config.features.intent_contradiction_consult = True
     orch._step_file_era = {"m.cpp": era}
 
     def _fake_ask(client, question, unit_key=None):
@@ -438,7 +436,6 @@ def test_r32f2_declines_keep_the_deterministic_answer(tmp_path, monkeypatch):
 def test_r32f2_wire_failure_never_touches_the_write(tmp_path, monkeypatch):
     unit, cand, era, original, take, _ = _r32f2_world()
     orch = _orch(tmp_path, "r32f2-wire")
-    orch.config.features.intent_contradiction_consult = True
     orch._step_file_era = {"m.cpp": era}
 
     def _boom(client, question, unit_key=None):
@@ -452,18 +449,6 @@ def test_r32f2_wire_failure_never_touches_the_write(tmp_path, monkeypatch):
     assert (Path(orch.git.repo) / "m.cpp").read_text() == take
 
 
-def test_r32f2_the_flag_gates_the_seam(tmp_path):
-    unit, cand, era, original, take, _ = _r32f2_world()
-    orch = _orch(tmp_path, "r32f2-off")
-    # graduated 2026-11-17: the flag-off control arm is explicit
-    orch.config.features.intent_contradiction_consult = False
-    orch._step_file_era = {"m.cpp": era}
-    orch._write_and_stage(
-        "m.cpp", take, StepResult(step_index=1), accepted=[(unit, cand)])
-    assert _events(orch, "intent_contradiction_declined") == []
-    assert _events(orch, "intent_contradiction_rewrite_taken") == []
-    assert (Path(orch.git.repo) / "m.cpp").read_text() == take
-
 
 def test_r32f2_the_stage_sides_fallback(tmp_path, monkeypatch):
     """R33-CERT (0143's first live run): the decision seat endorsed the
@@ -476,7 +461,6 @@ def test_r32f2_the_stage_sides_fallback(tmp_path, monkeypatch):
     bare = SimpleNamespace(text=None)  # the taken-side-only unit shape
     unit.current = bare
     orch = _orch(tmp_path, "r33-fallback")
-    orch.config.features.intent_contradiction_consult = True
     orch._step_file_era = {"m.cpp": era}
     filler = "\n".join(f"filler {i}" for i in range(60))
     orch._step_file_sides = {  # the extraction-time stash (first source)

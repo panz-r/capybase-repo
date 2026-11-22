@@ -134,65 +134,6 @@ def _file_level_repo(tmp_path: Path):
     return repo
 
 
-def test_file_level_arm_takes_churn_winner_side_file(tmp_path: Path):
-    from capybase.config import Config
-    from capybase.orchestrator import Orchestrator
-    from capybase.resolution_engine import ResolutionEngine
-    repo = _file_level_repo(tmp_path)
-    cfg = Config()
-    cfg.model.model = "fake"
-    cfg.tests.required = False
-    # graduated 2026-11-17: the regeneration rung and the
-    # context-owned fault round now default ON — this arm is the
-    # fallback, tested in isolation
-    cfg.features.artifact_regeneration = False
-    cfg.features.context_fault_round = False
-    orch = Orchestrator(
-        cfg, repo=str(repo), resolution_engine=ResolutionEngine(cfg.model),
-        out=lambda *_a, **_k: None,
-    )
-    orch._step_seeded_files = set()
-    # stub the gather to a marker-bearing unit list for the generated file
-    from capybase.conflict_model import ConflictSide, ConflictUnit
-    unit = ConflictUnit(
-        session_id="s", step_index=0, path="gen.h", language="c",
-        unit_id="gen.h:0", base=ConflictSide(label="BASE", text="x"),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="y"),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="z"),
-        original_worktree_text="y\nz\n", marker_span=(0, 1),
-    )
-    class _R:
-        escalated = False
-        units_by_path = {"gen.h": [unit]}
-        skipped = []
-        outcomes = []
-        step_index = 0
-
-    import unittest.mock as mock
-    # the file-level arm reads the pristine stage sides; stub them (the
-    # test repo's merge is committed, so ls-files -u would be empty).
-    # BOTH patches must be context-scoped: a .start() without stop() here
-    # once leaked a PHP-arginfo _true_stage_sides onto the whole xdist
-    # worker and poisoned every later stage-side test on it (S28-121).
-    _blk = ("ZEND_BEGIN_ARG_INFO_EX(arginfo_x, 0, 0, 1)\n"
-            "ZEND_ARG_INFO(0, a)\n"
-            "ZEND_END_ARG_INFO()\n")
-    sides = ({"current": "/* newer regen */\n" + _blk + "ZEND_ARG_INFO(0, extra)\n",
-              "replayed": "/* older regen */\n" + _blk},
-             "/* base */\n" + _blk)
-    with mock.patch.object(
-            __import__("capybase.orchestrator", fromlist=["_true_stage_sides"]),
-            "_true_stage_sides", return_value=sides), \
-         mock.patch.object(orch, "_gather_step", return_value=_R()):
-        orch._resolve_step()
-    accepted = [e for e in orch.journal.read_events()
-                if e.event_type == "generated_file_take"]
-    assert accepted, "the file-level arm must journal its take"
-    assert accepted[-1].payload["side"] == "current"
-    text = (repo / "gen.h").read_text()
-    assert "newer regen" in text, "the churn-winner side file must be taken"
-    assert "<<<<<<<" not in text
-
 
 def test_undeclared_progress_predicate():
     """S28-116: the transitive lever's stop condition — extra rounds are

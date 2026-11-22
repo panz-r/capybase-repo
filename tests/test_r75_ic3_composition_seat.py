@@ -70,17 +70,18 @@ def _run(monkeypatch, orch, *, sides=None, adj=None):
         accepted=[(units[0], NS(resolved_text=SPLICED))])
 
 
-def test_r75_ic3_flag_off_declines_standing_law(monkeypatch):
-    """RR51-13: graduated fb081396 (the zero-flags law) — default ON; the env kill switch off-hands it. The kept-neither declines exactly as before — the
-    seat is never offered (the flag is the entire change)."""
-    events: list = []
-    calls: list = []
-    out = _run(monkeypatch, _orch(False, events, "UNUSED", calls))
-    assert out is None
-    assert calls == []
-    assert any(n == "whole_side_repair_declined" and
-               p.get("reason") == "adjudication_declined"
-               for n, p in events)
+def test_r75_ic3_the_flag_is_gone_but_the_law_stands(monkeypatch):
+    """THE ZERO-FLAGS PURGE (2026-11-22, the user's stricter law):
+    graduation REMOVES the flag — there is no off state to pin. What
+    survives is the standing law the off-state used to guarantee: a
+    run whose adjudication is a confident NEITHER with the seat
+    wired and answering runs the seat (pinned by the confident-neither
+    sibling); this pin now asserts the CONFIG SURFACE is gone — the
+    graduated field no longer exists to be turned off."""
+    from capybase.config import Config
+    feats = Config().features
+    assert not hasattr(feats, "side_collapse_merge_route"), (
+        "the graduated field must not exist (the zero-flags purge)")
 
 
 def test_r75_ic3_confident_neither_runs_the_seat_and_returns_it(

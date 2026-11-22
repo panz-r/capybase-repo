@@ -311,7 +311,6 @@ def test_first_empty_oversized_prompt_skips_retries(tmp_path: Path):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False      # reach the LLM path
-    cfg.features.structural_resolution = False
     engine = ResolutionEngine(cfg.model, client=_EmptyClient())
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
                         out=lambda *_a, **_k: None)
@@ -367,7 +366,6 @@ def test_transport_failure_does_not_become_a_side_pick(tmp_path: Path):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False      # reach the LLM path
-    cfg.features.structural_resolution = False
     engine = ResolutionEngine(cfg.model, client=_DeadClient())
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
                         out=lambda *_a, **_k: None)

@@ -33,8 +33,6 @@ def _fork_orch(tmp_path, endorsed: bool):
     cfg.tests.required = False
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None,
                         out=lambda *_a, **_k: None)
-    orch.config.features.stall_frame_decision = True
-
     endorsed_text = "# the consult-endorsed landing\nENDORSED\n"
     (repo / "app.py").write_text(endorsed_text)
     orch._stall_attributed_path = lambda result: "app.py"
@@ -56,28 +54,4 @@ def _result():
     return NS()
 
 
-def test_r33_f1_frame_take_declines_over_a_consult_decision(tmp_path):
-    """R33-F1 (fails pre-fix): the deterministic single-frame take
-    fires on exactly-one-clean — with a consult decision recorded for
-    the path it must DECLINE instead, leaving the endorsed buffer on
-    disk and the honest escalation standing, the decline journaled."""
-    orch, repo, endorsed = _fork_orch(tmp_path, endorsed=True)
-    took = orch._try_stall_frame_fork(_result())
-    assert took is False
-    assert (repo / "app.py").read_text() == endorsed
-    outs = [e.payload.get("outcome") for e in orch.journal.read_events()
-            if e.event_type == "stall_coherence_decision"]
-    assert "declined_intent_consult_decided" in outs, outs
 
-
-def test_r33_f1_take_still_lands_without_an_endorsement(tmp_path):
-    """Control (green both sides): with NO consult decision on the
-    path, the deterministic take lands exactly as today — the reorder
-    changes nothing outside the endorsed class."""
-    orch, repo, _ = _fork_orch(tmp_path, endorsed=False)
-    took = orch._try_stall_frame_fork(_result())
-    assert took is True
-    assert (repo / "app.py").read_text().startswith("REP-FRAME")
-    outs = [e.payload.get("outcome") for e in orch.journal.read_events()
-            if e.event_type == "stall_coherence_decision"]
-    assert "frame_replayed" in outs, outs

@@ -754,8 +754,6 @@ def _rr38_35_resolve(repo, shared_line):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.validation.enable_per_unit_syntax_check = False
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False
     cfg.future.enable_source_portfolio = False
     cfg.future.enable_common_span_factoring = True
 

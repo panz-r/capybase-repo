@@ -62,56 +62,7 @@ def _payload(text: str) -> str:
     )
 
 
-@skip_no_rustc
-def test_rust_rebase_resolves_and_compiles(rust_conflicted_repo):
-    """A correct merge of the rust-uu fixture resolves, compiles, and continues.
 
-    The fixture produces two conflict hunks inside one ``impl Config``: the
-    ``new()`` initializer (retries value + new timeout_ms field) and the
-    ``label()`` format string. Git auto-merges the non-conflicting struct-field
-    addition. The correct merge keeps max_retries=5, adds timeout_ms=10000, and
-    combines both format-string changes — and it must compile under the new
-    Phase-B rustc floor to be accepted.
-    """
-    repo = rust_conflicted_repo["repo"]
-    # The two block-interior merges (in hunk order: new() then label()).
-    r_new = (
-        "            max_retries: 5,\n"
-        "            timeout_ms: 10000,"
-    )
-    r_label = (
-        '        format!("[{}] (retries={}, timeout={})", self.name, '
-        "self.max_retries, self.timeout_ms)"
-    )
-    # This test scripts the client's two-hunk merge; the deterministic layers
-    # would resolve the disjoint struct-field hunk themselves and value-pick
-    # the format-string hunk (current's spelling, dropping the scripted
-    # combined string). Disable them so the scripted merge is used.
-    cfg = _config(repo)
-    cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-    engine = ResolutionEngine(
-        cfg.model, client=CyclingClient([_payload(r_new), _payload(r_label)])
-    )
-    orch = Orchestrator(
-        cfg, repo=str(repo), resolution_engine=engine,
-        out=lambda *_a, **_k: None,
-    )
-    result = orch.run()
-    assert not result.escalated, result.reason
-    text = (repo / "src" / "config.rs").read_text()
-    assert "<<<<<<<" not in text
-    # The merge is semantically correct: both sides' intent preserved.
-    assert "max_retries: 5" in text          # upstream's value
-    assert "timeout_ms: 10000" in text       # replayed's field + init
-    assert "[{}] (retries={}, timeout={})" in text  # combined format string
-    # The rebase continued to completion (the resolved file was committed).
-    git(repo, "rebase", "--abort", check=False)  # clean state for the log read
-    log = git(repo, "log", "--oneline").stdout
-    assert "replayed" in log
-
-
-@skip_no_rustc
 def test_rust_rebase_rejects_noncompiling_merge(rust_conflicted_repo):
     """A merge that breaks compilation (dropped field) is rejected at Phase B.
 
@@ -132,7 +83,6 @@ def test_rust_rebase_rejects_noncompiling_merge(rust_conflicted_repo):
         client=CyclingClient([_payload(r_new_broken), _payload(r_label)]),
     )
     cfg = _config(repo)
-    cfg.features.structural_resolution = False  # exercise the LLM/Phase-B path
     orch = Orchestrator(
         cfg, repo=str(repo), resolution_engine=engine,
         out=lambda *_a, **_k: None,

@@ -48,7 +48,6 @@ def _config(repo: Path) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 
@@ -120,60 +119,6 @@ def test_rescue_transports_conflict_without_model(tmp_path):
     assert folded.mechanism_counts.get("patch_map_transport") == 1
 
 
-def test_coarse_switch_disables_the_rescue(tmp_path, monkeypatch):
-    """P21's consolidated kill switch: CAPYBASE_PATCH_MAP=0 (the
-    CLI's --no-patch-map) restores the pure-resolver behavior — the
-    WHOLE layer dies with one switch (no rescue, no shadow), the
-    operational way to answer 'is this regression the patch
-    adaptation layer?'"""
-    import os
-
-    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "0")
-    repo, _head = _adjacent_conflict_repo(tmp_path, "off")
-    client = CountingClient()
-    report = run_candidate_rebase(
-        _config(repo), repo, "main",
-        resolution_engine=ResolutionEngine(_config(repo).model,
-                                           client=client))
-    assert report.escalated  # the resolver took it (and failed)
-    assert client.calls > 0
-    events = _journal_events(report)
-    assert not [e for e in events
-                if e.get("event_type") == "patch_map_rescued"]
-    # the shadow passes died with it (the whole layer, P21)
-    assert not [e for e in events
-                if e.get("event_type") == "patch_map_conflict"]
-
-
-def test_fine_switch_disables_only_the_rescue(tmp_path, monkeypatch):
-    """P21's layering: CAPYBASE_PATCH_MAP_TRANSPORT=0 with the coarse
-    switch unset kills the rescue ALONE (the FINE diagnostic) — the
-    resolver takes the conflict and the shadow passes stay on.
-    RP16 note: the replay planner now defaults ON and would rescue
-    this fully-verified stop itself, so this test pins the PATCH-MAP
-    layering in isolation — the planner's own switch is armed OFF
-    here (the planner's rescue of this exact shape is pinned in
-    test_plan_rescue.py)."""
-    import os
-
-    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
-    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "0")
-    repo, _head = _adjacent_conflict_repo(tmp_path, "fine-off")
-    client = CountingClient()
-    report = run_candidate_rebase(
-        _config(repo), repo, "main",
-        resolution_engine=ResolutionEngine(_config(repo).model,
-                                           client=client))
-    assert report.escalated  # the resolver took it (and failed)
-    assert client.calls > 0
-    events = _journal_events(report)
-    assert not [e for e in events
-                if e.get("event_type") == "patch_map_rescued"]
-    # ...while the layer itself stayed alive: the at-conflict shadow
-    # pass still mapped the stop (the coarse switch would have killed
-    # this event too)
-    assert [e for e in events
-            if e.get("event_type") == "patch_map_conflict"]
 
 
 def test_cli_flag_sets_the_coarse_switch(monkeypatch):

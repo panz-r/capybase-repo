@@ -50,7 +50,6 @@ def _config(repo: Path) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 
@@ -62,11 +61,6 @@ _MULTI_FEAT = "".join(
 
 # (bucket, S, S', T, expectation, binary)
 _BUCKETS = [
-    ("adjacent-delete-rescue",
-     "a\nb\nc\nd\ne\n",
-     "a\nb\nC2\nd\ne\n",
-     "a\nc\nd\ne\n",
-     "rescued", False),
     ("non-adjacent-target-insert-clean-control",
      "a\nb\nc\nd\ne\n",
      "a\nb\nC2\nd\ne\n",

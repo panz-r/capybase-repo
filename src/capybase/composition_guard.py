@@ -297,9 +297,6 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
     (no new merge machinery — the construction and the floor already
     exist); decline/NONE/not-ready keeps today's buffer. Latched once
     per path; journaled both ways; never raises into the write."""
-    if not getattr(orch.config.features,
-                   "intent_contradiction_consult", False):
-        return None
     model_id = str(getattr(orch.config.model, "model", "") or "")
     facts = intent_contradiction_due(accepted, buffer,
                                      (getattr(orch, "_step_file_era",
@@ -507,8 +504,6 @@ def add_add_consult(orch, path, accepted, buffer):
     answer byte-identical. Fail-open everywhere: the decisions seat
     is evidence, never authority — the accept stack still gates
     whatever lands."""
-    if not getattr(orch.config.features, "add_add_consult", False):
-        return None
     sides = (getattr(orch, "_step_file_sides", None) or {}).get(path)
     facts = add_add_due(sides)
     if facts is None:

@@ -47,8 +47,6 @@ def _config(repo: Path, gate: str) -> Config:
     cfg.tests.pre_continue = gate
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-    cfg.features.stall_frame_decision = False
     return cfg
 
 
@@ -92,6 +90,51 @@ def _golden_repo(tmp_path: Path, name: str) -> Path:
         "print(m.CurrentDefaultDatabase())\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "main: rename Has->Current everywhere")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _golden_repo_stalled(tmp_path: Path, name: str) -> Path:
+    """ZERO-FLAGS PURGE variant for the ladder's decline laws: both
+    sides' manager.py carry a syntax error in the conflict region, so
+    the (now unguarded) stall fork probes NEITHER side clean and
+    declines — with the fork flag-gated off this shape was the
+    default world; the graduation removed the isolation lever and a
+    clean side hands the fork a gate-passing rescue instead. Main's
+    caller stays consistent with its own (broken-syntax) manager, so
+    the pristine target's failure set differs from the merge's and
+    the no-new-regression continuation does not fire either."""
+    repo = tmp_path / name
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "manager.py").write_text(
+        "class DatabaseManager:\n"
+        "    def HasDefaultDatabase(self):\n"
+        "        return 'default'\n")
+    (repo / "caller.py").write_text(
+        "from manager import DatabaseManager\n"
+        "m = DatabaseManager()\n"
+        "print(m.HasDefaultDatabase())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "manager.py").write_text(
+        "class DatabaseManager:\n"
+        "    def GetDefaultDatabase(self:\n"      # syntax error
+        "        return 'default'\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat: rename (broken syntax)")
+    git(repo, "checkout", "-q", "main")
+    (repo / "manager.py").write_text(
+        "class DatabaseManager:\n"
+        "    def CurrentDefaultDatabase(self:\n"  # syntax error
+        "        return 'default'\n")
+    (repo / "caller.py").write_text(
+        "from manager import DatabaseManager\n"
+        "m = DatabaseManager()\n"
+        "print(m.CurrentDefaultDatabase())\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main: rename (broken syntax)")
     git(repo, "checkout", "-q", "feat")
     return repo
 
@@ -209,7 +252,7 @@ def test_model_path_repair_when_determinism_declines(tmp_path):
 def test_stall_escalates_honestly(tmp_path):
     """The model returns garbage: no application, the loop declines, the
     rebase escalates — never a weakened gate."""
-    repo = _golden_repo(tmp_path, "stall")
+    repo = _golden_repo_stalled(tmp_path, "stall")
 
     class SuggestionProofClient(ConflictThenRepairClient):
         def complete(self, messages, *, model, temperature, max_tokens,
@@ -344,7 +387,7 @@ def test_p39b_obligation_violating_repair_fails(tmp_path):
     replay obligation is erased). The obligation guard must decline
     the application; the rebase escalates — never a silent intent
     loss."""
-    repo = _golden_repo(tmp_path, "p39b")
+    repo = _golden_repo_stalled(tmp_path, "p39b")
 
     class RevertingClient(ConflictThenRepairClient):
         def complete(self, messages, *, model, temperature, max_tokens,
@@ -456,7 +499,7 @@ def test_p54_stall_declines_before_applying(tmp_path, monkeypatch):
     to roll back (the rollback path itself is pinned by the round-trip
     test). The escalated rebase leaves the source untouched and the
     journal carries the decline, never a success."""
-    repo = _golden_repo(tmp_path, "p54-stall")
+    repo = _golden_repo_stalled(tmp_path, "p54-stall")
 
     class SuggestionProofClient(ConflictThenRepairClient):
         def complete(self, messages, *, model, temperature, max_tokens,

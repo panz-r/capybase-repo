@@ -2,7 +2,7 @@
 """Reround landing pipeline: extracts, flip audits, totals, safety cross-tabs.
 
 Runs against whatever r2-<lang>.json files exist (partial-safe): completes
-incrementally as shards land, and produces the final README-row-2 inputs
+incrementally as shards land, and produces the final round-summary inputs
 when all four exist. Read-only over results/flights; writes only the
 docs/results/s22r2/ extracts. No model requests.
 

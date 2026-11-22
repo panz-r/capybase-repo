@@ -638,8 +638,9 @@ def _class_member_split_points(side_text: str, language: str) -> list[int]:
     the class's own body depth that opens a body), plus access-specifier
     resets. Depth is tracked RELATIVE to the enclosing class via an
     opener stack, so classes nested inside namespaces register. A later,
-    calibrated stage may split on these points; today they are only
-    measured and journaled.
+    calibrated stage may split on these points; they are already
+    load-bearing beyond journaling — the member-split decline slices
+    sides by them (see below).
 
     Best-effort heuristics on the CANONICAL MASKED lines (RR29-10/
     RF-688 — string interiors, char literals, and comments never

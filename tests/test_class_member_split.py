@@ -6,8 +6,11 @@ giant fragment and the unit escalates as oversized before any candidate
 exists (protobuf-0055: 15.5-16.3K-token prompt vs the 8K window). This
 stage MEASURES the depth-2 alternative — member-function boundaries
 inside the class body — and journals it at the oversized-skip sites.
-No behavior change; enabling awaits corpus calibration (the flag
-``future.enable_class_member_splitting`` defaults OFF).
+No flag: conflict_extractor passes member_split=True unconditionally,
+and no ``future.enable_class_member_splitting`` key exists in config —
+fixtures that set one are silently swallowed (pydantic extra='ignore');
+the member-split points are load-bearing downstream
+(_try_member_split_decline slices sides by them).
 """
 
 from __future__ import annotations

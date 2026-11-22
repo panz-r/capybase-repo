@@ -561,54 +561,6 @@ def test_region_merge_declines_block_count_mismatch():
     assert (pl["want"], pl["got"]) == (2, 1)
 
 
-def test_gate_dispatches_only_armed_and_confident(monkeypatch):
-    """The gate's dispatch law: the route fires ONLY when the feature
-    is armed AND the neither is confident (>= 0.90); unarmed or
-    low-confidence draws keep the byte-identical kept_neither."""
-    import capybase.orchestrator as orch_mod
-
-    staged = ({"current": _MERGE_CUR, "replayed": _MERGE_REP},
-              _MERGE_SIDES_BASE)
-    monkeypatch.setattr(orch_mod, "_true_stage_sides",
-                        lambda git, path: staged)
-
-    def _drive(armed, confidence):
-        o = _route_orch([_U1_WOVEN, _U2_WOVEN], armed=armed)
-        o.verification = _VerOK()
-        o._adjudicate_whole_side_pick = lambda *a, **k: {
-            "choice": "neither", "confidence": confidence,
-            "reason": "both sides functional"}
-        fired = []
-        o._both_rewrite_model_merge = (
-            lambda *a, **k: fired.append(1) or
-            ("model_merge", [("u", "c")], _MERGE_WOVEN))
-        unit = _wf_units()[0]
-        out = o._both_rewrite_take_gate(
-            "m.py", "python", _MERGE_BUF, [(unit, None)])
-        return o, out, fired
-
-    # armed + confident -> the route's tuple returns through the gate
-    o, out, fired = _drive(True, 0.95)
-    assert fired == [1] and out == (
-        "model_merge", [("u", "c")], _MERGE_WOVEN)
-    assert "side_collapse_adjudicated" not in [
-        et for et, _ in o.journal.events]
-
-    # unarmed + confident -> byte-identical kept_neither, no route
-    o, out, fired = _drive(False, 0.95)
-    assert fired == []
-    assert out is None
-    assert [p for et, p in o.journal.events
-            if et == "side_collapse_adjudicated"][0]["outcome"] \
-        == "kept_neither"
-
-    # armed + low-confidence neither -> kept_neither, no route
-    o, out, fired = _drive(True, 0.85)
-    assert fired == [] and out is None
-    assert [p for et, p in o.journal.events
-            if et == "side_collapse_adjudicated"][0]["outcome"] \
-        == "kept_neither"
-
 
 def test_stage_seat_accepts_the_model_merge_tag():
     """The staging seat's discriminator carries the new tag (the deep

@@ -176,33 +176,6 @@ def test_disjoint_conflict_resolves_without_llm(repo: Path):
     assert events[0].payload["passed"] is True
 
 
-def test_structural_resolution_disabled_falls_through_to_model(repo: Path):
-    """When the toggle is off, the structural resolver does NOT run.
-
-    The source portfolio (a separate deterministic mechanism) may still
-    resolve simple conflicts without the model. To verify the structural
-    resolver specifically is disabled, we check that no ``structurally_resolved``
-    journal event is emitted — the source portfolio uses a different event.
-    """
-    _make_disjoint_conflict(repo)
-    payload = json.dumps({"resolved_text": "A = 2\nB = 2", "self_reported_confidence": 0.8})
-    client = CallCountingClient(payload)
-    engine = ResolutionEngine(_config(repo).model, client=client)
-    cfg = _config(repo)
-    cfg.features.structural_resolution = False
-    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
-                        out=lambda *_a, **_k: None)
-    result = orch.run()
-    assert not result.escalated, result.reason
-    # The structural resolver was NOT invoked (no structurally_resolved event).
-    events = [e for e in orch.journal.read_events() if e.event_type == "structurally_resolved"]
-    assert not events, "structural resolver should be disabled"
-
-
-# ---------------------------------------------------------------------------
-# real conflict → structural resolver declines, model handles it
-# ---------------------------------------------------------------------------
-
 
 def test_real_conflict_falls_through_to_model(repo: Path):
     """A genuinely entangled conflict (>3 overlapping lines) that no deterministic
@@ -299,7 +272,6 @@ def test_step_shape_reuse_returns_cached_resolution():
         rp = Path(d)
         git(rp, "init", "-q", "-b", "main")
         cfg = Config()
-        cfg.features.structural_resolution = True
         client = CallCountingClient()
         engine = ResolutionEngine(cfg.model, client=client)
         orch = Orchestrator(cfg, repo=str(rp), resolution_engine=engine,

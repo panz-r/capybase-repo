@@ -9162,6 +9162,216 @@ def _cc_same_directory(a: Path, b: Path) -> bool:
                        _cc_parent_parts(b, _resolve=True)))
 
 
+#: TRIAL-R94 M (the blame screen): identifier shapes a compiler
+#: diagnostic NAMES — the merge-power set. Quoted gcc/clang forms
+#: ('X' was not declared, no member named 'Y', 'class Z' has no
+#: member, did you mean 'W'), the qualified head of
+#: no-declaration-matches lines, and the linker's undefined-reference
+#: spelling. BOTH quote styles — clang prints UNICODE SMART QUOTES
+#: (‘class duckdb::FunctionExpression’, the 0495 specimen), gcc and
+#: the linker ASCII. Everything outside these shapes is treated as
+#: unparseable (the screen declines on zero symbols — never skips on
+#: a parse gap).
+_BLAME_QO = "[‘']"      # clang's opener and the ASCII apostrophe
+_BLAME_QC = "[’']"      # clang's closer and the ASCII apostrophe
+#: TRIAL-R96-a: the tag-quoted type form, pulled out of the tuple —
+#: on a member-form line the tag-quoted ‘struct X’ is the CONTAINING
+#: class by construction, and the R95-a law says the class never
+#: counts (an older-era name legitimately present in the parents
+#: would wrongly decline the screen on the era-gap shapes it exists
+#: to skip). The law held for clang's spelling only because clang
+#: quotes the class BARE; R96's 0274 specimen (gcc) quotes it with
+#: the tag and the tuple form caught it.
+_BLAME_TAGGED_TYPE_RE = re.compile(
+    _BLAME_QO + r"(?:class|struct|union|function) "
+    r"([A-Za-z_][A-Za-z0-9_:]*)" + _BLAME_QC)
+
+#: TRIAL-R96-a: the member-form detector (both spellings — gcc's
+#: "has no member named", clang's "is not a member of").
+_BLAME_MEMBER_FORM_RE = re.compile(
+    r"has no member named|is not a member of")
+
+_BLAME_SYMBOL_RES = (
+    re.compile(_BLAME_QO + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC
+               + r" was not declared"),
+    re.compile(r"no member named " + _BLAME_QO
+               + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC),
+    # TRIAL-R95-a: clang's member form (0204's live specimen) — the
+    # MISSING MEMBER only, never the containing class: the class is
+    # often a legitimate older-era name present in the parents, and
+    # counting it would wrongly decline the screen on exactly the
+    # era-gap shapes it exists to skip.
+    re.compile(_BLAME_QO + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC
+               + r" is not a member of"),
+    _BLAME_TAGGED_TYPE_RE,
+    re.compile(r"did you mean " + _BLAME_QO
+               + r"([A-Za-z_][A-Za-z0-9_:]*)" + _BLAME_QC),
+    re.compile(r"no declaration matches " + _BLAME_QO + "[^‘’']*?"
+               r"([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(|" + _BLAME_QC + r"|$)"),
+    re.compile(r"undefined reference to `([A-Za-z_][A-Za-z0-9_:]*)"
+               + _BLAME_QC),
+)
+
+
+def parse_blame_symbols(diag_lines) -> dict:
+    """TRIAL-R94 M: per-diagnostic symbols + their file paths.
+
+    Returns ``{"files": {path: [symbols...]}, "symbols": set(),
+    "paths": set()}`` — ``files`` keys are the parsed locations of
+    SYMBOL-BEARING lines (raw, as printed), values the identifiers
+    each line names; ``symbols`` the union (for the word-boundary
+    presence check); ``paths`` EVERY parsed error location,
+    symbol-bearing or not (TRIAL-R94-a: the template-instantiation
+    chain class — stl_construct-rooted backtraces — parses a location
+    but no quoted identifier; its files are still outside the merged
+    paths, and D must be allowed to judge the raw lines). Lines with
+    no parseable symbol and no parseable location contribute
+    nothing."""
+    files: dict[str, list[str]] = {}
+    symbols: set = set()
+    paths: set = set()
+    for msg in diag_lines or []:
+        if not isinstance(msg, str):
+            continue
+        fp, _ln = _parse_cc_error_path(msg)
+        # TRIAL-R96-a: admit a line by its POSITION first. The
+        # causal-authority arm's seam input is render_diagnostic()'s
+        # NORMALIZED form — `path:line:col: MESSAGE` — whose message
+        # lost the literal `error:` the old keyword test keyed on;
+        # both R96 duckdb flights starved at no_parseable_error_files
+        # with parseable positions in hand (0274 seq 204, 0311 seq
+        # 401). A line that parses a cc location is never make/banner
+        # noise (the location grammar has no driver-summary shape);
+        # the keyword branch stays for bare positionless forms
+        # (gcc: error: ...).
+        if fp is None and "error" not in msg:
+            continue  # make/banner noise names nothing
+        member_form = _BLAME_MEMBER_FORM_RE.search(msg) is not None
+        line_syms: list[str] = []
+        for rx in _BLAME_SYMBOL_RES:
+            if member_form and rx is _BLAME_TAGGED_TYPE_RE:
+                continue  # the tag-quoted name here IS the class
+            for m in rx.finditer(msg):
+                line_syms.append(m.group(1))
+        if fp:
+            paths.add(fp)
+        if not line_syms:
+            continue
+        files.setdefault(fp or "(unparsed)", []).extend(line_syms)
+        symbols.update(line_syms)
+    return {"files": files, "symbols": symbols, "paths": paths}
+
+
+def _blame_path_matches(err_path: str, merged_path: str) -> bool:
+    """TRIAL-R94 M: is the FAILING FILE one this step merged —
+    full-basename equality (extension-aware) under directory
+    normalization. Absolute and ../-relative printings of the merged
+    file itself match (the directory law); a same-stem sibling
+    (.cpp error while the merge touched the .h) does NOT."""
+    from pathlib import Path as _P
+    try:
+        a, b = _P(err_path), _P(merged_path)
+    except (OSError, ValueError):
+        return False
+    if a.name.lower() != b.name.lower():
+        return False
+    return _cc_same_directory(a, b)
+
+
+def _symbol_present(sym: str, text: str) -> bool:
+    """Case-sensitive word-boundary presence, qualified-name aware:
+    ``ns::Cls`` is present if the full spelling OR its last component
+    appears — the WIDER read (more declines, the strict direction;
+    C++ is case-sensitive and 'children' is not 'Children')."""
+    for probe in {sym, sym.rsplit("::", 1)[-1]}:
+        rx = re.compile(
+            r"(?<![A-Za-z0-9_])" + re.escape(probe)
+            + r"(?![A-Za-z0-9_])")
+        if rx.search(text):
+            return True
+    return False
+
+
+def blame_screen_verdict(diag_lines, merged_paths, authored_texts,
+                         parent_texts) -> dict:
+    """TRIAL-R94 M — the deterministic ladder-skip screen (VERDICT-
+    NEUTRAL: the case escalates either way; the screen only stops the
+    repair rungs from grinding on a failure they cannot touch).
+
+    Fires (``skip=True``) iff ALL hold:
+      1. every diagnostic line's file is OUTSIDE the merged paths
+         (directory-aware, via ``_cc_attribution`` — the rungs' edit
+         surface is merged files only: micro-CEGIS patches conflict
+         files, causal repairs merged clusters, the context-fault
+         round's surface is the composed file and fires only on
+         composed-coordinate (attributed) errors, the stall fork
+         takes conflict-path frames);
+      2. at least one symbol parsed from the diagnostics;
+      3. at least one authored or parent text exists (evidence —
+         vacuous absence over NO texts never skips);
+      4. every parsed symbol is ABSENT from every authored text and
+         both parents' texts — no merged-file edit the rungs could
+         make defines, restores, or renames any of them.
+
+    The 0495 law: ``'children'`` (the sibling's era spelling) vs
+    ``Children`` (the authored spelling) are different symbols — the
+    merge's power is over the tokens it authors, and a rename neither
+    parent carries is outside it. The 0127 law is the mirror: the
+    error names a symbol a parent's region carries and the merge
+    dropped — present, decline, the ladder may restore it.
+
+    Returns a dict for the journal and the pins: ``skip``, ``why``,
+    ``files``, ``symbols``."""
+    merged = [p for p in (merged_paths or []) if p]
+    ev = parse_blame_symbols(diag_lines)
+    syms = ev["symbols"]
+    out = {"skip": False, "why": "", "files": sorted(ev["files"]),
+           "paths": sorted(ev["paths"]), "symbols": sorted(syms)}
+    if not merged:
+        out["why"] = "no_merged_paths"
+        return out
+    if not ev["paths"]:
+        out["why"] = "no_parseable_error_files"
+        return out
+    if "(unparsed)" in ev["files"]:
+        out["why"] = "unparsed_error_location"
+        return out
+    # The file match is BASENAME-AWARE (RR5-29's doctrine), not
+    # stem-family: _cc_attribution's stem law deliberately collides a
+    # sibling impl with its header (function_expression.cpp vs the
+    # merged .h — the excuse machinery's strict direction), which
+    # would strand the whole .h/.cpp class before D. M's question is
+    # exact: is the FAILING FILE one this step merged? TRIAL-R94-a:
+    # the check rides EVERY parsed error path, symbol-bearing or not
+    # — a symbol-less template chain naming the merged file is the
+    # ladder's own territory just the same.
+    for fp in sorted(ev["paths"]):
+        for mp in merged:
+            if _blame_path_matches(fp, mp):
+                out["why"] = f"error_file_is_merged:{mp}"
+                return out
+    texts = [t for t in (list(authored_texts or [])
+                         + list(parent_texts or [])) if t]
+    if not texts:
+        out["why"] = "no_authored_or_parent_text"
+        return out
+    if not syms:
+        # TRIAL-R94-a: the template-chain class — files provably
+        # outside the merged paths, but no quoted identifier parsed
+        # to power M's absence proof. Not M's to skip; D's to judge
+        # (the raw lines ride the question verbatim).
+        out["why"] = "files_outside_no_symbols"
+        return out
+    joined = "\n".join(texts)
+    for sym in syms:
+        if _symbol_present(sym, joined):
+            out["why"] = f"symbol_in_merge_power:{sym}"
+            return out
+    out["skip"] = True
+    out["why"] = "symbols_absent_files_outside_merge_power"
+    return out
+
+
 def _cc_attribution(msg: str, conflict_path: str) -> str | None:
     """RR29-19: 'conflict' | 'sibling' | None (unparseable) —
     DIRECTORY-AWARE. The old stem-only comparison classified a

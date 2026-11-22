@@ -59,7 +59,6 @@ class _FakeOrch:
 
     def __init__(self, *, flag=True, signal=True):
         self.config = Config()
-        self.config.features.context_fault_round = flag
         self.journal = _Journal()
         self.repo = Path(tempfile.mkdtemp(prefix="cfr-"))
         self.git = _Git(repo=self.repo)
@@ -124,12 +123,6 @@ def _ev(fake):
     return [p for n, p in fake.journal.events
             if n == "context_fault_round"]
 
-
-def test_flag_off_is_inert():
-    fake = _FakeOrch(flag=False)
-    assert _round(fake) is False
-    assert fake.journal.events == []
-    assert fake.engine.prompts == []
 
 
 def test_no_signal_declines():
@@ -362,7 +355,7 @@ def test_rr_f11_seam_capture_and_disk_write_wiring():
     assert "if not (getattr(self" not in resolve_src[
         i_guard - 400:i_guard], "the write-once guard is gone"
     i_write = resolve_src.index(
-        "_write_worktree_only(\n                                    path,"
+        "_write_worktree_only(\n                                path,"
         " buffer")
     i_cfr = resolve_src.index("_cfr_ok = self._try_context_fault_round(",
                               i_write)

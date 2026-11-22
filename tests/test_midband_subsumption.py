@@ -357,22 +357,6 @@ def test_midband_superseded_takes_winner():
     assert swaps[0][1]["side"] == "current"
 
 
-def test_midband_disabled_flag_skips_adjudication():
-    orch = _wiring_orchestrator(_SupersededEngine())
-    orch.config.future.enable_midband_subsumption_takeover = False
-    out = orch._try_true_side_portfolio(
-        "f.c", "c", _CUR, _units(), phase1_fast_path=True)
-    assert out is None
-    # the flag being off means no LLM call at all
-    assert not orch.resolution_engine.calls
-    gates = [e for e in orch.journal.events
-             if e[0] == "midband_subsumption_gate"]
-    assert gates and gates[0][1]["enabled"] is False
-
-
-# ---------------------------------------------------------------------------
-# Wholesale small-unit confirmation + build fail-fast (regression fixes)
-# ---------------------------------------------------------------------------
 
 def test_wholesale_many_units_fires_without_adjudication():
     # The timeout class (jsonc-0013 live: dozens of units): fire immediately,
@@ -406,16 +390,6 @@ def test_wholesale_few_units_superseded_fires():
         phase1_fast_path=True)
     assert out is not None and out[1] == _CUR_W
 
-
-def test_wholesale_few_units_flag_off_preserves_old_behavior():
-    # Without the adjudication flag the pre-regression behavior stands
-    # (fire on numbers alone) — deployments that opt out keep af41b2e.
-    orch = _wiring_orchestrator(_KeepEngine(), _BASE_W, _CUR_W, _REP_W)
-    orch.config.future.enable_midband_subsumption_takeover = False
-    out = orch._try_true_side_portfolio(
-        "f.c", "c", _CUR_W, _units(n=1, base=_BASE_W, cur=_CUR_W, rep=_REP_W),
-        phase1_fast_path=True)
-    assert out is not None
 
 
 def test_fastpath_declines_when_winner_fails_build():

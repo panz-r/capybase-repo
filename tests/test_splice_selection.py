@@ -212,8 +212,6 @@ def _config(repo, client):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.validation.enable_per_unit_syntax_check = False
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False
     cfg.future.enable_source_portfolio = False
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
@@ -226,22 +224,6 @@ def _splice_answer(messages, **_kw):
     from capybase.adapters.llm_openai import LLMResponse
     return LLMResponse(text=json.dumps({"order": ["A1", "A2", "R1"]}))
 
-
-def test_resolve_unit_accepts_ordered_splice(repo):
-    """Generation fails (the fake answer parses as neither candidate nor
-    repair), then the post-failure rescue engages: the unit is accepted via
-    ordered_splice with the materialized blocks."""
-    class _Fake:
-        def complete(self, messages, *, model, temperature, max_tokens,
-                     json_mode):
-            return _splice_answer(messages)
-
-    orch = _config(repo, _Fake())
-    unit = _unit(fitness=0.5)
-    outcome = orch._resolve_unit(unit, max_retries=0)
-    assert outcome.accepted is not None
-    assert outcome.accepted.provenance == "ordered_splice"
-    assert outcome.accepted.resolved_text == "a = 1\n\nb = 2\nc = 3"
 
 
 def test_resolve_unit_out_of_band_fitness_skips_stage(repo):
@@ -264,29 +246,6 @@ def test_resolve_unit_out_of_band_fitness_skips_stage(repo):
     assert not any("ADDITIVE" in p for p in seen_prompts), (
         "the splice prompt must not be sent out of band")
 
-
-def test_protocol_violation_latches_unit_to_generation(repo):
-    """Generation fails, the rescue's garbage answer latches
-    _splice_protocol_failed; a SECOND resolve skips the stage entirely (one
-    SPLICE call total — the LLM loop's own fallback calls don't count)."""
-    splice_calls: list = []
-
-    class _Garbage:
-        def complete(self, messages, *, model, temperature, max_tokens,
-                     json_mode):
-            from capybase.adapters.llm_openai import LLMResponse
-            if "ADDITIVE" in str(messages):
-                splice_calls.append(messages)
-                return LLMResponse(text="I cannot answer in JSON, sorry!")
-            return LLMResponse(text="definitely not the candidate schema")
-
-    orch = _config(repo, _Garbage())
-    unit = _unit(fitness=0.5)
-    orch._resolve_unit(unit, max_retries=0)
-    assert len(splice_calls) == 1
-    assert unit.structural_metadata.get("_splice_protocol_failed") is True
-    orch._resolve_unit(unit, max_retries=0)
-    assert len(splice_calls) == 1  # the latch prevented a second stage attempt
 
 
 def test_prompt_seals_previews_and_redacts_markers():

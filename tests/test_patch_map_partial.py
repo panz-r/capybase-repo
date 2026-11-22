@@ -239,7 +239,6 @@ def test_partial_transport_installs_end_to_end(tmp_path):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     client = ResolvingClient()
     report = run_candidate_rebase(
         cfg, repo, "main",
@@ -326,7 +325,6 @@ def test_rr_n32_multi_file_partial_transport_installs(tmp_path):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,
@@ -375,7 +373,6 @@ def test_kill_switch_disables_partial_transport(tmp_path):
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     # RR52-14: the old finally `del` destroyed an ambient
     # CAPYBASE_PATCH_MAP even on the success path — capture-entry +
     # restore (the pattern that dominates in-repo)

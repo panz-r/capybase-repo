@@ -92,9 +92,10 @@ def _apply_profile_capability_flags(config: Config, profile: "object") -> Config
     ``fusion_method`` is threaded for the HybridRetriever.
     """
     if getattr(profile, "enable_embedding_rag", False):
-        if config.features.rag:
-            if config.memory.retriever == "lexical":
-                config.memory.retriever = "embedding"
+        # graduated (zero-flags purge): rag is unguarded — the profile
+        # upgrade applies directly.
+        if config.memory.retriever == "lexical":
+            config.memory.retriever = "embedding"
     emb_sim = getattr(profile, "embedding_min_similarity", None)
     if emb_sim is not None:
         config.memory.embedding_min_similarity = float(emb_sim)

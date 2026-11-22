@@ -53,7 +53,6 @@ def _config(repo: Path, *, required: bool = False,
     cfg.tests.pre_continue = pre
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 

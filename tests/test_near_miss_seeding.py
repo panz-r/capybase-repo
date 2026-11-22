@@ -507,8 +507,6 @@ def test_two_pass_self_consistency_batch_preserved(conflicted_repo):
     cfg.model.samples_complex = 3
     cfg.tests.required = False
     # The deterministic layers must DECLINE so the two-pass branch is reached.
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False
     cfg.future.enable_source_portfolio = False
     cfg.future.enable_docs_union = False
     cfg.future.enable_list_union = False

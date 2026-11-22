@@ -509,10 +509,10 @@ def apply_to_config(
     # by the orchestrator's ambient overlay — now the provider path's job.
     _prof = resolved.profile
     if getattr(_prof, "enable_embedding_rag", False):
-        if cfg.features.rag:
-            if cfg.memory.retriever == "lexical":
-                cfg.memory.retriever = "embedding"
-                cfg.record_source("memory.retriever", _profile_src)
+        # graduated (zero-flags purge): rag is unguarded.
+        if cfg.memory.retriever == "lexical":
+            cfg.memory.retriever = "embedding"
+            cfg.record_source("memory.retriever", _profile_src)
     _emb_sim = getattr(_prof, "embedding_min_similarity", None)
     if _emb_sim is not None:
         cfg.memory.embedding_min_similarity = float(_emb_sim)

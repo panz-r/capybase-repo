@@ -399,20 +399,6 @@ def _on_config(tmp, *, on=True) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-    # ZERO-FLAGS GRADUATION (2026-11-17): the twelve graduated
-    # mechanisms now default ON (the trial-proven world). These laws
-    # were pinned in the ISOLATED pre-graduation world — the fixture
-    # holds it explicit (a conjunction of mechanisms collides here,
-    # not a single one).
-    cfg.features.semantic_investigation = False
-    for _f in ("empty_side_decision", "intent_contradiction_consult",
-               "add_add_consult", "conflict_shape_gate",
-               "cap_boundary_select", "stall_frame_decision",
-               "side_collapse_merge_route", "artifact_regeneration",
-               "context_fault_round", "hatch_side_share_bar",
-               "takeover_union_bar"):
-        setattr(cfg.features, _f, False)
     if on:
         cfg.policy_v1_snapshot = str(_witness_snapshot(
             tmp / "witness-snapshot.json"))
@@ -845,49 +831,6 @@ def test_the_suite_produces_a_usable_policy_dataset(gate):
     assert render_report(trained) == render_report(
         replay_policy(roots))
 
-
-def test_the_integration_slice_census(gate):
-    """S29-379 (the integration audit, §24): the reconcile
-    list folded from the gate's ON journals — not merely 'all
-    cases completed'. The honest per-class shape: the routing
-    and shadow classes present at scale; the stop/budget cost
-    classes EXPECTEDLY ABSENT in these bounded flows (no
-    stop-class site fires on clean single-unit resolves; the
-    fake clients are unwrapped so no cost rows ride)."""
-    from collections import Counter
-
-    totals: Counter = Counter()
-    for r in gate["records"]:
-        for e in r["on"]["events"]:
-            totals[e["event_type"]] += 1
-    assert totals["mechanism_attempt"] >= 39
-    assert totals["mechanism_considered"] \
-        >= totals["mechanism_attempt"]
-    assert totals["routing_shadow"] >= 39
-    assert totals["routing_v1_shadow"] >= 39
-    assert totals["counterfactual_shadow"] >= 1
-    # the witness snapshot loaded in EVERY ON run
-    assert totals["policy_v1_load"] == len(CASES)
-    # the honest absences, asserted as census facts
-    assert totals["stop_decision"] == 0, \
-        "the bounded flows never hit a stop-class site"
-    # RR43-31 (RF-893): the fourth `or True` deleted — v0's generic
-    # tier does not jump (the M10-5 doctrine), so routing_fallback is
-    # EXPECTEDLY ABSENT here; test_the_forced_choice_falls_back_journaled
-    # is the fallback's dedicated witness (a defused >= 1 pinned
-    # nothing while reading like one)
-    # one summary per session THAT HAS a cache — the three
-    # planner-rescued legs never touch the obligations digest
-    # (no cache created, no event), consistent with the
-    # dataset fold's 39 attempt-bearing sessions
-    # RR38-71 MOVED LAW: the id()-keyed digest cache was retired
-    # (an object ADDRESS is not a content fingerprint) — the
-    # S29-379 summary event and its emitter retired with it; the
-    # digest computes unconditionally, so no session carries cache
-    # telemetry
-    assert totals["cache_stats"] == 0, \
-        "the retired digest cache must emit no summaries"
-    assert totals["session_started"] == len(CASES)
 
 
 def test_criterion1_reads_the_result_trees(gate):

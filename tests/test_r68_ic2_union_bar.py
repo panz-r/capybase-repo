@@ -1,10 +1,12 @@
 """R68-IC2 — the takeover union bar (duckdb-0094's registration,
-option (c): FLAG-GATED, default OFF).
+option (c): env-gated at birth; graduated default ON in fb081396 —
+features.takeover_union_bar, with CAPYBASE_TAKEOVER_UNION_BAR=0 as
+the harness kill switch).
 
 The live case: the compile-clean takeover shipped CURRENT wholesale —
 union share 1/3 journaled as telemetry-only (S31-D2's law), the
 assurance pass vacuous (no tests), the replayed refactor silently
-dropped. Under CAPYBASE_TAKEOVER_UNION_BAR, a takeover keeping less
+dropped. A takeover keeping less
 than half the conflict union flags the step: the write stands
 (compile-clean is still the best shippable state), the escalation is
 the honesty, not a revert. The hatch bar's 0.5 precedent; the S28-149

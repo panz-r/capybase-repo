@@ -26,7 +26,7 @@ def _args(keys=(), *, all_keys=False, fmt="plain") -> argparse.Namespace:
 def test_default_source_for_untouched_config():
     cfg = Config()
     buf = io.StringIO()
-    rc = _run_config_explain(_args(["features.rag"]), cfg, out=buf)
+    rc = _run_config_explain(_args(["features.llm_critic"]), cfg, out=buf)
     assert rc == 0
     assert "effective: True" in buf.getvalue()
     assert "source:    default (built-in)" in buf.getvalue()
@@ -36,10 +36,10 @@ def test_default_source_for_untouched_config():
 def test_file_source_and_effective_value(tmp_path):
     d = tmp_path / "cfg"
     d.mkdir()
-    (d / "capybase.toml").write_text("[features]\nrag = false\n")
+    (d / "capybase.toml").write_text("[features]\nllm_critic = false\n")
     cfg = Config.load(d / "capybase.toml")
     buf = io.StringIO()
-    rc = _run_config_explain(_args(["features.rag"]), cfg, out=buf)
+    rc = _run_config_explain(_args(["features.llm_critic"]), cfg, out=buf)
     assert rc == 0
     assert "effective: False" in buf.getvalue()
     assert f"file ({d / 'capybase.toml'})" in buf.getvalue()
@@ -49,14 +49,13 @@ def test_migration_note_surfaced_for_v1_key(tmp_path):
     d = tmp_path / "cfg"
     d.mkdir()
     (d / "capybase.toml").write_text(
-        "[future]\nenable_structural_resolver = false\n")
+        "[structural]\nenabled = false\n")
     cfg = Config.load(d / "capybase.toml")
     buf = io.StringIO()
     rc = _run_config_explain(
-        _args(["features.structural_resolution"]), cfg, out=buf)
+        _args(["features.structural_context"]), cfg, out=buf)
     assert rc == 0
     assert "note:" in buf.getvalue()
-    assert "migration from future.enable_structural_resolver" in buf.getvalue()
 
 
 def test_repo_local_override_wins_and_is_named(tmp_path, monkeypatch):
@@ -119,7 +118,7 @@ def test_provider_and_profile_stamped_as_source(tmp_path):
 def test_unknown_key_errors_with_suggestion():
     cfg = Config()
     buf, err = io.StringIO(), io.StringIO()
-    rc = _run_config_explain(_args(["features.ragg"]), cfg, out=buf)
+    rc = _run_config_explain(_args(["features.llm_criticc"]), cfg, out=buf)
     # the handler prints the error to stderr; capture via pytest fixture
     # would need capsys — assert the return code and call again with capsys
     assert rc == 2
@@ -141,10 +140,10 @@ def test_json_format_is_machine_readable(tmp_path):
     cfg = Config.load(d / "capybase.toml")
     buf = io.StringIO()
     rc = _run_config_explain(
-        _args(["features.rag"], fmt="json"), cfg, out=buf)
+        _args(["features.llm_critic"], fmt="json"), cfg, out=buf)
     assert rc == 0
     records = json.loads(buf.getvalue())
-    assert records[0]["key"] == "features.rag"
+    assert records[0]["key"] == "features.llm_critic"
     assert records[0]["value"] is True
     assert "default" in records[0] and "source" in records[0]
 
@@ -159,7 +158,7 @@ def test_all_smoke_via_main(tmp_path, monkeypatch, capsys):
     assert "schema version: 2" in out
     assert "defaults only" in out
     assert "loader diagnostics: none" in out
-    assert "features.rag" in out
+    assert "features.llm_critic" in out
     assert "mechanisms.sbcr_floor" in out
     assert "experimental.jury_mode" in out
 

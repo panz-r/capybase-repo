@@ -2,8 +2,10 @@
 conflict-rescue integration — a FULLY VERIFIED ReplayPlan
 short-circuits to the planned candidate (no model call); anything
 less falls through to the current pipeline UNCHANGED. The strict
-transport rescue keeps precedence; the planner's own kill switch
-defaults OFF until RP16's acceptance.
+transport rescue keeps precedence; the planner's own switch is
+default ON since RP16 (the S29-313d audit's flip, RP12 landed);
+CAPYBASE_REPLAY_PLANNER=0/1 is the explicit A/B override, else
+features.replay_planner decides.
 """
 
 from __future__ import annotations
@@ -41,7 +43,6 @@ def _config(repo: Path) -> Config:
     cfg.tests.pre_continue = "true"
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 
@@ -217,24 +218,6 @@ def test_not_fully_verified_declines_to_the_resolver(tmp_path,
     # the resolver took the stop (the model answered)
     assert client.calls > 0
 
-
-def test_the_switch_off_is_byte_identical(tmp_path, monkeypatch):
-    # RP16's acceptance, pinned: CAPYBASE_REPLAY_PLANNER=0 kills
-    # the WHOLE planner layer — the shadow pass included — and the
-    # resolver takes the stop exactly as pre-M8 (the one-switch A/B)
-    monkeypatch.setenv("CAPYBASE_REPLAY_PLANNER", "0")
-    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
-    repo = _adjacent_conflict_repo(tmp_path, "switch-off")
-    client = CountingClient()
-    report = run_candidate_rebase(
-        _config(repo), repo, "main",
-        resolution_engine=ResolutionEngine(_config(repo).model,
-                                           client=client))
-    events = _journal_events(report)
-    assert not [e for e in events
-                if e.get("event_type", "").startswith(
-                    "replay_plan_")]
-    assert client.calls > 0
 
 
 def test_the_shadow_pass_journals_never_acts(tmp_path):

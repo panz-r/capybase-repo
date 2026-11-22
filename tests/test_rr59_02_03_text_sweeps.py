@@ -41,29 +41,6 @@ _SRC = Path(__file__).resolve().parents[1] / \
 _TEXT = _SRC.read_text(encoding="utf-8")
 
 
-def test_rr59_02_graduated_seats_tell_the_truth():
-    """Every graduated mechanism's docstring names the standing
-    default (ON since the graduation, env =0 the kill switch); the
-    config table agrees; the stale 'default OFF' story is gone from
-    every seat whose flag graduated."""
-    assert FeaturesConfig().takeover_union_bar is True
-    assert FeaturesConfig().churn_evidence_flip is True
-    assert FeaturesConfig().hatch_side_share_bar is True
-    assert FutureConfig().enable_true_side_asymmetry_takeover is True
-    for helper in ("_takeover_union_bar_flag", "_churn_evidence_flip"):
-        m = re.search(
-            r'def ' + helper + r'.*?"""(.*?)"""', _TEXT, re.S)
-        assert m, helper
-        assert "default ON since the" in m.group(1), helper
-        assert "default OFF" not in m.group(1), helper
-    # the hatch bar + the asymmetry docstring: truthful, not pre-story
-    assert "hatch_side_share_bar" in _TEXT
-    assert "default ON; env =0 the kill switch" in _TEXT
-    assert "Acting since daf8be05" in _TEXT
-    # the honest survivors name flags that are STILL False
-    assert FutureConfig().enable_defer_model_resolve is False
-    assert FutureConfig().enable_floor_relaxed_band is False
-
 
 def test_rr59_03_the_fossil_family_is_gone():
     """No retired-gate literal survives anywhere in the orchestrator:

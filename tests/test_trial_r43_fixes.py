@@ -439,37 +439,6 @@ def test_ic8_an_agreed_insertion_is_emitted_once():
 # IC5 — the harness refuses unknown CAPYBASE_* env names
 # ---------------------------------------------------------------------------
 
-def test_ic5_unknown_capybase_env_names_are_refused():
-    # the R42 launch scripts' "CAPYBASE_INTENT_CONTRADICTION_CONSUST"
-    # typo silently ran the consult OFF through two trials
-    import os
-    import subprocess
-
-    env = {k: v for k, v in os.environ.items()
-           if not k.startswith("CAPYBASE_")}
-    env["PATH"] = os.environ.get("PATH", "")
-    env["CAPYBASE_SEMANTIC_INVESTIGATION"] = "1"        # known
-    # a known-only env passes the gate (the run then fails on the case
-    # id — a DIFFERENT error, not ours)
-    ok = subprocess.run(
-        [sys.executable, "scripts/live_eval_realworld.py",
-         "--case", "no-such-case"],
-        cwd=str(REPO), env=env, capture_output=True, text=True, timeout=300)
-    assert "unknown CAPYBASE_" not in ok.stderr, ok.stderr[-300:]
-    bad = dict(env, CAPYBASE_INTENT_CONTRADICTION_CONSUST="1")
-    refused = subprocess.run(
-        [sys.executable, "scripts/live_eval_realworld.py",
-         "--case", "no-such-case"],
-        cwd=str(REPO), env=bad, capture_output=True, text=True, timeout=300)
-    assert refused.returncode != 0
-    assert ("unknown CAPYBASE_" in refused.stderr
-            and "CONSUST" in refused.stderr), refused.stderr[-300:]
-
-
-# ---------------------------------------------------------------------------
-# IC4 — a succeeding prepare populates the pinned gitlinks its include
-# flags reference
-# ---------------------------------------------------------------------------
 
 def test_ic4_a_successful_prepare_populates_referenced_gitlinks(
         tmp_path, monkeypatch):

@@ -43,16 +43,14 @@ enabled = true
 [validation]
 enable_verifier_model = false
 """)
-    # v1 rag semantics: future.enable_rag AND memory.enabled = false AND true
-    assert cfg.features.rag is False
-    assert cfg.features.structural_resolution is False
-    assert cfg.features.combination_search is False
+    # ZERO-FLAGS PURGE: the graduated targets have no fields — the
+    # migration honors the v1 keys as no-op diagnostics; the kept
+    # knobs (structural_context, llm_critic) still migrate.
     assert cfg.features.structural_context is True
     assert cfg.features.llm_critic is False
-    # the non-gate future key survives the migration
     joined = "\n".join(cfg.load_diagnostics)
-    for fragment in ("structural_resolution", "combination_search",
-                     "features.rag", "structural_context", "llm_critic"):
+    assert "graduated" in joined
+    for fragment in ("structural_context", "llm_critic"):
         assert fragment in joined, f"migration diag missing {fragment!r}"
 
 
@@ -88,12 +86,12 @@ def test_v2_file_keeps_working(tmp_path):
     cfg = _write_and_load(tmp_path, f"""
 schema_version = {SCHEMA_VERSION}
 [features]
-rag = false
+llm_critic = false
 [mechanisms]
 [experimental]
 jury_mode = "shadow"
 """)
-    assert cfg.features.rag is False
+    assert cfg.features.llm_critic is False
     assert cfg.future.jury_mode == "shadow"
     assert cfg.loaded_schema_version == 2
     assert cfg.load_diagnostics == []
@@ -109,13 +107,14 @@ enable_docs_union = true
 enabled = false
 """)
     # deprecated keys are NOT honored in a v2 file
-    assert cfg.features.rag is True  # default, not the [future] v1 key
+    # ZERO-FLAGS PURGE: no field — the hint names the graduation
     assert cfg.future.enable_docs_union is True  # a kept v2 key; the
     #                                   # removed rollout flags no longer
     #                                   # exist to be asserted on
     # section name — applied with a deprecation notice
     joined = "\n".join(cfg.load_diagnostics)
-    assert "future.enable_rag" in joined and "features.rag" in joined
+    assert "future.enable_rag" in joined and "graduated" in joined
+    assert "features.rag" not in joined
     assert "memory.enabled" in joined
     assert "[future] is deprecated" in joined
 
@@ -138,9 +137,9 @@ def test_future_schema_version_is_capped_with_a_notice(tmp_path):
     cfg = _write_and_load(tmp_path, """
 schema_version = 99
 [features]
-rag = false
+llm_critic = false
 """)
-    assert cfg.features.rag is False
+    assert cfg.features.llm_critic is False
     assert any("newer than" in line for line in cfg.load_diagnostics)
 
 
@@ -149,12 +148,13 @@ rag = false
 # ---------------------------------------------------------------------------
 
 def test_features_defaults():
+    """ZERO-FLAGS PURGE: the graduated fields are GONE (unguarded
+    always-on); the kept knobs carry the defaults."""
     f = FeaturesConfig()
-    assert f.structural_resolution is True
-    assert f.combination_search is True
     assert f.structural_context is False
-    assert f.rag is True
     assert f.llm_critic is True
+    for gone in ("structural_resolution", "combination_search", "rag"):
+        assert not hasattr(f, gone), gone
 
 
 def test_structural_context_gate_controls_enrichment_only(repo, tmp_path):

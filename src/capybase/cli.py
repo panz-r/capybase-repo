@@ -630,7 +630,7 @@ def build_parser() -> argparse.ArgumentParser:
         "explain",
         help="show the effective value, source layer, and default for "
              "config keys — `config explain --all` or `config explain "
-             "features.rag model.max_tokens`",
+             "memory knobs` (graduated rag gone — the purge)",
     )
     explain.add_argument(
         "keys", nargs="*",
@@ -1595,9 +1595,9 @@ def _run_metrics(config: Config, repo: str, *, out=sys.stdout) -> int:
     from capybase.memory.store import ExperienceStore
 
     git = GitBackend(repo)
-    if not config.features.rag:
-        print("metrics: experience store not configured (memory/rag disabled)", file=out)
-        return 0
+    # graduated (zero-flags purge): rag is unguarded; the store is
+    # always constructed (retrieval stays inert until it holds
+    # min_examples_for_retrieval examples).
     store = ExperienceStore.for_repo(str(git.repo), config.memory.store_path)
     from capybase.metrics import compute_metrics
 

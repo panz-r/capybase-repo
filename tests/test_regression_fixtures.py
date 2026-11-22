@@ -151,8 +151,6 @@ def test_escalation_fixture(case, tmp_path: Path):
     # resolve this fixture's same-target value conflict before the client is
     # ever called — disable them so the LeakingClient decides the outcome.
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-
     class _LeakingClient:
         """Always returns leaked conflict markers → forces escalation."""
         def complete(self, messages, *, model, temperature, max_tokens, json_mode):

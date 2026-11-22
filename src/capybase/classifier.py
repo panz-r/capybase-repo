@@ -74,7 +74,7 @@ def classify(unit: "object", config: "object | None" = None) -> ConflictClassifi
     ``merge_direction``, ``severity``) off the unit's ``structural_metadata``,
     recomputing only the cheap same-identifier-overlap signal from signatures if
     needed. ``config`` is load-bearing: the deterministic-mergeability probe gates
-    on ``config.features.structural_resolution`` (the LLM-path test
+    unconditionally (graduated — the zero-flags purge; the LLM-path test
     posture depends on it); the THRESHOLDS remain module constants.
 
     Returns a :class:`ConflictClassification` with the legacy ``difficulty``

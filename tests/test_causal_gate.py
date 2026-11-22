@@ -38,7 +38,6 @@ def _config(pre_continue: str) -> Config:
     cfg.tests.pre_continue = pre_continue
     cfg.tests.final = "true"
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 

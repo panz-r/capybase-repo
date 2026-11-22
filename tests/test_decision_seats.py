@@ -134,8 +134,6 @@ class _FakeOrch:
     def __init__(self, *, shape_flag=True, boundary_flag=True):
         from capybase.config import Config
         self.config = Config()
-        self.config.features.conflict_shape_gate = shape_flag
-        self.config.features.cap_boundary_select = boundary_flag
         self.journal = _Journal()
         self.git = type("G", (), {"repo": Path(_ISOLATED_REPO)})()
 
@@ -274,33 +272,6 @@ def test_seatb_mutual_rewrite_softens_to_accept():
     assert fake.journal.events[0][0] == "conflict_shape_decision"
     assert fake.journal.events[0][1]["softened"] is True
 
-
-def test_seatb_flag_off_and_other_warnings_are_inert():
-    # flag off: no wire, no change
-    fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"),
-                                     shape_flag=False)
-    d = RiskDecision(action="retry")
-    assert Orchestrator._conflict_shape_gate(
-        fake, _Unit(), _soft_validation("both_sides_represented"),
-        d) is None
-    assert client.asks == []
-    # the critic's semantic flag keeps full authority
-    fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"))
-    assert Orchestrator._conflict_shape_gate(
-        fake, _Unit(),
-        _soft_validation("both_sides_represented", "verifier_model"),
-        RiskDecision(action="retry")) is None
-    assert client.asks == []
-    # other actionable warnings (unattributed code, obligations)
-    # keep their retry authority
-    for name in ("unattributed_code", "future_obligation",
-                 "referenced_symbol_dropped"):
-        fake, client = _fake_with_client(_outcome("MUTUAL_REWRITE"))
-        assert Orchestrator._conflict_shape_gate(
-            fake, _Unit(), _soft_validation("both_sides_represented",
-                                            name),
-            RiskDecision(action="retry")) is None
-        assert client.asks == []
 
 
 def test_seatb_non_softening_shape_keeps_decision_and_journals():
@@ -553,13 +524,7 @@ def test_seata_selects_the_offered_record():
 
 def test_seata_fail_open_shapes_keep_the_survivor():
     survivor = _Cand(CURRENT_FN, "shattered_repair", "mutant")
-    # flag off
-    fake, client = _fake_with_client(_outcome("CANDIDATE_A"),
-                                     boundary_flag=False)
-    fake._unit_validated_registry = _records()
-    assert Orchestrator._cap_boundary_select(
-        fake, _Unit(), survivor, _Validation()) is None
-    assert client.asks == []
+    # ZERO-FLAGS PURGE: the flag-off arm is deleted (no off state).
     # fewer than two offerable
     fake, _ = _fake_with_client(_outcome("CANDIDATE_A"))
     fake._unit_validated_registry = _records()[:1]
@@ -792,16 +757,10 @@ def test_seata_exhaustion_rescue_selects_and_latches():
 
 def test_seata_exhaustion_rescue_fail_opens():
     """Every fail-open shape keeps today's escalation byte-identically:
-    flag off (inert, zero events), NONE, error, tight margin, and a
-    single-record registry (journaled kept_default_single)."""
+    NONE, error, tight margin, and a single-record registry (journaled
+    kept_default_single). ZERO-FLAGS PURGE: the flag-off arm is
+    deleted — there is no off state."""
     mutant = _Cand(CURRENT_FN, "shattered_repair", "mutant")
-    # flag off: no wire, no journal
-    fake, client = _fake_with_client(_outcome("CANDIDATE_A"),
-                                     boundary_flag=False)
-    fake._unit_validated_registry = _records()
-    assert Orchestrator._exhaustion_rescue_select(
-        fake, _Unit(), mutant) is None
-    assert client.asks == [] and fake.journal.events == []
     # NONE / error / tight margin keep the escalation
     for oc in (_outcome("NONE_OF_THE_ABOVE"),
                _outcome(None, ok=False, error="not_ready"),

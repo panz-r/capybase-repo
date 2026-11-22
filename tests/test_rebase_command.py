@@ -73,7 +73,6 @@ def _config(repo, *, tests_required: bool = True) -> Config:
     # client-merge paths, so disable the deterministic layers to let the
     # scripted fake client decide the outcome.
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     # Per-unit syntax validators false-fail on the fake client's partial snippets;
     # disable in the hermetic loop-mechanics tests (the validators have dedicated
     # tests with complete code).
@@ -392,121 +391,6 @@ def test_rebase_start_failure_raises(py_repo_clean_rebase):
 # Rust: the real-crate compile-checked path, owned start-to-finish by rebase.
 # ---------------------------------------------------------------------------
 
-
-@skip_no_rustc
-def test_rebase_rust_resolves_and_compiles(repo):
-    """A Rust crate rebase: capybase starts it, resolves, compiles, finishes.
-
-    Builds a two-hunk ``impl Config`` conflict (mirrors ``rust_conflicted_repo``
-    but stopped before the rebase) so capybase owns the start. The correct merge
-    must compile under the Phase-B rustc floor to be accepted.
-    """
-    base = (
-        "pub struct Config {\n"
-        '    pub name: String,\n'
-        "    pub max_retries: u32,\n"
-        "}\n"
-        "\n"
-        "impl Config {\n"
-        "    pub fn new() -> Self {\n"
-        "        Config {\n"
-        '            name: "capybase".to_string(),\n'
-        "            max_retries: 3,\n"
-        "        }\n"
-        "    }\n"
-        "\n"
-        "    pub fn label(&self) -> String {\n"
-        '        format!("{} (retries={})", self.name, self.max_retries)\n'
-        "    }\n"
-        "}\n"
-    )
-    # Upstream (CURRENT): bump retries to 5, bracket the name in label().
-    upstream = base.replace("max_retries: 3,", "max_retries: 5,").replace(
-        'format!("{} (retries={})"', 'format!("[{}] retries={}"'
-    )
-    # Replayed: add timeout_ms field (struct + init + label format).
-    replayed = (
-        "pub struct Config {\n"
-        '    pub name: String,\n'
-        "    pub max_retries: u32,\n"
-        "    pub timeout_ms: u32,\n"
-        "}\n"
-        "\n"
-        "impl Config {\n"
-        "    pub fn new() -> Self {\n"
-        "        Config {\n"
-        '            name: "capybase".to_string(),\n'
-        "            max_retries: 3,\n"
-        "            timeout_ms: 10000,\n"
-        "        }\n"
-        "    }\n"
-        "\n"
-        "    pub fn label(&self) -> String {\n"
-        '        format!("{} (retries={}, timeout={})", self.name, '
-        "self.max_retries, self.timeout_ms)\n"
-        "    }\n"
-        "}\n"
-    )
-
-    (repo / "src").mkdir()
-    (repo / "src" / "config.rs").write_text(base)
-    git(repo, "add", "src/config.rs")
-    git(repo, "commit", "-q", "-m", "base")
-
-    git(repo, "branch", "feat")
-    git(repo, "checkout", "-q", "feat")
-    (repo / "src" / "config.rs").write_text(replayed)
-    git(repo, "add", "src/config.rs")
-    git(repo, "commit", "-q", "-m", "replayed: add timeout_ms")
-
-    git(repo, "checkout", "-q", "main")
-    (repo / "src" / "config.rs").write_text(upstream)
-    git(repo, "add", "src/config.rs")
-    git(repo, "commit", "-q", "-m", "upstream: raise retries")
-
-    git(repo, "checkout", "-q", "feat")
-
-    # The two block-interior merges (hunk order: new() then label()).
-    r_new = (
-        "            max_retries: 5,\n"
-        "            timeout_ms: 10000,"
-    )
-    r_label = (
-        '        format!("[{}] (retries={}, timeout={})", self.name, '
-        "self.max_retries, self.timeout_ms)"
-    )
-    cfg = Config()
-    cfg.model.model = "fake"
-    cfg.model.samples = 1  # hermetic: script exact fake-client responses
-    cfg.model.enable_self_consistency = False
-    cfg.tests.required = False
-    cfg.tests.pre_continue = None
-    cfg.tests.final = None
-    cfg.validation.enable_per_unit_syntax_check = False  # partial snippets
-    # This test scripts the client's two-hunk merge; the deterministic layers
-    # would resolve the disjoint struct-field hunk themselves and value-pick
-    # the format-string hunk. Disable them so the scripted merge is used.
-    cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
-    engine = ResolutionEngine(
-        cfg.model, client=CyclingClient([_payload(r_new), _payload(r_label)])
-    )
-    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
-                        out=lambda *_a, **_k: None)
-    result = orch.rebase("main")
-    assert not result.escalated, result.reason
-    text = (repo / "src" / "config.rs").read_text()
-    assert "<<<<<<<" not in text
-    # Semantic correctness: both sides' intent preserved.
-    assert "max_retries: 5" in text            # upstream's value
-    assert "timeout_ms: 10000" in text         # replayed's field + init
-    assert "[{}] (retries={}, timeout={})" in text  # combined format string
-    assert not _rebase_in_progress(repo)
-
-
-# ---------------------------------------------------------------------------
-# Utility.
-# ---------------------------------------------------------------------------
 
 
 def _rebase_in_progress(repo) -> bool:

@@ -72,6 +72,18 @@ class TestExecutionMixin:
         self._last_tests_compiler_indictment = False
         self._last_tests_no_new_regression = False
         self._last_gate_new_diagnostics = None
+        # TRIAL-R95-a: the gate's RAW error lines, stashed for the
+        # blame screen (M+D's input). The seam capture runs
+        # new-diagnostics-or-attributed — and the new-diagnostics
+        # stash has NO production writer (tests alone populate it;
+        # every live read falls to the attributed list, which is
+        # EMPTY for sibling-only failures — duckdb-0204: the V1_4_5
+        # era pocket starved the screen at no_parseable_error_files).
+        # This stash is CONSUMED BY M+D ALONE; the seam's own
+        # consumers (the stall fork, the context-fault round,
+        # micro-CEGIS) keep their unchanged inputs — feeding THEM raw
+        # baseline-inclusive lines would change paths that work.
+        self._last_gate_error_lines = None
         self._last_causal_delta = None
         _is_build_gate = bool(_phase2_fallback_build_cmd(cmd))
         # For ``cargo test`` in a workspace (no root Cargo.toml), cargo must run
@@ -259,6 +271,10 @@ class TestExecutionMixin:
                 # escalate) can repair from the SAME attributed errors.
                 self._last_gate_cmd = cmd
                 self._last_attributed_merge_errors = list(_attributed)
+                # TRIAL-R95-a: the raw lines ride beside the
+                # attributed list — see the reset-block note above
+                # for the consumer split.
+                self._last_gate_error_lines = list(_error_lines)
                 self.journal.emit(
                     "compiler_authority_override",
                     {"label": label, "command": cmd,

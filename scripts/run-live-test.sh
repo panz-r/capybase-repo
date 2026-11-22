@@ -167,6 +167,7 @@ samples = $CB_SAMPLES
 sampling_temperature = $CB_SAMPLING_TEMP
 two_pass = $CB_TWO_PASS
 parallel_samples = $CB_PARALLEL_SAMPLES
+enable_self_consistency = $CB_ENABLE_SELF_CONSISTENCY
 
 [calibration]
 model_profile_path = "$P_ESC"
@@ -177,9 +178,6 @@ context_lines = $CB_CONTEXT_LINES
 
 [features]
 structural_context = $CB_STRUCTURAL_ENABLED
-
-[model]
-enable_self_consistency = $CB_ENABLE_SELF_CONSISTENCY
 
 [structural]
 languages = ["python", "rust"]

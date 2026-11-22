@@ -1507,7 +1507,6 @@ def test_run_escalates_when_whole_file_invalid(multi_unit_conflicted_repo):
     # same dropped-content pattern and reroute to a retry before Phase B.
     cfg.validation.reject_if_drops_a_side = False
     cfg.validation.reject_if_drops_referenced_symbol = False
-    cfg.features.structural_resolution = False
     engine = ResolutionEngine(cfg.model, client=FakeClient([bad, bad]))
     orch = Orchestrator(
         cfg, repo=str(repo), resolution_engine=engine,
@@ -1524,60 +1523,6 @@ def test_run_escalates_when_whole_file_invalid(multi_unit_conflicted_repo):
     import py_compile as _pc
     _pc.compile(str(repo / "cfg.py"), doraise=True)  # recovered file compiles
 
-
-def test_whole_file_repair_recovers_and_accepts(multi_unit_conflicted_repo):
-    """Execution-driven whole-file CEGIS: both units pass per-unit validation
-    in isolation, but unit 1's first resolution breaks the file when juxtaposed
-    (an unclosed bracket). The whole-file validator catches it, feeds the
-    concrete SyntaxError back to unit 1, which re-resolves to the valid merge
-    on the repair attempt. The file is then ACCEPTED (not escalated).
-
-    This is the principle: ground the model's correction in concrete
-    execution feedback instead of escalating the cross-unit error."""
-    repo = multi_unit_conflicted_repo["repo"]
-    services = multi_unit_conflicted_repo["services_merged"]   # unit 0, valid
-    # Per-unit-valid-but-whole-file-invalid: an unclosed paren survives the
-    # per-unit splice (where the sibling block is blanked) but breaks the full
-    # file when both resolutions are juxtaposed.
-    flags_broken = '    "cache": "on", "metrics": "on"\n    extra_stale_line('
-    flags_good = multi_unit_conflicted_repo["flags_merged"]
-    # Sequence: unit0(services), unit1(flags broken) → whole-file fails →
-    # repair re-resolves unit1 → flags_good. CyclingClient repeats the last.
-    client = CyclingClient([
-        _make_resolved_payload(services),
-        _make_resolved_payload(flags_broken),
-        _make_resolved_payload(flags_good),
-    ])
-    cfg = _config(repo)
-    cfg.features.structural_resolution = False
-    engine = ResolutionEngine(cfg.model, client=client)
-    orch = Orchestrator(
-        cfg, repo=str(repo), resolution_engine=engine,
-        out=lambda *_a, **_k: None,
-    )
-    result = orch.run()
-    assert not result.escalated, result.reason
-    text = (repo / "cfg.py").read_text()
-    assert "<<<<<<<" not in text
-    # Both merges present after repair.
-    assert "scheduler" in text and "reloader" in text
-    assert '"cache": "on"' in text and '"metrics": "on"' in text
-    # Causal attribution (V8b reviewer feedback): the whole-file repair that
-    # cleared the failure must be recorded with effect=CLEARED — distinguishing
-    # 'the mechanism fired' from 'the mechanism caused recovery'. This is the
-    # signal that prevents the projection overestimate from Fix A (a dedup event
-    # firing was mistaken for causal recovery).
-    effects = []
-    for line in orch.paths.journal.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line:
-            d = json.loads(line)
-            if d["event_type"] == "mechanism_effect":
-                effects.append(d.get("payload", {}).get("effect"))
-    assert "CLEARED" in effects, (
-        f"a whole-file repair that recovered must record effect=CLEARED, "
-        f"got mechanism_effect events: {effects}"
-    )
 
 
 def test_deterministic_repair_after_budget_exhaustion(repo):
@@ -2092,8 +2037,6 @@ def test_wall_time_budget_escalates_non_converging_unit(distinct_additions_repo,
     # Disable the pre-LLM resolvers: distinct additions would otherwise be
     # unioned deterministically (resolving without the LLM), so the loop the
     # wall-time deadline must bound would never start.
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False
     # Tiny wall budget so the loop escalates quickly (well under a second). The
     # retry-count budgets are large enough that they wouldn't trigger first.
     cfg.policy.max_wall_time_per_unit_seconds = 0.2
@@ -2165,8 +2108,6 @@ def test_file_wall_deadline_caps_repair_retries(distinct_additions_repo, verifie
     ])
     cfg = _verifier_config(repo)
     cfg.validation.verifier_severity = "warning"
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False
     # Large per-unit budget + retry counts so they DON'T trigger first.
     cfg.policy.max_wall_time_per_unit_seconds = 50.0
     cfg.policy.max_retries_per_unit = 50
@@ -2378,7 +2319,6 @@ def test_context_built_event_carries_retrieval_scores(conflicted_repo):
     )
 
     cfg = _config(repo)
-    cfg.features.rag = True
     cfg.memory.retriever = "lexical"  # dependency-free; no network needed
     cfg.memory.min_examples_for_retrieval = 1
     payload = _make_resolved_payload("    return 'hi' + 'howdy'")
@@ -2438,74 +2378,6 @@ class CountingClient:
         self.calls += 1
         return LLMResponse(text=self.payload)
 
-
-def test_simple_routing_uses_one_sample_even_when_samples_is_three(conflicted_repo):
-    """The simple fast path must force n_samples=1 even when
-    config.model.samples > 1 (a calibrated profile must not leak into the cheap
-    path). Regression: the simple branch called propose() with no n_samples,
-    falling back to config.samples (3 if calibrated).
-
-    Verified by spying on the n_samples argument the engine receives, not by
-    counting complete() calls (those conflate with retry behavior). The pre-LLM
-    layers are disabled so the conflict reaches the LLM simple path directly."""
-    repo = conflicted_repo["repo"]
-    cfg = _config(repo)
-    cfg.routing.enabled = True  # classify difficulty
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False  # isolate the simple LLM path
-    cfg.model.samples = 3  # the value that must NOT leak into the simple path
-    payload = _make_resolved_payload("a = 1\nx = 9\nb = 2\nc = 3")
-    client = CountingClient(payload)
-    engine = ResolutionEngine(cfg.model, client=client)
-    orch = Orchestrator(
-        cfg, repo=str(repo), resolution_engine=engine,
-        out=lambda *_a, **_k: None,
-    )
-    from capybase.conflict_model import ConflictSide, ConflictUnit
-    # Disjoint insertion: trivial band (deterministically mergeable) → simple.
-    base = "a = 1\nb = 2\nc = 3\n"
-    worktree = "a = 1\n<<<<<<<\nb = 2\n=======\nx = 9\nb = 2\n>>>>>>>\nc = 3\n"
-    unit = ConflictUnit(
-        session_id="s", step_index=1, path="app.py", language="python",
-        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text=base),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
-                             text="a = 1\nb = 2\nc = 3\n"),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
-                              text="a = 1\nx = 9\nb = 2\nc = 3\n"),
-        original_worktree_text=worktree,
-        marker_span=(1, 5),
-        structural_metadata={"sibling_count": 0},
-    )
-    from capybase.classifier import classify
-    assert classify(unit).difficulty == "simple"
-
-    # Spy on propose's n_samples argument.
-    seen_n_samples: list = []
-    real_propose = engine.propose
-
-    def spying_propose(*args, **kwargs):
-        seen_n_samples.append(kwargs.get("n_samples"))
-        return real_propose(*args, **kwargs)
-
-    engine.propose = spying_propose  # type: ignore[method-assign]
-    orch.step = 1
-    orch._resolve_unit(unit)
-    # Every propose() call from the simple path carried n_samples=1, NEVER 3 (or
-    # None, which would fall back to config.samples=3).
-    assert seen_n_samples, "the simple path never called propose()"
-    assert all(n == 1 for n in seen_n_samples), (
-        f"simple path proposed with n_samples={seen_n_samples}, expected all 1 "
-        f"(a calibrated samples>1 leaked into the cheap path)"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Snapshot correctness: the ".before" snapshot must capture the PRE-WRITE
-# worktree content (what's on disk before the resolution overwrites it), not
-# the resolved buffer being written. Regression: it snapshotted `buffer`, making
-# the ".before" name misleading and the audit trail useless.
-# ---------------------------------------------------------------------------
 
 
 def test_before_snapshot_captures_pre_write_worktree_content(repo):

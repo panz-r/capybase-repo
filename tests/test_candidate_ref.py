@@ -54,7 +54,6 @@ def _config() -> Config:
     # Let the (failing/fake) model decide — disable the deterministic
     # layers so both outcomes are reachable.
     cfg.future.enable_source_portfolio = False
-    cfg.features.structural_resolution = False
     return cfg
 
 

@@ -191,7 +191,12 @@ def init_corpus_stamping(corpus_dir=None) -> str:
 
 def _stamp_row(res) -> None:
     """S30-127: stamp one results row (the manifest + the case's
-    content fingerprint) at every construction site.
+    content fingerprint) at its call sites — the four in-process
+    constructions. RR51-31's code half: the S31-A1 no-result
+    fallback (the _execute_case_once tail) is stamped too — its row
+    rode the child->parent rehydrate with empty manifest/fingerprint
+    and the fingerprint-keyed harvest joins silently dropped those
+    cases.
 
     R-e-REVIEW: the prepare-loop class marker rides EVERY trial row here
     — the choke point. The landing's first cut stamped only the classify
@@ -2802,20 +2807,14 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         _target = _C_BUILD_TARGETS.get(case.dataset, "")
         if _target:
             cfg.validation.cc_build_target_template = _target
-    cfg.features.structural_resolution = True
-    cfg.features.combination_search = True
-    # Sprint-21 few-shot A/B: golden-path experiment gate. Enables the
-    # POLICY (user directive, 2026-08-28): the memory path is RELEVANT
-    # IN ACTUAL USE but DISABLED IN EVAL RUNS. In production the store
-    # self-populates from the user's own accepted resolutions under
-    # their current toolchain — freshness is inherent. In evals a seeded
-    # store replays STALE resolutions (the 2026-08-28 harvest incident:
-    # 5 baseline PASSes flipped because exact_reuse replayed sprint-21-
-    # era resolutions that no longer compile), and any memory-on number
-    # stops being apples-to-apples with prior rows. Default OFF; the
-    # flag remains ONLY for a deliberate, journaled A/B with a re-seeded
-    # and freshness-validated store (next sprint's design).
-    cfg.features.rag = False
+    # THE ZERO-FLAGS PURGE: structural_resolution, combination_search
+    # and rag are graduated UNGUARDED (no fields to set). The eval
+    # isolation the old rag=False provided is structural: eval
+    # worktrees are fresh per-case repos, so ExperienceStore.for_repo
+    # anchors to an empty store and retrieval stays inert below
+    # min_examples_for_retrieval — the 2026-08-28 stale-replay class
+    # required a SEEDED store. A future shared store_path config must
+    # re-derive its own isolation (registered in RESUME).
     # ── GRADUATED MECHANISMS (the zero-flags law, 2026-11-17: flags
     # live only during initial test and trial runs — a mechanism's
     # own triggers and gates are the when; env =0 stays as the
@@ -2831,42 +2830,15 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # 11 armed trials — shape-starved, trigger precise), the union
     # bar (5/5, flag-don't-revert proven at two landings). The
     # run scripts carry NO flag lines for these anymore.
-    cfg.features.semantic_investigation = (
-        os.environ.get("CAPYBASE_SEMANTIC_INVESTIGATION", "1") != "0")
-    cfg.features.empty_side_decision = (
-        os.environ.get("CAPYBASE_EMPTY_SIDE_DECISION", "1") != "0")
-    cfg.features.intent_contradiction_consult = (
-        os.environ.get("CAPYBASE_INTENT_CONTRADICTION_CONSULT", "1")
-        != "0")
-    cfg.features.add_add_consult = (
-        os.environ.get("CAPYBASE_ADD_ADD_CONSULT", "1") != "0")
-    cfg.features.conflict_shape_gate = (
-        os.environ.get("CAPYBASE_CONFLICT_SHAPE_GATE", "1") != "0")
-    cfg.features.cap_boundary_select = (
-        os.environ.get("CAPYBASE_BOUNDARY_SELECT", "1") != "0")
-    cfg.features.stall_frame_decision = (
-        os.environ.get("CAPYBASE_STALL_FRAME_DECISION", "1") != "0")
-    cfg.features.side_collapse_merge_route = (
-        os.environ.get("CAPYBASE_SIDE_COLLAPSE_MERGE", "1") != "0")
-    cfg.features.artifact_regeneration = (
-        os.environ.get("CAPYBASE_ARTIFACT_REGENERATION", "1") != "0")
-    cfg.features.context_fault_round = (
-        os.environ.get("CAPYBASE_CONTEXT_FAULT_ROUND", "1") != "0")
-    cfg.features.hatch_side_share_bar = (
-        os.environ.get("CAPYBASE_HATCH_SIDE_SHARE_BAR", "1") != "0")
-    cfg.features.takeover_union_bar = (
-        os.environ.get("CAPYBASE_TAKEOVER_UNION_BAR", "1") != "0")
-    # R75-IC1 (duckdb-0020): the churn-fallback evidence flip —
-    # GRADUATED with the batch (TRIAL-R76's armed draw: zero trigger
-    # shapes, correct silence, zero harm; the when is byte evidence).
-    cfg.features.churn_evidence_flip = (
-        os.environ.get("CAPYBASE_CHURN_EVIDENCE_FLIP", "1") != "0")
-    if cfg.features.semantic_investigation:
-        print("!! CAPYBASE_SEMANTIC_INVESTIGATION=1: the M15 resolve-seat "
-              "investigation is ON for this run (advisory briefs; "
-              "landing gates unchanged).")
+    # THE ZERO-FLAGS PURGE (2026-11-22, the user's stricter law):
+    # fb081396's graduation stopped at default-ON; the deletion half
+    # never happened. The thirteen graduated features are now UNGUARDED
+    # ALWAYS-ON code — no config fields, no env kill switches, no toml
+    # keys. The mechanisms' own triggers and gates are the when.
+    print("!! the M15 resolve-seat investigation is ON for this run "
+          "(advisory briefs; landing gates unchanged; graduated "
+          "unguarded by the zero-flags purge).")
     if os.environ.get("CAPYBASE_GOLDEN_PATH", "") == "1":
-        cfg.features.rag = True
         cfg.memory.store_path = os.environ.get(
             "CAPYBASE_MEMORY_DIR",
             "/var/tmp/capybase-live/s21/memory/experiences.jsonl")
@@ -7326,10 +7298,15 @@ def main():
             # no-result fallback returned a fresh row with the default
             # elapsed=0.0 — the S28-169 timeout fix's sibling path, with
             # the same blindness. The real wall clock rides the row.
-            _frow = CaseResult(
+            # RR51-31's code half: the row rides the stamp like every
+            # in-process construction — the empty corpus_manifest/
+            # case_fingerprint rode the child->parent rehydrate and the
+            # fingerprint-keyed harvest joins silently dropped these
+            # cases.
+            _frow = _stamp_row(CaseResult(
                 id=case.id, language=case.language, dataset=case.dataset,
                 escalated=True, conflict_region_count=case.marker_original.count("<<<<<<<"),
-                reason="worker produced no result")
+                reason="worker produced no result"))
             _frow.elapsed = time.time() - _case_t0
             return _frow
 

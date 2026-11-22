@@ -39,7 +39,6 @@ class _FakeOrch:
 
     def __init__(self, *, flag=True):
         self.config = Config()
-        self.config.features.artifact_regeneration = flag
         self.journal = _Journal()
         self.repo = Path(tempfile.mkdtemp(prefix="regen-"))
         # RR44-23 (RF-893's hygiene sweep): the fake's repos (>=10 per

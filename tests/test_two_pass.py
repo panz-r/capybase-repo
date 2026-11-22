@@ -856,8 +856,6 @@ def test_orchestrator_two_pass_runs_with_single_sample(repo):
     cfg.tests.final = "true"
     # Reach the LLM path: deterministic layers off; comment reconciliation
     # off so the call accounting covers only the code-resolution pass.
-    cfg.features.structural_resolution = False
-    cfg.features.combination_search = False
     cfg.future.enable_source_portfolio = False
     engine = ResolutionEngine(cfg.model, client=client)
     orch = Orchestrator(

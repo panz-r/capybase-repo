@@ -475,115 +475,18 @@ _ZB_ADVISORY = frozenset({
 })
 
 
-def _hunk_substitute_at_line(
-    frag_text: str, base_text: str, other_text: str, local_line: int,
-) -> tuple[str, int, int] | None:
-    """S28-275(b): the hunk-level substitution mechanics.
-
-    The error line is located in the candidate's fragment, aligned to
-    base via difflib opcodes; the region substituted is the maximal
-    contiguous run of base range the OTHER side REWRITES (delete/replace
-    opcodes) containing that position — a one-line rename swaps one line,
-    a deleted block removes exactly the block. The whole-file side-pick
-    needs the ENTIRE other splice to verify — structurally impossible
-    when the other side carries its own era errors (0127) — this swaps
-    ONLY the error-site region.
-
-    Returns ``(new_frag_text, region_start, region_end)`` or None to
-    decline: the line sits in a fragment-only insert (no base alignment
-    to swap through — the point-edit rungs own those), the other side
-    AGREES with base at the error site (nothing to substitute), the
-    substitution is a no-op, or the region swallows most of the fragment
-    (the side-pick's territory, already declined)."""
-    from difflib import SequenceMatcher as _SM
-
-    frag = frag_text.split("\n")
-    base = base_text.split("\n")
-    other = other_text.split("\n")
-    if not frag or not base or not other:
-        return None
-    if not (0 <= local_line < len(frag)):
-        return None
-    bf = _SM(None, base, frag, autojunk=False).get_opcodes()
-    # the base position aligned to the error line (None when the line is
-    # a fragment-only insert — no base anchor to swap through)
-    b_pos = None
-    for tag, i1, i2, j1, j2 in bf:
-        if j1 <= local_line < j2:
-            if tag == "insert" or i2 <= i1:
-                return None
-            b_pos = i1 + (i2 - i1) * (local_line - j1) // (j2 - j1)
-            break
-    if b_pos is None:
-        return None
-    # the maximal contiguous non-equal runs of base→other (a run may
-    # absorb an interleaved insertion — its lines join the substitution)
-    runs: list[tuple[int, int, list[str]]] = []
-    cur = None
-    for otag, oi1, oi2, oj1, oj2 in _SM(
-            None, base, other, autojunk=False).get_opcodes():
-        if otag == "equal":
-            if cur is not None:
-                runs.append(cur)
-                cur = None
-            continue
-        lines = other[oj1:oj2] if otag != "delete" else []
-        if cur is not None and oi1 <= cur[1] + 1:
-            cur = (cur[0], max(cur[1], oi2), cur[2] + lines)
-        else:
-            if cur is not None:
-                runs.append(cur)
-            cur = (oi1, oi2, lines)
-    if cur is not None:
-        runs.append(cur)
-    run = next((r for r in runs if r[0] <= b_pos < r[1]), None)
-    if run is None:
-        return None  # the other side agrees with base at the error site
-    w0, w1, repl = run
-    # map the base range [w0, w1) to the fragment's coordinates via the
-    # base→frag opcodes (proportional at the containing opcode's edges)
-    f_lo = f_hi = None
-    for tag, i1, i2, j1, j2 in bf:
-        if tag == "insert" or i2 <= i1:
-            continue
-        if w0 < i2 and w1 > i1:
-            lo = max(w0, i1)
-            hi = min(w1, i2)
-            f_lo = j1 + (j2 - j1) * (lo - i1) // (i2 - i1)
-            f_hi = j1 + (j2 - j1) * (hi - i1) // (i2 - i1)
-    if f_lo is None or f_hi is None or f_hi <= f_lo:
-        return None
-    new_frag = frag[:f_lo] + repl + frag[f_hi:]
-    if new_frag == frag:
-        return None
-    if (f_hi - f_lo) > max(1, int(0.6 * len(frag))):
-        return None
-    return "\n".join(new_frag), f_lo, f_hi
+# TRIAL-R94-d (RF-811): _hunk_substitute_at_line relocated to
+# splice_selection (the splice domain); this re-export keeps the
+# orchestrator's import path and the s28 pins alive.
+from capybase.splice_selection import _hunk_substitute_at_line  # noqa: E402
 
 
-def _unit_local_line(accepted, err_line0: int):
-    """Map an assembled-buffer line to ``(unit, cand, local_line)`` for the
-    hunk rung — None when the line falls outside every unit's splice (the
-    original's own lines are not ours to substitute)."""
-    if err_line0 is None or err_line0 < 0:
-        return None
-    pos = 0
-    prev_end = -1
-    for u, c in sorted(
-            accepted,
-            key=lambda p: (p[0].marker_span is None,
-                           (p[0].marker_span or (0, 0))[0])):
-        span = u.marker_span
-        frag = (getattr(c, "resolved_text", "") or "").split("\n")
-        if span is None:
-            return (u, c, err_line0) if err_line0 < len(frag) else None
-        start, end = span
-        pos += start - (prev_end + 1)
-        if pos <= err_line0 < pos + len(frag):
-            return (u, c, err_line0 - pos)
-        pos += len(frag)
-        prev_end = end
-    return None
+
+
+# TRIAL-R94 (RF-811): _unit_local_line relocated to splice_selection
+# (the splice domain); this re-export keeps the orchestrator's import
+# path and pins alive.
+from capybase.splice_selection import _unit_local_line  # noqa: E402
 
 
 def _cap_boundary_advisory(validation, cand) -> bool:
@@ -1049,9 +952,11 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
     Under the flag, a takeover keeping less than the bar (0.5, the
     hatch bar's precedent) of the conflict union FLAGS the step: the
     write stands (compile-clean is still the best shippable state),
-    the escalation is the honesty, not a revert. The S28-149 drift
-    rescue's landing is deliberately out of scope — the registration
-    named the F1 takeover path alone."""
+    the escalation is the honesty, not a revert. The registration
+    named the F1 takeover path alone; the bar has since ridden three
+    further one-sided landings (R71-IC1's phase2 union_share arm, the
+    side-collapse accept arm, R94-d's wsr landing). The S28-149 drift
+    rescue's landing remains out of scope."""
     if not getattr(getattr(orch.config, "features", None),
                    "takeover_union_bar", False):
         return
@@ -1128,9 +1033,6 @@ def _churn_evidence_flip(orch, path, side, text, sides, compiling):
     way; the flip only changes WHICH probe-clean side ships).
     Default ON since the graduation (env =0 the kill switch); the
     standing churn law applies when the flip's evidence gates decline."""
-    if not getattr(getattr(orch.config, "features", None),
-                   "churn_evidence_flip", False):
-        return None
     failed = getattr(orch, "_failed_tree_buffers", None) or {}
     recorded = failed.get(path)
     if recorded is None or text is None or text != recorded:
@@ -1343,14 +1245,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # context builder gets no retriever and retrieved_examples stays empty.
         self.memory_store = None
         retriever = None
-        if config.features.rag:
-            from capybase.memory.retriever import EmbeddingRetriever, LexicalRetriever
-            from capybase.memory.store import ExperienceStore
+        from capybase.memory.retriever import EmbeddingRetriever, LexicalRetriever
+        from capybase.memory.store import ExperienceStore
 
-            self.memory_store = ExperienceStore.for_repo(
-                str(self.git.repo), config.memory.store_path
-            )
-            retriever = self._build_retriever(config)
+        self.memory_store = ExperienceStore.for_repo(
+            str(self.git.repo), config.memory.store_path
+        )
+        retriever = self._build_retriever(config)
         # Repair-path retrieval : a strictly-filtered view
         # of the same retriever for the CEGIS repair prompt — higher score floor
         # + retry-count quality filter. Built
@@ -1380,22 +1281,24 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # law). The journal events are the audit trail; the landing
         # gates keep ALL edit authority.
         investigator = None
-        if getattr(config.features, "semantic_investigation", False):
-            from capybase.decisions import build_client
-            from capybase.investigation import CentralInvestigator
+        # graduated (zero-flags purge): the investigation seat is
+        # unguarded; build_client's not-ready belt (systemone absent
+        # -> None -> B-mode) is the remaining structural guard.
+        from capybase.decisions import build_client
+        from capybase.investigation import CentralInvestigator
 
-            # THE reusable request path: the factory yields the
-            # budgeted cached chokepoint, or None (= B-mode) when the
-            # systemone section is absent/not-ready.
-            self._m15_investigator = CentralInvestigator(
-                str(self.git.repo),
-                build_client(getattr(config, "systemone", None)),
-                journal=getattr(self, "journal", None))
+        # THE reusable request path: the factory yields the
+        # budgeted cached chokepoint, or None (= B-mode) when the
+        # systemone section is absent/not-ready.
+        self._m15_investigator = CentralInvestigator(
+            str(self.git.repo),
+            build_client(getattr(config, "systemone", None)),
+            journal=getattr(self, "journal", None))
 
-            def _investigator(unit):
-                return self._m15_unit_brief(unit)
+        def _investigator(unit):
+            return self._m15_unit_brief(unit)
 
-            investigator = _investigator
+        investigator = _investigator
         self.context_builder = ResolveContextBuilder(
             config.policy.context_lines,
             retriever=retriever,
@@ -1421,23 +1324,22 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # failure, so a missing endpoint never breaks matching. The same client
         # is reused for critic-feedback deduplication and drift
         # detection — one connection, one model, consistent vectors.
-        if config.features.rag:
-            try:
-                from capybase.adapters import structural
-                from capybase.memory.embeddings import OpenAIEmbeddingsClient
+        try:
+            from capybase.adapters import structural
+            from capybase.memory.embeddings import OpenAIEmbeddingsClient
 
-                emb_cfg = config.model
-                updates: dict = {}
-                if config.memory.embeddings_model:
-                    updates["model"] = config.memory.embeddings_model
-                if config.memory.embeddings_base_url:
-                    updates["base_url"] = config.memory.embeddings_base_url
-                if updates:
-                    emb_cfg = emb_cfg.model_copy(update=updates)
-                self._shared_embedder = OpenAIEmbeddingsClient(emb_cfg)
-                structural.set_entity_embedder(self._shared_embedder)
-            except Exception:  # noqa: BLE001 - semantic matching is best-effort
-                pass
+            emb_cfg = config.model
+            updates: dict = {}
+            if config.memory.embeddings_model:
+                updates["model"] = config.memory.embeddings_model
+            if config.memory.embeddings_base_url:
+                updates["base_url"] = config.memory.embeddings_base_url
+            if updates:
+                emb_cfg = emb_cfg.model_copy(update=updates)
+            self._shared_embedder = OpenAIEmbeddingsClient(emb_cfg)
+            structural.set_entity_embedder(self._shared_embedder)
+        except Exception:  # noqa: BLE001 - semantic matching is best-effort
+            pass
         # Session-level drift detection (behavioral-regression redesign). The
         # first-gen detector embedded a prose anchor and cosine-compared it to
         # merged code; an external review established that cross-modal
@@ -3249,9 +3151,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         made it. Asked once per (step, unit_id); the answer is cached
         for the unit's lifetime.
         """
-        if not getattr(self.config.features, "conflict_shape_gate",
-                       False):
-            return None
         warning_names = {
             getattr(w, "validator", "") or ""
             for w in (validation.warnings or [])}
@@ -3408,9 +3307,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         rides with it; the file-level gates still judge the composed
         buffer afterward (the M15 law unchanged).
         """
-        if not getattr(self.config.features, "cap_boundary_select",
-                       False):
-            return None
         latch = getattr(self, "_exhaustion_rescue_used", None)
         if latch is None:
             latch = self._exhaustion_rescue_used = set()
@@ -3439,9 +3335,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         boundary keeps every authority. ``seat`` rides the JOURNAL only
         ("boundary" | "exhaustion") — the wire body is identical.
         """
-        if not getattr(self.config.features, "cap_boundary_select",
-                       False):
-            return None
         records = getattr(self, "_unit_validated_registry", None) or []
         if not records:
             self._seat_a_skip_journal(unit, seat, "kept_default_no_candidates")
@@ -3571,9 +3464,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         skip's reason carries the fork's sub-reason via the
         ``_empty_side_fork_reason`` stash.
         """
-        if not getattr(self.config.features,
-                       "empty_side_decision", False):
-            return None
         latch = getattr(self, "_empty_side_fork_used", None)
         if latch is None:
             latch = self._empty_side_fork_used = set()
@@ -6448,20 +6338,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         the shadow pass never acts; the rescue acts only on the
         fully-verified bar). CAPYBASE_REPLAY_PLANNER=0/1 stays the
         one-switch A/B (the byte-identical off-ramp); without it
-        the config flag decides (features.replay_planner, default
+        unguarded (graduated — the zero-flags purge; the planner is
         True). Subordinate to the patch-map coarse switch: the
         planner consumes the bundle."""
         import os
 
         if not self._patch_map_enabled():
             return False
-        env = os.environ.get("CAPYBASE_REPLAY_PLANNER", "")
-        if env == "0":
-            return False
-        if env == "1":
-            return True
-        return bool(getattr(getattr(self.config, "features", None),
-                            "replay_planner", True))
+        # graduated (the zero-flags purge): the env A/B and the
+        # config flag are gone — the planner is unguarded ON.
+        return True
 
     def _semantic_assurance_enabled(self) -> bool:
         """M9/SA21: the semantic shadow pass's switch — DEFAULT
@@ -11633,6 +11519,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     or list(getattr(self,
                                     "_last_attributed_merge_errors",
                                     []) or []))
+                # TRIAL-R94 M+D: the blame screen and its adjudication
+                # seat — VERDICT-NEUTRAL ladder skip (the wall arm;
+                # bodies in blame_screen.py, RF-811). Fires BEFORE the
+                # rungs: their edit surface is merged files only.
+                from capybase.blame_screen import blame_ladder_skip
+                _blame = blame_ladder_skip(self, result, _both_sides)
+                if _blame:
+                    result.escalated = True
+                    result.reason = _blame
+                    break
                 # Sprint-19 P4: a positively-attributed in-file compile
                 # error escalates even under advisory gates (compiler
                 # authority); unattributable failures keep the advisory
@@ -11653,18 +11549,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     # when the same gate genuinely passes, so it can
                     # never weaken the required policy.
                     test_ok = True
-                elif (getattr(self.config.features,
-                              "context_fault_round", False)
-                      and self._try_context_fault_round(result)):
+                elif self._try_context_fault_round(result):
                     # S31-DESIGN5 (α2b): the context-owned-fault round
                     # — the composition itself created the fault; ONE
                     # bounded SEARCH/REPLACE round repairs the context
                     # (the unit resolutions stand); True only when the
                     # SAME gate genuinely passes on the repaired tree.
                     test_ok = True
-                elif (getattr(self.config.features,
-                              "stall_frame_decision", False)
-                      and self._try_stall_frame_fork(result)):
+                elif self._try_stall_frame_fork(result):
                     # S31-DESIGN3: the stall frame fork — feasibility
                     # probes + (only on the both-clean tie) ONE intent
                     # question. Returns True only when the SAME gate
@@ -12508,9 +12400,12 @@ attach_brief_advisory(prompt, _brief, _budget)
         entry for this path. The round is SKIPPED when the composition
         class reliably owns this shape (solve_rate >= 0.80 with n >= 5 —
         composition works, do not spend) or when the evidence is too thin
-        to trust (n < 5 everywhere). Missing/unreadable snapshot: the
-        round is granted (the round is one bounded attempt; the
-        zero-resolution precedent grants without a snapshot too).
+        to trust (n < 5 everywhere). Missing snapshot: the round is
+        DENIED (no_snapshot — the round is the policy's completion: it
+        runs exactly where the learned policy is active, so a
+        policy-less config never reaches this gate). Unreadable
+        snapshot: the round is GRANTED (fail-open — a corrupt snapshot
+        must not strand the machinery).
         """
         snap = getattr(self, "_v1_snapshot", None)
         if not snap:
@@ -15273,7 +15168,24 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         _str_res)
                                     accepted_by_path[path] = accepted
                                     # Same contract as the F1 takeover:
-                                    # write + stage, next file.
+                                    # write + stage, next file — INCLUDING
+                                    # the union bar (TRIAL-R94-d): php-0199
+                                    # shipped this landing's replayed
+                                    # whole-side stage swap at union 0.5
+                                    # with an EMPTY reason while 0154's
+                                    # identical shape on the f1 path
+                                    # (0.43) was flagged for review — the
+                                    # bar rides every file-level
+                                    # one-sided landing. The wsr
+                                    # candidate's id carries its side
+                                    # (<path>:true_side_stage:<side>).
+                                    _takeover_union_bar_flag(
+                                        self, path,
+                                        str(getattr(
+                                            accepted[0][1],
+                                            "candidate_id", "")
+                                        ).rsplit(":", 1)[-1],
+                                        original, buffer, result)
                                     self._write_and_stage(
                                         path, buffer, result,
                                         accepted=accepted)
@@ -15716,29 +15628,27 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # c/cpp-only ship-gate probe below cannot
                         # judge rust; polars-0008 was exactly that).
                         _cfr_ok = False
-                        if getattr(self.config.features,
-                                   "context_fault_round", False):
-                            try:
-                                # RR-F-11: the round reads the buffer
-                                # from DISK (file_p.read_text at entry)
-                                # — the tail's memory buffer (the _zm
-                                # rescue, the regen products) may never
-                                # have been written; write it first or
-                                # the round repairs a STALE tree.
-                                self._write_worktree_only(
-                                    path, buffer, accepted=accepted)
-                                _cfr_ok = self._try_context_fault_round(
-                                    result,
-                                    revalidate=lambda t: bool(
-                                        getattr(
-                                            self.verification.verify_file(
-                                                path, language, original,
-                                                [], repo_root=str(
-                                                    self.git.repo),
-                                                whole_text=t,
-                                            ), "passed", False)))
-                            except Exception:  # noqa: BLE001 — never
-                                _cfr_ok = False   # break the escalate
+                        try:
+                            # RR-F-11: the round reads the buffer
+                            # from DISK (file_p.read_text at entry)
+                            # — the tail's memory buffer (the _zm
+                            # rescue, the regen products) may never
+                            # have been written; write it first or
+                            # the round repairs a STALE tree.
+                            self._write_worktree_only(
+                                path, buffer, accepted=accepted)
+                            _cfr_ok = self._try_context_fault_round(
+                                result,
+                                revalidate=lambda t: bool(
+                                    getattr(
+                                        self.verification.verify_file(
+                                            path, language, original,
+                                            [], repo_root=str(
+                                                self.git.repo),
+                                            whole_text=t,
+                                        ), "passed", False)))
+                        except Exception:  # noqa: BLE001 — never
+                            _cfr_ok = False   # break the escalate
                         if _cfr_ok:
                             # repaired + staged + verify_file-passed:
                             # the buffer refreshes, the escalation
@@ -15761,22 +15671,20 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # flips the escalation; the gate stays the
                             # authority).
                             _regen_ok = False
-                            if getattr(self.config.features,
-                                       "artifact_regeneration", False):
-                                try:
-                                    if self._try_artifact_regeneration(
-                                            path,
-                                            list((getattr(
-                                                result, "units_by_path", {})
-                                                or {}).keys())):
-                                        buffer = (Path(self.git.repo)
-                                                  / path).read_bytes(
-                                            ).decode(
-                                            "utf-8", "surrogateescape")
-                                        spans_and_texts = []
-                                        _regen_ok = True
-                                except Exception:  # noqa: BLE001 — never
-                                    pass              # break the escalate
+                            try:
+                                if self._try_artifact_regeneration(
+                                        path,
+                                        list((getattr(
+                                            result, "units_by_path", {})
+                                            or {}).keys())):
+                                    buffer = (Path(self.git.repo)
+                                              / path).read_bytes(
+                                        ).decode(
+                                        "utf-8", "surrogateescape")
+                                    spans_and_texts = []
+                                    _regen_ok = True
+                            except Exception:  # noqa: BLE001 — never
+                                pass              # break the escalate
                             if _regen_ok:
                                 result.escalated = True
                                 result.reason = (
@@ -16929,9 +16837,6 @@ attach_brief_advisory(prompt, _brief, _budget)
         either flavor. Every decline leaves the honest escalation
         byte-identual.
         """
-        if not getattr(self.config.features, "context_fault_round",
-                       False):
-            return False
         sig = getattr(self, "_last_context_owned_skip", None)
         if sig is None:
             return False
@@ -17114,9 +17019,6 @@ attach_brief_advisory(prompt, _brief, _budget)
         byte-identically. The probes restore the buffer around every
         write; an infra-errored probe reads as NOT-PROVEN.
         """
-        if not getattr(self.config.features, "stall_frame_decision",
-                       False):
-            return False
 
         def _decline(outcome: str, _path=None) -> bool:
             # the live run's find: the early gates declined SILENTLY —
@@ -23840,14 +23742,12 @@ attach_brief_advisory(prompt, _brief, _window)
                     # empty-registry decline was SILENT — journal it
                     # like every other seat idle shape (flag-off stays
                     # inert; only a flag-on run censuses).
-                    if getattr(self.config.features,
-                               "cap_boundary_select", False):
-                        try:
-                            self._seat_a_skip_journal(
-                                unit, "exhaustion",
-                                "kept_default_no_candidates")
-                        except Exception:  # noqa: BLE001
-                            pass
+                    try:
+                        self._seat_a_skip_journal(
+                            unit, "exhaustion",
+                            "kept_default_no_candidates")
+                    except Exception:  # noqa: BLE001
+                        pass
                 else:
                     try:
                         _last = (outcome.attempts[-1]
@@ -24155,7 +24055,7 @@ attach_brief_advisory(prompt, _brief, _window)
             if early is not None:
                 return early  # accepted via the empty-side rule
 
-        if self._phase_gate("structural_resolve", failures) and self.config.features.structural_resolution:
+        if self._phase_gate("structural_resolve", failures):
             early = self._cascade_mechanism(
                 "structural_resolve", self._try_structural_resolve, unit)
             if early is not None:
@@ -24189,7 +24089,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # validated before acceptance, so an invalid combination falls through to
         # the model. Only on a FRESH resolve. Gated by [features]
         # combination_search.
-        if self._phase_gate("combination_search", failures) and self.config.features.combination_search:
+        if self._phase_gate("combination_search", failures):
             # Difficulty-aware SBCR skip: SBCR is addition-only
             # (empty-base scope), and hard conflicts are overwhelmingly
             # modification conflicts where SBCR's search would decline on scope
@@ -24536,8 +24436,6 @@ attach_brief_advisory(prompt, _brief, _window)
             # cached state (never investigated / declined / flag off)
             # is a clean no-op inside the hook.
             if (retry_count >= 1 and failures
-                    and getattr(self.config.features,
-                                "semantic_investigation", False)
                     and getattr(self, "_m15_investigator", None)
                     is not None):
                 try:
@@ -25341,9 +25239,6 @@ attach_brief_advisory(prompt, _brief, _window)
                     # default ON; env =0 the kill switch).
                     _hatch_share = 1.0
                     _hatch_cov: float | None = None
-                    _bar_armed = bool(getattr(
-                        self.config.features, "hatch_side_share_bar",
-                        False))
                     _sides = (unit.structural_metadata.get(
                         "whole_file_sides") or {})
                     _hs_cur = _sides.get("current") or ""
@@ -25357,8 +25252,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         except Exception:  # noqa: BLE001 — best-effort
                             pass
 
-                    if (_bar_armed and not (_hs_cur.strip()
-                                            and _hs_rep.strip())):
+                    if not (_hs_cur.strip() and _hs_rep.strip()):
                         # RR32-17: an ARMED bar with unreadable sides
                         # declines the hatch — the bar initialized to
                         # a perfect 1.0 and only measured when both
@@ -25369,7 +25263,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         # decision (the unknown-is-not-pass gate).
                         _unsafe_exclusive = True
                         _cov_note = " (side share unreadable)"
-                    elif _bar_armed and _hs_cur.strip() and _hs_rep.strip():
+                    elif _hs_cur.strip() and _hs_rep.strip():
                         # the UNION share — a resolution must be BUILT
                         # FROM the sides' content, not look like ONE
                         # side (a merge combines both; a hallucination
@@ -27051,12 +26945,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 # tree's own generator and staged; the pre-continue
                 # gate judges the product exactly as any resolution.
                 # Every decline leaves the honest skip below unchanged.
-                if getattr(self.config.features,
-                           "artifact_regeneration", False):
-                    _unmerged = [e.path for e in decision.supported]
-                    if self._try_artifact_regeneration(
-                            entry.path, _unmerged):
-                        continue
+                _unmerged = [e.path for e in decision.supported]
+                if self._try_artifact_regeneration(
+                        entry.path, _unmerged):
+                    continue
                 result.skipped.append(
                     SkippedPath(entry.path, "unmerged but no marker blocks")
                 )
@@ -28853,7 +28745,7 @@ attach_brief_advisory(prompt, _brief, _window)
         FLIP tuple ("flip", new_accepted, new_buffer) when the
         adjudicator confidently picks the OTHER side and it verifies
         whole-file. TRIAL-R55 IC-ADVISORY-ROUTE: a CONFIDENT neither
-        (>= 0.90) under features.side_collapse_merge_route may return
+        (>= 0.90) under the graduated side-collapse merge route may return
         ("model_merge", new_accepted, new_buffer) — one bounded model
         weave that passed the same gauntlet. ONE model request per
         arm, only on the both-rewrite shape; journals every outcome.
@@ -29038,10 +28930,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # byte-identical (fail-open — the accept stack stays the
             # authority; the R48 noisy-model lesson keeps the arm
             # opt-in). Unarmed: byte-identical kept_neither.
-            if (_safe_conf(adj.get("confidence", 0.0)) >= 0.90
-                    and bool(getattr(
-                        getattr(self.config, "features", None),
-                        "side_collapse_merge_route", False))):
+            if _safe_conf(adj.get("confidence", 0.0)) >= 0.90:
                 _mm = self._both_rewrite_model_merge(
                     path, language, base_text, sides, buffer,
                     taken, adj, accepted, _orig_for_verify)
@@ -29641,9 +29530,7 @@ attach_brief_advisory(prompt, _brief, _window)
 
             ctx = _ffc(
                 base_text, sides.get("current", ""), sides.get("replayed", ""))
-            enabled = bool(getattr(
-                self.config.future,
-                "enable_true_side_asymmetry_takeover", False))
+            enabled = True  # graduated (the zero-flags purge)
             ratio_ok = ctx["churn_ratio"] >= FULL_FILE_ASYMMETRY_RATIO
             dominance_ok = ctx["dominant_churn"] >= (
                 FULL_FILE_DOMINANCE_FRACTION * max(ctx["base_lines"], 1))
@@ -29669,9 +29556,7 @@ attach_brief_advisory(prompt, _brief, _window)
 
                 mb = midband_subsumption_gates(
                     base_text, sides.get("current", ""), sides.get("replayed", ""))
-                mb_enabled = bool(getattr(
-                    self.config.future,
-                    "enable_midband_subsumption_takeover", False))
+                mb_enabled = True  # graduated (the zero-flags purge)
                 adj = None
                 if mb_enabled and mb["in_band"]:
                     adj = self._adjudicate_subsumption(
@@ -29738,9 +29623,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # cosmetic/covered losers still fire (2s PASS), real
                 # features fall back to the cascade.
                 if len(units) < 4:
-                    adj_enabled = bool(getattr(
-                        self.config.future,
-                        "enable_midband_subsumption_takeover", False))
+                    adj_enabled = True  # graduated (the zero-flags purge)
                     adj = None
                     if adj_enabled:
                         adj = self._adjudicate_subsumption(
@@ -29766,9 +29649,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 sides.get("replayed", ""),
                 per_unit_buffer or "",
             )
-            enabled = bool(getattr(
-                self.config.future,
-                "enable_true_side_asymmetry_takeover", False))
+            enabled = True  # graduated (the zero-flags purge)
             self.journal.emit(
                 "asymmetry_takeover_gate",
                 {**gates, "dup_definitions": 0, "enabled": enabled},
@@ -30254,10 +30135,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # law): kept-neither, exactly as before.
             _adj = adj_info or {}
             if (_adj.get("choice") == "neither"
-                    and _safe_conf(_adj.get("confidence", 0.0)) >= 0.90
-                    and bool(getattr(
-                        getattr(self.config, "features", None),
-                        "side_collapse_merge_route", False))):
+                    and _safe_conf(_adj.get("confidence", 0.0)) >= 0.90):
                 _mm = self._both_rewrite_model_merge(
                     path, language, base_text, sides, buffer,
                     "spliced_merge", _adj, accepted or [], original)

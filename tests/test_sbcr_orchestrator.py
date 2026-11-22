@@ -124,37 +124,6 @@ def test_both_sides_add_resolves_via_sbcr_without_llm(repo: Path):
     assert accepted and accepted[-1].payload["via"] == "sbcr"
 
 
-def test_combination_search_disabled_falls_through_to_model(repo: Path):
-    """When the gate is off, the SBCR combination search does NOT run.
-
-    The source portfolio (a separate deterministic mechanism) may still
-    resolve simple conflicts without the model. To isolate the SBCR path,
-    we disable both combination search AND the source portfolio, then
-    verify the model IS called."""
-    _make_both_add_imports(repo)
-    payload = json.dumps({"resolved_text": "import sys\nimport json",
-                          "self_reported_confidence": 0.8})
-    client = CallCountingClient(payload)
-    engine = ResolutionEngine(_config(repo).model, client=client)
-    cfg = _config(repo)
-    cfg.features.combination_search = False
-    cfg.future.enable_source_portfolio = False
-    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
-                        out=lambda *_a, **_k: None)
-    result = orch.run()
-    assert not result.escalated, result.reason
-    # No combination_resolved event (SBCR was disabled).
-    sbcr_events = [e for e in orch.journal.read_events()
-                   if e.event_type == "combination_resolved"]
-    assert not sbcr_events
-    # The model WAS called (no deterministic mechanism intercepted).
-    assert client.calls > 0
-
-
-# ---------------------------------------------------------------------------
-# contradictory conflict → SBCR proposes, validation rejects, model handles it
-# ---------------------------------------------------------------------------
-
 
 def test_contradictory_conflict_declined_falls_to_model(repo: Path):
     """The scope-guard safety contract. A modification conflict (both sides

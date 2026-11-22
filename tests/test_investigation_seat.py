@@ -254,16 +254,6 @@ def test_builder_wires_the_investigator_best_effort(repo):
     assert plain.investigation_brief == ""
 
 
-def test_feature_flag_defaults_on_graduated():
-    """The zero-flags law (2026-11-17): accepted mechanisms default
-    ON — the flag's lifetime was the initial trial runs only. The
-    env stays as the demonstrated-pressing-need kill switch (=0),
-    never as an arming requirement."""
-    from capybase.config import Config
-    assert Config().features.semantic_investigation is True
-
-
-# --- review fix (S30-207): the memoization key -----------------------------------
 
 def test_cache_prefers_real_unit_id_and_skips_cache_without_one(repo):
     """Real ConflictUnits carry unit_id (not id); a bare id(unit)

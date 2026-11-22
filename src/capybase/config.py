@@ -777,30 +777,6 @@ class FutureConfig(BaseModel):
     splice_max_chunks: int = 16
     splice_max_glue_insertions: int = 4
     splice_max_glue_lines: int = 3
-    # True-side asymmetry takeover (protobuf-0073 class): when one side
-    # rewrote the file wholesale (full-file churn ratio >= 0.90, dominant
-    # churn) and the per-unit merge is >= 15% stale content absent from
-    # that winning side, swap the merge for the winner's pristine stage file
-    # (verified + adjudicated like the duplicate-definition path). Enabled
-    # after live calibration: true positives 0073 (stale 0.3475) and 0067
-    # (stale 0.2918), zero false positives across the >= 0.90 band and
-    # mid-band controls (worst good-merge stale 0.021 vs threshold 0.15).
-    enable_true_side_asymmetry_takeover: bool = True
-    # Move-and-edit transposition (sprint-20 S20.8): the transposition
-    # arm was REJECTED (S30-139, the flag law); the journal-only shape
-    # measurement (move_edit_candidate on every unit) stays unconditional.
-    # Mid-band subsumption takeover (jsonc-0004 class): one side's churn
-    # dominates the other's >= 2.5x while the normalized asymmetry sits in
-    # [0.55, 0.90) — below the wholesale band where taking the winner is
-    # safe on numbers alone. In this band 100/116 corpus oracles equal the
-    # winner, but the 16 counter-examples (jsonc-0015, clickhouse-0015/
-    # 0021/0043, ...) are genuine both-sides merges indistinguishable on
-    # every shape metric, so the takeover fires ONLY when the LLM
-    # subsumption adjudication confirms the winner's rewrite covers the
-    # loser's intent (confidence >= 0.70); otherwise the per-unit merge
-    # proceeds unchanged. Offline validation on the 45 active-corpus
-    # mid-band cases: zero false-superseded on the risky set.
-    enable_midband_subsumption_takeover: bool = True
     # Empty-response oversized floor (WS5): when a FRESH unit's first LLM
     # response is empty and its prompt is at/above this token estimate
     # (or >= 90% of a configured context window), skip the retries — the
@@ -982,12 +958,12 @@ SCHEMA_VERSION = 2
 # v1-only keys, mapped to their v2 replacement (display form). In a v1 file
 # they are MIGRATED; in a v2 file they are IGNORED with this hint.
 DEPRECATED_V1_KEYS = {
-    "future.enable_structural_resolver": "features.structural_resolution",
-    "future.enable_combination_search": "features.combination_search",
-    "future.enable_rag": "features.rag",
+    "future.enable_structural_resolver": "(graduated: unguarded always-on)",
+    "future.enable_combination_search": "(graduated: unguarded always-on)",
+    "future.enable_rag": "(graduated: unguarded always-on)",
     "future.enable_self_consistency": "model.enable_self_consistency",
     "future.enable_shadow_jury": 'future.jury_mode = "shadow"',
-    "memory.enabled": "features.rag",
+    "memory.enabled": "(graduated: unguarded always-on)",
     "structural.enabled": "features.structural_context",
     "validation.enable_verifier_model": "features.llm_critic",
 }
@@ -1217,145 +1193,31 @@ class FeaturesConfig(BaseModel):
     in their domain sections ([structural], [memory]). Schema version 2.
     """
 
-    # Deterministic structural pre-resolution (provably-safe model-free
-    # rules before the LLM). Default ON — safe by construction: every
-    # resolution still runs the full validation pipeline.
-    structural_resolution: bool = True
-    # Search-based combination resolution (SBCR) after the structural
-    # resolver declines. Default ON.
-    combination_search: bool = True
     # Structural AST context injection: populate ConflictUnit.structural_
     # metadata (enclosing node, signatures) so context/validators see
     # logical blocks. Default OFF (opt-in; parser availability permitting).
     structural_context: bool = False
-    # M15-5: SystemOne-guided semantic investigation at the resolve
-    # seat — the InvestigationLoop's brief (objective, proposed
-    # adaptation, evidence verbatim, unresolveds) rides the prompt as
-    # ADVISORY data. RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the CAPYBASE_* env kill switch off-hands it. (Was the A/B/C
-    # discipline: C opt-in; A/B byte-identical with it off.) Fail-open: an
-    # unreachable decision endpoint degrades the investigation to
-    # deterministic B-mode; a declined investigation leaves the prompt
-    # unchanged.
-    semantic_investigation: bool = True
-    # S31-DESIGN (+R): the empty_side regional-deletion decision fork —
-    # when a conflict region's one side is empty (a deletion) and the
-    # survivor lightly edited the deleted content in a file that
-    # survives (kind=modified), ONE SystemOne choice question
-    # (honor_deletion / keep_survivor / NONE) arbitrates the intent
-    # fork. RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the CAPYBASE_* env kill switch off-hands it. Fail-open by
-    # construction: no endpoint, budget refusal, or abstention leaves
-    # the arm's honest skip byte-identical; the decision only chooses
-    # the arm — _accept_empty_side_winner + the ship gate stay the
-    # acceptance authority (decisions are evidence, never authority).
-    empty_side_decision: bool = True
-    # R32-F2: the intent-contradiction consult — one bounded decision
-    # question when a deterministic small-side take lands against a
-    # dominant rewrite the era vote contradicts (duckdb-0143's class).
-    intent_contradiction_consult: bool = True
-    # R35-F1: the add/add intent consult — one bounded decision
-    # question on an empty-base file (both sides created it); the
-    # census: 51 corpus cases, oracle one-side-verbatim in 47/51.
-    add_add_consult: bool = True
-    # TRIAL-R55 IC-ADVISORY-ROUTE: on a both-rewrite take whose
-    # adjudication is a CONFIDENT neither (>= 0.90 — "both sides made
-    # functional changes, a manual weave is required"), ONE bounded
-    # model merge round over the whole file before the take stands;
-    # the verify gate judges the product and every decline keeps the
-    # take byte-identical (fail-open, the accept stack stays the
-    # authority). RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it. (Was the
-    # opt-in discipline; the zenodo-0090
-    # lesson — the consult diagnosed the weave at 0.95 and the take
-    # shipped anyway).
-    side_collapse_merge_route: bool = True
-    # S30-DECISION-SEATS B: the conflict-shape gate — when a HARD-
-    # validated candidate's risk rejection is exclusively the three
-    # preservation heuristics (both_sides_represented /
-    # preservation_heuristic / intent_coverage), ONE SystemOne choice
-    # question classifies the block's shape; MUTUAL_REWRITE and
-    # ONE_SIDE_UNCHANGED demote those heuristics to advisories for the
-    # unit (the lane-pick a both-rewrite admits is the EXPECTED
-    # resolution, not data loss — the polars-0015 evidence). RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it.
-    # (Was the A/B/C discipline.) Fail-open by construction: every
-    # other shape, flag-off, no endpoint, error, or abstention keeps
-    # risk.decide's decision exactly; the accept stack keeps every
-    # authority (decisions are evidence, never authority).
-    conflict_shape_gate: bool = True
-    # S30-DECISION-SEATS A: the cap-boundary select — at the s28-145
-    # boundary (budget exhausted, advisory-only blockers), ONE ranking
-    # question over the unit's hard-validated candidates selects the
-    # strongest resolution instead of accepting whatever survived the
-    # budget's end (the polars run-1 evidence: the shattered-repair
-    # mutant was accepted while the first, oracle-shaped attempt had
-    # validated clean). RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it. Fail-open: NONE /
-    # INSUFFICIENT_EVIDENCE / error / a probability margin under 0.10
-    # keeps today's survivor; the chosen record's own passing
-    # validation ships with it; the accept stack keeps every authority.
-    cap_boundary_select: bool = True
-    # S31-DESIGN3 (T1-T3): the stall frame fork — when the pre-continue
-    # build fails with compiler authority and the repair loop cannot
-    # clear it, TWO pristine-side feasibility probes (write the side's
-    # whole file, run the same gate, restore) decide: exactly one
-    # clean frame is taken DETERMINISTICALLY (no wire); BOTH clean is
-    # the semantic tie, and only there does ONE SystemOne choice
-    # question arbitrate which frame governs. RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it.
-    # Fail-open
-    # by construction: every decline (neither feasible, abstention,
-    # endpoint down, multi-file attribution) leaves the honest
-    # escalation byte-identical; the gate stays the authority.
-    stall_frame_decision: bool = True
-    # S31-DESIGN4 (γ2): the artifact regeneration rung — a generated
-    # artifact with no marker blocks (the nlohmann single-include
-    # class) is regenerated by the tree's own generator (makefile
-    # output / proto-sibling detection) and staged; the pre-continue
-    # gate judges the product. RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it. Every decline
-    # leaves the
-    # honest skip unchanged.
-    artifact_regeneration: bool = True
-    # S31-DESIGN5 (α2b): the context-owned-fault round — when the
-    # whole-file repair's attribution finds the fault at composed
-    # coordinates OUTSIDE every unit span (the composition itself
-    # created it), ONE bounded json-mode SEARCH/REPLACE model round
-    # repairs the auto-merged context (the unit resolutions stand) and
-    # the SAME gate re-judges. RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it. Every decline
-    # leaves the
-    # honest escalation unchanged.
-    context_fault_round: bool = True
-    # S31T7-F2b: the hatch's side-share bar — FLAG-GATED after the
-    # full gate caught its false-positive class (the semantic-stage
-    # fixture's novel-but-CORRECT rewrite: share 0.00, expected
-    # accepted). Side-content share cannot separate wrong-novel from
-    # right-novel candidates; RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it.
-    # (Was trials-armed; the graduation made it the default.) The bar
-    # polars-0014 class lives) until a loss-based refinement earns it.
-    hatch_side_share_bar: bool = True
-    # R68-IC2 (the duckdb-0094 registration, option (c)): the takeover
-    # union bar — a compile-clean takeover that keeps less than 0.5 of
-    # the conflict union FLAGS the step (the write stands; the
-    # escalation is the honesty, not a revert). RR51-06: graduated fb081396 (the zero-flags law) — Default ON; the env kill switch off-hands it.
-    # (Was armed-in-trials; the R68-IC2 loss data earned it.)
-    takeover_union_bar: bool = True
-    # R75-IC1 (the duckdb-0020 catch): the churn-fallback evidence
-    # flip — when the fallback's chosen side bytes are byte-identical
-    # to a buffer that already failed a session tree build and the
-    # other side passed the compile probe, the OTHER side ships
-    # (journal: churn_fallback_evidence_flip). GRADUATED 2026-11-17
-    # (the zero-flags law) on TRIAL-R76's correct silence: armed,
-    # zero trigger shapes, zero harm — the when is byte evidence.
-    churn_evidence_flip: bool = True
-    # RAG experience replay (few-shot retrieval from past accepted merges).
-    # Default ON (sprint-21 golden path); retrieval is inert until the
-    # store holds min_examples_for_retrieval examples. Single gate: the old
-    # memory.enabled AND future.enable_rag conjunction is gone.
-    rag: bool = True
+    # TRIAL-R94 M: the blame screen — at the first failing gate, when
+    # every error file is outside the merged paths and every named
+    # symbol is absent from the authored content and both parents'
+    # content, the repair ladder (merged-file edits only) cannot
+    # touch the failure: skip it and escalate at once. VERDICT-
+    # NEUTRAL (the wall arm — the case escalates either way; only
+    # the grind is saved). Deterministic, no wire; every decline
+    # leaves the ladder byte-identical.
+    blame_screen: bool = True
+    # TRIAL-R94 D: the blame adjudication seat — M's residue band
+    # (files outside the merge's edit surface, but a named symbol
+    # sits inside its power): ONE SystemOne question asks whether
+    # merged-file edits could plausibly clear the failure. Every
+    # decline (flag off, no client, transport error, abstention,
+    # malformed echo, probability-margin failure) leaves the ladder
+    # running exactly as today. No oracle is ever presented — the
+    # resolver never sees expected_resolved.
+    blame_adjudication_decision: bool = True
     # Verifier-model critic: the LLM judge for silently-dropped intent.
     # Default ON (opt-out) — the only check for that failure mode.
     llm_critic: bool = True
-    # The M8 replay planner (RP16): SHADOW planning at every
-    # conflict stop (construct, journal, never act) plus the
-    # fully-verified rescue short-circuit. Default ON (the S29-313d
-    # audit's flip, RP12 landed); CAPYBASE_REPLAY_PLANNER=0 stays
-    # the one-switch A/B (the byte-identical off-ramp).
-    replay_planner: bool = True
 
     # M9/SA21: the semantic-assurance SHADOW pass — runs the
     # four-version probe beside the flow AFTER the gates pass,
@@ -1677,15 +1539,15 @@ def _normalize_config_dict(
                 sources[new] = f"migration from {old}"
 
         if "enable_structural_resolver" in future_table:
-            value = future_table.pop("enable_structural_resolver")
-            features.setdefault("structural_resolution", value)
+            # graduated (zero-flags purge): the target field is gone —
+            # the v1 key is honored as a no-op with the diagnostic.
+            future_table.pop("enable_structural_resolver")
             _moved("future.enable_structural_resolver",
-                   "features.structural_resolution", value)
+                   "(graduated: unguarded always-on)", True)
         if "enable_combination_search" in future_table:
-            value = future_table.pop("enable_combination_search")
-            features.setdefault("combination_search", value)
+            future_table.pop("enable_combination_search")
             _moved("future.enable_combination_search",
-                   "features.combination_search", value)
+                   "(graduated: unguarded always-on)", True)
         if "enable_self_consistency" in future_table:
             # v1 semantics: model OR future (the orchestrator OR'd the twins).
             legacy = bool(future_table.pop("enable_self_consistency"))
@@ -1715,14 +1577,10 @@ def _normalize_config_dict(
             rag_conjuncts.append(bool(memory_table.pop("enabled")))
         if rag_conjuncts:
             # v1 semantics: rag required BOTH flags.
-            value = all(rag_conjuncts)
-            features.setdefault("rag", value)
+            future_table.pop("enable_rag", None)
             diags.append(
                 "migrated v1 keys future.enable_rag AND memory.enabled -> "
-                f"features.rag = {value!r}")
-            if sources is not None:
-                sources["features.rag"] = (
-                    "migration from future.enable_rag AND memory.enabled")
+                "(graduated: rag is unguarded always-on)")
         if "enabled" in structural_table:
             value = structural_table.pop("enabled")
             features.setdefault("structural_context", value)

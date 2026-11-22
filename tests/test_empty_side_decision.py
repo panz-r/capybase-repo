@@ -106,7 +106,6 @@ class _FakeOrch:
     def __init__(self, *, flag: bool = True, era=None,
                  subject: str = "") -> None:
         self.config = Config()
-        self.config.features.empty_side_decision = flag
         self.journal = _Journal()
         self._step_file_era = {"pkg/tests/test_data.py": era}
         self.git = _Git(Path(tempfile.mkdtemp(prefix="fork-git-")))
@@ -144,16 +143,6 @@ def _drive_full(fake, client, best_j=0.9, **unit_kw):
 # machinery is the authority)
 # ---------------------------------------------------------------------------
 
-
-def test_flag_off_returns_none_no_wire():
-    fake = _FakeOrch(flag=False)
-    client = _Client(_outcome(HONOR))
-    out, unit = _drive_full(fake, client)
-    assert out is None
-    assert client.asks == []            # zero packets — flag off is inert
-    assert fake.journal.events == []
-    # no stash — the arm's skip reason stays byte-identical
-    assert "_empty_side_fork_reason" not in unit.structural_metadata
 
 
 def test_honor_routes_the_empty_splice():
