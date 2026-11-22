@@ -2575,7 +2575,7 @@ def _try_mechanical_reapply_merge(
     for i1, i2, repl in sorted(mech_ops, key=lambda op: -op[0]):
         if i1 == i2:
             # RR51-18 + RR52-01/03/06: the pure-insertion skip is
-            # design-documented (the rewrite's decision to drop that
+            # deliberate (the rewrite's decision to drop that
             # content stands — clickhouse-0024's cast-insertion
             # precedent) but was never journaled and is invisible to
             # every validator (intent_coverage is entity-granular; a

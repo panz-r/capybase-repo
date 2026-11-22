@@ -1,10 +1,10 @@
 """Session-level drift detection (behavioral-regression, mechanism-gated).
 
 The first-gen detector embedded a prose anchor and cosine-compared it to merged
-code. An external review established that cross-modal comparison has no
-operating point — the distance floor for a
+code. Cross-modal comparison has no operating point — the distance floor
+for a
 correct merge overlaps the drifted-merge distribution — so the embedding
-monitor was scrapped. The replacement follows the review's three immediate
+monitor was scrapped. The replacement follows three immediate
 actions:
 
 1. **Gate on resolution mechanism** — deterministic resolutions (exact reuse,

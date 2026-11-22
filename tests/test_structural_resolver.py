@@ -2902,7 +2902,7 @@ def test_rr24_34_none_structural_metadata_survives_all_read_sites():
 
 def test_rr51_18_statement_insertion_skip_is_journaled_and_declined():
     """RR51-18: the pure-insertion skip (i1==i2 — no base anchor) was
-    design-documented (the rewrite's drop stands) but never journaled
+    deliberate (the rewrite's drop stands) but never journaled
     and invisible to every validator. Now: every skip rides the
     declines channel, and a STATEMENT-GRADE insertion (carries its own
     `;`, content the semantic side lacks — probed: the mechanical

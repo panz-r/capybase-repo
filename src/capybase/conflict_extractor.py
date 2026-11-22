@@ -374,7 +374,7 @@ class ConflictExtractor:
                 pass
 
     # ------------------------------------------------------------------
-    # Entity-boundary splitting (see docs/oversized-splitting-design-v3.md)
+    # Entity-boundary splitting
     # ------------------------------------------------------------------
 
     # Languages whose abstract parser yields reliable top-level entity spans

@@ -2,8 +2,7 @@
 
 This module is the second-generation drift detector. The first generation
 compared a **prose intent anchor** to **merged source code** via cosine
-embedding distance. An external review established that cross-modal
-comparison has no operating point: the
+embedding distance. Cross-modal comparison has no operating point: the
 prose-vs-code distance floor (~0.29–0.45) is the *baseline for a correct
 merge*, not noise around a signal, so no threshold separates correct from
 drifted output. That design was scrapped.

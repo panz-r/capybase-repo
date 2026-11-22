@@ -1,4 +1,4 @@
-"""Candidate-ref rebase mode (the acceptance-gated design).
+"""Candidate-ref rebase mode (acceptance-gated).
 
 The invariants that make the mode trustworthy:
 1. The source branch OID is UNCHANGED after the run, in BOTH outcomes —

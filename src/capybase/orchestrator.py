@@ -1342,8 +1342,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             pass
         # Session-level drift detection (behavioral-regression redesign). The
         # first-gen detector embedded a prose anchor and cosine-compared it to
-        # merged code; an external review established that cross-modal
-        # comparison has no operating point, so it was scrapped. The
+        # merged code; cross-modal comparison has no operating point, so
+        # it was scrapped. The
         # replacement is mechanism-gated + behavioral:
         # it emits a drift advisory only when an LLM-produced resolution
         # introduces a test regression (a baseline-passing test that now fails

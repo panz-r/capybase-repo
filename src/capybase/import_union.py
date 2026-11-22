@@ -23,9 +23,9 @@ run later in the verification gauntlet. The local pre-commit check is cheap
 realistic failure modes of single-group brace editing (the convergence pattern
 this targets).
 
-Design context: the broader change-accounting system — this module consumes
-``BranchObligation`` records from
-``change_accounting.derive_missing_obligations``.
+This module consumes ``BranchObligation`` records from
+``change_accounting.derive_missing_obligations`` (the broader
+change-accounting system).
 """
 
 from __future__ import annotations
