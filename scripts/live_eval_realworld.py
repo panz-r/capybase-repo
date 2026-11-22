@@ -5458,6 +5458,60 @@ def _preserve_final_buffer(orch, case, repo: Path, res) -> str:
     return content
 
 
+def _scoring_worktree_sha(repo: Path) -> "str | None":
+    """TRIAL-R97-c: the scoring-time worktree fingerprint — the SAME
+    recipe the census rows carry (HEAD oid + the full diff), so a
+    session gate's fingerprint and the scoring fingerprint compare
+    bytes, never mtimes (the mtime touches below never move it)."""
+    import hashlib as _hl
+    import subprocess as _sp
+    try:
+        _hd = _sp.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                      capture_output=True, text=True, timeout=15)
+        _ws = _sp.run(["git", "-C", str(repo), "diff", "--no-color"],
+                      capture_output=True, text=True, timeout=15)
+        if _ws.returncode != 0:
+            return None
+        _matter = ((_hd.stdout.strip() if _hd.returncode == 0 else "")
+                   + "\0" + _ws.stdout)
+        return _hl.sha1(
+            _matter.encode("utf-8", "replace")).hexdigest()[:16]
+    except Exception:  # noqa: BLE001 — fingerprint is advisory
+        return None
+
+
+def _session_verified_reuse_row(harness_builds, sha: "str | None"):
+    """TRIAL-R97-c (duckdb-0370's law): the SHA-EXACT scoring-reuse
+    door — when the session's own pre-continue gate PASSED at the
+    very worktree fingerprint the scoring tree now carries, the
+    scoring rebuild re-judges byte-identical content and can only
+    disagree through nondeterminism; duckdb paid ~444s for that
+    tautology and died mid-scoring at sim=0.00. STRICT by design
+    (the S30-156b/FU-SEATS-TRIAL anti-lying law stands): reuse fires
+    only on an UNEXCUSED, NON-VACUOUS (>=0.15s — the vacuous-pass
+    census's own threshold) pass at this sha with NO failing gate at
+    the same fingerprint (an equal-sha fail is the lying-build
+    divergence class — the redo must run and arbitrate honestly).
+    Returns the census row to append, else None."""
+    if not sha:
+        return None
+    gates = [b for b in (harness_builds or [])
+             if b.get("site") == "pre_continue_gate"]
+    same = [b for b in gates if b.get("worktree_diff_sha") == sha]
+    if not same or any(b.get("outcome") == "fail" for b in same):
+        return None
+    last = same[-1]
+    if last.get("outcome") != "pass" or last.get("excused"):
+        return None
+    dur = last.get("duration_s")
+    if dur is not None and dur < 0.15:
+        return None  # the nothing-to-retry shape is not build evidence
+    return {"site": "runner_c_build", "duration_s": 0.0,
+            "outcome": "pass", "label": "scoring",
+            "reused": f"session_verified_sha:{sha}",
+            "worktree_diff_sha": sha}
+
+
 def _touch_session_written(repo: Path, case: Case,
                            session_events) -> None:
     """S30-156b: freshen the scoring build against stale object files.
@@ -6050,14 +6104,28 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             pass
         c_builds_result: bool | None = None
         if case.language in ("c", "cpp", "c++") and content:
-            # S28-192(c): a timed-out runner build RAISES (the memo is
-            # set inside _c_builds first) — catch so the case still
-            # scores; the census entry already reads outcome=timeout.
-            try:
-                c_builds_result = _timed_harness_build(
-                    "runner_c_build", _c_builds, repo, case)
-            except Exception:  # noqa: BLE001 — scoring is best-effort
-                c_builds_result = None
+            # TRIAL-R97-c: the sha-exact reuse door FIRST — when the
+            # session's own pre-continue gate passed at the very
+            # worktree fingerprint this tree now carries, the rebuild
+            # is a tautology duckdb paid ~444s for (0370 died
+            # mid-scoring at sim=0.00 on exactly that). The door is
+            # strict (see _session_verified_reuse_row): equal-sha
+            # failures, excused or vacuous passes, and sha drift all
+            # keep today's honest-redo behavior.
+            _reuse_row = _session_verified_reuse_row(
+                _harness_builds, _scoring_worktree_sha(repo))
+            if _reuse_row is not None:
+                _harness_builds.append(_reuse_row)
+                c_builds_result = True
+            else:
+                # S28-192(c): a timed-out runner build RAISES (the memo is
+                # set inside _c_builds first) — catch so the case still
+                # scores; the census entry already reads outcome=timeout.
+                try:
+                    c_builds_result = _timed_harness_build(
+                        "runner_c_build", _c_builds, repo, case)
+                except Exception:  # noqa: BLE001 — scoring is best-effort
+                    c_builds_result = None
             # TRIAL-R43 IC1: an excused pass is named on the row and the
             # census entry (the S28-253 door refuses it)
             res.compiles_excused = (_C_BUILD_EXCUSE.get(case.id)
