@@ -20,6 +20,44 @@ from capybase.unit_outcomes import StepResult
 from pathlib import Path
 
 class TestExecutionMixin:
+    # ------------------------------------------------------------------
+    # TRIAL-R97-a: the file wall's ACTIVE clock (duckdb-0370's law).
+    # The per-file wall (`max_wall_time_per_file_seconds`) existed to
+    # bound unproductive GRINDING — nested retries, model loops. A
+    # verify BUILD is productive, individually timeout-capped, and
+    # memoized; metering it against the wall meant ONE 598s duckdb
+    # header rebuild (whole_side_probe side=replayed) consumed the
+    # whole 600s budget to the second, and every remaining rescue
+    # (side_takeover, context_merge, the repair ladder) declined
+    # `wall_deadline` instantly on a session whose resolver-active
+    # time was ~50s. The wall now meters ACTIVE time: every
+    # build_probe's duration (deposited by the journal subscriber
+    # wired at the file-round head) is subtracted from the clock the
+    # deadline checks read. The case-level ceiling still bounds the
+    # total — builds extend strategy, never the case.
+    def _wall_active_now(self) -> float:
+        """The file wall's clock reading with this file round's
+        verify-build deposits subtracted (fail-open: an unseeded
+        state reads as plain monotonic time)."""
+        import time as _wt
+        return _wt.monotonic() - getattr(
+            self, "_file_wall_build_seconds", 0.0)
+
+    def _wall_deposit_event(self, event) -> None:
+        """The journal subscriber: build_probe events deposit their
+        duration_s into the current file round's exclusion bank.
+        Listener exceptions are swallowed by the journal itself (a
+        wall bookkeeping fault must never break a rebase)."""
+        try:
+            if getattr(event, "event_type", "") != "build_probe":
+                return
+            d = float((event.payload or {}).get("duration_s") or 0.0)
+            if d > 0:
+                self._file_wall_build_seconds = (
+                    getattr(self, "_file_wall_build_seconds", 0.0) + d)
+        except Exception:  # noqa: BLE001 — the wall stays fail-open
+            pass
+
     def _run_tests(self, label: str, result: StepResult, *,
                    causal_decides: bool = True) -> bool:
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None

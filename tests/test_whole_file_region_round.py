@@ -60,6 +60,11 @@ class _FakeOrch:
             Orchestrator._whole_file_scale_lines.__get__(self))
         self._synthetic_unit_mechanism = (
             Orchestrator._synthetic_unit_mechanism.__get__(self))
+        # TRIAL-R97-a: the round's deadline check reads the ACTIVE
+        # clock (the real method bound; a fixture with no deposits
+        # keeps the calendar semantics the pins exercise).
+        self._wall_active_now = (
+            Orchestrator._wall_active_now.__get__(self))
 
 
 def _base(n: int = 100) -> str:

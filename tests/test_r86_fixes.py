@@ -45,6 +45,11 @@ class _Stub:
         self.step = 1
         self.git = NS(repo="/tmp/repo")
         self.config = NS(features=NS(side_collapse_merge_route=False))
+        # TRIAL-R97-a: the rescue's wall guardrail reads the ACTIVE
+        # clock (the real method bound; no deposits on a stub — the
+        # calendar semantics these pins exercise are unchanged).
+        from capybase.orchestrator import Orchestrator
+        self._wall_active_now = Orchestrator._wall_active_now.__get__(self)
         for k, v in kw.items():
             setattr(self, k, v)
 

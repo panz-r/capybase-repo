@@ -12108,7 +12108,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 continue
             if wall_deadline is not None:
                 import time as _coh_t
-                if _coh_t.monotonic() >= wall_deadline:
+                if self._wall_active_now() >= wall_deadline:
                     self.journal.emit(
                         "coherence_reopen",
                         {"action": "declined", "callee": callee,
@@ -12196,7 +12196,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # would let the last door eat the case budget.
         if wall_deadline is not None:
             import time as _cm_time
-            if _cm_time.monotonic() >= wall_deadline:
+            if self._wall_active_now() >= wall_deadline:
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path, "reason": "wall deadline exhausted"})
@@ -12740,10 +12740,24 @@ attach_brief_advisory(prompt, _brief, _budget)
             # + repair time per file, preventing the nested-retry budget
             # explosion. Threaded through _resolve_unit (Phase 1) and
             # _whole_file_repair (Phase 2) so both respect the same deadline.
+            # TRIAL-R97-a: the wall meters ACTIVE time — verify-build
+            # seconds are excluded (duckdb-0370: one 598s whole-side
+            # header rebuild consumed the whole 600s budget and every
+            # remaining rescue declined wall_deadline instantly; the
+            # resolver's own active time was ~50s). The check sites
+            # read _wall_active_now(); build_probe durations deposit
+            # through the journal subscriber wired below (once).
             _file_wall_deadline = (
                 _p1time.monotonic() + _file_wall_budget
                 if _file_wall_budget > 0 else None
             )
+            self._file_wall_build_seconds = 0.0
+            if not getattr(self, "_file_wall_subscribed", False):
+                self._file_wall_subscribed = True
+                try:
+                    self.journal.subscribe(self._wall_deposit_event)
+                except Exception:  # noqa: BLE001 — wall stays fail-open
+                    pass
             # Resolve ALL units in the file before splicing anything. We must
             # not write a partially-resolved file: if a later unit escalates,
             # the file (with some blocks still marker-laden) would be staged
@@ -21019,7 +21033,7 @@ attach_brief_advisory(
         from capybase.conflict_model import CandidateResolution as _CR
         from capybase.verification import _braces_balanced
 
-        if wall_deadline is not None and _time_wf.monotonic() > wall_deadline:
+        if wall_deadline is not None and self._wall_active_now() > wall_deadline:
             return None
         try:
             base = _resolved_buffer(original, accepted)
@@ -21310,7 +21324,7 @@ attach_brief_advisory(
             estimate_tokens
         from capybase.verification import _braces_balanced
 
-        if wall_deadline is not None and _time_mp.monotonic() > wall_deadline:
+        if wall_deadline is not None and self._wall_active_now() > wall_deadline:
             return None
         # Locate the error: file:line:col: error: message
         err_line = None
@@ -24370,11 +24384,15 @@ attach_brief_advisory(prompt, _brief, _window)
             # loop via _whole_file_repair, bounds the TOTAL time across all units
             # and all repair iterations for this file. Prevents the nested-
             # _resolve_unit budget explosion where each repair retry gets a fresh
-            # per-unit budget. Unlike the per-unit budget, this includes ALL wall
-            # clock (no verify-time exclusion) — it's a real-time deadline.
+            # per-unit budget. TRIAL-R97-a: the "includes ALL wall clock (no
+            # verify-time exclusion)" claim is RETIRED — duckdb-0370 falsified
+            # it (one 598s verify build ate the whole 600s budget); the check
+            # now reads the ACTIVE clock (verify-build seconds deposited by
+            # the journal subscriber are excluded; the case ceiling bounds
+            # the total).
             if (
                 wall_deadline is not None
-                and _time.monotonic() >= wall_deadline
+                and self._wall_active_now() >= wall_deadline
                 and (retry_count > 0 or critic_retry_count > 0)
             ):
                 outcome.escalated = True
@@ -29687,7 +29705,7 @@ attach_brief_advisory(prompt, _brief, _window)
         if wall_deadline is not None:
             import time as _ts_time
 
-            if _ts_time.monotonic() > wall_deadline - 120:
+            if self._wall_active_now() > wall_deadline - 120:
                 # Don't start builds we can't finish: 120s covers one
                 # ccache-warm verify (the old 300s margin starved the
                 # recovery — protobuf-0043).
@@ -29945,7 +29963,7 @@ attach_brief_advisory(prompt, _brief, _window)
         if wall_deadline is not None:
             import time as _wsr_time
 
-            if _wsr_time.monotonic() > wall_deadline - 120:
+            if self._wall_active_now() > wall_deadline - 120:
                 # Each probe runs a whole-file verification build; with
                 # very little wall clock left, don't start probes we
                 # can't finish (same margin the portfolio uses).
@@ -30227,7 +30245,7 @@ attach_brief_advisory(prompt, _brief, _window)
         if wall_deadline is not None:
             import time as _str_time
 
-            if _str_time.monotonic() > wall_deadline - 120:
+            if self._wall_active_now() > wall_deadline - 120:
                 # TRIAL-R86 (duckdb-0293): the probe-verified exemption
                 # — a side that already file-validated this step is
                 # sunk cost; the wall caps MODEL iterations, not the
