@@ -1,4 +1,4 @@
-"""Candidate-ref rebase mode (candidate-ref-architecture-design P1 + the
+"""Candidate-ref rebase mode (the acceptance-gated design + the
 ODB-isolation arc).
 
 The strongest safety model: NEVER mutate the source branch until the

@@ -1,8 +1,8 @@
 """Session-level drift detection (behavioral-regression, mechanism-gated).
 
 The first-gen detector embedded a prose anchor and cosine-compared it to merged
-code. An external review (see ``docs/drift-detector-review.md``) established
-that cross-modal comparison has no operating point — the distance floor for a
+code. An external review established that cross-modal comparison has no
+operating point — the distance floor for a
 correct merge overlaps the drifted-merge distribution — so the embedding
 monitor was scrapped. The replacement follows the review's three immediate
 actions:

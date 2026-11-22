@@ -1343,8 +1343,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # Session-level drift detection (behavioral-regression redesign). The
         # first-gen detector embedded a prose anchor and cosine-compared it to
         # merged code; an external review established that cross-modal
-        # comparison has no operating point (see docs/drift-detector-review.md),
-        # so it was scrapped. The replacement is mechanism-gated + behavioral:
+        # comparison has no operating point, so it was scrapped. The
+        # replacement is mechanism-gated + behavioral:
         # it emits a drift advisory only when an LLM-produced resolution
         # introduces a test regression (a baseline-passing test that now fails
         # — the test-continuity set). Deterministic resolutions (exact reuse,
@@ -5659,8 +5659,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
     def _observe_drift(self, commit_index: int, result: "StepResult") -> None:
         """Per-step behavioral-drift observation. Advisory only, never blocks.
 
-        The second-generation drift detector (the embedding monitor was scrapped
-        — see docs/drift-detector-review.md). The signal is behavioral: the
+        The second-generation drift detector (the embedding monitor was
+        scrapped). The signal is behavioral: the
         test-continuity regressions for this step (baseline-passing tests that
         now fail), gated on resolution mechanism. An LLM-produced resolution
         that introduces a regression fires a high-confidence drift advisory

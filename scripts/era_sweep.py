@@ -6,8 +6,7 @@ For every ESCALATE_TOOLCHAIN case in a results set:
      human inspection — era-artifact vs content-defect attribution;
   2. ENFORCES THE INVARIANT: a case that PASSED in any prior baseline
      must never classify era-dead. A flip means a probe bug — the
-     harvest's era-adjusted numbers are blocked until investigated
-     (pre-registered in docs/sprint21-decision-template.md §E).
+     harvest's era-adjusted numbers are blocked until investigated.
 
     python scripts/era_sweep.py --results <results.json> \
         --baseline <b1.json> [<b2.json> ...]

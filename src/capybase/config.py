@@ -1124,8 +1124,8 @@ class MemoryConfig(BaseModel):
     # Session-level drift detection (behavioral-regression redesign). Advisory
     # only — never blocks a merge. The first-gen detector embedded a prose
     # anchor and cosine-compared it to merged code; an external review showed
-    # that cross-modal comparison has no operating point, so it was scrapped
-    # (see docs/drift-detector-review.md). The replacement gates on resolution
+    # that cross-modal comparison has no operating point, so it was scrapped.
+    # The replacement gates on resolution
     # mechanism (deterministic resolutions emit nothing) and fires only when an
     # LLM resolution introduces a test regression (baseline-passing test that
     # now fails — the 0%-FPR behavioral signal). No threshold to calibrate.
