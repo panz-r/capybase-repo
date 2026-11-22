@@ -46,7 +46,8 @@ def test_frontier_excludes_unchanged_comments():
 
 def test_frontier_includes_overlapping_conflict_region():
     """A comment that overlaps the conflict byte range IS in the frontier even
-    if its text is identical across versions (it may reference stale context)."""
+    if its text is identical across versions (it may reference stale context).
+    Also the §6 pin."""
     base = "fn foo() {\n    // comment in conflict\n    1\n}\n"
     ledger = build_comment_ledger(base, base, base, base, "rust")
     # The comment at byte ~14 (after "fn foo() {\n    ").
@@ -534,17 +535,6 @@ def test_frontier_includes_genuinely_different_comment():
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
     frontier = select_comment_frontier(ledger)
-    assert len(frontier) >= 1
-
-
-def test_frontier_includes_comment_overlapping_conflict_region():
-    """§6: a comment overlapping a conflict byte range IS in the frontier even
-    if its text is identical across versions (it may reference stale context)."""
-    base = "fn foo() {\n    // comment in conflict\n    1\n}\n"
-    ledger = build_comment_ledger(base, base, base, base, "rust")
-    # The comment is at byte ~13 (after "fn foo() {\n    ").
-    frontier = select_comment_frontier(
-        ledger, conflict_byte_ranges=[(10, 50)])
     assert len(frontier) >= 1
 
 

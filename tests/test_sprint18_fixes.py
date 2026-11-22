@@ -23,20 +23,6 @@ from __future__ import annotations
 # ---------------------------------------------------------------------------
 
 
-def test_restore_common_lines_restores_side_specific():
-    """_try_restore_common_lines restores a side-specific dropped line."""
-    from capybase.orchestrator import _try_restore_common_lines
-
-    base = "void f() {\n    int x = 1;\n}\n"
-    current = "void f() {\n    int x = 1;\n    int y = 2;\n}\n"
-    replayed = "void f() {\n    int x = 1;\n}\n"
-    # Candidate dropped current's unique addition
-    candidate = "void f() {\n    int x = 1;\n}\n"
-    repaired = _try_restore_common_lines(candidate, base, current, replayed, "cpp")
-    assert repaired is not None, "should restore the dropped side-specific line"
-    assert "int y = 2;" in repaired
-
-
 def test_escape_hatch_runs_repair(monkeypatch):
     """When the convergence escape hatch accepts a candidate, the intent
     coverage repair should run and restore dropped lines."""

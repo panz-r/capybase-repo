@@ -125,7 +125,8 @@ def test_python_conditional_with_different_guard_not_value_resolution():
 def test_python_conditional_with_same_guard_is_value_resolution():
     """Regression guard: when the guard IS identical across all three sides, the
     inner assignment IS a value resolution (the guard is preserved by taking
-    either side)."""
+    either side). RR-N68 control: one compound statement still qualifies — the
+    interior statements ride along."""
     r = classify_value_resolution(
         "if flag:\n    y = 1",
         "if flag:\n    y = 2",
@@ -411,16 +412,6 @@ def test_rr_n68_python_base_may_carry_the_signature():
     r = classify_value_resolution(
         "def f():\n    return 1", "    return 2", "    return 3", "python")
     assert r is not None and r.kind == "return"
-
-
-def test_rr_n68_python_one_compound_statement_still_qualifies():
-    """CONTROL (green both sides): ONE top-level compound statement is one
-    statement — a conditional with matching guards still classifies (the
-    interior statements of the copied side ride along verbatim)."""
-    r = classify_value_resolution(
-        "if flag:\n    y = 1", "if flag:\n    y = 2", "if flag:\n    y = 3",
-        "python")
-    assert r is not None and r.kind == "assignment" and r.target == "y"
 
 
 # ---------------------------------------------------------------------------

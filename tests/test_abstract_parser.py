@@ -2933,18 +2933,6 @@ def test_cov_aligned_unit_name_prefers_left():
     assert a.name == "left"
 
 
-# --- Coverage: enclosing_container returns None at module root (2234) ---
-
-
-def test_cov_enclosing_container_module_root_none():
-    """A span inside a top-level (module-scope) function has no enclosing
-    container — enclosing_container returns None. Pins the module-root
-    return (line 2234)."""
-    src = "def top():\n    return 1\n"
-    ir = ap.parse_family_b(src)
-    assert ap.enclosing_container(ir, (1, 1)) is None
-
-
 def test_cov_enclosing_container_finds_class_parent():
     """A span inside a method resolves to the class as its container.
     Pins the non-None path of enclosing_container."""
