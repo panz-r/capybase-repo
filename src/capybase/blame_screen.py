@@ -40,6 +40,14 @@ from capybase.decision_seats import _digest
 #: seat's scale — whole files elide, error lines ride truncated).
 _REGION_DIGEST_CHARS = 900
 
+#: TRIAL-R100-b: the decision seat's transport caps a question's
+#: context at max_context_items (12 by default — decisions.py's
+#: bound). The template-chain class blew it (24 items: 12 diag lines
+#: + digests) and D ABSTAINED with too_many_context_items on exactly
+#: the band it judges — both career hits. The builder now allocates
+#: to fit; under-filling a raised cap is the safe direction.
+_MAX_CONTEXT_ITEMS = 12
+
 _M_REASON = (
     "blame screen (M): unattributed gate failure — every error file "
     "outside this step's merged paths and every named symbol absent "
@@ -82,13 +90,47 @@ def _parent_texts(both_sides) -> list:
     return texts
 
 
-def _build_question(diag, merged, authored, parents, verdict):
+def _build_question(diag, merged, authored, parents, verdict,
+                    max_items=None):
     """The D question (decision_seats stays pure; this assembles the
     seat's evidence into its ONE choice question). Returns the
-    DecisionQuestion."""
+    DecisionQuestion.
+
+    TRIAL-R100-b: the context is built TO FIT the decision seat's
+    transport cap (``max_context_items``, 12 by default —
+    duckdb-0497/R99 and once more on R100: the template-chain class
+    carried 24 items and D ABSTAINED with too_many_context_items on
+    exactly the band it judges; fail-open held both times). The
+    framing (3), the screen's verdict (1), and the ladder line (1)
+    are load-bearing; the diag lines trim from the tail (the
+    chain's errors repeat); the digests cap at one merged + two
+    parents, and their unused slots return to the diag budget. The
+    trim count rides the verdict line — the note never costs an
+    item. Under-filling a raised cap is the safe direction."""
     from capybase.decisions import DecisionQuestion
     skip_key = "failure_independent_of_merge"
     run_key = "failure_may_trace_to_merge"
+    cap = max(8, int(max_items or _MAX_CONTEXT_ITEMS))
+    diag_lines = [f"  {ln[:200]}" for ln in (list(diag or [])[:12])]
+    merged_digests = [
+        f"  merged[{i}] (the authored content's digest): "
+        f"{_digest(t, _REGION_DIGEST_CHARS)}"
+        for i, t in enumerate(authored or [])]
+    parent_digests = [
+        f"  parent[{i}] (a parent's whole-file digest): "
+        f"{_digest(t, _REGION_DIGEST_CHARS)}"
+        for i, t in enumerate(parents or [])]
+    keep_md = merged_digests[:1]
+    keep_pd = parent_digests[:2]
+    # framing(3) + verdict(1) + ladder(1) + the digest slots actually
+    # kept; unused digest slots return to the diag budget
+    n_diag = max(0, cap - 6 - len(keep_md) - len(keep_pd))
+    keep_diag = diag_lines[:n_diag]
+    dropped = ((len(diag_lines) - len(keep_diag))
+               + (len(merged_digests) - len(keep_md))
+               + (len(parent_digests) - len(keep_pd)))
+    trim_note = (f" [{dropped} context line(s) trimmed to the seat cap]"
+                 if dropped else "")
     state = [
         "fork: a rebase step's gate failed and the repair ladder is "
         "about to run; you are asked ONE question first — whether "
@@ -97,20 +139,14 @@ def _build_question(diag, merged, authored, parents, verdict):
         f"{', '.join(merged) if merged else '(none)'}",
         "the gate's error lines (verbatim, bounded):",
     ]
-    state.extend(
-        f"  {ln[:200]}" for ln in (list(diag or [])[:12]))
+    state.extend(keep_diag)
     state.append(
         f"the deterministic screen checked every symbol these errors "
         f"name ({', '.join(verdict['symbols']) or 'none parsed'}) "
         f"against the authored and parent content and DECLINED: "
-        f"{verdict['why']}")
-    state.append(
-        "authored content of the merged files (digests):")
-    for i, t in enumerate(authored or []):
-        state.append(f"  merged[{i}]: {_digest(t, _REGION_DIGEST_CHARS)}")
-    state.append("both parents' content of the merged files (digests):")
-    for i, t in enumerate(parents or []):
-        state.append(f"  parent[{i}]: {_digest(t, _REGION_DIGEST_CHARS)}")
+        f"{verdict['why']}{trim_note}")
+    state.extend(keep_md)
+    state.extend(keep_pd)
     state.append(
         "what the ladder would try: micro-CEGIS and the causal loop "
         "patch the MERGED files only; the stall fork takes whole "

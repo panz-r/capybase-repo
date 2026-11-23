@@ -4141,6 +4141,19 @@ def _render_failure(f: VerificationFailure) -> str:
     """
     parts = [f"- [{f.validator}] {f.message}"]
     if f.detail:
+        # TRIAL-R100-c: the offending-source window rides VERBATIM —
+        # the generic 200-char truncation would cut the ±2 context to
+        # its first line and a half, and the window IS the
+        # counterexample (cython-0153's retry reproduced the identical
+        # IndentationError because "line 1414 of a tmp file" named
+        # nothing the model could see).
+        _offending = f.detail.get("offending_source")
+        if isinstance(_offending, str) and _offending.strip():
+            parts.append(
+                "    the offending source (the > line is the cited "
+                "one, from your candidate as validated):")
+            for _ln in _offending.split("\n"):
+                parts.append(f"      {_ln}")
         # Special-case: the change-accounting missing_lines — render as a
         # constructive delta-completion instruction (the specific lines to
         # integrate), not the generic key-value dump. A small model seeing
@@ -4202,6 +4215,8 @@ def _render_failure(f: VerificationFailure) -> str:
                 parts.append(f"    {key}: {sval}")
         else:
             for key, val in f.detail.items():
+                if key == "offending_source":
+                    continue  # rendered verbatim above (TRIAL-R100-c)
                 # Truncate long values (e.g. full AST fingerprints) to keep the
                 # prompt focused on the actionable signal.
                 sval = str(val)

@@ -5933,12 +5933,39 @@ class _StandaloneSyntaxValidator:
                         (_ev_time.perf_counter() - _ev_t0) * 1000),
                 },
             )
+        detail = {"diagnostic": msg}
+        # TRIAL-R100-c (cython-0153): the py_compile tail names a TMP
+        # file and its line ("(tmpehqwng3l.py, line 1414)") — the
+        # model cannot map that onto its own text, and the retry
+        # reproduced the IDENTICAL IndentationError. Quote the
+        # offending line ±2 from the SPLICED buffer (the candidate in
+        # composition) so the counterexample is the text itself — the
+        # CEGIS doctrine the failure renderer exists for. Any
+        # "line N" diagnostic rides (python's tmp-file form, the c
+        # family's path:line:col).
+        if not ok:
+            import re as _re_r100c
+            _lm = _re_r100c.search(r"line (\d+)", msg or "")
+            if not _lm:
+                _lm = _re_r100c.search(r":(\d+):\d+:", msg or "")
+            if _lm:
+                _ln = int(_lm.group(1))
+                _lines = (spliced or "").split("\n")
+                if 1 <= _ln <= len(_lines):
+                    _lo = max(0, _ln - 3)
+                    _hi = min(len(_lines), _ln + 2)
+                    _win = []
+                    for _i in range(_lo, _hi):
+                        _mark = ">" if _i == _ln - 1 else " "
+                        _win.append(
+                            f"{_mark}{_i + 1:5d}| {_lines[_i][:120]}")
+                    detail["offending_source"] = "\n".join(_win)
         result = VerificationCheckResult(
             name=self.name,
             passed=ok,
             severity="error",
             message=msg,
-            detail={"diagnostic": msg},
+            detail=detail,
             # Evidence envelope (s27-extend-42): the RAN check records its
             # fingerprint — tool version, duration, scope — so acceptance
             # evidence is attributable and reproducible.
