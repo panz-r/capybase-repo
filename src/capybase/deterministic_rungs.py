@@ -1511,13 +1511,21 @@ def _try_duplicate_eradication_repair(
         # ('class duckdb::KeywordMatcher' — duckdb-0143's diagnostic);
         # the ASCII-only pattern declined with no_name_in_diagnostic
         # and the duplicate-specific rung never engaged.
+        # TRIAL-R100-a (php-0232): gcc's REDECLARATION spelling —
+        # "redeclaration of 'clisock' with no linkage" (a local
+        # variable declared twice in one scope) — was outside the
+        # pattern, and the rung declined no_name_in_diagnostic on the
+        # one error class it exists to fix, on a buffer that was the
+        # oracle at sim 1.00. Both verbs share one alternation.
         m = (_re_dup.search(
-             r"redefinition of\s+['\u2018\u201c]([^'\u2019\u201d]+)['\u2019\u201d]",
+             r"re(?:definition|declaration) of\s+"
+             r"['\u2018\u201c]([^'\u2019\u201d]+)['\u2019\u201d]",
              msg)
              or _re_dup.search(
-                 r"redefinition of\s+'([^']+)'", msg)
+                 r"re(?:definition|declaration) of\s+'([^']+)'", msg)
              or _re_dup.search(
-                 r"redefinition of\s+([A-Za-z_][\w:]*)", msg))
+                 r"re(?:definition|declaration) of\s+([A-Za-z_][\w:]*)",
+                 msg))
         if m:
             quoted = m.group(1).split("(")[0].strip()
             toks = [t for t in quoted.split() if t] or [quoted]
