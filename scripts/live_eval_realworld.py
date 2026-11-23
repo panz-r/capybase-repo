@@ -3433,6 +3433,49 @@ def _cc_first_party_errors(output: str) -> bool:
     return False
 
 
+def _cc_first_party_audit(output: str, limit: int = 6) -> dict:
+    """TRIAL-R101-b: WHY ``_cc_first_party_errors`` decided what it did.
+
+    The boolean is the oracle-dead arm's one declining input, and on
+    php-0224 (and php-0236: the same zend_vm_opcodes.h key) it read
+    False on a tree whose oracle, current, AND replayed legs fail
+    identically — yet only the basename error KEYS were recorded, so
+    the raw gcc lines the guard actually judged were unrecoverable.
+    Three candidate fixes for that arm were each falsified by the
+    absence of this evidence (one would have reclassified a PASS row
+    as infrastructure and skipped its session).
+
+    This records the DECISION'S INPUTS, never changes it: the location
+    lines the guard matched, each with the normalized path and the
+    guard's verdict, plus the lines that carry an ``error:`` yet match
+    no location grammar (a key without a location is exactly the
+    key-matched / guard-declined split 0224 shows). Bounded; advisory."""
+    rows: list[dict] = []
+    unlocated: list[str] = []
+    for ln in (output or "").splitlines():
+        if "error" not in ln:
+            continue
+        m = _CC_LOCATION_ERROR_RE.match(ln)
+        if not m:
+            if len(unlocated) < limit:
+                unlocated.append(ln.strip()[:160])
+            continue
+        if len(rows) >= limit:
+            continue
+        path = re.sub(r"^(?:\.\./|\./)+", "", m.group(1))
+        if not path:
+            verdict = "declined:empty_path"
+        elif path.startswith("/"):
+            verdict = "declined:absolute_path"
+        elif path.startswith(_CC_VENDORED_ROOTS):
+            verdict = "declined:vendored_root"
+        else:
+            verdict = "first_party"
+        rows.append({"raw": ln.strip()[:160], "path": path[:120],
+                     "verdict": verdict})
+    return {"locations": rows, "error_lines_without_location": unlocated}
+
+
 def _cargo_dep_source_errors(output: str, language: str = "rust") -> bool:
     """S29-118: True when EVERY error location in the gate output is
     OUT-OF-TREE — cargo prints workspace members relative to the
@@ -3569,6 +3612,10 @@ def _toolchain_era_probe(repo: Path, case: "Case", *, has_crate: bool) -> dict |
                         probes[name]["errors"] = probes[name]["cc_keys"]
                         probes[name]["first_party"] = (
                             _cc_first_party_errors(out))
+                        # TRIAL-R101-b: the decision's inputs ride the
+                        # row (advisory — the boolean above is unchanged).
+                        probes[name]["first_party_audit"] = (
+                            _cc_first_party_audit(out))
             except Exception as exc:  # noqa: BLE001 — probe is best-effort
                 probes[name] = {
                     "rc": None, "sig": [], "dep_errors": False,
