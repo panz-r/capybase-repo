@@ -388,11 +388,46 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diag
 
 def parse_gcc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diagnostic]:
     """gcc/clang: ``path:line:col: severity: message``. ``note:`` lines
-    are supporting detail and never stand alone."""
+    are supporting detail and never stand alone; neither do
+    ``warning:`` lines (TRIAL-R102-c — see :func:`_parse_gcc`)."""
+    return _parse_gcc(text, roots, include_warnings=False)
+
+
+def _gcc_head_counts(m: "re.Match | None", *,
+                     include_warnings: bool = False) -> bool:
+    """Does this gcc head line become a Diagnostic under
+    :func:`parse_gcc_diagnostics`? THE ONE PREDICATE for the parser's
+    admission and ``parse_build_output``'s length-parity (the zip of
+    parsed diagnostics against head-line indices depends on both sides
+    agreeing exactly — RR-F-13). ``m`` is a matched ``_GCC_DIAG_RE``.
+    Notes never count; warnings count only when the caller asks."""
+    if not m:
+        return False
+    sev = m.group("sev")
+    if sev == "note":
+        return False
+    return sev != "warning" or include_warnings
+
+
+def _parse_gcc(text: str, roots: tuple[str, ...], *,
+               include_warnings: bool) -> list[Diagnostic]:
+    """The one gcc/clang head parser. WARNING heads are excluded by
+    default (TRIAL-R102-c, duckdb-0199): a warning never fails a
+    build, yet as a ROLE_ROOT diagnostic it counted toward the causal
+    delta's ``new``/``root_new`` — four -Wdeprecated-declarations lines
+    in an unrelated file became phantom repair objectives and armed
+    the authority override. ``include_warnings=True`` is for the
+    OUTCOME-level consumer only (``_causal_outcome``'s dominance test:
+    a located warning is still evidence the gate reached source).
+    -Werror PROMOTIONS print as ``error:`` and always parse — a build
+    failure stays a diagnostic whatever this switch says."""
     out: list[Diagnostic] = []
     for ln in text.splitlines():
         m = _GCC_DIAG_RE.match(ln.strip())
         if not m or m.group("sev") == "note":
+            continue
+        _is_warn = m.group("sev") == "warning"
+        if _is_warn and not include_warnings:
             continue
         msg = normalize_message(m.group("msg"))
         out.append(Diagnostic(
@@ -401,8 +436,7 @@ def parse_gcc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diagno
             path=normalize_path(m.group("path"), roots),
             line=int(m.group("line")),
             col=int(m.group("col") or 0),
-            severity="error" if m.group("sev") == "fatal error" or
-            m.group("sev") == "error" else "warning",
+            severity="warning" if _is_warn else "error",
             role=ROLE_ROOT))
     return out
 
@@ -1007,7 +1041,8 @@ def acceptance_limit(conclusion: ValidationConclusion) -> str:
 # ---------------------------------------------------------------------------
 
 def parse_build_output(text: str, driver_tool: str = "generic",
-                       roots: tuple[str, ...] = ()) -> list:
+                       roots: tuple[str, ...] = (), *,
+                       include_warnings: bool = False) -> list:
     """Parse a gate run's output with content priority over the driving
     tool: gcc/rustc/linker/pytest shapes are roots wherever they appear
     (a cmake-driven build still emits real gcc diagnostics); the
@@ -1016,7 +1051,15 @@ def parse_build_output(text: str, driver_tool: str = "generic",
     attaches fallout to the failure it follows — bucket concatenation
     would scramble interleaved multi-root builds): each scanned line is
     claimed by exactly one parser family and diagnostics are sorted by
-    their source-line index."""
+    their source-line index.
+
+    ``include_warnings`` (default False — TRIAL-R102-c): gcc WARNING
+    heads are not diagnostics for the DELTA — a warning never fails a
+    build and must not become a repair objective or mint a
+    CANDIDATE_REGRESSION. The outcome-level consumer (the gate's
+    dominance test) passes True: a located warning is still evidence
+    the gate reached source. -Werror promotions print as ``error:`` and
+    are unaffected either way."""
     scanned: list[tuple[int, str, str]] = []   # (index, bucket, line)
     last_file: tuple[str, int] | None = None
     # RR-F-13: the traceback position captured PER-exc AT SCAN TIME —
@@ -1055,10 +1098,18 @@ def parse_build_output(text: str, driver_tool: str = "generic",
         # indices, scrambling source-line ordering and family grouping;
         # the rustc heads filter, mirrored). Notes remain in the join
         # text so the parser sees full context.
+        # TRIAL-R102-c: WARNING heads are filtered here too — the same
+        # length-parity law. The parser now drops warnings (they are
+        # not repair objectives); a heads list that still counted them
+        # would break the zip and re-create RR-F-13's scrambling for
+        # every warning-bearing build. The filter is the parser's own
+        # predicate, in one place.
         heads = [
             (i, ln) for i, ln in gcc
-            if _GCC_DIAG_RE.match(ln.strip()).group("sev") != "note"]
-        ds = parse_gcc_diagnostics("\n".join(l for _, l in gcc), roots)
+            if _gcc_head_counts(_GCC_DIAG_RE.match(ln.strip()),
+                                include_warnings=include_warnings)]
+        ds = _parse_gcc("\n".join(l for _, l in gcc), roots,
+                        include_warnings=include_warnings)
         if len(ds) == len(heads):
             for (li, _ln), d in zip(heads, ds):
                 diags.append((li, d))

@@ -30856,7 +30856,8 @@ attach_brief_advisory(prompt, _brief, _window)
             return "make"
         return "generic"
 
-    def _gate_diagnostics(self, cmd: str, output: str, roots=None) -> list:
+    def _gate_diagnostics(self, cmd: str, output: str, roots=None,
+                          *, include_warnings: bool = False) -> list:
         """Parse a gate run's output into typed Diagnostics. Content
         priority over the driving tool (S29-234): a cmake/make-driven
         build's genuine gcc/rustc/linker lines are ROOT causes wherever
@@ -30867,13 +30868,20 @@ attach_brief_advisory(prompt, _brief, _window)
         run's absolute paths live under the BASELINE worktree, not the
         candidate one (cmake-style absolute paths would otherwise
         normalize to <tmp> on one side and repo-relative on the other,
-        splitting one diagnostic into two)."""
+        splitting one diagnostic into two).
+
+        ``include_warnings`` (TRIAL-R102-c): only the OUTCOME-level
+        consumer passes True — the dominance test in ``_causal_outcome``
+        asks "did the gate reach source?", and a located warning
+        answers yes. The DELTA consumers keep the default: a warning is
+        not a repair objective."""
         from dataclasses import replace as _dc_replace
         from capybase.causal_validation import (
             canonicalize_build_path, parse_build_output)
         if roots is None:
             roots = (str(self.git.repo),)
-        diags = parse_build_output(output, self._causal_tool_for(cmd), roots)
+        diags = parse_build_output(output, self._causal_tool_for(cmd), roots,
+                                   include_warnings=include_warnings)
         # P52: canonicalize build-mirror/copied paths onto the compile
         #_commands source paths (conservative: ambiguity returns the
         # original unchanged)
@@ -30982,7 +30990,12 @@ attach_brief_advisory(prompt, _brief, _window)
         verdict_kind = getattr(getattr(run, "verdict", None), "kind", "")
         output = (getattr(run, "stdout", "") or "") + \
                  (getattr(run, "stderr", "") or "")
-        _diags = self._gate_diagnostics(cmd, output)
+        # TRIAL-R102-c: warnings ride HERE and only here — the
+        # dominance test below asks whether the gate reached source, and
+        # a located warning is still a yes (the delta's consumers must
+        # not see warnings; this outcome-level read must).
+        _diags = self._gate_diagnostics(cmd, output,
+                                        include_warnings=True)
         _located = [d for d in _diags if getattr(d, "path", None)]
         if (not run.passed and not getattr(run, "timed_out", False)
                 and not _located):

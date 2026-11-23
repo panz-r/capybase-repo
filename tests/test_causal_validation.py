@@ -988,3 +988,114 @@ def test_rr24_19_line_only_positions_strip_their_prefix():
         "error: bad"                       # drive, line+col
     assert normalize_message("no position here") == \
         "no position here"                 # prose untouched
+
+
+# ---------------------------------------------------------------------------
+# TRIAL-R102-c: gcc WARNING heads are not diagnostics for the DELTA
+# (duckdb-0199: four -Wdeprecated-declarations lines in an unrelated
+# file were counted as new root diagnostics and armed the authority
+# override as phantom repair objectives).
+# ---------------------------------------------------------------------------
+
+def _dep_warning(line=1275, col=24):
+    return (f"src/catalog/catalog.cpp:{line}:{col}: warning: "
+            "\u2018GetEntry(...)\u2019 is deprecated: Fold the schema "
+            "[-Wdeprecated-declarations]")
+
+
+def test_r102c_warning_heads_are_not_diagnostics():
+    """THE 0199 SHAPE: deprecation warnings beside real errors — only
+    the errors parse; the warnings never become diagnostics."""
+    from capybase.causal_validation import parse_gcc_diagnostics
+    text = "\n".join([
+        _dep_warning(1275, 24), _dep_warning(1279, 25),
+        "src/common/enum_util.cpp:5070:73: error: \u2018V1_4_5\u2019 is "
+        "not a member of \u2018duckdb::SerializationVersionDeprecated\u2019",
+    ])
+    out = parse_gcc_diagnostics(text)
+    assert [d.severity for d in out] == ["error"]
+    assert "enum_util" in out[0].path
+    assert not any("deprecated" in d.message for d in out)
+
+
+def test_r102c_werror_promotions_still_parse_as_errors():
+    """A promoted warning prints as ``error:`` — it fails the build and
+    must stay a diagnostic whatever the warning switch says."""
+    from capybase.causal_validation import parse_build_output
+    text = ("src/a.c:9:3: error: implicit declaration of function "
+            "\u2018foo\u2019 [-Wimplicit-function-declaration]\n")
+    for inc in (False, True):
+        out = parse_build_output(text, include_warnings=inc)
+        assert len(out) == 1 and out[0].severity == "error"
+
+
+def test_r102c_warning_filter_keeps_length_parity_with_warnings_interleaved():
+    """RR-F-13's law at the new filter: the zip of parsed diagnostics
+    against head-line indices needs heads and parser to agree EXACTLY.
+    Warnings between errors must not shift the errors' positions, in
+    either mode."""
+    from capybase.causal_validation import parse_build_output
+    text = "\n".join([
+        "a.c:1:1: error: one",
+        "b.c:2:2: warning: w",
+        "c.c:3:3: error: three",
+        "d.c:4:4: warning: w2",
+        "e.c:5:5: error: five",
+    ])
+    assert [(d.path, d.line) for d in parse_build_output(text)] == [
+        ("a.c", 1), ("c.c", 3), ("e.c", 5)]
+    assert [(d.path, d.line) for d in
+            parse_build_output(text, include_warnings=True)] == [
+        ("a.c", 1), ("b.c", 2), ("c.c", 3), ("d.c", 4), ("e.c", 5)]
+
+
+def test_r102c_the_outcome_consumer_can_still_see_warnings():
+    """The dominance test in _causal_outcome asks "did the gate reach
+    source?" — a located warning answers yes. That consumer opts in;
+    the warnings come back flagged, in text order."""
+    from capybase.causal_validation import parse_build_output
+    out = parse_build_output(_dep_warning(), include_warnings=True)
+    assert len(out) == 1 and out[0].severity == "warning"
+    assert out[0].path.endswith("catalog.cpp")
+
+
+def test_r102c_all_warning_delta_on_a_failing_baseline_is_not_a_regression():
+    """The behavior change, pinned on purpose: a candidate whose only
+    new parseable evidence is warnings, on a FAILING baseline, no
+    longer reads CANDIDATE_REGRESSION (a warning is not a repair
+    objective). The delta sees no new diagnostics at all."""
+    from capybase.causal_validation import parse_build_output, \
+        ValidationEvidence, ValidatorOutcome, classify_delta
+    text = _dep_warning() + "\nmake[2]: *** [x] Error 1\n"
+    cand_diags = tuple(parse_build_output(text, driver_tool="make"))
+    base = ev(ValidatorOutcome.FAIL, [gcc("pre-existing failure")])
+    cand = ValidationEvidence(
+        validator="pre_continue", command="make", outcome=ValidatorOutcome.FAIL,
+        diagnostics=cand_diags, toolchain="gcc-13")
+    r = classify_delta(base, cand, ROOTS)
+    assert r.conclusion is not VC.CANDIDATE_REGRESSION
+    assert not any("deprecated" in d.message for d in r.new_diagnostics)
+
+
+def test_r102c_warning_to_error_crossing_still_reads_escalated():
+    """The hand-built severity pins keep their meaning: a baseline
+    warning that becomes a candidate ERROR is a crossing (the
+    parser-level filter never touches classify_delta's inputs)."""
+    base = ev(VO.PASS, [warn("w")])
+    cand = ValidationEvidence(
+        validator="pre_continue", command="make", outcome=VO.FAIL,
+        diagnostics=(gcc("w"),), toolchain="gcc-13")
+    r = classify_delta(base, cand, ROOTS)
+    assert r.escalated == 1
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+
+
+def test_r102c_only_the_delta_consumer_drops_warnings():
+    """A wiring pin: the two delta-feeding sites keep the default (no
+    warnings); only the outcome-level read opts in."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "src" / "capybase"
+           / "orchestrator.py").read_text(encoding="utf-8")
+    assert src.count("include_warnings=True") == 1
+    i = src.index("include_warnings=True")
+    assert "_causal_outcome" in src[max(0, i - 2200):i]
