@@ -195,3 +195,150 @@ def test_token_rule_fires_when_line_rules_decline():
     r = resolve_structurally(_unit(base, cur, rep))
     assert r.rule == "token_disjoint"
     assert r.text == "TIMEOUT_SECONDS = 60"
+
+
+# ---------------------------------------------------------------------------
+# TRIAL-R102-a: the signature-coupling guard (duckdb-0395)
+#
+# token_disjoint's contract is token-GEOMETRIC: "the changed base-token
+# spans don't intersect". That is not semantic composability. A
+# declaration's return type is coupled to WHAT THE FUNCTION RETURNS; one
+# side editing the return type while the other rewrites a return
+# statement is disjoint by index and incoherent by meaning. The guard
+# declines that shape (journaled, the census channel) so the composer
+# sees it — never a certified chimera. It is deliberately NARROWER than
+# "any signature edit": a parameter-list edit is independent of the
+# return type (php-history-0069 is the pinned counterexample).
+# ---------------------------------------------------------------------------
+
+#: The REAL 0395 region (duckdb-history-0395): upstream changed the
+#: return type; the replayed commit changed the parameters and the body.
+_0395_CUR = _0395_BASE.replace("string PEG", "Identifier PEG", 1)
+_0395_REP = (
+    "string PEGTransformerFactory::TransformCollationName(PEGTransformer "
+    "&transformer, const string &identifier) {\n"
+    "\treturn identifier;\n")
+
+
+def test_r102a_the_0395_shape_declines_as_coupled():
+    """THE 0395 PIN (parent-RED: the rule returned
+    ``Identifier ...(…, const string &identifier) { return identifier; }``
+    — a signature in neither parent — with declines=[])."""
+    declines: list = []
+    out = _try_token_disjoint(_0395_BASE, _0395_CUR, _0395_REP,
+                              declines=declines)
+    assert out is None
+    ev = [d for d in declines if d[0] == "token_disjoint_signature_coupled"]
+    assert ev and ev[0][1]["rule"] == "token_disjoint"
+    assert "return type" in ev[0][1]["reason"]
+    assert "return statement" in ev[0][1]["reason"]
+
+
+def test_r102a_the_cascade_no_longer_certifies_the_chimera():
+    u = _unit(_0395_BASE, _0395_CUR, _0395_REP, lang="cpp", path="t.cpp")
+    r = resolve_structurally(u)
+    assert r.rule != "token_disjoint"
+    if r.resolved:
+        # whatever else composed it must not be the coupled splice
+        assert "Identifier PEGTransformerFactory::TransformCollationName(" \
+               "PEGTransformer &transformer, const string &identifier)" \
+            not in r.text
+
+
+def test_r102a_the_0069_shape_still_merges_into_the_oracle():
+    """THE SWEEP'S CATCH (php-history-0069, sim 1.0, pure deterministic):
+    a return-type change on one side and a parameter RENAME on the
+    other. The first cut counted any parameter-list edit as coupled and
+    UN-RESOLVED this PASS. A parameter rename is independent of the
+    return type — the guard must stay inert and the rule must compose
+    the exact oracle."""
+    declines: list = []
+    r = _try_token_disjoint(
+        "static int phar_zip_process_extra(php_stream *fp, "
+        "phar_entry_info *entry, uint16_t len) /* {{{ */",
+        "static zend_result phar_zip_process_extra(php_stream *fp, "
+        "phar_entry_info *entry, uint16_t len) /* {{{ */",
+        "static int phar_zip_process_extra(php_stream *fp, "
+        "phar_entry_info *entry, uint16_t extra_len) /* {{{ */",
+        declines=declines)
+    assert r == ("static zend_result phar_zip_process_extra(php_stream *fp, "
+                 "phar_entry_info *entry, uint16_t extra_len) /* {{{ */")
+    assert not any(d[0] == "token_disjoint_signature_coupled" for d in declines)
+
+
+def test_r102a_two_different_parameters_still_merge():
+    """Both sides edit the parameter list, neither the return type: the
+    rule's designed case — untouched."""
+    r = _try_token_disjoint("int f(int a, int b) {\n\treturn a + b;\n}",
+                            "int f(int A, int b) {\n\treturn a + b;\n}",
+                            "int f(int a, int B) {\n\treturn a + b;\n}")
+    assert r == "int f(int A, int B) {\n\treturn a + b;\n}"
+
+
+def test_r102a_return_type_plus_an_independent_body_edit_merges():
+    """A LOCAL VARIABLE edit in the body does not couple to the return
+    type — the guard must not fire on 'any body edit'."""
+    declines: list = []
+    r = _try_token_disjoint(
+        "int f(int a) {\n\tint q = 1;\n\treturn a;\n}",
+        "long f(int a) {\n\tint q = 1;\n\treturn a;\n}",
+        "int f(int a) {\n\tint q = 2;\n\treturn a;\n}", declines=declines)
+    assert r is not None and r.startswith("long f(int a) {")
+    assert not any(d[0] == "token_disjoint_signature_coupled" for d in declines)
+
+
+def test_r102a_return_type_plus_a_return_statement_edit_declines():
+    """The return expression IS what the return type governs — including
+    when the edit is a pure INSERTION inside the return (``a`` ->
+    ``a + 1``), which the first cut wrongly let through."""
+    declines: list = []
+    assert _try_token_disjoint(
+        "int f(int a) {\n\treturn a;\n}",
+        "long f(int a) {\n\treturn a;\n}",
+        "int f(int a) {\n\treturn a + 1;\n}", declines=declines) is None
+    assert any(d[0] == "token_disjoint_signature_coupled" for d in declines)
+
+
+def test_r102a_the_fragment_superset_insertion_shape_is_untouched():
+    """serde-0040 (a pinned ORACLE merge): a WHOLE param line inserted on
+    one side + the return type changed on the other. The insertion is
+    outside the parameter list and outside any return — the side opts
+    out and token_disjoint still composes it."""
+    declines: list = []
+    r = _try_token_disjoint(
+        ") -> P<ast::Expr> {",
+        "    container_attrs: &ContainerAttrs,\n) -> P<ast::Expr> {",
+        ") -> Result<P<ast::Expr>, ()> {", declines=declines)
+    assert r is not None and "container_attrs" in r and "Result<" in r
+    assert not any(d[0] == "token_disjoint_signature_coupled" for d in declines)
+
+
+def test_r102a_no_declaration_head_the_guard_is_inert():
+    """Assignments and calls have no C-style declaration head."""
+    assert _try_token_disjoint("MAX_RETRIES = 3", "MAX_RETRIES = 5",
+                               "MAX_TIMEOUT = 3") == "MAX_TIMEOUT = 5"
+    assert _try_token_disjoint("f(a, b, c)", "f(a, B, c)",
+                               "f(a, b, C)") == "f(a, B, C)"
+
+
+def test_r102a_declared_limitation_rust_trailing_return_type_merges():
+    """Rust puts the return type AFTER the parameters; ``_RE_C_HEAD``
+    sees no declaration head, so the guard is inert and the rule merges.
+    Recorded on purpose: the guard is right on average, not complete —
+    the composer and the repo's own gate keep the final word."""
+    declines: list = []
+    r = _try_token_disjoint("fn q(a: u32) -> u32 {\n    a\n}",
+                            "fn q(a: u32) -> u64 {\n    a\n}",
+                            "fn q(a: u64) -> u32 {\n    a\n}",
+                            declines=declines)
+    assert r is not None
+    assert not any(d[0] == "token_disjoint_signature_coupled" for d in declines)
+
+
+def test_r102a_token_offsets_are_the_exact_lossless_mapping():
+    from capybase.structural_resolver import _token_offsets
+    toks = ["int", " ", "f", "(", "int", " ", "a", ")"]
+    offs = _token_offsets(toks)
+    assert offs == [0, 3, 4, 5, 6, 9, 10, 11]
+    assert all("".join(toks)[:o] == "".join(toks[i] for i in range(k))
+               for k, o in enumerate(offs))

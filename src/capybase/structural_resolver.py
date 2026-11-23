@@ -1809,6 +1809,125 @@ def _token_change_ops(base_toks: list[str], other_toks: list[str]) -> list[tuple
     return ops
 
 
+def _token_offsets(base_toks: list[str]) -> list[int]:
+    """Character offset of each base token's start (lossless tokens:
+    the prefix sum of their lengths IS the exact mapping)."""
+    offs: list[int] = []
+    _p = 0
+    for t in base_toks:
+        offs.append(_p)
+        _p += len(t)
+    return offs
+
+
+def _signature_coupled(base: str, base_toks: list[str],
+                       raw_cur: list, raw_rep: list) -> "str | None":
+    """TRIAL-R102-a (duckdb-0395): do the two sides' edits sit in
+    COUPLED parts of one function declaration?
+
+    token_disjoint's contract is token-GEOMETRIC — "the changed
+    base-token spans don't intersect". That is not semantic
+    composability. A declaration's RETURN TYPE is coupled to WHAT THE
+    FUNCTION RETURNS AND TAKES. 0395: one side replaced the return
+    type (``string`` -> ``Identifier``), the other replaced the
+    parameters and the return (``ParseResult &parse_result`` ->
+    ``const string &identifier; return identifier;``). By index the
+    edits are disjoint, so the rule spliced them into ``Identifier
+    f(..., const string &identifier) { return identifier; }`` — a
+    signature in NEITHER parent that returns a string where it
+    declares an Identifier. No model saw the conflict.
+
+    Returns a short reason when coupled, None when the shape is free.
+    Deliberately NARROW — the guard only needs to be right on average
+    and fail safe (a decline hands the shape to the composer):
+    - needs a C-style declaration head in ``base`` (``_RE_C_HEAD``
+      splits return type / name / parameter list). No head -> None:
+      the guard is inert on assignments, calls, macro bodies — and on
+      languages whose return type follows the parameters (Rust's
+      ``fn f(a: u32) -> u64``), which this does not try to parse.
+    - one side's edits must lie WHOLLY in the return-type prefix;
+    - the other side must edit a ``return`` STATEMENT in the body (the
+      returned value is what the declared type governs). Edits to
+      anything else do not couple to the return type and keep merging:
+      a local variable, a called function outside the return, AND THE
+      PARAMETER LIST — a parameter rename beside a return-type change
+      splices into the oracle (php-history-0069; the recorded-trial
+      sweep's counterexample to the wider rule).
+    - both must be replacements (``i1 != i2``). A PURE INSERTION is the
+      fragment-superset shape (serde-0040: a param line inserted +
+      return type changed — a pinned ORACLE merge) and never trips
+      this."""
+    m = _RE_C_HEAD.search(base)
+    if not m:
+        return None
+    offs = _token_offsets(base_toks)
+    ret_hi = m.end(1)                 # return-type prefix: [0, ret_hi)
+    par_lo, par_hi = m.start(3), m.end(3)
+    head_hi = m.end(0)                # the body starts here
+    body = base[head_hi:]
+    # every `return` statement's character span in the body (the one
+    # body construct the return type governs)
+    ret_stmts = [mm.span() for mm in _RE_BODY_RETURN.finditer(body)]
+    ret_stmts = [(head_hi + a, head_hi + b) for a, b in ret_stmts]
+
+    def _classify(ops) -> set:
+        z: set = set()
+        saw_insert = False
+        for i1, i2, _r in ops:
+            if i1 == i2:
+                # A pure insertion. Inside the parameter list or a
+                # return statement it is every bit as coupled as a
+                # replacement (``return a;`` -> ``return a + 1;`` IS an
+                # insertion) — classify it by its anchor. ANYWHERE else
+                # it is the fragment-superset shape (serde-0040: whole
+                # new lines inserted beside a return-type edit — a
+                # pinned ORACLE merge): that opts the side OUT entirely.
+                a_ = offs[i1] if i1 < len(offs) else len(base)
+                _in_par = par_lo <= a_ <= par_hi
+                _in_ret = any(x <= a_ <= y for x, y in ret_stmts)
+                if _in_par:
+                    z.add("par")
+                    continue
+                if _in_ret:
+                    z.add("retval")
+                    continue
+                saw_insert = True
+                continue
+            lo = offs[i1]
+            hi = offs[i2 - 1] + len(base_toks[i2 - 1])
+            if lo < ret_hi:
+                z.add("ret")
+            if hi > par_lo and lo < par_hi:
+                z.add("par")
+            for a, b in ret_stmts:
+                if hi > a and lo < b:
+                    z.add("retval")
+                    break
+        if saw_insert:
+            return set()                 # fragment-superset: not coupled
+        return z
+
+    zc, zr = _classify(raw_cur), _classify(raw_rep)
+    if not zc or not zr:
+        return None
+    # THE COUPLING IS THE RETURN STATEMENT, not the parameter list.
+    # The sweep over every recorded token_disjoint use found the wider
+    # "parameter list counts" rule un-resolving php-history-0069 — a
+    # sim-1.0 PASS where a return-type change (int -> zend_result) and a
+    # parameter RENAME (len -> extra_len) spliced into exactly the
+    # oracle. A parameter-list edit alone is independent of the return
+    # type. What couples is the other side REWRITING WHAT THE FUNCTION
+    # RETURNS (0395: ``return list_pr.Child<...>(0).identifier;`` ->
+    # ``return identifier;`` alongside the parameter rewrite) — the
+    # merged return value then no longer matches the merged return type.
+    for a, b in ((zc, zr), (zr, zc)):
+        if a == {"ret"} and "retval" in b:
+            return ("return type edited on one side; a return statement "
+                    "edited on the other — the returned value no longer "
+                    "matches the declared type")
+    return None
+
+
 def _try_token_disjoint(base: str, current: str, replayed: str,
                         declines: "list | None" = None) -> str | None:
     """Merge two sides whose edits touch DISJOINT TOKENS on the same text.
@@ -1912,6 +2031,19 @@ def _try_token_disjoint(base: str, current: str, replayed: str,
                 "raw_splice_collision",
                 {"anchor": _collide, "rule": "token_disjoint"}))
         return None  # raw collision -> the LLM owns it
+
+    # TRIAL-R102-a (duckdb-0395): token-disjoint is not semantic
+    # composability — a declaration's return type and its parameter
+    # list/body are COUPLED. One side editing each is disjoint by index
+    # and incoherent by meaning; decline (journaled, the census channel)
+    # so the shape reaches the composer, never a certified chimera.
+    _coupled = _signature_coupled(base, bt, raw_cur, raw_rep)
+    if _coupled is not None:
+        if declines is not None:
+            declines.append((
+                "token_disjoint_signature_coupled",
+                {"rule": "token_disjoint", "reason": _coupled}))
+        return None
 
     # Disjoint: walk base tokens, applying both sides' replacements at their
     # spans. An edit at base index i replaces tokens [i, end) with `repl`. A
@@ -2144,6 +2276,10 @@ _RE_C_HEAD = re.compile(
     r"|for\b|throw\b|assert\b|sizeof\b)[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*"
     r"[ \t*]+)+)"
     r"([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)[ \t]*\(([^)]*)\)[ \t;{]*")
+#: TRIAL-R102-a: a ``return`` statement's span in a declaration body —
+#: the one body construct a return type governs (the guard's coupling
+#: test for edits below the head).
+_RE_BODY_RETURN = re.compile(r"\breturn\b[^;]*;")
 _RE_CATCH = re.compile(r"(?m)^[ \t]*\}?[ \t]*catch[ \t]*\(([^)]*)\)")
 _RE_PY_FOR = re.compile(
     r"(?m)^[ \t]*for[ \t]+"
