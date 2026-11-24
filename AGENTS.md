@@ -63,11 +63,12 @@ subject ≤72 characters, no trailing period, body required for
 fix/feat/refactor/perf. The hook checks format only; the content rules
 below are yours to keep.
 
-- **Describe the actual problem a commit fixes.** Issues and bugs have no
-  naming system here, so never cite a label such as "P42.2" or "issue 5":
-  it means nothing to a later reader. Say what was wrong, in the code's
-  own terms. A reference is fine when it resolves — a trial, a finding
-  register, the file or commit that drove the change — or none at all.
+- **Describe the actual problem a commit fixes.** Say what was wrong in
+  the code's own terms; never cite a label a public-repo reader cannot
+  resolve from the committed tree (issue numbers, review findings, trial
+  ids — any local-ledger label, whatever its lettering). Tracked files,
+  commits and corpus case ids resolve; when in doubt, name the
+  mechanism, file, or behavior.
 - Say what changed, why, and what was checked. State the verification as
   it was: passed, failed, not run, or not applicable.
 - One causally coherent change per commit. Bundling unrelated edits
