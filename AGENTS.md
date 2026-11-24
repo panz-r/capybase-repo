@@ -55,6 +55,12 @@ to push.
 - Commit logical units with clear messages.
 - Never rewrite history that has been pushed (but since the agent never pushes,
   this is naturally enforced).
+- **No text from the corpus repos may enter this repo** as tracked or
+  committed content. The corpora are gitignored and stay that way: never add
+  them, never paste their text into a source file, test, doc or message.
+  Naming a corpus repo, its files, symbols or case ids is fine; a span of
+  its content is not. Pin a real case with synthetic code of the same shape.
+- Do not use git worktrees. They cost disk space.
 
 ### Commit messages
 
