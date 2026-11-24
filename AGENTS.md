@@ -61,7 +61,7 @@ to push.
 `/tmp` on this box is a **tmpfs**: every byte is RAM (2026-11-19, the user's
 law after an OOM kill took a live trial and a mining run — 16G of other-tool
 tmpfs + concurrent cpp builds + deep git walks crossed the line on 59G).
-All scratch goes under `/var/tmp` (disk-backed, 751G free):
+All scratch goes under `/var/tmp` (disk-backed):
 
 - Run scripts set `TMPDIR=/var/tmp/...` (Python's `tempfile` defaults to
   `/tmp` otherwise) and `CAPYBASE_WORKTREE_DIR=/var/tmp/...` for the live
@@ -72,3 +72,26 @@ All scratch goes under `/var/tmp` (disk-backed, 751G free):
   finishes — don't leave it for the next run.
 - `du -sh /var/tmp/* | sort -rh | head` finds the consumers fast; week-old
   session scratch is fair game to remove (its work is committed).
+
+## Deterministic mechanisms
+
+A mechanism **derives candidates** for a resolution. It sits within a flow
+that validates; it has no validators of its own. The derivation must be
+sound. The candidate may be wrong.
+
+- **Sound derivation**: the step that produces a candidate is justified by
+  its inputs alone. If producing it would require a fact the inputs do not
+  contain, the mechanism cannot produce it.
+- **A candidate is material the flow judges.** The mechanism does not
+  decide whether it is right, and must not decide on the flow's behalf.
+- **Leave validation to the flow.** A mechanism that vets its own candidate
+  and acts on the verdict has taken the flow's role. Add no validator for
+  one mechanism's candidates.
+- **A rule about the text is not a finding about the change.** That two
+  texts are disjoint, overlapping, or one contained in the other says what
+  the lines are, not what either side meant. Do not derive intent from the
+  shape of the text.
+- **A recorded case is a test, not a proof.** Never tune a rule to the
+  recorded cases.
+- **No oracle**, and nothing derived from it, in any input.
+- **Verdict-affecting changes are the user's to commission.
