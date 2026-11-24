@@ -1025,42 +1025,13 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
         pass
 
 
-def _churn_evidence_flip(orch, path, side, text, sides, compiling):
-    """R75-IC1 (CAPYBASE_CHURN_EVIDENCE_FLIP, default ON since the
-    zero-flags graduation — env =0 is the kill switch; the
-    duckdb-0020 catch): the churn fallback's selection is evidence-
-    blind. In the live case it re-shipped the EXACT replayed bytes
-    that had already failed the session's Phase-2 tree build (the
-    tree's current-era .cpp companion could not compile against the
-    replayed-era signatures) while CURRENT was the only probe-clean
-    side and the tier-2 adjudicator had said "neither" at confidence
-    1.0. Under the flag, when the fallback's chosen bytes are byte-
-    identical to a buffer that already failed a tree build this
-    session (``orch._failed_tree_buffers``) AND the other side
-    passed the compile probe, the OTHER side is taken instead
-    (journal: churn_fallback_evidence_flip — the write stands either
-    way; the flip only changes WHICH probe-clean side ships).
-    Default ON since the graduation (env =0 the kill switch); the
-    standing churn law applies when the flip's evidence gates decline."""
-    failed = getattr(orch, "_failed_tree_buffers", None) or {}
-    recorded = failed.get(path)
-    if recorded is None or text is None or text != recorded:
-        return None
-    other = "replayed" if side == "current" else "current"
-    other_text = sides.get(other, "") or ""
-    if not other_text.strip() or not compiling.get(other):
-        return None
-    if other_text == text:
-        return None  # byte-identical sides — a flip is a no-op
-    try:
-        orch.journal.emit(
-            "churn_fallback_evidence_flip",
-            {"path": path, "from_side": side, "to_side": other,
-             "evidence": "chosen bytes failed a session tree build"},
-            step_index=getattr(orch, "step", 0), path=path)
-    except Exception:  # noqa: BLE001 — never break the landing
-        pass
-    return other
+# RF-811 (TRIAL-R102-b): the evidence flip and its blame helper are
+# TAKEOVER-family functions and live in capybase.takeover, beside
+# _takeover_land and _takeover_resurrection_blocks; re-exported here so
+# every existing caller, instance override, and getsource pin is
+# unaffected.
+from capybase.takeover import (  # noqa: E402
+    _churn_evidence_flip, _tree_failure_blames_file)
 
 
 def _envelope_merge_fence(raw: str, unit) -> "str | None":
@@ -14038,6 +14009,30 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     except AttributeError:
                                         self._failed_tree_buffers = {
                                             path: buffer}
+                                    # TRIAL-R102-b (php-0224): record
+                                    # whether the failure POSITIVELY
+                                    # names this file. The record above
+                                    # is written before any attribution,
+                                    # and the flip read it as "these
+                                    # bytes are convicted" — but a tree
+                                    # build fails on the whole tree. On
+                                    # 0224 the resolver had the right
+                                    # side on disk; the build died in a
+                                    # SIBLING header
+                                    # (zend_vm_opcodes.h), that was
+                                    # recorded as a failed buffer, and
+                                    # the flip swapped in the other side
+                                    # (all 40 of upstream's lines gone).
+                                    # Read from the RAW output: the
+                                    # downstream classifier only sees
+                                    # lines carrying a ".c" and never
+                                    # admitted this .h sibling at all.
+                                    try:
+                                        self._failed_tree_blame[path] = (
+                                            _tree_failure_blames_file(
+                                                _build_output, path))
+                                    except Exception:  # noqa: BLE001
+                                        pass
                                 _error_probe = [
                                     ln for ln in (_build_output or "").splitlines()
                                     if "error" in ln.lower()

@@ -224,3 +224,91 @@ _LOCKFILE_TAKEOVER_NAMES = frozenset({"cargo.lock"})
 
 def _is_lockfile_path(path: str) -> bool:
     return (path or "").rsplit("/", 1)[-1].lower() in _LOCKFILE_TAKEOVER_NAMES
+
+
+def _tree_failure_blames_file(build_output: str, path: str) -> bool:
+    """TRIAL-R102-b: did a REAL tree build's failure positively name
+    ``path``?
+
+    A whole-tree build fails on the whole tree. This reads every
+    located error line in the RAW output and asks whether any error's
+    file IS the merged file — directory-aware and BASENAME-aware
+    (``_blame_path_matches``): a sibling ``.cpp`` that shares the
+    merged header's stem is NOT the merged file. True only on positive
+    blame. No located error at all, or errors confined to siblings,
+    reads False: the failure is evidence about the TREE.
+
+    Advisory by construction — the caller wraps it; a parse that
+    cannot run must not break the Phase-2 flow."""
+    from capybase.verification import _blame_path_matches, _parse_cc_error_path
+    hit = False
+    for ln in (build_output or "").splitlines():
+        low = ln.lower()
+        if "error" not in low and "fatal" not in low:
+            continue
+        if low.strip().startswith(("make[", "make:", "ninja:", "cmake:",
+                                   "*** ", "gmake")):
+            continue  # driver summaries locate nothing
+        fp, _ = _parse_cc_error_path(ln)
+        if fp and _blame_path_matches(fp, path):
+            hit = True
+            break
+    return hit
+
+
+def _churn_evidence_flip(orch, path, side, text, sides, compiling):
+    """R75-IC1 (CAPYBASE_CHURN_EVIDENCE_FLIP, default ON since the
+    zero-flags graduation — env =0 is the kill switch; the
+    duckdb-0020 catch): the churn fallback's selection is evidence-
+    blind. In the live case it re-shipped the EXACT replayed bytes
+    that had already failed the session's Phase-2 tree build (the
+    tree's current-era .cpp companion could not compile against the
+    replayed-era signatures) while CURRENT was the only probe-clean
+    side and the tier-2 adjudicator had said "neither" at confidence
+    1.0. Under the flag, when the fallback's chosen bytes are byte-
+    identical to a buffer that already failed a tree build this
+    session (``orch._failed_tree_buffers``) AND the other side
+    passed the compile probe, the OTHER side is taken instead
+    (journal: churn_fallback_evidence_flip — the write stands either
+    way; the flip only changes WHICH probe-clean side ships).
+    Default ON since the graduation (env =0 the kill switch); the
+    standing churn law applies when the flip's evidence gates decline."""
+    failed = getattr(orch, "_failed_tree_buffers", None) or {}
+    recorded = failed.get(path)
+    if recorded is None or text is None or text != recorded:
+        return None
+    # TRIAL-R102-b (php-0224): the record says these BYTES were in the
+    # tree when a build failed — not that these bytes CAUSED it. The
+    # flip may convict a side only when the failure positively named
+    # the merged file. A tree failure that names only siblings (or
+    # nothing locatable) is evidence about the TREE: on 0224 the build
+    # died in zend_vm_opcodes.h while the resolver held the right
+    # side, and this flip replaced it with the other one. A MISSING
+    # blame record keeps today's behavior exactly (hand-set records,
+    # the f1 landing, sessions predating the record).
+    blame = getattr(orch, "_failed_tree_blame", None)
+    if blame is not None and path in blame and not blame[path]:
+        try:
+            orch.journal.emit(
+                "churn_fallback_evidence_flip_declined",
+                {"path": path, "side": side,
+                 "reason": "tree_failure_does_not_name_merged_file"},
+                step_index=getattr(orch, "step", 0), path=path)
+        except Exception:  # noqa: BLE001 — never break the landing
+            pass
+        return None
+    other = "replayed" if side == "current" else "current"
+    other_text = sides.get(other, "") or ""
+    if not other_text.strip() or not compiling.get(other):
+        return None
+    if other_text == text:
+        return None  # byte-identical sides — a flip is a no-op
+    try:
+        orch.journal.emit(
+            "churn_fallback_evidence_flip",
+            {"path": path, "from_side": side, "to_side": other,
+             "evidence": "chosen bytes failed a session tree build"},
+            step_index=getattr(orch, "step", 0), path=path)
+    except Exception:  # noqa: BLE001 — never break the landing
+        pass
+    return other

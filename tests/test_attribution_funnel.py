@@ -387,6 +387,13 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "gate_judge_unavailable", "inject_arbitration_declined",
         "phase1_fast_path_declined", "semantic_assurance_error",
         "side_takeover_rescue_declined", "strictness_declined",
+        "churn_fallback_evidence_flip_declined",  # TRIAL-R102-b: the
+        # evidence flip's observable decline when the recorded tree
+        # failure never named the merged file — a takeover internal
+        # like its sibling churn_fallback_evidence_flip (which carries
+        # no result-pattern word) and side_takeover_rescue_declined;
+        # the outcome surfaces through the rescue's landing and the
+        # case row, not a funnel stage
         "side_collapse_merge_declined",  # TRIAL-R55 IC-ADVISORY-ROUTE:
         # the confident-neither merge round's observable decline —
         # adjudication internal like its whole_side_repair sibling;
