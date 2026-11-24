@@ -17,6 +17,9 @@ THE FIX: the late-pointing diagnostics classify as extra_close_brace
 '}'-only line when gcc did not point at the brace itself — the
 shared brace-balance validation declines wrong picks, the caller's
 verify loop is the outer safety.
+
+The fixtures below re-create that shape in synthetic code of this
+repo's own; none of the case's text is reproduced.
 """
 from types import SimpleNamespace as NS
 
@@ -25,8 +28,9 @@ from capybase.deterministic_rungs import _try_deterministic_cc_repair
 from capybase.verification import _classify_ccs_parse_error
 
 
-# minimized from the live case: the stray '}' on line 4, gcc's error
-# pointing at line 5 (the if at namespace scope)
+# a synthetic re-creation of the duckdb-0094 shape, not the case's own
+# text: the stray '}' on line 4, gcc's error pointing at line 5 (the
+# if at namespace scope)
 BROKEN = """namespace ledger {
 int LedgerSession::LookupEntry(LedgerCursor &cursor) const {
 \tint hits = 0;
@@ -50,7 +54,7 @@ int LedgerSession::LookupEntry(LedgerCursor &cursor) const {
 }
 """
 
-ERR = ("../../src/parser/peg/matcher.cpp:5:2: error: "
+ERR = ("src/ledger/ledger_session.cpp:5:2: error: "
        "expected unqualified-id before 'if'")
 
 
@@ -85,9 +89,9 @@ def test_r68_ic1_late_pointing_diagnostics_classify():
 
 
 def test_r68_ic1_stray_brace_removed_the_merge_survives():
-    """The exact live shape: the repair walks back from gcc's
-    late-pointing line, deletes the stray '}', and returns the
-    corrected whole-file candidate."""
+    """The duckdb-0094 shape (in synthetic text): the repair walks back
+    from gcc's late-pointing line, deletes the stray '}', and returns
+    the corrected whole-file candidate."""
     out = _try_deterministic_cc_repair(
         [NS(message=ERR)], "original unused for whole-file units",
         _accepted(BROKEN), 0)

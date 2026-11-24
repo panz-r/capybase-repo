@@ -2,8 +2,10 @@
 
 The duckdb weave band fails 1-2 compile errors from passing; 5/8 of the
 error identifiers have declaration-shaped lines findable in a conflict
-side (S28-54 census, exact vectors below taken verbatim from the s28
-harvest + testdata sides). The injection is a candidate generator: the
+side (S28-54 census). The diagnostic vectors below are the s28 harvest's,
+verbatim; the side lines are synthetic stand-ins carrying the same
+declaration/usage shapes the testdata sides had, under an invented
+codebase's identifiers. The injection is a candidate generator: the
 guards decline (never guess), the whole-file gate decides.
 """
 
@@ -28,19 +30,22 @@ _0126 = ("../../../src/parser/parser.cpp:375:9: error: "
 _0129 = ("error: \u2018class duckdb::TokenizerBehavior\u2019 has no member "
          "named \u2018keyword_helper\u2019")
 
-# Real side lines (duckdb-history-0125..0128 testdata sides, verbatim).
+# Side-line stand-ins for the duckdb-history-0125..0128 testdata sides:
+# the shapes the census met (a call-initialised reference, a bare
+# `Type name;`, usage-only lines), not corpus text. `cache` keeps its
+# name because the 0126 diagnostic above reports it.
 _0125_CURRENT = (
     "\tauto &sink_store = Station::Open(station_ctx).GetSinkStore();\n"
     "\tsink_store.GetCodec().DecodeFrames(frame_opts);\n"
 )
 _0126_CURRENT = (
-    "\tauto &cache = GetCache();\n"
-    "\tcache.GetMatcher();\n"
-    "\tParserCache cache;\n"
+    "\tSinkStore &cache = station.FetchSink();\n"
+    "\tcache.Drain();\n"
+    "\tSinkStore cache;\n"
 )
 _0126_REPLAYED = (
-    "\tauto &cache = GetCache();\n"
-    "\tcompiled_grammar = cache.GetMatcher();\n"
+    "\tSinkStore &cache = station.FetchSink();\n"
+    "\trule_table = cache.Drain();\n"
 )
 
 
@@ -90,35 +95,35 @@ def test_injection_inserts_before_reported_usage_reindented():
         "\t}\n"
         "}\n"
     )
-    out = inject_declaration(buffer, "cache", 3, "ParserCache cache;")
+    out = inject_declaration(buffer, "cache", 3, "SinkStore cache;")
     assert out is not None
     lines = out.splitlines()
-    assert lines[2] == "\t\tParserCache cache;"     # re-indented to usage
+    assert lines[2] == "\t\tSinkStore cache;"     # re-indented to usage
     assert lines[3] == "\t\tconsume(cache);"
-    assert lines[2].endswith(";") and "ParserCache" in lines[2]
+    assert lines[2].endswith(";") and "SinkStore" in lines[2]
 
 
 def test_injection_declines_when_identifier_already_in_resolution():
     # the license's direction 1: present-in-resolution -> NO injection
     buffer = (
         "void step() {\n"
-        "\tParserCache cache;\n"
+        "\tSinkStore cache;\n"
         "\tconsume(cache);\n"
         "}\n"
     )
-    assert inject_declaration(buffer, "cache", 3, "ParserCache cache;") is None
+    assert inject_declaration(buffer, "cache", 3, "SinkStore cache;") is None
 
 
 def test_injection_declines_when_usage_line_unlocatable():
     assert inject_declaration(
         "void step() {\n\tconsume(other);\n}\n",
-        "cache", 2, "ParserCache cache;") is None
+        "cache", 2, "SinkStore cache;") is None
     assert inject_declaration(
         "void step() {\n\tconsume(cache);\n}\n",
-        "cache", 99, "ParserCache cache;") is not None  # fallback finds it
+        "cache", 99, "SinkStore cache;") is not None  # fallback finds it
     assert inject_declaration(
         "void step() {\n\tconsume(other);\n}\n",
-        "cache", None, "ParserCache cache;") is None
+        "cache", None, "SinkStore cache;") is None
 
 
 def _fail(msg: str) -> VerificationFailure:
@@ -138,15 +143,15 @@ def test_orchestrator_helper_end_to_end_and_decline_paths():
     # the self-contained variant is tried first (S28-82)
     out, applied = _try_signature_injection(
         buffer, [_fail(_0126)], [_0126_CURRENT, _0126_REPLAYED])
-    assert out is not None and "ParserCache cache;" in out
-    assert applied == [("cache", "ParserCache cache;")]
+    assert out is not None and "SinkStore cache;" in out
+    assert applied == [("cache", "SinkStore cache;")]
     # decline: identifier absent from both sides (direction 2)
     out2, applied2 = _try_signature_injection(
         buffer, [_fail(_0126)], ["\tint unrelated;\n"])
     assert out2 is None and applied2 == []
     # decline: identifier already declared NEAR the usage (the scope-local
     # present-in-resolution guard; the reported line matches this buffer)
-    declared = buffer.replace("consume(cache);", "ParserCache cache;\n\tconsume(cache);")
+    declared = buffer.replace("consume(cache);", "SinkStore cache;\n\tconsume(cache);")
     declared_fail = _fail(
         "parser.cpp:4:9: error: \u2018cache\u2019 was not declared in this scope")
     out3, _ = _try_signature_injection(
@@ -179,31 +184,31 @@ def test_gate_declined_pairs_are_memoized():
     # the context-dependent one (S28-82 ordering: self-contained first)
     out2, applied2 = _try_signature_injection(
         buffer, [_fail(_0126)], [_0126_CURRENT],
-        declined={("cache", "ParserCache cache;")})
+        declined={("cache", "SinkStore cache;")})
     assert out2 is not None and applied2 == [
-        ("cache", "auto &cache = GetCache();")]
+        ("cache", "SinkStore &cache = station.FetchSink();")]
     out3, applied3 = _try_signature_injection(
         buffer, [_fail(_0126)], [_0126_CURRENT],
-        declined={("cache", "auto &cache = GetCache();"),
-                  ("cache", "ParserCache cache;")})
+        declined={("cache", "SinkStore &cache = station.FetchSink();"),
+                  ("cache", "SinkStore cache;")})
     assert out3 is None and applied3 == []
 
 
 def test_declaration_variants_self_contained_first():
     """S28-82: find_declaration_lines returns ALL variants, self-contained
-    (no call) first — 0126's sides carry both `ParserCache cache;` and
-    `auto &cache = GetCache();`, and only the self-contained one can
-    compile at an arbitrary usage site."""
+    (no call) first — the 0126 sides carry both a bare `Type name;` and
+    a call-initialised reference (the `_0126_*` stand-ins), and only the
+    self-contained one can compile at an arbitrary usage site."""
     from capybase.signature_repair import find_declaration_lines
     variants = find_declaration_lines(
         [_0126_CURRENT, _0126_REPLAYED], "cache")
     assert variants == [
-        "ParserCache cache;",
-        "auto &cache = GetCache();",
+        "SinkStore cache;",
+        "SinkStore &cache = station.FetchSink();",
     ]
     # dedup: the shared declaration appears once even though both sides
     # carry it
-    assert len([v for v in variants if "GetCache" in v]) == 1
+    assert len([v for v in variants if "FetchSink" in v]) == 1
 
 
 def test_declined_first_variant_falls_through_to_the_next():
@@ -217,26 +222,27 @@ def test_declined_first_variant_falls_through_to_the_next():
         "\t}\n"
         "}\n"
     )
-    declined = {("cache", "ParserCache cache;")}
+    declined = {("cache", "SinkStore cache;")}
     out, applied = _try_signature_injection(
         buffer, [_fail(_0126)], [_0126_CURRENT], declined=declined)
     assert out is not None
     # ...but this side has no second variant, so a declined single-variant
     # identifier still declines:
     out2, applied2 = _try_signature_injection(
-        buffer, [_fail(_0126)], ["\tParserCache cache;\n"], declined=declined)
+        buffer, [_fail(_0126)], ["\tSinkStore cache;\n"], declined=declined)
     assert out2 is None and applied2 == []
 
 
 def test_declaration_guard_is_scope_local_not_file_global():
     """S28-82: a declaration in an UNRELATED earlier function must not
     decline the injection — gcc's not-declared error is scope-specific
-    (duckdb-0126's blocker: `auto &cache = GetCache();` at ~line 30
-    shadowed the guard while the usage at 375 sat in a different scope).
+    (duckdb-0126's blocker: the call-initialised reference to `cache`
+    at ~line 30 shadowed the guard while the usage at 375 sat in a
+    different scope).
     Only a declaration NEAR the usage (the same local scope, plausibly)
     declines."""
     far_decl = "\n".join(
-        ["auto &cache = GetCache();"] + ["int pad%d = 0;" % i for i in range(60)]
+        ["SinkStore &cache = station.FetchSink();"] + ["int pad%d = 0;" % i for i in range(60)]
     )
     buffer = (
         "void other() {\n"
@@ -248,18 +254,18 @@ def test_declaration_guard_is_scope_local_not_file_global():
         + "\t}\n"
         + "}\n"
     )
-    out = inject_declaration(buffer, "cache", None, "ParserCache cache;")
+    out = inject_declaration(buffer, "cache", None, "SinkStore cache;")
     assert out is not None, (
         "a declaration 60+ lines away is in a different scope — the "
         "injection must be allowed")
     # a declaration immediately before the usage still declines
     near = (
         "void step() {\n"
-        "\tParserCache cache;\n"
+        "\tSinkStore cache;\n"
         "\tconsume(cache);\n"
         "}\n"
     )
-    assert inject_declaration(near, "cache", 3, "ParserCache cache;") is None
+    assert inject_declaration(near, "cache", 3, "SinkStore cache;") is None
 
 
 def test_decline_memo_resets_per_step(repo, monkeypatch):
@@ -280,7 +286,7 @@ def test_decline_memo_resets_per_step(repo, monkeypatch):
         out=lambda *_a, **_k: None,
     )
     # a prior step left a decline memo behind
-    orch._sig_declined_gate = {"f.cpp": {("cache", "ParserCache cache;")}}
+    orch._sig_declined_gate = {"f.cpp": {("cache", "SinkStore cache;")}}
     monkeypatch.setattr(
         orch, "_gather_step",
         lambda: StepResult(step_index=0, escalated=False,
@@ -301,8 +307,8 @@ def test_rr_n55_control_flow_statements_are_not_declarations():
     window falsely declined the genuine declaration."""
     # leg 1: the keyword statement precedes the real declaration in
     # the sides — the REAL one must win (pre-fix: 'return foo;')
-    sides = ["void a() {\n    return foo;\n}\n\nParserCache foo;\n"]
-    assert find_declaration_line(sides, "foo") == "ParserCache foo;"
+    sides = ["void a() {\n    return foo;\n}\n\nSinkStore foo;\n"]
+    assert find_declaration_line(sides, "foo") == "SinkStore foo;"
     assert find_declaration_line(
         ["throw err;\nError err;"], "err") == "Error err;"
     assert find_declaration_line(
@@ -316,17 +322,17 @@ def test_rr_n55_control_flow_statements_are_not_declarations():
                     + ["    filler2_%d();" % i for i in range(10)]
                     + ["    consume(foo);"]) + "\n"
     out = inject_declaration(buf, "foo", reported_line=22,
-                             decl_line="ParserCache foo;")
+                             decl_line="SinkStore foo;")
     assert out is not None, "the earlier bare return must not decline"
-    assert "ParserCache foo;" in out
+    assert "SinkStore foo;" in out
     # controls: real declarations still found, usage lines still not
     assert find_declaration_line(
-        ["\tParserCache cache;\n\tcache.Use();"], "cache") == "ParserCache cache;"
+        ["\tSinkStore cache;\n\tcache.Use();"], "cache") == "SinkStore cache;"
 
 
 def test_rr13_12_comment_tolerant_and_else_reserved():
     """RR13-12 (fails pre-fix): the semicolon test ran on the RAW line
-    — a declaration with a trailing comment (ParserState state; //
+    — a declaration with a trailing comment (FrameCursor cursor; //
     note) was rejected, and the present-in-scope guard missed existing
     commented declarations (duplicate injections). And the reserved
     keyword set lacked the control-flow heads the typo class could
@@ -335,9 +341,9 @@ def test_rr13_12_comment_tolerant_and_else_reserved():
     set covers else/if/for/while/switch/break/continue/typedef/
     default."""
     from capybase.signature_repair import find_declaration_lines as F
-    assert F(["ParserState state; // local\n"], "state") == [
-        "ParserState state; // local"]
-    assert F(["ParserState state;\n"], "state") == ["ParserState state;"]
+    assert F(["FrameCursor cursor; // local\n"], "cursor") == [
+        "FrameCursor cursor; // local"]
+    assert F(["FrameCursor cursor;\n"], "cursor") == ["FrameCursor cursor;"]
     for kw in ("else", "if", "while", "switch", "typedef"):
         assert F([f"{kw} foo = 1;\n"], "foo") == [], kw
 

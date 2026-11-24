@@ -25,17 +25,17 @@ from capybase.config import Config
 from capybase.orchestrator import Orchestrator
 from tests.conftest import git
 
-# THE FLIGHT'S VERBATIM SHAPES (guzzle-history-0047's unit, extracted
-# from the corpus marker_original): the current side is ONE
-# non-blank line — 80 bytes; the replayed side 23,799 bytes / 441
-# non-blank lines (ratio 441). The take IS the 80-byte side.
+# guzzle-history-0047's unit shape, re-created as new synthetic PHP: the
+# current side is ONE non-blank line — 80 bytes, the flight's exact
+# count; the replayed side is generated at 441 non-blank lines (the
+# flight's count; ratio 441). The take IS the 80-byte side.
 CUR_0047 = (
-    "    public function testAllowsMultiplexNoneRequestOnMultiplexNone"
-    "Handler(): void")
+    "    public function testRejectsStaleCookiesWhenTheJarWasClearedMid"
+    "Flight(): void")
 assert len(CUR_0047.encode()) == 80  # the flight's exact byte count
 
 REP_0047 = (
-    "    public function testOldEraMultiplexing(): void\n"
+    "    public function testOldEraCookieHandling(): void\n"
     "    {\n"
     + "".join(f"        $this->oldEraHelper{i}();\n" for i in range(437))
     + "        $this->oldEraTail();\n"
@@ -97,15 +97,16 @@ def _events(orch, et):
 
 
 def test_the_flights_take_is_the_era_voted_side_verbatim():
-    """0047's own shape: 80-byte current vs 441-line replayed, era
-    vote current 257:0 — the seat offers CURRENT VERBATIM (the corpus
-    oracle byte-for-byte), zero engine calls, the window numbers on
+    """0047's own shape, in the synthetic stand-in: an 80-byte current
+    line vs 441 replayed lines, era vote current 257:0 — the seat
+    offers CURRENT VERBATIM (in the flight that side was the corpus
+    oracle, byte-for-byte), zero engine calls, the window numbers on
     the offer event."""
     orch = _orch()
     orch._step_file_era = {PATH: dict(ERA_0047)}
     cand = orch._try_asym_era_take(_unit(), None, 8467, 4096)
     assert cand is not None
-    assert cand.resolved_text == CUR_0047  # the oracle, byte-for-byte
+    assert cand.resolved_text == CUR_0047  # the era-voted side, verbatim
     assert cand.provenance == "deterministic_source_current_only"
     assert cand.model_name == "asym_era_take"
     offers = _events(orch, "asym_era_take_offered")

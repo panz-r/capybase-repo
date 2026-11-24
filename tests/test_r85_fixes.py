@@ -2,7 +2,7 @@
 verdicts, both closed at the seam the forensics convicted).
 
 1. THE WS-EQUIVALENT-SIDES RULE (nlohmann-0052 unit #s0): the sides
-   carry the SAME token sequence in two layouts (the rebot yybm
+   carry the SAME token sequence in two layouts (a static lookup
    table's compact vs expanded style). identical_sides declines (its
    _normalize preserves newline boundaries — correctly, for Python);
    the model path then starves (sides alone = 4298t of the 8192t
@@ -38,7 +38,7 @@ from capybase.structural_resolver import resolve_structurally
 
 _B, _C, _R = "BASE", "CURRENT_UPSTREAM_SIDE", "REPLAYED_COMMIT_SIDE"
 
-# The s0 shape in miniature: the SAME yybm table, compact vs expanded
+# The s0 shape in miniature: the SAME ramp table, compact vs expanded
 # layout (brace placement + indent width + trailing spaces differ; the
 # token sequence does not).
 CUR_TABLE = (
@@ -84,7 +84,7 @@ def _unit(base_t, cur_t, rep_t, lang="cpp", meta=None):
 # ---------------------------------------------------------------- fix 1
 
 def test_the_live_shape_fires_with_current():
-    """THE REPORT'S PIN: the s0 yybm reformat (base EMPTY, compact vs
+    """THE REPORT'S PIN: the s0 table reformat (base EMPTY, compact vs
     expanded) resolves deterministically to CURRENT verbatim —
     parent-RED: no rule applied, the model starved."""
     u = _unit("", CUR_TABLE, REP_TABLE)
@@ -114,7 +114,7 @@ def test_markdown_declines_the_same_tokens():
 def test_a_real_content_difference_declines():
     """One differing value in the table — token sequences differ, the
     rule declines (the conflict is real)."""
-    rep = REP_TABLE.replace("160, 128,", "160, 129,")
+    rep = REP_TABLE.replace("227,  19,", "227,  20,")
     u = _unit("", CUR_TABLE, rep)
     res = resolve_structurally(u)
     assert res.rule != "ws_equivalent_sides"

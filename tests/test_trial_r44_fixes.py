@@ -7,8 +7,8 @@ produced:
 
 - IC17 (php-history-0024, the sole ESCALATE): the harness's own rebase
   materialized a 49-line conflict block that cleared the entity-split
-  gate; the lopsided split broadcast CURRENT (the old classref block)
-  into sub-unit #s0 beside REPLAYED's slice (its rewrite), and
+  gate; the lopsided split broadcast CURRENT (the old version of the
+  block) into sub-unit #s0 beside REPLAYED's slice (its rewrite), and
   _fragment_base degraded the sub-unit base to "" — so BOTH sbcr scope
   guards read "addition" and the interleave search concatenated the two
   versions (fitness 0.6492): the block duplicated, the stale copy's
@@ -19,6 +19,10 @@ produced:
 - IC18: the wfregion repair fed the model a blind ±12 around gcc's
   SYMPTOM line; the window now follows the brace depth to the unmatched
   opener (extend when near, relocate to the construct's seam when far).
+
+The side texts below are NEW synthetic C carrying those shapes (no
+corpus text is reproduced; the case ids stay as the provenance
+pointers).
 """
 
 from __future__ import annotations
@@ -32,10 +36,13 @@ from capybase.conflict_model import ConflictSide, ConflictUnit
 # IC17 — sbcr never concatenates two versions of one region
 # ---------------------------------------------------------------------------
 
-# ext/reflection/php_reflection.c:1:1#s0's sides, verbatim from the
-# flight's actual worktree (the 49-line block the harness's own rebase
-# materialized — NOT the dataset's 42-line marker_original, which never
-# cleared the 40-line split gate).
+# php-history-0024's split sub-unit #s0, reduced to synthetic C. The
+# flight's block was 49 lines of the harness's own rebase (NOT the
+# dataset's 42-line marker_original, which never cleared the 40-line
+# split gate). Kept here: CURRENT is the stale old version — its last
+# ``if (...) {`` and the loop around it never close inside the
+# fragment — and REPLAYED is its rewrite, the same skeleton one indent
+# deeper, closed, and running on past the block with the next statement.
 _PHP0024_S0_CURRENT = "\n".join((
     '\t\t\twhile (cur != NULL) {',
     '\t\t\t\tcount++;',
@@ -68,13 +75,14 @@ _PHP0024_S0_REPLAYED = "\n".join((
     '',
     '\t\t\t\tslot = next_slot(row);',
 ))
+_PHP0024_PATH = "lib/table/row_scan.c"
 
 
 def _unit(cur: str, rep: str, base: str = "", lang: str = "c") -> ConflictUnit:
     return ConflictUnit(
-        session_id="pin", step_index=1, path="ext/reflection/php_reflection.c",
+        session_id="pin", step_index=1, path=_PHP0024_PATH,
         language=lang, conflict_type="UU",
-        unit_id="ext/reflection/php_reflection.c:1:1#s0",
+        unit_id=_PHP0024_PATH + ":1:1#s0",
         unit_kind="text_marker_block",
         base=ConflictSide(label="BASE", text=base),
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
@@ -163,9 +171,11 @@ def test_ic17_replace_shaped_discriminates():
 # IC18 — the wfregion window follows the brace depth to the opener
 # ---------------------------------------------------------------------------
 
-# the flight's nesting shape, reduced: the stale copy's openers never
-# close in-fragment, the rewrite follows deeper-indented, the seam sits
-# where the closer belongs, and gcc's victim lands ~500 lines below
+# the flight's nesting shape, reduced to the same synthetic C: the stale
+# copy (below, the IC17 CURRENT side) never closes its openers
+# in-fragment, the rewrite follows deeper-indented and IS closed, the
+# seam sits where the closer belongs, and gcc's victim lands ~500 lines
+# below
 _NEST_HEAD = ["static void outer(void) {", "\tint x = 0;"]
 _NEST_OLD = [
     "\t\t\twhile (cur != NULL) {",
@@ -191,8 +201,8 @@ _NEST_NEW = [
     "\t\t\t\t}",
 ]
 _NEST_SEAM = [
-    "\t\t\tname = zval_try_get_string(method);",
-    "\t\t\tlcname = zend_string_tolower(name);",
+    "\t\t\tslot = next_slot(row);",
+    "\t\t\tflat = flatten_row(row);",
 ]
 
 
@@ -214,10 +224,10 @@ def test_ic18_far_opener_relocates_to_the_seam():
     ws, we, focus, opener, mode = _wf_repair_window(lines, "c", err_idx)
     assert mode == "seam"
     assert opener is not None and lines[opener].count("{") >= 1
-    assert "zend_lookup_class" in lines[opener]
+    assert "pick_next" in lines[opener]
     # the focus is the duplicated copy's start — the seam between the
     # stale copy's tail and the rewrite, where both missing closers go
-    assert "if (Z_TYPE_P" in lines[focus]
+    assert "while (cur" in lines[focus]
     assert focus < err_idx - 100  # nowhere near the symptom
 
 

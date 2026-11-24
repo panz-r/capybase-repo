@@ -669,16 +669,17 @@ def test_the_role_matrix_the_critique_table():
 def test_typed_seed_and_queue_roundtrip(repo):
     from capybase.investigation import (
         ROLE_CONSTRUCTOR_INIT, _unit_seed)
-    # the 0039 replayed shape: the constructor declaration seeds the
-    # TYPE (the old extractor returned '' — every line ended in ';')
+    # the 0039 replayed shape (in synthetic text): the constructor
+    # declaration seeds the TYPE (the old extractor returned '' — every
+    # line ended in ';')
     u = _Unit(id="u39", path="src/optimizer/topn.cpp",
               replayed=_Side(
-                  "NotNullExpressionAnalyzer nullability(context);\n"
-                  "params.can_be_null = !nullability.IsNotNull(x);\n"))
+                  "SampleWindow sampler(patterns);\n"
+                  "window.can_grow = !bounds.ClampTo(widget);\n"))
     seed = _unit_seed(u)
     assert seed is not None
     assert (seed.spelling, seed.syntactic_role) == (
-        "NotNullExpressionAnalyzer", ROLE_CONSTRUCTOR_INIT)
+        "SampleWindow", ROLE_CONSTRUCTOR_INIT)
     assert seed.source == "unit_replayed"
     # the 0039 for-loop block: keywords reject on BOTH sides -> decline
     u2 = _Unit(id="u39b", path="src/optimizer/topn.cpp",
@@ -687,7 +688,7 @@ def test_typed_seed_and_queue_roundtrip(repo):
     assert _unit_seed(u2) is None
     # the queue carries the type: role + related unresolved ride
     inv = CentralInvestigator(str(repo), None)
-    inv.offer_seed("src/x.cpp", "MatchMode", source="patch_map_residual",
+    inv.offer_seed("src/x.cpp", "JoinStage", source="patch_map_residual",
                    note="target_diverged", role="qualified_reference",
                    related_unresolved="target_diverged")
     entry = inv._queued_seed_entry("src/x.cpp")
@@ -965,21 +966,22 @@ def test_member_access_anchor_asks_acquisition_not_no_seed(repo):
 
 
 def test_qualified_reference_presearch_is_deterministic(repo):
-    """`MatchMode::BUILD_PARSE_RESULT`: the qualifier's definition is
-    searched BEFORE any ask — found deterministically, zero
-    SystemOne questions on the acquisition path."""
-    (repo / "src" / "match_mode.hpp").write_text(
-        "enum class MatchMode {\n"
-        "  BUILD_PARSE_RESULT,\n"
-        "  LAZY,\n"
+    """`JoinStage::EMIT_MATCH_ROWS` (the exhibit's shape, in synthetic
+    text): the qualifier's definition is searched BEFORE any ask —
+    found deterministically, zero SystemOne questions on the
+    acquisition path."""
+    (repo / "src" / "join_stage.hpp").write_text(
+        "enum class JoinStage {\n"
+        "  EMIT_MATCH_ROWS,\n"
+        "  EAGER,\n"
         "};\n", encoding="utf-8")
     t = PickMoved()   # would answer anything; must never be asked
     inv = CentralInvestigator(str(repo), _client(t))
     u = _Unit(id="uq", path="src/peg/parser.cpp",
-              replayed=_Side("MatchMode::BUILD_PARSE_RESULT,\n"))
+              replayed=_Side("JoinStage::EMIT_MATCH_ROWS,\n"))
     brief = inv.brief_for(u)
     assert t.questions == [], [q for q in t.questions]
-    assert "match_mode.hpp" in brief or brief == "" or "MatchMode" in brief
+    assert "join_stage.hpp" in brief or brief == "" or "JoinStage" in brief
 
 
 def test_vendored_candidates_are_marked_and_ordered_last():
@@ -1022,12 +1024,12 @@ def test_review_fix_return_statement_is_not_a_definition(tmp_path):
     d = tmp_path
     (d / "a.cpp").write_text(
         "int compute() {\n  return Transform;\n}\n"
-        "bool heap_based_parser = false;\n")
+        "bool lazy_layout = false;\n")
     hits = SearchExpander(d).expand(STRATEGY_MOVED_TO_OBJECT,
                                     "Transform").hits
     assert hits == []                       # the return line is gone
     hits2 = SearchExpander(d).expand(STRATEGY_MOVED_TO_OBJECT,
-                                     "heap_based_parser").hits
+                                     "lazy_layout").hits
     assert [h.anchor.line for h in hits2] == [4]
 
 
@@ -1071,19 +1073,19 @@ def test_qualified_reference_member_absent_asks_the_screen(repo):
     follow-up): the qualifier's declaration exists but the referenced
     member is ABSENT — evolution is possible, the declaration sites
     become the screen's candidates (a real question, asked)."""
-    (repo / "src" / "match_mode.hpp").write_text(
-        "enum class MatchMode {\n"
-        "  LAZY,\n"
+    (repo / "src" / "join_stage.hpp").write_text(
+        "enum class JoinStage {\n"
+        "  EAGER,\n"
         "};\n", encoding="utf-8")
     t = PickMoved()
     inv = CentralInvestigator(str(repo), _client(t))
     u = _Unit(id="uq2", path="src/peg/parser.cpp",
-              replayed=_Side("MatchMode::BUILD_PARSE_RESULT,\n"))
+              replayed=_Side("JoinStage::EMIT_MATCH_ROWS,\n"))
     inv.brief_for(u)
     assert t.questions, "the screen never asked"
     q1 = t.questions[0]["questions"]["q"]
     assert "evolved form" in q1["instructions"]
-    assert any("match_mode.hpp" in o for o in q1["criteria"])
+    assert any("join_stage.hpp" in o for o in q1["criteria"])
 
 
 # --- S30-245: THE QUERY-QUALITY FIXES -------------------------------------------
@@ -1172,7 +1174,7 @@ def test_s31_2_crate_name_and_long_paths_seed_the_item():
     from capybase.investigation import classify_line
     M = [
         ("std::string name;", ("string", "std::string")),
-        ("std::vec::AlignedVec", ("AlignedVec", "std::vec::AlignedVec")),
+        ("std::grid::FrameSlots", ("FrameSlots", "std::grid::FrameSlots")),
         ("absl::strings::StrCat(a),", ("StrCat", "absl::strings::StrCat")),
         ("protobuf::io::ZeroCopyInputStream *in;",
          ("ZeroCopyInputStream", "protobuf::io::ZeroCopyInputStream")),
@@ -1181,7 +1183,7 @@ def test_s31_2_crate_name_and_long_paths_seed_the_item():
         ("std::map<std::string, int> m;",
          ("map", "std::map<std::string, int>")),
         # the local two-segment reading is UNCHANGED
-        ("MatchMode::BUILD_PARSE_RESULT,", ("MatchMode", "BUILD_PARSE_RESULT")),
+        ("JoinStage::EMIT_MATCH_ROWS,", ("JoinStage", "EMIT_MATCH_ROWS")),
     ]
     for line, want in M:
         r = classify_line(line)
@@ -1324,9 +1326,9 @@ def test_s31_5_generic_seeds_down_weighted():
     # specific beats earlier generic (same side)
     u = _Unit(id="g1", path="a.cpp", replayed=_Side(
         "  x = options.size();\n"
-        "  y = transformer.parse_mode;\n"))
+        "  y = renderer.sort_mode;\n"))
     seed = _unit_seed(u)
-    assert seed.spelling == "parse_mode"
+    assert seed.spelling == "sort_mode"
 
     # all-generic side: the FIRST generic seeds (the honest fallback)
     u2 = _Unit(id="g2", path="a.cpp", replayed=_Side(
@@ -1337,8 +1339,8 @@ def test_s31_5_generic_seeds_down_weighted():
     # a specific CURRENT-side seed beats a generic replayed seed
     u3 = _Unit(id="g3", path="a.cpp",
                replayed=_Side("  x = options.size();\n"),
-               current=_Side("  use(transformer.heap_based_parser);\n"))
-    assert _unit_seed(u3).spelling == "heap_based_parser"
+               current=_Side("  use(renderer.lazy_layout);\n"))
+    assert _unit_seed(u3).spelling == "lazy_layout"
 
 
 def test_rr_f09_symbol_scoped_wiring(repo, monkeypatch):
@@ -1560,8 +1562,8 @@ def test_rr23_06_receiver_survives_later_shadow_tokens():
             ("is_ready = session.active and active_status", "session"),
             ("if (connection.timeout_ms < default_timeout_ms) {",
              "connection"),
-            ("x = transformer.options.heap_based_parser",
-             "transformer.options"),
+            ("x = renderer.backend.lazy_layout",
+             "renderer.backend"),
             ("cfg.enabled = sanitize(cfg.enabled)", "cfg"),
     ]:
         seed = classify_line(line)

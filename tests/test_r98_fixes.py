@@ -42,7 +42,7 @@ def test_r98a_impl_files_get_the_caller_note():
     orch = Orchestrator.__new__(Orchestrator)
     orch.git = _GitStub(
         "src/planner/binder/expression/bind_window_expression.cpp:237:"
-        " auto b = BindWindow(binder, expr);\n")
+        " auto bound = BindWindow(b, e);\n")
     unit = _mk_cpp_unit()
     orch._stash_header_caller_note(unit.path, unit)
     note = unit.structural_metadata.get("header_caller_note")

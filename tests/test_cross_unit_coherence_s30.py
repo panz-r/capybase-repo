@@ -213,17 +213,17 @@ def test_rung_swaps_the_caller_to_the_arity_matching_side(tmp_path):
 
 
 def test_rung_falls_back_to_a_seeded_model_reresolve(tmp_path):
-    ok_cand = _cand("u:0", "        exec_insert(pk, stmt, db)\n")
+    ok_cand = _cand("u:0", "        write_chunk(tag, body, link)\n")
     outcome = SimpleNamespace(accepted=ok_cand,
                               validation=SimpleNamespace(passed=True))
     orch, calls = _rung_orch(tmp_path, resolve_outcome=outcome)
     # BOTH caller sides call with 2 args — no deterministic match exists.
     caller = _unit("u:0", (4, 8),
-                   "        exec_insert(a, db).await\n",
-                   "        exec_insert(b, db)\n")
+                   "        write_chunk(a, link).await\n",
+                   "        write_chunk(b, link)\n")
     sig = _unit("u:1", (12, 19), "x\n", "y\n")
     accepted = [
-        (caller, _cand("u:0", "        exec_insert(a, db).await\n")),
+        (caller, _cand("u:0", "        write_chunk(a, link).await\n")),
         (sig, _cand("u:1", _SIG3)),
     ]
     buf = _compose(_WT, accepted)
@@ -239,7 +239,7 @@ def test_rung_falls_back_to_a_seeded_model_reresolve(tmp_path):
     orch._phase2_model_used = False
     calls["resolve"].clear()
     accepted2 = [
-        (caller, _cand("u:0", "        exec_insert(a, db).await\n")),
+        (caller, _cand("u:0", "        write_chunk(a, link).await\n")),
         (sig, _cand("u:1", _SIG3)),
     ]
     buf2 = _compose(_WT, accepted2) + "\n// changed\n"
@@ -252,7 +252,7 @@ def test_rung_declines_on_a_coherent_composition(tmp_path):
     caller = _unit("u:0", (4, 8), "a\n", "b\n")
     sig = _unit("u:1", (12, 19), "x\n", "y\n")
     accepted = [
-        (caller, _cand("u:0", "        exec_insert(pk, s, db)\n")),
+        (caller, _cand("u:0", "        write_chunk(tag, p, link)\n")),
         (sig, _cand("u:1", _SIG3)),
     ]
     buf = _compose(_WT, accepted)

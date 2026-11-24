@@ -116,10 +116,10 @@ def test_multiline_group_vs_singleline_dedup():
     whitespace collapse + item sort."""
     text = (
         "pub use crate::{\n"
-        "    error::*, ActiveModelTrait, ColumnTrait,\n"
+        "    brew::*, KegTrait, MashTrait,\n"
         "};\n"
         "fn f() {}\n"
-        "pub use crate::{ ColumnTrait, error::*, ActiveModelTrait };\n"
+        "pub use crate::{ MashTrait, brew::*, KegTrait };\n"
     )
     out = _dedup_rust_use_statements(text)
     assert out is not None
@@ -128,17 +128,17 @@ def test_multiline_group_vs_singleline_dedup():
 
 
 def test_cfg_gated_groups_do_not_collide():
-    """The sea-orm-0021 oracle shape: two ``pub use crate::{...}`` groups
-    distinguished ONLY by #[cfg(feature)] — different bindings, both must
-    survive."""
+    """Layout taken from the sea-orm-0021 prelude, under synthetic names:
+    two ``pub use crate::{...}`` groups, one behind #[cfg(feature)] and
+    one not — different bindings, both must survive."""
     text = (
-        "#[cfg(feature = \"macros\")]\n"
+        "#[cfg(feature = \"derive\")]\n"
         "pub use crate::{\n"
-        "    DeriveActiveModel, DeriveColumn,\n"
+        "    DeriveKeg, DeriveHop,\n"
         "};\n"
         "\n"
         "pub use crate::{\n"
-        "    error::*, ActiveModelTrait, ColumnTrait,\n"
+        "    brew::*, KegTrait, MashTrait,\n"
         "};\n"
     )
     assert _dedup_rust_use_statements(text) is None
@@ -209,30 +209,30 @@ def test_subset_group_absorbed_by_larger_union():
     (every name it binds is bound by the larger); rustc would reject both
     as 'defined multiple times'."""
     text = (
-        "#[cfg(feature = \"macros\")]\n"
+        "#[cfg(feature = \"derive\")]\n"
         "pub use crate::{\n"
-        "    DeriveActiveModel, DeriveColumn, DeriveEntity,\n"
+        "    DeriveBatch, DeriveKeg, DeriveRecipe,\n"
         "};\n"
         "\n"
-        "#[cfg(feature = \"macros\")]\n"
-        "pub use crate::{ DeriveActiveModel, DeriveColumn };\n"
+        "#[cfg(feature = \"derive\")]\n"
+        "pub use crate::{ DeriveKeg, DeriveBatch };\n"
     )
     out = _dedup_rust_use_statements(text)
     assert out is not None
     assert out.count("pub use crate::{") == 1
-    assert out.count("DeriveActiveModel") == 1
+    assert out.count("DeriveBatch") == 1
 
 
 def test_superset_absorbs_earlier_subset():
     """The mirror direction: the smaller group comes FIRST, the union
     second. The earlier subset is absorbed (dropped retroactively)."""
     text = (
-        "#[cfg(feature = \"macros\")]\n"
-        "pub use crate::{ DeriveActiveModel };\n"
+        "#[cfg(feature = \"derive\")]\n"
+        "pub use crate::{ DeriveTun };\n"
         "\n"
-        "#[cfg(feature = \"macros\")]\n"
+        "#[cfg(feature = \"derive\")]\n"
         "pub use crate::{\n"
-        "    DeriveActiveModel, DeriveColumn, DeriveEntity,\n"
+        "    DeriveKeg, DeriveRecipe, DeriveTun,\n"
         "};\n"
     )
     out = _dedup_rust_use_statements(text)

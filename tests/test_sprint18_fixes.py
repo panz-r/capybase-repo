@@ -191,11 +191,45 @@ def test_loop_continues_after_escalation():
 # Fix 4: multi-symbol duplicate-definition enrichment
 # ---------------------------------------------------------------------------
 
-# A file where three ``get_*_float_prefix`` overload families are defined
-# OUTSIDE the conflict region. gcc stops at the FIRST overload conflict, but
-# the candidate re-defines the whole family — without multi-symbol enrichment
-# the model fixes one duplicate per CEGIS iteration and the header cap (1
-# retry) is exhausted before the rest are addressed.
+# A file where three ``*_scale_for`` overload families (a ``short`` and a
+# ``long`` overload each) are defined OUTSIDE the conflict region. gcc stops
+# at the FIRST overload conflict, but the candidate re-defines the whole
+# family — without multi-symbol enrichment the model fixes one duplicate per
+# CEGIS iteration and the header cap (1 retry) is exhausted before the rest
+# are addressed.
+_SCALE_FAMILY_FILE = """\
+// thousands of unrelated lines stand above this point
+  static inline GridScale pixel_scale_for(short /*unused*/)
+  {
+      return GridScale::quarter;
+  }
+
+  static inline GridScale pixel_scale_for(long /*unused*/)
+  {
+      return GridScale::half;
+  }
+
+  static inline GridScale tile_scale_for(short /*unused*/)
+  {
+      return GridScale::half;
+  }
+
+  static inline GridScale tile_scale_for(long /*unused*/)
+  {
+      return GridScale::whole;
+  }
+
+  static inline GridScale font_scale_for(short /*unused*/)
+  {
+      return GridScale::quarter;
+  }
+
+  static inline GridScale font_scale_for(long /*unused*/)
+  {
+      return GridScale::whole;
+  }
+// thousands of unrelated lines follow
+"""
 
 
 def test_dup_def_modify_delete_recommends_accept_deletion():

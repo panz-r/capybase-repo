@@ -73,9 +73,9 @@ def test_no_use_site_returns_none():
 
 def test_malformed_decl_returns_none():
     assert inject_local_declaration(
-        "int main(){\n  tokenizer.x();\n}\n", "", "tokenizer") is None
+        "int main(){\n  codec.x();\n}\n", "", "codec") is None
     assert inject_local_declaration(
-        "int main(){\n  tokenizer.x();\n}\n", "a\nb", "tokenizer") is None
+        "int main(){\n  codec.x();\n}\n", "a\nb", "codec") is None
 
 
 # ---------------------------------------------------------------------------
@@ -100,13 +100,13 @@ SIDES = {
 }
 
 
-def _failures(msg="src/p.cpp:2:3: error: 'tokenizer' was not declared in this scope"):
+def _failures(msg="src/p.cpp:2:3: error: 'codec' was not declared in this scope"):
     return [SimpleNamespace(message=msg)]
 
 
 def _accepted():
     cand = SimpleNamespace(
-        resolved_text="int main(){\n  tokenizer.TokenizeInput();\n}\n",
+        resolved_text="int main(){\n  codec.DecodeFrames();\n}\n",
         candidate_id="src/p.cpp:1:0:llm")
     return [(_unit(), cand)]
 
@@ -141,7 +141,7 @@ def test_not_declared_class_skips_line_replace_under_flag(monkeypatch):
     orch = _orch(flag=True, sides=SIDES)
     monkeypatch.setattr(
         orch_mod, "_resolved_buffer",
-        lambda original, accepted: "int main(){\n  tokenizer.TokenizeInput();\n}\n")
+        lambda original, accepted: "int main(){\n  codec.DecodeFrames();\n}\n")
     orch._try_symbol_injection_repair(
         "src/p.cpp", "orig", _accepted(), _failures(), 0)
     kinds = [p.get("kind") for e, p in orch.journal.events
@@ -157,13 +157,13 @@ def test_not_declared_class_skips_line_replace_under_flag(monkeypatch):
 def test_hoist_moves_decl_above_use():
     from capybase.verification import hoist_local_declaration
     buf = ("int main(){\n"
-           "  tokenizer.TokenizeInput();\n"
-           "  Tokenizer tokenizer(behavior);\n"
+           "  codec.DecodeFrames();\n"
+           "  SampleCodec codec(frame_opts);\n"
            "}\n")
-    out = hoist_local_declaration(buf, "tokenizer")
+    out = hoist_local_declaration(buf, "codec")
     lines = out.splitlines()
-    decl_i = next(i for i, l in enumerate(lines) if "Tokenizer tokenizer" in l)
-    use_i = next(i for i, l in enumerate(lines) if "TokenizeInput" in l)
+    decl_i = next(i for i, l in enumerate(lines) if "SampleCodec codec" in l)
+    use_i = next(i for i, l in enumerate(lines) if "DecodeFrames" in l)
     assert decl_i < use_i
     assert len(lines) == 4  # a move: line count unchanged
 
@@ -171,10 +171,10 @@ def test_hoist_moves_decl_above_use():
 def test_hoist_declines_when_ordered_or_absent():
     from capybase.verification import hoist_local_declaration
     ordered = ("int main(){\n"
-               "  Tokenizer tokenizer(behavior);\n"
-               "  tokenizer.TokenizeInput();\n}\n")
-    assert hoist_local_declaration(ordered, "tokenizer") is None
-    assert hoist_local_declaration("int main(){\n}\n", "tokenizer") is None
+               "  SampleCodec codec(frame_opts);\n"
+               "  codec.DecodeFrames();\n}\n")
+    assert hoist_local_declaration(ordered, "codec") is None
+    assert hoist_local_declaration("int main(){\n}\n", "codec") is None
 
 
 # ---------------------------------------------------------------------------
@@ -183,43 +183,43 @@ def test_hoist_declines_when_ordered_or_absent():
 
 def test_block_insert_moves_the_whole_block():
     from capybase.verification import inject_local_block
-    buf = "int main(){\n  state.Match();\n}\n"
-    block = ["auto tokens = lex();",
-             "MatchState state(tokens, suggestions);"]
-    out = inject_local_block(buf, block, "state")
+    buf = "int main(){\n  cursor.Advance();\n}\n"
+    block = ["auto frames = read_frames();",
+             "FrameCursor cursor(frames, channels);"]
+    out = inject_local_block(buf, block, "cursor")
     lines = out.splitlines()
-    assert lines[1].strip() == "auto tokens = lex();"
-    assert lines[2].strip() == "MatchState state(tokens, suggestions);"
-    assert lines[3].strip() == "state.Match();"
+    assert lines[1].strip() == "auto frames = read_frames();"
+    assert lines[2].strip() == "FrameCursor cursor(frames, channels);"
+    assert lines[3].strip() == "cursor.Advance();"
 
 
 def test_block_already_present_dedupes():
     from capybase.verification import inject_local_block
-    block = ["auto tokens = lex();",
-             "MatchState state(tokens, suggestions);"]
-    buf = "int main(){\n" + "\n".join(block) + "\n  state.Match();\n}\n"
-    assert inject_local_block(buf, block, "state") is None
+    block = ["auto frames = read_frames();",
+             "FrameCursor cursor(frames, channels);"]
+    buf = "int main(){\n" + "\n".join(block) + "\n  cursor.Advance();\n}\n"
+    assert inject_local_block(buf, block, "cursor") is None
 
 
 def test_expand_block_collects_referenced_locals():
     from capybase.verification import expand_declaration_block
     side = ("int main(){\n"
-            "  auto tokens = TokenizeAll();\n"
-            "  auto suggestions = allocator.Make();\n"
-            "  MatchState state(tokens, suggestions);\n"
-            "  state.Match();\n"
+            "  auto frames = ReadAll();\n"
+            "  auto channels = arena.Make();\n"
+            "  FrameCursor cursor(frames, channels);\n"
+            "  cursor.Advance();\n"
             "}\n")
-    block = expand_declaration_block(side, "MatchState state(tokens, suggestions);", "state")
-    assert any("auto tokens" in ln for ln in block)
-    assert any("auto suggestions" in ln for ln in block)
+    block = expand_declaration_block(side, "FrameCursor cursor(frames, channels);", "cursor")
+    assert any("auto frames" in ln for ln in block)
+    assert any("auto channels" in ln for ln in block)
     assert len(block) <= 5
 
 
 def test_expand_block_bounded_and_terminates():
     from capybase.verification import expand_declaration_block
     side = "\n".join(f"auto v{i} = f(v{i-1});" for i in range(20))
-    side += "\nMatchState state(v19);\n"
-    block = expand_declaration_block(side, "MatchState state(v19);", "state")
+    side += "\nFrameCursor cursor(v19);\n"
+    block = expand_declaration_block(side, "FrameCursor cursor(v19);", "cursor")
     assert len(block) <= 5  # bounded despite the chain
 
 
@@ -247,33 +247,33 @@ def test_expand_window_reaches_the_member_block():
 
 
 def test_hoist_declines_cross_function():
-    """The pilot2 0126 read: `auto& cache` in an EARLIER function must
+    """The pilot2 0126 read: `auto& sink` in an EARLIER function must
     neither hoist (it would break the donor) nor read as 'ordered'."""
     from capybase.verification import hoist_local_declaration
     buf = ("int a(){\n"
-           "  auto &cache = GetCache();\n"
-           "  return cache.x;\n"
+           "  auto &sink = OpenSink();\n"
+           "  return sink.x;\n"
            "}\n"
            "\n"
            "int b(){\n"
-           "  cache.TokenizeInput();\n"
+           "  sink.DecodeFrames();\n"
            "  return 0;\n"
            "}\n")
     # the use is AFTER the decl in file order but in another function:
     # the hoist declines (not 'ordered' — the use's scope needs its own)
-    assert hoist_local_declaration(buf, "cache") is None
+    assert hoist_local_declaration(buf, "sink") is None
 
 
 def test_hoist_fires_same_function_only():
     from capybase.verification import hoist_local_declaration
     buf = ("int b(){\n"
-           "  cache.TokenizeInput();\n"
-           "  auto &cache = GetCache();\n"
-           "  return cache.x;\n"
+           "  sink.DecodeFrames();\n"
+           "  auto &sink = OpenSink();\n"
+           "  return sink.x;\n"
            "}\n")
-    out = hoist_local_declaration(buf, "cache")
+    out = hoist_local_declaration(buf, "sink")
     assert out is not None
-    assert out.splitlines()[1].strip() == "auto &cache = GetCache();"
+    assert out.splitlines()[1].strip() == "auto &sink = OpenSink();"
 
 
 def test_same_function_boundary_detection():
@@ -289,15 +289,15 @@ def test_same_function_boundary_detection():
 # ---------------------------------------------------------------------------
 
 def test_decl_shape_rejects_suffix_collisions():
-    """pilot4 0126: `local_cache = make_uniq<ParserCache>();` matched as
-    a declaration of `cache` (the type token absorbed the `local_`
-    prefix), giving the guard a false _existing."""
+    """pilot4 0126: `staging_sink = new_unique<SinkStore>();` matched
+    as a declaration of `sink` (the type token absorbed the
+    `staging_` prefix), giving the guard a false _existing."""
     from capybase.verification import _declaration_line_idx
-    lines = ["\tlocal_cache = make_uniq<ParserCache>();",
-             "\tParserCache cache;",
-             "\tauto &cache = GetCache();"]
-    assert _declaration_line_idx(lines, "cache") == 1
-    assert _declaration_line_idx(lines[:1], "cache") is None
+    lines = ["\tstaging_sink = new_unique<SinkStore>();",
+             "\tSinkStore sink;",
+             "\tauto &sink = OpenSink();"]
+    assert _declaration_line_idx(lines, "sink") == 1
+    assert _declaration_line_idx(lines[:1], "sink") is None
 
 
 def test_same_function_namespace_aware():
@@ -305,12 +305,12 @@ def test_same_function_namespace_aware():
     depth never returns to 0, so the s27 depth-0 test called ANY two
     lines same-function (line 34 vs 375) and the guard skipped."""
     from capybase.verification import _same_function
-    ns = ["namespace duckdb {",
+    ns = ["namespace uplink {",
           "void a() {",
-          "  auto &cache = GetCache();",
+          "  auto &sink = OpenSink();",
           "}",
           "void b() {",
-          "  cache.GetTokenizer();",
+          "  sink.GetCodec();",
           "}",
           "}"]
     assert _same_function(ns, 2, 5) is False   # different functions
@@ -324,9 +324,9 @@ def test_same_function_block_visibility():
     from capybase.verification import _same_function
     src = ["void f() {",
            "  if (x) {",
-           "    Tokenizer t(a, b);",
+           "    SampleCodec c(a, b);",
            "  }",
-           "  t.use();",
+           "  c.use();",
            "}"]
     assert _same_function(src, 2, 4) is False  # block closed in between
     assert _same_function(src, 1, 4) is True   # function-level: visible
@@ -334,43 +334,43 @@ def test_same_function_block_visibility():
 
 def test_hint_anchors_at_the_failing_use():
     """pilot4 0126: first-use anchoring put the insert in the DONOR
-    function (its own `cache` reference at line 43); the failing use
+    function (its own `sink` reference at line 43); the failing use
     sat at 375. The hint pins the insert to the failing scope."""
     buf = ("void donor() {\n"
-           "  auto &cache = GetCache();\n"
-           "  cache.GetMatcher();\n"
+           "  auto &sink = OpenSink();\n"
+           "  sink.Drain();\n"
            "}\n"
            "void failing() {\n"
-           "  cache.GetTokenizer();\n"
+           "  sink.GetCodec();\n"
            "}\n")
     out = inject_local_declaration(
-        buf, "ParserCache cache;", "cache", use_idx_hint=5)
+        buf, "SinkStore sink;", "sink", use_idx_hint=5)
     lines = out.splitlines()
-    assert lines[5].strip() == "ParserCache cache;"
-    assert lines[6].strip().startswith("cache.GetTokenizer")
+    assert lines[5].strip() == "SinkStore sink;"
+    assert lines[6].strip().startswith("sink.GetCodec")
 
 
 def test_hint_ignored_when_line_lacks_the_symbol():
-    buf = "int main() {\n  tokenizer.x();\n}\n"
+    buf = "int main() {\n  codec.x();\n}\n"
     out = inject_local_declaration(
-        buf, "Tokenizer t(a);", "tokenizer", use_idx_hint=0)
+        buf, "SampleCodec c(a);", "codec", use_idx_hint=0)
     assert out is not None
-    assert out.splitlines()[1].startswith("Tokenizer")
+    assert out.splitlines()[1].startswith("SampleCodec")
 
 
 def test_block_insert_hint_anchors_at_the_failing_use():
     from capybase.verification import inject_local_block
     buf = ("void donor() {\n"
-           "  auto &cache = GetCache();\n"
+           "  auto &sink = OpenSink();\n"
            "}\n"
            "void failing() {\n"
-           "  cache.x();\n"
+           "  sink.x();\n"
            "}\n")
     out = inject_local_block(
-        buf, ["ParserCache cache;", "Helper helper;"], "cache",
+        buf, ["SinkStore sink;", "Helper helper;"], "sink",
         use_idx_hint=4)
     lines = out.splitlines()
-    assert lines[4].startswith("ParserCache cache;")
+    assert lines[4].startswith("SinkStore sink;")
     assert lines[5].strip() == "Helper helper;"
 
 
@@ -408,7 +408,7 @@ def test_verbatim_use_keeps_the_declaration_class(monkeypatch):
     orch = _orch(flag=True, sides=SIDES)
     monkeypatch.setattr(
         orch_mod, "_resolved_buffer",
-        lambda original, accepted: "int main(){\n  tokenizer.TokenizeInput();\n}\n")
+        lambda original, accepted: "int main(){\n  codec.DecodeFrames();\n}\n")
     orch._try_symbol_injection_repair(
         "src/p.cpp", "orig", _accepted(), _failures(), 0)
     kinds = [p.get("kind") for e, p in orch.journal.events
@@ -461,14 +461,14 @@ def test_expand_keeps_the_anchor_and_stays_contiguous():
     declaration. A same-text local in a donor function (line 3 here)
     must also stay OUT (contiguity)."""
     from capybase.verification import expand_declaration_block
-    decl = ("MatchState state(tokens, suggestions, parse_allocator, "
-            "max_token_index);")
-    block = expand_declaration_block(SIDE_0127, decl, "state")
+    decl = ("FrameCursor cursor(frames, channels, scratch_pool, "
+            "frame_budget);")
+    block = expand_declaration_block(SIDE_0127, decl, "cursor")
     # side order: referenced locals first, the anchor LAST (its ctor
     # arguments need the locals declared first) — raw, tab-prefixed.
     assert block[-1].strip() == decl
     assert block[-1].startswith("\t")
-    assert any("max_token_index = 0" in b for b in block)
+    assert any("frame_budget = 0" in b for b in block)
     assert len(block) == 5                     # contiguous 199..203 shape
     assert all("donor" not in b for b in block)
 
@@ -479,33 +479,33 @@ def test_transplant_not_blocked_by_donor_generic_local():
     — so the whole transplant returned None and the rung fell through
     to derived prototypes. v3.5 keys on the anchor, scope-aware."""
     from capybase.verification import expand_declaration_block, inject_local_block
-    decl = ("MatchState state(tokens, suggestions, parse_allocator, "
-            "max_token_index);")
-    block = expand_declaration_block(SIDE_0127, decl, "state")
+    decl = ("FrameCursor cursor(frames, channels, scratch_pool, "
+            "frame_budget);")
+    block = expand_declaration_block(SIDE_0127, decl, "cursor")
     out = inject_local_block(
-        BUFFER_0127, block, "state", use_idx_hint=10)
+        BUFFER_0127, block, "cursor", use_idx_hint=10)
     assert out is not None
     nl = out.splitlines()
     # the 5-line block sits before the failing use (0-based 10):
     # four locals then the anchor, then the use line
     assert nl[14].strip() == decl
-    assert nl[15].strip().startswith("AutoCompleteTokenizerBehavior")
+    assert nl[15].strip().startswith("UplinkFrameLayout")
     # the donor copies remain; the transplant added the missing pair
-    assert sum(1 for ln in nl if "vector<MatcherToken> tokens;" in ln) == 2
-    assert sum(1 for ln in nl if ln.strip().startswith("MatchState state(")) == 1
+    assert sum(1 for ln in nl if "FrameBatch frames;" in ln) == 2
+    assert sum(1 for ln in nl if ln.strip().startswith("FrameCursor cursor(")) == 1
 
 
 def test_transplant_blocked_by_same_scope_anchor():
     """The complementary pin: when the use's OWN scope already declares
     the symbol, the transplant must still decline (no duplicates)."""
     from capybase.verification import expand_declaration_block, inject_local_block
-    decl = ("MatchState state(tokens, suggestions, parse_allocator, "
-            "max_token_index);")
-    block = expand_declaration_block(SIDE_0127, decl, "state")
+    decl = ("FrameCursor cursor(frames, channels, scratch_pool, "
+            "frame_budget);")
+    block = expand_declaration_block(SIDE_0127, decl, "cursor")
     buf = BUFFER_0127.replace(
-        "\tvector<UnicodeSpace> unicode_spaces;",
-        "\tvector<UnicodeSpace> unicode_spaces;\n\t" + decl)
-    assert inject_local_block(buf, block, "state", use_idx_hint=11) is None
+        "\tPaddingStack padding_gaps;",
+        "\tPaddingStack padding_gaps;\n\t" + decl)
+    assert inject_local_block(buf, block, "cursor", use_idx_hint=11) is None
 
 
 def test_single_line_dedup_scope_aware():
@@ -513,22 +513,22 @@ def test_single_line_dedup_scope_aware():
     flaw: an identical line in a DONOR function returned None (the
     insert never happened). Only a same-scope copy declines now."""
     buf = ("void donor() {\n"
-           "  ParserCache cache;\n"
-           "  cache.warm();\n"
+           "  SinkStore sink;\n"
+           "  sink.warm();\n"
            "}\n"
            "void failing() {\n"
-           "  cache.GetTokenizer();\n"
+           "  sink.GetCodec();\n"
            "}\n")
-    out = inject_local_declaration(buf, "ParserCache cache;", "cache",
+    out = inject_local_declaration(buf, "SinkStore sink;", "sink",
                                    use_idx_hint=5)
     assert out is not None
-    assert out.splitlines()[5].strip() == "ParserCache cache;"
+    assert out.splitlines()[5].strip() == "SinkStore sink;"
     same_scope = ("void failing() {\n"
-                  "  ParserCache cache;\n"
-                  "  cache.GetTokenizer();\n"
+                  "  SinkStore sink;\n"
+                  "  sink.GetCodec();\n"
                   "}\n")
     assert inject_local_declaration(
-        same_scope, "ParserCache cache;", "cache", use_idx_hint=2) is None
+        same_scope, "SinkStore sink;", "sink", use_idx_hint=2) is None
 
 
 def test_rr9_42_donor_declaration_does_not_capture_the_hoist():
@@ -576,7 +576,7 @@ def test_rr13_08_keyword_exclusion_and_directional_visibility():
     assert out is not None and out.index("int sym") < out.index("use(sym)")
     # the block-visibility law stands (pinned above, re-frozen here)
     from capybase.verification import _same_function
-    src = ["void f() {", "  if (x) {", "    Tokenizer t(a, b);",
-           "  }", "  t.use();", "}"]
+    src = ["void f() {", "  if (x) {", "    SampleCodec c(a, b);",
+           "  }", "  c.use();", "}"]
     assert _same_function(src, 2, 4) is False
     assert _same_function(src, 1, 4) is True

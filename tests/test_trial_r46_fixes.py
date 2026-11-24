@@ -5,15 +5,19 @@ landed; the flight artifacts (/var/tmp/m15abc/flightsR46) are the
 fixtures' provenance:
 
 - IC20 (php-history-0051, the ESCALATE): git auto-merged the
-  zend_string refactor's DEFINITIONS to the new signatures while the
+  signature refactor's DEFINITIONS to the new parameter types while the
   conflicted DECLARATION region resolved (deterministic delete_side)
   to current's stale prototypes — the refactor split across its own
-  decl/def, gcc answering ``conflicting types for '_const_string'`` at
-  the definition. The blockdedup repair chased the wrong
+  decl/def, gcc answering ``conflicting types for`` the helper's name
+  at the definition. The blockdedup repair chased the wrong
   interpretation (deleted two live bodies) and the case escalated; the
   definition is the truth, so the repair rewrites the declaration from
   it — verified at the real stop: r0 fails with exactly that one
   error, the repaired buffer compiles rc=0.
+
+The fixture buffers below are NEW synthetic code that carries each
+flight's structural shape; no corpus text is reproduced (the case ids
+stay as the provenance pointers).
 """
 
 from __future__ import annotations
@@ -42,10 +46,11 @@ from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictU
 # IC20 — the decl/def signature coherence repair
 # ---------------------------------------------------------------------------
 
-# ext/reflection/php_reflection.c around 0051's block: the stale
-# declaration (current's old signature) above, the definition
-# (replayed's new signature, auto-merged as clean context) below —
-# verbatim shapes from the flight's composed r0.
+# 0051's block shape, in synthetic C: the stale declaration (current's
+# old signature) above, an unrelated prototype between, the definition
+# (replayed's new signature, auto-merged as clean context) below. The
+# refactor changed the FIRST parameter's TYPE while keeping its name —
+# the declaration still says ``const char *``, the definition ``const tag_t *``.
 _R46_0051_BUFFER = "\n".join((
     "/* record dump helpers */",
     "static int emit_entry(const char *tag, record *rec, out_buf *out);",
@@ -59,14 +64,14 @@ _R46_0051_BUFFER = "\n".join((
 "",
 ))
 # the flight's diagnostic pair, re-anchored to the reduced buffer's own
-# line numbers (the definition at line 6)
+# line numbers (the definition header at line 6, its name at column 12)
 _R46_0051_MSGS = (
-    "ext/reflection/php_reflection.c:6:13: error: conflicting types for "
-    "'_const_string'; have 'void(smart_str *, const zend_string *, zval *, "
-    "const char *)'; "
-    "line 5: function '_const_string' defined more than once in the same "
+    "lib/dump/entry_dump.c:6:12: error: conflicting types for "
+    "'emit_entry'; have 'int(const tag_t *, record *, out_buf *)'; "
+    "line 5: function 'emit_entry' defined more than once in the same "
     "scope (at lines 2, 5)"
 )
+_R46_0051_PATH = "lib/dump/entry_dump.c"
 
 
 def test_ic20_the_0051_shape_rewrites_the_stale_declaration():
@@ -436,36 +441,38 @@ def test_ic21b_the_flag_is_set_where_a_call_is_attempted():
 
 
 # ---------------------------------------------------------------------------
-# IC22 — parameter coherence (duckdb-0121's dropped uint32_t &alloc_size)
+# IC22 — parameter coherence (duckdb-0121's dropped by-reference
+# parameter)
 # ---------------------------------------------------------------------------
 
-# The 0121 shape verbatim: current's Update signature declares the
-# parameter; replayed's refactor dropped it; the body's uses live in
-# context past the block; the model's merge dropped it too and PASSED
-# unit validation.
+# The 0121 shape in synthetic C++: current's pack signature declares
+# the trailing by-reference parameter; replayed's refactor dropped it;
+# the body's uses live in context past the block; the model's merge
+# dropped it too and PASSED unit validation.
 _IC22_CURRENT = "\n".join((
     "static Value pack(Value *self, const Value &input,",
     "                  unsigned long &budget) {",
 ))
 _IC22_REPLAYED = "\n".join((
-    "static string_t *Update(string_t *mode, const string_t &key, idx_t &len) {",
+    "static Value pack(Value *self, const Value &input) {",
 ))
 _IC22_MERGED = _IC22_REPLAYED  # the model's drop
-_IC22_MSG = ("../../mode.cpp:173:25: error: 'alloc_size' was not declared "
+_IC22_MSG = ("../../codec.cpp:173:25: error: 'budget' was not declared "
              "in this scope")
 
 
 def _ic22_accepted():
     from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
     unit = ConflictUnit(
-        session_id="s", step_index=0, path="mode.cpp",
-        unit_id="mode.cpp:1:0", language="cpp",
-        base=ConflictSide(label="BASE", text="static string_t *Update(string_t *mode, const string_t &key, idx_t &len) {"),
+        session_id="s", step_index=0, path="codec.cpp",
+        unit_id="codec.cpp:1:0", language="cpp",
+        base=ConflictSide(label="BASE", text="static Value pack(Value *self, "
+                                             "const Value &input) {"),
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=_IC22_CURRENT),
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=_IC22_REPLAYED),
         original_worktree_text="x\n", marker_span=(0, 1), structural_metadata={})
     cand = CandidateResolution(
-        candidate_id="mode.cpp:1:0:m", unit_id=unit.unit_id,
+        candidate_id="codec.cpp:1:0:m", unit_id=unit.unit_id,
         model_name="m", resolved_text=_IC22_MERGED, prompt_version="p",
         provenance="plain_llm")
     return [(unit, cand)]
@@ -496,7 +503,7 @@ def test_ic22_controls_decline_the_wrong_shapes():
 
     # not the not-declared class
     assert _try_parameter_coherence_repair(
-        [_F("mode.cpp:9:1: error: expected ';'")], "x\n",
+        [_F("codec.cpp:9:1: error: expected ';'")], "x\n",
         _ic22_accepted(), 0) is None
     # symbol declared in BOTH sides' signatures — ambiguous, not ours
     both = _ic22_accepted()
@@ -513,13 +520,13 @@ def test_ic22_controls_decline_the_wrong_shapes():
         "current": u.current.model_copy(update={"text": _IC22_REPLAYED})}), c)
     assert _try_parameter_coherence_repair(
         [_F(_IC22_MSG)], "x\n", neither, 0) is None
-    # a bare call-site mention is not a declaration: `foo(alloc_size)`
+    # a bare call-site mention is not a declaration: `foo(budget)`
     # with no Type before it must not trip the rung
     callsite = _ic22_accepted()
     u, c = callsite[0]
     callsite[0] = (u.model_copy(update={
         "current": u.current.model_copy(update={
-            "text": "result = Update(mode, alloc_size, key, len);"})}), c)
+            "text": "result = pack(self, budget, input);"})}), c)
     assert _try_parameter_coherence_repair(
         [_F(_IC22_MSG)], "x\n", callsite, 0) is None
 

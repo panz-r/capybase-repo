@@ -184,8 +184,10 @@ def _era(vote):
 
 
 def test_r31_the_libuv_victim_falls_back_to_the_era_wholesale_take(tmp_path):
-    """THE VICTIM, real case data: the composed buffer keeps <0.5 of
-    BOTH sides; the era vote (current — the file-era machinery's own
+    """THE VICTIM, real case data (the units are the case's own; the two
+    fragmentary unit outputs are synthetic stand-ins): the composed
+    buffer keeps <0.5 of BOTH sides; the era vote (current — the
+    file-era machinery's own
     choice, which the portfolio's era decline also deferred to) names
     the fallback side. The wholesale construction lands on disk, the
     fallback event is journaled, and the scaffold floor stays silent

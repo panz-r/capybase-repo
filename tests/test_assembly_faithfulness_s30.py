@@ -6,7 +6,7 @@ WIDER than the diff3 refinement's tight hunks; the structural rules
 consume the refined sides and their refined-width output was spliced
 into the full marker_span — silently dropping the in-block common
 ground (the loop-header trio before one block, the decrRefCount pair
-beside another — the ``eleobj undeclared`` / missing-``}`` errors).
+beside another — the undeclared loop variable / missing-``}`` errors).
 The refinement now records its placement (the common-ground frame),
 and ``resolve_structurally`` re-embeds every refined-width output in
 that frame; no single contiguous placement means the refinement is

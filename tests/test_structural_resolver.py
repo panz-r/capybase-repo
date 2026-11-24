@@ -828,23 +828,21 @@ def test_lint_vs_refactor_handles_full_file_base():
     refactor side wins verbatim."""
     full_base = (
         "#pragma once\n"
-        "#include <vector>\n"
-        "void old_api(int* cursor) {\n"
-        "    assert(cursor != nullptr and cursor < limit);\n"
-        "    return *cursor;\n"
+        "#include <string>\n"
+        "bool admit(const std::string& who) {\n"
+        "    bool known = !who.empty() and who != banned;\n"
+        "    return known;\n"
         "}\n"
-        "void other() { return; }\n"
+        "bool deny() { return false; }\n"
     )
-    # Current full-file side: old_api's line linted (and → &&) — a
+    # Current full-file side: admit's line linted (and → &&) — a
     # REPLACE, the token substitution lint exists to certify
     cur_full = full_base.replace(" and ", " && ")
-    # Replayed full-file side: old_api refactored to the iterator API
+    # Replayed full-file side: admit reworked to consult the roster table
     rep_full = full_base.replace(
-        "    assert(cursor != nullptr and cursor < limit);\n"
-        "    return *cursor;\n",
-        "    auto result = *current;\n"
-        "    std::advance(current, 1);\n"
-        "    return result;\n")
+        "    bool known = !who.empty() and who != banned;\n"
+        "    return known;\n",
+        "    return roster.count(who) > 0;\n")
     from capybase.structural_resolver import _try_lint_vs_refactor
     result = _try_lint_vs_refactor(full_base, cur_full, rep_full, lang="cpp")
     assert result is not None, "should fire: current is lint of base content"
@@ -3441,18 +3439,18 @@ _RR55_01_CLASSES = [
     ("for-py", "for i in items:\n    use(i)\n",
      "for idx in items:\n    use(idx)\n",
      "for idx in items:\naudit()\n    use(i)\n", "python"),
-    ("for-c-init", "for (int i = 0; i < n; i++) {\n    use(i);\n}\n",
-     "for (int j = 0; j < n; j++) {\n    use(j);\n}\n",
-     "for (int j = 0; j < n; j++) {\n    audit();\n    use(i);\n}\n", "cpp"),
+    ("for-c-init", "for (int k = 0; k < count; k++) {\n    send(k);\n}\n",
+     "for (int idx = 0; idx < count; idx++) {\n    send(idx);\n}\n",
+     "for (int idx = 0; idx < count; idx++) {\n    audit();\n    send(k);\n}\n", "cpp"),
     ("for-c-range", "for (auto& p : pts) {\n    touch(p);\n}\n",
      "for (auto& pt : pts) {\n    touch(pt);\n}\n",
      "for (auto& pt : pts) {\n    audit();\n    touch(p);\n}\n", "cpp"),
-    ("with-as", "with open(p) as fh:\n    read(fh)\n",
-     "with open(p) as handle:\n    read(handle)\n",
-     "with open(p) as handle:\naudit()\n    read(fh)\n", "python"),
-    ("except-as", "try:\n    x()\nexcept ValueError as exc:\n    log(exc)\n",
-     "try:\n    x()\nexcept ValueError as err:\n    log(err)\n",
-     "try:\n    x()\nexcept ValueError as err:\naudit()\n    log(exc)\n",
+    ("with-as", "with open(name) as stream:\n    read(stream)\n",
+     "with open(name) as source:\n    read(source)\n",
+     "with open(name) as source:\naudit()\n    read(stream)\n", "python"),
+    ("except-as", "try:\n    load()\nexcept RuntimeError as fault:\n    report(fault)\n",
+     "try:\n    load()\nexcept RuntimeError as cause:\n    report(cause)\n",
+     "try:\n    load()\nexcept RuntimeError as cause:\naudit()\n    report(fault)\n",
      "python"),
     ("import-alias", "from util import helper\nuse(helper)\n",
      "from util import helper as assist\nuse(assist)\n",

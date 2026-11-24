@@ -73,14 +73,17 @@ def test_nested_brackets():
 # ---------------------------------------------------------------------------
 
 def test_wait3_replacement_found():
-    buffer = 'if ((pid = wait3(&stat, WNOHANG, (void**)0)) != 0) {\n'
-    parent = 'if ((pid = wait3(&statloc, WNOHANG, NULL)) != 0) {\n'
-    error = "t.c:1:22: error: passing argument 2 of 'wait3' from incompatible pointer type"
+    # the redis-0014 shape: a merged call line with corrupted arguments;
+    # the parent side holds the true counterpart of that line
+    buffer = 'while ((got = read_chunk(&from, chunk, (void **)0)) > 0) {\n'
+    parent = 'while ((got = read_chunk(&src, chunk, sizeof(chunk))) > 0) {\n'
+    error = ("t.c:1:40: error: passing argument 3 of 'read_chunk' from "
+             "incompatible pointer type")
     result = find_replacement_line(buffer, error, "c", parent)
     assert result is not None
     idx, repl = result
     assert idx == 0
-    assert "statloc" in repl and "NULL" in repl
+    assert "&src" in repl and "sizeof(chunk)" in repl
 
 
 def test_no_replacement_when_identical():
@@ -95,9 +98,9 @@ def test_no_replacement_when_identical():
 # ---------------------------------------------------------------------------
 
 def test_derive_prototype_from_definition():
-    definition = "static int cliSwitchProto(void) {"
+    definition = "static long drain_queue(void) {"
     proto = derive_prototype(definition)
-    assert proto == "static int cliSwitchProto(void);"
+    assert proto == "static long drain_queue(void);"
 
 
 def test_derive_no_brace_declines():
@@ -110,10 +113,10 @@ def test_derive_prototype_rejects_statement_headers():
     definition — the mechanical {→; transform produced a statement injected
     at file scope, itself a syntax error ('expected identifier or ( before
     if'). Control-flow headers must decline."""
-    assert derive_prototype(
-        "if ((pid = wait3(&statloc,WNOHANG,NULL)) != 0) {") is None
-    assert derive_prototype("while (wait3(&statloc,0,NULL)) {") is None
-    assert derive_prototype("} else if (wait3(&statloc,0,NULL)) {") is None
-    assert derive_prototype("for (i = 0; i < n; i++) {") is None
+    assert derive_prototype("if (ready && tries < limit) {") is None
+    assert derive_prototype("while (bytes_left > 0) {") is None
+    assert derive_prototype("} else if (mode == RELAY) {") is None
+    assert derive_prototype("for (step = low; step <= high; step++) {") is None
     # definition shape still derives
-    assert derive_prototype("int wait3(int *statloc) {") == "int wait3(int *statloc);"
+    assert derive_prototype("static void relay_flush(conn *c) {") == \
+        "static void relay_flush(conn *c);"

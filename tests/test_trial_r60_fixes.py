@@ -41,11 +41,13 @@ def test_file_wide_rename_rewrites_every_boundary():
     assert _file_wide_rename_buffer("x = 1;\n", "Node", "Node4") is None
 
 
-# ---- the 0120 shapes (the removal arm + the include-tree search) ----
+# ---- the 0120 shapes, re-created in synthetic code (a depot scale
+# stands in for the case's class; the file paths stay the case's own —
+# they are what drives the include-tree search) ----
 
 _CG_ERR = ("src/parser/peg/compiled_grammar.cpp:14:1: error: "
-           "no declaration matches \u2018duckdb::CompiledGrammar::"
-           "CompiledGrammar()\u2019")
+           "no declaration matches \u2018depot::ParcelScale::"
+           "ParcelScale()\u2019")
 
 _CG_BUF = ("#include \"x.hpp\"\n"
            "ParcelScale::ParcelScale() : tare_offset(0) {\n"
@@ -134,15 +136,15 @@ def test_include_tree_header_alignment_arm():
     path, not the removal)."""
     hdr = ("class G {\n"
            "public:\n"
-           "\tvoid method(ParserCache &cache) const;\n"
+           "\tvoid method(CalibrationSheet &sheet) const;\n"
            "};\n")
     buf = ("#include \"g.hpp\"\n"
-           "void G::method(ParserCache &cache) {\n"
-           "\tbody(cache);\n"
+           "void G::method(CalibrationSheet &sheet) {\n"
+           "\tbody(sheet);\n"
            "}\n")
     err = _CG_ERR.replace(
-        "duckdb::CompiledGrammar::CompiledGrammar()", "G::method()")
-    err = err.replace("CompiledGrammar()", "method()")
+        "depot::ParcelScale::ParcelScale()", "G::method()")
+    err = err.replace("ParcelScale()", "method()")
     why = []
     from capybase.deterministic_rungs import _try_decldef_mismatch_repair
     det = _try_decldef_mismatch_repair(
@@ -152,8 +154,8 @@ def test_include_tree_header_alignment_arm():
         decline=why)
     assert det is not None, why
     txt = det[0][1].resolved_text
-    assert "void G::method(ParserCache &cache) const {" in txt
-    assert "body(cache);" in txt
+    assert "void G::method(CalibrationSheet &sheet) const {" in txt
+    assert "body(sheet);" in txt
 
 
 def test_internal_declines_name_themselves():

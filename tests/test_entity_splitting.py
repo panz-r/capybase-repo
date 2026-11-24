@@ -630,7 +630,8 @@ def test_parent_deletion_meta_no_deletions():
 # (probed: _split_unit_at_entities -> [unit]), so `if len(subs) > 1:` was
 # False every run and ZERO asserts executed; a stray never-called nested
 # `def last_touch_blob` was the copy-paste tell. The stamping law is
-# pinned behaviorally at tests/test_trial_r39_fixes.py:479.
+# pinned behaviorally by test_name_aligned_sub_units_skip_the_asymmetry_union_ban
+# in tests/test_trial_r39_fixes.py.
 
 def test_split_points_inside_open_construct_are_dropped():
     """A candidate entity start whose prefix has unbalanced ()/{}/[] is

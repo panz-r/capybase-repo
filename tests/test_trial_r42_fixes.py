@@ -1,7 +1,8 @@
 """TRIAL-R42 improvement-candidate pins (IC1/IC2/IC7/IC7b/IC3/IC4).
 
 Every pin here was driven red against the pre-fix code before its fix
-landed (the trial's own flight artifacts are the fixtures' provenance):
+landed (the trial's own flight artifacts are the fixtures' provenance;
+the corpus-shaped fixtures are re-created under synthetic names):
 
 - IC1: php-history-0018 — the NEWS header banner is a column-0 run of
   79 ``|``; ``_is_marker`` prefix-matched it as the diff3 base marker
@@ -9,12 +10,13 @@ landed (the trial's own flight artifacts are the fixtures' provenance):
   zero real blocks (parse_marker_blocks: 0), forcing an escalation the
   harness fresh-gate then overrode.
 - IC2: sea-orm-history-0027 — the post-accept intent-coverage restore
-  re-inserted the current side's stale ``fn try_get ... DbErr;`` beside
-  the merged ``TryGetError`` signature (duplicate definition; the
-  modification was invisible to a guard that only understands
-  assignment LHS).
+  re-inserted the current side's stale trait-method signature (still
+  returning the pre-merge error type) beside the merged one (duplicate
+  definition; the modification was invisible to a guard that only
+  understands assignment LHS).
 - IC7: structural.duplicate_definitions is method-blind — the shipped
-  sea-orm buffer (two ``fn try_get`` in one trait) returned [].
+  sea-orm buffer (two signatures of one trait method in a single trait)
+  returned [].
 - IC7b: the whole-file repair draw dispatched with an EMPTY
   validator-feedback list ("(no specific failures reported)") — a
   model draw with zero actionable information.
@@ -44,20 +46,21 @@ from capybase.adapters.parsers import (  # noqa: E402
 # IC1 — the exact-7 marker law, carried to BASE/CURRENT/REPLAYED
 # ---------------------------------------------------------------------------
 
-#: php-src's NEWS header banner, verbatim shape (column-0 run of 79 `|`).
+#: A changelog header banner in the php-src NEWS shape (php-history-0018:
+#: a column-0 run of 79 `|`), under a synthetic project name.
 _PHP_NEWS_BANNER = "|" * 79
 
-#: The head of the actual gate buffer the false-fail ran on (flight
-#: 2d71d0156388, snapshots/gate-buffer-NEWS.r0): banner + clean content,
-#: zero conflict blocks anywhere in the file.
+#: The head of a gate buffer shaped like the one the false-fail ran on
+#: (flight 2d71d0156388, snapshots/gate-buffer-NEWS.r0): banner + clean
+#: content, zero conflict blocks anywhere in the file.
 _PHP_NEWS_BUFFER_HEAD = (
-    "PHP                                                                        NEWS\n"
+    "LOOM                                                                    CHANGES\n"
     + _PHP_NEWS_BANNER
     + "\n"
-    + "?? ??? ????, PHP 8.5.10\n"
+    + "19 Apr 2026, Loom 2.6.0\n"
     + "\n"
-    + "- Core:\n"
-    + "  . Fixed bug GH-22782 (Const expr FCC crashes under preloading). (Arnaud)\n"
+    + "- Weaving:\n"
+    + "  . Fixed a skipped pick when a treadle count of zero is read. (Mira)\n"
 )
 
 
@@ -68,7 +71,7 @@ def test_ic1_php_news_banner_is_not_a_marker() -> None:
 
 
 def test_ic1_php_news_gate_buffer_is_marker_free() -> None:
-    # The false-fail victim verbatim: banner + resolved content, and
+    # The false-fail victim's shape: banner + resolved content, and
     # the block parser agrees there is nothing to splice.
     assert contains_markers(_PHP_NEWS_BUFFER_HEAD) is False
     assert parse_marker_blocks(_PHP_NEWS_BUFFER_HEAD) == []
@@ -124,8 +127,11 @@ def test_ic1_real_diff3_block_still_parses() -> None:
 
 from capybase.deterministic_rungs import _try_restore_common_lines  # noqa: E402
 
-#: sea-orm-history-0027 unit src/executor/query.rs:1:0, verbatim from the
-#: flight's attempt-0 prompt (flight 89c162ac75c4).
+#: sea-orm-history-0027 unit src/executor/query.rs:1:0 — the flight's
+#: attempt-0 prompt (flight 89c162ac75c4), re-created under synthetic
+#: names. Current's signature is a MODIFIED base line (``;``-terminated,
+#: the bound moved into the trait head); replayed keeps the bound and
+#: swaps the error type.
 _SEA_BASE = (
     "pub trait ReadSetting {\n"
     "    fn read_setting(tree: &ConfigTree, key: &str) -> Result<Self, ConfigError>\n"
@@ -150,8 +156,8 @@ _SEA_REPLAYED = (
     "    where\n"
     "        Self: Clone;"
 )
-#: The model's accepted answer (candidate 41c672; the retry ddc453 is
-#: byte-identical) — consistent with every TryGetable impl in the file.
+#: The accepted answer's shape (candidate 41c672; the retry ddc453 was
+#: byte-identical) — consistent with every impl in the file.
 _SEA_CANDIDATE = (
     "pub struct ReadError;\n"
     "\n"
@@ -168,12 +174,13 @@ _SEA_CANDIDATE = (
 
 
 def test_ic2_sea_orm_restore_never_duplicates_the_merged_signature() -> None:
-    # Pre-fix: Phase-2 restored current's `fn try_get ... DbErr;` beside the
-    # merged TryGetError signature (two `fn try_get` in one trait).
+    # Pre-fix: Phase-2 restored current's `fn read_setting ...
+    # ConfigError;` beside the merged ReadError signature (two
+    # `fn read_setting` in one trait).
     out = _try_restore_common_lines(
         _SEA_CANDIDATE, _SEA_BASE, _SEA_CURRENT, _SEA_REPLAYED, "rust")
     text = out if out is not None else _SEA_CANDIDATE
-    assert text.count("fn try_get(") == 1, text
+    assert text.count("fn read_setting(") == 1, text
 
 
 def test_ic2_declaration_identity_blocks_a_second_variant() -> None:
@@ -232,8 +239,9 @@ def test_ic2_control_a_dropped_side_modification_is_still_restored() -> None:
 
 from capybase.adapters import structural  # noqa: E402
 
-#: The shipped sea-orm-0027 trait shape (final/resolved, lines 34-37):
-#: two bodiless `fn try_get` in ONE trait — E0428 in rustc.
+#: The shipped sea-orm-0027 trait shape (final/resolved, lines 34-37),
+#: under synthetic names: two bodiless signatures of one trait method in
+#: ONE trait — E0428 in rustc.
 _SEA_SHIPPED_TRAIT = (
     "use crate::ConfigError;\n"
     "\n"
@@ -257,8 +265,8 @@ def test_ic7_two_bodiless_trait_signatures_are_a_duplicate() -> None:
     # Pre-fix: [] — the parser's associated-item emitter dedups by name per
     # container, so the IR never held the second signature.
     found = structural.duplicate_definitions(_SEA_SHIPPED_TRAIT, "rust")
-    assert "try_get" in _dupe_names(found), found
-    rows = next(r for _k, n, r in found if n == "try_get")
+    assert "read_setting" in _dupe_names(found), found
+    rows = next(r for _k, n, r in found if n == "read_setting")
     assert rows == [9, 10]  # 1-based rows of both occurrences
 
 
@@ -346,9 +354,10 @@ def test_ic7_control_nested_fn_inside_a_method_is_its_own_scope() -> None:
 
 from capybase.verification import _dedup_rust_use_statements  # noqa: E402
 
-#: The sea-orm-0027 gate-buffer shape (reduced, verbatim lines): each match
-#: arm opens its OWN block with a block-scoped `use sqlx::Row;` at the SAME
-#: indentation. The oracle carries all of them (10 in the real file).
+#: The sea-orm-0027 gate-buffer shape (reduced; lines re-created under
+#: synthetic names): each match arm opens its OWN block with a
+#: block-scoped `use` of the same trait at the SAME indentation. The
+#: oracle carries all of them (10 in the real file).
 _SEA_ARMS = (
     "impl ReadSetting for Ratio {\n"
     "    fn read_setting(tree: &ConfigTree, key: &str) -> Result<Self, ReadError> {\n"
@@ -370,8 +379,9 @@ _SEA_ARMS = (
 
 def test_ic8_block_scoped_uses_in_sibling_arms_are_not_duplicates() -> None:
     # Pre-fix: the (indent, attrs, canonical) key collided across sibling
-    # blocks and the second arm's `use sqlx::Row;` was deleted (8 of 10 in
-    # the live gate buffer) — `row.try_get` no longer resolves there.
+    # blocks and the second arm's block-scoped use was deleted (8 of 10 in
+    # the live gate buffer) — the trait it brought into scope no longer
+    # resolved there.
     assert _dedup_rust_use_statements(_SEA_ARMS) is None
 
 

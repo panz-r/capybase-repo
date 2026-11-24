@@ -2,7 +2,7 @@
 polars-0010, ESCALATE at sim 0.82).
 
 The model's merge (drawn twice, identical) failed on ONE missing
-token: `use std::hash::Hash` without its ';' — rustc's phrasing
+token: a `use` import line without its ';' — rustc's phrasing
 ("error: expected `;`, found keyword `use` (--> /tmp/x.rs:10:20)").
 Three seats were blind: the classifier strips quotes but not
 BACKTICKS (so the existing "expected ;" pattern never matched), the
@@ -22,7 +22,9 @@ from capybase.verification import _classify_ccs_parse_error, _parse_cc_error_lin
 RUSTC_ERR = ("error: expected `;`, found keyword `use` "
              "(--> /tmp/tmprs9f.rs:10:20)")
 
-# the live merge's shape, minimized: line 7 lacks its ';'
+# the live merge's shape, minimized onto other imports: line 7 lacks its
+# ';' — a blank line and a terminated import stand between it and the
+# keyword rustc's arrow names three lines below
 BROKEN = """use std::num::NonZeroU32;
 use std::fmt::Display as Show;
 
@@ -35,7 +37,7 @@ use chrono::{DateTime, Utc};
 use smallvec::SmallVec;
 """
 
-FIXED = BROKEN.replace("use std::hash::Hash\n", "use std::hash::Hash;\n")
+FIXED = BROKEN.replace("use uuid::Uuid\n", "use uuid::Uuid;\n")
 
 
 def _accepted(text: str, language: str = "rust"):

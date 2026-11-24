@@ -39,20 +39,20 @@ def _fail(msg: str):
     return SimpleNamespace(message=msg)
 
 
-# The 0127 dry-run expectation: the fragment hunks do NOT carry the
-# declaration of the failing symbol; the whole-file sides DO.
-_FRAG_CUR = "if (!compiled_grammar.GetTokenizer().TokenizeInput(behavior)) {"
+# The 0127 dry-run expectation, written here as synthetic text rather
+# than the case's: the fragment hunks do NOT carry the declaration of
+# the failing symbol; the whole-file sides DO.
+_FRAG_CUR = "TilePage page = atlas->AcquireTile(tile_id);"
 _FRAG_REP = "\treturn {};\n}"
 _STASH = {
     "current": (
-        "class CompiledGrammar {\n"
-        " public:\n"
-        "\tTokenizer GetTokenizer();\n"
+        "struct TileAtlas {\n"
+        "\tTilePage AcquireTile(int tile_id);\n"
         "};\n"
     ),
     "replayed": (
-        "\tauto g = compiled_grammar->GetKeywordHelper();\n"
-        "\tif (!g) { return {}; }\n"
+        "\tauto palette = atlas->LookupPalette();\n"
+        "\treturn palette.Size();\n"
     ),
 }
 
@@ -61,8 +61,8 @@ def test_note_off_by_default():
     re_mod._SIDE_CONVENTION_ENABLED = False
     try:
         u = _unit(_FRAG_CUR, _FRAG_REP, {"whole_file_sides": _STASH})
-        f = _fail("'class duckdb::shared_ptr<duckdb::CompiledGrammar>' "
-                  "has no member named 'GetTokenizer'")
+        f = _fail("'class std::shared_ptr<TileAtlas>' "
+                  "has no member named 'AcquireTile'")
         assert re_mod._side_convention_note(u, [f]) == ""
     finally:
         re_mod._SIDE_CONVENTION_ENABLED = False
@@ -72,11 +72,11 @@ def test_stash_wins_when_fragments_cannot_match():
     re_mod._SIDE_CONVENTION_ENABLED = True
     try:
         u = _unit(_FRAG_CUR, _FRAG_REP, {"whole_file_sides": _STASH})
-        f = _fail("'class duckdb::shared_ptr<duckdb::CompiledGrammar>' "
-                  "has no member named 'GetTokenizer'")
+        f = _fail("'class std::shared_ptr<TileAtlas>' "
+                  "has no member named 'AcquireTile'")
         note = re_mod._side_convention_note(u, [f])
         # the note fires with the DECLARATION the fragment could not see
-        assert "GetTokenizer" in note
+        assert "AcquireTile" in note
         assert "CURRENT" in note and "REPLAYED" in note
     finally:
         re_mod._SIDE_CONVENTION_ENABLED = False
@@ -87,12 +87,12 @@ def test_fragment_fallback_when_no_stash():
     the pre-existing behavior is untouched."""
     re_mod._SIDE_CONVENTION_ENABLED = True
     try:
-        frag_cur = "\tif (grammar.GetTokenizer()) {\n"
-        frag_rep = "\tif (grammar->GetTokenizer()) {\n"
+        frag_cur = "\tif (atlas.AcquireTile()) {\n"
+        frag_rep = "\tif (atlas->AcquireTile()) {\n"
         u = _unit(frag_cur, frag_rep)
-        f = _fail("'class X' has no member named 'GetTokenizer'")
+        f = _fail("'class X' has no member named 'AcquireTile'")
         note = re_mod._side_convention_note(u, [f])
-        assert "GetTokenizer" in note
+        assert "AcquireTile" in note
     finally:
         re_mod._SIDE_CONVENTION_ENABLED = False
 
@@ -100,18 +100,18 @@ def test_fragment_fallback_when_no_stash():
 def test_stash_partial_keys_fall_through_per_side():
     """A stash missing one side falls back to the fragment for that
     side only: here the declaration comes from the stashed current
-    side while the replayed fragment has no GetTokenizer line — so the
+    side while the replayed fragment has no AcquireTile line — so the
     note reads the one-sided (api-removal) shape."""
     re_mod._SIDE_CONVENTION_ENABLED = True
     try:
         u = _unit(_FRAG_CUR, _FRAG_REP,
                   {"whole_file_sides": {"current": _STASH["current"]}})
-        f = _fail("'class duckdb::shared_ptr<duckdb::CompiledGrammar>' "
-                  "has no member named 'GetTokenizer'")
+        f = _fail("'class std::shared_ptr<TileAtlas>' "
+                  "has no member named 'AcquireTile'")
         note = re_mod._side_convention_note(u, [f])
-        assert "GetTokenizer" in note
+        assert "AcquireTile" in note
         assert "ONLY in the CURRENT side" in note
-        assert "Tokenizer GetTokenizer();" in note
+        assert "TilePage AcquireTile(int tile_id);" in note
     finally:
         re_mod._SIDE_CONVENTION_ENABLED = False
 

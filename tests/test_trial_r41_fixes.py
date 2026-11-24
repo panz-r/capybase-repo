@@ -5,6 +5,9 @@ The trial's two non-PASS rows were pipeline-caused (ledger
 adjudication fed false evidence, and sqlite-0080's correct per-unit
 merge was swapped to the stale side in a tree the harness made
 unbuildable. Each section pins one fix against the shape that failed.
+The fixtures are NEW synthetic code carrying each case's shape (no
+corpus text is reproduced; the case ids stay as the provenance
+pointers).
 """
 
 from __future__ import annotations
@@ -42,9 +45,9 @@ def _git(cwd, *args):
 # Fix 1 — the subsumption adjudication's evidence
 # ---------------------------------------------------------------------------
 
-# tikv-0015's shape, minimal: CURRENT moved the impl into scheduler.rs
-# (already speaking start_ts); REPLAYED renamed version -> start_ts in
-# the code CURRENT moved away.
+# tikv-0015's shape, minimal, in synthetic Rust: CURRENT moved the impl
+# into worker.rs (already speaking lease_no); REPLAYED renamed round ->
+# lease_no in the code CURRENT moved away.
 _BASE_RS = """use crate::lease;
 
 pub struct Worker {
@@ -57,16 +60,16 @@ impl Worker {
     }
 }
 """
-_REPLAYED_RS = _BASE_RS.replace("version", "start_ts").replace(
-    "use storage::mvcc;", "use storage::mvcc;\n// TODO: check start_ts")
+_REPLAYED_RS = _BASE_RS.replace("round", "lease_no").replace(
+    "use crate::lease;", "use crate::lease;\n// TODO: check lease_no")
 _CURRENT_RS = "mod worker;\n\npub use self::worker::Worker;\n\nuse crate::lease;\n"
-_SCHEDULER_RS = """pub struct Scheduler {
-    store: MvccStore,
+_WORKER_RS = """pub struct Worker {
+    registry: Registry,
 }
 
-impl Scheduler {
-    fn exec_get(&self, key: Key, start_ts: u64) -> Result<()> {
-        self.store.get(key, start_ts)
+impl Worker {
+    fn run_task(&self, job: Job, lease_no: u64) -> Outcome {
+        self.registry.load(job, lease_no)
     }
 }
 """
@@ -74,24 +77,24 @@ impl Scheduler {
 
 def test_fix1_moved_code_is_not_absent_work():
     """tikv-0015: every line REPLAYED added only renames into identifiers
-    the code CURRENT moved to scheduler.rs already uses; the definitions
+    the code CURRENT moved to worker.rs already uses; the definitions
     CURRENT deleted reappear there. Nothing is missing — the rendered
     evidence says so instead of listing 24 'must survive' lines."""
-    tree = {"src/storage/txn/scheduler.rs": _SCHEDULER_RS}
+    tree = {"src/runtime/jobs/worker.rs": _WORKER_RS}
     blind = classify_loser_delta(_CURRENT_RS, _REPLAYED_RS, _BASE_RS,
                                  language="rust", path="src/x/mod.rs")
     assert len(blind.absent) >= 2           # the old single-file view
     delta = classify_loser_delta(_CURRENT_RS, _REPLAYED_RS, _BASE_RS,
                                  tree=tree, language="rust",
-                                 path="src/storage/txn/mod.rs")
+                                 path="src/runtime/jobs/mod.rs")
     assert delta.absent == []
     assert delta.comments == 1
-    assert {i for _l, ids, _p in delta.adopted for i in ids} == {"start_ts"}
-    assert ("Scheduler", "src/storage/txn/scheduler.rs") in \
+    assert {i for _l, ids, _p in delta.adopted for i in ids} == {"lease_no"}
+    assert ("Worker", "src/runtime/jobs/worker.rs") in \
         delta.moved_definitions
     block = _delta_evidence_block("REPLAYED", "CURRENT", delta)
     assert "No line REPLAYED added is missing from CURRENT" in block
-    assert "src/storage/txn/scheduler.rs" in block
+    assert "src/runtime/jobs/worker.rs" in block
     assert "NOWHERE" not in block
 
 
@@ -132,17 +135,17 @@ def test_fix1_a_near_base_bug_fix_stays_evidence():
 
 
 def test_fix1_keywords_and_short_names_never_prove_adoption():
-    """prusaslicer-0030: `using namespace WX;` introduced `using` (a
-    keyword) and `WX` (too short to be distinctive) — a tree that also
-    says `using` does not cover it; neither does `static` cover a line
-    whose only new word is `static`."""
+    """prusaslicer-0030: a `using namespace Gx;` line introduced `using`
+    (a keyword) and `Gx` (too short to be distinctive) — a tree that
+    also says `using` does not cover it; neither does `static` cover a
+    line whose only new word is `static`."""
     base = "#include <a.h>\nint x;\n"
-    loser = "#include <a.h>\nusing namespace WX;\nint x;\n"
+    loser = "#include <a.h>\nusing namespace Gx;\nint x;\n"
     tree = {"other.hpp": "using std::vector;\n"}
     delta = classify_loser_delta(base, loser, base, tree=tree,
                                  language="cpp", path="a.cpp")
     assert delta.adopted == []
-    assert [l.strip() for l, _n in delta.absent] == ["using namespace WX;"]
+    assert [l.strip() for l, _n in delta.absent] == ["using namespace Gx;"]
     base = "int counter;\n"
     loser = "int counter;\nstatic int counter;\n"
     tree = {"other.c": "static void helper(void) {}\n"}
@@ -206,9 +209,9 @@ def test_fix1_absent_lines_keeps_its_legacy_contract():
 
 
 def test_fix1_declared_files_follow_each_languages_module_rules():
-    assert declared_files("src/storage/txn/mod.rs", "mod scheduler;\n",
-                          "rust") == ["src/storage/txn/scheduler.rs",
-                                      "src/storage/txn/scheduler/mod.rs"]
+    assert declared_files("src/runtime/jobs/mod.rs", "mod worker;\n",
+                          "rust") == ["src/runtime/jobs/worker.rs",
+                                      "src/runtime/jobs/worker/mod.rs"]
     assert declared_files("src/foo.rs", "pub(crate) mod bar;\n", "rust") == [
         "src/foo/bar.rs", "src/foo/bar/mod.rs"]
     assert declared_files("src/wal.c", '#include "wal.h"\n#include <x.h>\n',
@@ -236,17 +239,17 @@ def test_fix1_winner_tree_reads_the_winners_own_revision(tmp_path):
     pick = _git(r, "rev-parse", "HEAD")
     _git(r, "checkout", "-q", base)
     (r / "src" / "mod.rs").write_text(_CURRENT_RS)
-    (r / "src" / "scheduler.rs").write_text(_SCHEDULER_RS)
+    (r / "src" / "worker.rs").write_text(_WORKER_RS)
     (r / "src" / "notes.rs").write_text("// added by current\n")
     _git(r, "add", "-A")
     _git(r, "commit", "-qm", "current")
     _git(r, "update-ref", "REBASE_HEAD", pick)
     tree = gather_winner_tree(r, "src/mod.rs", "rust", "current",
                               _CURRENT_RS)
-    assert sorted(tree) == ["src/notes.rs", "src/scheduler.rs"]
-    assert "start_ts" in tree["src/scheduler.rs"]
+    assert sorted(tree) == ["src/notes.rs", "src/worker.rs"]
+    assert "lease_no" in tree["src/worker.rs"]
     assert gather_winner_tree(r, "src/mod.rs", "rust", "replayed",
-                              "mod scheduler;\n") == {}
+                              "mod worker;\n") == {}
 
 
 def test_fix1_adjudication_reads_the_tree_and_journals_the_evidence(
@@ -270,7 +273,7 @@ def test_fix1_adjudication_reads_the_tree_and_journals_the_evidence(
     pick = _git(r, "rev-parse", "HEAD")
     _git(r, "checkout", "-q", base)
     (r / "src" / "mod.rs").write_text(_CURRENT_RS)
-    (r / "src" / "scheduler.rs").write_text(_SCHEDULER_RS)
+    (r / "src" / "worker.rs").write_text(_WORKER_RS)
     _git(r, "add", "-A")
     _git(r, "commit", "-qm", "current")
     _git(r, "update-ref", "REBASE_HEAD", pick)
@@ -295,7 +298,7 @@ def test_fix1_adjudication_reads_the_tree_and_journals_the_evidence(
     out = orch._adjudicate_subsumption("src/mod.rs", "rust", _BASE_RS,
                                        sides, "current")
     assert out["evidence"]["absent"] == 0
-    assert out["evidence"]["tree"] == ["src/scheduler.rs"]
+    assert out["evidence"]["tree"] == ["src/worker.rs"]
     assert "No line REPLAYED added is missing from CURRENT" in prompts[0]
     del orch.git
     out = orch._adjudicate_subsumption("src/mod.rs", "rust", _BASE_RS,
@@ -513,13 +516,13 @@ def test_fix3_oracle_errors_in_other_files_do_not_implicate_the_merge():
     from types import SimpleNamespace
     le = _load_harness("le_fix3c")
     oracle_out = (
-        "src/pager.h:215:64: error: unknown type name 'sqlite3_ckpt'\n"
-        "src/wal.h:137:3: error: unknown type name 'sqlite3_ckpt'\n"
+        "src/pager.h:215:64: error: unknown type name 'journal_cursor'\n"
+        "src/wal.h:137:3: error: unknown type name 'journal_cursor'\n"
         "src/os.c:9:1: error: unused variable 'x' [-Werror=unused-variable]\n"
         "make: *** [Makefile:12: wal.lo] Error 1\n")
     keys = le._cc_error_keys(oracle_out)
-    assert keys == ["pager.h|error: unknown type name 'sqlite3_ckpt'",
-                    "wal.h|error: unknown type name 'sqlite3_ckpt'"]
+    assert keys == ["pager.h|error: unknown type name 'journal_cursor'",
+                    "wal.h|error: unknown type name 'journal_cursor'"]
     probe = {"probes": {"oracle": {"rc": 2, "sig": [], "errors": keys}}}
     assert le._oracle_exempt_errors(probe) == []      # the old view: nothing
     assert le._oracle_exempt_pairs(probe) == keys
@@ -527,7 +530,7 @@ def test_fix3_oracle_errors_in_other_files_do_not_implicate_the_merge():
         "rc": 0, "errors": keys}}}) == []
 
     F = lambda m: SimpleNamespace(message=m, validator="cc")  # noqa: E731
-    shared = F("src/wal.h:140:3: error: unknown type name 'sqlite3_ckpt'")
+    shared = F("src/wal.h:140:3: error: unknown type name 'journal_cursor'")
     new = F("src/wal.c:2030:9: error: 'sC' undeclared")
 
     class _Inner:
@@ -556,8 +559,8 @@ def test_fix3_the_calibrated_gate_is_default_on(monkeypatch):
 # Fix 4 — a dead build gate does not judge the merge
 # ---------------------------------------------------------------------------
 
-_WAL_H = "src/wal.h:137:3: error: unknown type name 'sqlite3_ckpt'"
-_PAGER_H = "src/pager.h:215:64: error: unknown type name 'sqlite3_ckpt'"
+_WAL_H = "src/wal.h:137:3: error: unknown type name 'journal_cursor'"
+_PAGER_H = "src/pager.h:215:64: error: unknown type name 'journal_cursor'"
 _SC = "src/wal.c:2030:9: error: 'sC' undeclared (first use in this function)"
 
 
@@ -578,7 +581,7 @@ def test_fix4_detection_needs_identical_out_of_file_failures():
     # even beside a located one (a linker error has no file:line)
     assert detect("src/wal.c", {"current": ["build failed (rc=2)"],
                                 "replayed": ["build failed (rc=2)"]}) is None
-    ld = "/usr/bin/ld: wal.o: undefined reference to `sqlite3_ckpt_step'"
+    ld = "/usr/bin/ld: wal.o: undefined reference to `journal_cursor_step'"
     assert detect("src/wal.c", {"current": [_WAL_H, ld],
                                 "replayed": [_WAL_H, ld]}) is None
 
@@ -673,7 +676,7 @@ def test_fix5_location_and_type_readers():
     assert _failure_in_file("ld returned 1 exit status", "src/wal.c")
     assert _type_diagnostic_symbols(
         _WAL_H + "\nx.cc:1:1: error: \u2018Tokenizer\u2019 does not name a type"
-    ) == {"sqlite3_ckpt", "Tokenizer"}
+    ) == {"journal_cursor", "Tokenizer"}
 
 
 def _inject_world(sides):
@@ -755,11 +758,11 @@ def test_fix5_an_inject_that_adds_errors_is_reverted():
     orch.journal = SimpleNamespace(emit=lambda e, p, **k: events.append(p))
     orch.step = 1
     fail = [SimpleNamespace(
-        message="src/wal.c:9:1: error: unknown type name 'sqlite3_ckpt'")]
+        message="src/wal.c:9:1: error: unknown type name 'journal_cursor'")]
 
     def _pend(**over):
         orch._pending_inject_outcome = {
-            "path": "src/wal.c", "unit_id": "u", "symbol": "sqlite3_ckpt",
+            "path": "src/wal.c", "unit_id": "u", "symbol": "journal_cursor",
             "pre_accepted": ["PRE"], "tried": set(), "tried_key": "k",
             "pre_count": 2, "pre_tool": "cc_build_command", **over}
 
@@ -941,35 +944,35 @@ def test_fix6_only_precompile_fatals_count():
 
 _BASE_FILE_RS = """use std::collections::VecDeque;
 
-pub struct Scheduler {
-    pendings: VecDeque<u64>,
+pub struct Worker {
+    queue: VecDeque<u64>,
 }
 
-impl Scheduler {
-    fn exec_scan(&self, version: u64) -> u64 {
-        version + 1
+impl Worker {
+    fn scan_batch(&self, round: u64) -> u64 {
+        round + 1
     }
 
-    fn exec_commit(&self, commit_version: u64) -> u64 {
-        commit_version
+    fn commit_batch(&self, commit_round: u64) -> u64 {
+        commit_round
     }
 }
 
 pub enum Error {
-    Mvcc,
+    Stale,
 }
 """
-_BASE_REGION = """    fn exec_scan(&self, version: u64) -> u64 {
-        version + 1
+_BASE_REGION = """    fn scan_batch(&self, round: u64) -> u64 {
+        round + 1
     }
 
-    fn exec_commit(&self, commit_version: u64) -> u64 {
-        commit_version
+    fn commit_batch(&self, commit_round: u64) -> u64 {
+        commit_round
     }
 """
-_REP_REGION = _BASE_REGION.replace("commit_version", "commit_ts").replace(
-    "version", "start_ts")
-_CUR_REGION = "use storage::mvcc;\n"
+_REP_REGION = _BASE_REGION.replace("commit_round", "commit_no").replace(
+    "round", "lease_no")
+_CUR_REGION = "use crate::lease;\n"
 
 
 def _region_unit(refined: bool):
@@ -977,8 +980,9 @@ def _region_unit(refined: bool):
     meta = ({"diff3_refined": {"current": _CUR_REGION, "base": _BASE_REGION,
                                "replayed": _REP_REGION}} if refined else {})
     return ConflictUnit(
-        session_id="s", step_index=1, path="src/txn/mod.rs", language="rust",
-        conflict_type="UU", unit_id="src/txn/mod.rs:1:1",
+        session_id="s", step_index=1, path="src/runtime/jobs/mod.rs",
+        language="rust",
+        conflict_type="UU", unit_id="src/runtime/jobs/mod.rs:1:1",
         unit_kind="text_marker_block",
         base=ConflictSide(label="BASE", text=_BASE_FILE_RS),
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=_CUR_REGION),
@@ -997,14 +1001,14 @@ def test_fix7_the_block_diffs_the_refined_regions():
     blk = _structural_context_block(_region_unit(refined=True))
     assert "deleted by both" not in blk
     assert "ADDED by replayed" not in blk
-    # worktree span (4, 6) against REGION spans would name exec_commit
+    # worktree span (4, 6) against REGION spans would name commit_batch
     assert "This conflict is inside" not in blk
     assert "Required: preserve" not in blk
     assert "Structural conflicts: NONE" not in blk
-    assert ("FUNCTION exec_scan: deleted by current/upstream, MODIFIED by "
+    assert ("FUNCTION scan_batch: deleted by current/upstream, MODIFIED by "
             "replayed (delete/modify conflict)") in blk
     dm = [ln for ln in blk.splitlines() if ln.startswith("Delete/modify")]
-    assert dm and "exec_scan" in dm[0] and "exec_commit" in dm[0]
+    assert dm and "scan_batch" in dm[0] and "commit_batch" in dm[0]
 
 
 def test_fix7_raw_fragment_sides_fall_back_to_the_file_inventory():
@@ -1020,7 +1024,7 @@ def test_fix7_raw_fragment_sides_fall_back_to_the_file_inventory():
 
 
 def test_fix8_name_alignment_keys_on_the_declaration_keyword():
-    """`struct Scheduler` and `impl Scheduler` share a name: the impl
+    """`struct Worker` and `impl Worker` share a name: the impl
     fragment was handed the struct as its base (tikv-0015 #s1)."""
     from capybase.conflict_extractor import _decl_keyword, _name_aligned_base
     lines = ["#[derive(Debug)]", "pub(crate) struct S {", "}",
@@ -1056,28 +1060,44 @@ def test_fix9_marker_interiors_are_not_code():
 
 def test_fix9_expansion_skips_the_conflicts_own_sides(tmp_path):
     """tikv-0015: the moved_to_object scan read the diff3 BASE section of
-    the conflicted file as a live definition of exec_scan and the brief
-    told the model "exec_scan unchanged (defined at mod.rs:148)"."""
+    the conflicted file as a live definition of scan_batch and the brief
+    told the model "scan_batch unchanged (defined at mod.rs:148)"."""
     from capybase.search_expansion import SearchExpander
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "mod.rs").write_text(
-        "mod scheduler;\n<<<<<<< HEAD\nuse storage::mvcc;\n"
-        "||||||| base\nfn exec_scan(&self, version: u64) {}\n=======\n"
-        "fn exec_scan(&self, start_ts: u64) {}\n>>>>>>> pick\n")
-    (tmp_path / "src" / "scheduler.rs").write_text(
-        "impl Scheduler {\n    fn exec_scan(&self, ts: u64) {}\n}\n")
-    hits = SearchExpander(tmp_path).expand("moved_to_object", "exec_scan").hits
+        "mod worker;\n<<<<<<< HEAD\nuse crate::lease;\n"
+        "||||||| base\nfn scan_batch(&self, round: u64) {}\n=======\n"
+        "fn scan_batch(&self, lease_no: u64) {}\n>>>>>>> pick\n")
+    (tmp_path / "src" / "worker.rs").write_text(
+        "impl Worker {\n    fn scan_batch(&self, ts: u64) {}\n}\n")
+    hits = SearchExpander(tmp_path).expand("moved_to_object", "scan_batch").hits
     assert [(h.anchor.repo_path, h.anchor.line) for h in hits] == [
-        ("src/scheduler.rs", 2)]
+        ("src/worker.rs", 2)]
 
 
 # ---------------------------------------------------------------------------
 # Fix 10 — named_field_union only ever moves struct FIELDS
 # ---------------------------------------------------------------------------
 
-_SCHED_CANDIDATE = """pub struct Scheduler {
-    engine: Box<Engine>,
-    pendings: VecDeque<Pending>,
+_WORKER_REPLAYED = """pub struct Worker {
+    registry: Box<Registry>,
+    queue: VecDeque<Task>,
+}
+
+impl Worker {
+    pub fn run(&mut self, task: Task) {
+        match task {
+            Task::Run{lease_no, on_done, ..} => {
+                self.commit_batch(lease_no, on_done)
+            }
+            _ => {}
+        }
+    }
+}
+"""
+_WORKER_CANDIDATE = """pub struct Worker {
+    registry: Box<Registry>,
+    queue: VecDeque<Task>,
 }
 """
 
@@ -1093,23 +1113,23 @@ def test_fix10_a_path_is_never_a_field():
 
 def test_fix10_a_nested_line_is_never_bound_to_a_struct():
     """tikv-0015: replayed's match arm (inside match / fn / impl) was walked
-    back to `struct Scheduler` and spliced in as its last 'field'. Even a
+    back to `struct Worker` and spliced in as its last 'field'. Even a
     field-shaped line nested that way must not bind — the walk stops at
     the second unmatched opener."""
     from capybase.named_field_union import _field_codec
     codec = _field_codec()
-    # directly under `match cmd {` — tikv's arm was the match's first line
-    nested = _SCHED_REPLAYED.replace(
-        "        match cmd {\n", "        match cmd {\n            label: u8,\n")
-    assert codec.try_edit(_SCHED_CANDIDATE, "            label: u8,",
+    # directly under `match task {` — tikv's arm was the match's first line
+    nested = _WORKER_REPLAYED.replace(
+        "        match task {\n", "        match task {\n            label: u8,\n")
+    assert codec.try_edit(_WORKER_CANDIDATE, "            label: u8,",
                           nested) is None
     # a genuine missing field still lands, Allman brace style included
-    allman = ("pub struct Scheduler\n{\n    engine: Box<Engine>,\n"
-              "    pendings: VecDeque<Pending>,\n    limit: usize,\n}\n")
-    edit = codec.try_edit(_SCHED_CANDIDATE, "    limit: usize,", allman)
+    allman = ("pub struct Worker\n{\n    registry: Box<Registry>,\n"
+              "    queue: VecDeque<Task>,\n    limit: usize,\n}\n")
+    edit = codec.try_edit(_WORKER_CANDIDATE, "    limit: usize,", allman)
     assert edit is not None
     start, end, ins = edit                  # the codec's (offset, offset, text)
-    out = _SCHED_CANDIDATE[:start] + ins + _SCHED_CANDIDATE[end:]
+    out = _WORKER_CANDIDATE[:start] + ins + _WORKER_CANDIDATE[end:]
     assert out.index("limit: usize") < out.index("}")
 
 
@@ -1152,25 +1172,25 @@ def test_fix11_the_slicer_skips_prelude_names(tmp_path):
     from types import SimpleNamespace as NS
     from capybase.context_builder import _slice_dependencies
     (tmp_path / "src").mkdir()
-    (tmp_path / "src" / "engine.rs").write_text(
-        "pub trait Engine {\n    fn get(&self) -> Option<u8>;\n}\n")
+    (tmp_path / "src" / "registry.rs").write_text(
+        "pub trait Registry {\n    fn get(&self) -> Option<u8>;\n}\n")
     # a repo item NAMED like a prelude type, plus the shapes the legacy
     # fallback misread (tikv's: a let, a field, a field initializer)
     (tmp_path / "src" / "util.rs").write_text(
         "pub struct Vec {\n    len: usize,\n}\n\n"
-        "pub struct Holder {\n    puts: Vec<u8>,\n}\n\n"
-        "fn make(listener: u8) -> Holder {\n"
-        "    let storage = 1;\n"
-        "    Holder { puts: build(storage), listener: Some(listener), }\n"
+        "pub struct Holder {\n    writes: Vec<u8>,\n}\n\n"
+        "fn make(watcher: u8) -> Holder {\n"
+        "    let store = 1;\n"
+        "    Holder { writes: build(store), watcher: Some(watcher), }\n"
         "}\n")
     unit = NS(language="rust", structural_metadata={}, enclosing_symbol=None,
-              current=NS(text="fn f(e: &dyn Engine) -> Vec<u8> { puts(storage) }"),
-              replayed=NS(text="fn f(e: &dyn Engine) -> Option<u8> { Some(1) }"))
+              current=NS(text="fn f(e: &dyn Registry) -> Vec<u8> { writes(store) }"),
+              replayed=NS(text="fn f(e: &dyn Registry) -> Option<u8> { Some(1) }"))
     builder = NS(cross_file_slice=True, slice_repo_root=str(tmp_path),
                  slice_search_globs=["src/**/*.rs"], max_related_snippets=5,
                  max_snippet_chars=400)
     snips = _slice_dependencies(unit, builder)
-    assert [s.reason for s in snips] == ["Engine"]
+    assert [s.reason for s in snips] == ["Registry"]
 
 
 # ---------------------------------------------------------------------------
@@ -1381,14 +1401,14 @@ def test_fix13_region_divergence_measures_the_region_not_the_file():
 def test_fix13_merge_introduced_errors_are_the_oracles_complement():
     le = _load_harness("le_fix13b")
     diag = ("src/wal.c:2032:9: error: 'sC' undeclared\n"
-            "src/wal.h:137:3: error: unknown type name 'sqlite3_ckpt'\n"
-            "src/wal.c:12:1: error: unknown type name 'sqlite3_ckpt'")
+            "src/wal.h:137:3: error: unknown type name 'journal_cursor'\n"
+            "src/wal.c:12:1: error: unknown type name 'journal_cursor'")
     built = {"probes": {"oracle": {"rc": 0}}}
     assert le._merge_introduced_errors(diag, "src/wal.c", built) == [
         "wal.c|error: 'sC' undeclared",
-        "wal.c|error: unknown type name 'sqlite3_ckpt'"]
+        "wal.c|error: unknown type name 'journal_cursor'"]
     failed = {"probes": {"oracle": {"rc": 2, "errors": [
-        "wal.c|error: unknown type name 'sqlite3_ckpt'"]}}}
+        "wal.c|error: unknown type name 'journal_cursor'"]}}}
     assert le._merge_introduced_errors(diag, "src/wal.c", failed) == [
         "wal.c|error: 'sC' undeclared"]
     # the oracle's errors unknown (a pre-fix-3 probe): not measured

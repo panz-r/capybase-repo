@@ -42,25 +42,26 @@ from capybase.orchestrator import Orchestrator
 
 
 # ---------------------------------------------------------------------------
-# fixtures (the polars-0015 shapes as the load-bearing fixtures)
+# fixtures (the polars-0015 shapes as the load-bearing fixtures; the text
+# is synthetic — only the shape is the case's)
 # ---------------------------------------------------------------------------
 
 BASE_FN = "\n".join(
-    ["fn df_rows_to_hashes(keys: &DataFrame) {",
+    ["fn scan_cells(grid: &Table) {",
      "    let mut h = 0;"] +
     [f"    h = combine(h, {i});" for i in range(3)] +
     ["    h", "}"])
 CURRENT_FN = "\n".join(
-    ["fn df_rows_to_hashes(keys: &DataFrame) {",
+    ["fn scan_cells(grid: &Table) {",
      "    let n_chunks = chunks.len();"] +
     [f"    unsafe {{ step_{i}(n_chunks); }}" for i in range(30)] +
     ["    av", "}"])
 REPLAYED_FN = "\n".join([
-    "fn df_rows_to_hashes(keys: &DataFrame) {",
-    "    let mut iter = keys.iter();",
-    "    let first = iter.next().expect(\"at least one key\");",
-    "    let mut hashes = first.vec_hash();",
-    "    combine_all(&mut hashes, iter)",
+    "fn scan_cells(grid: &Table) {",
+    "    let span = grid.width();",
+    "    let mut total = grid.height();",
+    "    total += span;",
+    "    report(total)",
     "}",
 ])
 
@@ -170,8 +171,8 @@ def test_shape_question_vocabulary_and_state():
         assert "accept" not in low and "retry" not in low
     # the state carries the three versions verbatim (bounded)
     joined = "\n".join(q.context)
-    assert "df_rows_to_hashes" in joined
-    assert "let mut iter = keys.iter();" in joined
+    assert "scan_cells" in joined
+    assert "let mut total = grid.height();" in joined
 
 
 def test_boundary_question_offers_all_records_with_identity_descriptions():
@@ -192,7 +193,7 @@ def test_boundary_question_offers_all_records_with_identity_descriptions():
     assert set(key_map) == {"CANDIDATE_A", "CANDIDATE_B"}
     assert key_map["CANDIDATE_A"].candidate_id == "first"
     joined = "\n".join(q.context)
-    assert "let mut iter = keys.iter();" in joined
+    assert "let mut total = grid.height();" in joined
     # identity descriptions: attempt order, size, provenance, advisories
     d = q.criteria_descriptions["CANDIDATE_B"]
     assert "attempt 2" in d and "both_sides_represented" in d
@@ -374,7 +375,7 @@ def test_seatb_rr_n62_whole_file_unit_uses_whole_text():
     """A whole_file unit's base IS its content — the whole text is
     the localized base, and the measured band keeps its authority."""
     mutual_base = "\n".join(
-        ["fn df_rows_to_hashes(keys: &DataFrame) {", "    let mut h = 0;"]
+        ["fn scan_cells(grid: &Table) {", "    let mut h = 0;"]
         + [f"    h = combine(h, {i});" for i in range(9)]
         + ["    h", "}"])
     unit = _Unit(base=_Side(mutual_base), unit_kind="whole_file")
@@ -395,7 +396,7 @@ def test_seatb_rr_n62_genuine_mutual_rewrite_via_refined_base():
     through the measured band — the fix narrows the base, never the
     band."""
     mutual_base = "\n".join(
-        ["fn df_rows_to_hashes(keys: &DataFrame) {", "    let mut h = 0;"]
+        ["fn scan_cells(grid: &Table) {", "    let mut h = 0;"]
         + [f"    h = combine(h, {i});" for i in range(9)]
         + ["    h", "}"])
     unit = _Unit(base=_Side(_FILE_BASE),

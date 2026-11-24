@@ -74,6 +74,8 @@ def _cand(text: str) -> CandidateResolution:
 
 # a 200-line surviving side: comfortably over the 40-line floor
 _SURVIVOR = "\n".join(f"fn f{i}() -> i32 {{ {i} }}" for i in range(200))
+# a region-scale answer (one indented impl method, five lines), in
+# synthetic Rust — the guard reads its line count, nothing else
 _FRAGMENT = (
     "    fn bin_width(&self) -> f64 {\n"
     "        let span = self.hi - self.lo;\n"

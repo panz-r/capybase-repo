@@ -46,6 +46,47 @@ def _nonblank(text: str) -> list[str]:
     return [ln for ln in text.split("\n") if ln.strip()]
 
 
+def _oracle_region(unit: ConflictUnit, oracle: str, ctx: int = 8) -> list[str]:
+    """The human oracle's non-blank lines for one conflict block.
+
+    The oracle carries no markers, so the block is located by the context
+    bracketing it in the marker file: the last ``ctx`` non-blank lines above
+    the block and the first ``ctx`` non-blank lines below it (up to the next
+    marker). Context is not the resolution's to change, so both appear
+    verbatim in the oracle; the region is what lies between them.
+    """
+    ml = (unit.original_worktree_text or "").split("\n")
+    ol = _nonblank(oracle)
+    s, e = unit.marker_span
+
+    def _roll(lines: list[str]) -> list[str]:
+        out: list[str] = []
+        for ln in lines:
+            if ln.startswith("<<<<<<<"):
+                break
+            if ln.strip():
+                out.append(ln)
+                if len(out) == ctx:
+                    break
+        return out
+
+    above = _nonblank("\n".join(ml[:s]))[-ctx:]
+    below = _roll(ml[e + 1:])
+
+    def _find(seq: list[str], probe: list[str], start: int) -> int:
+        for i in range(start, len(seq) - len(probe) + 1):
+            if seq[i:i + len(probe)] == probe:
+                return i
+        return -1
+
+    a = _find(ol, above, 0)
+    assert a >= 0, "the context above the block is not in the oracle"
+    a += len(above)
+    b = _find(ol, below, a)
+    assert b >= 0, "the context below the block is not in the oracle"
+    return ol[a:b]
+
+
 def _orch(repo: Path) -> Orchestrator:
     cfg = Config()
     cfg.model.model = "fake"

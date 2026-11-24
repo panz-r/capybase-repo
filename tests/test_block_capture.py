@@ -395,7 +395,7 @@ def test_prompt_seals_repo_blocks_and_redacts_markers():
 
 def _keeper_block(n_methods: int = 30) -> str:
     """A ≥50-non-blank-line keeper: one public class + one private helper
-    cohesive with it (the miniature of sklearn's OneHotEncoder block)."""
+    cohesive with it (a miniature of the case's public-encoder block)."""
     methods = "\n\n".join(
         f"    def method_{i}(self, X):\n"
         f"        return self._helper(X) + {i}"
@@ -406,7 +406,7 @@ def _keeper_block(n_methods: int = 30) -> str:
         "    return X + 1\n"
         "\n"
         "\n"
-        "class OneHotEncoder(object):\n"
+        "class StepEncoder(object):\n"
         '    """The public class the file re-imports from its new module."""\n'
         "\n"
         + methods + "\n"

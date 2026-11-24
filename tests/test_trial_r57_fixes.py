@@ -3,12 +3,13 @@ duckdb-0139 forensics (the `no declaration matches` class):
 
 IC-DECLDEF-MISMATCH, the WEAVE half — the marker span is the def's
 parameter tail; BOTH arms are dead against the header's declaration
-(current = `Matcher &root_matcher, idx_t &token_cursor) const {`,
-replayed = `Matcher &root_matcher) {`, the declaration = 3-param
-CONST — a form neither arm carries). The compiling answer is the
-cross-arm sub-line weave (replayed's parameter list wearing current's
-qualifier) — the flight's verbatim shapes pin the rung's output to
-the ORACLE's span byte-for-byte.
+(current = the arm that ADDS a trailing parameter and carries
+`const`, replayed = the arm with neither, the declaration =
+replayed's parameter list WITH `const` — a form neither arm
+carries). The compiling answer is the cross-arm sub-line weave
+(replayed's parameter list wearing current's qualifier) — the
+flight's shapes, re-created below in synthetic code, pin the rung's
+output to the ORACLE's span byte-for-byte.
 
 IC-DECLDEF-MISMATCH, the ALIGNMENT half — the header's declaration
 is the authority the compiler enforces; the definition is rewritten
@@ -28,21 +29,23 @@ from capybase.deterministic_rungs import (
     _signature_tail_weave_decline_reason, _try_signature_tail_weave,
     _decldef_alignment_decline_reason, _try_decldef_mismatch_repair)
 
-# ---- the flight's verbatim shapes (duckdb-history-0139) ----
-_IND = " " * 79
+# ---- the duckdb-history-0139 shapes, re-created in synthetic code
+# (an irrigation controller stands in for the case's parser; only the
+# parameter path stays the case's own) ----
+_IND = " " * 44
 CUR_ARM = (_IND + "Pump &pump,\n"
            + _IND + "millivolts &probe_level) const {\n"
            + "\tsamples.push_back(probe_level);")
-REP_ARM = (_IND + "Matcher &root_matcher) {\n"
-           + "\tif (!token_iterator.Current()) {")
-ORACLE_SPAN = (_IND + "Matcher &root_matcher) const {\n"
-               + "\tif (!token_iterator.Current()) {")
+REP_ARM = (_IND + "Pump &pump) {\n"
+           + "\treturn pump.NominalRate();")
+ORACLE_SPAN = (_IND + "Pump &pump) const {\n"
+               + "\treturn pump.NominalRate();")
 ERR_0139 = (
     "../../../../../src/parser/peg/transformer/peg_transformer_factory"
-    ".cpp:90:26: error: no declaration matches 'duckdb::unique_ptr<"
-    "duckdb::SQLStatement> duckdb::PEGTransformerFactory::"
-    "TransformTopLevelStatement(duckdb::TokenIterator&, duckdb::"
-    "ParserOptions&, duckdb::Matcher&, duckdb::idx_t&)'")
+    ".cpp:90:26: error: no declaration matches 'greenhouse::unique_ptr<"
+    "greenhouse::WateringPlan> greenhouse::ValveScheduler::"
+    "PlanCycle(greenhouse::Pump&, greenhouse::Valve&, "
+    "greenhouse::Probe&, greenhouse::millivolts&)'")
 
 
 def _unit(arms=True):
@@ -66,9 +69,10 @@ def _cand(text):
 
 
 def test_signature_tail_weave_recovers_the_oracle_span():
-    """THE flight's shape: the take used current's arm (4-param const,
-    dead); the weave splices current's qualifier onto REPLAYED's arm
-    — byte-for-byte the oracle's span content."""
+    """THE flight's shape: the take used current's arm (the added
+    parameter + `const`, dead); the weave splices current's qualifier
+    onto REPLAYED's arm — byte-for-byte ORACLE_SPAN (the oracle's
+    shape, in this file's synthetic text)."""
     det = _try_signature_tail_weave(
         [SimpleNamespace(message=ERR_0139)], "orig",
         [(_unit(), _cand(CUR_ARM))], 0)
@@ -84,16 +88,17 @@ def test_signature_tail_weave_recovers_the_oracle_span():
 
 
 def test_signature_tail_weave_reverse_direction():
-    """The take used REPLAYED's arm (3-param no-const, dead the other
-    way): the weave takes replayed's OWN quals (none) onto CURRENT's
-    arm — the mirrored candidate; the re-gate decides which lives."""
+    """The take used REPLAYED's arm (no added parameter, no `const`,
+    dead the other way): the weave takes replayed's OWN quals (none)
+    onto CURRENT's arm — the mirrored candidate; the re-gate decides
+    which lives."""
     det = _try_signature_tail_weave(
         [SimpleNamespace(message=ERR_0139)], "orig",
         [(_unit(), _cand(REP_ARM))], 0)
     assert det is not None
     woven = det[0][1].resolved_text
-    assert woven.startswith(_IND + "Matcher &root_matcher,")
-    assert woven.splitlines()[1].rstrip() == _IND + "idx_t &token_cursor) {"
+    assert woven.startswith(_IND + "Pump &pump,")
+    assert woven.splitlines()[1].rstrip() == _IND + "millivolts &probe_level) {"
 
 
 def test_signature_tail_weave_declines():
@@ -116,7 +121,7 @@ def test_signature_tail_weave_declines():
         [SimpleNamespace(message=ERR_0139)],
         [(same, _cand(REP_ARM))]) == "no_weavable_unit"
 
-    chimera = _cand(REP_ARM.replace("root_matcher", "root_matcher_x"))
+    chimera = _cand(REP_ARM.replace("pump", "pump_x"))
     assert _signature_tail_weave_decline_reason(
         [SimpleNamespace(message=ERR_0139)],
         [(u, chimera)]) == "no_weavable_unit"
@@ -125,8 +130,8 @@ def test_signature_tail_weave_declines():
 # ---- the alignment half ----
 
 _HDR_DECL = ("class Cls {\n"
-             "    unique_ptr<Stmt> method(TokenIterator &it, "
-             "ParserOptions &opts) const;\n"
+             "    unique_ptr<Step> method(Valve &valve, "
+             "Probe &probe) const;\n"
              "};\n")
 
 
@@ -141,30 +146,30 @@ def _align_unit():
 
 
 _ORIG_ALIGN = ("#include \"x.hpp\"\n"
-               "unique_ptr<Stmt> Cls::method(TokenIterator &it, "
-               "ParserOptions &opts) {\n"
-               "    return step(it, opts);\n"
+               "unique_ptr<Step> Cls::method(Valve &valve, "
+               "Probe &probe) {\n"
+               "    return step(valve, probe);\n"
                "}\n")
 
 
 def test_decldef_alignment_rewrites_to_the_declaration():
-    """The header declares `(TokenIterator&, ParserOptions&) const`;
-    the buffer's def lacks `const` — the def is rewritten to the
-    declared form, body untouched."""
+    """The header declares `(Valve&, Probe&) const`; the buffer's def
+    lacks `const` — the def is rewritten to the declared form, body
+    untouched."""
     def read(rel):
         assert rel in ("src/x.hpp", "src/x.h"), rel
         return _HDR_DECL.encode()
 
     det = _try_decldef_mismatch_repair(
         [SimpleNamespace(message=ERR_0139.replace(
-            "TransformTopLevelStatement", "method"))],
+            "PlanCycle", "method"))],
         _ORIG_ALIGN, [(_align_unit(), _cand(_ORIG_ALIGN))], 0,
         read_file=read)
     assert det is not None
     cand = det[0][1]
     assert cand.provenance == "deterministic_decldef_alignment"
-    assert ("ParserOptions &opts) const {" in cand.resolved_text)
-    assert "return step(it, opts);" in cand.resolved_text
+    assert ("Probe &probe) const {" in cand.resolved_text)
+    assert "return step(valve, probe);" in cand.resolved_text
 
 
 def test_decldef_alignment_declines_dropped_param_bodies():
@@ -176,18 +181,18 @@ def test_decldef_alignment_declines_dropped_param_bodies():
     construction, the re-gate is the rail). The decline survives for
     the MATCHING-overload-with-dropped-params shape."""
     orig = ("#include \"x.hpp\"\n"
-            "S Cls::method(TokenIterator &it, Extra &e) {\n"
+            "S Cls::method(Valve &valve, Extra &e) {\n"
             "    return use(e);\n"
             "}\n")
 
     def read(rel):
         return ("class Cls {\n"
-                "    S method(TokenIterator &it) const;\n"
+                "    S method(Valve &valve) const;\n"
                 "};\n").encode()
 
     det = _try_decldef_mismatch_repair(
         [SimpleNamespace(message=ERR_0139.replace(
-            "TransformTopLevelStatement", "method"))],
+            "PlanCycle", "method"))],
         orig, [(_align_unit(), _cand(orig))], 0, read_file=read)
     # V2: the unlisted overload is REMOVED (body and all)
     assert det is not None

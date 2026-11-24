@@ -198,7 +198,7 @@ def test_token_rule_fires_when_line_rules_decline():
 
 
 # ---------------------------------------------------------------------------
-# TRIAL-R102-a: the signature-coupling guard (duckdb-0395)
+# TRIAL-R102-a: the signature-coupling guard
 #
 # token_disjoint's contract is token-GEOMETRIC: "the changed base-token
 # spans don't intersect". That is not semantic composability. A
@@ -208,24 +208,33 @@ def test_token_rule_fires_when_line_rules_decline():
 # declines that shape (journaled, the census channel) so the composer
 # sees it — never a certified chimera. It is deliberately NARROWER than
 # "any signature edit": a parameter-list edit is independent of the
-# return type (php-history-0069 is the pinned counterexample).
+# return type (the counterexample is pinned below).
+#
+# The fixtures are SYNTHETIC. No text from the corpus repos may enter this
+# repo; the shapes were observed live and re-created here by hand.
 # ---------------------------------------------------------------------------
 
-#: The REAL 0395 region (duckdb-history-0395): upstream changed the
-#: return type; the replayed commit changed the parameters and the body.
-_0395_CUR = _0395_BASE.replace("string PEG", "Identifier PEG", 1)
-_0395_REP = (
-    "string PEGTransformerFactory::TransformCollationName(PEGTransformer "
-    "&transformer, const string &identifier) {\n"
-    "\treturn identifier;\n")
+#: one side changed the return type; the other changed the parameters and
+#: rewrote the return statement.
+_COUPLED_BASE = (
+    "string Reader::ReadName(Reader &self, Node &node) {\n"
+    "\tauto &item = node.As<Item>();\n"
+    "\treturn item.GetChild<Name>(0).value;\n")
+_COUPLED_CUR = _COUPLED_BASE.replace("string Reader", "Identifier Reader", 1)
+_COUPLED_REP = (
+    "string Reader::ReadName(Reader &self, const string &name) {\n"
+    "\treturn name;\n")
 
 
-def test_r102a_the_0395_shape_declines_as_coupled():
-    """THE 0395 PIN (parent-RED: the rule returned
-    ``Identifier ...(…, const string &identifier) { return identifier; }``
-    — a signature in neither parent — with declines=[])."""
+def test_r102a_a_coupled_signature_declines():
+    """One side replaced the return type, the other the parameters and the
+    return statement. Joined by index they are disjoint; joined by meaning
+    the function returns a string where it declares an Identifier. The
+    rule declines instead of certifying the chimera (parent-RED: the rule
+    returned ``Identifier ...(…, const string &name) { return name; }``
+    with declines=[])."""
     declines: list = []
-    out = _try_token_disjoint(_0395_BASE, _0395_CUR, _0395_REP,
+    out = _try_token_disjoint(_COUPLED_BASE, _COUPLED_CUR, _COUPLED_REP,
                               declines=declines)
     assert out is None
     ev = [d for d in declines if d[0] == "token_disjoint_signature_coupled"]
@@ -235,34 +244,31 @@ def test_r102a_the_0395_shape_declines_as_coupled():
 
 
 def test_r102a_the_cascade_no_longer_certifies_the_chimera():
-    u = _unit(_0395_BASE, _0395_CUR, _0395_REP, lang="cpp", path="t.cpp")
+    u = _unit(_COUPLED_BASE, _COUPLED_CUR, _COUPLED_REP, lang="cpp",
+              path="t.cpp")
     r = resolve_structurally(u)
     assert r.rule != "token_disjoint"
     if r.resolved:
         # whatever else composed it must not be the coupled splice
-        assert "Identifier PEGTransformerFactory::TransformCollationName(" \
-               "PEGTransformer &transformer, const string &identifier)" \
-            not in r.text
+        assert ("Identifier Reader::ReadName(Reader &self, "
+                "const string &name)") not in r.text
 
 
-def test_r102a_the_0069_shape_still_merges_into_the_oracle():
-    """THE SWEEP'S CATCH (php-history-0069, sim 1.0, pure deterministic):
-    a return-type change on one side and a parameter RENAME on the
-    other. The first cut counted any parameter-list edit as coupled and
-    UN-RESOLVED this PASS. A parameter rename is independent of the
-    return type — the guard must stay inert and the rule must compose
-    the exact oracle."""
+def test_r102a_a_return_type_change_and_a_parameter_rename_still_merge():
+    """THE SWEEP'S CATCH (a similarity-1.0 pass that resolved with no
+    model): a return-type change on one side and a parameter RENAME on
+    the other. The first cut counted any parameter-list edit as coupled
+    and un-resolved that pass. A parameter rename is independent of the
+    return type, so the guard stays inert and the rule composes both
+    edits."""
     declines: list = []
-    r = _try_token_disjoint(
-        "static int phar_zip_process_extra(php_stream *fp, "
-        "phar_entry_info *entry, uint16_t len) /* {{{ */",
-        "static zend_result phar_zip_process_extra(php_stream *fp, "
-        "phar_entry_info *entry, uint16_t len) /* {{{ */",
-        "static int phar_zip_process_extra(php_stream *fp, "
-        "phar_entry_info *entry, uint16_t extra_len) /* {{{ */",
-        declines=declines)
-    assert r == ("static zend_result phar_zip_process_extra(php_stream *fp, "
-                 "phar_entry_info *entry, uint16_t extra_len) /* {{{ */")
+    base = ("static int Archive::ReadEntry(Stream *fp, Entry *entry, "
+            "uint16_t len)")
+    cur = base.replace("static int", "static Status", 1)
+    rep = base.replace("uint16_t len", "uint16_t extra_len")
+    r = _try_token_disjoint(base, cur, rep, declines=declines)
+    assert r == ("static Status Archive::ReadEntry(Stream *fp, Entry *entry, "
+                 "uint16_t extra_len)")
     assert not any(d[0] == "token_disjoint_signature_coupled" for d in declines)
 
 
@@ -300,16 +306,17 @@ def test_r102a_return_type_plus_a_return_statement_edit_declines():
 
 
 def test_r102a_the_fragment_superset_insertion_shape_is_untouched():
-    """serde-0040 (a pinned ORACLE merge): a WHOLE param line inserted on
-    one side + the return type changed on the other. The insertion is
-    outside the parameter list and outside any return — the side opts
-    out and token_disjoint still composes it."""
+    """A pinned ORACLE merge's shape, re-created: a WHOLE parameter line
+    inserted on one side + the return type changed on the other, in a
+    language whose return type follows the parameter list. The insertion
+    is outside any return statement and there is no C-style declaration
+    head, so the side opts out and token_disjoint still composes it."""
     declines: list = []
     r = _try_token_disjoint(
-        ") -> P<ast::Expr> {",
-        "    container_attrs: &ContainerAttrs,\n) -> P<ast::Expr> {",
-        ") -> Result<P<ast::Expr>, ()> {", declines=declines)
-    assert r is not None and "container_attrs" in r and "Result<" in r
+        ") -> Span {",
+        "    with_modifiers: &Modifiers,\n) -> Span {",
+        ") -> Checked<Span> {", declines=declines)
+    assert r is not None and "with_modifiers" in r and "Checked<" in r
     assert not any(d[0] == "token_disjoint_signature_coupled" for d in declines)
 
 
