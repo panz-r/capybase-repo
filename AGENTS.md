@@ -56,6 +56,52 @@ to push.
 - Never rewrite history that has been pushed (but since the agent never pushes,
   this is naturally enforced).
 
+### Commit messages
+
+Format is enforced by `hooks/commit-msg`: `<type>: ` from the closed set,
+subject ≤72 characters, no trailing period, body required for
+fix/feat/refactor/perf. The hook checks format only; the content rules
+below are yours to keep.
+
+- **Describe the actual problem a commit fixes.** Issues and bugs have no
+  naming system here, so never cite a label such as "P42.2" or "issue 5":
+  it means nothing to a later reader. Say what was wrong, in the code's
+  own terms. A reference is fine when it resolves — a trial, a finding
+  register, the file or commit that drove the change — or none at all.
+- Say what changed, why, and what was checked. State the verification as
+  it was: passed, failed, not run, or not applicable.
+- One causally coherent change per commit. Bundling unrelated edits
+  because one session produced them is not a unit.
+- Describe only what the commit contains. Never present planned or
+  unverified work as done.
+- Record any limitation the commit leaves open.
+- No test-count tallies. Keep lines under 96 characters.
+
+Types are defined by the primary effect of the committed change, not the
+activity that prompted it:
+
+- `fix` — corrects behavior wrong in the committed tree. A broken test's
+  correction is `fix` if repo behavior dominates the delta, `test` if only
+  the test's own defects are repaired.
+- `feat` — new mechanism or capability.
+- `test` — primary delta is suite content: added, refined, or
+  restructured.
+- `docs` — prose only.
+- `refactor` — structure or clarification with no behavior or coverage
+  change; if it also fixes a defect it is `fix`, with the restructuring
+  noted in the body.
+- `perf` — performance with no behavior change.
+- `chore` — repo maintenance touching no product or test behavior; not an
+  escape hatch.
+- `revert` — manually written reversions; Git's own `Revert "…"` form is
+  accepted as-is.
+- `review` — reserved: adds or revises review artifacts. A code change
+  prompted by review is `fix`/`feat`.
+
+Avoid mega-subjects (the subject is a summary; the body is the
+narrative), bullet-only bodies with no mechanism story, and subjects that
+name files instead of reasons.
+
 ## Scratch hygiene (/tmp is RAM — do not use it)
 
 `/tmp` on this box is a **tmpfs**: every byte is RAM (2026-11-19, the user's
