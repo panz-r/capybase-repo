@@ -43,14 +43,15 @@ _LOCATION_RE = re.compile(r"(?:^|\n)\s*([^:\n]+):(\d+):\d+:")
 # A declaration-shaped line: optional whitespace, a TYPE-ish prefix
 # (identifiers, ::, templates, &, *, commas, spaces — no '=' '(' '.' '!'),
 # then the identifier as a whole word, then '=', '(' or ';' — and the line
-# ends a statement (';'). This accepts the census's real declarations
+# ends a statement (';'). This accepts declarations of the shapes the
+# census saw (re-created here under synthetic names):
 #   auto &sink_store = Station::Open(context).GetSinkStore();
-#   ParserCache cache;
+#   SinkStore cache;
 #   SampleCodec codec(behavior, sheet.GetKeywordHelper());
-# and rejects the real usages
-#   parser_cache.GetCodec().ScanInput(behavior);
-#   compiled_grammar = cache.GetMatcher();
-#   state = tokenizer.keyword_helper.IsKeyword(last_word) ? ... ;
+# and rejects the usages
+#   sink_store.GetCodec().ScanInput(behavior);
+#   compiled_sheet = cache.GetMatcher();
+#   state = codec.keyword_sheet.IsKeyword(last_word) ? ... ;
 _DECL_TYPO = r"[A-Za-z_][\w:<>,&*\s]*"
 
 #: RR-N-55: control-flow/keyword statements are USAGES, never

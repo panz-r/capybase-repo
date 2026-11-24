@@ -125,11 +125,11 @@ def _declarator(line: str, sym_esc: str) -> bool:
     """The DECLARATOR shape (the S30-108 v2, from the miss-class
     evidence): SYM( preceded by a return-type word — an
     identifier, a pointer/ref marker, or a template close `>`
-    (duckdb's `optional_ptr<ParseResult> GetParseResult()`) —
-    and NOT by a statement keyword (`return sqlite3MallocSize(`
-    is a call) nor by a member-access `. -> ::` (a use). An
-    EMPTY before (a line-start SYM( not ending in `;`) is the
-    ENUM-VARIANT/ctor shape (polars' `UInt64(u64),`)."""
+    (as in `weak_handle<SampleBlock> PeekSample()`) — and NOT by
+    a statement keyword (`return RegionBytes(` is a call) nor by a
+    member-access `. -> ::` (a use). An EMPTY before (a line-start
+    SYM( not ending in `;`) is the ENUM-VARIANT/ctor shape (as in
+    `Count(u64),`)."""
     m = re.search(rf"(?<![\w.>:]){sym_esc}\s*\(", line)
     if not m:
         return False

@@ -65,7 +65,7 @@ class BranchObligation:
     structural position (same leading identifier — field name, assignment
     target, function name) with a DIFFERENT value. This means the two sides
     propose mutually-exclusive alternatives (e.g. two type signatures for the
-    same field: ``PhantomData<fn(B) -> S>`` vs ``PhantomData<fn() -> S>``).
+    same field: ``PhantomData<fn(Msg) -> St>`` vs ``PhantomData<fn() -> St>``).
     An exclusive obligation is NOT an integration task — the model should
     CHOOSE one side's value (both are valid), not try to combine them. Telling
     a small model to "integrate" an exclusive conflict is asking for the
@@ -230,8 +230,8 @@ def _norm(line: str) -> str:
 #: assignment target, or function/variable name that anchors the line's position.
 #: Used to detect EXCLUSIVE conflicts: when the candidate and the missing
 #: obligation share the same anchor but differ in value, they're mutually-
-#: exclusive alternatives (e.g. ``_marker: PhantomData<fn(B) -> S>`` vs
-#: ``_marker: PhantomData<fn() -> S>`` — same field, different type).
+#: exclusive alternatives (e.g. ``_marker: PhantomData<fn(Msg) -> St>`` vs
+#: ``_marker: PhantomData<fn() -> St>`` — same field, different type).
 #: RR-N-49: control-flow statements are never structural anchors — the old
 #: regex captured the keyword itself ("if ok {" anchored "if"), so every
 #: control statement in a file collided on one anchor per keyword and every
@@ -320,7 +320,7 @@ def _anchor_of(line: str) -> str:
     For import/use/include statements, the anchor is the full import path
     (so ``use crate::a;`` and ``use crate::b;`` are DIFFERENT — both can
     coexist). For other statements, it's the field/var/function name (so
-    ``_marker: PhantomData<fn(B) -> S>`` and ``_marker: PhantomData<fn() -> S>``
+    ``_marker: PhantomData<fn(Msg) -> St>`` and ``_marker: PhantomData<fn() -> St>``
     share the anchor ``_marker`` → exclusive).
 
     RR-N-49 — A KEYWORD IS NEVER AN ANCHOR: variable declarations anchor
@@ -709,7 +709,7 @@ def derive_missing_obligations(
                 # ``Sse { stream }`` — a type rename). When the anchors differ
                 # but the structural suffix matches, it's still exclusive.
                 # SCOPED per line kind (EXTEND-85): sibling DEFINITIONS sharing
-                # a signature (schema.rs's table fns all end
+                # a signature (the table fns of a schema module all end
                 # ``(db: &Conn) -> Result<Done, Error> {``) are a
                 # FAMILY, not renames of one another — and a CALL line's
                 # ``(db).await?;`` suffix matches every sibling call. Only

@@ -3321,10 +3321,11 @@ def inject_local_declaration(
     """S28-197: insert a FUNCTION-LOCAL declaration before the symbol's
     first use. ``inject_symbol_declaration`` splices at the file-scope
     import point — correct for prototypes/includes, invalid for locals
-    with constructor arguments (the tokenizer family: the pristine side
-    carries `SampleCodec codec(behavior, keyword_helper);` and the
-    model's splice dropped it; a use-site line swap just renames the
-    missing symbol — whack-a-mole, measured 34/34 in the corpus).
+    with constructor arguments (the tokenizer family of the census: the
+    pristine side carries a local such as `SampleCodec codec(behavior,
+    keyword_helper);` and the model's splice dropped it; a use-site
+    line swap just renames the missing symbol — whack-a-mole, measured
+    34/34 in the corpus).
     Insert-before-first-use is the side's own relative position; the
     whole-file compile gate owns the verdict. None when the declaration
     is already present or the symbol has no use site.
