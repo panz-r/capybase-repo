@@ -1,0 +1,24 @@
+#!/bin/sh
+# commit-msg launcher — locates a Python 3 interpreter WITHOUT depending on
+# virtualenv activation, then runs the mechanical validator
+# (hooks/commit-msg.py, stdlib only).
+#
+# Failure behavior when no interpreter exists: fail OPEN (warn, exit 0).
+# This hook is a local formatting guardrail — passing it certifies
+# formatting only, not message accuracy, coherence, or verification
+# claims (the commit-message law in AGENTS.md).
+msg="$1"
+dir=${0%/*}
+
+PY=""
+for cand in python3 python; do
+    if command -v "$cand" >/dev/null 2>&1; then
+        PY="$cand"
+        break
+    fi
+done
+if [ -z "$PY" ]; then
+    echo "commit-msg: no python3/python on PATH — format validation SKIPPED" >&2
+    exit 0
+fi
+exec "$PY" "$dir/commit-msg.py" "$msg"
