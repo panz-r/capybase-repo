@@ -8248,4 +8248,6 @@ def _emit_run_summary(results: list, args, dropped) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # main() returns 2 for a refusal: a refused launch must not exit 0 and
+    # read as a run that completed.
+    raise SystemExit(main())
