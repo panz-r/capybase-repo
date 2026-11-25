@@ -271,6 +271,56 @@ C_TEST_COMMANDS: dict[str, str] = {
         "|| { echo 'error: could not find `cargo`'; exit 1; }"),
 }
 
+#: The proof of a green suite (2026-11-25). A registered test command earns a
+#: PASS only when it exits 0 AND its output matches the family's pattern
+#: here. A runner that exits 0 after selecting no tests, or whose summary
+#: never printed, has not shown a passing suite; that run reads "no verdict"
+#: (None), never a pass. Each pattern is the suite's own success line, copied
+#: from a run on a pristine tree of the family.
+C_TEST_OK: dict[str, str] = {}
+
+#: Seconds a family's suite may take. Past it the run reads None: a suite
+#: that could not finish says nothing about the merge.
+C_TEST_TIMEOUT: dict[str, int] = {}
+
+_DEFAULT_TEST_TIMEOUT = 1800
+
+
+def suite_verdict(dataset: str, returncode: "int | None",
+                  output: str) -> "bool | None":
+    """Read one run of a family's registered test suite.
+
+    True — exit 0 and the family's success line in the output.
+    False — the suite ran and did not pass (a nonzero exit).
+    None — no verdict about the merge: the run did not finish, or it exited
+    0 without the success line.
+    """
+    if returncode is None:
+        return None
+    if returncode != 0:
+        return False
+    pattern = C_TEST_OK.get(dataset)
+    if not pattern or not re.search(pattern, output or ""):
+        return None
+    return True
+
+
+def family_registration(dataset: str) -> "dict | None":
+    """A family's registered verification, or None when it has none.
+
+    A case may run in a trial only when its family has a test-suite command
+    in ``C_TEST_COMMANDS``. The build and prepare commands are the ones the
+    trial program already resolves for the family.
+    """
+    test = (C_TEST_COMMANDS.get(dataset) or "").strip()
+    if not test:
+        return None
+    return {
+        "test": test,
+        "test_ok": C_TEST_OK.get(dataset, ""),
+        "test_timeout": int(C_TEST_TIMEOUT.get(dataset, _DEFAULT_TEST_TIMEOUT)),
+    }
+
 
 C_PREPARE_COMMANDS: dict[str, str] = {
     "redis-history": "",

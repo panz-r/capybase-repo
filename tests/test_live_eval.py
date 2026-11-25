@@ -469,16 +469,19 @@ def test_verdict_fold_partitions_by_verdict_not_flag():
         _row(id="u1", verdict="UNVERIFIED", escalated=True),
         _row(id="d1", verdict="ORACLE_DIVERGENT"),
         _row(id="w1", verdict="WORKING"),
+        _row(id="n1", verdict="ERA_DEAD", escalated=True),
+        _row(id="n2", verdict="TEST_FAILURE"),
+        _row(id="n3", verdict="BUILD_FAILURE"),
     ]
     by_lang, by_ds = fold(rows)
     f = by_ds["php-history"]
     assert f == {"pass": 2, "work": 1, "near": 0, "esc": 1,
-                 "gate": 1, "other": 2}, f
+                 "gate": 1, "era": 1, "broken": 2, "other": 2}, f
     # the invariant the trial broke: columns always sum to the group size
     assert sum(f.values()) == len(rows)
     # the escalated FLAG still exists for the terminal-reason census —
     # it is just not a verdict column
-    assert sum(1 for r in rows if r.escalated) == 4
+    assert sum(1 for r in rows if r.escalated) == 5
 
 
 def test_setup_failure_reason_names_enospc_resources(monkeypatch, tmp_path):

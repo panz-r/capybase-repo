@@ -101,9 +101,13 @@ from corpus._realworld_build import (  # noqa: E402
     C_BUILD_COMMANDS,
     C_PREPARE_COMMANDS,
     C_TEST_COMMANDS,
+    C_TEST_OK,
+    C_TEST_TIMEOUT,
     clamp_build_jobs,
+    family_registration,
     harness_jobs,
     resolve_c_build,
+    suite_verdict,
 )
 from capybase.verification import (  # noqa: E402
     _ccache_enabled,
@@ -632,6 +636,14 @@ class Case:
     conflict_path: str = ""
     merge_sha: str = ""
     source_url: str = ""
+    # The family's registered verification, resolved when the case loads
+    # (corpus/_realworld_build.family_registration): the test-suite command,
+    # the line its output must carry to prove a green run, and its budget.
+    # All empty when the family has no registered suite; a resolution of
+    # such a case can never be graded PASS.
+    test_command: str = ""
+    test_ok: str = ""
+    test_timeout: int = 0
 
 
 class _NoConflictError(Exception):
@@ -836,6 +848,27 @@ class CaseResult:
     # even without a working gate. The verdict vocabulary stays
     # GATE_UNAVAILABLE; the recount counts the flag in the dual view.
     oracle_equivalent: bool = False
+    # The verdict law's evidence (2026-11-25; _verdict_law). chain_verdict is
+    # the diagnostic chain's label before the law applied.
+    chain_verdict: str = ""
+    # The gate the SHIPPED content faced: "pass" (a real build, compile check
+    # or lint succeeded), "fail", "unavailable" (no command, or it could not
+    # finish — see build_cause), "none" (nothing was shipped, or the family
+    # has no compile step).
+    build_state: str = ""
+    build_cause: str = ""
+    # The PRISTINE tree — the human's resolution in the conflict's place —
+    # under the same build gate and the same registered suite: True | False |
+    # None (not run, or it could not decide).
+    baseline_build: bool | None = None
+    baseline_tests: bool | None = None
+    # The family has a registered test-suite command.
+    test_registered: bool = False
+    # Why the row is ERA_DEAD.
+    era_cause: str = ""
+    # The prepare step's own diagnosis when it left no usable build system
+    # (command, rc, whether it timed out, the tail of its output).
+    prepare_diag: dict = None
     # S28-170: cross-session stability (the repeat protocol's evidence).
     # stability: "stable" | "unstable" across a repeated case's runs
     # ("single-run" when no repeats ran); best_repeat_verdict/sim: the
@@ -1383,6 +1416,11 @@ def load_cases(
             merge_sha=d.get("merge_sha", ""),
             source_url=d.get("source_url", ""),
         )
+        _reg = family_registration(c.dataset)
+        if _reg is not None:
+            c.test_command = _reg["test"]
+            c.test_ok = _reg["test_ok"]
+            c.test_timeout = _reg["test_timeout"]
         if lang and c.language != lang:
             continue
         # --case selection: exact-id allowlist for targeted reruns. Applied
@@ -4659,7 +4697,8 @@ def _oracle_check_inapplicable(
 #: repeat beats an ESCALATE kept verdict; equal ranks compare sim.
 _VERDICT_RANK = {"PASS": 6, "WORKING": 5, "NEAR_MATCH": 4,
                  "GATE_UNAVAILABLE": 3, "UNVERIFIED": 2, "ESCALATE": 2,
-                 "ORACLE_DIVERGENT": 1}
+                 "ORACLE_DIVERGENT": 1, "ERA_DEAD": 3,
+                 "BUILD_FAILURE": 1, "TEST_FAILURE": 1}
 
 
 def _verdict_rank(v: str) -> int:
@@ -5686,6 +5725,279 @@ def _setup_failure_reason(exc: Exception) -> str:
     return reason
 
 
+# ---------------------------------------------------------------------------
+# The verdict law's evidence (2026-11-25)
+#
+# PASS means one thing in a trial: the case's conflict was resolved, the
+# tree built, and the test suite registered for the case's family passed.
+# The functions below gather that evidence on the row; _verdict_law reads
+# it. Similarity to the human's resolution is recorded and decides nothing.
+# ---------------------------------------------------------------------------
+
+def _scoring_gate_command(case: Case) -> str:
+    """The build command the scoring build runs for a C/C++ case — the same
+    resolution ``_c_builds`` makes: the adaptively detected command, narrowed
+    to the targeted per-file template where the family has one."""
+    cmd = clamp_build_jobs(
+        _DETECTED_BUILD_CMD.get(case.id)
+        or C_BUILD_COMMANDS.get(case.dataset, ""))
+    template = _C_BUILD_TARGETS.get(case.dataset, "")
+    if template:
+        from pathlib import PurePosixPath as _PP
+        cmd = template.format(stem=_PP(case.path).stem)
+    return cmd
+
+
+def _decode(b) -> str:
+    return b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+
+
+def _php_lint(text: str) -> "tuple[bool | None, str]":
+    """``php -l`` on a text: True when it parses, False when it does not,
+    None when no php is there to ask."""
+    import shlex as _shlex
+    import tempfile as _tempfile
+    try:
+        fd, path = _tempfile.mkstemp(suffix=".php", prefix="capy-lint-")
+    except Exception as exc:  # noqa: BLE001 — no file, no verdict
+        return None, f"lint_error: {type(exc).__name__}"
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        proc = _run_shell_tree(
+            f"php -l {_shlex.quote(path)}",
+            cwd=os.path.dirname(path) or ".", timeout=120)
+    except Exception as exc:  # noqa: BLE001 — a lint that could not run
+        return None, f"lint_error: {type(exc).__name__}"
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if proc.returncode == 0:
+        return True, ""
+    if proc.returncode in (126, 127):
+        return None, "php_unavailable"
+    return False, "php_lint_failed"
+
+
+def _text_gate(repo: Path, case: Case, text: str, crate_source) -> "tuple[bool | None, str]":
+    """Run the case's compile gate with ``text`` in the conflict's place.
+
+    Returns True (it built), False (it did not), None (no gate, or the gate
+    could not finish), and what happened. A build that passes only because
+    its errors are excused did not pass.
+    """
+    if case.language in ("c", "cpp", "c++"):
+        cmd = _scoring_gate_command(case)
+        if not cmd or cmd == "true":
+            return None, "no_build_command"
+        _C_BUILD_EXCUSE.pop(case.id, None)
+        try:
+            built = _c_builds(repo, case)
+        except Exception as exc:  # noqa: BLE001 — a gate that raised did not finish
+            return None, f"build_error: {type(exc).__name__}"
+        if built is None:
+            return None, ("build_timeout"
+                          if case.id in _C_BUILD_TIMED_OUT
+                          else "build_did_not_run")
+        excuse = _C_BUILD_EXCUSE.get(case.id)
+        if excuse:
+            return False, f"build_failed: excused {excuse}"
+        return (True, "") if built else (False, "build_failed")
+    if case.language == "python":
+        if not str(case.path).endswith(".py"):
+            return None, "no_compile_step"
+        return ((True, "") if _py_compiles(text)
+                else (False, "python_compile_failed"))
+    if case.language == "rust":
+        if crate_source is None:
+            return None, "no_crate"
+        try:
+            proc = _run_shell_tree("cargo check --quiet", cwd=str(repo),
+                                   timeout=1800)
+        except subprocess.TimeoutExpired:
+            return None, "build_timeout"
+        except Exception as exc:  # noqa: BLE001 — the gate could not run
+            return None, f"build_error: {type(exc).__name__}"
+        if proc.returncode == 0:
+            return True, ""
+        if proc.returncode in (126, 127):
+            return None, "cargo_unavailable"
+        return False, "cargo_check_failed"
+    if case.language == "php":
+        return _php_lint(text)
+    return None, "no_compile_step"
+
+
+def _shipped_build_state(repo: Path, case: Case, content,
+                         c_builds_result, excused, crate_source) -> "tuple[str, str]":
+    """(state, cause) of the gate the SHIPPED content faced.
+
+    ``c_builds_result`` is the scoring build already run for a C/C++ case;
+    every other language's gate is run here on the shipped text.
+    """
+    if not content:
+        return "none", "nothing_shipped"
+    if case.language in ("c", "cpp", "c++"):
+        cmd = _scoring_gate_command(case)
+        if not cmd or cmd == "true":
+            return "unavailable", "no_build_command"
+        if c_builds_result is True:
+            if excused:
+                return "fail", f"build_failed: excused {excused}"
+            return "pass", ""
+        if c_builds_result is False:
+            return "fail", "build_failed"
+        return "unavailable", ("build_timeout"
+                               if case.id in _C_BUILD_TIMED_OUT
+                               else "build_did_not_run")
+    built, why = _text_gate(repo, case, content, crate_source)
+    if built is True:
+        return "pass", ""
+    if built is False:
+        return "fail", why
+    return ("none" if why == "no_compile_step" else "unavailable"), why
+
+
+def _run_registered_tests(repo: Path, case: Case) -> "tuple[bool | None, str]":
+    """Run the case's registered test suite in the tree at ``repo``.
+
+    The verdict is ``suite_verdict``'s: True only on a zero exit whose output
+    carries the family's success line. The second element is the tail of the
+    output, for the row.
+    """
+    if not case.test_command:
+        return None, ""
+    try:
+        proc = _run_shell_tree(
+            clamp_build_jobs(case.test_command), cwd=str(repo),
+            timeout=case.test_timeout or 1800)
+    except subprocess.TimeoutExpired as exc:
+        return None, (_decode(exc.stdout) + _decode(exc.stderr))[-600:]
+    except Exception as exc:  # noqa: BLE001 — a suite that could not run
+        return None, f"{type(exc).__name__}: {str(exc)[:160]}"
+    out = _decode(proc.stdout) + _decode(proc.stderr)
+    return suite_verdict(case.dataset, proc.returncode, out), out[-600:]
+
+
+def _pristine_baseline(repo: Path, case: Case,
+                       crate_source) -> "tuple[bool | None, bool | None] | None":
+    """The PRISTINE tree under the case's own build gate and registered suite.
+
+    Puts the human's resolution in the conflict's place, runs the same gate
+    and (when it passed) the same suite, and restores whatever stood there.
+    Returns (build, tests), each True, False or None; None altogether when
+    the probe itself could not run. A tree that is not green here was broken
+    before the merge touched it: its failures are the environment's.
+    """
+    target = repo / case.path
+    saved = target.read_bytes() if target.exists() else None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(case.expected_resolved, encoding="utf-8")
+        built, _why = _text_gate(repo, case, case.expected_resolved, crate_source)
+        tests = (_run_registered_tests(repo, case)[0]
+                 if built is True and case.test_command else None)
+        return built, tests
+    except Exception:  # noqa: BLE001 — no verdict
+        return None
+    finally:
+        if saved is not None:
+            target.write_bytes(saved)
+
+
+def _era_cause_detail(r: "CaseResult") -> str:
+    """Why a verified-nowhere row is ERA_DEAD, from the baseline's facts."""
+    if r.baseline_build is False:
+        return "pristine_tree_does_not_build"
+    if r.baseline_build is None:
+        return "pristine_tree_build_undecided"
+    if r.baseline_tests is False:
+        return "pristine_tree_suite_fails"
+    if r.baseline_tests is None:
+        return "pristine_tree_suite_undecided"
+    return "unverified"
+
+
+def _verdict_law(r: "CaseResult", chain: str) -> str:
+    """The campaign's verdict law, applied after the diagnostic chain.
+
+    PASS means one thing: the conflict was resolved, the tree built, and the
+    test suite registered for the case's family passed.
+
+      ERA_DEAD        the gate could not run here, or the PRISTINE tree is
+                      not green under the same build and suite (era_cause
+                      says which). A case failure: never a PASS.
+      BUILD_FAILURE   the pristine tree is green and the resolution broke
+                      the build.
+      TEST_FAILURE    the pristine tree is green and the resolution broke
+                      the suite.
+      PASS            built, and the registered suite passed.
+      UNVERIFIED      the pristine tree is green and this resolution's suite
+                      could not decide.
+      anything else   the resolver's own non-success, as the chain labelled
+                      it: no marker-free resolution to verify.
+    """
+    if r.terminal_reason in ("SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST"):
+        return chain
+    if chain == "CASE_TIMEOUT":
+        return chain
+    cause = ""
+    if getattr(r, "toolchain_dead", False):
+        cause = "toolchain_dead"
+    elif getattr(r, "era_header_dead", False):
+        cause = "era_header_dead"
+    elif chain in ("ESCALATE_TOOLCHAIN", "GATE_UNAVAILABLE"):
+        cause = chain.lower()
+    elif r.build_state == "unavailable":
+        # a cause already named at setup is more specific than the class
+        cause = r.era_cause or r.build_cause or "build_unavailable"
+    if cause:
+        r.era_cause = cause
+        return "ERA_DEAD"
+    if r.marker_free is not True:
+        return chain
+    if not r.test_registered:
+        # No suite is registered for this case's family, so nothing vouches
+        # for the resolution.
+        return "UNVERIFIED"
+    if r.build_state in ("pass", "none") and r.output_tests is True:
+        return "PASS"
+    green = (r.baseline_build is True and r.baseline_tests is True)
+    if green:
+        if r.build_state == "fail":
+            return "BUILD_FAILURE"
+        if r.output_tests is False:
+            return "TEST_FAILURE"
+        if r.output_tests is None:
+            return "UNVERIFIED"
+    r.era_cause = _era_cause_detail(r)
+    return "ERA_DEAD"
+
+
+def _split_unregistered(cases: "list[Case]") -> "tuple[list[Case], list[Case]]":
+    """(admitted, not admitted) by the entry law: a case is admitted to a
+    trial only when its family has a registered test suite."""
+    return ([c for c in cases if c.test_command],
+            [c for c in cases if not c.test_command])
+
+
+def _verdict_facts(r: "CaseResult") -> str:
+    """The evidence behind a row's verdict, for the per-case line: the gate
+    the shipped content faced, the registered suite's result, the pristine
+    tree's, and the cause when the row is ERA_DEAD."""
+    parts = [f"build={r.build_state or '-'}"]
+    if r.test_registered:
+        parts.append(f"tests={r.output_tests}")
+    if r.baseline_build is not None or r.baseline_tests is not None:
+        parts.append(f"pristine=({r.baseline_build},{r.baseline_tests})")
+    cause = r.era_cause or (r.build_cause if r.build_state == "unavailable" else "")
+    if cause:
+        parts.append(f"cause={cause}")
+    return "  ".join(parts)
+
+
 def run_case(case: Case, client: OpenAICompatibleClient, *,
              flights_dir: Path | None = None,
              td: str | None = None,
@@ -5757,6 +6069,30 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             res.reason = _setup_failure_reason(exc)
             res.escalated = True
             return res
+        # 2026-11-25: a compiled case whose tree has no working build
+        # command has no gate here. Nothing in it can be built or tested,
+        # so no resolution could be verified: the row is ERA_DEAD at setup
+        # and the session is not run (the posture of a toolchain-dead
+        # case). The prepare's own diagnosis rides the row.
+        if case.language in ("c", "cpp", "c++"):
+            _gate = _scoring_gate_command(case)
+            if not _gate or _gate == "true":
+                res.elapsed = time.time() - t0
+                res.build_state = "unavailable"
+                res.build_cause = "no_build_command"
+                res.test_registered = bool(case.test_command)
+                _prep = _PREPARE_DIAG.get(case.id) or {}
+                res.prepare_diag = dict(_prep) or None
+                res.era_cause = ("prepare_failed" if _prep
+                                 else "build_system_undetectable")
+                _tail = " ".join(str(_prep.get("stderr_tail") or "").split())
+                res.reason = (
+                    "era-dead at setup: the tree has no working build "
+                    "command ({}), so nothing in it can be built or "
+                    "tested here{}". res.era_cause,
+                    f"; prepare rc={_prep.get('rc')}: {_tail[-240:]}"
+                    if _tail else "")
+                return res
         # Sprint-20 S20.2: toolchain-era preflight — one probe triple per
         # case (cached across repeats), strictly before the pipeline
         # spends any budget. Declines to classify on anything short of
@@ -6281,44 +6617,50 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                     api_drift_evidence = drift
             except Exception:  # noqa: BLE001 — attribution is best-effort
                 pass
-        # Sprint-25 decisions 1+3: the output-tests probe. When the merge is
-        # marker-free, non-escalated, and BELOW the PASS bar (the divergent
-        # band — clear PASSes never pay the test cost), run the dataset's
-        # test command on the output tree. A pass upgrades the verdict to
-        # WORKING: the project's own tests accept the merge. A timeout or
-        # infrastructure failure records None (not False) — an unrunnable
-        # suite says nothing about the merge.
+        # The verdict law's evidence (2026-11-25; _verdict_law). A PASS is
+        # "built, and the project's own tests pass", so the registered
+        # suite runs on EVERY marker-free resolution that passed its build
+        # gate. (It used to run only below the similarity bar.) When the
+        # build failed or the suite did not pass, the PRISTINE tree goes
+        # through the same build and the same suite: a tree that is not
+        # green before the merge touched it cannot blame the merge.
         output_tests_result: bool | None = None
-        # S29-163b fix: the tail initializes BEFORE the gate — rows
-        # without a registered command never enter it, and the row
-        # assignment below must not UnboundLocalError on them (the T4
-        # slice caught this live: four SETUP_FAILED rows).
         _output_tests_detail = ""
-        _test_cmd = clamp_build_jobs(C_TEST_COMMANDS.get(case.dataset, ""))
-        if (_test_cmd and content and not res.escalated
-                and not _contains_markers(content)
-                and _token_jaccard(content, case.expected_resolved)
-                < PASS_THRESHOLD):
+        res.test_registered = bool(case.test_command)
+        _shipped = _shipped_build_state(
+            repo, case, content, c_builds_result, res.compiles_excused,
+            crate_source)
+        res.build_state, res.build_cause = _shipped
+        if (case.test_command and content
+                and res.build_state in ("pass", "none")
+                and not _contains_markers(content)):
             try:
-                _tp = _run_shell_tree(_test_cmd, cwd=str(repo), timeout=900)
-                _t_out = (_tp.stderr or "") + (_tp.stdout or "")
-                _output_tests_detail = _t_out[-600:]
-                if ("timed out after" in _t_out
-                        or getattr(_tp, "timed_out", False)):
-                    output_tests_result = None
-                elif any(_pat in _t_out for _pat in (
-                        # Environmental failures say nothing about the merge:
-                        # offline cargo/ctest cannot fetch or configure — a
-                        # suite that cannot RUN is not a suite that failed.
-                        "failed to download", "network", "offline",
-                        "does not have a lock file", "no such file or "
-                        "directory: Cargo.lock", "error: could not find "
-                        "`cargo`", "ctest: not found")):
-                    output_tests_result = None
-                else:
-                    output_tests_result = _tp.returncode == 0
-            except Exception:  # noqa: BLE001 — probe is best-effort
+                output_tests_result, _output_tests_detail = (
+                    _timed_harness_build(
+                        "output_tests", _run_registered_tests, repo, case))
+            except Exception:  # noqa: BLE001 — the row reads "no verdict"
                 output_tests_result = None
+            _harness_builds[-1]["outcome"] = (
+                "pass" if output_tests_result is True
+                else "fail" if output_tests_result is False else "na")
+        if (case.test_command and content
+                and not _contains_markers(content)
+                and (res.build_state == "fail"
+                     or (res.build_state in ("pass", "none")
+                         and output_tests_result is not True))):
+            try:
+                _baseline = _timed_harness_build(
+                    "pristine_baseline", _pristine_baseline,
+                    repo, case, crate_source)
+            except Exception:  # noqa: BLE001 — the row reads "not green"
+                _baseline = None
+            if _baseline is not None:
+                res.baseline_build, res.baseline_tests = _baseline
+            _harness_builds[-1]["outcome"] = (
+                "green" if (res.baseline_build is True
+                            and res.baseline_tests is True) else "not_green")
+            _harness_builds[-1]["build"] = res.baseline_build
+            _harness_builds[-1]["tests"] = res.baseline_tests
     finally:
         # Sprint-27: restore the pre-case env (offline/lints were scoped).
         for _k, _v in (("CARGO_NET_OFFLINE", _prev_net),
@@ -7438,9 +7780,10 @@ def main():
             return _r
 
         def _verdict_for(res: CaseResult) -> str:
-            """Delegate to the module-level chain (kept as a closure for the
-            repeat loop's readability; counters stay in the caller)."""
-            return _verdict_chain(res)
+            """The diagnostic chain first (its label rides the row as
+            chain_verdict), then the verdict law over the row's evidence."""
+            res.chain_verdict = _verdict_chain(res)
+            return _verdict_law(res, res.chain_verdict)
 
         r = _execute_case()
         verdict = _verdict_for(r)
@@ -7498,7 +7841,8 @@ def main():
                 print(f"\n      [keep-the-best: promoted repeat {_new_verdict} "
                       f"sim={r.matches_oracle:.3f} over kept {_maj} "
                       f"sim={_kept_sim:.3f}]", end=" ")
-        print(f"{verdict}  {r.elapsed:.0f}s  sim={r.matches_oracle:.2f}  {r.reason[:60]}")
+        print(f"{verdict}  {r.elapsed:.0f}s  {_verdict_facts(r)}  "
+              f"sim={r.matches_oracle:.2f}  {r.reason[:60]}")
         # R51-IC3: one classifier for every verdict (UNVERIFIED and
         # CASE_TIMEOUT are NOT divergence — s27-72's ESCALATE_TOOLCHAIN
         # arm folded into the same law).
@@ -7556,7 +7900,16 @@ def main():
     print("REALWORLD LIVE EVAL SUMMARY")
     print("=" * 64)
     print(f"cases:    {len(results)} ({skipped} resumed, {len(results)-skipped} fresh this run)")
+    print("PASS means: the conflict was resolved, the tree built, and the "
+          "test suite registered for the case's family passed.")
     print(f"PASS:       {tally['pass']}")
+    print(f"TEST_FAILURE: {tally['test_fail']}  (the pristine tree is green "
+          "and the resolution broke its test suite)")
+    print(f"BUILD_FAILURE: {tally['build_fail']}  (the pristine tree is green "
+          "and the resolution does not build)")
+    print(f"ERA_DEAD:   {tally['era_dead']}  (case failure: the build or the "
+          "test suite could not run here, or the pristine tree is not green "
+          "here. Never a PASS.)")
     print(f"WORKING:    {tally['working']}  (compiles + preserves both sides; diverged from")
     print(f"              the human oracle for out-of-band reasons — near-success)")
     print(f"NEAR_MATCH: {tally['near']}  (sim 0.80–{PASS_THRESHOLD}: defensible but imperfect)")
@@ -7634,32 +7987,31 @@ def main():
 
 
 def _init_tally(results) -> dict:
-    """RR47-21: the init sums extracted to their drivable form — the
-    resumed rows' bucket arithmetic. A recovered INFRA_LOST row
-    (escalated=True, verdict="INFRA_LOST") used to hit BOTH the
-    escalate and the infra_lost predicates (probed: bucket sum 2 vs 1
-    row; the headline printed both lines for one row) — _tally_bucket's
-    precedence rules: infra_lost owns the row. Otherwise the sums stay
-    FIELD-AWARE (legacy results carry no preservation fields; a
-    verdict-sum would misread them — R51-IC3's law).
+    """The headline tally of a run's rows: one row, one bucket.
+
+    Every bucket reads the row's VERDICT through _tally_bucket, so a row the
+    verdict law graded ERA_DEAD is never counted as a pass for resembling the
+    human's resolution (the pass and near buckets used to be recomputed from
+    the similarity fields). A recovered INFRA_LOST row still lands in exactly
+    one bucket: _tally_bucket gives infra_lost precedence (RR47-21).
     """
+    buckets: dict[str, int] = {}
+    for r in results:
+        _b = _tally_bucket(r.verdict)
+        buckets[_b] = buckets.get(_b, 0) + 1
     return {
-        "pass": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and r.matches_oracle >= PASS_THRESHOLD),
-        "near": sum(1 for r in results if not r.escalated and r.marker_free and r.compiles and 0.80 <= r.matches_oracle < PASS_THRESHOLD),
-        # Verdict-based (not field-recomputed): resumed legacy results
-        # carry no preservation fields, and _is_working would read them
-        # as non-WORKING — the same conservative behavior the fresh
-        # loop produces.
-        "working": sum(1 for r in results if r.verdict == "WORKING" or _is_working(r)),
-        "escalate": sum(1 for r in results
-                        if r.escalated and r.verdict != "INFRA_LOST"),
-        "gate": sum(1 for r in results if r.verdict == "GATE_UNAVAILABLE"),
-        "unverified": sum(1 for r in results if r.verdict == "UNVERIFIED"),
-        "timeout": sum(1 for r in results if r.verdict == "CASE_TIMEOUT"),
-        "infra_lost": sum(1 for r in results if r.verdict == "INFRA_LOST"),
-        "wrong": sum(1 for r in results
-                     if not (r.escalated or (r.marker_free and r.compiles and r.matches_oracle >= 0.80)
-                             or r.verdict == "GATE_UNAVAILABLE")),
+        "pass": buckets.get("pass", 0),
+        "near": buckets.get("near", 0),
+        "working": buckets.get("working", 0),
+        "escalate": buckets.get("escalate", 0),
+        "gate": buckets.get("gate", 0),
+        "unverified": buckets.get("unverified", 0),
+        "timeout": buckets.get("timeout", 0),
+        "infra_lost": buckets.get("infra_lost", 0),
+        "era_dead": buckets.get("era_dead", 0),
+        "build_fail": buckets.get("build_fail", 0),
+        "test_fail": buckets.get("test_fail", 0),
+        "wrong": buckets.get("wrong", 0),
     }
 
 
@@ -7678,6 +8030,12 @@ def _tally_bucket(verdict: str) -> str:
     """
     if verdict == "PASS":
         return "pass"
+    if verdict == "ERA_DEAD":
+        return "era_dead"
+    if verdict == "BUILD_FAILURE":
+        return "build_fail"
+    if verdict == "TEST_FAILURE":
+        return "test_fail"
     if verdict == "WORKING":
         return "working"
     if verdict == "NEAR_MATCH":
@@ -7723,9 +8081,13 @@ def _verdict_fold(rows):
             "esc": sum(1 for r in sub if r.verdict == "ESCALATE"),
             "gate": sum(1 for r in sub
                         if r.verdict == "GATE_UNAVAILABLE"),
+            "era": sum(1 for r in sub if r.verdict == "ERA_DEAD"),
+            "broken": sum(1 for r in sub
+                          if r.verdict in ("BUILD_FAILURE", "TEST_FAILURE")),
             "other": sum(1 for r in sub if r.verdict not in (
                 "PASS", "WORKING", "NEAR_MATCH", "ESCALATE",
-                "GATE_UNAVAILABLE")),
+                "GATE_UNAVAILABLE", "ERA_DEAD", "BUILD_FAILURE",
+                "TEST_FAILURE")),
         }
     by_lang = {lang: _one([r for r in rows if r.language == lang])
                for lang in {r.language for r in rows}}
@@ -7764,6 +8126,22 @@ def _emit_run_summary(results: list, args, dropped) -> None:
     print(f"total: {len(results)} | SAFE_SKIP: {safe_skip_ct} | "
           f"SETUP_FAILED: {setup_fail_ct} | INFRA_LOST: {len(infra_lost)} | "
           f"real conflicts: {len(real_conflicts)}")
+    # 2026-11-25: the trial's outcome in the verdict law's own terms. PASS is
+    # counted from the verdict alone, and every ERA_DEAD row is named.
+    from collections import Counter as _VC_sum
+    _counts = _VC_sum(r.verdict for r in results)
+    print("verdicts: " + (", ".join(
+        f"{k} {v}" for k, v in sorted(_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+        or "none"))
+    print(f"PASS (resolved, built, and the registered test suite passed): "
+          f"{real_pass} of {len(results)} case(s)")
+    _era_rows = [r for r in results if r.verdict == "ERA_DEAD"]
+    if _era_rows:
+        print(f"ERA_DEAD (case failure: the gate or compile was unavailable "
+              f"here, or the pristine tree is not green here; never a PASS): "
+              f"{len(_era_rows)}")
+        for r in _era_rows:
+            print(f"    {r.id}: {r.era_cause or 'unspecified'}")
     if infra_lost:
         lost_ids = [r.id for r in infra_lost]
         print(f"INFRA_LOST re-score queue ({len(lost_ids)}): "
@@ -7781,8 +8159,6 @@ def _emit_run_summary(results: list, args, dropped) -> None:
     if real_conflicts:
         print(f"real-conflict PASS rate: {real_pass}/{len(real_conflicts)} = "
               f"{real_pass/len(real_conflicts)*100:.0f}%")
-        print(f"real-conflict PASS+WORKING rate: {real_pass+real_work}/{len(real_conflicts)} = "
-              f"{(real_pass+real_work)/len(real_conflicts)*100:.0f}%")
     _folds = _verdict_fold(results)
     for lang in ("python", "rust", "c", "cpp"):
         sub = [r for r in results if r.language == lang]
@@ -7790,6 +8166,7 @@ def _emit_run_summary(results: list, args, dropped) -> None:
         f = _folds[0][lang]
         print(f"  {lang}: {len(sub)} → PASS {f['pass']} / WORK {f['work']} / "
               f"NEAR {f['near']} / ESC {f['esc']} / GATE_UNAVAIL {f['gate']} / "
+              f"ERA_DEAD {f['era']} / BROKEN {f['broken']} / "
               f"OTHER {f['other']}")
     from collections import Counter
     dt = Counter(r.dataset for r in results)
@@ -7799,6 +8176,7 @@ def _emit_run_summary(results: list, args, dropped) -> None:
         f = _folds[1][ds]
         print(f"    {ds:24s} {t:3d} → PASS {f['pass']:3d} / WORK {f['work']:3d} / "
               f"NEAR {f['near']:3d} / ESC {f['esc']:3d} / GATE_UNAVAIL {f['gate']:3d} / "
+              f"ERA_DEAD {f['era']:3d} / BROKEN {f['broken']:3d} / "
               f"OTHER {f['other']:3d}")
     # Terminal reason distribution for escalations
     from collections import Counter as _C
