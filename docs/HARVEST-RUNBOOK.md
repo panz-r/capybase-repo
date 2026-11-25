@@ -143,3 +143,11 @@ every denominator).
   (`CAPYBASE_BUILD_GATE_TIMEOUT` overrides it). A case's wall must hold its
   builds and its registered suite — a tree whose build takes minutes needs
   `--case-timeout 3600` or more.
+- **A case is admitted only when its family's suite is registered**: a
+  test-suite command and the success line that proves a green run of it, in
+  `corpus/_realworld_build.py` (`C_TEST_COMMANDS`, `C_TEST_OK`), with the set
+  of registered families pinned in `tests/test_corpus_registration.py`. A
+  named case of any other family is refused at launch, with its family and
+  count; a draw leaves such cases out and says so. A command is entered only
+  after its suite has passed on a pristine tree on this machine, through the
+  trial program's own path.
