@@ -2831,6 +2831,44 @@ _C_BUILD_TARGETS = {
     "redis-history": "make {stem}.o",
 }
 
+#: The session's build-gate budget, in seconds (2026-11-25). For the C and
+#: C++ families the session's gate is a build, and it ran under the
+#: product's default test budget: 300s, sized for a test command that
+#: answers in seconds. A whole-tree build was killed mid-build at that cap.
+#: php-src's cold build takes 455s at one build job; scoring builds of the
+#: same commands have passed after 993s; and ten recorded sessions, of
+#: php-src and duckdb cases, show the gate killed at exactly 300s. The
+#: scoring build has no cap of its own (it draws from the case wall), so
+#: the same build finished there and the session's resolution was judged
+#: on a gate that had merely run out of time. 1800s is near twice the
+#: longest build that has passed on record. CAPYBASE_BUILD_GATE_TIMEOUT
+#: overrides it; a heavier tree needs a --case-timeout that holds two.
+_BUILD_GATE_TIMEOUT_DEFAULT_S = 1800
+
+
+def _parse_build_gate_timeout(raw: str) -> int:
+    """The build-gate budget from ``CAPYBASE_BUILD_GATE_TIMEOUT``.
+
+    A missing, unparseable, or non-positive value reads as the default: a
+    non-positive budget would time out every valid build at once, and a
+    typo must not brick the launch. The fallback is said, never silent.
+    """
+    try:
+        value = int(str(raw).strip())
+    except ValueError:
+        value = 0
+    if value > 0:
+        return value
+    if str(raw).strip():
+        print(f"[CAPYBASE_BUILD_GATE_TIMEOUT={raw!r} is not a positive "
+              f"number of seconds — using {_BUILD_GATE_TIMEOUT_DEFAULT_S}] ",
+              end=" ")
+    return _BUILD_GATE_TIMEOUT_DEFAULT_S
+
+
+BUILD_GATE_TIMEOUT_S = _parse_build_gate_timeout(
+    os.environ.get("CAPYBASE_BUILD_GATE_TIMEOUT", ""))
+
 
 def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     cfg = Config()
@@ -2986,6 +3024,9 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
             _DETECTED_BUILD_CMD.get(case.id)
             or C_BUILD_COMMANDS.get(case.dataset, "")
             or "true")
+        # The gate is a build: it gets the build budget, not the test
+        # command's (see BUILD_GATE_TIMEOUT_S).
+        cfg.tests.timeout_seconds = BUILD_GATE_TIMEOUT_S
     else:
         cfg.tests.pre_continue = "true"
     cfg.tests.final = cfg.tests.pre_continue

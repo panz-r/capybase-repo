@@ -137,3 +137,7 @@ every denominator).
 - The `--case` flag selects exact ids for targeted reruns;
   `--skip-existing` continues the trial that wrote `--out`, skipping the cases
   already in it.
+- **The session's build gate** gets 1800 seconds for the C and C++ families
+  (`CAPYBASE_BUILD_GATE_TIMEOUT` overrides it). A case's wall must hold its
+  builds and its registered suite — a tree whose build takes minutes needs
+  `--case-timeout 3600` or more.
