@@ -120,3 +120,16 @@ def test_fmt_suite_turns_its_tests_on_and_builds_with_one_job():
     cmd = _B.family_registration("fmt-history")["test"]
     assert "-DFMT_TEST=ON" in cmd and "build -j1" in cmd
     assert cmd.endswith("ctest --test-dir build --output-on-failure")
+
+
+def test_sqlite_suite_takes_its_tcl_config_when_a_case_is_loaded(monkeypatch):
+    """The trial program extracts the Tcl dev tree after the tables are
+    imported. A string built at import carried an empty path."""
+    monkeypatch.delenv("CAPYBASE_TCL_CONFIG_SH", raising=False)
+    assert _B.C_TEST_COMMANDS["sqlite-history"].endswith("TCL_CONFIG_SH=")
+    assert _B.suite_command("sqlite-history").endswith("TCL_CONFIG_SH=")
+    monkeypatch.setenv("CAPYBASE_TCL_CONFIG_SH", "/real/tclConfig.sh")
+    assert _B.suite_command("sqlite-history").endswith(
+        "TCL_CONFIG_SH=/real/tclConfig.sh")
+    # no other family's command depends on the environment
+    assert _B.suite_command("php-history") == _B.C_TEST_COMMANDS["php-history"]

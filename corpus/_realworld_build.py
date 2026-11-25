@@ -281,6 +281,9 @@ def _php_suite_command() -> str:
 #: Empty/absent = no test command (the probe stays None; the
 #: preservation-based WORKING rule still applies). Bounded by the probe's
 #: timeout; suites that cannot run in the sandbox fail honestly to None.
+_SQLITE_QUICKTEST = "make quicktest CFLAGS='-std=gnu99 -O1' TCL_CONFIG_SH="
+
+
 C_TEST_COMMANDS: dict[str, str] = {
     # S29-163: the command SELF-CONFIGURES — the harvest's ran-None
     # class: ctest on a never-configured build dir, and the era cmake
@@ -300,7 +303,11 @@ C_TEST_COMMANDS: dict[str, str] = {
     # tcl dev tree, quicktest rc=0). The initial "era-broken" diagnosis was
     # a testing artifact: quicktest on the raw CONFLICTED worktree fails on
     # markers, and tclConfig.sh bakes foreign paths (both fixed).
-    "sqlite-history": "make quicktest CFLAGS='-std=gnu99 -O1' TCL_CONFIG_SH=" + __import__("os").environ.get("CAPYBASE_TCL_CONFIG_SH", ""),
+    # sqlite's suite needs the Tcl dev tree's config, and its path is known
+    # only once the trial program has extracted the tree
+    # (CAPYBASE_TCL_CONFIG_SH). family_registration appends it when a case is
+    # loaded; the table alone holds the command without it.
+    "sqlite-history": _SQLITE_QUICKTEST,
     # Rust crates: the case worktree IS the crate; cargo test with the
     # probe's timeout. Big suites (tokio) partial-run to a timeout → the
     # probe records None, not False (a timeout is not a test failure).
@@ -385,6 +392,22 @@ def suite_verdict(dataset: str, returncode: "int | None",
     return True
 
 
+def suite_command(dataset: str) -> str:
+    """The family's registered test command, as a case is given it.
+
+    sqlite's names the config of the Tcl dev tree. The trial program
+    extracts that tree and sets ``CAPYBASE_TCL_CONFIG_SH`` after this module
+    is imported, so the path is read here, when a case is loaded. It used to
+    be read while the table was built, and a trial carried an empty path:
+    the suite only ever ran in a check that had exported the variable first.
+    """
+    test = (C_TEST_COMMANDS.get(dataset) or "").strip()
+    if dataset == "sqlite-history":
+        test = _SQLITE_QUICKTEST + os.environ.get(
+            "CAPYBASE_TCL_CONFIG_SH", "").strip()
+    return test
+
+
 def family_registration(dataset: str) -> "dict | None":
     """A family's registered verification, or None when it has none.
 
@@ -395,7 +418,7 @@ def family_registration(dataset: str) -> "dict | None":
     build and prepare commands are the ones the trial program already
     resolves for the family.
     """
-    test = (C_TEST_COMMANDS.get(dataset) or "").strip()
+    test = suite_command(dataset)
     ok = (C_TEST_OK.get(dataset) or "").strip()
     if not test or not ok:
         return None
