@@ -51,6 +51,7 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     # except php (the clone is php-src).
     "cython-history": "cython",
     "duckdb-history": "duckdb",
+    "libgit2-history": "libgit2",
     "libuv-history": "libuv",
     "php-history": "php-src",
     "polars-history": "polars",

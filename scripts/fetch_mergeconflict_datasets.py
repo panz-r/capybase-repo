@@ -350,6 +350,20 @@ DATASETS: dict[str, Dataset] = {
         license="MIT", source_url="https://github.com/duckdb/duckdb",
         merge_limit=2000,
     ),
+    # Added 2026-11-25 in the place of a family that could not build here.
+    # Measured before it was entered: of its newest 400 merge commits, 9
+    # hold a conflict in a C file or header that the admission filters take,
+    # all in trees of 2024 and later; its newest tree builds in 110s at one
+    # job with a peak of 319 MB and its own suite passes in 333s, with no
+    # package installed and no network. The test suite builds by default.
+    "libgit2-history": Dataset(
+        id="libgit2-history", kind="git-history",
+        url="https://github.com/libgit2/libgit2.git",
+        extract_subdir="libgit2", extractor="git_history",
+        license="GPL-2.0-only WITH Linking Exception",
+        source_url="https://github.com/libgit2/libgit2",
+        merge_limit=2000,
+    ),
 }
 
 

@@ -82,6 +82,11 @@ C_BUILD_COMMANDS: dict[str, str] = {
     # D10 GATE_UNAVAILABLE oracle-probe can never fire). libuv is
     # CMake-native; libuv-0022/0047/0002 re-run post-fix.
     "libuv-history": "cmake --build build",
+    # libgit2 builds its library, its command-line tool and its test suite
+    # from one cmake configure, with every dependency it needs inside the
+    # tree. VERIFIED on its newest tree (2026-11-25): 110s at one job, a
+    # peak of 319 MB, no package installed and no network.
+    "libgit2-history": "cmake --build build",
 }
 
 # Build timeout. C builds at a specific commit can be slow (a full sqlite
@@ -408,6 +413,23 @@ C_TEST_COMMANDS: dict[str, str] = {
     # binary's summary read "test result: ok".
     "clap-history": _CARGO_SUITE,
     "axum-history": _CARGO_SUITE,
+    # libgit2's own suite without the tests that reach the public network.
+    # Its default run has a test named "online" that selects every test
+    # which clones from third-party hosts: it passed in 168s on a good day,
+    # and on a 2017 tree it hung on a host that did not answer. The three
+    # runs selected here are the repository's local ones: offline, invasive
+    # (the heavy local tests left out of the default run) and util. The
+    # tree is configured by the command itself, and builds with one job
+    # (the machine is loaded). VERIFIED on its newest tree (2026-11-25):
+    # built in 110s at one job with a peak of 319 MB, and the three runs
+    # passed in about 160s. The trees of 2017 define their suite as one run
+    # that includes the online tests; the selection matches none of their
+    # tests, so such a tree reads as no verdict.
+    "libgit2-history": (
+        "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
+        ">/dev/null 2>&1 && cmake --build build -j1 >/dev/null 2>&1 "
+        "&& ctest --test-dir build --output-on-failure "
+        "-R '^(offline|invasive|util)$'"),
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
     # duckdb's cmake registers NO ctest tests. The suite is the unittest
@@ -462,6 +484,9 @@ C_TEST_OK: dict[str, str] = {
         r"(?:, (?:Incomplete|Skipped|Risky): \d+)*\.)"),
     "clap-history": _CARGO_OK,
     "axum-history": _CARGO_OK,
+    # ctest's summary; libgit2-history's newest tree: "100% tests passed, 0
+    # tests failed out of 3".
+    "libgit2-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
     # the test binary's summary. sqlite-history-0053: "0 errors out of 137181
     # tests"; sqlite-history-0027 ends its line with the platform.
     "sqlite-history": r"(?m)^0 errors out of (?!0\b)\d+ tests",
@@ -479,6 +504,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "clap-history": 1800,
     "axum-history": 1800,
     "sqlite-history": 1800,
+    "libgit2-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800

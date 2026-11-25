@@ -31,10 +31,13 @@ import corpus._realworld_build as _B
 #: sqlite-history: the repository's quicktest target under the conventional
 #: limit on open files, on sqlite-history-0053 (2015) and -0008 (2023), both
 #: 2026-11-25. The trees of 2013 and 2014 have no quicktest target.
+#: libgit2-history: the repository's three local test runs, on its newest
+#: tree, 2026-11-25. Its cases are verified one by one; those whose own
+#: merge commit does not build are in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
-    "sqlite-history"})
+    "sqlite-history", "libgit2-history"})
 
 
 def admitted_families() -> frozenset:
@@ -115,9 +118,9 @@ def test_php_suite_names_every_test_it_leaves_out():
 
 
 def test_ctest_suites_are_read_from_their_summary():
-    """ctest's summary, as printed on pristine trees of both families."""
+    """ctest's summary, as printed on pristine trees of the three families."""
     green = "100% tests passed, 0 tests failed out of 22"
-    for family in ("jsonc-history", "fmt-history"):
+    for family in ("jsonc-history", "fmt-history", "libgit2-history"):
         assert _B.suite_verdict(family, 0, green) is True
         # a tree that registered no test has not run a suite, and one
         # failed test is not a pass
@@ -126,6 +129,27 @@ def test_ctest_suites_are_read_from_their_summary():
         assert _B.suite_verdict(family, 0, empty) is None
         assert _B.suite_verdict(family, 0, failed) is None
         assert _B.suite_verdict(family, 1, green) is False
+
+
+def test_libgit2_suite_configures_builds_and_runs_its_local_tests_with_one_job():
+    """libgit2's suite is built by the same configure as its library, with
+    every dependency inside the tree. The command configures the tree
+    itself, so it does not depend on how the tree was configured before,
+    and builds with one job.
+
+    Its default run also selects the tests that clone from hosts on the
+    public network: one of them hung on a host that did not answer. The
+    command selects the repository's three local runs instead."""
+    reg = _B.family_registration("libgit2-history")
+    assert reg["test"] == (
+        "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
+        ">/dev/null 2>&1 && cmake --build build -j1 >/dev/null 2>&1 "
+        "&& ctest --test-dir build --output-on-failure "
+        "-R '^(offline|invasive|util)$'")
+    assert _B.C_BUILD_COMMANDS["libgit2-history"] == "cmake --build build"
+    # a tree whose tests the selection does not match has not run a suite
+    none = "No tests were found!!!"
+    assert _B.suite_verdict("libgit2-history", 0, none) is None
 
 
 def test_fmt_suite_turns_its_tests_on_and_builds_with_one_job():
