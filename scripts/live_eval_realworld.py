@@ -174,6 +174,171 @@ def _model_involvement_split(total_calls, session_events):
 _CORPUS_STAMP = ""
 _CASE_FINGERPRINTS: dict = {}
 
+#: The verdict rule a trial's rows are graded under (2026-11-25). One results
+#: file holds the rows of one trial graded under one rule; a run refuses to
+#: append to a file whose rows carry another. Change this whenever the rule
+#: that decides a verdict changes, so rows graded under the old rule are
+#: never resumed or counted beside rows graded under the new one.
+VERDICT_LAW = "resolved+built+registered-suite-passed/2026-11-25"
+
+#: The trial this run belongs to (set once at startup by main): every row
+#: this run writes carries it.
+_TRIAL_ID = ""
+
+
+def _new_trial_id() -> str:
+    import uuid as _uuid
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{_uuid.uuid4().hex[:8]}"
+
+
+def _results_file_refusal(out: Path, resuming: bool) -> str:
+    """Why this run may not use ``out`` as its results file, or "".
+
+    A results file that holds rows belongs to the trial that wrote it. A
+    run may append to it only when resuming (``--skip-existing``) and every
+    row was written under this program's verdict rule and carries one trial
+    id. A run never overwrites a file that holds rows.
+    """
+    if not out.exists() or out.stat().st_size == 0:
+        return ""
+    try:
+        rows = json.loads(out.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001 — unreadable is a refusal
+        return (f"{out} exists and cannot be read as a results file "
+                f"({type(exc).__name__}). A new trial needs a new --out.")
+    if not isinstance(rows, list):
+        return (f"{out} exists and is not a results file this program "
+                f"wrote. A new trial needs a new --out.")
+    if not rows:
+        return ""
+    if not rows:
+        return ""
+    if not all(isinstance(r, dict) for r in rows):
+        return (f"{out} exists and is not a results file this program "
+                f"wrote. A new trial needs a new --out.")
+    if not resuming:
+        return (f"{out} already holds {len(rows)} result row(s) and will "
+                f"not be overwritten. A new trial needs a new --out; to "
+                f"resume the trial that wrote it, pass --skip-existing.")
+    laws = sorted({str(r.get("verdict_law")) for r in rows})
+    if laws != [VERDICT_LAW]:
+        return (f"{out} holds rows graded under another verdict rule "
+                f"({', '.join(laws)}; this program grades under "
+                f"{VERDICT_LAW}). They are neither resumed nor counted "
+                f"beside this run's. A new trial needs a new --out.")
+    trials = {str(r.get("trial_id")) for r in rows}
+    if len(trials) != 1 or "" in trials:
+        return (f"{out} holds rows of more than one trial. One results "
+                f"file holds one trial; a new trial needs a new --out.")
+    return ""
+
+
+def _flights_dir_trial(flights_dir: Path) -> dict:
+    """The trial stamp a flights directory carries (trial.json), or {}."""
+    try:
+        stamp = json.loads(
+            (flights_dir / "trial.json").read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 — absent or unreadable is no stamp
+        return {}
+    return stamp if isinstance(stamp, dict) else {}
+
+
+def _flights_dir_refusal(flights_dir: Path, trial_id: str) -> str:
+    """Why this run may not use ``flights_dir``, or "".
+
+    A flights directory belongs to one trial. A directory that already
+    holds flights must carry this trial's stamp (trial.json): another
+    trial's flights, or flights from before stamps existed, are never
+    mixed into this run.
+    """
+    held = flights_dir / "flights"
+    holds_flights = held.is_dir() and any(held.iterdir())
+    stamp_path = flights_dir / "trial.json"
+    if not stamp_path.exists():
+        if holds_flights:
+            return (f"{flights_dir} already holds flights and carries no "
+                    f"trial stamp. A new trial needs a new "
+                    f"--preserve-flights directory.")
+        return ""
+    stamp = _flights_dir_trial(flights_dir)
+    if (stamp.get("trial_id") != trial_id
+            or stamp.get("verdict_law") != VERDICT_LAW):
+        return (f"{flights_dir} belongs to another trial "
+                f"({stamp.get('trial_id') or 'an unstamped directory'}, "
+                f"written for {stamp.get('out') or 'another results file'}). "
+                f"A new trial needs a new --preserve-flights directory.")
+    return ""
+
+
+def _admit_launch(out: Path, flights_dir: "Path | None", resuming: bool,
+                  trial_id: str = "") -> "tuple[str, str, list[dict]]":
+    """Whether this run may write ``out`` and ``flights_dir``, and under
+    which trial id: ``(trial_id, "", rows)``, or ``("", why, [])``.
+
+    ``resuming`` is ``--skip-existing``: the run continues the trial that
+    wrote ``out`` and may load its rows (``rows``, returned so the caller
+    reads the file once). ``trial_id`` is ``--trial-id``, when named.
+
+    The trial id is the one the results rows already carry; else the one
+    the flights directory's stamp carries for this results file; else the
+    named one; else a fresh id. A named id that contradicts the rows or
+    the stamp is a refusal: it is another launch's name for this trial.
+    """
+    why = _results_file_refusal(out, resuming)
+    if why:
+        return "", why, []
+    rows: list[dict] = []
+    if resuming and out.exists() and out.stat().st_size:
+        rows = json.loads(out.read_text(encoding="utf-8"))
+    own = str(rows[0].get("trial_id")) if rows else ""
+    if own and trial_id and own != trial_id:
+        return "", (f"{out} holds the rows of trial {own}; this launch "
+                    f"named trial {trial_id}. Resume with that trial's "
+                    f"own id, or start a new trial on a new --out."), []
+    if not own and resuming and flights_dir is not None:
+        # A relaunch of a trial that died before writing its first row:
+        # the flights directory's stamp names the trial.
+        _stamp = _flights_dir_trial(flights_dir)
+        if (_stamp.get("out") == str(out)
+                and _stamp.get("verdict_law") == VERDICT_LAW
+                and _stamp.get("trial_id")):
+            own = str(_stamp["trial_id"])
+            if trial_id and own != trial_id:
+                return "", (f"{flights_dir} holds the flights of trial "
+                            f"{own}; this launch named trial {trial_id}. "
+                            f"Resume with that trial's own id, or start a "
+                            f"new trial on a new --preserve-flights "
+                            f"directory."), []
+    if not own:
+        own = trial_id or _new_trial_id()
+    if flights_dir is not None:
+        why = _flights_dir_refusal(flights_dir, own)
+        if why:
+            return "", why, []
+    return own, "", rows
+
+
+def _era_memo_path_for(out: Path) -> Path:
+    """Where this run's probe memo lives: beside its results file, so it is
+    the trial's own. A case child's results file is a temporary one, so its
+    parent hands it the trial's own memo path (``CAPYBASE_ERA_MEMO``)."""
+    handed = os.environ.get("CAPYBASE_ERA_MEMO")
+    return Path(handed) if handed else out.with_suffix(".era_memo.json")
+
+
+def _stamp_flights(flights_dir: Path, trial_id: str, out: Path) -> None:
+    """Mark ``flights_dir`` as trial ``trial_id``'s, results in ``out``.
+
+    A case child leaves its parent's stamp alone: the child re-enters
+    main() with the parent's directory and a temporary results file, and
+    the stamp must keep naming the trial's real one.
+    """
+    if os.environ.get("CAPYBASE_CASE_CHILD") == "1":
+        return
+    (flights_dir / "trial.json").write_text(json.dumps({
+        "trial_id": trial_id, "verdict_law": VERDICT_LAW,
+        "out": str(out)}, indent=1), encoding="utf-8")
+
 
 def init_corpus_stamping(corpus_dir=None) -> str:
     """S30-127: build the corpus manifest at RUN START and hold
@@ -218,6 +383,8 @@ def _stamp_row(res) -> None:
     """
     res.corpus_manifest = _CORPUS_STAMP
     res.case_fingerprint = _CASE_FINGERPRINTS.get(res.id, "")
+    res.trial_id = _TRIAL_ID
+    res.verdict_law = VERDICT_LAW
     return res
 
 
@@ -851,6 +1018,11 @@ class CaseResult:
     # The verdict law's evidence (2026-11-25; _verdict_law). chain_verdict is
     # the diagnostic chain's label before the law applied.
     chain_verdict: str = ""
+    # The trial this row belongs to and the verdict rule it was graded under
+    # (VERDICT_LAW). One results file holds one trial under one rule; a run
+    # refuses to append to any other.
+    trial_id: str = ""
+    verdict_law: str = ""
     # The gate the SHIPPED content faced: "pass" (a real build, compile check
     # or lint succeeded), "fail", "unavailable" (no command, or it could not
     # finish — see build_cause), "none" (nothing was shipped, or the family
@@ -3883,11 +4055,16 @@ def _tree_defines_symbol(repo: Path, symbol: str) -> bool:
         return True  # inconclusive counts as present (never a false GU)
 
 
-#: S28-268: the era memo — persisted per-case era classifications so
-#: run N+1 classifies at setup without re-running the probe builds.
-#: Keyed (case_id) with a spec content hash + the armed-flag
-#: fingerprint for validity.
-_ERA_MEMO_PATH = Path.home() / ".cache" / "capybase" / "era_memo.json"
+#: S28-268: the era memo — persisted per-case era classifications so a
+#: relaunched trial classifies at setup without re-running the probe builds.
+#: Keyed (case_id) with a spec content hash + the armed-flag fingerprint for
+#: validity. Since 2026-11-25 the memo is the TRIAL's own: main points it
+#: beside the trial's results file. It used to be one file in the home
+#: directory shared by every run, so a later trial classified a case from an
+#: earlier trial's record and never ran its probe or its session. A new trial
+#: starts with no memo and probes every case itself. None outside main: no
+#: memo is read or written.
+_ERA_MEMO_PATH: "Path | None" = None
 _ERA_NO_MEMBER_RE = re.compile(r"no member named\s+[‘']?([A-Za-z_]\w*)")
 _ERA_NO_DECL_RE = re.compile(
     r"no declaration matches\s+[‘']?[\w:<> ]*?([A-Za-z_]\w*)\s*\(")
@@ -3916,6 +4093,8 @@ def _era_spec_sha(case: "Case") -> str:
 
 
 def _era_memo_load() -> dict:
+    if _ERA_MEMO_PATH is None:
+        return {}
     try:
         return json.loads(_ERA_MEMO_PATH.read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 — a missing/corrupt memo is a miss
@@ -3923,6 +4102,8 @@ def _era_memo_load() -> dict:
 
 
 def _era_memo_store(case_id: str, entry: dict) -> None:
+    if _ERA_MEMO_PATH is None:
+        return
     memo = _era_memo_load()
     memo[case_id] = entry
     try:
@@ -7055,10 +7236,13 @@ def _child_argv_posture(argv: "list[str] | None" = None) -> list[str]:
     ``--skip-existing`` (parent-level selection/resume), and
     ``--census``/``--classify-only`` (parent-level modes — a forwarded
     ``--census`` would make the child print and exit without running
-    the case)."""
+    the case), and ``--trial-id`` (the child's own rides the cmd: the
+    parent's trial id as the parent holds it, which its argv may name
+    differently or not at all)."""
     if argv is None:
         argv = sys.argv[1:]
-    drop_with_value = {"--out", "--case", "--limit", "--census"}
+    drop_with_value = {"--out", "--case", "--limit", "--census",
+                       "--trial-id"}
     drop_flags = {"--skip-existing", "--classify-only"}
     out: list[str] = []
     i = 0
@@ -7152,10 +7336,19 @@ def _run_case_isolated_child(
     import tempfile as _tf_ic
 
     child_out = Path(_tf_ic.mkdtemp(prefix="capy-case-out-")) / "row.json"
+    # 2026-11-25: the child belongs to the parent's trial. It re-enters
+    # main() with the parent's --preserve-flights, and a flights directory
+    # is admitted only to the trial its stamp names — so the child carries
+    # the parent's trial id explicitly (the argv posture holds none when
+    # the parent minted its id itself), and the trial's probe memo in place
+    # of a temporary one of its own.
     cmd = ([_sys_ic.executable, str(Path(__file__).resolve())]
            + _child_argv_posture()
-           + ["--case", case.id, "--out", str(child_out)])
+           + ["--case", case.id, "--out", str(child_out),
+              "--trial-id", _TRIAL_ID])
     env = {**os.environ, "CAPYBASE_CASE_CHILD": "1"}
+    if _ERA_MEMO_PATH is not None:
+        env["CAPYBASE_ERA_MEMO"] = str(_ERA_MEMO_PATH)
     ceiling_ok, _marker = _case_ceiling_status()
 
     def _ceiling():
@@ -7280,7 +7473,19 @@ def main():
                          "Example: --case sea-orm-history-0016 --case tokio-history-0019")
     ap.add_argument("--out", default="/tmp/capybase-live/realworld-results.json")
     ap.add_argument("--skip-existing", action="store_true",
-                    help="Skip cases whose id is already in --out (resume after a kill)")
+                    help="Continue the trial that wrote --out (resume after a kill): "
+                         "skip the cases whose id is already in it. The file's rows must "
+                         "all belong to one trial graded under this program's verdict "
+                         "rule, with the same --case selection as the trial's first "
+                         "launch. Never combines two trials; "
+                         "scripts/launch_trial.sh --resume <trial-dir> replays a trial's "
+                         "own launch exactly.")
+    ap.add_argument("--trial-id", default="", metavar="ID",
+                    help="Name the trial this run belongs to. Every results row and the "
+                         "flights directory's stamp carry it, and a run is refused when "
+                         "--out or --preserve-flights hold another trial's. "
+                         "scripts/launch_trial.sh names one per trial; unnamed, a run "
+                         "gets a fresh id and so can only start a new trial.")
     ap.add_argument("--case-timeout", type=int, default=2300,
                     help="Per-case wall-clock cap (seconds); 0 = no cap. Prevents one "
                          "hard case (endless CEGIS retries) from stalling the run. "
@@ -7356,6 +7561,25 @@ def main():
     # M11-7: the model-seam A/B's OFF leg (the portfolio interceptor)
     globals()["_NO_SOURCE_PORTFOLIO"] = bool(args.no_source_portfolio)
 
+    flights_dir = Path(args.preserve_flights) if args.preserve_flights else None
+    out = Path(args.out)
+    global _TRIAL_ID, _ERA_MEMO_PATH
+    # The era memo is this trial's own: a new trial probes every case itself.
+    _ERA_MEMO_PATH = _era_memo_path_for(out)
+    _rows: list[dict] = []
+    # 2026-11-25: one results file holds one trial, graded under one verdict
+    # rule. A run never overwrites a file that holds rows, never appends to
+    # another trial's file, and never resumes rows graded under another
+    # rule. Asked before the corpus is stamped and before stale trees are
+    # swept, so a refused launch starts no work.
+    if not args.census and not args.classify_only:
+        _TRIAL_ID, _why, _rows = _admit_launch(
+            out, flights_dir, resuming=bool(args.skip_existing),
+            trial_id=args.trial_id)
+        if _why:
+            print(f"REFUSED: {_why}", file=sys.stderr)
+            return 2
+
     # Startup sweep: remove stale capy-rw-* temp dirs from prior runs that
     # were killed (SIGTERM/SIGKILL) before their atexit handler could run.
     # These leak ~50-200MB each (full crate tree) and accumulate across
@@ -7394,10 +7618,6 @@ def main():
     # wires it into build commands transparently, and falls back to plain
     # gcc if ccache fails or is absent. No harness-level setup needed.
 
-    flights_dir = Path(args.preserve_flights) if args.preserve_flights else None
-    if flights_dir is not None:
-        flights_dir.mkdir(parents=True, exist_ok=True)
-
     # S30-127: FAIL-FAST the corpus — a corrupt case refuses at
     # startup (the named error), never discovered post-run
     try:
@@ -7435,21 +7655,17 @@ def main():
     if not cases:
         print("no cases; exiting"); return
 
-    out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
-    # Resume support: load prior results and skip already-done case ids.
-    results: list[CaseResult] = []
-    done_ids: set[str] = set()
-    if args.skip_existing and out.exists():
-        try:
-            prior = json.loads(out.read_text())
-            for r in prior:
-                results.append(CaseResult(**{k: v for k, v in r.items()
-                                            if k in CaseResult.__dataclass_fields__}))
-                # The verdict was not stored on CaseResult; recompute it.
-                done_ids.add(r.get("id"))
-            print(f"resume: loaded {len(done_ids)} prior results from {out}; skipping those ids")
-        except Exception as exc:
-            print(f"resume: could not load prior results ({exc}); starting fresh")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Resume support: the rows of this trial the admission above loaded;
+    # their case ids are skipped. (classify-only and census never get here.)
+    results: list[CaseResult] = [
+        CaseResult(**{k: v for k, v in r.items()
+                      if k in CaseResult.__dataclass_fields__})
+        for r in _rows]
+    done_ids: set[str] = {r.get("id") for r in _rows}
+    if done_ids:
+        print(f"resume: loaded {len(done_ids)} prior results from trial "
+              f"{_TRIAL_ID} in {out}; skipping those ids")
 
     if args.classify_only:
         # S28-360: the era-classifier sweep. Serial, incremental write
@@ -7518,6 +7734,16 @@ def main():
         if not cases:
             print("no admitted cases; exiting")
             return 0
+
+    # The flights directory belongs to this trial alone.
+    if flights_dir is not None:
+        _why = _flights_dir_refusal(flights_dir, _TRIAL_ID)
+        if _why:
+            print(f"REFUSED: {_why}", file=sys.stderr)
+            return 2
+        flights_dir.mkdir(parents=True, exist_ok=True)
+        _stamp_flights(flights_dir, _TRIAL_ID, out)
+    print(f"trial {_TRIAL_ID}: verdict rule {VERDICT_LAW}; results -> {out}")
 
     global _PROVIDER
     try:

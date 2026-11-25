@@ -8,6 +8,36 @@ runbook; the implementation lives in `scripts/harvest_launch.sh`,
 
 ## The launch
 
+A trial is a fresh run: it reads nothing from an earlier trial. Start one
+with the trial launcher, which gives every trial a directory of its own:
+
+```bash
+scripts/launch_trial.sh <provider> [harness args...]        # a new trial
+scripts/launch_trial.sh --resume <trial-dir>                # continue one
+```
+
+The directory (`/var/tmp/capybase-trials/<trial id>/` by default; `TRIAL_ROOT`
+and `TRIAL_ID` override) holds that trial's `results.json`, `flights/`,
+`worktrees/`, scratch (`tmp/`), probe memo, `log.txt` and `launch.json` — the
+provider, the arguments and the commit the trial was launched with. `--resume`
+replays that record with `--skip-existing`, so a trial continued after an
+interruption cannot acquire another selection. `--out`, `--preserve-flights`,
+`--skip-existing` and `--trial-id` are the launcher's and are refused as
+arguments. `DRY_RUN=1` prints the launch. The preflight runs first; a refused
+launch creates nothing.
+
+The trial program holds the same rule however it is launched. Every results
+row carries its trial id and the verdict rule it was graded under; a run
+never overwrites a results file that holds rows, appends only to its own
+trial's file under the same rule, shares a flights directory only with its own
+trial, and keeps its toolchain-probe memo beside its results instead of in a
+file every run shared. A refusal exits 2 and names the file. When the rule
+that decides a verdict changes, `VERDICT_LAW` in
+`scripts/live_eval_realworld.py` changes with it: rows graded under the old
+rule are neither resumed nor counted beside the new.
+
+The harvest wrapper chooses its own results path:
+
 ```bash
 scripts/harvest_launch.sh <provider> --preserve-flights <flights-dir> \
     --skip-existing [--case CASE_ID ...] [--out RESULTS.json]
@@ -40,6 +70,11 @@ normal path, the harness-error row, and the timeout row; a corrupt corpus
 refuses at startup, before any case runs). These are the analysis join's
 verification keys: case identity is verified by fingerprint, never trusted
 from the id alone.
+
+Every row also carries its **trial id** and the **verdict rule** it was
+graded under (`trial_id`, `verdict_law`), set where the manifest stamp is.
+They are what tells two trials' rows apart when results files meet: rows of
+one rule are never summed with rows of another.
 
 ## The fold (post-run, one command)
 
@@ -100,4 +135,5 @@ every denominator).
 - **Resumed rows** from a pre-stamp run carry no stamp, visibly; they
   still fold when their fingerprint verifies.
 - The `--case` flag selects exact ids for targeted reruns;
-  `--skip-existing` resumes past a partial run.
+  `--skip-existing` continues the trial that wrote `--out`, skipping the cases
+  already in it.
