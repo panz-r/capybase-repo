@@ -167,13 +167,16 @@ unit_evidence = _unit_evidence
 def decide(
     outcomes, tests_passed: bool | None,
     class_prior: dict | None = None,
+    tests_timed_out: bool = False,
 ) -> PolicyDecision:
     """The tier-table policy over a step's accepted units.
 
     ``outcomes`` are the per-unit resolution outcomes (objects with
     ``.validation`` features and an ``.accepted`` candidate);
     ``tests_passed`` is the step-level test gate's verdict (None when no
-    test command is configured — no evidence either way).
+    test command is configured, or when the gate did not finish — then
+    ``tests_timed_out`` is set, and the gate is an oracle that could not
+    run: it degrades the tier and never improves it).
     """
     evidence = [_unit_evidence(o) for o in outcomes
                 if getattr(o, "accepted", None) is not None
@@ -237,6 +240,18 @@ def decide(
             "C", STOP,
             ["test gate explicitly failed — the candidate breaks the "
              "independent behavioral verification"])
+    if tests_timed_out:
+        # The gate was killed at its budget. Nothing failed and nothing was
+        # shown to work: an oracle that could not run, which degrades to a
+        # proposal and never reads as a pass or as a broken candidate.
+        reasons = ["test gate did not finish (timed out) — the step has "
+                   "no test evidence"]
+        unknown = [e.unit_id for e in evidence if e.syntax_unknown]
+        if unknown:
+            reasons.append(
+                f"unknown oracle(s) — compile evidence missing for: "
+                f"{_name_units(unknown)}")
+        return PolicyDecision("B", PROPOSE_FOR_REVIEW, reasons)
 
     # UNKNOWN is not pass: any required oracle that could not run
     # degrades to B.

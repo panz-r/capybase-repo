@@ -327,7 +327,11 @@ class TestExecutionMixin:
                         f"merged file(s) — escalating (compiler authority)"
                     )
                 )
-        result.tests_passed = run.passed
+        # A gate that did not finish gives no verdict. It carried
+        # passed=False here, and the acceptance policy read that as the
+        # candidate having failed its tests.
+        result.tests_timed_out = bool(run.timed_out)
+        result.tests_passed = None if run.timed_out else run.passed
         # Stash the parsed verdict for the accept report (the report is written
         # after this call returns, in run()'s loop, and needs the human-readable
         # verdict like "1 test failed" / "compile error").

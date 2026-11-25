@@ -118,5 +118,10 @@ class StepResult:
     outcomes: list[UnitOutcome] = field(default_factory=list)
     escalated: bool = False
     reason: str | None = None
+    # The step-level test gate: True / False when it gave a verdict, None
+    # when no command is configured or it did not finish (then
+    # tests_timed_out says which).
     tests_passed: bool | None = None
+    # The gate ran past its budget and was killed: it gave no verdict.
+    tests_timed_out: bool = False
     continued: bool = False

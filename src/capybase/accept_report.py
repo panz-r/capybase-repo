@@ -33,13 +33,15 @@ def build_accept_report(
     *,
     tests_passed: bool | None,
     test_verdict: str | None = None,
+    tests_timed_out: bool = False,
 ) -> str:
     """Render a markdown accept report for one step's accepted units.
 
     ``outcomes`` is a step's :class:`UnitOutcome` list; only those with an
     accepted candidate are reported (others are skipped). ``tests_passed`` /
     ``test_verdict`` are the step-level test-gate result (``None`` = the gate
-    didn't run / was skipped). Returns the markdown body (no leading ``#``); the
+    didn't run / was skipped; ``tests_timed_out`` says when it was killed at
+    its budget). Returns the markdown body (no leading ``#``); the
     caller prepends a header / persists it. Empty when no unit was accepted.
     """
     accepted = [o for o in outcomes if o.accepted is not None
@@ -80,7 +82,7 @@ def build_accept_report(
         lines.append("")
 
     # Step-level test verdict (applies to the whole staged resolution).
-    lines.append(f"tests: {_test_line(tests_passed, test_verdict)}")
+    lines.append(f"tests: {_test_line(tests_passed, test_verdict, tests_timed_out)}")
     return "\n".join(lines) + "\n"
 
 
@@ -280,8 +282,12 @@ def _consensus_lines(outcome: "UnitOutcome") -> list[str]:
     return [f"- consensus: {', '.join(parts)}"] if parts else []
 
 
-def _test_line(tests_passed: bool | None, test_verdict: str | None) -> str:
+def _test_line(tests_passed: bool | None, test_verdict: str | None,
+               tests_timed_out: bool = False) -> str:
     """The step-level test-verdict line."""
+    if tests_timed_out:
+        # the gate was killed at its budget: nothing passed and nothing failed
+        return "did not finish (timed out)"
     if tests_passed is None:
         return "skipped (no test gate)"
     if tests_passed:

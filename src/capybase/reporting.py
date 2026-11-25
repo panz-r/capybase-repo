@@ -55,10 +55,12 @@ class ReportingMixin:
         try:
             from capybase.accept_report import build_accept_report
 
+            _timed_out = bool(getattr(result, "tests_timed_out", False))
             body = build_accept_report(
                 result.outcomes,
                 tests_passed=result.tests_passed,
                 test_verdict=self._last_test_verdict,
+                tests_timed_out=_timed_out,
             )
             if not body:
                 return
@@ -75,7 +77,7 @@ class ReportingMixin:
             _tp = self._class_prior()
             _policy = _policy_decide(
                 result.outcomes, result.tests_passed,
-                class_prior=_tp)
+                class_prior=_tp, tests_timed_out=_timed_out)
             self.journal.emit(
                 "acceptance_trust",
                 {
@@ -137,6 +139,7 @@ class ReportingMixin:
                     result.outcomes, step=result.step_index,
                     candidate_ref=_cand_ref,
                     tests_passed=result.tests_passed,   # RR33-03
+                    tests_timed_out=_timed_out,
                     recorder=lambda et, payload: self.journal.emit(
                         et, payload, step_index=result.step_index))
                 _unit_ids = [e.unit_id for e in _unit_ev]

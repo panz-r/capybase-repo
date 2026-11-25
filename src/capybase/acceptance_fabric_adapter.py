@@ -44,6 +44,7 @@ from capybase.acceptance import (
     unit_evidence,
 )
 from capybase.evidence_fabric import (
+    CLASS_ADVISORY,
     CLASS_DIRECT_OBSERVATION,
     CLASS_PROOF,
     POLARITY_CONTRADICT,
@@ -112,7 +113,8 @@ def _oracle_record_id(step, unit_id, oe, outcome) -> str:
 
 
 def adapt_acceptance(outcomes, *, step: int, candidate_ref,
-                     recorder=None, tests_passed=None) -> tuple:
+                     recorder=None, tests_passed=None,
+                     tests_timed_out: bool = False) -> tuple:
     """One step's acceptance evidence as fabric acts.
     Returns (fabric, per_unit_evidence) — the UnitEvidence list so
     the parity gate can name units, not just counts."""
@@ -244,6 +246,22 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
             independence_group=f"tests:{step}"),
             claims=[unit_claim_key(e.unit_id, cand)
                     for e in unit_ev])
+    # A gate killed at its budget refutes nothing and proves nothing. The
+    # record caps the fabric's re-derived tier at B (fabric_tier reads it):
+    # without it a deterministic unit would re-derive A above the policy's
+    # proposal, the same fabric-above-policy direction RR33-03 closed.
+    if tests_timed_out and unit_ev:
+        fab.observe(EvidenceRecord(
+            id=f"tests-unfinished:{step}",
+            producer="acceptance/tests_gate",
+            producer_version="s27",
+            subjects=(cand,),
+            assertion=("the step-level test gate did not finish (timed out)"),
+            polarity=POLARITY_SUPPORT,
+            evidence_class=CLASS_ADVISORY,
+            independence_group=f"tests:{step}"),
+            claims=[unit_claim_key(e.unit_id, cand)
+                    for e in unit_ev])
     return fab, unit_ev
 
 
@@ -297,6 +315,12 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
             # a passing syntax proof alone — fabric above legacy, the
             # RR24-23/RR33-03 direction. An absent key reads NOT ran.
             if details.get("markers_oracle_ran") is not True:
+                tier_a = False
+                break
+            # The step-level test gate that did not finish caps the tier
+            # at B the same way (the policy proposes review for it).
+            if any(r.id.startswith("tests-unfinished:")
+                   for r in fabric.evidence_for(key)):
                 tier_a = False
                 break
         if tier_a:
