@@ -17,7 +17,8 @@ for a registered id is a loud SystemExit — never a silent absence.
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
-    seven ids (the 2026-11-19 classes A+B), no strays."""
+    seven ids (the 2026-11-19 classes A+B) and the hundred of class C,
+    the zenodo-hdiff family; no strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -28,7 +29,27 @@ def test_register_ids_parse_from_the_fenced_block():
         "duckdb-history-0118", "duckdb-history-0129",
         "duckdb-history-0133", "duckdb-history-0134",
         "duckdb-history-0149",
-    }
+    } | {f"zenodo-hdiff-{n:04d}" for n in range(1, 101)}
+
+
+def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():
+    """Class C's evidence, on the records themselves: every case of the
+    family names no commit and no path, so no tree of a repository can be
+    materialized for it."""
+    import json
+    import re
+    from pathlib import Path
+    realworld = (Path(__file__).resolve().parents[1]
+                 / "extracted-testdata" / "realworld")
+    files = sorted(realworld.glob("zenodo-hdiff-*.json"))
+    if not files:  # the corpus is not tracked; a machine without it reads nothing
+        return
+    assert len(files) == 100
+    for f in files:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        assert not d.get("merge_sha") and not d.get("conflict_path"), f.name
+        num = re.fullmatch(r"zenodo-hdiff-(\d+)", d["id"]).group(1)
+        assert re.fullmatch(r"conflict_0*" + str(int(num)) + r"\.py", d["path"]), f.name
 
 
 def test_load_cases_skips_registered_ids(monkeypatch, tmp_path):

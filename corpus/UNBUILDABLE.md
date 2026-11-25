@@ -13,7 +13,7 @@ beside the cases would be invisible to git.
 Exclusion does NOT delete the case JSONs: the corpus record and the
 mint history stay; only eval inclusion is revoked.
 
-Two classes, one eval disposition (the class distinction stays
+Three classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves):
 
 ## Class A — genuinely unbuildable upstream (2 cases)
@@ -103,6 +103,18 @@ Watch: if the ran-and-escalated shape recurs across the deep-history
 batches, the pre-merge baseline's `both_changed` overlay deserves a
 materialization review of its own.
 
+## Class C — no repository to build or test in (100 cases)
+
+The whole `zenodo-hdiff` family. Each case record carries one isolated
+conflict hunk from a single Zenodo dataset (record 3751038) and nothing
+else: no merge sha, no conflict path, no source repository. The tree a
+trial materializes for one is the single file the record names. There is
+no build and no test suite to run, so no resolution of one can ever be
+verified against the repository it came from, and under the verdict law
+none can be graded. Checked 2026-11-25 over all 100 records: every
+`merge_sha` and `conflict_path` is empty. Excluded under the user's rule
+that a case which cannot work is not in the corpus.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -113,4 +125,105 @@ duckdb-history-0129
 duckdb-history-0133
 duckdb-history-0134
 duckdb-history-0149
+# class C: zenodo-hdiff, no repository to build or test in
+zenodo-hdiff-0001
+zenodo-hdiff-0002
+zenodo-hdiff-0003
+zenodo-hdiff-0004
+zenodo-hdiff-0005
+zenodo-hdiff-0006
+zenodo-hdiff-0007
+zenodo-hdiff-0008
+zenodo-hdiff-0009
+zenodo-hdiff-0010
+zenodo-hdiff-0011
+zenodo-hdiff-0012
+zenodo-hdiff-0013
+zenodo-hdiff-0014
+zenodo-hdiff-0015
+zenodo-hdiff-0016
+zenodo-hdiff-0017
+zenodo-hdiff-0018
+zenodo-hdiff-0019
+zenodo-hdiff-0020
+zenodo-hdiff-0021
+zenodo-hdiff-0022
+zenodo-hdiff-0023
+zenodo-hdiff-0024
+zenodo-hdiff-0025
+zenodo-hdiff-0026
+zenodo-hdiff-0027
+zenodo-hdiff-0028
+zenodo-hdiff-0029
+zenodo-hdiff-0030
+zenodo-hdiff-0031
+zenodo-hdiff-0032
+zenodo-hdiff-0033
+zenodo-hdiff-0034
+zenodo-hdiff-0035
+zenodo-hdiff-0036
+zenodo-hdiff-0037
+zenodo-hdiff-0038
+zenodo-hdiff-0039
+zenodo-hdiff-0040
+zenodo-hdiff-0041
+zenodo-hdiff-0042
+zenodo-hdiff-0043
+zenodo-hdiff-0044
+zenodo-hdiff-0045
+zenodo-hdiff-0046
+zenodo-hdiff-0047
+zenodo-hdiff-0048
+zenodo-hdiff-0049
+zenodo-hdiff-0050
+zenodo-hdiff-0051
+zenodo-hdiff-0052
+zenodo-hdiff-0053
+zenodo-hdiff-0054
+zenodo-hdiff-0055
+zenodo-hdiff-0056
+zenodo-hdiff-0057
+zenodo-hdiff-0058
+zenodo-hdiff-0059
+zenodo-hdiff-0060
+zenodo-hdiff-0061
+zenodo-hdiff-0062
+zenodo-hdiff-0063
+zenodo-hdiff-0064
+zenodo-hdiff-0065
+zenodo-hdiff-0066
+zenodo-hdiff-0067
+zenodo-hdiff-0068
+zenodo-hdiff-0069
+zenodo-hdiff-0070
+zenodo-hdiff-0071
+zenodo-hdiff-0072
+zenodo-hdiff-0073
+zenodo-hdiff-0074
+zenodo-hdiff-0075
+zenodo-hdiff-0076
+zenodo-hdiff-0077
+zenodo-hdiff-0078
+zenodo-hdiff-0079
+zenodo-hdiff-0080
+zenodo-hdiff-0081
+zenodo-hdiff-0082
+zenodo-hdiff-0083
+zenodo-hdiff-0084
+zenodo-hdiff-0085
+zenodo-hdiff-0086
+zenodo-hdiff-0087
+zenodo-hdiff-0088
+zenodo-hdiff-0089
+zenodo-hdiff-0090
+zenodo-hdiff-0091
+zenodo-hdiff-0092
+zenodo-hdiff-0093
+zenodo-hdiff-0094
+zenodo-hdiff-0095
+zenodo-hdiff-0096
+zenodo-hdiff-0097
+zenodo-hdiff-0098
+zenodo-hdiff-0099
+zenodo-hdiff-0100
 ```
