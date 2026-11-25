@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import inspect
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -1105,6 +1106,82 @@ def _content_hash(base: str, current: str, replayed: str, merged: str) -> str:
     ).hexdigest()
 
 
+#: The tail of a version line once its name has been read: a literal value
+#: (a quoted string, a number, a parenthesized group of them), an optional
+#: semicolon, and an optional comment.
+_VERSION_TAIL = (
+    r"""\s*(?:"[^"\n]*"|'[^'\n]*'|\(?[\dA-Za-z_.+*~\s,-]*\)?)"""
+    r"""\s*;?\s*(?://[^\n]*|/\*[^\n]*|\#[^\n]*)?$""")
+
+#: A line that assigns something under a name of its own. The tokens before
+#: the name are what a language puts in front of one: modifiers, a type.
+_ASSIGNED_NAME = re.compile(
+    r"^\s*(?:(?:[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*[*&]*|public|private|protected"
+    r"|static|final|const|var|our|my|let|readonly|export|constexpr)\s+)*"
+    r"[$@%]?([A-Za-z_]\w*)"
+    r"\s*(?::\s*[^=;\n]+)?=" + _VERSION_TAIL)
+
+#: The same line as a preprocessor define.
+_DEFINED_NAME = re.compile(
+    r"^\s*\#\s*define\s+([A-Za-z_]\w*)"
+    r"\s+(?:\"[^\"\n]*\"|'[^'\n]*'|[\dA-Za-z_.+*~()\-]+)"
+    r"\s*(?://[^\n]*|/\*[^\n]*)?$")
+
+#: A version given as the value under a version key: ``'version' => '1.2'``.
+_VERSION_ENTRY = re.compile(
+    r"^\s*['\"]?version['\"]?\s*(?:=>|:)\s*"
+    r"(?:\"[^\"\n]*\"|'[^'\n]*'|\(?[\dA-Za-z_.+*~\s,-]*\)?)\s*,?\s*$")
+
+
+def _names_a_version(name: str) -> bool:
+    """Whether a name has ``version`` or ``release`` for one of its words:
+    ``VERSION``, ``__version__``, ``kVersion``, ``release_version``."""
+    words = re.findall(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+", name)
+    return any(w.lower() in ("version", "release") for w in words)
+
+
+def _is_version_line(line: str) -> bool:
+    m = _ASSIGNED_NAME.match(line)
+    if m and _names_a_version(m.group(1)):
+        return True
+    m = _DEFINED_NAME.match(line)
+    if m and _names_a_version(m.group(1)):
+        return True
+    return _VERSION_ENTRY.match(line) is not None
+
+
+def version_marker_only(marker_original: str) -> bool:
+    """Whether every line of a conflict states a version.
+
+    The conflict's sides are read from the marked text: the lines between a
+    ``<<<<<<<`` line and ``=======``, and between that and a ``>>>>>>>``
+    line; blank lines are not content. The answer is yes only when there
+    is content and every line of it is a version line: a constant, a
+    variable or a define under a name that says version or release, given a
+    literal. Any other line, in any block, and the conflict stays: a line
+    read wrongly as a separator only adds lines to a side, so it can keep a
+    case in and cannot put one out.
+
+    Two branches each bumping the version produce this conflict in every
+    release merge of a repository. Its resolution is to keep the newer
+    number, which says nothing about how sides combine, and in one
+    repository 173 of 400 mined merges were that line alone.
+    """
+    content: list[str] = []
+    side = 0  # 0 outside a block, 1 the first side, 2 the second
+    for line in marker_original.splitlines():
+        if side == 0 and line.startswith("<<<<<<< "):
+            side = 1
+        elif side == 1 and line == "=======":
+            side = 2
+        elif side == 2 and line.startswith(">>>>>>> "):
+            side = 0
+        elif side:
+            content.append(line)
+    content = [line for line in content if line.strip()]
+    return bool(content) and all(_is_version_line(line) for line in content)
+
+
 def admit_case(
     conflict_path: str,
     base: str,
@@ -1131,6 +1208,8 @@ def admit_case(
       merge cleanly — no conflict to resolve; previously silent).
     - ``empty_markers``: ``marker_original`` is empty (binary merges yield
       "" — slipped the None guard).
+    - ``version_marker_only``: every line of the conflict states a version
+      (two release branches each bumping it). See :func:`version_marker_only`.
     - ``duplicate``: identical (base, current, replayed, merged) content
       already admitted — adjacent merges of one PR re-mine the same tuple.
     - ``py2_oracle``: a ``.py`` oracle that cannot parse under python3
@@ -1153,6 +1232,8 @@ def admit_case(
         return False, "clean_merge"
     if not marker_original.strip():
         return False, "empty_markers"
+    if version_marker_only(marker_original):
+        return False, "version_marker_only"
     h = _content_hash(base, current, replayed, merged)
     if h in seen_hashes:
         return False, "duplicate"

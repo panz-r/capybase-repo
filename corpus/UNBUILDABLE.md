@@ -115,6 +115,10 @@ none can be graded. Checked 2026-11-25 over all 100 records: every
 `merge_sha` and `conflict_path` is empty. Excluded under the user's rule
 that a case which cannot work is not in the corpus.
 
+`zenodo-hdiff-0055` is no longer in the corpus: its conflict was a version
+line on each side, and a conflict of version lines alone is not extracted.
+Its id stays in the list, so a request for it by name is still refused here.
+
 ## The exclusion list (machine-greppable)
 
 ```

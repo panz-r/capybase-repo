@@ -44,7 +44,9 @@ def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():
     files = sorted(realworld.glob("zenodo-hdiff-*.json"))
     if not files:  # the corpus is not tracked; a machine without it reads nothing
         return
-    assert len(files) == 100
+    # zenodo-hdiff-0055 conflicted on a version line alone and is not in the
+    # corpus any more; the register keeps its id as a refusal
+    assert len(files) == 99
     for f in files:
         d = json.loads(f.read_text(encoding="utf-8"))
         assert not d.get("merge_sha") and not d.get("conflict_path"), f.name

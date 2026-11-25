@@ -17,8 +17,10 @@ import corpus._realworld_build as _B
 
 #: Every family whose suite has been seen green on a pristine tree here.
 #: duckdb-history: build/test/unittest on duckdb-history-0447, 2026-11-25.
-#: php-history: the PHPT suite minus PHP_SUITE_EXCLUDED, on php-history-0188,
-#: 2026-11-25: 14,080 passed, 6,468 skipped, none failed, exit 0.
+#: php-history: the PHPT suite minus PHP_SUITE_EXCLUDED, on the tree of
+#: php-src at merge 5ee2add76b44, 2026-11-25: 14,080 passed, 6,468 skipped,
+#: none failed, exit 0. (That merge's conflict was a version define alone,
+#: so it is not a case of the corpus.)
 #: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25.
 #: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
 #: flask-history: pytest from its own lock file on flask-history-0001, 492

@@ -227,8 +227,10 @@ def run_command_at_worktree(
 
 #: Tests of php-src's suite that cannot pass on the machine the trials run
 #: on, each for a reason no merge can change (2026-11-25, measured on a
-#: pristine tree of php-history-0188, PHP 8.4.17-dev). The suite registered
-#: for the family is the repository's whole PHPT suite minus these.
+#: pristine tree of php-src at merge 5ee2add76b44, PHP 8.4.17-dev; its
+#: conflict was a version define alone, so it is not a case of the corpus).
+#: The suite registered for the family is the repository's whole PHPT suite
+#: minus these.
 PHP_SUITE_EXCLUDED = (
     # glibc 2.43 on this machine answers open() of an invalid multibyte
     # file name with EILSEQ; the two tests expect "No such file or
