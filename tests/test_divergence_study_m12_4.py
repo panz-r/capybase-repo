@@ -42,18 +42,6 @@ def _case(cid: str) -> dict:
     return json.loads((_TESTDATA / f"{cid}.json").read_text())
 
 
-def test_the_wrong_take_specimen_prusaslicer_0012():
-    """The study's sharpest wrong-side take: the oracle IS the
-    replayed side (token 1.000 — the human's merge took it verbatim)
-    while our recorded resolution sat at 0.289 = the CURRENT side's
-    score. A side-choice lever worth up to a PASS on cases like
-    this; a formatting/normalization lever worth nothing."""
-    d = _case("prusaslicer-history-0012")
-    o = d["expected_resolved"]
-    assert _tok(o, d["replayed"]) > 0.995
-    assert _tok(o, d["current"]) < 0.35
-
-
 def test_the_right_take_below_bar_specimen_cython_0110():
     """The other pole: our recorded 0.853 EQUALS the best side's score
     (current 0.853; replayed 0.242) — we picked the right side and it
@@ -68,7 +56,8 @@ def test_the_right_take_below_bar_specimen_cython_0110():
 
 
 def test_the_wrong_take_specimens_are_both_rewrite_shapes():
-    """S30-41's fix premise: the reproduced wrong-takes (0012, 0046 —
+    """S30-41's fix premise: the reproduced wrong-takes (0046, and a
+    second specimen that has since left the corpus with its family —
     deterministic current-only takes, s29 sims reproduced to four
     decimals) land on BOTH-REWRITE shapes (churn_ratio below the
     asymmetry bar, no asymmetry side) — the shape where a one-side
@@ -79,7 +68,7 @@ def test_the_wrong_take_specimens_are_both_rewrite_shapes():
         FULL_FILE_ASYMMETRY_RATIO,
         full_file_context,
     )
-    for cid in ("prusaslicer-history-0012", "tokio-history-0046"):
+    for cid in ("tokio-history-0046",):
         d = _case(cid)
         ctx = full_file_context(
             d["base"], d["current"], d["replayed"])

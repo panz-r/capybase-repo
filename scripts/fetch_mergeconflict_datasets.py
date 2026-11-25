@@ -350,13 +350,6 @@ DATASETS: dict[str, Dataset] = {
         license="MIT", source_url="https://github.com/duckdb/duckdb",
         merge_limit=2000,
     ),
-    "prusaslicer-history": Dataset(
-        id="prusaslicer-history", kind="git-history",
-        url="https://github.com/prusa3d/PrusaSlicer.git",
-        extract_subdir="prusaslicer", extractor="git_history",
-        license="AGPL-3.0", source_url="https://github.com/prusa3d/PrusaSlicer",
-        merge_limit=2000,
-    ),
 }
 
 
@@ -1061,8 +1054,8 @@ _LANG_EXT = {"rust": "rs", "python": "py", "javascript": "js", "java": "java",
 #: Source-file extensions admitted into the corpus. The conflict's REAL path
 #: (``conflict_path``, from the mined repo) must match — the synthetic
 #: ``conflict_NNNN.lang`` path always would. Catches binary artifacts that
-#: content heuristics misclassify (prusaslicer's gettext ``.mo`` catalogs
-#: classified as "python"; the s27-prelim discovery).
+#: content heuristics misclassify (gettext ``.mo`` catalogs classified as
+#: "python").
 _SOURCE_EXTS = {
     ".py", ".pyx", ".pxd",           # python / cython
     ".rs",                            # rust
@@ -1123,7 +1116,7 @@ def admit_case(
     - ``clean_merge``: ``marker_original`` is None (regenerated markers
       merge cleanly — no conflict to resolve; previously silent).
     - ``empty_markers``: ``marker_original`` is empty (binary merges yield
-      "" — slipped the None guard; prusaslicer-0016).
+      "" — slipped the None guard).
     - ``duplicate``: identical (base, current, replayed, merged) content
       already admitted — adjacent merges of one PR re-mine the same tuple.
     - ``py2_oracle``: a ``.py`` oracle that cannot parse under python3

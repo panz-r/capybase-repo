@@ -54,7 +54,6 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     "libuv-history": "libuv",
     "php-history": "php-src",
     "polars-history": "polars",
-    "prusaslicer-history": "prusaslicer",
     "scikit-learn-history": "scikit-learn",
     "tikv-history": "tikv",
     # RR46-22: S28-93's KeyError class re-opened — the fetch registry

@@ -43,7 +43,7 @@ CLONES_NEW = Path("/var/tmp/capybase-live/s27-scenarios/external-datasets")
 CLONES_REPO = Path(__file__).resolve().parent.parent / "external-datasets"
 _SUBDIR = {"tikv": "tikv", "polars": "polars", "cython": "cython",
            "scikit-learn": "scikit-learn", "php": "php-src", "libuv": "libuv",
-           "duckdb": "duckdb", "prusaslicer": "prusaslicer"}
+           "duckdb": "duckdb"}
 
 # Generator-output basename pattern (S27-57/60; s27-78's seeds module was
 # deleted with its mechanism in S30-139 — the flag law — so the pattern

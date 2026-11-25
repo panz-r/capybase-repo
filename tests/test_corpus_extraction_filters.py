@@ -1,5 +1,5 @@
 """Corpus admission filters (s27 integration) — the s27-prelim discoveries
-made operational: binary/non-source paths (prusaslicer's .mo), empty
+made operational: binary/non-source paths (gettext .mo catalogs), empty
 marker_original, exact-duplicate tuples, and python-2-era oracles whose
 gates can never pass (scikit-0090's oracle fails py_compile).
 """
@@ -35,8 +35,8 @@ def test_admits_plain_source_conflict():
 
 
 def test_rejects_non_source_paths():
-    # The prusaslicer find: gettext .mo catalogs content-classified as python.
-    ok, why = _run(_mk(conflict_path="resources/localization/be/PrusaSlicer.mo"), set())
+    # gettext .mo catalogs were once content-classified as python.
+    ok, why = _run(_mk(conflict_path="resources/localization/be/messages.mo"), set())
     assert not ok and why == "non_source"
     ok, why = _run(_mk(conflict_path="docs/schema.json", language="unknown"), set())
     assert not ok and why == "non_source"
@@ -50,8 +50,8 @@ def test_rejects_binary_content():
 def test_rejects_clean_merge_and_empty_markers():
     ok, why = _run(_mk(marker_original=None), set())
     assert not ok and why == "clean_merge"
-    # prusaslicer-0016: git merge-file on binary content returned "" (not
-    # None) and slipped the old None guard.
+    # git merge-file on binary content returned "" (not None) and slipped
+    # the old None guard.
     ok, why = _run(_mk(marker_original=""), set())
     assert not ok and why == "empty_markers"
 
