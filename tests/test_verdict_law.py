@@ -208,10 +208,13 @@ def test_suite_verdict_needs_a_registered_line(monkeypatch):
     assert _B.suite_verdict(FAMILY, 0, "3 passed\n") is None
 
 
-def test_family_registration_is_none_without_a_test_command(monkeypatch):
+def test_family_registration_needs_the_command_and_the_success_line(monkeypatch):
     monkeypatch.setitem(_B.C_TEST_COMMANDS, FAMILY, "")
+    monkeypatch.setitem(_B.C_TEST_OK, FAMILY, "")
     assert _B.family_registration(FAMILY) is None
+    # a command whose result cannot be read could never be graded
     monkeypatch.setitem(_B.C_TEST_COMMANDS, FAMILY, "pytest -q")
+    assert _B.family_registration(FAMILY) is None
     monkeypatch.setitem(_B.C_TEST_OK, FAMILY, r"\d+ passed")
     monkeypatch.setitem(_B.C_TEST_TIMEOUT, FAMILY, 60)
     assert _B.family_registration(FAMILY) == {
@@ -230,7 +233,7 @@ def test_load_cases_attaches_the_family_registration(tmp_path, monkeypatch):
     (loaded,) = _M.load_cases(case_ids=["synth-history-0001"])
     assert (loaded.test_command, loaded.test_ok, loaded.test_timeout) == (
         "pytest -q", r"\d+ passed", 60)
-    monkeypatch.setitem(_B.C_TEST_COMMANDS, FAMILY, "")
+    monkeypatch.setitem(_B.C_TEST_OK, FAMILY, "")
     (loaded,) = _M.load_cases(case_ids=["synth-history-0001"])
     assert loaded.test_command == ""
 
@@ -239,6 +242,12 @@ def test_the_entry_law_splits_on_the_registration():
     admitted = _case(test_command="pytest -q")
     left_out = _case(id="synth-0002")
     assert _M._split_unregistered([admitted, left_out]) == ([admitted], [left_out])
+
+
+def test_the_refusal_names_the_families_and_counts():
+    left_out = [_case(id="a", dataset="one"), _case(id="b", dataset="two"),
+                _case(id="c", dataset="one")]
+    assert _M._unregistered_families(left_out) == "one 2, two 1"
 
 
 def test_shipped_build_state_of_a_compiled_case(monkeypatch):

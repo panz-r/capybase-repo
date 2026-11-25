@@ -5983,6 +5983,14 @@ def _split_unregistered(cases: "list[Case]") -> "tuple[list[Case], list[Case]]":
             [c for c in cases if not c.test_command])
 
 
+def _unregistered_families(unregistered: "list[Case]") -> str:
+    """The not-admitted cases by family, as ``family count, ...``, for the
+    entry law's refusal and its draw warning."""
+    from collections import Counter
+    by_family = Counter(c.dataset for c in unregistered)
+    return ", ".join(f"{k} {v}" for k, v in sorted(by_family.items()))
+
+
 def _verdict_facts(r: "CaseResult") -> str:
     """The evidence behind a row's verdict, for the per-case line: the gate
     the shipped content faced, the registered suite's result, the pristine
@@ -7480,6 +7488,36 @@ def main():
         _probe_wall = sum(r.get("probe_s") or 0 for r in rows)
         print(f"probe wall: {_probe_wall:.0f}s across {len(rows)} cases")
         return 0
+
+    # 2026-11-25, the entry law. A case runs in a trial only when its
+    # family has a registered test suite: PASS is "built, and the
+    # registered suite passed", so a case without one could never be
+    # graded. Naming such a case with --case is a loud refusal, never a
+    # silent skip; a draw leaves the cases out and says how many.
+    cases, _unregistered = _split_unregistered(cases)
+    if _unregistered:
+        _families = _unregistered_families(_unregistered)
+        if args.case:
+            print(
+                f"REFUSED: no registered test suite for the family of "
+                f"{len(_unregistered)} named case(s) ({_families}): "
+                + ", ".join(c.id for c in _unregistered)
+                + ". Register the family's test command "
+                  "(corpus/_realworld_build.py, C_TEST_COMMANDS) or take "
+                  "the cases out of the corpus.",
+                file=sys.stderr)
+            return 2
+        print("!" * 72)
+        print(f"!! NOT ADMITTED: {len(_unregistered)} case(s) have no "
+              f"registered test suite and are left out of this run: "
+              f"{_families}")
+        print("!! Register the family's test command "
+              "(corpus/_realworld_build.py, C_TEST_COMMANDS) or take the "
+              "cases out of the corpus.")
+        print("!" * 72, flush=True)
+        if not cases:
+            print("no admitted cases; exiting")
+            return 0
 
     global _PROVIDER
     try:

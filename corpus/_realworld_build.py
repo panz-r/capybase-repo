@@ -308,16 +308,20 @@ def suite_verdict(dataset: str, returncode: "int | None",
 def family_registration(dataset: str) -> "dict | None":
     """A family's registered verification, or None when it has none.
 
-    A case may run in a trial only when its family has a test-suite command
-    in ``C_TEST_COMMANDS``. The build and prepare commands are the ones the
-    trial program already resolves for the family.
+    A case may run in a trial only when its family is registered here:
+    a test-suite command in ``C_TEST_COMMANDS`` and the success line that
+    proves a green run of it in ``C_TEST_OK``. A command whose result
+    cannot be read could never be graded, so it is no registration. The
+    build and prepare commands are the ones the trial program already
+    resolves for the family.
     """
     test = (C_TEST_COMMANDS.get(dataset) or "").strip()
-    if not test:
+    ok = (C_TEST_OK.get(dataset) or "").strip()
+    if not test or not ok:
         return None
     return {
         "test": test,
-        "test_ok": C_TEST_OK.get(dataset, ""),
+        "test_ok": ok,
         "test_timeout": int(C_TEST_TIMEOUT.get(dataset, _DEFAULT_TEST_TIMEOUT)),
     }
 
