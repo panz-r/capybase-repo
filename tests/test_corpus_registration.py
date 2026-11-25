@@ -17,7 +17,10 @@ import corpus._realworld_build as _B
 #: duckdb-history: build/test/unittest on duckdb-history-0447, 2026-11-25.
 #: php-history: the PHPT suite minus PHP_SUITE_EXCLUDED, on php-history-0188,
 #: 2026-11-25: 14,080 passed, 6,468 skipped, none failed, exit 0.
-ADMITTED = frozenset({"duckdb-history", "php-history"})
+#: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25.
+#: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
+ADMITTED = frozenset({
+    "duckdb-history", "php-history", "jsonc-history", "fmt-history"})
 
 
 def admitted_families() -> frozenset:
@@ -95,3 +98,25 @@ def test_php_suite_names_every_test_it_leaves_out():
     for path in _B.PHP_SUITE_EXCLUDED:
         assert f"! -path './{path}'" in cmd, path
     assert cmd.count("! -path './") == len(_B.PHP_SUITE_EXCLUDED)
+
+
+def test_ctest_suites_are_read_from_their_summary():
+    """ctest's summary, as printed on pristine trees of both families."""
+    green = "100% tests passed, 0 tests failed out of 22"
+    for family in ("jsonc-history", "fmt-history"):
+        assert _B.suite_verdict(family, 0, green) is True
+        # a tree that registered no test has not run a suite, and one
+        # failed test is not a pass
+        empty = "100% tests passed, 0 tests failed out of 0"
+        failed = "99% tests passed, 1 tests failed out of 100"
+        assert _B.suite_verdict(family, 0, empty) is None
+        assert _B.suite_verdict(family, 0, failed) is None
+        assert _B.suite_verdict(family, 1, green) is False
+
+
+def test_fmt_suite_turns_its_tests_on_and_builds_with_one_job():
+    """The harness's own configure of a fmt tree leaves the tests off; the
+    suite's command turns them on, and builds serially."""
+    cmd = _B.family_registration("fmt-history")["test"]
+    assert "-DFMT_TEST=ON" in cmd and "build -j1" in cmd
+    assert cmd.endswith("ctest --test-dir build --output-on-failure")

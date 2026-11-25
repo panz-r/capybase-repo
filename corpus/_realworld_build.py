@@ -304,6 +304,17 @@ C_TEST_COMMANDS: dict[str, str] = {
     # Rust crates: the case worktree IS the crate; cargo test with the
     # probe's timeout. Big suites (tokio) partial-run to a timeout → the
     # probe records None, not False (a timeout is not a test failure).
+    # fmt's own tests, built and run by ctest. The tree is configured by the
+    # command itself, with the tests on: the harness's own configure of a
+    # fmt tree leaves them off. One build job (the machine is loaded).
+    # VERIFIED on a pristine tree of fmt-history-0001 (2026-11-25): the
+    # build took 111s and ctest printed "100% tests passed, 0 tests failed
+    # out of 15".
+    "fmt-history": (
+        "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
+        "-DFMT_TEST=ON -DFMT_DOC=OFF >/dev/null 2>&1 "
+        "&& cmake --build build -j1 >/dev/null 2>&1 "
+        "&& ctest --test-dir build --output-on-failure"),
     "axum-history": "cargo test --quiet",
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
@@ -336,6 +347,11 @@ C_TEST_OK: dict[str, str] = {
     "php-history": (
         r"Tests failed\s*:\s*0\s+\(\s*0\.0%\s*\)[\s\S]*?"
         r"Tests passed\s*:\s*(?!0\b)\d+"),
+    # ctest's summary; a tree that registered no test has not run a suite.
+    # jsonc-history-0006 (22 tests, 13s) and fmt-history-0001 (15 tests,
+    # after a 111s build), both 2026-11-25.
+    "jsonc-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
+    "fmt-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
 }
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
@@ -343,6 +359,8 @@ C_TEST_OK: dict[str, str] = {
 C_TEST_TIMEOUT: dict[str, int] = {
     "duckdb-history": 1800,
     "php-history": 1800,
+    "jsonc-history": 1800,
+    "fmt-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800
