@@ -1,0 +1,149 @@
+"""A PHP case's tree is the repository's working view (2026-11-25).
+
+The flattened materialization extracts a case's tree with ``git archive``,
+which leaves out whatever the repository's .gitattributes marks
+``export-ignore``: that is the distribution view a released package is
+built from. symfony marks the PHPUnit bridge, the Contracts tree and its
+component bridges that way; guzzle marks its sources and tests. The trees
+trials materialized for those families held 6,022 of symfony's 14,293
+tracked files and 53 of guzzle's 121, and no suite of theirs could run on
+what was left.
+
+A PHP case's tree is now checked out from a temporary index: the working
+view a clone of the repository has. Other families keep the archive, which
+for each of them holds every tracked file.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+
+CONFLICT = "src/Service.php"
+BRIDGE = "src/Bridge/PhpUnit/bootstrap.php"
+TEST = "tests/ServiceTest.php"
+TOOL = "bin/tool"
+
+
+def _fixture_crate(d: Path) -> Path:
+    """A mini crate_source whose tree marks a bridge and its tests
+    export-ignore, with a merge commit for the case to anchor to."""
+    crate = d / "crate"
+    crate.mkdir()
+
+    def g(*a):
+        subprocess.run(["git", "-C", str(crate), *a], check=True,
+                       capture_output=True)
+
+    def commit(msg):
+        g("add", "-f", "-A")
+        g("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m",
+          msg)
+
+    g("init", "-q", "-b", "main")
+    (crate / ".gitattributes").write_text("/src/Bridge/PhpUnit export-ignore\n"
+                                          "/tests export-ignore\n")
+    (crate / "composer.json").write_text('{"require": {}}\n')
+    (crate / CONFLICT).parent.mkdir(parents=True)
+    (crate / CONFLICT).write_text("<?php\n// base\n")
+    (crate / BRIDGE).parent.mkdir(parents=True)
+    (crate / BRIDGE).write_text("<?php\n// the test bridge\n")
+    (crate / TEST).parent.mkdir(parents=True)
+    (crate / TEST).write_text("<?php\n// the suite\n")
+    (crate / TOOL).parent.mkdir(parents=True)
+    (crate / TOOL).write_text("#!/bin/sh\necho tool\n")
+    (crate / TOOL).chmod(0o755)
+    commit("root")
+    g("checkout", "-q", "-b", "topic")
+    (crate / CONFLICT).write_text("<?php\n// topic edit\n")
+    commit("topic change")
+    g("checkout", "-q", "main")
+    (crate / CONFLICT).write_text("<?php\n// main edit\n")
+    commit("main change")
+    g("merge", "-q", "--no-ff", "-X", "ours", "-m", "merge", "topic")
+    return crate
+
+
+def _case(crate: Path, language: str):
+    sys.path.insert(0, str(REPO / "scripts"))
+    import live_eval_realworld as lev
+
+    merge_sha = subprocess.run(
+        ["git", "-C", str(crate), "rev-parse", "HEAD"], check=True,
+        capture_output=True, text=True).stdout.strip()
+    return lev, lev.Case(
+        id=f"fixture-{language}-0001", path=CONFLICT, language=language,
+        base="<?php\n// base\n", current="<?php\n// current\n",
+        replayed="<?php\n// replayed\n",
+        expected_resolved="<?php\n// merged\n", marker_original="<<<<<<<\n",
+        dataset="fixture-history", conflict_path=CONFLICT,
+        merge_sha=merge_sha)
+
+
+def _materialize(crate: Path, language: str, repo: Path):
+    lev, case = _case(crate, language)
+    repo.mkdir()
+    lev._materialize_conflict(
+        case, repo, crate_source=crate, pre_merge_baseline=False)
+    return repo
+
+
+def test_the_archive_leaves_out_what_the_repository_marks_export_ignore(
+        tmp_path):
+    """The reason for the change, on the fixture: the archive is the
+    distribution view."""
+    crate = _fixture_crate(tmp_path)
+    names = subprocess.run(
+        ["git", "-C", str(crate), "archive", "HEAD"], capture_output=True,
+        check=True).stdout
+    listed = subprocess.run(["tar", "-tf", "-"], input=names, capture_output=True,
+                            check=True).stdout.decode().split("\n")
+    tracked = subprocess.run(
+        ["git", "-C", str(crate), "ls-tree", "-r", "--name-only", "HEAD"],
+        capture_output=True, check=True, text=True).stdout.split()
+    assert CONFLICT in listed and BRIDGE not in listed
+    assert TEST not in listed
+    assert {BRIDGE, TEST} < set(tracked)
+
+
+def test_a_php_case_gets_the_working_view(tmp_path):
+    repo = _materialize(_fixture_crate(tmp_path), "php", tmp_path / "r")
+    # what the archive leaves out is there, as the commit has it
+    assert (repo / BRIDGE).read_text() == "<?php\n// the test bridge\n"
+    assert (repo / TEST).read_text() == "<?php\n// the suite\n"
+    assert (repo / "composer.json").is_file()
+    # the file mode survives the checkout
+    assert (repo / TOOL).stat().st_mode & 0o111
+    # and the case itself is as it was: the rebase stopped in conflict
+    # at the case's path
+    status = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"],
+                            capture_output=True, text=True).stdout
+    assert any(line.startswith("UU") and line.endswith(CONFLICT)
+               for line in status.splitlines()), status
+    assert "<<<<<<<" in (repo / CONFLICT).read_text()
+
+
+def test_every_other_family_keeps_the_archive(tmp_path):
+    """For each family that is not PHP the archive holds every tracked
+    file, so its extraction does not change."""
+    repo = _materialize(_fixture_crate(tmp_path), "c", tmp_path / "r")
+    assert not (repo / BRIDGE).exists()
+    assert not (repo / TEST).exists()
+    assert (repo / "composer.json").is_file()
+
+
+def test_the_clones_own_index_is_not_touched(tmp_path):
+    crate = _fixture_crate(tmp_path)
+    # something staged in the clone, as a working clone may have
+    (crate / "composer.json").write_text('{"require": {"a": "b"}}\n')
+    subprocess.run(["git", "-C", str(crate), "add", "composer.json"],
+                   check=True, capture_output=True)
+    before = subprocess.run(["git", "-C", str(crate), "status", "--porcelain"],
+                            capture_output=True, text=True).stdout
+    _materialize(crate, "php", tmp_path / "r")
+    after = subprocess.run(["git", "-C", str(crate), "status", "--porcelain"],
+                           capture_output=True, text=True).stdout
+    assert after == before and before.strip()
