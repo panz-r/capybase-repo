@@ -606,6 +606,49 @@ def _vendor_rust_deps(repo: Path, dataset: str) -> bool:
         return False
 
 
+def _retarget_tcl_config() -> None:
+    """Point the extracted ``tclConfig.sh`` files at the extracted trees.
+
+    They carry the build machine's paths. The header spec and the library
+    spec were retargeted when the tree was first extracted; the stub library's
+    spec was not, and a prefix extracted before this ran still names the
+    system directory. sqlite's ``tool/buildtclext.tcl`` links through that
+    spec, so its Tcl extension did not build (the pristine tree of
+    sqlite-history-0001, 2026-11-25). Runs on every start and changes a file
+    only while it still carries a system path.
+    """
+    from corpus._realworld_build import DATASET_INCLUDE_PREFIX
+    root = DATASET_INCLUDE_PREFIX / "tcl-lib"
+    if not root.is_dir():
+        return
+    for cfg in sorted(root.rglob("tclConfig.sh")):
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        retargeted = text.replace(
+            "TCL_INCLUDE_SPEC='-I/usr/include/tcl8.6'",
+            f"TCL_INCLUDE_SPEC='-I{DATASET_INCLUDE_PREFIX / 'tcl8.6'}'")
+        retargeted = retargeted.replace(
+            "TCL_LIB_SPEC='-L/usr/lib/x86_64-linux-gnu -ltcl8.6'",
+            f"TCL_LIB_SPEC='-L{cfg.parent} -ltcl8.6'")
+        # the stub library sits one directory above the real config's own
+        retargeted = retargeted.replace(
+            "TCL_STUB_LIB_SPEC='-L/usr/lib/x86_64-linux-gnu -ltclstub8.6'",
+            f"TCL_STUB_LIB_SPEC='-L{cfg.parent.parent} -ltclstub8.6'")
+        # the first retargeting of the include spec dropped its closing
+        # quote; a config written that way gets it back
+        retargeted = re.sub(
+            r"(TCL_(?:INCLUDE|LIB|STUB_LIB)_SPEC='-[^'\n]*)\n", r"\1'\n",
+            retargeted)
+        if retargeted == text:
+            continue
+        try:
+            cfg.write_text(retargeted, encoding="utf-8")
+        except OSError:  # noqa: BLE001 — best-effort; cases degrade to era
+            pass
+
+
 def _ensure_dataset_includes() -> None:
     """Extract era headers (tcl8.6-dev) into the local prefix if absent.
 
@@ -615,6 +658,7 @@ def _ensure_dataset_includes() -> None:
     simply omits the -I flags (the tcl cases then fail the gate and
     classify era honestly, as before).
     """
+    _retarget_tcl_config()
     from corpus._realworld_build import DATASET_INCLUDE_PREFIX
     if DATASET_INCLUDE_PREFIX.exists():
         return
@@ -643,22 +687,10 @@ def _ensure_dataset_includes() -> None:
                     check=True, capture_output=True, timeout=60)
         # D9 (s27): tclConfig.sh bakes the BUILD MACHINE's paths
         # (TCL_INCLUDE_SPEC=/usr/include/tcl8.6, which lacks tcl.h here).
-        # Point both specs at the extracted trees so sqlite's testfixture
+        # Point the specs at the extracted trees so sqlite's testfixture
         # builds: VERIFIED end-to-end (testfixture rc=0, quicktest rc=0 on
         # an oracle-resolved tree).
-        for _cfg in (DATASET_INCLUDE_PREFIX / "tcl-lib").rglob("tclConfig.sh"):
-            try:
-                _cfg_text = _cfg.read_text()
-                _cfg_text = _cfg_text.replace(
-                    "TCL_INCLUDE_SPEC='-I/usr/include/tcl8.6'",
-                    f"TCL_INCLUDE_SPEC='-I{DATASET_INCLUDE_PREFIX / 'tcl8.6'}'")
-                _cfg_text = _cfg_text.replace(
-                    "TCL_LIB_SPEC='-L/usr/lib/x86_64-linux-gnu -ltcl8.6'",
-                    "TCL_LIB_SPEC='-L"
-                    + str(_cfg.parent) + " -ltcl8.6'")
-                _cfg.write_text(_cfg_text)
-            except Exception:  # noqa: BLE001 — config patch is best-effort
-                pass
+        _retarget_tcl_config()
         marker.touch()
     except Exception:  # noqa: BLE001 — best-effort; cases degrade to era
         pass

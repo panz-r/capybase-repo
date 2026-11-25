@@ -78,3 +78,57 @@ def test_the_choice_does_not_depend_on_the_walk_order(monkeypatch, tmp_path):
     assert _config_under(monkeypatch, root) == first
     assert first.endswith("a/tclConfig.sh")
 
+
+def test_the_stub_library_spec_is_retargeted_too(monkeypatch, tmp_path):
+    """The extracted config names the build machine's directories. The
+    header and library specs were retargeted on extraction; the stub
+    library's spec, which sqlite's buildtclext.tcl links through, was not,
+    and a tree extracted before that still names the system directory."""
+    real_rel = "usr/lib/x86_64-linux-gnu/tcl8.6/tclConfig.sh"
+    root = _prefix(tmp_path, {
+        "usr/lib/tcl8.6/tclConfig.sh": WRAPPER,
+        real_rel: ("TCL_INCLUDE_SPEC='-I/usr/include/tcl8.6'\n"
+                   "TCL_LIB_SPEC='-L/usr/lib/x86_64-linux-gnu -ltcl8.6'\n"
+                   "TCL_STUB_LIB_SPEC='-L/usr/lib/x86_64-linux-gnu -ltclstub8.6'\n"),
+    })
+    monkeypatch.setattr(_B, "DATASET_INCLUDE_PREFIX", root)
+    real = root / "tcl-lib" / real_rel
+    _M._retarget_tcl_config()
+    text = real.read_text(encoding="utf-8")
+    assert f"TCL_INCLUDE_SPEC='-I{root / 'tcl8.6'}'" in text
+    assert (f"TCL_LIB_SPEC='-L{real.parent} -ltcl8.6'") in text
+    # the stub library sits one directory above the config's own
+    assert (f"TCL_STUB_LIB_SPEC='-L{real.parent.parent} -ltclstub8.6'") in text
+    # no spec points at the system's own directories any more
+    assert "'-L/usr/" not in text and "'-I/usr/" not in text
+    # the wrapper names no path and is left as it is
+    assert (root / "tcl-lib/usr/lib/tcl8.6/tclConfig.sh").read_text(
+        encoding="utf-8") == WRAPPER
+    # a second run changes nothing
+    _M._retarget_tcl_config()
+    assert real.read_text(encoding="utf-8") == text
+
+
+def test_nothing_is_retargeted_without_an_extracted_tree(monkeypatch, tmp_path):
+    monkeypatch.setattr(_B, "DATASET_INCLUDE_PREFIX", tmp_path / "absent")
+    _M._retarget_tcl_config()
+
+
+def test_a_config_left_without_its_closing_quote_is_repaired(monkeypatch,
+                                                            tmp_path):
+    """The first retargeting of the include spec dropped the quote that
+    closed its value."""
+    real_rel = "usr/lib/x86_64-linux-gnu/tcl8.6/tclConfig.sh"
+    root = tmp_path / "includes"
+    real = root / "tcl-lib" / real_rel
+    real.parent.mkdir(parents=True)
+    unquoted = (f"TCL_INCLUDE_SPEC='-I{root / 'tcl8.6'}\n"
+                "TCL_LIB_SPEC='-L/a/b -ltcl8.6'\n"
+                "TCL_STUB_LIB_SPEC='-L/a -ltclstub8.6'\n")
+    real.write_text(unquoted, encoding="utf-8")
+    monkeypatch.setattr(_B, "DATASET_INCLUDE_PREFIX", root)
+    _M._retarget_tcl_config()
+    assert real.read_text(encoding="utf-8") == (
+        f"TCL_INCLUDE_SPEC='-I{root / 'tcl8.6'}'\n"
+        "TCL_LIB_SPEC='-L/a/b -ltcl8.6'\n"
+        "TCL_STUB_LIB_SPEC='-L/a -ltclstub8.6'\n")
