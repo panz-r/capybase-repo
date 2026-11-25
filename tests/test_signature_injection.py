@@ -30,8 +30,8 @@ _0129 = ("error: \u2018class duckdb::TokenizerBehavior\u2019 has no member "
 
 # Real side lines (duckdb-history-0125..0128 testdata sides, verbatim).
 _0125_CURRENT = (
-    "\tauto &parser_cache = DatabaseInstance::GetDatabase(context).GetParserCache();\n"
-    "\tparser_cache.GetTokenizer().TokenizeInput(behavior);\n"
+    "\tauto &sink_store = Station::Open(station_ctx).GetSinkStore();\n"
+    "\tsink_store.GetCodec().DecodeFrames(frame_opts);\n"
 )
 _0126_CURRENT = (
     "\tauto &cache = GetCache();\n"
@@ -55,31 +55,31 @@ def test_extract_undeclared_identifiers_with_lines():
 
 def test_declaration_shape_accepts_real_side_lines_and_rejects_usages():
     # census hits — all findable
-    assert find_declaration_line([_0125_CURRENT], "parser_cache") == (
-        "auto &parser_cache = DatabaseInstance::GetDatabase(context)"
-        ".GetParserCache();")
-    # self-contained-first ordering (S28-82): `ParserCache cache;` (no
-    # call) precedes the context-dependent `auto &cache = GetCache();`
+    assert find_declaration_line([_0125_CURRENT], "sink_store") == (
+        "auto &sink_store = Station::Open(station_ctx)"
+        ".GetSinkStore();")
+    # self-contained-first ordering (S28-82): `SinkStore cache;` (no
+    # call) precedes the context-dependent call-initialised reference
     assert find_declaration_line(
-        [_0126_CURRENT, _0126_REPLAYED], "cache") == "ParserCache cache;"
+        [_0126_CURRENT, _0126_REPLAYED], "cache") == "SinkStore cache;"
     assert find_declaration_line(
-        ["\tParserCache cache;\n\tcache.GetTokenizer().TokenizeInput(b);"],
-        "cache") == "ParserCache cache;"
+        ["\tSinkStore cache;\n\tcache.GetCodec().DecodeFrames(b);"],
+        "cache") == "SinkStore cache;"
     assert find_declaration_line(
-        ["\tTokenizer tokenizer(behavior, compiled_grammar.GetKeywordHelper());"],
-        "tokenizer") == ("Tokenizer tokenizer(behavior, "
-                         "compiled_grammar.GetKeywordHelper());")
+        ["\tSampleCodec codec(frame_opts, rule_table.GetChecksums());"],
+        "codec") == ("SampleCodec codec(frame_opts, "
+                     "rule_table.GetChecksums());")
     # census misses — usage-only shapes must NOT count as declarations
     assert find_declaration_line(
-        ["\tcompiled_grammar = cache.GetMatcher();"], "cache") is None
+        ["\trule_table = cache.Drain();"], "cache") is None
     assert find_declaration_line(
-        ["\tparser_cache.GetTokenizer().TokenizeInput(behavior);"],
-        "parser_cache") is None
+        ["\tsink_store.GetCodec().DecodeFrames(frame_opts);"],
+        "sink_store") is None
     assert find_declaration_line(
-        ["\tstate = tokenizer.keyword_helper.IsKeyword(w) ? a : b;"],
-        "keyword_helper") is None
+        ["\tcursor = codec.checksum_table.IsKnown(w) ? a : b;"],
+        "checksum_table") is None
     # absent from both sides -> decline (the license's direction 2)
-    assert find_declaration_line([_0126_REPLAYED], "tokenizer") is None
+    assert find_declaration_line([_0126_REPLAYED], "codec") is None
 
 
 def test_injection_inserts_before_reported_usage_reindented():

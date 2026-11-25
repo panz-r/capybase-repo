@@ -2664,7 +2664,7 @@ def inject_local_declaration(
     first use. ``inject_symbol_declaration`` splices at the file-scope
     import point — correct for prototypes/includes, invalid for locals
     with constructor arguments (the tokenizer family: the pristine side
-    carries `Tokenizer tokenizer(behavior, keyword_helper);` and the
+    carries `SampleCodec codec(behavior, keyword_helper);` and the
     model's splice dropped it; a use-site line swap just renames the
     missing symbol — whack-a-mole, measured 34/34 in the corpus).
     Insert-before-first-use is the side's own relative position; the
@@ -4150,7 +4150,7 @@ class _StandaloneSyntaxValidator:
             # Whole-file unit (marker_span None): the resolved_text IS the
             # file. A blanket pass here let a model answer a whole-file
             # prompt with BLOCK-interior content — sqlite-0029's candidate
-            # began with `if( pTab->tabFlags & TF_HasNotNull ){` at file
+            # began with `if( job->state & JOB_QUEUED ){` at file
             # scope, skipped unit validation entirely, and only the file-
             # level build caught it (too late for a cheap retry). Compile
             # the raw text through the same pipeline: parse errors (the

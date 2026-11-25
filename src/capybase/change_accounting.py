@@ -412,7 +412,7 @@ def derive_missing_obligations(
                 # but the structural suffix matches, it's still exclusive.
                 # SCOPED per line kind (EXTEND-85): sibling DEFINITIONS sharing
                 # a signature (schema.rs's table fns all end
-                # ``(db: &DbConn) -> Result<ExecResult, DbErr> {``) are a
+                # ``(db: &Conn) -> Result<Done, Error> {``) are a
                 # FAMILY, not renames of one another — and a CALL line's
                 # ``(db).await?;`` suffix matches every sibling call. Only
                 # apply the rename rule when the changed line is NOT an item

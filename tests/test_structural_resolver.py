@@ -1487,23 +1487,24 @@ def test_convergent_addition_declines_on_same_name_conflicting_signatures():
     """Regression: when both sides independently ADD a function with the same
     name but different signatures, the rule must decline — concatenating both
     would produce two real definitions (a duplicate_definition failure). The
-    nlohmann-json-0030 eval case: both sides added to_string, one templated,
-    one with a macro type — shared doc-comment lines made the convergence
-    threshold pass, but the signatures diverged."""
-    base = "};\n} // namespace nlohmann"
+    nlohmann-json-0030 eval case: both sides added the same function, one
+    templated, one with a macro type — shared doc-comment lines made the
+    convergence threshold pass, but the signatures diverged. The fixture
+    below reproduces that shape; its shared body lines are the overlap."""
+    base = "};\n} // namespace ledger"
     cur = (
         "};\n"
-        "NLOHMANN_BASIC_JSON_TPL_DECLARATION\n"
-        "std::string to_string(const NLOHMANN_BASIC_JSON_TPL& j)\n"
-        "{\n    return j.dump();\n}\n"
-        "} // namespace nlohmann"
+        "LEDGER_RECORD_DECLARATION\n"
+        "int round_total(const LEDGER_RECORD& rec)\n"
+        "{\n    return rec.sum();\n}\n"
+        "} // namespace ledger"
     )
     rep = (
         "};\n"
-        "template <class T>\n"
-        "std::string to_string(const T& j){\n"
-        "    return j.dump();\n}\n"
-        "} // namespace nlohmann"
+        "template <typename Item>\n"
+        "int round_total(const Item& rec){\n"
+        "    return rec.sum();\n}\n"
+        "} // namespace ledger"
     )
     result = _try_convergent_addition_merge(base, cur, rep)
     assert result is None, (

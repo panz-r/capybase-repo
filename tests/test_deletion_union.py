@@ -41,16 +41,16 @@ class TestProposeDeletionApplication:
         """The tokio-0037/0046 pattern: candidate has an import the other side
         deleted. The editor removes it."""
         resolved = (
-            "use crate::runtime::task::{self, Schedule, Task};\n"
+            "use crate::loom::treadles::{self, Pedal, Lever};\n"
             "\n"
-            "use std::cell::RefCell;\n"
+            "use std::collections::LinkedList;\n"
             "fn main() {}"
         )
-        missing = [_del_ob("use crate::runtime::task::{self, Schedule, Task};")]
+        missing = [_del_ob("use crate::loom::treadles::{self, Pedal, Lever};")]
         r = propose_deletion_application(resolved, missing)
         assert r.status == STATUS_APPLIED
-        assert "runtime::task" not in r.text
-        assert "RefCell" in r.text  # other lines preserved
+        assert "loom::treadles" not in r.text
+        assert "LinkedList" in r.text  # other lines preserved
         cert = r.certificate
         assert cert["primitive"] == "rust.deletion_application/v1"
         assert cert["risk_tier"] == "A"
@@ -149,8 +149,8 @@ class TestChangeAccountingIntegration:
     def test_dropped_deletion_case_recovered(self):
         """The tokio-0037 pattern: one side deleted an import; the model kept it.
         Change-accounting flags DROPPED_DELETION; the editor removes it."""
-        base_hunk = "use crate::runtime::task::{self, Schedule, Task};\n\nfn main() {}"
-        current = "use crate::runtime::task::{self, Schedule, Task};\n\nfn main() {}"
+        base_hunk = "use crate::loom::treadles::{self, Pedal, Lever};\n\nfn main() {}"
+        current = "use crate::loom::treadles::{self, Pedal, Lever};\n\nfn main() {}"
         # REPLAYED deleted the import.
         replayed = "\nfn main() {}"
         # The model copied CURRENT (kept the import).
@@ -161,5 +161,5 @@ class TestChangeAccountingIntegration:
         assert len(dropped) >= 1
         r = propose_deletion_application(resolved, obligations)
         assert r.status == STATUS_APPLIED
-        assert "runtime::task" not in r.text
+        assert "loom::treadles" not in r.text
         assert "fn main" in r.text

@@ -2208,7 +2208,7 @@ def _try_signature_injection(
         # S28-82: try every declaration variant, self-contained-first — the
         # first-found variant is often context-dependent (a call the usage
         # site can't serve) while a later one compiles (0126/0128's
-        # `ParserCache cache;` behind `auto &cache = GetCache();`).
+        # `ParserCache cache;` behind `auto &cache = OpenSink();`).
         decls = find_declaration_lines(side_texts, ident)
         placed = None
         for decl in decls:
@@ -17616,7 +17616,7 @@ class Orchestrator:
             # S28-197 v3.4 (the pilot4 0126 read): split the class by
             # whether the FAILING USE line exists verbatim in any side.
             # A use line no side ever wrote (0126's
-            # `cache.GetTokenizer().TokenizeInput(behavior);` — a splice
+            # `cache.GetCodec().ScanInput(behavior);` — a splice
             # artifact; the oracle never uses `cache` there) is not a
             # missing-declaration shape: no declaration can fix an
             # artifact use site, and the declaration family only chases

@@ -169,7 +169,7 @@ class TestMacroArmOverloadNotDuplicate:
     """The rust dup detector must not fire on macro_rules! arm overloads.
 
     sea-orm-0017: the detector counted the identical signature lines of
-    ONE macro's arms ($ty / Option<$ty> / Option<Option<$ty>>) as
+    ONE macro's arms ($kind / Option<$kind> / Option<Option<$kind>>) as
     duplicate top-level definitions — firing on the pristine CURRENT
     side AND the human oracle, which summoned the dup-pathology takeover
     on a healthy merge and forced a one-sided swap.
@@ -178,17 +178,17 @@ class TestMacroArmOverloadNotDuplicate:
     def test_macro_arms_are_not_duplicates(self):
         from capybase.orchestrator import _shared_context_duplicate_definitions
         macro = """macro_rules! impl_conv {
-    ($ty: ty, $fn: ident) => {
-        impl Conv<$ty> for $ty {
-            fn convert(self) -> Value<$ty> {
-                $fn(self)
+    ($kind: ty, $wrap: ident) => {
+        impl Conv<$kind> for $kind {
+            fn convert(self) -> Value<$kind> {
+                $wrap(self)
             }
         }
 
-        impl Conv<Option<$ty>> for Option<$ty> {
-            fn convert(self) -> Value<$ty> {
+        impl Conv<Option<$kind>> for Option<$kind> {
+            fn convert(self) -> Value<$kind> {
                 match self {
-                    Some(v) => $fn(v),
+                    Some(v) => $wrap(v),
                     None => unreachable!(),
                 }
             }

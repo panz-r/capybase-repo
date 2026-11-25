@@ -1002,6 +1002,8 @@ def test_ccs_syntax_validator_does_not_skip_c_files():
     assert result.features.get("ccs_syntax_checked") is True
 
 
+@skip_no_gcc
+
 def test_whole_file_unit_block_shaped_answer_fails():
     """sqlite-0029 regression: a whole-file unit (marker_span None) whose
     candidate is BLOCK-interior content — the model answered a whole-file
@@ -1016,8 +1018,8 @@ def test_whole_file_unit_block_shaped_answer_fails():
     unit = unit.model_copy(update={"unit_kind": "whole_file"})
     # Block-shaped answer: function-body interior at file scope.
     cand = _candidate(
-        "  if( pTab->tabFlags & TF_HasNotNull ){\n"
-        "    onError = OE_Abort;\n"
+        "  if( job->state & JOB_QUEUED ){\n"
+        "    retry_count += 1;\n"
         "  }\n"
     )
     result = _verify(CcsSyntaxValidator(), unit, cand)

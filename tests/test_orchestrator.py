@@ -934,34 +934,20 @@ def test_sbcr_guard_accepts_preprocessor_branch_returns(repo):
 def test_sbcr_guard_rejects_return_after_return():
     """The sbcr guard MUST reject two consecutive returns at the same block
     level with no intervening label/brace/preprocessor — this is unreachable
-    code (the defect pattern from clickhouse-0041)."""
-    import re
-    terminator_re = re.compile(r"^\s*(return|throw|break|continue|goto)\b")
-    safe_next_re = re.compile(
-        r"^\s*("
-        r"\}|\)|\]|"
-        r"case\b|default\b|"
-        r"public:|private:|protected:|"
-        r"#|//|/\*|\*"
-        r")"
-    )
-    bad_code = """    return std::to_string(n) + "th";
-    return std::to_string(n) + suffix;"""
-    lines = bad_code.split("\n")
-    bad = False
-    for i in range(len(lines) - 1):
-        if not terminator_re.match(lines[i]):
-            continue
-        j = i + 1
-        while j < len(lines) and not lines[j].strip():
-            j += 1
-        if j >= len(lines):
-            continue
-        if safe_next_re.match(lines[j]):
-            continue
-        bad = True
-        break
-    assert bad, "return-after-return with no intervening label should be flagged"
+    code (the defect pattern from clickhouse-0041). RR42-21: the production
+    guard, plus the blank-line skip and the other safe continuations."""
+    from capybase.orchestrator import _has_bad_consecutive_terminator
+    bad_code = """    return wrap(q, label);
+    return wrap(q, "flat");"""
+    assert _has_bad_consecutive_terminator(bad_code)
+    # blank lines between the terminators never hide the defect
+    assert _has_bad_consecutive_terminator("    break;\n\n\n    x = 1;")
+    # the safe continuations: brace, access specifier, comment, a trailing
+    # terminator with nothing after it
+    for safe in ("    return 1;\n}", "    return 1;\nprivate:",
+                 "    return 1;\n// note", "    return 1;"):
+        assert not _has_bad_consecutive_terminator(safe), safe
+    assert not _has_bad_consecutive_terminator(None)
 
 
 # ---------------------------------------------------------------------------

@@ -80,17 +80,17 @@ def test_find_rust_excludes_definitions_and_comments():
 def test_find_c_prototype_typedef_forward():
     sides = (
         "#include <stdio.h>\n"
-        "int cliSwitchProto(int argc, char **argv);\n"
-        "typedef struct BtCursor BtCursor;\n"
-        "struct sqlite3;\n"
+        "int parseSwitch(int argc, char **argv);\n"
+        "typedef struct RowHandle RowHandle;\n"
+        "struct store;\n"
         "int main(void) { return 0; }\n"
     )
-    decls = find_symbol_declaration_lines("cliSwitchProto", "c", sides)
-    assert decls == ["int cliSwitchProto(int argc, char **argv);"]
-    assert find_symbol_declaration_lines("BtCursor", "c", sides) == [
-        "typedef struct BtCursor BtCursor;"]
-    assert find_symbol_declaration_lines("sqlite3", "c", sides) == [
-        "struct sqlite3;"]
+    decls = find_symbol_declaration_lines("parseSwitch", "c", sides)
+    assert decls == ["int parseSwitch(int argc, char **argv);"]
+    assert find_symbol_declaration_lines("RowHandle", "c", sides) == [
+        "typedef struct RowHandle RowHandle;"]
+    assert find_symbol_declaration_lines("store", "c", sides) == [
+        "struct store;"]
 
 
 def test_find_c_excludes_bodies_and_assignments():

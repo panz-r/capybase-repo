@@ -114,16 +114,16 @@ def test_adjacent_overlap_not_deduped(monkeypatch):
 # ---------------------------------------------------------------------------
 
 _HELPER_DENSE = (
-    "std::tm make_hour(int h) {\n"
-    "  auto time = make_tm();\n"
-    "  time.tm_hour = h;\n"
-    "  return time;\n"
+    "Date make_day(int d) {\n"
+    "  auto date = make_date();\n"
+    "  date.day = d;\n"
+    "  return date;\n"
     "}\n"
     "\n"
-    "std::tm make_minute(int m) {\n"
-    "  auto time = make_tm();\n"
-    "  time.tm_min = m;\n"
-    "  return time;\n"
+    "Date make_month(int m) {\n"
+    "  auto date = make_date();\n"
+    "  date.month = m;\n"
+    "  return date;\n"
     "}\n"
 )
 

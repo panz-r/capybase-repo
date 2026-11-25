@@ -2,11 +2,17 @@
 
 The tokenizer family's fixed points (0126/0128/0130 + parser_cache/rule):
 the pristine sides carry the missing local's declaring line verbatim
-(`Tokenizer tokenizer(behavior, keyword_helper);` — replayed:376), the
+(replayed:376 — a `Type name(arg, arg);` constructor line), the
 model's splice dropped it, and the rung's line_replace mode whack-a-moles
 34/34 (each use-site swap renames the missing symbol). The mode inserts
 the side's declaring line before the symbol's first use; the whole-file
-compile gate owns the verdict. Flag-gated default OFF.
+compile gate owns the verdict. (RR51-13: the pilot flag died in
+S30-139's flag-law purge — the rung is always-on; the legs below
+inject the config via SimpleNamespace as historical shape only.)
+
+Every C++ fixture here is synthetic: an invented telemetry codebase
+stands in for the corpus files, keeping only the structural shape each
+test pins. Case ids and the "tokenizer family" name the corpus reads.
 """
 
 from __future__ import annotations
@@ -33,9 +39,9 @@ def _unit():
         unit_kind="text_marker_block",
         base=ConflictSide(label="BASE", text="int main(){\n}\n"),
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
-                             text="int main(){\n  tokenizer.TokenizeInput();\n}\n"),
+                             text="int main(){\n  codec.DecodeFrames();\n}\n"),
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
-                              text="int main(){\n  Tokenizer tokenizer(behavior, keyword_helper);\n  tokenizer.TokenizeInput();\n}\n"),
+                              text="int main(){\n  SampleCodec codec(frame_opts, checksum_table);\n  codec.DecodeFrames();\n}\n"),
         original_worktree_text="", marker_span=(0, 0),
     )
 
@@ -45,24 +51,24 @@ def _unit():
 # ---------------------------------------------------------------------------
 
 def test_inserts_before_first_use():
-    buf = "int main(){\n  tokenizer.TokenizeInput();\n}\n"
-    decl = "Tokenizer tokenizer(behavior, keyword_helper);"
-    out = inject_local_declaration(buf, decl, "tokenizer")
+    buf = "int main(){\n  codec.DecodeFrames();\n}\n"
+    decl = "SampleCodec codec(frame_opts, checksum_table);"
+    out = inject_local_declaration(buf, decl, "codec")
     lines = out.splitlines()
     assert lines[1].strip() == decl
-    assert lines[2].strip().startswith("tokenizer.TokenizeInput")
+    assert lines[2].strip().startswith("codec.DecodeFrames")
 
 
 def test_already_present_dedupes():
-    decl = "Tokenizer tokenizer(behavior, keyword_helper);"
-    buf = f"int main(){{\n  {decl}\n  tokenizer.TokenizeInput();\n}}\n"
-    assert inject_local_declaration(buf, decl, "tokenizer") is None
+    decl = "SampleCodec codec(frame_opts, checksum_table);"
+    buf = f"int main(){{\n  {decl}\n  codec.DecodeFrames();\n}}\n"
+    assert inject_local_declaration(buf, decl, "codec") is None
 
 
 def test_no_use_site_returns_none():
     assert inject_local_declaration(
         "int main(){\n}\n",
-        "Tokenizer tokenizer(behavior, keyword_helper);", "tokenizer") is None
+        "SampleCodec codec(frame_opts, checksum_table);", "codec") is None
 
 
 def test_malformed_decl_returns_none():
@@ -87,10 +93,10 @@ def _orch(*, flag: bool, sides):
 
 
 SIDES = {
-    "current": "int main(){\n  cache.GetTokenizer().TokenizeInput(behavior);\n}\n",
+    "current": "int main(){\n  sink.GetCodec().DecodeFrames(frame_opts);\n}\n",
     "replayed": ("int main(){\n"
-                 "  Tokenizer tokenizer(behavior, keyword_helper);\n"
-                 "  tokenizer.TokenizeInput();\n}\n"),
+                 "  SampleCodec codec(frame_opts, checksum_table);\n"
+                 "  codec.DecodeFrames();\n}\n"),
 }
 
 
@@ -110,14 +116,14 @@ def test_declaration_mode_fires_under_flag(monkeypatch):
     orch = _orch(flag=True, sides=SIDES)
     monkeypatch.setattr(
         orch_mod, "_resolved_buffer",
-        lambda original, accepted: "int main(){\n  tokenizer.TokenizeInput();\n}\n")
+        lambda original, accepted: "int main(){\n  codec.DecodeFrames();\n}\n")
     out = orch._try_symbol_injection_repair(
         "src/p.cpp", "orig", _accepted(), _failures(), 0)
     assert out is not None
     repaired = out[0][1].resolved_text
-    assert "Tokenizer tokenizer(behavior, keyword_helper);" in repaired
-    assert (repaired.index("Tokenizer tokenizer(")
-            < repaired.index("tokenizer.TokenizeInput"))
+    assert "SampleCodec codec(frame_opts, checksum_table);" in repaired
+    assert (repaired.index("SampleCodec codec(")
+            < repaired.index("codec.DecodeFrames"))
     kinds = [p.get("kind") for e, p in orch.journal.events
              if e == "symbol_inject_applied"]
     assert kinds == ["declaration_local"]
@@ -234,18 +240,18 @@ def test_expand_window_reaches_the_member_block():
     lines = ["struct C {"]
     lines += [f"  int filler{i};" for i in range(8)]
     lines += [
-        "  vector<MatcherSuggestion> suggestions;",
-        "  ParseResultAllocator parse_allocator;",
-        "  idx_t max_token_index = 0;",
-        "  TokenIterator token_iterator(tokens);",
-        "  MatchState state(token_iterator, suggestions, parse_allocator, max_token_index);",
+        "  ChannelList channels;",
+        "  ScratchArena scratch_pool;",
+        "  size_t frame_budget = 0;",
+        "  FrameWalker frame_walker(frames);",
+        "  FrameCursor cursor(frame_walker, channels, scratch_pool, frame_budget);",
     ]
     side = "\n".join(lines)
     block = expand_declaration_block(
-        side, "MatchState state(token_iterator, suggestions, parse_allocator, max_token_index);", "state")
-    assert any("suggestions;" in ln for ln in block)
-    assert any("parse_allocator;" in ln for ln in block)
-    assert any("max_token_index" in ln for ln in block)
+        side, "FrameCursor cursor(frame_walker, channels, scratch_pool, frame_budget);", "cursor")
+    assert any("channels;" in ln for ln in block)
+    assert any("scratch_pool;" in ln for ln in block)
+    assert any("frame_budget" in ln for ln in block)
     assert len(block) <= 5
 
 
@@ -426,33 +432,33 @@ def test_verbatim_use_keeps_the_declaration_class(monkeypatch):
 # ---------------------------------------------------------------------------
 
 SIDE_0127 = """
-void donor(vector<MatcherToken> &tokens) {
+void donor(FrameBatch &frames) {
 }
-vector<AutoCompleteSuggestion> Generate(AutoCompleteCatalogProvider &provider) {
-\tauto &parser_cache = provider.GetParserCache();
-\tvector<MatcherToken> tokens;
-\tvector<MatcherSuggestion> suggestions;
-\tParseResultAllocator parse_allocator;
-\tidx_t max_token_index = 0;
-\tMatchState state(tokens, suggestions, parse_allocator, max_token_index);
-\tvector<UnicodeSpace> unicode_spaces;
-\tAutoCompleteTokenizerBehavior behavior(sql, state);
-\ttokenizer.TokenizeInput();
+ChannelPlan Build(StationCatalog &station) {
+	bool retry_later = false;
+	FrameBatch frames;
+	ChannelList channels;
+	ScratchArena scratch_pool;
+	size_t frame_budget = 0;
+	FrameCursor cursor(frames, channels, scratch_pool, frame_budget);
+	PaddingStack padding_gaps;
+	UplinkFrameLayout layout(payload, cursor);
+	codec.DecodeFrames();
 }
 """
 
-BUFFER_0127 = """void OnLastToken(const Tokenizer &t, TokenizeState state, string w) {
+BUFFER_0127 = """void OnFrameClosed(const SampleCodec &c, FrameCursor cursor, string text) {
 }
-vector<AutoCompleteSuggestion> Generate(AutoCompleteCatalogProvider &provider) {
-\tauto &parser_cache = provider.GetParserCache();
-\tvector<MatcherToken> tokens;
-\tvector<MatcherSuggestion> suggestions;
-\tParseResultAllocator parse_allocator;
-\tvector<UnicodeSpace> unicode_spaces;
-\tstring clean_sql;
-\tconst string &sql_ref = sql;
-\tAutoCompleteTokenizerBehavior behavior(sql_ref, state);
-\ttokenizer.TokenizeInput();
+ChannelPlan Build(StationCatalog &station) {
+	bool retry_later = false;
+	FrameBatch frames;
+	ChannelList channels;
+	ScratchArena scratch_pool;
+	PaddingStack padding_gaps;
+	string trimmed_payload;
+	int attempt_count = 0;
+	UplinkFrameLayout layout(trimmed_payload, cursor);
+	codec.DecodeFrames();
 }
 """
 

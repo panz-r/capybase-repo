@@ -216,10 +216,10 @@ def test_boundary_glue_declines_the_cascade():
     or mis-repair."""
     from capybase.orchestrator import _try_boundary_glue
     cascade = ("def fit(self):\n"
-               "    '''Fit the model.\n"
-               "    class_weight : {dict, 'auto'}, optional\n"
-               '    """Set the parameter C of class i\n'
-               "    SVC(C=1.0)\n"
+               "    '''Train the model.\n"
+               "    sample_mass : {mapping, 'even'}, optional\n"
+               '    """Assigns the penalty of row i\n'
+               "    Regressor(penalty=2.0)\n"
                '    """\n'
                "    return 1\n")
     assert _compile_check(cascade) is False

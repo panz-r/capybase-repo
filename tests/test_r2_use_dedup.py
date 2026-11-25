@@ -16,18 +16,18 @@ from capybase.verification import (
 
 def test_exact_duplicates_removed():
     text = (
-        "use sea_orm::entity::prelude::*;\n"
-        "use crate::entity::EntityName;\n"
-        "use crate::entity::EntityName;\n"
-        "use crate::entity::EntityTrait;\n"
+        "use brewkit::batch::prelude::*;\n"
+        "use crate::brew::KegName;\n"
+        "use crate::brew::KegName;\n"
+        "use crate::brew::KegTrait;\n"
         "\n"
         "pub struct Foo;\n"
     )
     out = _dedup_rust_use_statements(text)
     assert out is not None
-    assert out.count("use crate::entity::EntityName;") == 1
+    assert out.count("use crate::brew::KegName;") == 1
     # order preserved, other lines untouched
-    assert out.splitlines()[0] == "use sea_orm::entity::prelude::*;"
+    assert out.splitlines()[0] == "use brewkit::batch::prelude::*;"
     assert out.splitlines()[-1] == "pub struct Foo;"
 
 
@@ -88,13 +88,13 @@ def test_pub_use_exact_duplicate_removed():
     """The original sweep only matched ``use `` — pub re-exports (the
     sea-orm class) were invisible to it."""
     text = (
-        "pub use serde_json::Value as Json;\n"
-        "pub use chrono::NaiveDateTime as DateTime;\n"
-        "pub use serde_json::Value as Json;\n"
+        "pub use leafcard::Node as Card;\n"
+        "pub use hourdial::WallTime as Timestamp;\n"
+        "pub use leafcard::Node as Card;\n"
     )
     out = _dedup_rust_use_statements(text)
     assert out is not None
-    assert out.count("pub use serde_json::Value as Json;") == 1
+    assert out.count("pub use leafcard::Node as Card;") == 1
 
 
 def test_reordered_group_items_dedup():
@@ -145,43 +145,41 @@ def test_cfg_gated_groups_do_not_collide():
 
 
 def test_same_cfg_same_items_dedup():
-    """Two cfg-gated groups with IDENTICAL attributes and items — the later
-    copy is redundant."""
+    """Two cfg-gated re-exports with IDENTICAL attributes and paths — the
+    later copy is redundant."""
     text = (
-        "#[cfg(feature = \"with-json\")]\n"
-        "pub use serde_json::Value as Json;\n"
+        "#[cfg(feature = \"extras-cards\")]\n"
+        "pub use leafcard::Node as Card;\n"
         "\n"
-        "#[cfg(feature = \"with-json\")]\n"
-        "pub use serde_json::Value as Json;\n"
+        "#[cfg(feature = \"extras-cards\")]\n"
+        "pub use leafcard::Node as Card;\n"
     )
     out = _dedup_rust_use_statements(text)
     assert out is not None
-    assert out.count("pub use serde_json::Value as Json;") == 1
-    assert out.count('#[cfg(feature = "with-json")]') == 1
+    assert out.count("pub use leafcard::Node as Card;") == 1
+    assert out.count('#[cfg(feature = "extras-cards")]') == 1
 
 
 def test_sea_orm_oracle_untouched():
-    """The full sea-orm-0021 oracle prelude: no dedup (all groups are
-    cfg-distinct or bind different names)."""
+    """A prelude with the sea-orm-0021 layout, under synthetic names: no
+    dedup (all groups are cfg-distinct or bind different names)."""
     text = (
         "pub use crate::{\n"
-        "    error::*, ActiveModelBehavior, ActiveModelTrait, ColumnDef, ColumnTrait, ColumnType,\n"
-        "    EntityName, EntityTrait, EnumIter, ForeignKeyAction, Iden, IdenStatic, Linked, ModelTrait,\n"
-        "    PrimaryKeyToColumn, PrimaryKeyTrait, PrimaryKeyValue, QueryFilter, QueryResult, Related,\n"
-        "    RelationDef, RelationTrait, Select, Value,\n"
+        "    brew::*, FermentPlan, Gravity, Hop, Keg,\n"
+        "    KegTrait, MashStep, Tun, Wort,\n"
         "};\n"
         "\n"
-        "#[cfg(feature = \"macros\")]\n"
+        "#[cfg(feature = \"derive\")]\n"
         "pub use crate::{\n"
-        "    DeriveActiveModel, DeriveActiveModelBehavior, DeriveColumn, DeriveCustomColumn, DeriveEntity,\n"
-        "    DeriveEntityModel, DeriveModel, DerivePrimaryKey, DeriveRelation,\n"
+        "    DeriveKeg, DeriveTun,\n"
+        "    DeriveBatch, DeriveRecipe,\n"
         "};\n"
         "\n"
-        "#[cfg(feature = \"with-json\")]\n"
-        "pub use serde_json::Value as Json;\n"
+        "#[cfg(feature = \"extras-cards\")]\n"
+        "pub use leafcard::Node as Card;\n"
         "\n"
-        "#[cfg(feature = \"with-chrono\")]\n"
-        "pub use chrono::NaiveDateTime as DateTime;\n"
+        "#[cfg(feature = \"extras-clock\")]\n"
+        "pub use hourdial::WallTime as Timestamp;\n"
     )
     assert _dedup_rust_use_statements(text) is None
 
@@ -191,18 +189,18 @@ def test_union_merged_double_group_dedups():
     cfg-distinct-free group twice with slightly different formatting."""
     text = (
         "pub use crate::{\n"
-        "    error::*, ActiveModelTrait, ColumnTrait,\n"
+        "    brew::*, KegTrait, MashTrait,\n"
         "};\n"
         "\n"
-        "pub use crate::{ ColumnTrait, error::*, ActiveModelTrait };\n"
+        "pub use crate::{ MashTrait, brew::*, KegTrait };\n"
         "\n"
-        "#[cfg(feature = \"with-json\")]\n"
-        "pub use serde_json::Value as Json;\n"
+        "#[cfg(feature = \"extras-cards\")]\n"
+        "pub use leafcard::Node as Card;\n"
     )
     out = _dedup_rust_use_statements(text)
     assert out is not None
     assert out.count("pub use crate::{") == 1
-    assert out.count("Value as Json") == 1
+    assert out.count("Node as Card") == 1
 
 
 def test_subset_group_absorbed_by_larger_union():

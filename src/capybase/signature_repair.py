@@ -41,11 +41,11 @@ _LOCATION_RE = re.compile(r":(\d+):\d+:")
 # (identifiers, ::, templates, &, *, commas, spaces — no '=' '(' '.' '!'),
 # then the identifier as a whole word, then '=', '(' or ';' — and the line
 # ends a statement (';'). This accepts the census's real declarations
-#   auto &parser_cache = DatabaseInstance::GetDatabase(context).GetParserCache();
+#   auto &sink_store = Station::Open(context).GetSinkStore();
 #   ParserCache cache;
-#   Tokenizer tokenizer(behavior, compiled_grammar.GetKeywordHelper());
+#   SampleCodec codec(behavior, sheet.GetKeywordHelper());
 # and rejects the real usages
-#   parser_cache.GetTokenizer().TokenizeInput(behavior);
+#   parser_cache.GetCodec().ScanInput(behavior);
 #   compiled_grammar = cache.GetMatcher();
 #   state = tokenizer.keyword_helper.IsKeyword(last_word) ? ... ;
 _DECL_TYPO = r"[A-Za-z_][\w:<>,&*\s]*"

@@ -210,63 +210,30 @@ def test_loop_continues_after_escalation():
 # the candidate re-defines the whole family — without multi-symbol enrichment
 # the model fixes one duplicate per CEGIS iteration and the header cap (1
 # retry) is exhausted before the rest are addressed.
-_FLOAT_PREFIX_FILE = """\
-// ... ~9000 lines of preamble ...
-  static constexpr CharType get_cbor_float_prefix(float /*unused*/)
-  {
-      return static_cast<CharType>(0xFA);
-  }
-
-  static constexpr CharType get_cbor_float_prefix(double /*unused*/)
-  {
-      return static_cast<CharType>(0xFB);
-  }
-
-  static constexpr CharType get_msgpack_float_prefix(float /*unused*/)
-  {
-      return static_cast<CharType>(0xCA);
-  }
-
-  static constexpr CharType get_msgpack_float_prefix(double /*unused*/)
-  {
-      return static_cast<CharType>(0xCB);
-  }
-
-  static constexpr CharType get_ubjson_float_prefix(float /*unused*/)
-  {
-      return static_cast<CharType>(0xFA);
-  }
-
-  static constexpr CharType get_ubjson_float_prefix(double /*unused*/)
-  {
-      return static_cast<CharType>(0xFB);
-  }
-// ... rest of file ...
-"""
 
 
 def test_dup_def_modify_delete_recommends_accept_deletion():
     """modify/delete: when one side's additions are ALL duplicates and the
     other side deleted the block, the note leads with "accept the deletion."
 
-    This is the nlohmann-0034 scenario: the CURRENT side added float-prefix
-    functions that already exist elsewhere; the REPLAYED side deleted the
-    duplicate block. The prompt's obligation block says "CURRENT must preserve
-    these" — the enrichment must explicitly override that and tell the model to
-    accept the deletion (output EMPTY resolved_text).
+    This is the nlohmann-0034 scenario: the CURRENT side added overloads that
+    already exist elsewhere; the REPLAYED side deleted the duplicate block.
+    The prompt's obligation block says "CURRENT must preserve these" — the
+    enrichment must explicitly override that and tell the model to accept the
+    deletion (output EMPTY resolved_text).
     """
     from capybase.orchestrator import _enrich_duplicate_definition_failures
     from capybase.verification import VerificationResult, VerificationFailure
     from types import SimpleNamespace
 
     cur_side = (
-        "  static constexpr CharType get_cbor_float_prefix(float /*unused*/)\n"
-        "  {\n      return to_char_type(0xFA);\n  }\n\n"
-        "  static constexpr CharType get_msgpack_float_prefix(float /*unused*/)\n"
-        "  {\n      return to_char_type(0xCA);\n  }\n"
+        "  static inline GridScale pixel_scale_for(short /*unused*/)\n"
+        "  {\n      return GridScale::quarter;\n  }\n\n"
+        "  static inline GridScale tile_scale_for(short /*unused*/)\n"
+        "  {\n      return GridScale::half;\n  }\n"
     )
     unit = SimpleNamespace(
-        original_worktree_text=_FLOAT_PREFIX_FILE,
+        original_worktree_text=_SCALE_FAMILY_FILE,
         marker_span=(2, 6), language="cpp",
         current=SimpleNamespace(text=cur_side),
         replayed=SimpleNamespace(text=""),  # deleted the block
@@ -276,9 +243,9 @@ def test_dup_def_modify_delete_recommends_accept_deletion():
         candidate_id="t", unit_id="t", passed=False,
         hard_failures=[VerificationFailure(
             validator="ccs_syntax", severity="error",
-            message=("test.hpp:4:1: error: '...::get_cbor_float_prefix(float)'"
-                     " cannot be overloaded with '...::get_cbor_float_prefix"
-                     "(float)'"),
+            message=("test.hpp:4:1: error: '...::pixel_scale_for(short)'"
+                     " cannot be overloaded with '...::pixel_scale_for"
+                     "(short)'"),
         )], warnings=[],
     )
 
@@ -290,9 +257,9 @@ def test_dup_def_modify_delete_recommends_accept_deletion():
     # Explicitly overrides the misleading obligation.
     assert "must preserve" in msg.lower() or "must preserve" in msg
     assert "INCORRECT" in msg
-    # Lists all duplicate families (gcc only reported cbor).
-    assert "get_cbor_float_prefix" in msg
-    assert "get_msgpack_float_prefix" in msg
+    # Lists all duplicate families (gcc only reported the pixel one).
+    assert "pixel_scale_for" in msg
+    assert "tile_scale_for" in msg
     # Positive instruction: output empty.
     assert "EMPTY" in msg
 
@@ -305,15 +272,15 @@ def test_dup_def_modify_modify_recommends_prefer_side():
     from types import SimpleNamespace
 
     cur_side = (
-        "  static constexpr CharType get_cbor_float_prefix(float /*unused*/)\n"
-        "  {\n      return to_char_type(0xFA);\n  }\n"
+        "  static inline GridScale pixel_scale_for(short /*unused*/)\n"
+        "  {\n      return GridScale::quarter;\n  }\n"
     )
     rep_side = (
         "  // replaced with a comment block\n"
         "  int new_helper() { return 42; }\n"
     )
     unit = SimpleNamespace(
-        original_worktree_text=_FLOAT_PREFIX_FILE,
+        original_worktree_text=_SCALE_FAMILY_FILE,
         marker_span=(2, 6), language="cpp",
         current=SimpleNamespace(text=cur_side),
         replayed=SimpleNamespace(text=rep_side),
@@ -323,7 +290,7 @@ def test_dup_def_modify_modify_recommends_prefer_side():
         candidate_id="t", unit_id="t", passed=False,
         hard_failures=[VerificationFailure(
             validator="ccs_syntax", severity="error",
-            message=("error: '::get_cbor_float_prefix(float)' cannot be "
+            message=("error: '::pixel_scale_for(short)' cannot be "
                      "overloaded"),
         )], warnings=[],
     )
@@ -341,14 +308,14 @@ def test_dup_def_fallback_when_no_side_info():
     from types import SimpleNamespace
 
     cand_text = (
-        "  static constexpr CharType get_cbor_float_prefix(float /*unused*/)\n"
-        "  {\n      return to_char_type(0xFA);\n  }\n\n"
-        "  static constexpr CharType get_ubjson_float_prefix(float /*unused*/)\n"
-        "  {\n      return to_char_type(0xFB);\n  }\n"
+        "  static inline GridScale pixel_scale_for(short /*unused*/)\n"
+        "  {\n      return GridScale::quarter;\n  }\n\n"
+        "  static inline GridScale font_scale_for(short /*unused*/)\n"
+        "  {\n      return GridScale::quarter;\n  }\n"
     )
     # No current/replayed on unit → side attribution returns None → fallback.
     unit = SimpleNamespace(
-        original_worktree_text=_FLOAT_PREFIX_FILE,
+        original_worktree_text=_SCALE_FAMILY_FILE,
         marker_span=(2, 6), language="cpp",
     )
     cand = SimpleNamespace(resolved_text=cand_text)
@@ -356,45 +323,45 @@ def test_dup_def_fallback_when_no_side_info():
         candidate_id="t", unit_id="t", passed=False,
         hard_failures=[VerificationFailure(
             validator="ccs_syntax", severity="error",
-            message=("error: '::get_cbor_float_prefix(float)' cannot be "
+            message=("error: '::pixel_scale_for(short)' cannot be "
                      "overloaded"),
         )], warnings=[],
     )
     _enrich_duplicate_definition_failures(unit, cand, validation)
     msg = validation.hard_failures[0].message
     assert "DUPLICATE DEFINITIONS" in msg
-    assert "get_cbor_float_prefix" in msg
-    assert "get_ubjson_float_prefix" in msg
+    assert "pixel_scale_for" in msg
+    assert "font_scale_for" in msg
     assert "Remove every duplicate definition" in msg
 
 
 def test_dup_def_enrichment_shows_definition_not_call_site():
     """``_find_def_context`` must locate the DEFINITION, not a preceding call.
 
-    A call like ``write_character(get_cbor_float_prefix(x));`` appears BEFORE
-    the definition in source order. The enrichment must skip it and anchor on
-    the real definition signature (return-type prefix + ``{`` body).
+    Calls like ``out->push_back(pixel_scale_for(frame.real32));`` appear
+    BEFORE the definition in source order. The enrichment must skip them and
+    anchor on the real definition signature (return-type prefix + ``{`` body).
     """
     from capybase.orchestrator import _find_def_context
 
     lines = (
         # call site comes first in source order
-        "    oa->write_character(get_cbor_float_prefix(j.m_value.number_float));\n"
-        "    return get_cbor_float_prefix(x);  // another call\n"
+        "    out->push_back(pixel_scale_for(frame.real32));\n"
+        "    return pixel_scale_for(v);  // another call\n"
         "\n"
-        "    static constexpr CharType get_cbor_float_prefix(float /*unused*/)\n"
+        "    static inline GridScale pixel_scale_for(short /*unused*/)\n"
         "    {\n"
-        "        return static_cast<CharType>(0xFA);\n"
+        "        return GridScale::quarter;\n"
         "    }\n"
     ).split("\n")
 
-    hit = _find_def_context(lines, "get_cbor_float_prefix")
+    hit = _find_def_context(lines, "pixel_scale_for")
     assert hit is not None, "should find the definition"
     lineno, ctx = hit
     # The definition signature is on the 4th line (1-based), NOT the call on
     # line 1 or 2.
-    assert "static constexpr CharType" in lines[lineno - 1]
-    assert "static_cast<CharType>(0xFA)" in ctx
+    assert "static inline GridScale" in lines[lineno - 1]
+    assert "GridScale::quarter" in ctx
 
 
 def test_dup_def_enrichment_is_idempotent():
@@ -462,21 +429,25 @@ def test_detect_cross_unit_coordination_finds_shared_variable():
     from capybase.orchestrator import _detect_cross_unit_coordination
     from types import SimpleNamespace
 
+    # Three hunks of one function, both sides. REPLAYED introduces a local
+    # (``label``) in the first hunk and threads it through the other two;
+    # CURRENT inlines the words, so its hunks share nothing but a one-letter
+    # counter (below the detector's minimum name length).
     u0 = SimpleNamespace(
-        replayed=SimpleNamespace(text='const char * suffix = "th";\nconst size_t n = i + 1;'),
-        current=SimpleNamespace(text='const size_t n = i + 1;'),
+        replayed=SimpleNamespace(text='const int q = row % 7;\nauto label = pick_label(q);'),
+        current=SimpleNamespace(text='const int q = row % 7;'),
     )
     u1 = SimpleNamespace(
-        replayed=SimpleNamespace(text='suffix = "st"; break;'),
-        current=SimpleNamespace(text='return std::to_string(n) + "st";'),
+        replayed=SimpleNamespace(text='case 6: label = "peak"; continue;'),
+        current=SimpleNamespace(text='case 6: return "peak";'),
     )
     u2 = SimpleNamespace(
-        replayed=SimpleNamespace(text='return std::to_string(n) + suffix;'),
-        current=SimpleNamespace(text='return std::to_string(n) + "th";'),
+        replayed=SimpleNamespace(text='return wrap(q, label);'),
+        current=SimpleNamespace(text='return wrap(q, "flat");'),
     )
     rep_coord = _detect_cross_unit_coordination([u0, u1, u2], "replayed")
     cur_coord = _detect_cross_unit_coordination([u0, u1, u2], "current")
-    assert "suffix" in rep_coord
+    assert "label" in rep_coord
     assert cur_coord == set()
 
 
@@ -489,33 +460,33 @@ def test_coordinated_side_swap_fires_when_asymmetric():
 
     u0 = SimpleNamespace(
         unit_id="u0",
-        replayed=SimpleNamespace(text='const char * suffix = "th";'),
-        current=SimpleNamespace(text='return "th";'),
+        replayed=SimpleNamespace(text='auto label = pick_label(q);'),
+        current=SimpleNamespace(text='return "flat";'),
     )
     u1 = SimpleNamespace(
         unit_id="u1",
-        replayed=SimpleNamespace(text='suffix = "st"; break;'),
-        current=SimpleNamespace(text='return "st";'),
+        replayed=SimpleNamespace(text='case 6: label = "peak"; continue;'),
+        current=SimpleNamespace(text='case 6: return "peak";'),
     )
     # All units took current_only
     accepted = [
         (u0, CandidateResolution(
             candidate_id="u0:current_only", unit_id="u0",
             model_name="source_portfolio", prompt_version="source_portfolio.current_only",
-            resolved_text='return "th";',
+            resolved_text='return "flat";',
             provenance="deterministic_source_current_only")),
         (u1, CandidateResolution(
             candidate_id="u1:current_only", unit_id="u1",
             model_name="source_portfolio", prompt_version="source_portfolio.current_only",
-            resolved_text='return "st";',
+            resolved_text='case 6: return "peak";',
             provenance="deterministic_source_current_only")),
     ]
     result = _try_coordinated_side_swap([u0, u1], accepted)
     assert result is not None, "swap should fire — replayed has coordination"
     assert len(result) == 2
     # Swapped to replayed side
-    assert result[0][1].resolved_text == 'const char * suffix = "th";'
-    assert result[1][1].resolved_text == 'suffix = "st"; break;'
+    assert result[0][1].resolved_text == 'auto label = pick_label(q);'
+    assert result[1][1].resolved_text == 'case 6: label = "peak"; continue;'
 
 
 def test_coordinated_side_swap_declines_when_mixed_provenance():

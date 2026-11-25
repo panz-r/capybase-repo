@@ -214,18 +214,18 @@ class TestFileLevelFallback:
         from capybase.keyed_item_union import propose_keyed_item_union
         from capybase.change_accounting import BranchObligation, classify_channel
         ob = BranchObligation(
-            line="pub async fn extra(db: &DbConn) -> Result<ExecResult, DbErr> {",
+            line="pub async fn extra(store: &Store) -> Result<Outcome, StoreError> {",
             channel=classify_channel(
-                "pub async fn extra(db: &DbConn) -> Result<ExecResult, DbErr> {"),
+                "pub async fn extra(store: &Store) -> Result<Outcome, StoreError> {"),
             status="MISSING", side="replayed", operation="added",
             exclusive=False)
-        resolved = "use sea_orm::DbConn;\n\npub async fn existing() {}\n"
+        resolved = "use warehouse::Store;\n\npub async fn existing() {}\n"
         other = (
-            "use sea_orm::DbConn;\n\npub async fn existing() {}\n\n"
-            "pub async fn extra(db: &DbConn) -> Result<ExecResult, DbErr> {\n"
-            "    Ok(ExecResult {\n"
-            "        rows_affected: 0,\n"
-            "        last_insert_id: None,\n"
+            "use warehouse::Store;\n\npub async fn existing() {}\n\n"
+            "pub async fn extra(store: &Store) -> Result<Outcome, StoreError> {\n"
+            "    Ok(Outcome {\n"
+            "        touched: 0,\n"
+            "        last_key: None,\n"
             "    })\n"
             "}\n")
         r = propose_keyed_item_union(resolved, [ob], other_side_text=other)
