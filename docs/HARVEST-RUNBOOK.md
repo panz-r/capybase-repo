@@ -47,7 +47,9 @@ The wrapper, in order:
 
 1. **The preflight** — the launch conditions checked in one place, zero
    model calls: /tmp headroom (**both** ≥10G space and ≥100k free inodes —
-   the observed failure class was 100% inodes), the corpus manifest
+   the observed failure class was 100% inodes), **available memory** (≥9 GB:
+   a case may take up to about 7 GB, and the rest of the machine needs room),
+   the corpus manifest
    (fail-fast: a corrupt case file refuses at launch, named), the provider
    resolution (the sanctioned check via `resolve_provider` — host, model,
    and the *required* calibration profile; never an ad-hoc endpoint probe),

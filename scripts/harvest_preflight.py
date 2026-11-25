@@ -28,6 +28,12 @@ sys.path.insert(
     0, str(Path(__file__).resolve().parents[1] / "src"))
 
 TMP_MIN_FREE_GB = 10          # RR51-10: scratch moved to /var/tmp
+#: The memory a launch needs free (2026-11-25, the user's law: a
+#: case may take up to about 7 GB, and more than that is not a
+#: candidate for the corpus), plus room for the rest of the machine.
+#: A loaded box below this is where an OOM kill takes an unrelated
+#: application down with the trial.
+MEM_MIN_AVAILABLE_GB = 9.0
 TMP_MIN_FREE_INODES = 100_000  # the observed failure class
 
 
@@ -62,6 +68,24 @@ def check_tmp_inodes(
                 "error": "df -i unreadable"}
     return {"check": "tmp_inodes", "free": free,
             "min_free": min_free, "pass": free >= min_free}
+
+
+def check_memory_available(
+        min_gb: float = MEM_MIN_AVAILABLE_GB,
+        meminfo: str = "/proc/meminfo") -> dict:
+    """MemAvailable now against what one case may take plus room for the
+    rest of the machine. Swap is not counted: a case may use none."""
+    try:
+        with open(meminfo, encoding="utf-8") as f:
+            kb = next(int(line.split()[1]) for line in f
+                      if line.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError) as exc:
+        return {"check": "memory_available", "pass": False,
+                "error": f"meminfo unreadable: {type(exc).__name__}"}
+    available = kb / (1 << 20)
+    return {"check": "memory_available",
+            "available_gb": round(available, 1), "min_gb": min_gb,
+            "pass": available >= min_gb}
 
 
 def check_corpus(corpus_dir) -> dict:
@@ -172,6 +196,7 @@ def run_preflight(provider: str, corpus_dir, out_path,
     return [
         check_tmp_space(),
         check_tmp_inodes(),
+        check_memory_available(),
         check_corpus(corpus_dir),
         check_provider(provider, config_dir=config_dir),
         check_toolchain(),

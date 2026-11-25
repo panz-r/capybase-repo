@@ -26,6 +26,7 @@ _REAL_PROVIDERS = sorted(
 
 from harvest_preflight import (  # noqa: E402
     check_corpus,
+    check_memory_available,
     check_out_writable,
     check_provider,
     check_tmp_inodes,
@@ -43,6 +44,35 @@ def test_the_tmp_checks_are_threshold_honest():
     inv = check_tmp_inodes(min_free=0)
     assert inv["pass"] and inv["free"] >= 0
     assert not check_tmp_inodes(min_free=10**12)["pass"]
+
+
+def test_the_memory_check_is_threshold_honest(tmp_path):
+    # the live value with a zero floor passes; an impossible floor fails
+    zero = check_memory_available(min_gb=0)
+    assert zero["pass"] and zero["available_gb"] >= 0
+    assert not check_memory_available(min_gb=1e9)["pass"]
+    # the check reads MemAvailable, not MemFree: file cache is reclaimable
+    sample = tmp_path / "meminfo"
+    sample.write_text("MemTotal:       10000000 kB\n"
+                      "MemFree:          100000 kB\n"
+                      "MemAvailable:    5000000 kB\n")
+    read = check_memory_available(min_gb=4, meminfo=str(sample))
+    assert read["pass"] and read["available_gb"] == 4.8
+    assert not check_memory_available(min_gb=6, meminfo=str(sample))["pass"]
+    # unreadable is a named refusal, never a silent pass
+    gone = check_memory_available(meminfo=str(tmp_path / "absent"))
+    assert not gone["pass"] and "meminfo unreadable" in gone["error"]
+
+
+def test_the_run_reads_every_launch_condition(tmp_path):
+    from harvest_preflight import run_preflight
+    d = tmp_path / "corpus"
+    d.mkdir()
+    names = [c["check"] for c in run_preflight(
+        "no-such-provider", d, tmp_path / "out.json")]
+    assert names == ["tmp_space", "tmp_inodes", "memory_available",
+                     "corpus_manifest", "provider", "toolchain",
+                     "out_writable"]
 
 
 def test_the_corpus_check(tmp_path):
