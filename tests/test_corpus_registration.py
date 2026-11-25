@@ -19,8 +19,11 @@ import corpus._realworld_build as _B
 #: 2026-11-25: 14,080 passed, 6,468 skipped, none failed, exit 0.
 #: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25.
 #: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
+#: flask-history: pytest from its own lock file on flask-history-0001, 492
+#: tests, 2026-11-25.
 ADMITTED = frozenset({
-    "duckdb-history", "php-history", "jsonc-history", "fmt-history"})
+    "duckdb-history", "php-history", "jsonc-history", "fmt-history",
+    "flask-history"})
 
 
 def admitted_families() -> frozenset:
@@ -133,3 +136,23 @@ def test_sqlite_suite_takes_its_tcl_config_when_a_case_is_loaded(monkeypatch):
         "TCL_CONFIG_SH=/real/tclConfig.sh")
     # no other family's command depends on the environment
     assert _B.suite_command("php-history") == _B.C_TEST_COMMANDS["php-history"]
+
+
+def test_pytest_suite_is_read_from_its_last_line():
+    """pytest's last line on a pristine tree of flask-history-0001."""
+    green = "492 passed in 0.99s"
+    assert _B.suite_verdict("flask-history", 0, green) is True
+    mixed = "100 passed, 3 skipped, 1 xfailed in 4.1s"
+    assert _B.suite_verdict("flask-history", 0, mixed) is True
+    # a failure, an empty run or a collection error is not a pass, even
+    # when the exit code says otherwise
+    for line in ("1 failed, 491 passed in 2.26s", "no tests ran in 0.01s",
+                 "ERROR tests/test_basic.py", "2 passed, 1 error in 1.0s"):
+        assert _B.suite_verdict("flask-history", 0, line) is None, line
+    assert _B.suite_verdict("flask-history", 1, green) is False
+
+
+def test_flask_suite_installs_from_the_lock_file_and_runs_there():
+    cmd = _B.family_registration("flask-history")["test"]
+    assert cmd.startswith("uv sync --frozen ")
+    assert "uv run --no-sync pytest" in cmd

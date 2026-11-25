@@ -322,6 +322,14 @@ C_TEST_COMMANDS: dict[str, str] = {
         "-DFMT_TEST=ON -DFMT_DOC=OFF >/dev/null 2>&1 "
         "&& cmake --build build -j1 >/dev/null 2>&1 "
         "&& ctest --test-dir build --output-on-failure"),
+    # flask's own lock file installs its test group (uv is the repository's
+    # own tool for that); pytest runs in that environment. VERIFIED on a
+    # pristine tree of flask-history-0001 (2026-11-25): 492 tests passed in
+    # 2.3 seconds. An older tree of the family has no lock file and no
+    # pyproject file, so the command cannot install it.
+    "flask-history": (
+        "uv sync --frozen >/dev/null 2>&1 "
+        "&& uv run --no-sync pytest -q -p no:cacheprovider"),
     "axum-history": "cargo test --quiet",
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
@@ -359,6 +367,13 @@ C_TEST_OK: dict[str, str] = {
     # after a 111s build), both 2026-11-25.
     "jsonc-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
     "fmt-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
+    # pytest's last line: some tests passed and nothing failed, errored or
+    # was skipped wholesale. "1 failed, 491 passed" and "no tests ran" do
+    # not match. flask-history-0001: "492 passed in 2.26s".
+    "flask-history": (
+        r"(?m)^\d+ passed\b"
+        r"(?:, \d+ (?:skipped|xfailed|xpassed|deselected|warnings?))*"
+        r" in [\d.]+s$"),
 }
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
@@ -368,6 +383,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "php-history": 1800,
     "jsonc-history": 1800,
     "fmt-history": 1800,
+    "flask-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800
