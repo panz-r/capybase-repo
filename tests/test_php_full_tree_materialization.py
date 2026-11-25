@@ -16,6 +16,7 @@ for each of them holds every tracked file.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -147,3 +148,93 @@ def test_the_clones_own_index_is_not_touched(tmp_path):
     after = subprocess.run(["git", "-C", str(crate), "status", "--porcelain"],
                            capture_output=True, text=True).stdout
     assert after == before and before.strip()
+
+
+def _filtered_clone(d: Path) -> Path:
+    """The crate as the fetch script clones a dataset: over the local file
+    protocol, with a filter that leaves out every file's contents."""
+    crate = _fixture_crate(d)
+    bare = d / "remote.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(crate), str(bare)],
+                   check=True, capture_output=True)
+    for key in ("uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"):
+        subprocess.run(["git", "-C", str(bare), "config", key, "true"],
+                       check=True, capture_output=True)
+    clone = d / "clone"
+    subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout",
+                    f"file://{bare}", str(clone)], check=True, capture_output=True)
+    return clone
+
+
+def _missing(clone: Path, ref: str) -> int:
+    """What the clone lacks of the tree at ``ref``, as git counts it without
+    fetching anything."""
+    listed = subprocess.run(
+        ["git", "-C", str(clone), "rev-list", "--objects", "--missing=print",
+         "--no-object-names", f"{ref}^{{tree}}"], capture_output=True,
+        check=True).stdout
+    return sum(1 for line in listed.splitlines() if line.startswith(b"?"))
+
+
+def _fetch_processes(trace: Path) -> list[str]:
+    """The git processes named fetch that ran under the trace, as command
+    lines: the ones a Python call started and the ones git started for a
+    missing object."""
+    out = []
+    for line in trace.read_text().splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        argv = event.get("argv") or []
+        if event.get("event") in ("start", "child_start") and "fetch" in argv:
+            out.append(" ".join(argv))
+    return out
+
+
+def test_a_filtered_clone_gets_the_whole_tree_in_one_request(
+        tmp_path, monkeypatch):
+    """The fetch script clones a dataset without any file's contents, and a
+    mining run brings in only the files it reads. checkout-index then asked
+    the remote for each missing file on its own, about four a second, and a
+    tree of a few thousand files took half an hour to write. The tree's
+    missing contents are now asked for in one request."""
+    clone = _filtered_clone(tmp_path)
+    lev, case = _case(clone, "php")
+    tracked = subprocess.run(
+        ["git", "-C", str(clone), "ls-tree", "-r", "--name-only",
+         case.merge_sha], capture_output=True, check=True, text=True
+        ).stdout.split()
+    # every commit and listing is there, and the contents of no file
+    assert _missing(clone, case.merge_sha) == len(tracked)
+    trace = tmp_path / "trace.json"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+    repo = tmp_path / "r"
+    repo.mkdir()
+    lev._materialize_conflict(
+        case, repo, crate_source=clone, pre_merge_baseline=False)
+    for path in tracked:
+        assert (repo / path).is_file(), path
+    assert (repo / BRIDGE).read_text() == "<?php\n// the test bridge\n"
+    assert (repo / TOOL).stat().st_mode & 0o111
+    fetches = _fetch_processes(trace)
+    # one request, and no other: a fetch per missing object would show here
+    assert len(fetches) == 1 and "--stdin" in fetches[0], fetches
+    assert _missing(clone, case.merge_sha) == 0
+
+
+def test_a_tree_the_clone_already_holds_costs_no_request(tmp_path, monkeypatch):
+    """The second time a tree is written from the clone, nothing is asked
+    of the remote; and a clone that was never filtered lacks nothing."""
+    clone = _filtered_clone(tmp_path)
+    lev, case = _case(clone, "php")
+    tracked = subprocess.run(
+        ["git", "-C", str(clone), "ls-tree", "-r", "--name-only",
+         case.merge_sha], capture_output=True, check=True, text=True
+        ).stdout.split()
+    trace = tmp_path / "trace.json"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(trace))
+    assert lev._fetch_tree_blobs(clone, case.merge_sha) == len(tracked)
+    assert lev._fetch_tree_blobs(clone, case.merge_sha) == 0
+    assert lev._fetch_tree_blobs(tmp_path / "crate", case.merge_sha) == 0
+    assert len(_fetch_processes(trace)) == 1, _fetch_processes(trace)
