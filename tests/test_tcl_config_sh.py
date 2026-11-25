@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[1]
 
 sys.path.insert(0, str(REPO))
@@ -132,3 +134,45 @@ def test_a_config_left_without_its_closing_quote_is_repaired(monkeypatch,
         f"TCL_INCLUDE_SPEC='-I{root / 'tcl8.6'}'\n"
         "TCL_LIB_SPEC='-L/a/b -ltcl8.6'\n"
         "TCL_STUB_LIB_SPEC='-L/a -ltclstub8.6'\n")
+
+
+def _tree(tmp_path: Path, *, configure_ac: bool) -> Path:
+    """A tree as the build resolver classifies it: a committed configure
+    script, with or without the configure.ac it was generated from."""
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    script = tree / "configure"
+    script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    script.chmod(0o755)
+    if configure_ac:
+        (tree / "configure.ac").write_text("AC_INIT\n", encoding="utf-8")
+    return tree
+
+
+@pytest.mark.parametrize("configure_ac", [True, False])
+def test_configure_is_given_the_directory_of_the_extracted_config(
+        monkeypatch, tmp_path, configure_ac):
+    """sqlite's configure finds no Tcl on this machine, and then gives its
+    makefile no include or library flags for Tcl: the test binary failed on
+    tcl.h. The directory of the extracted configuration is handed to it."""
+    monkeypatch.setenv("CAPYBASE_TCL_CONFIG_SH", "/p/tcl-lib/tcl8.6/tclConfig.sh")
+    prepare, _ = _B.resolve_c_build(
+        _tree(tmp_path, configure_ac=configure_ac), "sqlite-history", "")
+    assert "./configure --with-tcl=/p/tcl-lib/tcl8.6 >/dev/null 2>&1" in prepare
+
+
+def test_no_extracted_tree_hands_configure_nothing(monkeypatch, tmp_path):
+    monkeypatch.delenv("CAPYBASE_TCL_CONFIG_SH", raising=False)
+    monkeypatch.setattr(_B, "DATASET_INCLUDE_PREFIX", tmp_path / "absent")
+    prepare, _ = _B.resolve_c_build(
+        _tree(tmp_path, configure_ac=False), "sqlite-history", "")
+    assert prepare == "export CFLAGS='-std=gnu99'; ./configure >/dev/null 2>&1"
+    assert _B.dataset_configure_flags("sqlite-history") == ""
+
+
+def test_another_dataset_configures_as_before(monkeypatch, tmp_path):
+    monkeypatch.setenv("CAPYBASE_TCL_CONFIG_SH", "/p/tcl-lib/tcl8.6/tclConfig.sh")
+    tree = _tree(tmp_path, configure_ac=False)
+    for dataset in ("php-history", "x-history"):
+        prepare, _ = _B.resolve_c_build(tree, dataset, "")
+        assert prepare == "./configure >/dev/null 2>&1", dataset

@@ -641,6 +641,27 @@ def dataset_include_flags(dataset: str) -> str:
     return " ".join(flags)
 
 
+def dataset_configure_flags(dataset: str) -> str:
+    """Arguments a dataset's ``configure`` takes on this machine.
+
+    sqlite's configure looks for Tcl's configuration in the system's
+    directories. Finding none, it prints that the regression tests cannot
+    be executed, and gives the makefile neither the include flags nor the
+    library flags for Tcl: the test binary then fails on ``tcl.h``. The
+    Tcl dev tree the trial program extracted holds that configuration. Its
+    path is known only once the tree exists (``CAPYBASE_TCL_CONFIG_SH``),
+    which is why the argument is composed here and is not held in a table.
+
+    Empty for every other dataset, and when no tree was extracted.
+    """
+    if dataset != "sqlite-history":
+        return ""
+    config = os.environ.get("CAPYBASE_TCL_CONFIG_SH", "").strip()
+    if not config:
+        return ""
+    return f" --with-tcl={os.path.dirname(config)}"
+
+
 def _c_build_pair(has_cmake: bool, has_autotools: bool, has_configure: bool,
                   has_makefile: bool, dataset: str,
                   default_prepare: str,
@@ -710,6 +731,7 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
         # scope the env prefix to autoreconf only (verified: without export,
         # configure omits -std from CFLAGS/BCC and lemon.c fails again).
         _env = f"export CFLAGS='{_cflags}'; " if _cflags else ""
+        _tcl = dataset_configure_flags(dataset)
         # S30-140: THE ERA-LIBTOOL CLASS (the php-src shape). Trees
         # that COMMIT their own build machinery (build/libtool.m4 +
         # build/ltmain.sh pinned at the merge revision) ship their own
@@ -747,7 +769,7 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
         # autoreconf-alone failure remains non-fatal there, as today).
         return (
             f"{_env}autoreconf -fi >/dev/null 2>&1; _cb_ar=$?; "
-            f"./configure >/dev/null 2>&1; _cb_cfg=$?; "
+            f"./configure{_tcl} >/dev/null 2>&1; _cb_cfg=$?; "
             f"printf 'autoreconf_rc=%d configure_rc=%d\\n' "
             f"\"$_cb_ar\" \"$_cb_cfg\" >&2; "
             f"test 0 -eq \"$_cb_cfg\" || (exit \"$_cb_cfg\")",
@@ -757,7 +779,8 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
         _cflags = f"{C_DATASET_CFLAGS.get(dataset, '')} " \
                   f"{dataset_include_flags(dataset)}".strip()
         _env = f"export CFLAGS='{_cflags}'; " if _cflags else ""
-        return (f"{_env}./configure >/dev/null 2>&1",
+        return (f"{_env}./configure{dataset_configure_flags(dataset)} "
+                ">/dev/null 2>&1",
                 f"make -j{_jobs}")
     if has_makefile:
         # A ready-Makefile tree. If the static per-dataset map carries an
