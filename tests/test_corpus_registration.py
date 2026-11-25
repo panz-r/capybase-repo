@@ -15,7 +15,9 @@ import corpus._realworld_build as _B
 
 #: Every family whose suite has been seen green on a pristine tree here.
 #: duckdb-history: build/test/unittest on duckdb-history-0447, 2026-11-25.
-ADMITTED = frozenset({"duckdb-history"})
+#: php-history: the PHPT suite minus PHP_SUITE_EXCLUDED, on php-history-0188,
+#: 2026-11-25: 14,080 passed, 6,468 skipped, none failed, exit 0.
+ADMITTED = frozenset({"duckdb-history", "php-history"})
 
 
 def admitted_families() -> frozenset:
@@ -53,3 +55,43 @@ def test_duckdb_suite_is_read_from_its_summary_line():
     assert _B.suite_verdict("duckdb-history", 1, green) is False
     assert _B.family_registration("duckdb-history")["test"].endswith(
         "build/test/unittest")
+
+
+def test_php_suite_is_read_from_its_summary():
+    """The runner's summary, as printed on a pristine tree."""
+    green = ("Number of tests : 20555             14087\n"
+             "Tests skipped   :  6468 ( 31.5%) --------\n"
+             "Tests warned    :     0 (  0.0%) (  0.0%)\n"
+             "Tests failed    :     0 (  0.0%) (  0.0%)\n"
+             "Expected fail   :     7 (  0.0%) (  0.0%)\n"
+             "Tests passed    : 14080 ( 68.5%) (100.0%)")
+    assert _B.suite_verdict("php-history", 0, green) is True
+    # a run that counted a failure, or selected no test, has not passed
+    failed = green.replace(
+        "Tests failed    :     0 (  0.0%) (  0.0%)",
+        "Tests failed    :     1 (  0.0%) (  0.0%)")
+    empty = green.replace("Tests passed    : 14080", "Tests passed    :     0")
+    assert _B.suite_verdict("php-history", 0, failed) is None
+    assert _B.suite_verdict("php-history", 0, empty) is None
+    assert _B.suite_verdict("php-history", 1, green) is False
+
+
+def test_php_suite_runs_one_test_at_a_time_under_a_memory_limit():
+    """The machine the trials run on is loaded: one test at a time, and a
+    test keeps a memory limit unless it declares a larger one itself."""
+    cmd = _B.family_registration("php-history")["test"]
+    assert "-j" not in cmd
+    assert "-d memory_limit=-1" not in cmd
+    # the runner's log goes to a file; only its tail is printed, so the
+    # summary is what the harness captures
+    assert '> "$O" 2>&1' in cmd and 'tail -n 45 "$O"' in cmd
+
+
+def test_php_suite_names_every_test_it_leaves_out():
+    """Each excluded test is in the command, so the list in the table and
+    the command cannot drift apart."""
+    cmd = _B.family_registration("php-history")["test"]
+    assert len(_B.PHP_SUITE_EXCLUDED) == len(set(_B.PHP_SUITE_EXCLUDED))
+    for path in _B.PHP_SUITE_EXCLUDED:
+        assert f"! -path './{path}'" in cmd, path
+    assert cmd.count("! -path './") == len(_B.PHP_SUITE_EXCLUDED)

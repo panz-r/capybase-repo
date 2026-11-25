@@ -221,6 +221,55 @@ def run_command_at_worktree(
         shutil.rmtree(td, ignore_errors=True)
 
 
+#: Tests of php-src's suite that cannot pass on the machine the trials run
+#: on, each for a reason no merge can change (2026-11-25, measured on a
+#: pristine tree of php-history-0188, PHP 8.4.17-dev). The suite registered
+#: for the family is the repository's whole PHPT suite minus these.
+PHP_SUITE_EXCLUDED = (
+    # glibc 2.43 on this machine answers open() of an invalid multibyte
+    # file name with EILSEQ; the two tests expect "No such file or
+    # directory". A six-line C program shows it with no PHP involved.
+    "ext/standard/tests/strings/bug68996.phpt",
+    "ext/fileinfo/tests/bug68996.phpt",
+    # Each needs more than 2 GB: run alone inside a 2 GB scope, each was
+    # killed by it.
+    "Zend/tests/bug55509.phpt",
+    "ext/dom/tests/parentnode_childnode_too_long_text.phpt",
+    "ext/pdo_sqlite/tests/bug81740.phpt",
+    "ext/standard/tests/strings/gh15613.phpt",
+    # Writes and reads a 5 GB string whenever the machine has 10 GB free.
+    # Run with PHP's memory limit off it reached 9.6 GB, and the kernel's
+    # OOM killer took an unrelated application down with it.
+    "ext/standard/tests/file/file_get_contents_file_put_contents_5gb.phpt",
+    # Fails where the intl extension is not built, as the harness
+    # configures php-src: it does not skip on the missing class.
+    "ext/intl/tests/gh17469.phpt",
+)
+
+
+def _php_suite_command() -> str:
+    """php-src's PHPT suite, one test at a time, minus PHP_SUITE_EXCLUDED.
+
+    The repository's ``make test`` runs the suite with PHP's memory limit
+    off, which is right on a CI runner. Here one test grew to 9.6 GB that
+    way. So the registered command runs one test at a time, tests on the
+    runner's own default memory limit (128M; a test that needs more
+    declares it), and the runner on 1G, which buffers one test's 128MB of
+    output. The whole run peaked at 2.1 GB and took 170 seconds.
+
+    The runner's output is kept in a file and only its last lines are
+    printed: the summary is then what the harness captures, whatever
+    the run printed before it.
+    """
+    without = " ".join(f"! -path './{path}'" for path in PHP_SUITE_EXCLUDED)
+    return (
+        "L=$(mktemp) && O=$(mktemp) && find . -name '*.phpt' " + without
+        + ' > "$L"'
+        + ' && sapi/cli/php -n -d memory_limit=1G run-tests.php -n -q -l "$L"'
+          ' -d open_basedir= -d output_buffering=0 > "$O" 2>&1;'
+          ' rc=$?; tail -n 45 "$O"; rm -f "$L" "$O"; exit $rc')
+
+
 #: Per-dataset TEST commands (sprint-25 decision 3: the corpus repo config
 #: carries test commands where they exist — the same mechanism as the
 #: production ``[tests]`` config). Used by the harness's post-hoc
@@ -269,6 +318,7 @@ C_TEST_COMMANDS: dict[str, str] = {
     "duckdb-history": (
         "cmake --build build --target unittest -j4 >/dev/null 2>&1 "
         "&& build/test/unittest"),
+    "php-history": _php_suite_command(),
 }
 
 #: The proof of a green suite (2026-11-25). A registered test command earns a
@@ -282,12 +332,17 @@ C_TEST_OK: dict[str, str] = {
     "duckdb-history": (
         r"All tests passed \(\d+ skipped tests, \d+ assertions in "
         r"(?!0\b)\d+ test cases\)"),
+    # the runner's summary: no test failed, and some test passed
+    "php-history": (
+        r"Tests failed\s*:\s*0\s+\(\s*0\.0%\s*\)[\s\S]*?"
+        r"Tests passed\s*:\s*(?!0\b)\d+"),
 }
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
 #: that could not finish says nothing about the merge.
 C_TEST_TIMEOUT: dict[str, int] = {
     "duckdb-history": 1800,
+    "php-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800
