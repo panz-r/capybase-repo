@@ -606,6 +606,21 @@ def _vendor_rust_deps(repo: Path, dataset: str) -> bool:
         return False
 
 
+def cargo_cache_home() -> Path:
+    """Where the harness keeps its cargo registry cache when ``CARGO_HOME``
+    names none: under the user's cache directory.
+
+    The cache is not scratch. It lived under /var/tmp, where systemd deletes
+    every file that was not accessed for 30 days, one at a time, and leaves
+    cargo's ``.cargo-ok`` marker in place, so cargo trusts a directory whose
+    sources are gone. On 2026-11-25 that had removed files from 626 extracted
+    crates of that cache and left 655 without a source, and each cargo build
+    that needed one of them failed before it started.
+    """
+    base = os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
+    return Path(base) / "capybase-cargo-cache"
+
+
 def _retarget_tcl_config() -> None:
     """Point the extracted ``tclConfig.sh`` files at the extracted trees.
 
@@ -7738,7 +7753,7 @@ def main():
     # Shared cargo registry cache so dependencies are fetched once and reused
     # across cases (the per-case temp repo is destroyed, but the cache persists).
     # This is essential for full-crate materialization to be practical.
-    os.environ.setdefault("CARGO_HOME", "/var/tmp/capybase-cargo-cache")
+    os.environ.setdefault("CARGO_HOME", str(cargo_cache_home()))
     # ccache is handled by capybase's verification module (_ccache_env /
     # _ccache_enabled in verification.py) — it detects ccache at runtime,
     # wires it into build commands transparently, and falls back to plain
