@@ -281,6 +281,48 @@ def _php_suite_command() -> str:
 #: Empty/absent = no test command (the probe stays None; the
 #: preservation-based WORKING rule still applies). Bounded by the probe's
 #: timeout; suites that cannot run in the sandbox fail honestly to None.
+def _guzzle_suite_command() -> str:
+    """Guzzle's PHPUnit suite, with the two servers its Makefile starts.
+
+    One class of the suite talks to a mock server and to a small web
+    server; the Makefile's ``test`` target starts both before phpunit. Run
+    without them the suite reported 50 errors, all in that class. The
+    command starts both, waits until each is listening (30 seconds at
+    most), and stops both however phpunit ends.
+
+    The web server's launcher is a script that starts the server process
+    as its own child, so the launcher's children are signalled before the
+    launcher itself: signalled first, the launcher exited and left the
+    server running on its port, and the next case's server could not take
+    it. A launcher that is gone, or a mock server that is gone, before the
+    two are listening means the ports were taken: the run stops there.
+
+    The tree carries no lock file, so composer resolves the dependencies
+    from the registry when the command runs. The root package's version is
+    not in the tree the harness materializes: composer reads it from the
+    branch or tag at HEAD, and the constant in ``src/ClientInterface.php``
+    is where the repository keeps it.
+    """
+    major = ("$(grep -o -E 'MAJOR_VERSION = [0-9]+' src/ClientInterface.php"
+             " | grep -o -E '[0-9]+').x-dev")
+    return (
+        f"export COMPOSER_ROOT_VERSION={major}; "
+        'O=$(composer update --no-progress --no-interaction 2>&1) '
+        "|| { printf '%s\\n' \"$O\" | tail -n 30; exit 1; }; "
+        "node vendor/guzzlehttp/test-server/src/server.js >/dev/null 2>&1 & "
+        "N=$!; "
+        "./vendor/bin/http_test_server >/dev/null 2>&1 & P=$!; "
+        "for i in $(seq 1 60); do "
+        "ss -Hltn | grep -q ':8126 ' && ss -Hltn | grep -q ':10000 ' "
+        "&& break; sleep 0.5; done; "
+        "kill -0 $N 2>/dev/null && kill -0 $P 2>/dev/null "
+        "|| { echo 'guzzle: a test server exited: port in use?' >&2; "
+        "pkill -TERM -P $P 2>/dev/null; kill $N $P 2>/dev/null; exit 1; }; "
+        "vendor/bin/phpunit; rc=$?; "
+        "pkill -TERM -P $P 2>/dev/null; kill $N $P 2>/dev/null; "
+        "wait $N $P 2>/dev/null; exit $rc")
+
+
 _SQLITE_QUICKTEST = "make quicktest CFLAGS='-std=gnu99 -O1' TCL_CONFIG_SH="
 
 
@@ -330,6 +372,7 @@ C_TEST_COMMANDS: dict[str, str] = {
     "flask-history": (
         "uv sync --frozen >/dev/null 2>&1 "
         "&& uv run --no-sync pytest -q -p no:cacheprovider"),
+    "guzzle-history": _guzzle_suite_command(),
     "axum-history": "cargo test --quiet",
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
@@ -374,6 +417,15 @@ C_TEST_OK: dict[str, str] = {
         r"(?m)^\d+ passed\b"
         r"(?:, \d+ (?:skipped|xfailed|xpassed|deselected|warnings?))*"
         r" in [\d.]+s$"),
+    # PHPUnit's summary, in both of its forms for a green run. A run with a
+    # failure or an error prints "FAILURES!" or "ERRORS!" there instead.
+    # guzzle-history-0007: "OK, but incomplete, skipped, or risky tests!
+    # Tests: 2743, Assertions: 8105, Skipped: 11."
+    "guzzle-history": (
+        r"(?m)^OK(?: \((?!0\b)\d+ tests?, \d+ assertions?\)"
+        r"|, but incomplete, skipped, or risky tests!\n"
+        r"Tests: (?!0\b)\d+, Assertions: \d+"
+        r"(?:, (?:Incomplete|Skipped|Risky): \d+)*\.)"),
 }
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
@@ -384,6 +436,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "jsonc-history": 1800,
     "fmt-history": 1800,
     "flask-history": 1800,
+    "guzzle-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800

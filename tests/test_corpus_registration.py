@@ -21,9 +21,11 @@ import corpus._realworld_build as _B
 #: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
 #: flask-history: pytest from its own lock file on flask-history-0001, 492
 #: tests, 2026-11-25.
+#: guzzle-history: PHPUnit with the repository's two test servers, on
+#: guzzle-history-0007: 2,743 tests, 11 skipped, none failed, 2026-11-25.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
-    "flask-history"})
+    "flask-history", "guzzle-history"})
 
 
 def admitted_families() -> frozenset:
@@ -156,3 +158,51 @@ def test_flask_suite_installs_from_the_lock_file_and_runs_there():
     cmd = _B.family_registration("flask-history")["test"]
     assert cmd.startswith("uv sync --frozen ")
     assert "uv run --no-sync pytest" in cmd
+
+
+def test_phpunit_suite_is_read_from_its_summary():
+    """PHPUnit's summary, in both forms of a green run. The second is the
+    one printed on a pristine tree of guzzle-history-0007."""
+    clean = "OK (12 tests, 34 assertions)"
+    skipped = ("OK, but incomplete, skipped, or risky tests!\n"
+               "Tests: 2743, Assertions: 8105, Skipped: 11.")
+    assert _B.suite_verdict("guzzle-history", 0, clean) is True
+    assert _B.suite_verdict("guzzle-history", 0, skipped) is True
+    # a failure, an error or a run that selected no test is not a pass,
+    # and neither is a summary that never printed
+    for out in ("FAILURES!\nTests: 2743, Assertions: 8105, Failures: 1.",
+                "ERRORS!\nTests: 2743, Assertions: 100, Errors: 50.",
+                "OK (0 tests, 0 assertions)",
+                skipped.replace("Tests: 2743,", "Tests: 0,"),
+                "No tests executed!", ""):
+        assert _B.suite_verdict("guzzle-history", 0, out) is None, out
+    assert _B.suite_verdict("guzzle-history", 1, skipped) is False
+
+
+def test_guzzle_suite_starts_and_stops_its_own_test_servers():
+    """Without the two servers the repository's Makefile starts, 50 tests
+    of the suite error. The command starts both, waits until each is
+    listening, and stops both however phpunit ends."""
+    cmd = _B.family_registration("guzzle-history")["test"]
+    assert "node vendor/guzzlehttp/test-server/src/server.js" in cmd
+    assert "./vendor/bin/http_test_server" in cmd
+    listening = cmd.index(":8126 ")
+    assert cmd.index(":10000 ") > listening
+    # both are checked alive after the wait and before phpunit
+    assert listening < cmd.index("kill -0 $N") < cmd.index("vendor/bin/phpunit")
+    assert cmd.endswith("wait $N $P 2>/dev/null; exit $rc")
+    assert "-j" not in cmd
+
+
+def test_guzzle_suite_signals_the_web_server_launcher_s_children_first():
+    """The launcher script runs the server process as its own child. The
+    first form of the command signalled the launcher alone: it exited, the
+    server stayed on its port, and a check on this machine left one running
+    for ten minutes until it was found by its port."""
+    cmd = _B.family_registration("guzzle-history")["test"]
+    tail = cmd[cmd.index("vendor/bin/phpunit"):]
+    assert tail.startswith("vendor/bin/phpunit; rc=$?; pkill -TERM -P $P")
+    assert tail.index("pkill -TERM -P $P") < tail.index("kill $N $P")
+    # and the run that stops before phpunit cleans up the same way
+    early = cmd[cmd.index("kill -0 $N"):cmd.index("vendor/bin/phpunit")]
+    assert early.index("pkill -TERM -P $P") < early.index("kill $N $P")
