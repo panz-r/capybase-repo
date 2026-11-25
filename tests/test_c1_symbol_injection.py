@@ -19,12 +19,12 @@ from capybase.verification import (
 
 def test_parse_c_shapes():
     msg = (
-        "src/t.c:10:5: error: 'cliSwitchProto' undeclared (first use in this function)\n"
-        "src/t.c:20:1: error: unknown type name 'BtCursor'\n"
+        "src/t.c:10:5: error: 'parseSwitch' undeclared (first use in this function)\n"
+        "src/t.c:20:1: error: unknown type name 'RowHandle'\n"
         "src/t.c:30:9: warning: implicit declaration of function 'foo' [-Wimplicit]"
     )
     assert parse_missing_symbols(msg, "c") == [
-        "cliSwitchProto", "BtCursor", "foo"]
+        "parseSwitch", "RowHandle", "foo"]
 
 
 def test_parse_gxx_shapes():

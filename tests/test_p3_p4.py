@@ -453,28 +453,28 @@ class TestPreexistingParseErrorExcuse:
 class TestRenameExclusiveScoping:
     """EXTEND-85: the rename-type exclusive rule fired on sibling
     DEFINITIONS sharing a signature (schema.rs's table fns) and on CALL
-    lines (their ``(db).await?;`` suffix matches every sibling call) —
+    lines (their ``(store).await?;`` suffix matches every sibling call) —
     marking genuine additions exclusive and gating them out of the
     deterministic closure. The rule now skips item definitions and
     invocation lines."""
 
     def test_sibling_fns_not_exclusive(self):
         from capybase.change_accounting import derive_missing_obligations
-        base = "pub async fn create_log_table(db: &DbConn) -> R {\n}\n"
-        cur = (base + "\npub async fn create_active_enum_table"
-               "(db: &DbConn) -> R {\n}\n")
+        base = "pub async fn ensure_audit_table(store: &Store) -> R {\n}\n"
+        cur = (base + "\npub async fn ensure_tag_table"
+               "(store: &Store) -> R {\n}\n")
         rep = base
         obs = derive_missing_obligations(base, cur, rep, rep)
-        adds = [o for o in obs if "create_active_enum_table" in (o.line or "")]
+        adds = [o for o in obs if "ensure_tag_table" in (o.line or "")]
         assert adds and all(not o.exclusive for o in adds)
 
     def test_sibling_calls_not_exclusive(self):
         from capybase.change_accounting import derive_missing_obligations
-        base = "async fn run(db: &DbConn) {\n    create_log_table(db).await?;\n}\n"
-        cur = (base.replace("}\n", "    create_active_enum_table(db).await?;\n}\n"))
+        base = "async fn run(store: &Store) {\n    ensure_audit_table(store).await?;\n}\n"
+        cur = (base.replace("}\n", "    ensure_tag_table(store).await?;\n}\n"))
         rep = base
         obs = derive_missing_obligations(base, cur, rep, rep)
-        calls = [o for o in obs if "create_active_enum_table(db)" in (o.line or "")]
+        calls = [o for o in obs if "ensure_tag_table(store)" in (o.line or "")]
         assert calls and all(not o.exclusive for o in calls)
 
     def test_genuine_rename_still_exclusive(self):
@@ -528,6 +528,8 @@ class TestSplitFileClosureDerivation:
             _marker_side_text(mo, "current"),
             _marker_side_text(mo, "replayed"),
             d["replayed"])
+        # the real function name: it locates the definition and its call in
+        # the recorded case loaded above
         fn_obs = [o for o in obs if "create_active_enum_table" in (o.line or "")]
         assert len(fn_obs) == 2  # the definition + the call
         assert all(not o.exclusive for o in fn_obs)

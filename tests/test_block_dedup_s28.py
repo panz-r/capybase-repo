@@ -172,7 +172,7 @@ def test_named_symbol_block_still_deduped(monkeypatch):
     assert det is not None
     text = det[0][1].resolved_text
     assert text.count("TEST(ChronoTest, InvalidWidthId)") == 1
-    assert "make_hour" in text and "make_minute" in text  # helpers intact
+    assert "make_day" in text and "make_month" in text  # helpers intact
 
 
 # ---------------------------------------------------------------------------

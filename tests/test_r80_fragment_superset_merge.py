@@ -2,8 +2,8 @@
 signature-fragment union; serde-0040's unit 9).
 
 THE LIVE MISS, root-caused: a 2-line signature fragment (A added the
-``container_attrs`` param — pure insertion over base; B changed
-``) -> P<ast::Expr> {`` to ``) -> Result<P<ast::Expr>, ()> {`` — a
+``with_modifiers`` param — pure insertion over base; B changed
+``) -> Span {`` to ``) -> Checked<Span> {`` — a
 line-count-preserving modification) routed ``rewrite_vs_edit`` by the
 shape router's imbalance heuristic, which correctly skips
 token_disjoint (the token splice crosses rewrite boundaries;
@@ -39,8 +39,8 @@ _LIVE_META = {
                           "same_line_overlap": True},
     "merge_direction": {"kind": "both_modify"},
 }
-ORACLE_UNIT9 = ("    container_attrs: &ContainerAttrs,\n"
-                ") -> Result<P<ast::Expr>, ()> {")
+ORACLE_UNIT9 = ("    with_modifiers: &Modifiers,\n"
+                ") -> Checked<Span> {")
 
 
 def _unit(base_t, cur_t, rep_t, meta=None, lang="rust"):
@@ -60,9 +60,9 @@ def test_the_live_shape_now_fires_with_the_oracle_answer():
     down at trial time) — parent-RED: resolved False, 'no rule
     applied'; now the mechanical union fires with the oracle's exact
     2-line answer."""
-    u = _unit(") -> P<ast::Expr> {",
-              "    container_attrs: &ContainerAttrs,\n) -> P<ast::Expr> {",
-              ") -> Result<P<ast::Expr>, ()> {")
+    u = _unit(") -> Span {",
+              "    with_modifiers: &Modifiers,\n) -> Span {",
+              ") -> Checked<Span> {")
     res = resolve_structurally(u)
     assert res.resolved and res.rule == "fragment_superset_merge"
     assert res.text == ORACLE_UNIT9
@@ -70,9 +70,9 @@ def test_the_live_shape_now_fires_with_the_oracle_answer():
 
 def test_the_symmetric_direction_fires():
     """B-inserts / A-modifies: the rule tries both directions."""
-    u = _unit(") -> P<ast::Expr> {",
-              ") -> Result<P<ast::Expr>, ()> {",
-              "    container_attrs: &ContainerAttrs,\n) -> P<ast::Expr> {")
+    u = _unit(") -> Span {",
+              ") -> Checked<Span> {",
+              "    with_modifiers: &Modifiers,\n) -> Span {")
     res = resolve_structurally(u)
     assert res.resolved and res.rule == "fragment_superset_merge"
     assert res.text == ORACLE_UNIT9

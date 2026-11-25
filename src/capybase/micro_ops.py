@@ -234,7 +234,7 @@ def _try_signature_injection(
         # S28-82: try every declaration variant, self-contained-first — the
         # first-found variant is often context-dependent (a call the usage
         # site can't serve) while a later one compiles (0126/0128's
-        # `ParserCache cache;` behind `auto &cache = GetCache();`).
+        # `SinkStore cache;` behind `auto &cache = OpenSink();`).
         decls = find_declaration_lines(side_texts, ident)
         placed = None
         for decl in decls:
