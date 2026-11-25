@@ -69,7 +69,7 @@ def test_ic7_an_unclosed_if_is_closed_before_its_sibling():
     text = ("namespace duckdb {\n\nvector<S> Suggest(const string &sql) {\n"
             "\tBehavior behavior(sql, state);\n"
             "\tif (!cache.Tokenize(behavior)) {\n"
-            "\tTokenizer tokenizer(behavior, helper);\n"
+            "\tCodec tokenizer(behavior, helper);\n"
             "\tif (!tokenizer.CanAutocomplete()) {\n\t\treturn {};\n\t}\n"
             "\treturn Collect(tokenizer);\n}\n\n} // namespace duckdb\n")
     out = _try_balance_braces(text, "cpp")
@@ -379,9 +379,9 @@ def test_ic10_era_notes_withheld_on_an_api_mismatch_diagnostic():
     api = [VerificationFailure(
         validator="ccs_syntax", severity="error",
         message="real-TU semantics (direct): no matching function for "
-                "call to 'Tokenizer(HighlightTokenizerBehavior&, const "
-                "DuckDBKeywordHelper&)'; candidates: 'Tokenizer(const "
-                "PEGKeywordHelper&)' expects 1 argument, 2 provided")]
+                "call to 'Codec(ScanMode&, const "
+                "Sheet&)'; candidates: 'Codec(const "
+                "Sheet&)' expects 1 argument, 2 provided")]
     assert "FILE ERA" not in build_retry_prompt(u, _ctx(), api)
     # control: a non-API failure keeps the advisory (fresh resolves have
     # no failures at all and always keep it)
@@ -493,7 +493,7 @@ def test_ic4_a_successful_prepare_populates_referenced_gitlinks(
 
 def test_ic12b_tree_owned_diagnostics_never_drive_the_repair_feed():
     # duckdb-0127: the marker-bearing baseline could not compile far
-    # enough to reach parser.cpp:283, so the PICK's own GetTokenizer
+    # enough to reach parser.cpp:283, so the PICK's own GetCodec
     # breakage read NEW for every candidate — causal repair rounds
     # renamed a symbol in a file the merge never touched (rolled back)
     from capybase.causal_validation import (
@@ -513,7 +513,7 @@ def test_ic12b_tree_owned_diagnostics_never_drive_the_repair_feed():
         "src/parser/peg/autocomplete_core.cpp:12:1: error: expected "
         "declaration\n"
         "src/parser/parser.cpp:283:40: error: 'struct X' has no member "
-        "named 'GetTokenizer'\n"
+        "named 'GetCodec'\n"
         "src/parser/parser.cpp:290:1: error: expected ';' at end of "
         "input\n", driver_tool="gcc", roots=ROOTS)
     owned = ("src/parser/peg/autocomplete_core.cpp",)
