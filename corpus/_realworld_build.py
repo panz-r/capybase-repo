@@ -325,6 +325,16 @@ def _guzzle_suite_command() -> str:
 
 _SQLITE_QUICKTEST = "make quicktest CFLAGS='-std=gnu99 -O1' TCL_CONFIG_SH="
 
+#: The Rust crates' suite. The harness rewrites a ``-j`` a command carries
+#: and adds none, and cargo without one builds on every core.
+_CARGO_SUITE = "cargo test -j1 --workspace"
+
+#: cargo's summary for one test binary. cargo exits nonzero when any binary
+#: fails or errors, so with a zero exit one "ok" line that counts tests is a
+#: green run. clap-history-0003: "test result: ok. 916 passed; 0 failed; 0
+#: ignored; 0 measured; 0 filtered out; finished in 0.02s".
+_CARGO_OK = r"test result: ok\. (?!0\b)\d+ passed; 0 failed"
+
 
 C_TEST_COMMANDS: dict[str, str] = {
     # S29-163: the command SELF-CONFIGURES — the harvest's ran-None
@@ -373,7 +383,13 @@ C_TEST_COMMANDS: dict[str, str] = {
         "uv sync --frozen >/dev/null 2>&1 "
         "&& uv run --no-sync pytest -q -p no:cacheprovider"),
     "guzzle-history": _guzzle_suite_command(),
-    "axum-history": "cargo test --quiet",
+    # The Rust crates' own suites: cargo test over the whole workspace,
+    # default features, one build job (the machine is loaded). VERIFIED on
+    # pristine trees (2026-11-25): clap-history-0003 in 231s and
+    # axum-history-0005 in 99s on a cold tree, both exit 0, and every test
+    # binary's summary read "test result: ok".
+    "clap-history": _CARGO_SUITE,
+    "axum-history": _CARGO_SUITE,
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
     # duckdb's cmake registers NO ctest tests. The suite is the unittest
@@ -426,6 +442,8 @@ C_TEST_OK: dict[str, str] = {
         r"|, but incomplete, skipped, or risky tests!\n"
         r"Tests: (?!0\b)\d+, Assertions: \d+"
         r"(?:, (?:Incomplete|Skipped|Risky): \d+)*\.)"),
+    "clap-history": _CARGO_OK,
+    "axum-history": _CARGO_OK,
 }
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
@@ -437,6 +455,8 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "fmt-history": 1800,
     "flask-history": 1800,
     "guzzle-history": 1800,
+    "clap-history": 1800,
+    "axum-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800

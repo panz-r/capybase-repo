@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 import corpus._realworld_build as _B
 
 #: Every family whose suite has been seen green on a pristine tree here.
@@ -23,9 +25,12 @@ import corpus._realworld_build as _B
 #: tests, 2026-11-25.
 #: guzzle-history: PHPUnit with the repository's two test servers, on
 #: guzzle-history-0007: 2,743 tests, 11 skipped, none failed, 2026-11-25.
+#: clap-history: cargo test over the workspace, on clap-history-0003,
+#: 2026-11-25.
+#: axum-history: the same, on axum-history-0005, 2026-11-25.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
-    "flask-history", "guzzle-history"})
+    "flask-history", "guzzle-history", "clap-history", "axum-history"})
 
 
 def admitted_families() -> frozenset:
@@ -206,3 +211,33 @@ def test_guzzle_suite_signals_the_web_server_launcher_s_children_first():
     # and the run that stops before phpunit cleans up the same way
     early = cmd[cmd.index("kill -0 $N"):cmd.index("vendor/bin/phpunit")]
     assert early.index("pkill -TERM -P $P") < early.index("kill $N $P")
+
+
+def test_cargo_suite_is_read_from_a_test_binary_s_summary():
+    """cargo's summary lines, as printed on pristine trees of
+    clap-history-0003 and axum-history-0005. A workspace holds many test
+    binaries, and most of them select no test: those print a zero count."""
+    green = ("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; "
+             "0 filtered out; finished in 0.00s\n"
+             "\tRunning tests/examples.rs (target/debug/deps/examples-80)\n"
+             "test result: ok. 77 passed; 0 failed; 0 ignored; 0 measured; "
+             "0 filtered out; finished in 0.01s\n")
+    assert _B.suite_verdict("clap-history", 0, green) is True
+    # a workspace where nothing ran a test has not run a suite
+    empty = green[:green.index("\tRunning")]
+    assert _B.suite_verdict("clap-history", 0, empty) is None
+    # a binary that failed keeps its count of passes: the exit code says
+    # it did not pass, and so must the read
+    failed = green.replace(
+        "ok. 77 passed; 0 failed", "FAILED. 76 passed; 1 failed")
+    assert _B.suite_verdict("clap-history", 101, failed) is False
+    assert _B.suite_verdict("clap-history", 1, green) is False
+    assert _B.suite_verdict("axum-history", 0, green) is True
+    assert _B.suite_verdict("axum-history", 0, empty) is None
+
+
+@pytest.mark.parametrize("family", ["clap-history", "axum-history"])
+def test_the_rust_suites_build_with_one_job(family):
+    """The harness rewrites a ``-j`` a command carries and adds none; cargo
+    without one builds on every core."""
+    assert _B.family_registration(family)["test"] == "cargo test -j1 --workspace"
