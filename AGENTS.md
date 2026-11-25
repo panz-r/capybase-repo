@@ -121,6 +121,14 @@ All scratch goes under `/var/tmp` (disk-backed):
   harness's per-case repos.
 - Heavy git walks (scenario mining, blob:none lazy-fetch re-mine) and heavy
   builds (cpp cmake) **serialize** — never concurrently.
+- **Builds and test suites run serial, under a memory limit** (2026-11-25,
+  the user's law: a php-src suite run eight tests wide, with PHP's memory
+  limit off, grew one test process to 9.6 GB, and the OOM kill took the
+  user's session): one build job, one test worker, inside
+  `systemd-run --user --scope -p MemoryMax=7G -p MemorySwapMax=0 ...`,
+  sized no higher than what is free at launch.
+- **A case that needs more than about 7 GB to build is not a candidate for
+  the corpus.**
 - Clean your own scratch (`/var/tmp` target caches, probe dirs) when a task
   finishes — don't leave it for the next run.
 - `du -sh /var/tmp/* | sort -rh | head` finds the consumers fast; week-old
