@@ -323,7 +323,29 @@ def _guzzle_suite_command() -> str:
         "wait $N $P 2>/dev/null; exit $rc")
 
 
-_SQLITE_QUICKTEST = "make quicktest CFLAGS='-std=gnu99 -O1' TCL_CONFIG_SH="
+def _sqlite_suite_command() -> str:
+    """sqlite's own quick test target, with the conventional limit on open
+    files.
+
+    The oserror tests of the suite open 2,000 database handles and expect
+    to run out of descriptors, as a process does under the conventional
+    soft limit of 1,024. The machine the trials run on hands a process half
+    a million open files, and the three tests then cannot fail as they are
+    written to: on a pristine tree of sqlite-history-0053 they were the
+    only failures.
+
+    The runner of the one tree whose quick target goes through it takes
+    its number of processes from NJOB and otherwise uses every core; the
+    variable is set for it as for the rest. That tree's suite does not
+    pass on this machine yet: its runner configures each test binary in a
+    directory of its own and looks for Tcl where the system tclsh was
+    built to install it.
+
+    CFLAGS sets -O1: the test binary is the amalgamation and the test
+    sources in one, and every measured run built it that way.
+    """
+    return ("export NJOB=1; ulimit -n 1024; "
+            "make quicktest CFLAGS='-std=gnu99 -O1'")
 
 #: The Rust crates' suite. The harness rewrites a ``-j`` a command carries
 #: and adds none, and cargo without one builds on every core.
@@ -350,16 +372,13 @@ C_TEST_COMMANDS: dict[str, str] = {
     # './runtest --single unit/type/string' all-pass). The full suite is
     # the command; the eval's timeout records None (not False) on overrun.
     "redis-history": "./runtest",
-    # D9 (s27): sqlite's quicktest via testfixture — VERIFIED end-to-end
-    # on an oracle-resolved tree (testfixture builds against the extracted
-    # tcl dev tree, quicktest rc=0). The initial "era-broken" diagnosis was
-    # a testing artifact: quicktest on the raw CONFLICTED worktree fails on
-    # markers, and tclConfig.sh bakes foreign paths (both fixed).
-    # sqlite's suite needs the Tcl dev tree's config, and its path is known
-    # only once the trial program has extracted the tree
-    # (CAPYBASE_TCL_CONFIG_SH). family_registration appends it when a case is
-    # loaded; the table alone holds the command without it.
-    "sqlite-history": _SQLITE_QUICKTEST,
+    # sqlite's own quick test target. It builds the test binary in the tree
+    # from the Tcl flags configure recorded (dataset_configure_flags hands
+    # configure the extracted Tcl tree). VERIFIED on pristine trees
+    # (2026-11-25): sqlite-history-0053 (60s), -0016 (97s) and -0008 (97s),
+    # each "0 errors out of <N> tests". The trees of 2013 and 2014 have no
+    # such target.
+    "sqlite-history": _sqlite_suite_command(),
     # Rust crates: the case worktree IS the crate; cargo test with the
     # probe's timeout. Big suites (tokio) partial-run to a timeout → the
     # probe records None, not False (a timeout is not a test failure).
@@ -444,6 +463,9 @@ C_TEST_OK: dict[str, str] = {
         r"(?:, (?:Incomplete|Skipped|Risky): \d+)*\.)"),
     "clap-history": _CARGO_OK,
     "axum-history": _CARGO_OK,
+    # the test binary's summary. sqlite-history-0053: "0 errors out of 137181
+    # tests"; sqlite-history-0027 ends its line with the platform.
+    "sqlite-history": r"(?m)^0 errors out of (?!0\b)\d+ tests",
 }
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
@@ -457,6 +479,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "guzzle-history": 1800,
     "clap-history": 1800,
     "axum-history": 1800,
+    "sqlite-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800
@@ -482,19 +505,8 @@ def suite_verdict(dataset: str, returncode: "int | None",
 
 
 def suite_command(dataset: str) -> str:
-    """The family's registered test command, as a case is given it.
-
-    sqlite's names the config of the Tcl dev tree. The trial program
-    extracts that tree and sets ``CAPYBASE_TCL_CONFIG_SH`` after this module
-    is imported, so the path is read here, when a case is loaded. It used to
-    be read while the table was built, and a trial carried an empty path:
-    the suite only ever ran in a check that had exported the variable first.
-    """
-    test = (C_TEST_COMMANDS.get(dataset) or "").strip()
-    if dataset == "sqlite-history":
-        test = _SQLITE_QUICKTEST + os.environ.get(
-            "CAPYBASE_TCL_CONFIG_SH", "").strip()
-    return test
+    """The family's registered test command, as a case is given it."""
+    return (C_TEST_COMMANDS.get(dataset) or "").strip()
 
 
 def family_registration(dataset: str) -> "dict | None":

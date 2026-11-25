@@ -28,9 +28,13 @@ import corpus._realworld_build as _B
 #: clap-history: cargo test over the workspace, on clap-history-0003,
 #: 2026-11-25.
 #: axum-history: the same, on axum-history-0005, 2026-11-25.
+#: sqlite-history: the repository's quicktest target under the conventional
+#: limit on open files, on sqlite-history-0053 (2015) and -0008 (2023), both
+#: 2026-11-25. The trees of 2013 and 2014 have no quicktest target.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
-    "flask-history", "guzzle-history", "clap-history", "axum-history"})
+    "flask-history", "guzzle-history", "clap-history", "axum-history",
+    "sqlite-history"})
 
 
 def admitted_families() -> frozenset:
@@ -132,17 +136,42 @@ def test_fmt_suite_turns_its_tests_on_and_builds_with_one_job():
     assert cmd.endswith("ctest --test-dir build --output-on-failure")
 
 
-def test_sqlite_suite_takes_its_tcl_config_when_a_case_is_loaded(monkeypatch):
-    """The trial program extracts the Tcl dev tree after the tables are
-    imported. A string built at import carried an empty path."""
-    monkeypatch.delenv("CAPYBASE_TCL_CONFIG_SH", raising=False)
-    assert _B.C_TEST_COMMANDS["sqlite-history"].endswith("TCL_CONFIG_SH=")
-    assert _B.suite_command("sqlite-history").endswith("TCL_CONFIG_SH=")
-    monkeypatch.setenv("CAPYBASE_TCL_CONFIG_SH", "/real/tclConfig.sh")
-    assert _B.suite_command("sqlite-history").endswith(
-        "TCL_CONFIG_SH=/real/tclConfig.sh")
-    # no other family's command depends on the environment
-    assert _B.suite_command("php-history") == _B.C_TEST_COMMANDS["php-history"]
+def test_sqlite_suite_is_read_from_the_test_binary_s_summary():
+    """The test binary's summary, as printed on pristine trees of
+    sqlite-history-0053 and -0027."""
+    short = "0 errors out of 137181 tests"
+    long = ("0 errors out of 248678 tests "
+            "on x670E Linux 64-bit little-endian")
+    assert _B.suite_verdict("sqlite-history", 0, short) is True
+    assert _B.suite_verdict("sqlite-history", 0, long) is True
+    # a run that counted an error, or no test, has not passed; a count
+    # that merely starts with a zero is not a zero
+    for out in ("3 errors out of 137182 tests",
+                "10 errors out of 137182 tests",
+                "0 errors out of 0 tests"):
+        assert _B.suite_verdict("sqlite-history", 0, out) is None, out
+    assert _B.suite_verdict("sqlite-history", 1, short) is False
+
+
+def test_sqlite_suite_runs_with_the_conventional_limit_on_open_files():
+    """The suite's oserror tests open 2,000 handles and expect to run out of
+    descriptors. This machine hands a process half a million open files, and
+    on a pristine tree of sqlite-history-0053 those three tests were the
+    only failures."""
+    cmd = _B.family_registration("sqlite-history")["test"]
+    assert cmd.startswith("export NJOB=1; ulimit -n 1024; make quicktest")
+    # the Tcl tree reaches the test binary through configure, not the command
+    assert "TCL_CONFIG_SH" not in cmd
+
+
+def test_a_registered_command_is_the_table_s_own(monkeypatch):
+    """sqlite's command used to be completed from the environment when a
+    case was loaded, and a trial that had not exported the variable ran it
+    incomplete. A command now stands whole in the table, whatever the
+    environment holds."""
+    monkeypatch.setenv("CAPYBASE_TCL_CONFIG_SH", "/p/tcl8.6/tclConfig.sh")
+    for dataset in ("sqlite-history", "php-history", "flask-history"):
+        assert _B.suite_command(dataset) == _B.C_TEST_COMMANDS[dataset]
 
 
 def test_pytest_suite_is_read_from_its_last_line():
