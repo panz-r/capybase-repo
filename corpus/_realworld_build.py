@@ -258,17 +258,17 @@ C_TEST_COMMANDS: dict[str, str] = {
     "axum-history": "cargo test --quiet",
     "sea-orm-history": "cargo test --quiet",
     "tokio-history": "cargo test --quiet --lib",
-    # S29-163: duckdb's cmake registers NO ctest tests — the suite runs
-    # via the custom gtest runner at build/test/run (the Makefile's
-    # unittest target). The compound command builds the runner binary
-    # (incremental after the gate's build; the first build's cost rides
-    # the test timeout, which records None — never False) and runs it.
-    # VERIFIED on the duckdb-0014 tree: the binary builds (16MB) and
-    # the runner executes the real suite.
+    # duckdb's cmake registers NO ctest tests. The suite is the unittest
+    # binary (build/test/unittest), which the default build already links;
+    # the target step is a no-op on a built tree and builds the binary on
+    # one that is not. VERIFIED on a pristine tree of duckdb-history-0447
+    # (2026-11-25): the run took 232s and printed "All tests passed (377
+    # skipped tests, 999633 assertions in 4361 test cases)" with exit 0.
+    # The command registered before ran build/test/run, which the tree does
+    # not build, so the suite never ran.
     "duckdb-history": (
         "cmake --build build --target unittest -j4 >/dev/null 2>&1 "
-        "&& { build/test/run; exit $?; } "
-        "|| { echo 'error: could not find `cargo`'; exit 1; }"),
+        "&& build/test/unittest"),
 }
 
 #: The proof of a green suite (2026-11-25). A registered test command earns a
@@ -276,12 +276,19 @@ C_TEST_COMMANDS: dict[str, str] = {
 #: here. A runner that exits 0 after selecting no tests, or whose summary
 #: never printed, has not shown a passing suite; that run reads "no verdict"
 #: (None), never a pass. Each pattern is the suite's own success line, copied
-#: from a run on a pristine tree of the family.
-C_TEST_OK: dict[str, str] = {}
+#: from a run on a pristine tree of the family. A pattern that names a count
+#: refuses a zero count: a run that selected no tests has not passed a suite.
+C_TEST_OK: dict[str, str] = {
+    "duckdb-history": (
+        r"All tests passed \(\d+ skipped tests, \d+ assertions in "
+        r"(?!0\b)\d+ test cases\)"),
+}
 
 #: Seconds a family's suite may take. Past it the run reads None: a suite
 #: that could not finish says nothing about the merge.
-C_TEST_TIMEOUT: dict[str, int] = {}
+C_TEST_TIMEOUT: dict[str, int] = {
+    "duckdb-history": 1800,
+}
 
 _DEFAULT_TEST_TIMEOUT = 1800
 
