@@ -665,10 +665,24 @@ def _ensure_dataset_includes() -> None:
 
 # The extracted tclConfig.sh path (sqlite's output-test build needs it).
 def _tcl_config_sh() -> str:
+    """Tcl's real ``tclConfig.sh`` under the extracted dev tree.
+
+    The Debian package puts a two-line wrapper beside the real file. The
+    wrapper only sources the real one through a system path. sqlite's
+    ``tool/buildtclext.tcl`` reads the stub library's flags from the file's
+    own text, so on the wrapper it fails ("can't read LIBSTUB": the tree
+    of sqlite-history-0001, 2026-11-25). The file that defines
+    ``TCL_STUB_LIB_SPEC`` is the real one.
+    """
     from corpus._realworld_build import DATASET_INCLUDE_PREFIX
-    hits = list((DATASET_INCLUDE_PREFIX / "tcl-lib").rglob("tclConfig.sh")) \
-        if (DATASET_INCLUDE_PREFIX / "tcl-lib").is_dir() else []
-    return str(hits[0]) if hits else ""
+    root = DATASET_INCLUDE_PREFIX / "tcl-lib"
+    hits = sorted(root.rglob("tclConfig.sh")) if root.is_dir() else []
+    real = [
+        hit for hit in hits
+        if "TCL_STUB_LIB_SPEC=" in hit.read_text(encoding="utf-8",
+                                                 errors="replace")]
+    picked = (real or hits or [None])[0]
+    return str(picked) if picked is not None else ""
 
 # Per-case build-command cache: populated by _materialize_conflict after it
 # probes the extracted tree's build system. _config_for reads from here so the
