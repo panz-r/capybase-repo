@@ -250,6 +250,13 @@ PHP_SUITE_EXCLUDED = (
     # Fails where the intl extension is not built, as the harness
     # configures php-src: it does not skip on the missing class.
     "ext/intl/tests/gh17469.phpt",
+    # Two more that do not skip on what the harness's configure leaves out
+    # (2026-11-26; the runner's own diffs on a tree of php-history-0002,
+    # PHP 8.5). The first names pdo alone and reads the
+    # PDO::PGSQL_TRANSACTION_* constants, which need pdo_pgsql. The second
+    # calls bccomp() and names no extension.
+    "ext/pdo_pgsql/tests/transations_deprecations.phpt",
+    "ext/bcmath/tests/GHSA-x692-q9x7-8c3f.phpt",
 )
 
 
@@ -266,10 +273,16 @@ def _php_suite_command() -> str:
     The runner's output is kept in a file and only its last lines are
     printed: the summary is then what the harness captures, whatever
     the run printed before it.
+
+    The list names each test by its full path, as the repository's own
+    run does. run-tests.php writes the test's directory into ``{PWD}``,
+    and opcache refuses a file cache that is not a full path: by a list
+    of relative names the two file cache tests failed on a tree of
+    php-history-0002, and each passed by its full path.
     """
-    without = " ".join(f"! -path './{path}'" for path in PHP_SUITE_EXCLUDED)
+    without = " ".join(f'! -path "$PWD/{path}"' for path in PHP_SUITE_EXCLUDED)
     return (
-        "L=$(mktemp) && O=$(mktemp) && find . -name '*.phpt' " + without
+        "L=$(mktemp) && O=$(mktemp) && find \"$PWD\" -name '*.phpt' " + without
         + ' > "$L"'
         + ' && sapi/cli/php -n -d memory_limit=1G run-tests.php -n -q -l "$L"'
           ' -d open_basedir= -d output_buffering=0 > "$O" 2>&1;'

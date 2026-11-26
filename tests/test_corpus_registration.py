@@ -134,8 +134,18 @@ def test_php_suite_names_every_test_it_leaves_out():
     cmd = _B.family_registration("php-history")["test"]
     assert len(_B.PHP_SUITE_EXCLUDED) == len(set(_B.PHP_SUITE_EXCLUDED))
     for path in _B.PHP_SUITE_EXCLUDED:
-        assert f"! -path './{path}'" in cmd, path
-    assert cmd.count("! -path './") == len(_B.PHP_SUITE_EXCLUDED)
+        assert f'! -path "$PWD/{path}"' in cmd, path
+    assert cmd.count('! -path "$PWD/') == len(_B.PHP_SUITE_EXCLUDED)
+
+
+def test_php_suite_names_each_test_by_its_full_path():
+    """run-tests.php writes the test's directory into {PWD}. By a list of
+    relative names the two opcache file cache tests failed on a tree of
+    php-history-0002 ("opcache.file_cache must be a full path"), and each
+    passed by its full path."""
+    cmd = _B.family_registration("php-history")["test"]
+    assert 'find "$PWD" -name \'*.phpt\'' in cmd
+    assert "find . " not in cmd and "! -path './" not in cmd
 
 
 def test_ctest_suites_are_read_from_their_summary():
