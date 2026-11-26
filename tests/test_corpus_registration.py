@@ -24,7 +24,10 @@ import corpus._realworld_build as _B
 #: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25.
 #: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
 #: flask-history: pytest from its own lock file on flask-history-0001, 492
-#: tests, 2026-11-25.
+#: tests, 2026-11-25. Only the three newest of the family's 51 merge
+#: commits carry a lock file; one case of each merge was given a suite on
+#: its own tree, 2026-11-26: two pass, 2 of the 74 cases. The other 72 are
+#: in corpus/UNBUILDABLE.md.
 #: guzzle-history: PHPUnit with the repository's two test servers, on
 #: guzzle-history-0007: 2,743 tests, 11 skipped, none failed, 2026-11-25.
 #: clap-history: cargo test over the workspace, on clap-history-0003,

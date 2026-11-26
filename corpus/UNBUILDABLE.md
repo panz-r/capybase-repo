@@ -17,7 +17,7 @@ Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (43 cases)
+## Class A — genuinely unbuildable upstream (46 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -301,6 +301,75 @@ the deprecation into an error.
   `-0133` (10) — 10 cases.
 - the validator calls `str_getcsv()` without `$escape`: `-0198` (2), `-0203`
   (2), `-0207`, `-0220`, `-0222`, `-0223` — 8 cases.
+
+## flask-history: the 72 of its 74 that do not pass
+
+(2026-11-26.) Every case of one merge commit shares one tree, so one case of
+each of the family's 51 merge commits was given its suite, and what happened
+to it holds for every case of that merge. Two pass, 2 cases:
+`flask-history-0001` (merge `258d68b6ff`, 2026-04-05) and
+`flask-history-0005` (merge `5880befcd2`, 2026-01-24). The other 49 merges
+do not.
+
+The registered suite installs the tree from its own lock file (`uv sync
+--frozen`). Only the three newest merges have one; the next, of 2025-03-30,
+does not. Each of the other 48 trees was given the command that fits it
+instead: a virtual environment on the system's Python 3.14, the tree
+installed editable with its own `requirements/tests.txt` where it has one
+and with pytest alone where it has none, then pytest on `tests/`; on the
+trees that keep their tests behind `run-tests.py` or in
+`tests/flask_tests.py`, that. None passes.
+
+### The merge commit's own tree is red (class A) — 3 cases
+
+- `-0002` (3), 3 cases: `flask-history-0002` through `-0004` (merge
+  `daca74d93a`, 2026-02-18, the 3.1.3 release merged into main): no session
+  is opened when a request context is pushed, and
+  `SecureCookieSessionInterface.save_session` stops on `None`. The merge
+  commit's own tree fails as the tree the harness builds does. The next
+  commit restored it (`a411a243`, 2026-02-19, `src/flask/ctx.py`).
+
+### Today's Python and packages, on a tree of its own time (class D) — 69 cases
+
+These trees pin their test tooling and not what Flask itself runs on:
+Werkzeug, Jinja2 and click are named with a lower bound alone. So each
+result below was read from the tree's own suite under the Python and the
+packages of the day of the run.
+
+- `-0006`, `-0007`, 2 cases: the suite runs, and
+  `tests/test_reqctx.py::test_bad_environ_raises_bad_request` fails: a
+  request whose `Host` holds a non-printable character is answered 404 where
+  the test expects 400. On `-0007` three `tests/test_instance_config.py`
+  tests also error on `pkgutil.get_loader`, which Python 3.14 removed.
+- `-0008`, 1 case: the suite runs: the same `test_reqctx.py` test fails,
+  three `tests/test_cli.py` tests fail on `CliRunner(mix_stderr=...)`, which
+  today's click no longer takes, and three `tests/test_instance_config.py`
+  tests error on `pkgutil.get_loader`.
+- `-0010`, `-0012`, `-0017` (2), `-0019` (3), `-0023` (3), 10 cases: the
+  tree's own pinned pytest still reads `ast.Str`, which Python 3.14 removed:
+  the suite does not start.
+- `-0032` (2), `-0034`, `-0035` (2), `-0037`, 6 cases: the tree's own pinned
+  greenlet does not compile against the headers of Python 3.14, so nothing
+  is installed.
+- `-0039`, `-0040`, `-0042`, `-0043`, `-0044`, `-0045` (3), `-0048`, `-0049`
+  (2), `-0051` (3), `-0055` (3), `-0058`, `-0059`, `-0064` (3), `-0068`,
+  `-0069` (2), `-0071` (3), `-0074`, `-0075`, `-0076`, `-0078`, `-0079`,
+  `-0080`, `-0083`, `-0085`, `-0086`, `-0087`, `-0089`, `-0090` (2), 41
+  cases: the tree imports `escape` or `Markup` from `jinja2`, which today's
+  release no longer has: the suite stops at that import.
+- `-0084`, 1 case: today's pytest no longer reads the `[pytest]` section the
+  tree's `setup.cfg` holds.
+- `-0092`, 1 case: `setup.py` is Python 2 code, and today's build tools stop
+  on its `print` statement.
+- `-0095`, `-0096` (2), `-0098`, `-0099`, `-0100`, `-0101`, 7 cases: the
+  tree imports `abort`, `redirect` or `LocalStack` from `werkzeug`, which
+  today's release no longer has.
+
+Under the Python that each tree's own `tox.ini` names as its newest, the
+2025 and 2024 trees still fail that one test and the 2023 tree those four;
+the 2022 and 2021 trees then stop at `from werkzeug.urls import url_quote`
+or on today's Werkzeug's missing `BaseResponse`. What these trees lack is
+the packages of their own date, which they do not record.
 
 ## The exclusion list (machine-greppable)
 
@@ -663,4 +732,77 @@ laravel-history-0243
 laravel-history-0244
 laravel-history-0245
 laravel-history-0246
+# flask-history: the 72 that do not pass (see above)
+flask-history-0002
+flask-history-0003
+flask-history-0004
+flask-history-0006
+flask-history-0007
+flask-history-0008
+flask-history-0010
+flask-history-0012
+flask-history-0017
+flask-history-0018
+flask-history-0019
+flask-history-0020
+flask-history-0021
+flask-history-0023
+flask-history-0024
+flask-history-0025
+flask-history-0032
+flask-history-0033
+flask-history-0034
+flask-history-0035
+flask-history-0036
+flask-history-0037
+flask-history-0039
+flask-history-0040
+flask-history-0042
+flask-history-0043
+flask-history-0044
+flask-history-0045
+flask-history-0046
+flask-history-0047
+flask-history-0048
+flask-history-0049
+flask-history-0050
+flask-history-0051
+flask-history-0052
+flask-history-0053
+flask-history-0055
+flask-history-0056
+flask-history-0057
+flask-history-0058
+flask-history-0059
+flask-history-0064
+flask-history-0066
+flask-history-0067
+flask-history-0068
+flask-history-0069
+flask-history-0070
+flask-history-0071
+flask-history-0072
+flask-history-0073
+flask-history-0074
+flask-history-0075
+flask-history-0076
+flask-history-0078
+flask-history-0079
+flask-history-0080
+flask-history-0083
+flask-history-0084
+flask-history-0085
+flask-history-0086
+flask-history-0087
+flask-history-0089
+flask-history-0090
+flask-history-0091
+flask-history-0092
+flask-history-0095
+flask-history-0096
+flask-history-0097
+flask-history-0098
+flask-history-0099
+flask-history-0100
+flask-history-0101
 ```

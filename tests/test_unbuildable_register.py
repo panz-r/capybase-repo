@@ -29,13 +29,26 @@ LARAVEL_LIVE = frozenset(
     [f"laravel-history-{n:04d}" for n in range(1, 7)]
     + [f"laravel-history-{n:04d}" for n in range(24, 43)])
 
+#: flask-history: 74 cases from 51 merge commits, one case of each merge given
+#: its suite. The registered suite needs the lock file that only the three
+#: newest merges have; two merges pass, and these are their two cases.
+FLASK_LIVE = frozenset({"flask-history-0001", "flask-history-0005"})
+
+#: flask-history's numbering has gaps: 74 cases, numbered up to 0101.
+FLASK_IDS = frozenset(
+    f"flask-history-{n:04d}"
+    for a, b in ((1, 8), (10, 10), (12, 12), (17, 21), (23, 25), (32, 37),
+                 (39, 40), (42, 53), (55, 59), (64, 64), (66, 76), (78, 80),
+                 (83, 87), (89, 92), (95, 101))
+    for n in range(a, b + 1))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
     seven ids (the 2026-11-19 classes A+B), the hundred of class C, the
     zenodo-hdiff family, every libgit2 case but the four that pass on their
-    own trees, and every laravel case but the 25 that pass on theirs; no
-    strays."""
+    own trees, every laravel case but the 25 that pass on theirs, and every
+    flask case but the two that pass on theirs; no strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -50,8 +63,8 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"libgit2-history-{n:04d}" for n in range(1, 32)}
         - LIBGIT2_LIVE) | (
         {f"laravel-history-{n:04d}" for n in range(1, 247)}
-        - LARAVEL_LIVE)
-    assert not (LIBGIT2_LIVE | LARAVEL_LIVE) & ids
+        - LARAVEL_LIVE) | (FLASK_IDS - FLASK_LIVE)
+    assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE) & ids
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():

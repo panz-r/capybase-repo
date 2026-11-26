@@ -170,6 +170,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/psf/requests",
         merge_limit=2000,
     ),
+    # 74 cases from 51 merge commits, 2010 to 2026. Two pass on their own
+    # tree; the other 72 are in corpus/UNBUILDABLE.md.
     "flask-history": Dataset(
         id="flask-history",
         kind="git-history",

@@ -438,8 +438,8 @@ C_TEST_COMMANDS: dict[str, str] = {
     # flask's own lock file installs its test group (uv is the repository's
     # own tool for that); pytest runs in that environment. VERIFIED on a
     # pristine tree of flask-history-0001 (2026-11-25): 492 tests passed in
-    # 2.3 seconds. An older tree of the family has no lock file and no
-    # pyproject file, so the command cannot install it.
+    # 2.3 seconds. Only the three newest of the family's 51 merge commits
+    # carry a lock file; the others are in corpus/UNBUILDABLE.md.
     "flask-history": (
         "uv sync --frozen >/dev/null 2>&1 "
         "&& uv run --no-sync pytest -q -p no:cacheprovider"),
