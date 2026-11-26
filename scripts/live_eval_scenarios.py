@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 SCENARIO_DIR = Path(__file__).resolve().parent.parent / "extracted-testdata" / "rebase-scenarios"
 CLONES_NEW = Path("/var/tmp/capybase-live/s27-scenarios/external-datasets")
 CLONES_REPO = Path(__file__).resolve().parent.parent / "external-datasets"
-_SUBDIR = {"tikv": "tikv", "polars": "polars", "cython": "cython",
+_SUBDIR = {"polars": "polars", "cython": "cython",
            "scikit-learn": "scikit-learn", "php": "php-src", "libuv": "libuv",
            "duckdb": "duckdb"}
 

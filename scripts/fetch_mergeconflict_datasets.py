@@ -288,13 +288,6 @@ DATASETS: dict[str, Dataset] = {
     # tables in PLAN-LEDGER work log 2026-09-06). Non-winners removed;
     # re-add from the probe tables when a language needs depth.
     # ------------------------------------------------------------------
-    "tikv-history": Dataset(
-        id="tikv-history", kind="git-history",
-        url="https://github.com/tikv/tikv.git",
-        extract_subdir="tikv", extractor="git_history",
-        license="Apache-2.0", source_url="https://github.com/tikv/tikv",
-        merge_limit=2000,
-    ),
     "polars-history": Dataset(
         id="polars-history", kind="git-history",
         url="https://github.com/pola-rs/polars.git",
