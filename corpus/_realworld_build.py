@@ -405,10 +405,20 @@ C_TEST_COMMANDS: dict[str, str] = {
     # class: ctest on a never-configured build dir, and the era cmake
     # needs the policy floor (S29-163's offline diagnosis: jsonc-0004's
     # suite passes 22/22 in 12.6s once configured).
+    # The tree's build system decides which half runs. The cmake trees
+    # (2020 on) configure, build and run ctest. The autotools trees (2012 to
+    # 2016) carry no CMakeLists.txt: they run their own `make check`, with
+    # the same late flag as their build (C_AUTOTOOLS_BUILD_COMMANDS).
+    # VERIFIED on the autotools trees of jsonc-history-0010, -0012, -0013
+    # and -0016 (2026-11-26): each passes its whole suite. One build job
+    # (the machine is loaded).
     "jsonc-history": (
+        "if [ -f CMakeLists.txt ]; then "
         "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
-        ">/dev/null 2>&1 && cmake --build build -j4 >/dev/null 2>&1 "
-        "&& ctest --test-dir build --output-on-failure"),
+        ">/dev/null 2>&1 && cmake --build build -j1 >/dev/null 2>&1 "
+        "&& ctest --test-dir build --output-on-failure; "
+        "else make check CFLAGS=\"$(sed -n 's/^CFLAGS = //p' Makefile) "
+        "-Wno-error\"; fi"),
     # D9 (s27): redis's TCL suite runs on system tclsh against the built
     # binaries — VERIFIED on a materialized tree (era flag build, then
     # './runtest --single unit/type/string' all-pass). The full suite is
@@ -500,10 +510,16 @@ C_TEST_OK: dict[str, str] = {
     "php-history": (
         r"Tests failed\s*:\s*0\s+\(\s*0\.0%\s*\)[\s\S]*?"
         r"Tests passed\s*:\s*(?!0\b)\d+"),
-    # ctest's summary; a tree that registered no test has not run a suite.
+    # ctest's summary, or automake's for `make check` on the autotools
+    # trees; a tree that ran no test has not run a suite.
     # jsonc-history-0006 (22 tests, 13s) and fmt-history-0001 (15 tests,
-    # after a 111s build), both 2026-11-25.
-    "jsonc-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
+    # after an 111s build), both 2026-11-25; jsonc-history-0013 (12 tests
+    # under valgrind, 51s), 2026-11-26.
+    "jsonc-history": (
+        r"(?m)^100% tests passed, 0 tests failed out of (?!0\b)\d+$"
+        r"|^# TOTAL: (?!0\b)\d+\n# PASS:[ \t]+(?!0\b)\d+\n# SKIP:[ \t]+\d+"
+        r"\n# XFAIL:[ \t]+\d+\n# FAIL:[ \t]+0\n# XPASS:[ \t]+\d+"
+        r"\n# ERROR:[ \t]+0$"),
     "fmt-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
     # pytest's last line: some tests passed and nothing failed, errored or
     # was skipped wholesale. "1 failed, 491 passed" and "no tests ran" do
@@ -691,6 +707,21 @@ def clamp_build_jobs(cmd: str) -> str:
 #: Per-dataset era CFLAGS (sqlite's K&R-era sources need gnu99).
 C_DATASET_CFLAGS: dict[str, str] = {
     "sqlite-history": "-std=gnu99",
+}
+
+#: Per-dataset build commands for autotools trees (a configure.ac or a
+#: Makefile.am): each takes the place of the gate's generic ``make``. Only
+#: json-c-history has one. Its trees of 2012 to 2016 build with -Werror, and
+#: today's gcc warns where the era's compilers were silent (calloc's argument
+#: order, an unused operand), so the gate dies on the first file. The tree's
+#: configure writes its own -Werror AFTER the CFLAGS the caller exports, so
+#: a flag exported there changes nothing (measured); it has to come last, on
+#: make's command line, after the tree's own CFLAGS read back from the
+#: Makefile configure wrote. VERIFIED on the trees of jsonc-history-0010,
+#: -0012, -0013 and -0016 (2026-11-26): each builds and passes `make check`.
+C_AUTOTOOLS_BUILD_COMMANDS: dict[str, str] = {
+    "jsonc-history": (
+        "make -j1 CFLAGS=\"$(sed -n 's/^CFLAGS = //p' Makefile) -Wno-error\""),
 }
 
 def era_include_home() -> Path:
@@ -883,7 +914,7 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
             f"printf 'autoreconf_rc=%d configure_rc=%d\\n' "
             f"\"$_cb_ar\" \"$_cb_cfg\" >&2; "
             f"test 0 -eq \"$_cb_cfg\" || (exit \"$_cb_cfg\")",
-            f"make -j{_jobs}")
+            C_AUTOTOOLS_BUILD_COMMANDS.get(dataset) or f"make -j{_jobs}")
     if has_configure:
         _jobs = harness_jobs()
         _cflags = f"{C_DATASET_CFLAGS.get(dataset, '')} " \

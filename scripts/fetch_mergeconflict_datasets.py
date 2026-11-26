@@ -209,6 +209,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/redis/redis",
         merge_limit=2000,
     ),
+    # 17 cases from 9 merge commits, 2012 to 2020. Fourteen pass on their own
+    # tree; the other three are in corpus/UNBUILDABLE.md.
     "jsonc-history": Dataset(
         id="jsonc-history",
         kind="git-history",

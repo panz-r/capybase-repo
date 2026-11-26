@@ -21,7 +21,10 @@ import corpus._realworld_build as _B
 #: php-src at merge 5ee2add76b44, 2026-11-25: 14,080 passed, 6,468 skipped,
 #: none failed, exit 0. (That merge's conflict was a version define alone,
 #: so it is not a case of the corpus.)
-#: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25.
+#: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25. The
+#: trees of 2012 to 2016 build with autotools and run their own `make
+#: check`: four merges pass it (jsonc-history-0010, -0012, -0013 and -0016,
+#: 2026-11-26). Three cases are in corpus/UNBUILDABLE.md.
 #: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
 #: flask-history: pytest from its own lock file on flask-history-0001, 492
 #: tests, 2026-11-25. Only the three newest of the family's 51 merge
@@ -139,6 +142,36 @@ def test_ctest_suites_are_read_from_their_summary():
         assert _B.suite_verdict(family, 0, empty) is None
         assert _B.suite_verdict(family, 0, failed) is None
         assert _B.suite_verdict(family, 1, green) is False
+
+
+def test_jsonc_suite_follows_the_trees_build_system():
+    """The cmake trees (2020 on) run ctest. The autotools trees carry no
+    CMakeLists.txt and run their own `make check`, under the flag that undoes
+    the tree's -Werror, last on make's command line (the tree's configure
+    writes its own flags after any CFLAGS the caller exports)."""
+    cmd = _B.C_TEST_COMMANDS["jsonc-history"]
+    cmake, autotools = cmd.split("; else ")
+    assert cmake.startswith("if [ -f CMakeLists.txt ]; then cmake -B build")
+    assert cmake.rstrip().endswith("ctest --test-dir build --output-on-failure")
+    assert autotools.rstrip(" fi;").startswith("make check CFLAGS=")
+    assert autotools.index("sed -n") < autotools.index("-Wno-error")
+    assert "-j4" not in cmd and "-j1" in cmd
+
+
+def test_jsonc_suite_is_read_from_either_summary():
+    """automake's block on an autotools tree, as jsonc-history-0013 printed
+    it (12 tests under valgrind). ctest's line is covered with the other
+    ctest families. A failing, erroring or empty block is no pass."""
+    block = ("Testsuite summary for json-c 0.12.99\n"
+             "=====\n# TOTAL: 13\n# PASS:  13\n# SKIP:  0\n# XFAIL: 0\n"
+             "# FAIL:  0\n# XPASS: 0\n# ERROR: 0\n=====\n")
+    assert _B.suite_verdict("jsonc-history", 0, block) is True
+    for broken in (block.replace("# FAIL:  0", "# FAIL:  1"),
+                   block.replace("# ERROR: 0", "# ERROR: 1"),
+                   block.replace("# TOTAL: 13", "# TOTAL:  0"),
+                   block.replace("# PASS:  13", "# PASS:  0")):
+        assert _B.suite_verdict("jsonc-history", 0, broken) is None, broken
+        assert _B.suite_verdict("jsonc-history", 2, broken) is False
 
 
 def test_libgit2_suite_configures_builds_and_runs_its_local_tests_with_one_job():

@@ -107,6 +107,59 @@ def test_empty_tree_honest_decline(tmp_path: Path):
     assert resolve_c_build(tree, "x-history", "") == ("", "true")
 
 
+def test_autotools_tree_of_a_dataset_with_an_era_build_command(
+        tmp_path: Path, monkeypatch):
+    """json-c's autotools trees carry -Werror in the CFLAGS their configure
+    writes AFTER anything the caller exports, so the gate's generic make
+    died on today's gcc warnings. The dataset's era build command takes its
+    place, with the flag last. A cmake tree of the same dataset and an
+    autotools tree of any other dataset are decided as before."""
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
+    tree = _make_tree(tmp_path, configure_ac=True)
+    prepare, build = resolve_c_build(tree, "jsonc-history", "")
+    assert "autoreconf" in prepare
+    assert build.startswith("make -j1 CFLAGS=")
+    assert build.index("sed -n") < build.index("-Wno-error")
+    for sub in ("other", "cm"):
+        (tmp_path / sub).mkdir()
+    _, build = resolve_c_build(
+        _make_tree(tmp_path / "other", configure_ac=True), "x-history", "")
+    assert build == "make -j1"
+    _, build = resolve_c_build(
+        _make_tree(tmp_path / "cm", cmake=True), "jsonc-history",
+        C_PREPARE_COMMANDS["jsonc-history"])
+    assert build == "cmake --build build"
+
+
+def test_the_era_flag_comes_last_and_leaves_the_trees_flags(tmp_path: Path):
+    """The command as the harness runs it, through a shell, on a Makefile of
+    the shape configure writes for these trees (the tree's flags, then what
+    comes after them). A file today's gcc warns on does not build under the
+    tree's -Werror alone and builds under the entry, which keeps the tree's
+    flags and adds its own last."""
+    import shutil
+    import pytest
+    from corpus._realworld_build import C_AUTOTOOLS_BUILD_COMMANDS
+    if not shutil.which("gcc") or not shutil.which("make"):
+        pytest.skip("no gcc and make")
+    tree = tmp_path / "t"
+    tree.mkdir()
+    (tree / "a.c").write_text("int f(void) { int unused; return 1; }\n")
+    (tree / "Makefile").write_text(
+        "CFLAGS = -Wall -Werror -D_GNU_SOURCE\n"
+        "all: a.o\na.o: a.c\n\t$(CC) $(CFLAGS) -DNDEBUG -c a.c -o a.o\n")
+    plain = subprocess.run("make -j1", shell=True, cwd=tree,
+                           capture_output=True, text=True)
+    assert "-Werror=unused-variable" in plain.stderr, plain.stderr
+    assert plain.returncode != 0 and not (tree / "a.o").exists()
+    r = subprocess.run(C_AUTOTOOLS_BUILD_COMMANDS["jsonc-history"],
+                       shell=True, cwd=tree, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert (tree / "a.o").exists()
+    # the tree's own flags rode along, and the entry's came after them
+    assert "-Wall -Werror -D_GNU_SOURCE -Wno-error -DNDEBUG" in r.stdout, r.stdout
+
+
 # ---------------------------------------------------------------------------
 # S30-140: the era-libtool class — trees that commit their own build
 # machinery (build/libtool.m4 + build/ltmain.sh, the php-src shape) get

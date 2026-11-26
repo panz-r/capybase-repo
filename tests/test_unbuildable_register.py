@@ -42,13 +42,20 @@ FLASK_IDS = frozenset(
                  (83, 87), (89, 92), (95, 101))
     for n in range(a, b + 1))
 
+#: jsonc-history: 17 cases from 9 merge commits, one case of each merge given
+#: its suite. Six merges pass; each of the other three is a case of its own.
+JSONC_LIVE = frozenset(
+    f"jsonc-history-{n:04d}" for a, b in ((1, 7), (10, 16))
+    for n in range(a, b + 1))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
     seven ids (the 2026-11-19 classes A+B), the hundred of class C, the
     zenodo-hdiff family, every libgit2 case but the four that pass on their
-    own trees, every laravel case but the 25 that pass on theirs, and every
-    flask case but the two that pass on theirs; no strays."""
+    own trees, every laravel case but the 25 that pass on theirs, every
+    flask case but the two that pass on theirs, and three json-c cases; no
+    strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -63,8 +70,10 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"libgit2-history-{n:04d}" for n in range(1, 32)}
         - LIBGIT2_LIVE) | (
         {f"laravel-history-{n:04d}" for n in range(1, 247)}
-        - LARAVEL_LIVE) | (FLASK_IDS - FLASK_LIVE)
-    assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE) & ids
+        - LARAVEL_LIVE) | (FLASK_IDS - FLASK_LIVE) | (
+        {f"jsonc-history-{n:04d}" for n in range(1, 18)}
+        - JSONC_LIVE)
+    assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE) & ids
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():

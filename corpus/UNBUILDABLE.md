@@ -17,7 +17,7 @@ Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (46 cases)
+## Class A — genuinely unbuildable upstream (49 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -370,6 +370,37 @@ Under the Python that each tree's own `tox.ini` names as its newest, the
 the 2022 and 2021 trees then stop at `from werkzeug.urls import url_quote`
 or on today's Werkzeug's missing `BaseResponse`. What these trees lack is
 the packages of their own date, which they do not record.
+
+## jsonc-history: the 3 of its 17 that do not pass
+
+(2026-11-26.) Every case of one merge commit shares one tree, so one case of
+each of the family's 9 merge commits was given the registered suite. Six
+pass, 14 cases: `jsonc-history-0001` through `-0007` on the two cmake trees,
+and `-0010` through `-0016` on four autotools trees, under the tree's own
+`make check` with valgrind. The other three merges do not, each for a reason
+in its own tree.
+
+The trees of 2012 to 2016 build with `-Werror`, and today's gcc warns where
+their compilers were silent, so none of them built here before 2026-11-26.
+They build under a flag that comes last on make's command line
+(`C_AUTOTOOLS_BUILD_COMMANDS` in `corpus/_realworld_build.py`), which is how
+the four that pass were measured.
+
+### The merge commit's own tree is red (class A) — 3 cases
+
+- `jsonc-history-0008` (merge `61cd433131`, 2016-08-13) and
+  `jsonc-history-0009` (merge `f3db59d990`, 2016-08-09): 14 of the suite's
+  15 tests pass. `test_util_file` fails under valgrind: the merge's own test
+  program exits without freeing the object it parsed, and the tree's test
+  script counts any valgrind error as a failure. The repository's CI of the
+  time ran `make check` only after a successful build, on a machine without
+  valgrind. The file was fixed a week later (`0fcf1d1`, 2016-08-20) — 2
+  cases.
+- `jsonc-history-0017` (merge `c2d3ccf3af`, 2012-07-29): the merge renamed
+  the library and not the tests. Its top-level `Makefile.am` builds
+  `libjson-c.la`; its `tests/Makefile.am` still needs `libjson.la`, and
+  `make check` stops with no rule to make it. The tests caught up in
+  `b1d61d1` (2012-12-18) — 1 case.
 
 ## The exclusion list (machine-greppable)
 
@@ -805,4 +836,8 @@ flask-history-0098
 flask-history-0099
 flask-history-0100
 flask-history-0101
+# jsonc-history: the 3 that do not pass (see above)
+jsonc-history-0008
+jsonc-history-0009
+jsonc-history-0017
 ```
