@@ -329,6 +329,42 @@ def _guzzle_suite_command() -> str:
         "wait $N $P 2>/dev/null; exit $rc")
 
 
+def _laravel_suite_command() -> str:
+    """Laravel's PHPUnit suite, run by the system's PHP 8.5.
+
+    The tree carries no lock file, so composer resolves the dependencies
+    from the registry when the command runs. The root package's version is
+    not in the tree the harness materializes; the constant in
+    ``src/Illuminate/Foundation/Application.php`` is where the repository
+    keeps it. The test harness the suite runs on (orchestra/testbench)
+    takes that version only as ``<major>.x-dev``: given the manifest's own
+    alias, ``13.0.x-dev``, it refuses the root package.
+
+    Both commands run as ``php8.5``, the system's PHP. It is the one on
+    this machine with the intl, gd, gmp and pdo_mysql extensions that the
+    manifest and the suite need; ``php`` on the PATH is a static build with
+    none of intl. Composer is read from the PATH and given to that PHP: the
+    static build's extensions are not the ones the suite runs with.
+
+    One test class is left out: ``Illuminate\\Tests\\Redis\\RedisEventsTest``.
+    In trees from before the repository gave it a guard (``b9bb152c76``) it
+    doubles PHP's ``Redis`` class, which exists only when the redis
+    extension is loaded. Loading that extension for its sake is no answer:
+    ten other test files would then run against a Redis server that this
+    machine does not have. The filter changes nothing on a tree where the
+    class skips itself.
+    """
+    major = ("$(grep -o -E \"VERSION = '[0-9]+\" "
+             "src/Illuminate/Foundation/Application.php"
+             " | grep -o -E '[0-9]+').x-dev")
+    return (
+        f"export COMPOSER_ROOT_VERSION={major}; "
+        'C=$(php8.5 "$(command -v composer)" update '
+        '--no-progress --no-interaction 2>&1) '
+        "|| { printf '%s\\n' \"$C\" | tail -n 30; exit 1; }; "
+        "php8.5 vendor/bin/phpunit --filter '/^(?!.*RedisEventsTest)/'")
+
+
 def _sqlite_suite_command() -> str:
     """sqlite's own quick test target, with the conventional limit on open
     files.
@@ -446,6 +482,7 @@ C_TEST_COMMANDS: dict[str, str] = {
         "cmake --build build --target unittest -j4 >/dev/null 2>&1 "
         "&& build/test/unittest"),
     "php-history": _php_suite_command(),
+    "laravel-history": _laravel_suite_command(),
 }
 
 #: The proof of a green suite (2026-11-25). A registered test command earns a
@@ -484,6 +521,16 @@ C_TEST_OK: dict[str, str] = {
         r"|, but incomplete, skipped, or risky tests!\n"
         r"Tests: (?!0\b)\d+, Assertions: \d+"
         r"(?:, (?:Incomplete|Skipped|Risky): \d+)*\.)"),
+    # PHPUnit 13's summary, as a laravel tree prints it for a green run:
+    # "OK, but there were issues!" then "Tests: 16854, Assertions: 57635,
+    # Warnings: 3, Skipped: 883." The warnings are PHP 8.5's, raised on the
+    # framework's own source; PHPUnit exits 0 on them, so the repository's
+    # own suite passes with them. A failure or an error prints "FAILURES!"
+    # or "ERRORS!" in place of OK.
+    "laravel-history": (
+        r"(?m)^OK(?: \((?!0\b)\d+ tests?, \d+ assertions?\)"
+        r"|, but (?:incomplete, skipped, or risky tests|there were issues)!\n"
+        r"Tests: (?!0\b)\d+, Assertions: \d+(?:, [A-Z][a-z]+: \d+)*\.)"),
     "clap-history": _CARGO_OK,
     "axum-history": _CARGO_OK,
     # ctest's summary; libgit2-history's newest tree: "100% tests passed, 0
@@ -507,6 +554,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "axum-history": 1800,
     "sqlite-history": 1800,
     "libgit2-history": 1800,
+    "laravel-history": 1800,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800

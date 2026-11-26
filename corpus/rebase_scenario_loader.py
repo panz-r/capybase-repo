@@ -72,6 +72,7 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     # of runway; the S28-93 law — every fetch-registry id tables here
     # the same day it mints).
     "symfony-history": "symfony",
+    "laravel-history": "framework",
 }
 
 

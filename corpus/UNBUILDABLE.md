@@ -17,7 +17,7 @@ Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (15 cases)
+## Class A — genuinely unbuildable upstream (43 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -192,6 +192,116 @@ that a case which cannot work is not in the corpus.
 line on each side, and a conflict of version lines alone is not extracted.
 Its id stays in the list, so a request for it by name is still refused here.
 
+## laravel-history: the 221 of its 246 that do not pass
+
+(2026-11-26.) Every case of one merge commit shares one tree: the harness
+builds it from the merge commit, and a case differs only in which of the
+merge's conflicted files it holds. So one case of each of the family's 97
+merge commits was given the registered suite, and what happened to it holds
+for every case of that merge. Three merges pass, 25 cases:
+`laravel-history-0001` through `-0006`, `-0024` through `-0032`, and `-0033`
+through `-0042`. The other 94 do not.
+
+For 21 of those 94 the tree the harness builds is not the merge commit's
+own: it keeps files that the merge removed. On each of those 21 the suite
+was run on the merge commit's own tree as well, and failed there too, so
+none of them is a case the materialization loses. Every cause below was read
+from the suite's own output on the tree.
+
+### The merge commit's own tree is red (class A) — 28 cases
+
+No resolution of one conflicted file makes these pass: what fails is in the
+merge commit itself, and the repository repaired it in a later commit.
+
+- `laravel-history-0007` through `-0023` (merge `62677baa74`, 2026-11-17):
+  three `TrustProxiesTest` tests and two `RoutingUrlGeneratorTest` tests
+  expect what the merge's own middleware and URL generator do not do. Both
+  tests were fixed the same day (`33970768a2`, `d04c5abf07`): `-0007` (17) —
+  17 cases.
+- `laravel-history-0070` through `-0075` (merge `279c5e709c`, 2026-06-08):
+  the merge left `src/Illuminate/Queue/Worker.php` with a property that has
+  no name, and PHP stops on the file before a test runs. The next commit on
+  the file restored it (`4f91e08bd4`): `-0070` (6) — 6 cases.
+- `laravel-history-0175` through `-0177` (merge `8bd7a9b02b`, 2024-08-06):
+  `ValidatedInput::exists()` is declared twice in one file, once from each
+  side. The next commit on the file left one (`3be925ccd3`): `-0175` (3) — 3
+  cases.
+- `laravel-history-0237` and `-0238` (merge `ab1536aa23`, 2022-10-28):
+  `RoutingRouteTest::testRouteFlushController()` is declared twice: `-0237`
+  (2) — 2 cases.
+
+### Today's packages, on a tree written for those of its own time (class D) — 161 cases
+
+The repository commits no lock file: composer resolves each tree against the
+registry on the day of the run, and what these trees get is newer than what
+they were written against.
+
+The test harness is `orchestra/testbench-core`. Today's release of it calls
+into the framework what these trees do not have (90 cases):
+  - `FormRequest::flushState()`: `-0081`, `-0082`, `-0083`, `-0084`, `-0085`
+    (3), `-0119` — 8 cases.
+  - `JsonResource::flushState()`: `-0107`, `-0112` (5), `-0120` (5) — 11
+    cases.
+  - `Factory::flushState()`: `-0158` (13), `-0173`, `-0174`, `-0178` (2),
+    `-0180` (2), `-0182`, `-0183`, `-0184` (4), `-0188`, `-0189`, `-0190`
+    (2), `-0192`, `-0193` — 31 cases.
+  - `Markdown::flushState()`: `-0126` (4) — 4 cases.
+  - `ServiceProvider::defaultProviders()`: `-0226`, `-0228` (3) — 4 cases.
+  - the class `Illuminate\Support\EncodedHtmlString`: `-0125`, `-0143`,
+    `-0144`, `-0145` (4), `-0149`, `-0150` (2), `-0152`, `-0153`, `-0154`
+    (4), `-0171` — 17 cases.
+  - the class `Illuminate\Foundation\Configuration\ApplicationBuilder`:
+    `-0205` (2), `-0208`, `-0209`, `-0213`, `-0214`, `-0215` (2), `-0217`,
+    `-0218` (2), `-0221`, `-0224` (2), `-0227` — 15 cases.
+
+- Today's Symfony console has another signature for `interact()`. The tree's
+  `Illuminate\Console\Command` is declared against the old one, and PHP
+  stops when the class is loaded, before a test runs: `-0088` (3), `-0091`
+  (2), `-0093` (9), `-0102` (3), `-0105`, `-0106`, `-0108` (3), `-0111`,
+  `-0117`, `-0118` — 25 cases.
+- The `laravel/serializable-closure` these trees get today will not
+  serialize a closure without a secret key, and these trees never set one;
+  the concurrency tests fail: `-0048` (2), `-0050` (6), `-0056` (4), `-0060`
+  (10), `-0076` (3), `-0079` (2) — 27 cases.
+- Today's test harness gives the application the URL `localhost:8000`, and
+  the `about` command's test of these trees expects `localhost`. The
+  repository later made the test set the URL itself (`f147e7ebe6`): `-0043`
+  (2), `-0045`, `-0046` (2) — 5 cases.
+- Today's PHPUnit no longer makes its `Constraint` readonly. These trees'
+  `HasInDatabase` is a readonly class that extends it, and PHP stops when
+  the class is loaded: `-0194` (2), `-0196`, `-0197` — 4 cases.
+- `laravel-history-0130` through `-0132` (merge `dcca93aa89`, 2025-03-24, a
+  release branch of Laravel 10): five tests fail on today's packages, three
+  of them `HttpRequestTest` cases on a content type that carries
+  `charset=utf-8`: `-0130` (3) — 3 cases.
+- `laravel-history-0210` through `-0212`: composer cannot install the tree.
+  No release of `symfony/psr-http-message-bridge` 2.x fits PHP 8.5 together
+  with the Symfony versions it requires: `-0210` (3) — 3 cases.
+- `laravel-history-0172`: composer cannot install the tree. It names
+  `laravel/prompts` on the branch `dev-l12`, which the registry no longer
+  has: `-0172` — 1 case.
+- `laravel-history-0200` through `-0202` (merge `b40fdcdd40`, 2023-12-13).
+  On the tree the harness builds, PHP stops before a test runs on
+  `RedisQueueIntegrationTestJob`, which is declared in two files: the tree
+  keeps `tests/Queue/RedisQueueIntegrationTest.php`, which the merge
+  removed, beside the file that replaced it. On the merge commit's own tree
+  the suite runs and fails on today's packages, as the trees around it do:
+  `-0200` (3) — 3 cases.
+
+### PHP 8.5 on code written for older PHP (class D) — 32 cases
+
+PHP 8.4 deprecated a parameter that is nullable only by default, and a
+`str_getcsv()` call that leaves `$escape` out. The tests of these trees turn
+the deprecation into an error.
+
+- `Validator::safe()` declares such a parameter: `-0231`, `-0232`, `-0233`,
+  `-0234` (2), `-0236`, `-0239` (2), `-0241`, `-0242`, `-0243`, `-0244` (2),
+  `-0246` — 14 cases.
+- `FormatsMessages::replaceIndexOrPositionPlaceholder()` declares one:
+  `-0133` (10) — 10 cases.
+- the validator calls `str_getcsv()` without `$escape`: `-0198` (2), `-0203`
+  (2), `-0207`, `-0220`, `-0222`, `-0223` — 8 cases.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -331,4 +441,226 @@ libgit2-history-0028
 libgit2-history-0029
 libgit2-history-0030
 libgit2-history-0031
+# laravel-history: the 221 that do not pass (see above)
+laravel-history-0007
+laravel-history-0008
+laravel-history-0009
+laravel-history-0010
+laravel-history-0011
+laravel-history-0012
+laravel-history-0013
+laravel-history-0014
+laravel-history-0015
+laravel-history-0016
+laravel-history-0017
+laravel-history-0018
+laravel-history-0019
+laravel-history-0020
+laravel-history-0021
+laravel-history-0022
+laravel-history-0023
+laravel-history-0043
+laravel-history-0044
+laravel-history-0045
+laravel-history-0046
+laravel-history-0047
+laravel-history-0048
+laravel-history-0049
+laravel-history-0050
+laravel-history-0051
+laravel-history-0052
+laravel-history-0053
+laravel-history-0054
+laravel-history-0055
+laravel-history-0056
+laravel-history-0057
+laravel-history-0058
+laravel-history-0059
+laravel-history-0060
+laravel-history-0061
+laravel-history-0062
+laravel-history-0063
+laravel-history-0064
+laravel-history-0065
+laravel-history-0066
+laravel-history-0067
+laravel-history-0068
+laravel-history-0069
+laravel-history-0070
+laravel-history-0071
+laravel-history-0072
+laravel-history-0073
+laravel-history-0074
+laravel-history-0075
+laravel-history-0076
+laravel-history-0077
+laravel-history-0078
+laravel-history-0079
+laravel-history-0080
+laravel-history-0081
+laravel-history-0082
+laravel-history-0083
+laravel-history-0084
+laravel-history-0085
+laravel-history-0086
+laravel-history-0087
+laravel-history-0088
+laravel-history-0089
+laravel-history-0090
+laravel-history-0091
+laravel-history-0092
+laravel-history-0093
+laravel-history-0094
+laravel-history-0095
+laravel-history-0096
+laravel-history-0097
+laravel-history-0098
+laravel-history-0099
+laravel-history-0100
+laravel-history-0101
+laravel-history-0102
+laravel-history-0103
+laravel-history-0104
+laravel-history-0105
+laravel-history-0106
+laravel-history-0107
+laravel-history-0108
+laravel-history-0109
+laravel-history-0110
+laravel-history-0111
+laravel-history-0112
+laravel-history-0113
+laravel-history-0114
+laravel-history-0115
+laravel-history-0116
+laravel-history-0117
+laravel-history-0118
+laravel-history-0119
+laravel-history-0120
+laravel-history-0121
+laravel-history-0122
+laravel-history-0123
+laravel-history-0124
+laravel-history-0125
+laravel-history-0126
+laravel-history-0127
+laravel-history-0128
+laravel-history-0129
+laravel-history-0130
+laravel-history-0131
+laravel-history-0132
+laravel-history-0133
+laravel-history-0134
+laravel-history-0135
+laravel-history-0136
+laravel-history-0137
+laravel-history-0138
+laravel-history-0139
+laravel-history-0140
+laravel-history-0141
+laravel-history-0142
+laravel-history-0143
+laravel-history-0144
+laravel-history-0145
+laravel-history-0146
+laravel-history-0147
+laravel-history-0148
+laravel-history-0149
+laravel-history-0150
+laravel-history-0151
+laravel-history-0152
+laravel-history-0153
+laravel-history-0154
+laravel-history-0155
+laravel-history-0156
+laravel-history-0157
+laravel-history-0158
+laravel-history-0159
+laravel-history-0160
+laravel-history-0161
+laravel-history-0162
+laravel-history-0163
+laravel-history-0164
+laravel-history-0165
+laravel-history-0166
+laravel-history-0167
+laravel-history-0168
+laravel-history-0169
+laravel-history-0170
+laravel-history-0171
+laravel-history-0172
+laravel-history-0173
+laravel-history-0174
+laravel-history-0175
+laravel-history-0176
+laravel-history-0177
+laravel-history-0178
+laravel-history-0179
+laravel-history-0180
+laravel-history-0181
+laravel-history-0182
+laravel-history-0183
+laravel-history-0184
+laravel-history-0185
+laravel-history-0186
+laravel-history-0187
+laravel-history-0188
+laravel-history-0189
+laravel-history-0190
+laravel-history-0191
+laravel-history-0192
+laravel-history-0193
+laravel-history-0194
+laravel-history-0195
+laravel-history-0196
+laravel-history-0197
+laravel-history-0198
+laravel-history-0199
+laravel-history-0200
+laravel-history-0201
+laravel-history-0202
+laravel-history-0203
+laravel-history-0204
+laravel-history-0205
+laravel-history-0206
+laravel-history-0207
+laravel-history-0208
+laravel-history-0209
+laravel-history-0210
+laravel-history-0211
+laravel-history-0212
+laravel-history-0213
+laravel-history-0214
+laravel-history-0215
+laravel-history-0216
+laravel-history-0217
+laravel-history-0218
+laravel-history-0219
+laravel-history-0220
+laravel-history-0221
+laravel-history-0222
+laravel-history-0223
+laravel-history-0224
+laravel-history-0225
+laravel-history-0226
+laravel-history-0227
+laravel-history-0228
+laravel-history-0229
+laravel-history-0230
+laravel-history-0231
+laravel-history-0232
+laravel-history-0233
+laravel-history-0234
+laravel-history-0235
+laravel-history-0236
+laravel-history-0237
+laravel-history-0238
+laravel-history-0239
+laravel-history-0240
+laravel-history-0241
+laravel-history-0242
+laravel-history-0243
+laravel-history-0244
+laravel-history-0245
+laravel-history-0246
 ```

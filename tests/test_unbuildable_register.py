@@ -22,12 +22,20 @@ LIBGIT2_LIVE = frozenset({
     "libgit2-history-0003", "libgit2-history-0004",
     "libgit2-history-0005", "libgit2-history-0007"})
 
+#: laravel-history: 246 cases from 97 merge commits; every case of one merge
+#: shares one tree, and one case of each merge was given the registered suite.
+#: Three merges pass, and these are their 25 cases.
+LARAVEL_LIVE = frozenset(
+    [f"laravel-history-{n:04d}" for n in range(1, 7)]
+    + [f"laravel-history-{n:04d}" for n in range(24, 43)])
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
     seven ids (the 2026-11-19 classes A+B), the hundred of class C, the
-    zenodo-hdiff family, and every libgit2 case but the four that pass on
-    their own trees; no strays."""
+    zenodo-hdiff family, every libgit2 case but the four that pass on their
+    own trees, and every laravel case but the 25 that pass on theirs; no
+    strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -40,8 +48,10 @@ def test_register_ids_parse_from_the_fenced_block():
         "duckdb-history-0149",
     } | {f"zenodo-hdiff-{n:04d}" for n in range(1, 101)} | (
         {f"libgit2-history-{n:04d}" for n in range(1, 32)}
-        - LIBGIT2_LIVE)
-    assert len(LIBGIT2_LIVE & ids) == 0
+        - LIBGIT2_LIVE) | (
+        {f"laravel-history-{n:04d}" for n in range(1, 247)}
+        - LARAVEL_LIVE)
+    assert not (LIBGIT2_LIVE | LARAVEL_LIVE) & ids
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():
