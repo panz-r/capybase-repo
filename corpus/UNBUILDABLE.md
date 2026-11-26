@@ -17,7 +17,7 @@ Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (96 cases)
+## Class A — genuinely unbuildable upstream (103 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -689,6 +689,190 @@ its `main.mk`, would be measured again under a build through `main.mk`.
 The 2026 tree would run again with Tcl's development files installed
 (`tcl8.6-dev` on this machine).
 
+## guzzle-history: the 120 of its 418 that do not pass
+
+(2026-11-26.) Every case of one merge commit shares one tree: the
+harness builds it from the merge commit, and a case differs only in
+which of the merge's conflicted files it holds. So one case of each of
+the family's 120 merge commits was given the registered suite, and what
+happened to it holds for every case of that merge. 78 merges pass, 298
+cases. The other 42 do not, in four groups.
+
+The tree a trial builds for a case is the state a rebase stops in: the
+first parent's tree with the other side's changes to every file but the
+conflict's. A case is dead when nothing written in the one conflicted
+file can make that state compile or pass. Where the two trees differ,
+the merge commit's own tree was given the suite as well, to tell the
+first group from the others.
+
+### Class B, the merge commit's tree passes and the harness's does not (30 cases)
+
+- `guzzle-history-0029` through `-0033` (merge `0d96a2cd5d`,
+  2026-07-12): the harness's tree differs in two test files; its
+  `tests/Handler/CurlVersionTest.php` declares
+  `testSupportsShareConnectionCachesUsesMinimumVersion()` twice, and PHP
+  stops before a test runs — 5 cases.
+
+- `guzzle-history-0113` through `-0115` (merge `bf7f4160e6`,
+  2026-07-06): `src/Handler/CurlVersion.php` differs; the harness's file
+  declares `supportsSocksProxyCredentialAwareConnectionReuse()` twice —
+  3 cases.
+
+- `guzzle-history-0151` (merge `eb5105f909`, 2026-07-03):
+  `src/Handler/EasyHandle.php` differs; the harness's file declares its
+  `$trailers` property twice — 1 case.
+
+- `guzzle-history-0181` (merge `3916bfca47`, 2026-06-23):
+  `src/Handler/Proxy.php` differs; two `ProxyTest` tests call
+  `CurlVersion::supportsTls12()`, which the harness's tree does not have
+  — 1 case.
+
+- `guzzle-history-0242` through `-0244` (merge `1338b4d888`,
+  2026-06-08): `src/Handler/CurlFactory.php` differs; the harness's file
+  declares `requiresFreshConnectionForAuthenticatedProxy()` twice — 3
+  cases.
+
+- `guzzle-history-0303` through `-0316` (merge `1655ff48d2`,
+  2026-05-27): the harness's tree keeps `src/Handler/CurlShare.php` and
+  carries another `src/TransportSharing.php`; its bootstrap stops on
+  `GuzzleHttp\TransportSharing::PERSISTENT_REQUIRE`, which is undefined
+  — 14 cases.
+
+- `guzzle-history-0322` and `-0323` (merge `71b937ad36`, 2026-05-27):
+  `src/ClientInterface.php` and `src/ClientTrait.php` differ;
+  `ClientTest::testRejectsInvalidRequestOptionTypes`, with data set
+  `version`, expects an exception the harness's client does not throw —
+  2 cases.
+
+- `guzzle-history-0327` (merge `a45842a479`, 2026-05-27):
+  `src/Exception/NetworkException.php` and `NetworkTimeoutException.php`
+  differ; two tests get a TypeError, an int passed to
+  `NetworkException::__construct()` where a request is due — 1 case.
+
+### The merge commit's own tree is red (class A) — 7 cases
+
+- `guzzle-history-0325` and `-0326` (merge `95e4d1c89a`, 2026-05-27):
+  `NetworkExceptionTest::testHasRequest` instantiates the abstract class
+  `GuzzleHttp\Exception\NetworkException` — 2 cases.
+
+- `guzzle-history-0328` (merge `e954263d6e`, 2026-05-26) and `-0329`
+  through `-0332` (merge `a968ac15f9`, 2026-05-26):
+  `GuzzleHttp\Test\UtilsTest::testNormalizeProtocolsRejectsUppercaseProtocols`
+  expects `GuzzleHttp\Exception\InvalidArgumentException::class` from a
+  file that imports nothing of that name, so PHP reads the name under
+  the test's own namespace, where no such class is — 5 cases.
+
+The repository commits no lock file: composer resolves each tree against
+the registry on the day of the run. These trees take `guzzlehttp/psr7`,
+`guzzlehttp/promises` and `guzzlehttp/test-server` at a dev branch or at
+the latest release of a line, and what they get now is later than what
+they were written against. Three things in today's packages break them,
+named below as:
+  - the two obfuscation tests:
+    `RequestExceptionTest::testObfuscateUrlWithUsername` and
+    `testObfuscateUrlWithUsernameAndPassword` expect the user name kept
+    in the message, and `RequestException::create()` hands the URI to
+    psr7's `Utils::redactUserInfo()`, which redacts the user now;
+  - the three protocol version tests: `testRejectsEmptyProtocolVersion`
+    in the stream handler and curl factory tests and
+    `testRejectsEmptyRequestProtocolVersion` in the client test build a
+    request with an empty protocol version, and today's psr7 refuses it
+    in its constructor before the tree's own check runs;
+  - `PoolTest::testValidatesIterable`: today's promises take no string
+    in `Create::iterFor()`.
+
+### Today's dev packages, on the trees of May 2026 (class D) — 43 cases
+
+- `guzzle-history-0337` (merge `14e1cfcd50`, 2026-05-24), `-0338`
+  through `-0348` (merge `51331e3163`, 2026-05-23), `-0349` (merge
+  `fca979dd0a`), `-0350` (merge `4d7d5845ee`) and `-0351` with `-0352`
+  (merge `d188031805`, the last three of 2026-05-22): the two
+  obfuscation tests. On `-0337` and `-0338` the merge commits' own trees
+  fail them too — 16 cases.
+
+- `guzzle-history-0353` and `-0354` (merge `907315ab3b`, 2026-05-21),
+  `-0355` through `-0361` (merge `d9376957e8`, 2026-05-21) and `-0362`
+  through `-0368` (merge `873c410467`, 2026-05-20): the two obfuscation
+  tests and the three protocol version tests. `-0353` also fails
+  `CurlMultiHandlerTest::testUsesTimeoutEnvironmentVariables`, 1 for 3;
+  `-0362` also fails `PoolTest::testValidatesIterable`. — 16 cases.
+
+- `guzzle-history-0369` and `-0370` (merge `62f7a557b0`, 2026-05-20):
+  the two obfuscation tests, `PoolTest::testValidatesIterable`, and the
+  three tests `testEmptyProtocolVersionDefaultsToHttp11`, which build a
+  request with an empty protocol version and find psr7's refusal instead
+  of the tree's default — 2 cases.
+
+- `guzzle-history-0371` (merge `d62c9d6951`), `-0374` (merge
+  `fff8d149c7`) and `-0375` (merge `a4366ec6d5`, all 2026-05-20): the
+  two obfuscation tests and `PoolTest::testValidatesIterable`. — 3
+  cases.
+
+- `guzzle-history-0372` and `-0373` (merge `1b7b0e4f4e`) and `-0376`
+  with `-0377` (merge `a4490589c8`, both 2026-05-20): eighteen tests
+  error on `Invalid host: "127.0.0.1:8126"`, which the psr7 they resolve
+  now throws for the test server's client — 4 cases.
+
+- `guzzle-history-0378` (merge `c09cc4cd62`, 2026-05-19): 92 errors and
+  8 failures. The errors are psr7's `Header value must be a string or
+  array of strings but int provided` (51) and its
+  `Utils::modifyRequest() change `set_headers.Content-Length` must be
+  string|non-empty-array` (40), and one TypeError from promises'
+  `Create::iterFor()`. Six `StreamHandlerTest` tests expect the tree's
+  own exceptions and get psr7's first; the two obfuscation tests fail —
+  1 case.
+
+- `guzzle-history-0379` (merge `12ceb1e099`, 2026-05-19): composer
+  resolves nothing. The `guzzlehttp/test-server ^0.3.2` the tree asks
+  for now requires `guzzlehttp/guzzle ^7.10`, and the root package is
+  8.x-dev — 1 case.
+
+The suite's command names the root package's major version after a
+constant in `src/ClientInterface.php`. Thirteen of these trees are older
+than that constant, and on them the command stopped at composer's
+`Invalid version string ".x-dev"`. Each was then run with the version
+named after what the tree calls itself; what composer said is recorded
+below.
+
+### Today's PHP and composer, on the trees of 2012 to 2020 (class D) — 40 cases
+
+- `guzzle-history-0380` through `-0384` (merge `7953b1d64a`,
+  2020-05-23), `-0385` and `-0386` (merge `70bdcbd55f`, 2019-12-21) and
+  `-0387` (merge `ed78a6e779`, 2019-12-18): composer resolves nothing.
+  The tree asks for `php ^7.2.5` and this machine runs 8.5.8; every
+  `guzzlehttp/psr7` 1.x is under a security advisory composer honours;
+  and the `php-http/client-integration-tests dev-phpunit8` branch is
+  gone — 7 cases.
+
+- `guzzle-history-0388` (merge `a5a84c36d4`, 2019-12-18), `-0389` (merge
+  `362dd6864c`, 2015-09-06), `-0390` with its two siblings (merge
+  `1740bf408b`, 2015-05-19), `-0394` through `-0410` (merge
+  `fa8f06609a`, 2014-10-12), `-0411` (merge `8fccc89eee`, 2014-10-05),
+  `-0412` (merge `2c7cc07ba8`, 2014-07-15) and `-0413` (merge
+  `9ecc4d7f93`, 2014-03-07): with the version named, composer still
+  resolves nothing: every phpunit 4.x and every psr7 1.x is under a
+  security advisory composer honours — 25 cases.
+
+- `guzzle-history-0414` (merge `fdd9e4c8f3`, 2013-07-14): with the
+  version named, composer refuses phpunit 3.7.*, the only version the
+  tree takes — 1 case.
+
+- `guzzle-history-0415` (merge `b2dbb49040`, 2013-01-11), `-0416` (merge
+  `3f52be9e38`, 2012-11-17) and `-0417` (merge `b54c9d818c`,
+  2012-11-08): with the version named, composer refuses the tree's
+  repository: it is an `http://` address at
+  `packages.zendframework.com`, which it will not connect to — 3 cases.
+
+- `guzzle-history-0419` through `-0422` (merge `f2adeb0207`,
+  2012-01-14): composer rejects the tree's `composer.json`: its
+  `repositories` entries carry no `type` and no `url` — 4 cases.
+
+One merge passes with a test that is not steady: on
+`guzzle-history-0012` (merge `6003e9105d`, 2026-07-16)
+`StreamHandlerTest::testTimeoutRejectsResponseWhenHeadersExceedDeadline`
+expected a `ResponseTimeoutException` and got none once in the sweep,
+and the suite passed in the three runs after it.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -1214,4 +1398,125 @@ sqlite-history-0129
 sqlite-history-0130
 sqlite-history-0132
 sqlite-history-0133
+# guzzle-history: the 120 that do not pass (see above)
+guzzle-history-0029
+guzzle-history-0030
+guzzle-history-0031
+guzzle-history-0032
+guzzle-history-0033
+guzzle-history-0113
+guzzle-history-0114
+guzzle-history-0115
+guzzle-history-0151
+guzzle-history-0181
+guzzle-history-0242
+guzzle-history-0243
+guzzle-history-0244
+guzzle-history-0303
+guzzle-history-0304
+guzzle-history-0305
+guzzle-history-0306
+guzzle-history-0307
+guzzle-history-0308
+guzzle-history-0309
+guzzle-history-0310
+guzzle-history-0311
+guzzle-history-0312
+guzzle-history-0313
+guzzle-history-0314
+guzzle-history-0315
+guzzle-history-0316
+guzzle-history-0322
+guzzle-history-0323
+guzzle-history-0325
+guzzle-history-0326
+guzzle-history-0327
+guzzle-history-0328
+guzzle-history-0329
+guzzle-history-0330
+guzzle-history-0331
+guzzle-history-0332
+guzzle-history-0337
+guzzle-history-0338
+guzzle-history-0339
+guzzle-history-0340
+guzzle-history-0341
+guzzle-history-0342
+guzzle-history-0343
+guzzle-history-0344
+guzzle-history-0345
+guzzle-history-0346
+guzzle-history-0347
+guzzle-history-0348
+guzzle-history-0349
+guzzle-history-0350
+guzzle-history-0351
+guzzle-history-0352
+guzzle-history-0353
+guzzle-history-0354
+guzzle-history-0355
+guzzle-history-0356
+guzzle-history-0357
+guzzle-history-0358
+guzzle-history-0359
+guzzle-history-0360
+guzzle-history-0361
+guzzle-history-0362
+guzzle-history-0363
+guzzle-history-0364
+guzzle-history-0365
+guzzle-history-0366
+guzzle-history-0367
+guzzle-history-0368
+guzzle-history-0369
+guzzle-history-0370
+guzzle-history-0371
+guzzle-history-0372
+guzzle-history-0373
+guzzle-history-0374
+guzzle-history-0375
+guzzle-history-0376
+guzzle-history-0377
+guzzle-history-0378
+guzzle-history-0379
+guzzle-history-0380
+guzzle-history-0382
+guzzle-history-0383
+guzzle-history-0384
+guzzle-history-0385
+guzzle-history-0386
+guzzle-history-0387
+guzzle-history-0388
+guzzle-history-0389
+guzzle-history-0390
+guzzle-history-0392
+guzzle-history-0393
+guzzle-history-0394
+guzzle-history-0395
+guzzle-history-0396
+guzzle-history-0397
+guzzle-history-0398
+guzzle-history-0399
+guzzle-history-0400
+guzzle-history-0401
+guzzle-history-0402
+guzzle-history-0403
+guzzle-history-0404
+guzzle-history-0405
+guzzle-history-0406
+guzzle-history-0407
+guzzle-history-0408
+guzzle-history-0409
+guzzle-history-0410
+guzzle-history-0411
+guzzle-history-0412
+guzzle-history-0413
+guzzle-history-0414
+guzzle-history-0415
+guzzle-history-0416
+guzzle-history-0417
+guzzle-history-0419
+guzzle-history-0420
+guzzle-history-0421
+guzzle-history-0422
 ```

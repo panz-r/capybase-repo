@@ -77,6 +77,19 @@ SQLITE_LIVE = frozenset(
                  (128, 128), (131, 131))
     for n in range(a, b + 1))
 
+#: guzzle-history: 418 cases from 120 merge commits, 2012 to 2026. One case
+#: of each merge was given the registered suite. 78 merges pass, and these
+#: are their 298 cases.
+GUZZLE_LIVE = frozenset(
+    f"guzzle-history-{n:04d}"
+    for a, b in ((1, 28), (34, 112), (116, 150), (152, 180), (182, 231),
+                 (233, 241), (245, 302), (317, 321), (324, 324), (333, 336))
+    for n in range(a, b + 1))
+#: guzzle-history's numbering has gaps: 418 cases, numbered up to 0422.
+GUZZLE_IDS = frozenset(f"guzzle-history-{n:04d}" for n in range(1, 423)) - frozenset({
+    "guzzle-history-0232", "guzzle-history-0381", "guzzle-history-0391",
+    "guzzle-history-0418"})
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -105,9 +118,9 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"clap-history-{n:04d}" for n in range(1, 20)}
         - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
-        - SQLITE_LIVE)
+        - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
-                | SMALL_LIVE | SQLITE_LIVE) & ids
+                | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE) & ids
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():

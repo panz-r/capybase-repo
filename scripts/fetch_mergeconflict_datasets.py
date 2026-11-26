@@ -329,6 +329,8 @@ DATASETS: dict[str, Dataset] = {
     # (.php-dense, merged-PR history), so its conflicts anchor real
     # .php files — the corpus surface the S29-377 php -l entry was
     # built for. merge_limit modest for the pilot.
+    # 418 cases from 120 merge commits, 2012 to 2026. 298 pass on their own
+    # tree; the other 120 are in corpus/UNBUILDABLE.md.
     "guzzle-history": Dataset(
         id="guzzle-history", kind="git-history",
         url="https://github.com/guzzle/guzzle.git",

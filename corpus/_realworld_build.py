@@ -304,10 +304,14 @@ def _guzzle_suite_command() -> str:
     two are listening means the ports were taken: the run stops there.
 
     The tree carries no lock file, so composer resolves the dependencies
-    from the registry when the command runs. The root package's version is
-    not in the tree the harness materializes: composer reads it from the
-    branch or tag at HEAD, and the constant in ``src/ClientInterface.php``
-    is where the repository keeps it.
+    from the registry when the command runs. The root package's version
+    is not in the tree the harness materializes: composer reads it from
+    the branch or tag at HEAD, and the constant in
+    ``src/ClientInterface.php`` is where the repository keeps it. The
+    trees of 2012 to 2019 are older than that constant, and composer
+    resolves nothing for them on this machine with any version named;
+    they are in corpus/UNBUILDABLE.md, as are the trees of May 2026
+    that today's psr7 refuses.
     """
     major = ("$(grep -o -E 'MAJOR_VERSION = [0-9]+' src/ClientInterface.php"
              " | grep -o -E '[0-9]+').x-dev")
