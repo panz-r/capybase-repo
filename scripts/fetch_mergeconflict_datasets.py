@@ -184,8 +184,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/pallets/flask",
         merge_limit=2000,
     ),
-    # 17 cases from 6 merge commits, 2024 to 2026. Three pass on their own
-    # tree; the other 14 are in corpus/UNBUILDABLE.md.
+    # 17 cases from 6 merge commits, 2024 to 2026. Eleven pass on their own
+    # tree; the other 6 are in corpus/UNBUILDABLE.md.
     "axum-history": Dataset(
         id="axum-history",
         kind="git-history",

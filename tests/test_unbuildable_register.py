@@ -50,11 +50,14 @@ JSONC_LIVE = frozenset(
 
 #: fmt-history, clap-history and axum-history: one case of each merge given
 #: its suite, 2026-11-26. Five of fmt's six cases pass, six of clap's
-#: nineteen and three of axum's seventeen; the rest are in the register.
+#: nineteen and eleven of axum's seventeen; the rest are in the register.
 FMT_LIVE = frozenset(f"fmt-history-{n:04d}" for n in (1, 2, 4, 5, 6))
 CLAP_LIVE = frozenset(f"clap-history-{n:04d}" for n in range(2, 8))
-AXUM_LIVE = frozenset({"axum-history-0002", "axum-history-0004",
-                       "axum-history-0005"})
+#: three of axum's merges need PostgreSQL's client library (libpq-dev) for a
+#: workspace example
+AXUM_LIVE = frozenset(
+    f"axum-history-{n:04d}"
+    for n in (2, 4, 5, 11, 13, 19, 20, 21, 22, 25, 26))
 #: axum-history's numbering has gaps: 17 cases, numbered up to 0036.
 AXUM_IDS = frozenset(
     f"axum-history-{n:04d}"

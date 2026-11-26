@@ -460,22 +460,18 @@ their dependencies on the day of the run.
   these trees take derive with `RustcEncodable` and `RustcDecodable`, which
   rustc no longer has.
 
-## axum-history: the 14 of its 17 that do not pass
+## axum-history: the 6 of its 17 that do not pass
 
 (2026-11-26.) One case of each of the family's 6 merge commits was given the
-registered suite, cargo test over the workspace with its examples. One
-passes, 3 cases: `axum-history-0002`, `-0004` and `-0005`.
+registered suite, cargo test over the workspace with its examples. Two pass,
+11 cases: `axum-history-0002`, `-0004`, `-0005`, `-0011`, `-0013`, and
+`-0019` through `-0022`, `-0025`, `-0026`. Three of those merges
+(`b1ef45469b`, `68320009fb`, `f791ec3879`) need PostgreSQL's client library
+for the workspace's `example-diesel-postgres`: with `libpq-dev` installed,
+each runs all of its test binaries green.
 
-### The tree builds, and the suite cannot pass on it here (class D) — 14 cases
+### Today's crates, on a tree of its own time (class D) — 6 cases
 
-- `axum-history-0011` (merge `b1ef45469b`, 2025-11-14), `axum-history-0013`
-  (merge `68320009fb`, 2025-11-14) and `axum-history-0019` through
-  `axum-history-0022`, `axum-history-0025` and `axum-history-0026` (merge
-  `f791ec3879`, 2025-09-28): the workspace's `example-diesel-postgres` links
-  against PostgreSQL's client library, and this machine has none (`rust-lld:
-  error: unable to find library -lpq`). The build stops there, before any
-  test runs. **Open:** with the library installed (`libpq-dev`) these can be
-  measured.
 - `axum-history-0029` (merge `17016d6dd6`, 2024-11-16) and
   `axum-history-0032` through `axum-history-0036` (merge `dee0985dfb`,
   2024-11-14): the trees carry no lock file. One example of the workspace
@@ -937,15 +933,7 @@ clap-history-0016
 clap-history-0017
 clap-history-0018
 clap-history-0019
-# axum-history: the 14 that do not pass (see above)
-axum-history-0011
-axum-history-0013
-axum-history-0019
-axum-history-0020
-axum-history-0021
-axum-history-0022
-axum-history-0025
-axum-history-0026
+# axum-history: the 6 that do not pass (see above)
 axum-history-0029
 axum-history-0032
 axum-history-0033

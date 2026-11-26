@@ -40,9 +40,9 @@ import corpus._realworld_build as _B
 #: it, 2026-11-26: three pass, 6 of the 19 cases. The other 13 are in
 #: corpus/UNBUILDABLE.md.
 #: axum-history: the same, on axum-history-0005, 2026-11-25. One case of
-#: each of the family's 6 merge commits was given it, 2026-11-26: one passes,
-#: 3 of the 17 cases. The other 14 are in corpus/UNBUILDABLE.md, eight of
-#: them until PostgreSQL's client library is on this machine.
+#: each of the family's 6 merge commits was given it, 2026-11-26: two pass,
+#: 11 of the 17 cases (three merges need PostgreSQL's client library for a
+#: workspace example). The other 6 are in corpus/UNBUILDABLE.md.
 #: sqlite-history: the repository's quicktest target under the conventional
 #: limit on open files, on sqlite-history-0053 (2015) and -0008 (2023), both
 #: 2026-11-25. The trees of 2013 and 2014 have no quicktest target.
