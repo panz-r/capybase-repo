@@ -338,20 +338,6 @@ DATASETS: dict[str, Dataset] = {
         license="MIT", source_url="https://github.com/guzzle/guzzle",
         merge_limit=2000,
     ),
-    # The 2026-11-19 add (the user's "one new repo" directive;
-    # probe-selected per the sprint-27 method — extraction yield
-    # tracks merge culture, not activity: django and pandas probed
-    # 0/150 conflicted merges (clean-merge cultures), symfony 13%
-    # with 92 php conflict files at depth 150 alone and 42k merges
-    # of runway — the strongest yield AND the deepest runway of the
-    # slate, deepening the thinnest corpus language).
-    "symfony-history": Dataset(
-        id="symfony-history", kind="git-history",
-        url="https://github.com/symfony/symfony.git",
-        extract_subdir="symfony", extractor="git_history",
-        license="MIT", source_url="https://github.com/symfony/symfony",
-        merge_limit=2000,
-    ),
     "libuv-history": Dataset(
         id="libuv-history", kind="git-history",
         url="https://github.com/libuv/libuv.git",

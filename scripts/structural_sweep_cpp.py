@@ -11,9 +11,8 @@ Usage:
     .venv/bin/python scripts/structural_sweep_cpp.py [--no-diff3] [--out FILE]
 
 With --no-diff3: skip git merge-file --diff3 (truly git-free; coverage drops
-(the corpus is 3,495 files since the cap-40 re-mine and the removal of one
-C++ family — the pre-re-mine ~100/335 arithmetic is retired; the loader globs
-the whole corpus).
+(the corpus is re-mined and pruned by family, so no file count is kept here;
+the loader globs the whole corpus).
 """
 
 from __future__ import annotations

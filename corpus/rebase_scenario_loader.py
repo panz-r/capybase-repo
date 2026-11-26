@@ -67,11 +67,6 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     "clickhouse-history": "clickhouse",
     "protobuf-history": "protobuf",
     "fmt-history": "fmtlib-fmt",
-    # The 2026-11-19 add (probe-selected: 13% of symfony's recent
-    # merges conflict — 92 php files at depth 150 alone, 42k merges
-    # of runway; the S28-93 law — every fetch-registry id tables here
-    # the same day it mints).
-    "symfony-history": "symfony",
     "laravel-history": "framework",
 }
 
