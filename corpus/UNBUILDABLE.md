@@ -17,7 +17,7 @@ Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (50 cases)
+## Class A — genuinely unbuildable upstream (96 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -478,6 +478,216 @@ each runs all of its test binaries green.
   asks for `axum-server 0.6`, and that crate does not compile against
   today's `hyper` 1.13: the trait bound `...::BodyData: Buf` is not
   satisfied in its `server.rs`.
+
+## sqlite-history: the 63 of its 133 that do not pass
+
+(2026-11-26.) One case of each of the family's 106 merge commits was
+built and given the suite its tree offers, through the harness's own
+materialization: the quick test target on the 54 trees that have one
+(the trees of 2015-06-10 on), the tree's own `make test` on the 52 that
+do not. 57 merges pass, 70 cases. Every case of one merge shares its
+tree, so what held for the case measured holds for the others of its
+merge. The rest are excluded, in four groups.
+
+The tree a trial builds for a case is the state a rebase stops in: the
+first parent's tree with the other side's changes to every file but the
+conflict's. A case is dead when nothing written in the one conflicted
+file can make that state compile or pass. Where the two trees differ,
+the merge commit's own tree was built here as well, to tell the first
+two groups from the third. Where they are equal outside the harness's
+own `tool/lemon.c` and the test files, what the harness's tree did is
+the merge commit's own result. A suite that fails here is recorded as
+red; what it did on the machine it was written for was not measured.
+
+### Class A, the merge commit's own tree does not build (12 cases)
+
+- `sqlite-history-0062` through `-0066`: five conflict files of one
+  merge, `bec2476afc` (2015-08-13). The test binary does not link:
+  `init_all` in `src/tclsqlite.c` calls `Sqlitetest_cursorhint_Init`,
+  which no object defines. It does not on the merge commit's own tree
+  either. — 5 cases.
+
+- `sqlite-history-0085` (merge `0a99e9fb01`, 2014-12-08), `-0086` and
+  `-0087` (two conflict files of `841ed2b0f2`, 2014-11-21), `-0094` and
+  `-0095` (`1af32e83ca` and `d4a80e6742`, both 2014-09-15):
+  `src/tclsqlite.c` calls `SqliteOta_Init`, and the tree has no
+  `src/test_ota.c`. Neither of its makefiles names one. — 5 cases.
+
+- `sqlite-history-0069` (merge `167fd757f0`, 2015-06-02) and `-0084`
+  (merge `37db72f1f7`, 2015-01-01): the step that assembles `sqlite3.c`
+  cannot open `tsrc/fts5_varint.c` and `tsrc/fts5_aux.c`. — 2 cases.
+
+### Class A, the merge commit's own tree is red (34 cases)
+
+- `sqlite-history-0019` (merge `85f93850f7`, 2022-05-02): 34 of 252951
+  tests fail, `join9-1.910` through `join9-5.950` and `selectD-1.3`,
+  `-1.4`, `-2.3`, `-2.4`: the join returns one column more in each row
+  than the tests expect. — 1 case.
+
+- `sqlite-history-0022` (merge `41db500274`, 2022-04-18): 5 of 252058
+  tests fail, `join9-1.700` through `join9-5.700`: the join returns one
+  row more than the tests expect. — 1 case.
+
+- `sqlite-history-0024` (merge `a7f82d9f47`, 2020-07-13): 14 of 249359
+  tests fail, `upfrom1-1.2.2`, `upfrom1-1.2.6` and twelve of `upfrom2`:
+  `UPDATE ... FROM` leaves a rowid table unchanged. — 1 case.
+
+- `sqlite-history-0035` (merge `5db90714aa`, 2018-09-20), `-0036` (merge
+  `356afab163`, 2018-08-14) and `-0037` (merge `72238130d0`,
+  2018-08-14): `btree02-110` fails on all three (on `-0035`: 27 is
+  expected and 20 comes back). `-0036` fails `swarmvtab3-3.2.2` as well,
+  which expects 0 to 9 and gets 36 where 6 should be. — 3 cases.
+
+- `sqlite-history-0039` (merge `908cc6207f`, 2017-12-27): `capi2-3.7`:
+  the column of `select 5/0` is named `5/`. — 1 case.
+
+- `sqlite-history-0040` (merge `3d9c7c3a4f`, 2017-11-29): on the merge
+  commit's own tree 1 of 143065 tests fails, `expert1-2.14`: the expert
+  suggests no index where the test expects one. — 1 case.
+
+- `sqlite-history-0048` (merge `85a18faff9`, 2016-03-09): 16 of 134247
+  tests fail on both trees, `shell1-1.1.1`, `shell1-1.1.1b` and
+  `shell6-1.1` through `shell6-10.1`: the shell finds no table. — 1
+  case.
+
+- `sqlite-history-0117` and `-0118`: two conflict files of one merge,
+  `5671ef69ec` (2014-02-11). The harness's tree does not compile:
+  `ext/session/sqlite3session.c` reads `pVal->type`, which that tree's
+  `struct Mem` no longer has. The merge commit's own tree builds, and
+  `make test` reports 2 failures in 137395 tests there, `hook-7.5.2.1`  # endpoint-guard: allow
+  and `hook-7.5.2.2`. — 2 cases.  # endpoint-guard: allow
+
+- `sqlite-history-0071` (merge `893ca50d0f`, 2015-05-22): `make test`
+  stops in its fuzzer step: `fuzzershell` cannot open its in-memory
+  database on the first case and aborts. — 1 case.
+
+- `sqlite-history-0073` and `-0074`: two conflict files of one merge,
+  `2bbb62ce0b` (2015-05-14). 4 of 139885 tests fail, `whereK-1.1.2`,
+  `whereK-1.3.1`, `whereK-1.3.2` and `whereK-1.5.1`: where each test
+  expects a scan of a table, the planner searches it through an index or
+  its primary key. — 2 cases.
+
+- `sqlite-history-0096` (merge `18c8b58033`, 2014-09-01) and `-0103`
+  (merge `fad4208f2f`, 2014-07-24): 1 of 137656 and of 137669 tests
+  fails, `shell5-3.2`: in `.mode ascii` the shell prints one row
+  separator where the test expects two. — 2 cases.
+
+- `sqlite-history-0104` (merge `6614181610`, 2014-06-30) and `-0108`
+  (merge `fb0d6e56d6`, 2014-05-02): 1 of 137468 and of 137263 tests
+  fails, `memsubsys1-3.1.4`: the page-cache overflow high-water mark is
+  16 bytes off what the test expects, above on the first tree and below
+  on the second. — 2 cases.
+
+- `sqlite-history-0110` (merge `5c2b314222`, 2014-03-25) and `-0113`
+  with `-0114` (two conflict files of `0503cf491f`, 2014-03-05):
+  `corruptI-1.2` finds nothing wrong with the database file the test
+  corrupts, 1 of 137177 tests on `-0110`. `-0113` and `-0114` fail
+  `hook-7.5.2.1` and `hook-7.5.2.2` as well, 3 of 137440. — 3 cases.  # endpoint-guard: allow
+
+- `sqlite-history-0115` and `-0116` (two conflict files of `7826a9b83f`,
+  2014-03-04), `-0119` (merge `d9e3c267b4`, 2013-12-24), `-0120` (merge
+  `5b8d1ab454`, 2013-11-27), `-0121` (merge `1b2ee4fe1a`, 2013-11-26),
+  `-0122` through `-0124` (three conflict files of `cbf1b8ef7d`,
+  2013-11-11), `-0127` (merge `5f9742e0ff`, 2013-08-29), `-0129` (merge
+  `32683532f0`, 2013-08-22), `-0130` (merge `6f855952d0`, 2013-07-11),
+  `-0132` (merge `888e16e7c5`, 2013-07-09) and `-0133` (merge
+  `ec7ecb8c9a`, 2013-05-03): 2 of 133627 to 137433 tests fail in each,
+  `hook-7.5.2.1` and `hook-7.5.2.2`. The pre-update hook reports NULL  # endpoint-guard: allow
+  for a column that `ALTER TABLE` added with a default other than NULL,
+  the limitation `test/hook.test` names right above the two tests. On
+  the three merges whose tree the harness changes (`-0115`, `-0120`,
+  `-0133`) the merge commits' own trees fail the same two. The tree's
+  `Makefile.in` turns the hook on and its `main.mk` does not; a build
+  through that makefile was not tried. `-0122` with its two siblings
+  fails `session9-4.2.2` and `session9-4.3.2` as well, 4 of 136569: the
+  constraint errors carry another message than the tests expect. `-0129`
+  fails `memsubsys1-3.1.4` as well, 3 of 134362. — 13 cases.
+
+### Class B, the merge commit's tree passes and the harness's does not (12 cases)
+
+- `sqlite-history-0003` and `-0004`: two conflict files of one merge,
+  `aa54d7a0ca` (2025-07-02). The tree a trial builds differs from the
+  merge commit's in `src/where.c` and `src/wherecode.c`; 13 of 330366
+  tests fail there (`eqp-3.3.3`, eight `existsexpr-*`, three
+  `existsexpr2-*` and `notnull2-1.5.2.1`), and none on the merge  # endpoint-guard: allow
+  commit's own tree. — 2 cases.
+
+- `sqlite-history-0011` (merge `a4cf38ca9b`, 2023-11-08):
+  `src/sqliteInt.h` differs. The harness's tree does not compile:
+  `JFUNCTION` is passed 7 arguments and takes 6. The merge commit's own
+  tree passes 281882 tests. — 1 case.
+
+- `sqlite-history-0015` (merge `ff96718b52`, 2023-07-06): the harness's
+  tree keeps 33 files the merge removed, the `ext/fts1/` sources and
+  `config.h.in` among them, and 36 test files with them; its suite stops
+  at `test/fts1a.test`, one of those. The merge commit's own tree passes
+  256567 tests. — 1 case.
+
+- `sqlite-history-0030` through `-0032`: three conflict files of one
+  merge, `007ba6457e` (2019-08-20). The harness's tree keeps
+  `test/analyzeA.test`, `test/analyzeB.test` and `test/wild001.test`,
+  which the merge removed, and its suite stops at `test/analyzeA.test`.
+  The merge commit's own tree passes 247837 tests. — 3 cases.
+
+- `sqlite-history-0045` (merge `083aefc732`, 2016-09-05):
+  `src/sqliteInt.h` and `src/whereexpr.c` differ. The harness's tree
+  does not link: `sqlite3ExprCheckComparison` is undefined. The merge
+  commit's own tree passes 139008 tests. — 1 case.
+
+- `sqlite-history-0054` (merge `1bb15fc973`, 2015-12-02):
+  `src/vdbeapi.c` differs. The harness's tree does not compile:
+  `VdbeCursor` has no member `pCursor`. The merge commit's own tree
+  passes 137175 tests. — 1 case.
+
+- `sqlite-history-0078` (merge `4bb8cb0927`, 2015-02-04): `src/pragma.h`
+  differs. `pragma-23.2b` fails on the harness's tree, 1 of 139596
+  tests. The merge commit's own tree passes `make test`, 139600 tests. —
+  1 case.
+
+- `sqlite-history-0112` (merge `c625ba7f4f`, 2014-03-13): the harness's
+  tree keeps nine files the merge removed, `src/test_fuzzer.c` and
+  `src/test_spellfix.c` among them, and `corruptI-1.2` fails there, 1 of
+  136983 tests. The merge commit's own tree passes `make test`, 136985
+  tests. — 1 case.
+
+- `sqlite-history-0126` (merge `a4c3c87e3d`, 2013-09-12): `src/where.c`
+  differs. The harness's tree does not compile: `EP_Hint` is undeclared.
+  The merge commit's own tree passes `make test`, 134185 tests. — 1
+  case.
+
+### Class D, the registered build cannot serve the tree (5 cases)
+
+- `sqlite-history-0075` (merge `2c32ed7a58`, 2015-03-31): the test
+  binary does not link under configure and make: `src/test1.c` calls
+  `sqlite3ErrName`, which the library defines only in a debug and test
+  build. — 1 case.
+
+- `sqlite-history-0088` (merge `04e8a58669`, 2014-11-18) and `-0089`
+  (merge `64b600ff13`, the same day): the test binary does not link
+  under configure and make: `src/tclsqlite.c` calls
+  `Sqlitetest_blob_Init`, the tree has `src/test_blob.c`, and its
+  `Makefile.in` names no such file. Its `main.mk` does; a build through
+  that makefile was not tried. — 2 cases.
+
+- `sqlite-history-0001` (merge `bd13573a96`, 2026-04-30): the tree's
+  runner builds each test configuration in a directory of its own and
+  configures it with Tcl's install directory, as the running tclsh
+  reports it. This machine has no `tclConfig.sh` there: the Tcl runtime
+  is installed and its development files are not. All eight builds stop
+  at configure before a test run. — 1 case.
+
+- `sqlite-history-0109` (merge `2f17001521`, 2014-03-28): today's gcc
+  takes a tagged-pointer assignment in `sqlite3VdbeSorterWrite` for an
+  error. With that one diagnostic demoted the tree builds, and `make
+  test` then dies with a segmentation fault in `index5-1.2`. — 1 case.
+
+The third group would run again if the materialization took the merge's
+version of a file that both sides changed and dropped the files a merge
+removed. The thirteen cases of the second group that fail the two hook
+tests, and the two of the fourth group whose `Makefile.in` lags behind
+its `main.mk`, would be measured again under a build through `main.mk`.
+The 2026 tree would run again with Tcl's development files installed
+(`tcl8.6-dev` on this machine).
 
 ## The exclusion list (machine-greppable)
 
@@ -940,4 +1150,68 @@ axum-history-0033
 axum-history-0034
 axum-history-0035
 axum-history-0036
+# sqlite-history: the 63 that do not pass (see above)
+sqlite-history-0001
+sqlite-history-0003
+sqlite-history-0004
+sqlite-history-0011
+sqlite-history-0015
+sqlite-history-0019
+sqlite-history-0022
+sqlite-history-0024
+sqlite-history-0030
+sqlite-history-0031
+sqlite-history-0032
+sqlite-history-0035
+sqlite-history-0036
+sqlite-history-0037
+sqlite-history-0039
+sqlite-history-0040
+sqlite-history-0045
+sqlite-history-0048
+sqlite-history-0054
+sqlite-history-0062
+sqlite-history-0063
+sqlite-history-0064
+sqlite-history-0065
+sqlite-history-0066
+sqlite-history-0069
+sqlite-history-0071
+sqlite-history-0073
+sqlite-history-0074
+sqlite-history-0075
+sqlite-history-0078
+sqlite-history-0084
+sqlite-history-0085
+sqlite-history-0086
+sqlite-history-0087
+sqlite-history-0088
+sqlite-history-0089
+sqlite-history-0094
+sqlite-history-0095
+sqlite-history-0096
+sqlite-history-0103
+sqlite-history-0104
+sqlite-history-0108
+sqlite-history-0109
+sqlite-history-0110
+sqlite-history-0112
+sqlite-history-0113
+sqlite-history-0114
+sqlite-history-0115
+sqlite-history-0116
+sqlite-history-0117
+sqlite-history-0118
+sqlite-history-0119
+sqlite-history-0120
+sqlite-history-0121
+sqlite-history-0122
+sqlite-history-0123
+sqlite-history-0124
+sqlite-history-0126
+sqlite-history-0127
+sqlite-history-0129
+sqlite-history-0130
+sqlite-history-0132
+sqlite-history-0133
 ```

@@ -64,6 +64,19 @@ AXUM_IDS = frozenset(
     for n in (2, 4, 5, 11, 13, 19, 20, 21, 22, 25, 26, 29, 32, 33, 34, 35, 36))
 SMALL_LIVE = FMT_LIVE | CLAP_LIVE | AXUM_LIVE
 
+#: sqlite-history: 133 cases from 106 merge commits, 2013 to 2026. One case
+#: of each merge was given the suite its tree offers, the quick test target
+#: or the tree's own `make test`. 57 merges pass, and these are their 70
+#: cases.
+SQLITE_LIVE = frozenset(
+    f"sqlite-history-{n:04d}"
+    for a, b in ((2, 2), (5, 10), (12, 14), (16, 18), (20, 21), (23, 23),
+                 (25, 29), (33, 34), (38, 38), (41, 44), (46, 47), (49, 53),
+                 (55, 61), (67, 68), (70, 70), (72, 72), (76, 77), (79, 83),
+                 (90, 93), (97, 102), (105, 107), (111, 111), (125, 125),
+                 (128, 128), (131, 131))
+    for n in range(a, b + 1))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -90,9 +103,11 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"fmt-history-{n:04d}" for n in range(1, 7)}
         - FMT_LIVE) | (
         {f"clap-history-{n:04d}" for n in range(1, 20)}
-        - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE)
+        - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
+        {f"sqlite-history-{n:04d}" for n in range(1, 134)}
+        - SQLITE_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
-                | SMALL_LIVE) & ids
+                | SMALL_LIVE | SQLITE_LIVE) & ids
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():

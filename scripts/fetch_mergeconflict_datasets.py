@@ -225,6 +225,9 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/json-c/json-c",
         merge_limit=360,  # json-c has ~360 total merge commits; mine them all
     ),
+    # 133 cases from 106 merge commits, 2013 to 2026. Seventy pass on their
+    # own tree, under the quick test target or the tree's own `make test`;
+    # the other 63 are in corpus/UNBUILDABLE.md.
     "sqlite-history": Dataset(
         id="sqlite-history",
         kind="git-history",
