@@ -10,8 +10,13 @@ skip). This file lives in corpus/ (tracked) because the corpus data
 under extracted-testdata/ is gitignored by design — a register
 beside the cases would be invisible to git.
 
-Exclusion does NOT delete the case JSONs: the corpus record and the
-mint history stay; only eval inclusion is revoked.
+Until 2026-11-26 exclusion kept the case JSONs and revoked only eval
+inclusion. On that day the user directed that every case which cannot
+pass on this machine leave the corpus whole: the case files of the ids
+below are deleted, and a family none of whose cases can pass leaves the
+fetch registry and loses its clone as well. The ids stay listed, as
+refusals: a re-mine cannot return a case to the draw without a new
+measurement, and a request for one by name is still refused here.
 
 Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
@@ -191,6 +196,10 @@ that a case which cannot work is not in the corpus.
 `zenodo-hdiff-0055` is no longer in the corpus: its conflict was a version
 line on each side, and a conflict of version lines alone is not extracted.
 Its id stays in the list, so a request for it by name is still refused here.
+
+On 2026-11-26 the family's other 99 case files and the clone of the Zenodo
+dataset left the local corpus under the same rule; their ids stay in the
+list as refusals.
 
 ## laravel-history: the 221 of its 246 that do not pass
 

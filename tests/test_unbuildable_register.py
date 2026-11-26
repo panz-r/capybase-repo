@@ -123,26 +123,22 @@ def test_register_ids_parse_from_the_fenced_block():
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE) & ids
 
 
-def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():
-    """Class C's evidence, on the records themselves: every case of the
-    family names no commit and no path, so no tree of a repository can be
-    materialized for it."""
-    import json
-    import re
+def test_no_registered_case_has_a_file_in_the_corpus():
+    """The user's direction of 2026-11-26: a case that cannot pass on this
+    machine leaves the corpus whole. No id in the list has a case file. A
+    file that a re-mine brings back for one is caught here, before it reaches
+    a draw (the register refuses it by id either way)."""
+    import sys
     from pathlib import Path
     realworld = (Path(__file__).resolve().parents[1]
                  / "extracted-testdata" / "realworld")
-    files = sorted(realworld.glob("zenodo-hdiff-*.json"))
-    if not files:  # the corpus is not tracked; a machine without it reads nothing
+    if not realworld.is_dir():  # the corpus is not tracked; a machine without it reads nothing
         return
-    # zenodo-hdiff-0055 conflicted on a version line alone and is not in the
-    # corpus any more; the register keeps its id as a refusal
-    assert len(files) == 99
-    for f in files:
-        d = json.loads(f.read_text(encoding="utf-8"))
-        assert not d.get("merge_sha") and not d.get("conflict_path"), f.name
-        num = re.fullmatch(r"zenodo-hdiff-(\d+)", d["id"]).group(1)
-        assert re.fullmatch(r"conflict_0*" + str(int(num)) + r"\.py", d["path"]), f.name
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import live_eval_realworld as lev
+    back = sorted(i for i in lev._unbuildable_ids()
+                  if (realworld / f"{i}.json").exists())
+    assert not back, back
 
 
 def test_load_cases_skips_registered_ids(monkeypatch, tmp_path):

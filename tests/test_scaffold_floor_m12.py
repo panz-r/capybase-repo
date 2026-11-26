@@ -30,6 +30,7 @@ from capybase.config import Config
 from capybase.merge_intent import scaffold_presence
 from capybase.orchestrator import Orchestrator, StepResult
 from tests.conftest import git
+from tests.synthetic_cases import ordinary_rename_merge
 
 _ROOT = Path(__file__).resolve().parent.parent
 _TESTDATA = _ROOT / "extracted-testdata" / "realworld"
@@ -63,7 +64,9 @@ def _case(cid: str) -> dict:
 
 
 def test_the_judge_basics():
-    d = _case("sqlite-history-0103")
+    # the shape of sqlite-history-0103, a case that left the corpus on
+    # 2026-11-26 as one that cannot pass here
+    d = ordinary_rename_merge()
     marker = d["marker_original"]
     # an empty/alien buffer shares nothing with the scaffold
     assert scaffold_presence(marker, "") == 0.0
@@ -103,14 +106,17 @@ def test_the_duckdb_grammar_class_never_false_positives():
 
 
 def test_the_calibration_side_takes_pass():
-    """THE FLOOR'S CALIBRATION WITNESS (S30-243's windowed judge):
-    sqlite-0103's replayed take preserves 0.888 of the RELEVANT
-    region's scaffold (the lowest legitimate shape measured under the
-    window), its current take 0.9575, the oracle 0.973. The floor
-    sits at 0.80 — every legitimate shape clears it with margin (a
-    restored 0.90 would REJECT the 0.888 witness; the empirical step
-    chose the bar), the alien class sits at ~0.0."""
-    d = _case("sqlite-history-0103")
+    """THE FLOOR'S CALIBRATION WITNESS (S30-243's windowed judge): a
+    legitimate side take preserves less than all of the RELEVANT
+    region's scaffold, because the other side's clean edits beside the
+    hunks are in it. On sqlite-history-0103 (removed from the corpus on
+    2026-11-26) the replayed take preserved 0.888 — the lowest legitimate
+    shape measured under the window —, its current take 0.9575, the
+    oracle 0.973; the synthetic file of its shape scores 0.88, 1.0 and
+    1.0. The floor sits at 0.80 — every legitimate shape clears it with
+    margin (a restored 0.90 would REJECT the 0.888 witness; the empirical
+    step chose the bar), the alien class sits at ~0.0."""
+    d = ordinary_rename_merge()
     m = d["marker_original"]
     rp = scaffold_presence(m, d["replayed"])
     assert 0.85 <= rp < 0.92  # the witness: a legitimate take at 0.888

@@ -19,7 +19,12 @@ along a different file class:
 Today sqlite-0103 PASSES at 0.976 under the promoted posture (the
 m12-5 re-run, live-verified). M12-4's offline evaluation uses the
 metric PAIR, never either alone; oracle similarity never approaches
-runtime (standing law)."""
+runtime (standing law).
+
+sqlite-history-0103 left the corpus on 2026-11-26, a case that cannot
+pass on this machine. The tests that read it read a synthetic file of its
+shape instead (tests/synthetic_cases.py); the numbers the real case gave
+are quoted where they were the evidence."""
 
 from __future__ import annotations
 
@@ -28,6 +33,8 @@ import json
 import random
 import sys
 from pathlib import Path
+
+from tests.synthetic_cases import ordinary_rename_merge
 
 _ROOT = Path(__file__).resolve().parent.parent
 _TESTDATA = _ROOT / "extracted-testdata" / "realworld"
@@ -50,30 +57,29 @@ def _case(cid: str) -> dict:
     return json.loads((_TESTDATA / f"{cid}.json").read_text())
 
 
-def test_sqlite_0103_oracle_is_an_ordinary_merge():
-    """The inspection's subject: sqlite-history-0103's oracle is a
-    normal merge of 8 rename-vs-edit regions (current renamed
-    separator/newline -> colSeparator/rowSeparator; replayed kept the
-    names and added the ?NL? handling and WIN32 flushing; the human
-    combined them). Any correct resolution lands ~0.95+ — there is
-    nothing 'alternative' about this oracle. Pinned so the case file
-    cannot silently drift for the SA follow-up."""
-    d = _case("sqlite-history-0103")
+def test_an_ordinary_merge_oracle_is_close_to_both_sides():
+    """The inspection's subject had this shape (sqlite-history-0103, a case
+    that left the corpus on 2026-11-26 as one that cannot pass here): an
+    oracle that is a normal merge of 8 rename-vs-addition regions — one
+    side renamed three calls in each (separator/newline -> colSeparator/
+    rowSeparator on the real case), the other kept the names and added
+    handling, the human combined them. Any correct resolution of such a
+    merge lands ~0.95+ against both sides: there is nothing
+    'alternative' about the oracle."""
+    d = ordinary_rename_merge()
     o = d["expected_resolved"]
     assert _R._token_jaccard(o, d["current"]) > 0.97
     assert _R._token_jaccard(o, d["replayed"]) > 0.95
-    marker = d["marker_original"]
-    assert marker.count("<<<<<<<") == 8  # the 8 tiny regions
+    assert d["marker_original"].count("<<<<<<<") == 8  # the 8 tiny regions
 
 
 def test_an_alien_buffer_reads_zero_not_alternative():
     """The s29 specimen's shape: a buffer that is not the file at all
-    (presence 0.0002 — one of 4291 oracle lines) reads token ~0 and
-    presence ~0. A genuinely alternative IMPLEMENTATION of an
-    ordinary-merge oracle cannot exist (the pin above) — so ~0 on
-    this file class means 'not the file', never 'differently
-    correct'."""
-    d = _case("sqlite-history-0103")
+    (on the real case: presence 0.0002 — one of 4291 oracle lines) reads
+    token ~0 and presence ~0. A genuinely alternative IMPLEMENTATION of an
+    ordinary-merge oracle cannot exist (the test above) — so ~0 on this
+    file class means 'not the file', never 'differently correct'."""
+    d = ordinary_rename_merge()
     o = d["expected_resolved"]
     alien = "int main(void) { return 0; }\n"
     assert _R._token_jaccard(alien, o) < 0.01
@@ -104,7 +110,7 @@ def test_token_jaccard_is_structure_blind_by_construction():
     structure at all, which is why M12-4's evaluation reads the
     PAIR (and why a structural sanity floor, not similarity, is the
     SA candidate for the accepted-alien-buffer hole)."""
-    d = _case("sqlite-history-0103")
+    d = ordinary_rename_merge()
     o = d["expected_resolved"]
     lines = o.splitlines()
     rng = random.Random(103)
@@ -119,19 +125,22 @@ def test_emptiness_looks_like_deletion_respect():
     """The S30-37b reconstruction, pinned: side_preservation counts
     a side's DELETED base lines as preserved when ABSENT from the
     output — an empty buffer automatically preserves every deletion.
-    On sqlite-0103 an empty output scores 0.297/0.106, reproducing
-    the s29 alien-buffer row (0.294/0.115); on php-history-0148
-    (deletion-heavy winner churn) it scores 0.909/0.500 — BOTH at or
-    above the WORKING floor: EMPTINESS READS AS A NEAR-PERFECT
-    MERGE to the WORKING judge. The judge is line-SET-membership
-    over the changed lines only — blind to the unchanged ~99% of the
-    file (the scaffold), to order, and to multiplicity. The eval
-    verdict chain needs the scaffold floor (M12-5b)."""
+    On the real sqlite-history-0103 an empty output scored 0.297/0.106,
+    reproducing the s29 alien-buffer row (0.294/0.115); the synthetic
+    file of its shape scores 0.287/0.094 (each side adds more than it
+    deletes, so emptiness keeps a share of its changes and not all);
+    on php-history-0148 (deletion-heavy winner churn) it scores
+    0.909/0.500 — BOTH at or above the WORKING floor: EMPTINESS READS
+    AS A NEAR-PERFECT MERGE to the WORKING judge. The judge is
+    line-SET-membership over the changed lines only — blind to the
+    unchanged ~99% of the file (the scaffold), to order, and to
+    multiplicity. The eval verdict chain needs the scaffold floor
+    (M12-5b)."""
     from capybase.merge_intent import side_preservation
-    d = _case("sqlite-history-0103")
+    d = ordinary_rename_merge()
     wp = side_preservation(d["base"], d["current"], "")
     lp = side_preservation(d["base"], d["replayed"], "")
-    assert abs(wp - 0.2971) < 0.01 and abs(lp - 0.1062) < 0.01
+    assert 0.25 < wp < 0.35 and 0.05 < lp < 0.15
     d2 = _case("php-history-0148")
     wp2 = side_preservation(d2["base"], d2["current"], "")
     lp2 = side_preservation(d2["base"], d2["replayed"], "")
