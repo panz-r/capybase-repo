@@ -25,7 +25,9 @@ import corpus._realworld_build as _B
 #: trees of 2012 to 2016 build with autotools and run their own `make
 #: check`: four merges pass it (jsonc-history-0010, -0012, -0013 and -0016,
 #: 2026-11-26). Three cases are in corpus/UNBUILDABLE.md.
-#: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25.
+#: fmt-history: ctest on fmt-history-0001, 15 tests, 2026-11-25. One case of
+#: each of the family's 4 merge commits was given it, 2026-11-26: three pass,
+#: 5 of the 6 cases. The other is in corpus/UNBUILDABLE.md.
 #: flask-history: pytest from its own lock file on flask-history-0001, 492
 #: tests, 2026-11-25. Only the three newest of the family's 51 merge
 #: commits carry a lock file; one case of each merge was given a suite on
@@ -34,8 +36,13 @@ import corpus._realworld_build as _B
 #: guzzle-history: PHPUnit with the repository's two test servers, on
 #: guzzle-history-0007: 2,743 tests, 11 skipped, none failed, 2026-11-25.
 #: clap-history: cargo test over the workspace, on clap-history-0003,
-#: 2026-11-25.
-#: axum-history: the same, on axum-history-0005, 2026-11-25.
+#: 2026-11-25. One case of each of the family's 9 merge commits was given
+#: it, 2026-11-26: three pass, 6 of the 19 cases. The other 13 are in
+#: corpus/UNBUILDABLE.md.
+#: axum-history: the same, on axum-history-0005, 2026-11-25. One case of
+#: each of the family's 6 merge commits was given it, 2026-11-26: one passes,
+#: 3 of the 17 cases. The other 14 are in corpus/UNBUILDABLE.md, eight of
+#: them until PostgreSQL's client library is on this machine.
 #: sqlite-history: the repository's quicktest target under the conventional
 #: limit on open files, on sqlite-history-0053 (2015) and -0008 (2023), both
 #: 2026-11-25. The trees of 2013 and 2014 have no quicktest target.

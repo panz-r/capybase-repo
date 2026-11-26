@@ -17,7 +17,7 @@ Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (49 cases)
+## Class A — genuinely unbuildable upstream (50 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -401,6 +401,87 @@ the four that pass were measured.
   `libjson-c.la`; its `tests/Makefile.am` still needs `libjson.la`, and
   `make check` stops with no rule to make it. The tests caught up in
   `b1d61d1` (2012-12-18) — 1 case.
+
+## fmt-history: the one of its six that do not pass
+
+(2026-11-26.) Every case of one merge commit shares one tree, so one case of
+each of the family's 4 merge commits was given the registered suite. Three
+pass, 5 cases: `fmt-history-0001`, `fmt-history-0002`, and `fmt-history-0004`
+through `-0006`.
+
+### Today's libstdc++, on a tree of its own time (class D) — 1 case
+
+- `fmt-history-0003` (merge `b3cc9c0567`, 2019-04-28): the tree keeps an
+  experimental `<format>` written against a 2017 draft of the C++20 text, and
+  its test target builds as C++17. Against the libstdc++ of GCC 15 the
+  header's `format_arg_store::args` has incomplete type, the test does not
+  compile, and the suite is not built. The repository moved the header into
+  its tests and switched that test off by default a few weeks later
+  (`25b72fc4`, 2019-05-15; `bb254d14`, 2019-05-27).
+
+## clap-history: the 13 of its 19 that do not pass
+
+(2026-11-26.) One case of each of the family's 9 merge commits was given the
+registered suite, cargo test over the workspace. Three pass, 6 cases:
+`clap-history-0002` through `-0007`.
+
+### The merge commit's own tree is red (class A) — 1 case
+
+- `clap-history-0008` (merge `27441329f`, 2020-07-09): the merge took
+  `get_subcommands` returning an iterator from one parent and kept the other
+  parent's code that calls `.iter()` on it and uses a macro the merge no
+  longer defines. The library does not compile on any compiler. The
+  repository repaired it the same day (`0a266f8c8`, "fix: merge related
+  issues").
+
+### Today's rustc and crates, on trees of their own time (class D) — 12 cases
+
+None of the trees below but the newest carries a lock file, so cargo resolves
+their dependencies on the day of the run.
+
+- `clap-history-0001` (merge `800d7cb8ad`, 2024-05-14): the tree's own lock
+  pins `time 0.3.25`, which does not compile on today's rustc, 1.92
+  (`error[E0282]` in its `format_description/parse/mod.rs`).
+- `clap-history-0009` through `clap-history-0013` (merge `0de9e07412`,
+  2018-11-13): the library and 32 test binaries pass; of the doctests 293
+  pass and one does not compile. The `crate_authors!` example dereferences a
+  raw pointer to a static and takes a reference to it, which rustc denies by
+  default today (`dangerous_implicit_autorefs`).
+- `clap-history-0014` through `clap-history-0017` (merge `f4e19a319`,
+  2018-08-04): the `app_settings` test binary exits with status 1 on clap's
+  own error, "Found argument 'test' which wasn't expected", in a test that
+  expects a positional built from a usage string (`Arg::from("[opt]...
+  'some pos'")`) to take that value; the binary reports no result. The merge
+  sits among work-in-progress commits of a refactor, and a week later the
+  repository committed "Fixed positionals tests" (`632f74557`, 2018-08-11).
+  Whether the era's toolchain passed it was not measured.
+- `clap-history-0018` (merge `2acd9b23f5`, 2017-10-07) and
+  `clap-history-0019` (merge `0d503504d2`, 2016-09-05): the `syntex` crates
+  these trees take derive with `RustcEncodable` and `RustcDecodable`, which
+  rustc no longer has.
+
+## axum-history: the 14 of its 17 that do not pass
+
+(2026-11-26.) One case of each of the family's 6 merge commits was given the
+registered suite, cargo test over the workspace with its examples. One
+passes, 3 cases: `axum-history-0002`, `-0004` and `-0005`.
+
+### The tree builds, and the suite cannot pass on it here (class D) — 14 cases
+
+- `axum-history-0011` (merge `b1ef45469b`, 2025-11-14), `axum-history-0013`
+  (merge `68320009fb`, 2025-11-14) and `axum-history-0019` through
+  `axum-history-0022`, `axum-history-0025` and `axum-history-0026` (merge
+  `f791ec3879`, 2025-09-28): the workspace's `example-diesel-postgres` links
+  against PostgreSQL's client library, and this machine has none (`rust-lld:
+  error: unable to find library -lpq`). The build stops there, before any
+  test runs. **Open:** with the library installed (`libpq-dev`) these can be
+  measured.
+- `axum-history-0029` (merge `17016d6dd6`, 2024-11-16) and
+  `axum-history-0032` through `axum-history-0036` (merge `dee0985dfb`,
+  2024-11-14): the trees carry no lock file. One example of the workspace
+  asks for `axum-server 0.6`, and that crate does not compile against
+  today's `hyper` 1.13: the trait bound `...::BodyData: Buf` is not
+  satisfied in its `server.rs`.
 
 ## The exclusion list (machine-greppable)
 
@@ -840,4 +921,35 @@ flask-history-0101
 jsonc-history-0008
 jsonc-history-0009
 jsonc-history-0017
+# fmt-history: the one that does not pass (see above)
+fmt-history-0003
+# clap-history: the 13 that do not pass (see above)
+clap-history-0001
+clap-history-0008
+clap-history-0009
+clap-history-0010
+clap-history-0011
+clap-history-0012
+clap-history-0013
+clap-history-0014
+clap-history-0015
+clap-history-0016
+clap-history-0017
+clap-history-0018
+clap-history-0019
+# axum-history: the 14 that do not pass (see above)
+axum-history-0011
+axum-history-0013
+axum-history-0019
+axum-history-0020
+axum-history-0021
+axum-history-0022
+axum-history-0025
+axum-history-0026
+axum-history-0029
+axum-history-0032
+axum-history-0033
+axum-history-0034
+axum-history-0035
+axum-history-0036
 ```

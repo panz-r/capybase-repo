@@ -48,14 +48,25 @@ JSONC_LIVE = frozenset(
     f"jsonc-history-{n:04d}" for a, b in ((1, 7), (10, 16))
     for n in range(a, b + 1))
 
+#: fmt-history, clap-history and axum-history: one case of each merge given
+#: its suite, 2026-11-26. Five of fmt's six cases pass, six of clap's
+#: nineteen and three of axum's seventeen; the rest are in the register.
+FMT_LIVE = frozenset(f"fmt-history-{n:04d}" for n in (1, 2, 4, 5, 6))
+CLAP_LIVE = frozenset(f"clap-history-{n:04d}" for n in range(2, 8))
+AXUM_LIVE = frozenset({"axum-history-0002", "axum-history-0004",
+                       "axum-history-0005"})
+#: axum-history's numbering has gaps: 17 cases, numbered up to 0036.
+AXUM_IDS = frozenset(
+    f"axum-history-{n:04d}"
+    for n in (2, 4, 5, 11, 13, 19, 20, 21, 22, 25, 26, 29, 32, 33, 34, 35, 36))
+SMALL_LIVE = FMT_LIVE | CLAP_LIVE | AXUM_LIVE
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
     seven ids (the 2026-11-19 classes A+B), the hundred of class C, the
-    zenodo-hdiff family, every libgit2 case but the four that pass on their
-    own trees, every laravel case but the 25 that pass on theirs, every
-    flask case but the two that pass on theirs, and three json-c cases; no
-    strays."""
+    zenodo-hdiff family, and of each family measured since every case but
+    the ones that pass on their own trees; no strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -72,8 +83,13 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"laravel-history-{n:04d}" for n in range(1, 247)}
         - LARAVEL_LIVE) | (FLASK_IDS - FLASK_LIVE) | (
         {f"jsonc-history-{n:04d}" for n in range(1, 18)}
-        - JSONC_LIVE)
-    assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE) & ids
+        - JSONC_LIVE) | (
+        {f"fmt-history-{n:04d}" for n in range(1, 7)}
+        - FMT_LIVE) | (
+        {f"clap-history-{n:04d}" for n in range(1, 20)}
+        - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE)
+    assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
+                | SMALL_LIVE) & ids
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():

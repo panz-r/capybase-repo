@@ -137,6 +137,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/SeaQL/sea-orm",
         merge_limit=2000,
     ),
+    # 19 cases from 9 merge commits, 2016 to 2025. Six pass on their own
+    # tree; the other 13 are in corpus/UNBUILDABLE.md.
     "clap-history": Dataset(
         id="clap-history",
         kind="git-history",
@@ -182,6 +184,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/pallets/flask",
         merge_limit=2000,
     ),
+    # 17 cases from 6 merge commits, 2024 to 2026. Three pass on their own
+    # tree; the other 14 are in corpus/UNBUILDABLE.md.
     "axum-history": Dataset(
         id="axum-history",
         kind="git-history",
@@ -252,6 +256,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/ClickHouse/ClickHouse",
         merge_limit=2000,
     ),
+    # 6 cases from 4 merge commits, 2018 to 2020. Five pass on their own
+    # tree; the other is in corpus/UNBUILDABLE.md.
     "fmt-history": Dataset(
         id="fmt-history",
         kind="git-history",
