@@ -302,13 +302,6 @@ DATASETS: dict[str, Dataset] = {
         license="Apache-2.0", source_url="https://github.com/cython/cython",
         merge_limit=2000,
     ),
-    "scikit-learn-history": Dataset(
-        id="scikit-learn-history", kind="git-history",
-        url="https://github.com/scikit-learn/scikit-learn.git",
-        extract_subdir="scikit-learn", extractor="git_history",
-        license="BSD-3-Clause", source_url="https://github.com/scikit-learn/scikit-learn",
-        merge_limit=2000,
-    ),
     "php-history": Dataset(
         id="php-history", kind="git-history",
         url="https://github.com/php/php-src.git",

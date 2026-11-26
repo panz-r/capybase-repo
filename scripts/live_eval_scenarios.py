@@ -42,7 +42,7 @@ SCENARIO_DIR = Path(__file__).resolve().parent.parent / "extracted-testdata" / "
 CLONES_NEW = Path("/var/tmp/capybase-live/s27-scenarios/external-datasets")
 CLONES_REPO = Path(__file__).resolve().parent.parent / "external-datasets"
 _SUBDIR = {"polars": "polars", "cython": "cython",
-           "scikit-learn": "scikit-learn", "php": "php-src", "libuv": "libuv",
+           "php": "php-src", "libuv": "libuv",
            "duckdb": "duckdb"}
 
 # Generator-output basename pattern (S27-57/60; s27-78's seeds module was

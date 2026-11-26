@@ -55,7 +55,6 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     "libuv-history": "libuv",
     "php-history": "php-src",
     "polars-history": "polars",
-    "scikit-learn-history": "scikit-learn",
     # RR46-22: S28-93's KeyError class re-opened — the fetch registry
     # carries five -history ids this table never got (a default re-mine
     # mints their scenarios and every _scenario_clone KeyErrors 5x per

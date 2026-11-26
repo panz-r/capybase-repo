@@ -668,34 +668,36 @@ def test_repair_prompt_no_unresolved_section_when_alone():
     assert "unresolved conflict regions" not in prompt
 
 
-def test_the_scikit_0005_query_reconstruction():
-    """THE REAL CASE: the else-block unit (empty HEAD side), the file's
-    OTHER block being the def-signature conflict whose union the oracle
-    took, and the downstream 'line 1935' failure. The repair query must
-    finally SHOW the model the signature conflict — the fork it was
-    never asked about while being told to fix line 1935."""
-    import json
-    from pathlib import Path
+def test_the_repair_query_shows_the_file_s_other_unresolved_block():
+    """THE SHAPE of scikit-learn-history-0005 (a case that left the corpus
+    on 2026-11-26 as one that cannot pass here): the unit under repair is
+    an else-block with an empty HEAD side; the file's OTHER block, above
+    it, is a def-signature conflict whose union the oracle took; the
+    failure sits at a line below both. The repair query must SHOW the
+    model the signature conflict — the fork it was never asked about
+    while being told to fix that line."""
     from capybase.adapters.parsers import parse_marker_blocks
     from capybase.resolution_engine import build_repair_prompt as _brp
 
-    case_p = Path(__file__).resolve().parents[1] / (
-        "extracted-testdata/realworld/scikit-learn-history-0005.json")
-    if not case_p.exists():
-        import pytest
-        pytest.skip("corpus case not present")
-    case = json.loads(case_p.read_text())
-    wt = case["marker_original"]
+    sig_cur = 'def _pick_rows(self, X, dtype, how="all", copy=True):'
+    sig_rep = "def _pick_rows(self, X, dtype, how, copy):"
+    wt = (
+        f"<<<<<<< HEAD\n{sig_cur}\n=======\n{sig_rep}\n>>>>>>> topic\n"
+        "    rows = check_input(X)\n"
+        "<<<<<<< HEAD\n=======\n    else:\n        return rows\n"
+        ">>>>>>> topic\n")
     blocks = parse_marker_blocks(wt)
-    assert len(blocks) >= 2  # the split-region shape
+    assert len(blocks) == 2  # the split-region shape
     # the unit under repair = the LAST block (the empty-HEAD else block)
     own = blocks[-1]
+    assert not (own.current_text or "").strip()
     u = ConflictUnit(
-        session_id="s", step_index=1, path="sklearn/preprocessing/data.py",
+        session_id="s", step_index=1, path="sample/steps.py",
         language="python", conflict_type="UU",
-        unit_id="sklearn/preprocessing/data.py:1:2",
+        unit_id="sample/steps.py:1:2",
         unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text=case["base"]),
+        base=ConflictSide(label="BASE", text="def _pick_rows(self, X):\n"
+                                             "    rows = check_input(X)\n"),
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
                              text=own.current_text),
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
@@ -711,9 +713,9 @@ def test_the_scikit_0005_query_reconstruction():
     prompt = _brp(u, _ctx(), _candidate(), failures, attempt=0)
     # the def-signature block rides with BOTH side heads — the union
     # question is finally visible in the query the model actually sees
-    assert "_transform_selected" in prompt
-    assert "retain_order=False" in prompt
-    assert "dtype, selected=\"all\", copy=True" in prompt
+    assert sig_cur in prompt
+    assert sig_rep in prompt
+    assert "unresolved conflict regions" in prompt
     assert "sit at/after line" in prompt
     assert "suspected_validator_error" in prompt
 

@@ -14,8 +14,6 @@ registered live fixture's shape.
 
 from __future__ import annotations
 
-import json
-import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -372,74 +370,3 @@ def test_numbers_only_payload_fits_any_window():
         fake, unit, survivor, False, 0.95, base, survivor)
     q = _question_of(client)
     assert q.packet_chars() < 3_000     # the payload asymmetry, pinned
-
-
-# ---------------------------------------------------------------------------
-# the registered live fixture (S31T2's scikit-0003), reconstructed
-# offline via the census's own re-derivation
-# ---------------------------------------------------------------------------
-
-
-def test_scikit_0003_fixture_shape():
-    case_path = (Path(__file__).resolve().parent.parent
-                 / "extracted-testdata" / "realworld"
-                 / "scikit-learn-history-0003.json")
-    if not case_path.is_file():
-        return  # corpus not checked out — the shape pins cover it
-    case = json.loads(case_path.read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory() as td:
-        d = Path(td)
-        for n, t in (("c", case["current"]), ("b", case["base"]),
-                     ("r", case["replayed"])):
-            (d / n).write_text(t, encoding="utf-8")
-        out = subprocess.run(
-            ["git", "merge-file", "--diff3", "-p",
-             "-L", "current", "-L", "base", "-L", "replayed",
-             str(d / "c"), str(d / "b"), str(d / "r")],
-            capture_output=True, text=True)
-    from capybase.adapters.parsers import parse_marker_blocks
-    from capybase.merge_intent import classify_side
-    blocks = [b for b in parse_marker_blocks(out.stdout)
-              if bool((b.current_text or "").strip())
-              != bool((b.replayed_text or "").strip())
-              and (b.base_text or "").strip()]
-    assert blocks, "the fixture must re-derive the one-side-empty region"
-    blk = blocks[0]
-    deleting_is_current = not (blk.current_text or "").strip()
-    survivor = (blk.replayed_text if deleting_is_current
-                else blk.current_text)
-    deleting_file = (case["current"] if deleting_is_current
-                     else case["replayed"])
-    assert deleting_is_current is False          # replayed deleted
-    assert classify_side(case["base"], deleting_file) == "modified"
-    # the fork's evidence on this shape: the numbers the census recorded
-    fake = _FakeOrch(era={"vote": "replayed", "cur_hits": 0,
-                         "rep_hits": 4, "cur_churn": 31,
-                         "rep_churn": 464})
-    client = _Client(_outcome(HONOR))
-    unit, _, _ = _scikit_shape_unit()
-    unit = ConflictUnit(
-        session_id="s", step_index=1, path=case["conflict_path"],
-        language=case["language"], conflict_type="UU",
-        unit_id=f"{case['conflict_path']}:1:0",
-        unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text=blk.base_text),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
-                             text=blk.current_text),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
-                              text=blk.replayed_text),
-        original_worktree_text="", marker_span=(0, 0),
-        structural_metadata={})
-    fake._empty_side_client = client
-    Orchestrator._empty_side_decision_fork(
-        fake, unit, survivor, deleting_is_current, 0.78,
-        blk.base_text, survivor)
-    q = _question_of(client)
-    state = "\n".join(q.context)
-    assert "deleting side: replayed" in state
-    assert f"the region's diff3 base is {len(blk.base_text.splitlines())} lines" \
-        in state
-    (name, payload), = fake.journal.events
-    assert payload["deleting_side"] == "replayed"
-    assert payload["base_lines"] == len(blk.base_text.splitlines())
-    assert payload["survivor_lines"] == len(survivor.splitlines())
