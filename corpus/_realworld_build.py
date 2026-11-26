@@ -366,7 +366,8 @@ def _laravel_suite_command() -> str:
 
 
 def _sqlite_suite_command() -> str:
-    """sqlite's own quick test target, with the conventional limit on open
+    """sqlite's own quick test target where the tree has one, and its own
+    ``make test`` where it does not, with the conventional limit on open
     files.
 
     The oserror tests of the suite open 2,000 database handles and expect
@@ -376,18 +377,27 @@ def _sqlite_suite_command() -> str:
     written to: on a pristine tree of sqlite-history-0053 they were the
     only failures.
 
+    The quick target is in the trees from 2015-06-10 on. The 52 merges
+    before it have no such rule and offer ``make test`` instead: the same
+    harness over the same test files, the fuzzers of the time before it,
+    and the same summary line. The command asks make for the quick target
+    before it chooses: ``make -n`` prints the recipe of a target the tree
+    has and stops with no rule for one it does not.
+
     The runner of the one tree whose quick target goes through it takes
     its number of processes from NJOB and otherwise uses every core; the
-    variable is set for it as for the rest. That tree's suite does not
-    pass on this machine yet: its runner configures each test binary in a
-    directory of its own and looks for Tcl where the system tclsh was
-    built to install it.
+    variable is set for it as for the rest. That tree is in
+    corpus/UNBUILDABLE.md: its runner configures each test binary in a
+    directory of its own and looks for Tcl's configuration file where the
+    system tclsh was built to install it.
 
     CFLAGS sets -O1: the test binary is the amalgamation and the test
     sources in one, and every measured run built it that way.
     """
     return ("export NJOB=1; ulimit -n 1024; "
-            "make quicktest CFLAGS='-std=gnu99 -O1'")
+            "if make -n quicktest CFLAGS='-std=gnu99 -O1' >/dev/null 2>&1; "
+            "then T=quicktest; else T=test; fi; "
+            "make $T CFLAGS='-std=gnu99 -O1'")
 
 #: The Rust crates' suite. The harness rewrites a ``-j`` a command carries
 #: and adds none, and cargo without one builds on every core.
@@ -424,12 +434,14 @@ C_TEST_COMMANDS: dict[str, str] = {
     # './runtest --single unit/type/string' all-pass). The full suite is
     # the command; the eval's timeout records None (not False) on overrun.
     "redis-history": "./runtest",
-    # sqlite's own quick test target. It builds the test binary in the tree
-    # from the Tcl flags configure recorded (dataset_configure_flags hands
-    # configure the extracted Tcl tree). VERIFIED on pristine trees
+    # sqlite's own quick test target, or `make test` on a tree that has no
+    # such rule (_sqlite_suite_command). Both build the test binary in the
+    # tree from the Tcl flags configure recorded (dataset_configure_flags
+    # hands configure the extracted Tcl tree). VERIFIED on pristine trees
     # (2026-11-25): sqlite-history-0053 (60s), -0016 (97s) and -0008 (97s),
-    # each "0 errors out of <N> tests". The trees of 2013 and 2014 have no
-    # such target.
+    # each "0 errors out of <N> tests". VERIFIED again on 2026-11-26, on
+    # one case of each of the family's 106 merges: the quick target passed
+    # on 37 trees in 48 to 216 seconds, `make test` on 20 in 81 to 147.
     "sqlite-history": _sqlite_suite_command(),
     # Rust crates: the case worktree IS the crate; cargo test with the
     # probe's timeout. Big suites (tokio) partial-run to a timeout → the

@@ -10,6 +10,7 @@ been seen passing on a pristine tree of the family on this machine.
 from __future__ import annotations
 
 import re
+import subprocess
 
 import pytest
 
@@ -212,12 +213,20 @@ def test_fmt_suite_turns_its_tests_on_and_builds_with_one_job():
 
 def test_sqlite_suite_is_read_from_the_test_binary_s_summary():
     """The test binary's summary, as printed on pristine trees of
-    sqlite-history-0053 and -0027."""
+    sqlite-history-0053 and -0027, and under `make test` on the tree of
+    sqlite-history-0070, which has no quick target."""
     short = "0 errors out of 137181 tests"
     long = ("0 errors out of 248678 tests "
             "on x670E Linux 64-bit little-endian")
     assert _B.suite_verdict("sqlite-history", 0, short) is True
     assert _B.suite_verdict("sqlite-history", 0, long) is True
+    # the fuzzcheck step of `make test` prints a summary of its own before
+    # the suite's; it is no proof of the suite
+    fuzzcheck = ("fuzzcheck: 0 errors out of 20557 tests in 11.329 seconds\n"
+                 + short)
+    assert _B.suite_verdict("sqlite-history", 0, fuzzcheck) is True
+    fuzzcheck_only = "fuzzcheck: 0 errors out of 20557 tests in 11.329 seconds"
+    assert _B.suite_verdict("sqlite-history", 0, fuzzcheck_only) is None
     # a run that counted an error, or no test, has not passed; a count
     # that merely starts with a zero is not a zero
     for out in ("3 errors out of 137182 tests",
@@ -233,9 +242,34 @@ def test_sqlite_suite_runs_with_the_conventional_limit_on_open_files():
     on a pristine tree of sqlite-history-0053 those three tests were the
     only failures."""
     cmd = _B.family_registration("sqlite-history")["test"]
-    assert cmd.startswith("export NJOB=1; ulimit -n 1024; make quicktest")
+    assert cmd.startswith("export NJOB=1; ulimit -n 1024; if make -n quicktest")
     # the Tcl tree reaches the test binary through configure, not the command
     assert "TCL_CONFIG_SH" not in cmd
+
+
+def test_sqlite_suite_runs_the_target_the_tree_has(tmp_path):
+    """The quick target is in the trees from 2015-06-10 on. The 52 merges
+    before it have no such rule and offer `make test` instead, which runs
+    the same test files and prints the same summary. The command asks make
+    for the quick target before it chooses, and runs one target either way,
+    under the same flags. On the tree of sqlite-history-0070 (2015-05-27)
+    it chose `make test`, and the suite passed."""
+    cmd = _B.C_TEST_COMMANDS["sqlite-history"]
+    guard, _, run = cmd.partition("; make $T")
+    assert guard == ("export NJOB=1; ulimit -n 1024; if make -n quicktest "
+                     "CFLAGS='-std=gnu99 -O1' >/dev/null 2>&1; "
+                     "then T=quicktest; else T=test; fi")
+    assert run == " CFLAGS='-std=gnu99 -O1'"
+
+    def choice(makefile):
+        (tmp_path / "Makefile").write_text(makefile)
+        p = subprocess.run(["bash", "-c", guard + '; echo "choice=$T"'],
+                           cwd=tmp_path, capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip().splitlines()[-1]
+
+    assert choice("all:\n\ttrue\n") == "choice=test"
+    assert choice("quicktest:\n\ttrue\n") == "choice=quicktest"
 
 
 def test_a_registered_command_is_the_table_s_own(monkeypatch):
