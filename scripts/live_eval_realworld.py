@@ -415,9 +415,9 @@ PASS_THRESHOLD = float(os.environ.get("CAPYBASE_PASS_THRESHOLD", "0.90"))
 # extracted tree and adapts (cmake → autotools fallback) per case, injecting
 # per-dataset era CFLAGS + include flags (C_DATASET_CFLAGS /
 # dataset_include_flags — also in corpus._realworld_build). The era headers
-# under /tmp/capybase-era-includes are extracted EAGERLY here by
-# _ensure_dataset_includes (a network fetch that cannot live in the corpus
-# suite); the corpus side reads the prefix passively.
+# (DATASET_INCLUDE_PREFIX, in corpus._realworld_build) are extracted EAGERLY
+# here by _ensure_dataset_includes (a network fetch that cannot live in the
+# corpus suite); the corpus side reads the prefix passively.
 
 
 #: Sprint-26 A5 (era recovery): the validated rust dep patches. Old tokio
@@ -664,21 +664,40 @@ def _retarget_tcl_config() -> None:
             pass
 
 
+def _era_includes_complete(prefix: Path) -> bool:
+    """Whether the extracted tree holds what is read from it: the header
+    directory, the stub library and a ``tclConfig.sh`` whose paths are this
+    prefix's.
+
+    The extractor used to trust a prefix for as long as its directory
+    existed, and a download cut short left such a directory for good. Under
+    the cache directory nothing clears it, so an incomplete tree has to be
+    told from a whole one; so does one carried over from another prefix,
+    whose config still names that one.
+    """
+    if not (prefix / "tcl8.6" / "tcl.h").is_file():
+        return False
+    if not list(prefix.glob("tcl-lib/usr/lib/*/libtclstub8.6.a")):
+        return False
+    config = _tcl_config_sh(prefix / "tcl-lib")
+    if not config or not Path(config).is_file():
+        return False
+    return f"-I{prefix / 'tcl8.6'}" in Path(config).read_text(
+        encoding="utf-8", errors="replace")
+
+
 def _ensure_dataset_includes() -> None:
-    """Extract era headers (tcl8.6-dev) into the local prefix if absent.
+    """Extract the era headers (tcl8.6-dev) unless the tree is whole.
 
     Runs once per process (called eagerly at startup so the corpus-side
     passive ``dataset_include_flags`` finds the prefix for every case).
-    Best-effort: on any failure the prefix stays empty and the prepare
+    Best-effort: on any failure the prefix stays as it is and the prepare
     simply omits the -I flags (the tcl cases then fail the gate and
-    classify era honestly, as before).
+    classify era honestly, as before); the next start tries again.
     """
     _retarget_tcl_config()
     from corpus._realworld_build import DATASET_INCLUDE_PREFIX
-    if DATASET_INCLUDE_PREFIX.exists():
-        return
-    marker = DATASET_INCLUDE_PREFIX.parent / ".era-includes.ok"
-    if marker.exists():
+    if _era_includes_complete(DATASET_INCLUDE_PREFIX):
         return
     try:
         import subprocess as _sp
@@ -688,6 +707,9 @@ def _ensure_dataset_includes() -> None:
                 ["apt-get", "download", "tcl8.6-dev"],
                 cwd=td, check=True, capture_output=True, timeout=120)
             deb = next(Path(td).glob("tcl8.6-dev*.deb"))
+            # what an incomplete tree left is replaced, not added to
+            for part in ("tcl-lib", "tcl8.6"):
+                shutil.rmtree(DATASET_INCLUDE_PREFIX / part, ignore_errors=True)
             DATASET_INCLUDE_PREFIX.mkdir(parents=True, exist_ok=True)
             # Extract the header tree AND the dev lib tree (tclConfig.sh +
             # libtcl8.6.so live under usr/lib — the OUTPUT-TEST build of
@@ -706,13 +728,13 @@ def _ensure_dataset_includes() -> None:
         # builds: VERIFIED end-to-end (testfixture rc=0, quicktest rc=0 on
         # an oracle-resolved tree).
         _retarget_tcl_config()
-        marker.touch()
     except Exception:  # noqa: BLE001 — best-effort; cases degrade to era
         pass
 
 # The extracted tclConfig.sh path (sqlite's output-test build needs it).
-def _tcl_config_sh() -> str:
-    """Tcl's real ``tclConfig.sh`` under the extracted dev tree.
+def _tcl_config_sh(root: Path | None = None) -> str:
+    """Tcl's real ``tclConfig.sh`` under the extracted dev tree ``root``,
+    or under the prefix when no root is given.
 
     The Debian package puts a two-line wrapper beside the real file. The
     wrapper only sources the real one through a system path. sqlite's
@@ -721,8 +743,9 @@ def _tcl_config_sh() -> str:
     of sqlite-history-0001, 2026-11-25). The file that defines
     ``TCL_STUB_LIB_SPEC`` is the real one.
     """
-    from corpus._realworld_build import DATASET_INCLUDE_PREFIX
-    root = DATASET_INCLUDE_PREFIX / "tcl-lib"
+    if root is None:
+        from corpus._realworld_build import DATASET_INCLUDE_PREFIX
+        root = DATASET_INCLUDE_PREFIX / "tcl-lib"
     hits = sorted(root.rglob("tclConfig.sh")) if root.is_dir() else []
     real = [
         hit for hit in hits

@@ -645,6 +645,35 @@ C_DATASET_CFLAGS: dict[str, str] = {
     "sqlite-history": "-std=gnu99",
 }
 
+def era_include_home() -> Path:
+    """Where the harness keeps the era headers when the environment names
+    nowhere: under the user's cache directory.
+
+    The tree is a cache, not scratch. It lived under /tmp, which is memory
+    on the machine the trials run on. /var/tmp is not its place either:
+    systemd deletes every file there that was not read for 30 days, one at
+    a time, and the prefix is trusted for as long as its directory exists.
+    The cargo cache met that cleaner first (``cargo_cache_home`` in the
+    trial program).
+    """
+    base = os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")
+    return Path(base) / "capybase-era-includes"
+
+
+def era_include_prefix() -> Path:
+    """The prefix the era headers are read from.
+
+    RR46-28: the include prefix is env-overridable — a fixed path in a
+    world-writable directory is a local-trust hazard (a planted tcl.h on a
+    multi-user box compiles into oracle builds); CAPYBASE_ERA_INCLUDE_PREFIX
+    points the passive reader at the run's own trusted root (the eval's
+    eager extractor writes there). An empty value names nowhere and reads
+    as unset.
+    """
+    return Path(os.environ.get("CAPYBASE_ERA_INCLUDE_PREFIX")
+                or era_include_home())
+
+
 #: Sprint-26 A1: extra INCLUDE paths per dataset, extracted from .debs
 #: (no root: ``apt-get download tcl8.6-dev && dpkg-deb -x``). The sqlite
 #: tclsqlite.c cases need tcl.h — VERIFIED: sqlite-0065 builds rc=0 with
@@ -652,13 +681,7 @@ C_DATASET_CFLAGS: dict[str, str] = {
 #: fetch — lives there, not here); this module only READS the prefix.
 #: Empty when the extraction isn't available (those cases stay era-dead
 #: honestly).
-#: RR46-28: the include prefix is env-overridable — the fixed /tmp path
-#: is a local-trust hazard (a planted tcl.h on a multi-user box compiles
-#: into oracle builds); CAPYBASE_ERA_INCLUDE_PREFIX points the passive
-#: reader at the run's own trusted root (the eval's eager extractor
-#: writes there). Default unchanged: the extractor/live contract.
-DATASET_INCLUDE_PREFIX = Path(__import__("os").environ.get(
-    "CAPYBASE_ERA_INCLUDE_PREFIX", "/tmp/capybase-era-includes"))
+DATASET_INCLUDE_PREFIX = era_include_prefix()
 DATASET_EXTRA_INCLUDES: dict[str, list[str]] = {
     "sqlite-history": ["tcl8.6"],  # -> DATASET_INCLUDE_PREFIX/tcl8.6
 }
