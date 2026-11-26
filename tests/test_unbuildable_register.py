@@ -15,10 +15,19 @@ for a registered id is a loud SystemExit — never a silent absence.
 """
 
 
+#: libgit2-history: thirty-one cases were mined and each one's own tree was
+#: built and given the family's suite; these four pass. The rest are in the
+#: register, and this set keeps them from taking a live case with them.
+LIBGIT2_LIVE = frozenset({
+    "libgit2-history-0003", "libgit2-history-0004",
+    "libgit2-history-0005", "libgit2-history-0007"})
+
+
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
-    seven ids (the 2026-11-19 classes A+B) and the hundred of class C,
-    the zenodo-hdiff family; no strays."""
+    seven ids (the 2026-11-19 classes A+B), the hundred of class C, the
+    zenodo-hdiff family, and every libgit2 case but the four that pass on
+    their own trees; no strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -29,7 +38,10 @@ def test_register_ids_parse_from_the_fenced_block():
         "duckdb-history-0118", "duckdb-history-0129",
         "duckdb-history-0133", "duckdb-history-0134",
         "duckdb-history-0149",
-    } | {f"zenodo-hdiff-{n:04d}" for n in range(1, 101)}
+    } | {f"zenodo-hdiff-{n:04d}" for n in range(1, 101)} | (
+        {f"libgit2-history-{n:04d}" for n in range(1, 32)}
+        - LIBGIT2_LIVE)
+    assert len(LIBGIT2_LIVE & ids) == 0
 
 
 def test_zenodo_hdiff_cases_have_no_repository_to_verify_in():

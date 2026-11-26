@@ -33,9 +33,9 @@ import corpus._realworld_build as _B
 #: sqlite-history: the repository's quicktest target under the conventional
 #: limit on open files, on sqlite-history-0053 (2015) and -0008 (2023), both
 #: 2026-11-25. The trees of 2013 and 2014 have no quicktest target.
-#: libgit2-history: the repository's three local test runs, on its newest
-#: tree, 2026-11-25. Its cases are verified one by one; those whose own
-#: merge commit does not build are in corpus/UNBUILDABLE.md.
+#: libgit2-history: the repository's three local test runs, on the own tree
+#: of four of its thirty-one cases (-0003, -0004, -0005 and -0007),
+#: 2026-11-26. The other twenty-seven are in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",

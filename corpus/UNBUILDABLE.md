@@ -13,10 +13,11 @@ beside the cases would be invisible to git.
 Exclusion does NOT delete the case JSONs: the corpus record and the
 mint history stay; only eval inclusion is revoked.
 
-Three classes, one eval disposition (the class distinction stays
-recorded — class B is revisitable if the materialization improves):
+Four classes, one eval disposition (the class distinction stays
+recorded — class B is revisitable if the materialization improves, and
+class D if the family's registered suite changes):
 
-## Class A — genuinely unbuildable upstream (2 cases)
+## Class A — genuinely unbuildable upstream (15 cases)
 
 The upstream tree AT THE MERGE SHA is self-inconsistent; no
 environment, dependency, or flag can cure first-party source that
@@ -36,7 +37,7 @@ clone, blobs fetched at the merge sha itself):
   feature-branch mid-refactor state harvested from inside duckdb's
   PEG-parser development window.
 
-## Class B — harness era-mix, not the corpus (5 cases)
+## Class B — harness era-mix, not the corpus (11 cases)
 
 The upstream tree at each sha is SELF-CONSISTENT for exactly the
 symbols the gate failed on; the `legacy_flattened` materialization
@@ -102,6 +103,78 @@ roster advances past them):
 Watch: if the ran-and-escalated shape recurs across the deep-history
 batches, the pre-merge baseline's `both_changed` overlay deserves a
 materialization review of its own.
+
+## libgit2-history: the twenty-seven of its thirty-one that do not pass
+
+(2026-11-26.) Each case's own tree was built and given the family's
+registered suite, through the harness's own materialization. Four pass:
+`libgit2-history-0003`, `-0004`, `-0005` and `-0007`. The rest are
+excluded, in three groups.
+
+The tree a trial builds for a case is the state a rebase stops in: the
+first parent's tree with the other side's changes to every file but the
+conflict's. A case is dead when nothing written in the one conflicted file
+can make that state compile. To tell the first group from the second, each
+merge commit's own tree was built here as well.
+
+### Class A, the merge commit's own tree does not build (13 cases)
+
+- `libgit2-history-0011` through `-0018`: eight conflict files of one
+  merge, `570ef74a07`. Its `src/libgit2/commit.c` defines
+  `git_commit__parse_ext` against a declaration with another signature.
+  The repository's next commit is `Fix merge error`, and the one after it
+  `Remove stray comma`.
+- `libgit2-history-0019` — `68bbcefd35`: `include/git2/repository.h`
+  names the type `git_oidarray`, which no header of that tree defines.
+  The repository's next commit is `remove build errors`.
+- `libgit2-history-0021` — `52ba17f3d6`: `include/git2/common.h` names
+  `GIT_OPT_ENABLE_SHALLOW`, which the enumeration of that tree does not
+  have. The repository's next commit is `fix build errors`.
+- `libgit2-history-0020` — `09acf69865`: `src/libgit2/commit.c` fails to
+  link on `git_oid__parse`.
+- `libgit2-history-0001` and `-0002`: two conflict files of one merge,
+  `8ceb52bcc8`. Its `src/libgit2/config.c` uses
+  `GIT_CONFIG_LEVEL_PROGRAMDATA`, which that tree no longer defines. The
+  repository's next commit is `win32: complete removal of PROGRAMDATA`.
+
+### Class B, the merge commit's tree builds and the rebase's does not
+(6 cases)
+
+- `libgit2-history-0006`, `-0008` and `-0009`: `src/libgit2/libgit2.c`
+  calls `git_error_global_init`, which the tree no longer declares.
+- `libgit2-history-0010` — `190a4c55df`: the library fails to link. The
+  merge kept the topic's `src/libgit2/transports/auth_ntlmclient.c` and
+  dropped upstream's `auth_ntlm.c`; the rebase's tree holds both, and
+  each defines `git_http_auth_ntlm`.
+- `libgit2-history-0022` and `-0029`: merges of the main line into
+  branches that still carry `src/buf_text.h`, from before `d525e063b`
+  removed it. The other side's `src/buffer.h` is laid over that tree, and
+  the two files each define the type `git_buf_text_stats`.
+
+### Class D, the tree builds and the registered suite cannot pass on it
+(8 cases)
+
+- `libgit2-history-0030` and `-0031` (2017): the build defines no test
+  entry the command selects. On both the suite printed "No tests were
+  found!!!".
+- `libgit2-history-0023` — `0a7c00be7f`: the tree's own `invasive` entry
+  selects the suite `core::ftruncate`, and the tree has that test under
+  `tests/util/`. The entry stops before running a test: "No suite matching
+  'core::ftruncate' found."
+- `libgit2-history-0024`, `-0026`, `-0027` and `-0028`: the test
+  `refs::revparse::date` asks what `HEAD@{10 years ago}` names in a reflog
+  whose entries are dated 2012, and expects the answer it had while ten
+  years reached back before them. The repository removed the assertion in
+  `bdab22384`, after these four merges.
+- `libgit2-history-0025`: the same test, and two blame tests that blame
+  the repository's own `include/git2.h` at an old commit and ask for
+  objects that the repository of the built tree does not hold.
+
+The eight would run again under a command that invokes clar's test binary
+itself, as the tree's own CMake file does, with that one test left out. On
+a tree of `libgit2-history-0027` such a command was tried and passed. It
+prints clar's own output, which has no summary line to read a green run
+from, so the command stays as registered.
 
 ## Class C — no repository to build or test in (100 cases)
 
@@ -230,4 +303,32 @@ zenodo-hdiff-0097
 zenodo-hdiff-0098
 zenodo-hdiff-0099
 zenodo-hdiff-0100
+# libgit2-history: the twenty-seven that do not pass (see above)
+libgit2-history-0001
+libgit2-history-0002
+libgit2-history-0006
+libgit2-history-0008
+libgit2-history-0009
+libgit2-history-0010
+libgit2-history-0011
+libgit2-history-0012
+libgit2-history-0013
+libgit2-history-0014
+libgit2-history-0015
+libgit2-history-0016
+libgit2-history-0017
+libgit2-history-0018
+libgit2-history-0019
+libgit2-history-0020
+libgit2-history-0021
+libgit2-history-0022
+libgit2-history-0023
+libgit2-history-0024
+libgit2-history-0025
+libgit2-history-0026
+libgit2-history-0027
+libgit2-history-0028
+libgit2-history-0029
+libgit2-history-0030
+libgit2-history-0031
 ```
