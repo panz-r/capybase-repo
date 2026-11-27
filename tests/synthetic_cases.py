@@ -136,10 +136,10 @@ def cross_boundary_addition() -> dict:
     side's whole file, which the conflict spans).
     """
     head = [
-        "use crate::common::setup::create_table;",
+        "use crate::common::setup::prepare_schema;",
         "",
         "pub async fn create_tables(db: &DbConn) -> Result<(), DbErr> {",
-        "    create_table(db).await?;",
+        "    prepare_schema(db).await?;",
     ]
     block_1 = [
         "<<<<<<< A",
@@ -160,7 +160,7 @@ def cross_boundary_addition() -> dict:
             f"pub async fn list_table_{k}(db: &DbConn) -> Result<Vec<Row>, DbErr> {{",
             f"    let name = Alias::new(\"item_{k}\");",
             "    let stmt = Query::select().column(name).to_owned();",
-            "    db.query_all(stmt).await",
+            "    db.fetch_rows(stmt).await",
             "}",
             "",
         ]
@@ -169,10 +169,10 @@ def cross_boundary_addition() -> dict:
         "pub async fn make_enum_table(db: &DbConn) -> Result<ExecResult, DbErr> {",
         "    let backend = db.get_database_backend();",
         "    let stmts = match backend {",
-        "        DbBackend::MySql | DbBackend::Sqlite => Vec::new(),",
+        "        DbBackend::MySql | DbBackend::Sqlite => vec![],",
         "        DbBackend::Postgres => vec![Type::create().as_enum(Alias::new(\"kind\"))",
         "            .values(vec![Alias::new(\"plain\"), Alias::new(\"spare\")])",
-        "            .to_owned()],",
+        "            .take()],",
         "    };",
         "    create_enum(db, &stmts).await",
         "}",
@@ -180,7 +180,7 @@ def cross_boundary_addition() -> dict:
         "pub async fn make_byte_key_table(db: &DbConn) -> Result<ExecResult, DbErr> {",
         "    let stmt = Table::create().table(byte_key::Entity)",
         "        .col(ColumnDef::new(byte_key::Column::Id).binary().not_null())",
-        "        .to_owned();",
+        "        .take();",
         "    db.execute(&stmt).await",
         "}",
         "=======",
@@ -188,7 +188,7 @@ def cross_boundary_addition() -> dict:
         "    let mut id = ColumnDef::new(byte_key::Column::Id);",
         "    id.binary().not_null().primary_key();",
         "    let stmt = Table::create().table(byte_key::Entity).col(&mut id)",
-        "        .to_owned();",
+        "        .take();",
         "    db.execute(&stmt).await",
         "}",
         ">>>>>>> B",
