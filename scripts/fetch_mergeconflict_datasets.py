@@ -114,6 +114,8 @@ DATASETS: dict[str, Dataset] = {
         license="CC-BY-4.0",
         source_url="https://zenodo.org/records/3751038",
     ),
+    # 45 cases from 23 merge commits, 2015-03 to 2025-09. Ten pass on their
+    # own tree; the other 26 are in corpus/UNBUILDABLE.md.
     "serde-history": Dataset(
         id="serde-history",
         kind="git-history",

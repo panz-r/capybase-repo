@@ -482,6 +482,30 @@ def _libuv_suite_command() -> str:
 #: and adds none, and cargo without one builds on every core.
 _CARGO_SUITE = "cargo test -j1 --workspace"
 
+def _serde_suite_command() -> str:
+    """serde's own suite over the workspace, with today's rustc kept to
+    warnings.
+
+    The trees deny their own lints (``#![deny(missing_docs,
+    unused_imports)]`` in ``serde/src/lib.rs``), and today's rustc reports a
+    re-export that the compilers of the time took without a word: with the
+    denial in force the trees of 2017 and 2021 do not compile. RUSTFLAGS
+    ``--cap-lints=warn`` gives every crate of the build the silence of its
+    own time; it turns no error into a pass.
+
+    The trees of 2017-04 carry a crate that no stable compiler builds,
+    ``test_suite/no_std`` (``#![feature(start)]``): it is built to show that
+    the derive works without std on a nightly compiler, it holds no test, and
+    the workspace's suite stops on it. The command leaves it out where the
+    tree has it, by the name its manifest gives.
+    """
+    return (
+        "export RUSTFLAGS=--cap-lints=warn; "
+        "N=$(sed -n 's/^name = \"\\(.*\\)\"/\\1/p' "
+        "test_suite/no_std/Cargo.toml 2>/dev/null); "
+        "cargo test -j1 --workspace ${N:+--exclude \"$N\"}")
+
+
 #: cargo's summary for one test binary. cargo exits nonzero when any binary
 #: fails or errors, so with a zero exit one "ok" line that counts tests is a
 #: green run. clap-history-0003: "test result: ok. 916 passed; 0 failed; 0
@@ -579,6 +603,11 @@ C_TEST_COMMANDS: dict[str, str] = {
     # each of the family's 20 merge commits, 2026-11-27: eleven pass, in 46
     # to 108 s; the others are in corpus/UNBUILDABLE.md.
     "sea-orm-history": _CARGO_SUITE,
+    # serde's own suite, today's rustc kept to warnings (_serde_suite_command).
+    # VERIFIED on one case of each of the family's 23 merge commits,
+    # 2026-11-27: ten pass, in 12 to 54 s; the others are in
+    # corpus/UNBUILDABLE.md.
+    "serde-history": _serde_suite_command(),
     # tokio's own suite over the whole workspace, one build job. The command
     # registered before selected the library's unit tests alone. VERIFIED on
     # one case of each of the family's 17 merge commits, 2026-11-27: four
@@ -655,6 +684,7 @@ C_TEST_OK: dict[str, str] = {
     "axum-history": _CARGO_OK,
     "tokio-history": _CARGO_OK,
     "sea-orm-history": _CARGO_OK,
+    "serde-history": _CARGO_OK,
     # ctest's summary; libgit2-history's newest tree: "100% tests passed, 0
     # tests failed out of 3".
     "libgit2-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
@@ -688,6 +718,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "axum-history": 1800,
     "tokio-history": 1800,
     "sea-orm-history": 1800,
+    "serde-history": 1800,
     "sqlite-history": 1800,
     "libgit2-history": 1800,
     "laravel-history": 1800,

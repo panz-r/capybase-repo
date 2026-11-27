@@ -67,11 +67,15 @@ import corpus._realworld_build as _B
 #: sea-orm-history: the same, 2026-11-27. One case of each of the family's
 #: 20 merge commits was given it (46 to 108 s): eleven pass, 15 of the 29
 #: cases. The other 14 are in corpus/UNBUILDABLE.md.
+#: serde-history: cargo test over the workspace, today's rustc kept to
+#: warnings, 2026-11-27. One case of each of the family's 23 merge commits
+#: was given it (12 to 54 s): ten pass, 19 of the 45 cases. The other 26 are
+#: in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
     "sqlite-history", "libgit2-history", "laravel-history", "libuv-history",
-    "tokio-history", "sea-orm-history"})
+    "tokio-history", "sea-orm-history", "serde-history"})
 
 
 def admitted_families() -> frozenset:
@@ -533,3 +537,20 @@ def test_the_rust_suites_build_with_one_job(family):
     """The harness rewrites a ``-j`` a command carries and adds none; cargo
     without one builds on every core."""
     assert _B.family_registration(family)["test"] == "cargo test -j1 --workspace"
+
+
+def test_serde_suite_caps_the_lints_and_leaves_out_the_nightly_crate():
+    """serde's trees deny their own lints, which today's rustc reports, and
+    the trees of 2017-04 hold a crate no stable compiler builds. The command
+    caps the lints before anything else, names the crate it leaves out by
+    its manifest, builds with one job, and is read by cargo's summary."""
+    reg = _B.family_registration("serde-history")
+    cmd = reg["test"]
+    assert cmd.startswith("export RUSTFLAGS=--cap-lints=warn; ")
+    assert 'test_suite/no_std/Cargo.toml' in cmd
+    assert cmd.endswith('cargo test -j1 --workspace ${N:+--exclude "$N"}')
+    assert _B.clamp_build_jobs(cmd) == cmd
+    assert reg["test_ok"] == _B._CARGO_OK
+    green = "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured\n"
+    assert _B.suite_verdict("serde-history", 0, green) is True
+    assert _B.suite_verdict("serde-history", 101, green) is False

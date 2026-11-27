@@ -123,6 +123,13 @@ SEA_ORM_LIVE = frozenset(
     for a, b in ((3, 6), (14, 14), (17, 26)) for n in range(a, b + 1))
 SEA_ORM_IDS = frozenset(f"sea-orm-history-{n:04d}" for n in range(1, 30))
 
+#: serde-history: 45 cases from 23 merge commits, 2015-03 to 2025-09. One
+#: case of each merge was given the registered suite, cargo test over the
+#: workspace with today's rustc kept to warnings; ten pass, and these are
+#: their 19 cases.
+SERDE_LIVE = frozenset(f"serde-history-{n:04d}" for n in range(5, 24))
+SERDE_IDS = frozenset(f"serde-history-{n:04d}" for n in range(1, 46))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -152,10 +159,11 @@ def test_register_ids_parse_from_the_fenced_block():
         - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
         - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
-        TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE)
+        TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE) | (
+        SERDE_IDS - SERDE_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
-                | TOKIO_LIVE | SEA_ORM_LIVE) & ids
+                | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():

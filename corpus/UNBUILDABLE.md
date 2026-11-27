@@ -1097,6 +1097,71 @@ there as well, and fails the same way or stops one step later.
   (`11`), and the run prints the placeholder (`$1`). The merge's own tree
   fails it too.
 
+## serde-history: the 26 of its 45 that do not pass
+
+(2026-11-27.) 45 cases from 23 merge commits, 2015-03 to 2025-09. One case of
+each merge was given the registered suite on the case's own tree, cargo test
+over the workspace with today's rustc kept to warnings and the crate that
+needs a nightly compiler left out. Ten pass, 19 cases: `serde-history-0005`
+through `-0023`. The other 26 are here, 13 merges.
+
+### Today's compiler and crates, on trees of their own time (class D) — 26 cases
+
+Each merge below was run on the merge commit's own tree as well, with the same
+command, and fails the same way.
+
+- `serde-history-0001` through `serde-history-0002` (merge `373b11dda7`,
+  2025-09-15): `trybuild`, which the tree requires as 1.0.108 and cargo
+  resolves to 1.0.125 (the tree has no lock file), does not compile: its
+  `toml` dependency brings the published `serde_core` beside the tree's own
+  crate of that name, and the `Deserialize` derives on three of its manifest
+  structs satisfy neither (E0277, three errors).
+- `serde-history-0003` through `serde-history-0004` (merge `69072f2423`,
+  2025-09-15): `trybuild`, which the tree requires as 1.0.108 and cargo
+  resolves to 1.0.125 (the tree has no lock file), does not compile: its
+  `toml` dependency brings the published `serde_core` beside the tree's own
+  crate of that name, and the `Deserialize` derives on three of its manifest
+  structs satisfy neither (E0277, three errors).
+- `serde-history-0024` through `serde-history-0025` (merge `ea702755a2`,
+  2017-01-23): the doctest of `Serializer::serialize_bytes` does not compile:
+  its code is a signature sketch, a call on `self` outside any method (E0424,
+  E0425).
+- `serde-history-0026` (merge `d161911c63`, 2017-01-23): the doctest of
+  `Serializer::serialize_bytes` does not compile: its code is a signature
+  sketch, a call on `self` outside any method (E0424, E0425).
+- `serde-history-0027` (merge `3c88a93fb2`, 2017-01-21): the doctest of
+  `Serializer::serialize_bytes` does not compile: its code is a signature
+  sketch, a call on `self` outside any method (E0424, E0425).
+- `serde-history-0028` through `serde-history-0030` (merge `bf873a7b3f`,
+  2017-01-08): the doctest of `Serializer::serialize_bytes` does not compile:
+  its code is a signature sketch, a call on `self` outside any method (E0424,
+  E0425).
+- `serde-history-0031` (merge `1236889664`, 2016-02-14): `serde_codegen` does
+  not compile: its dependency `syntex_syntax` 0.28.0 fails under today's rustc
+  in 236 places, the derive macros `RustcEncodable` and `RustcDecodable` among
+  them.
+- `serde-history-0032` through `serde-history-0035` (merge `561a373d19`,
+  2016-02-12): `serde_codegen` does not compile: its dependency
+  `syntex_syntax` 0.28.0 fails under today's rustc in 236 places, the derive
+  macros `RustcEncodable` and `RustcDecodable` among them.
+- `serde-history-0036` through `serde-history-0037` (merge `9ae47a261e`,
+  2016-01-28): `serde_codegen` does not compile: its dependency
+  `syntex_syntax` 0.28.0 fails under today's rustc in 236 places, the derive
+  macros `RustcEncodable` and `RustcDecodable` among them.
+- `serde-history-0038` through `serde-history-0042` (merge `42b8b6153e`,
+  2016-01-18): `serde_codegen` does not compile: its dependency
+  `syntex_syntax` 0.28.0 fails under today's rustc in 236 places, the derive
+  macros `RustcEncodable` and `RustcDecodable` among them.
+- `serde-history-0043` (merge `8663435a05`, 2015-07-23): the library does not
+  compile: at one place the size of `Self` is not known at compilation time
+  (E0277), which today's rustc does not accept.
+- `serde-history-0044` (merge `ff214643ce`, 2015-07-16): the library does not
+  compile: at one place the size of `Self` is not known at compilation time
+  (E0277), which today's rustc does not accept.
+- `serde-history-0045` (merge `033b039284`, 2015-03-03): cargo refuses the
+  manifest: the `serde_macros` dependency is given as a table where today's
+  cargo reads a string.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -1816,4 +1881,31 @@ sea-orm-history-0016
 sea-orm-history-0027
 sea-orm-history-0028
 sea-orm-history-0029
+# serde-history: the 26 that do not pass (see above)
+serde-history-0001
+serde-history-0002
+serde-history-0003
+serde-history-0004
+serde-history-0024
+serde-history-0025
+serde-history-0026
+serde-history-0027
+serde-history-0028
+serde-history-0029
+serde-history-0030
+serde-history-0031
+serde-history-0032
+serde-history-0033
+serde-history-0034
+serde-history-0035
+serde-history-0036
+serde-history-0037
+serde-history-0038
+serde-history-0039
+serde-history-0040
+serde-history-0041
+serde-history-0042
+serde-history-0043
+serde-history-0044
+serde-history-0045
 ```
