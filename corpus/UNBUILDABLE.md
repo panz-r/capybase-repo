@@ -1162,6 +1162,104 @@ command, and fails the same way.
   manifest: the `serde_macros` dependency is given as a table where today's
   cargo reads a string.
 
+## nlohmann-json-history: the 26 of its 71 that do not pass
+
+(2026-11-27.) 71 cases from 41 merge commits, 2015-01 to 2021-07. One case of
+each merge was given the registered suite on the case's own tree, the command
+building the tests itself. Twenty pass, 45 cases: `nlohmann-json-history-0001`
+through `-0034`, `-0037` through `-0039`, `-0064` through `-0071`. The other
+26 are here, 21 merges.
+
+### The merge commit's tree passes and the harness's does not (class B) — 2 cases
+
+- `nlohmann-json-history-0035` through `nlohmann-json-history-0036` (merge
+  `2a63869159`, 2018-10-17): the harness's tree, flattened, carries an older
+  `test/src/unit-bson.cpp` against the library of the merge: two checks of its
+  incomplete-input test expect the older message text, and `test-bson` fails.
+  On the merge commit's own tree the suite passes, 80 of 80.
+
+### Today's C++ library and CMake, on trees of their own time (class D) — 24 cases
+
+Each merge below was run on the merge commit's own tree as well, with the same
+command, and fails the same way. The error lines were read on the harness
+trees of nlohmann-json-history-0040, -0049 and -0063; the others stop with the
+same exit and in the same time.
+
+- `nlohmann-json-history-0040` (merge `aad55219f8`, 2017-07-30): the test
+  build stops in the tree's precompiled-header helper (`cmake/cotire.cmake`):
+  today's CMake no longer takes a minimum version below 3.5.
+- `nlohmann-json-history-0041` through `nlohmann-json-history-0043` (merge
+  `a690a9f2d2`, 2017-03-29): the test build stops in the tree's precompiled-
+  header helper (`cmake/cotire.cmake`): today's CMake no longer takes a
+  minimum version below 3.5.
+- `nlohmann-json-history-0044` (merge `f47cf152a8`, 2017-03-26): the test
+  build stops in the tree's precompiled-header helper (`cmake/cotire.cmake`):
+  today's CMake no longer takes a minimum version below 3.5.
+- `nlohmann-json-history-0045` (merge `a93ec07c8c`, 2017-03-24): the test
+  build stops in the tree's precompiled-header helper (`cmake/cotire.cmake`):
+  today's CMake no longer takes a minimum version below 3.5.
+- `nlohmann-json-history-0046` (merge `63c2c62f19`, 2017-03-14): the test
+  build stops in the tree's precompiled-header helper (`cmake/cotire.cmake`):
+  today's CMake no longer takes a minimum version below 3.5.
+- `nlohmann-json-history-0047` (merge `855cdcf05c`, 2017-03-12): the test
+  build stops in the tree's precompiled-header helper (`cmake/cotire.cmake`):
+  today's CMake no longer takes a minimum version below 3.5.
+- `nlohmann-json-history-0048` (merge `4d7c29923e`, 2017-03-12): the test
+  build stops in the tree's precompiled-header helper (`cmake/cotire.cmake`):
+  today's CMake no longer takes a minimum version below 3.5.
+- `nlohmann-json-history-0049` through `nlohmann-json-history-0050` (merge
+  `6408402ad2`, 2017-02-16): the test program does not build: `test/src/unit-
+  allocator.cpp` fails a static assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0051` (merge `057b1e606b`, 2017-02-16): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0052` through `nlohmann-json-history-0053` (merge
+  `6bf93b3d06`, 2017-02-15): the test program does not build: `test/src/unit-
+  allocator.cpp` fails a static assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0054` (merge `926af6d50b`, 2017-02-11): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0055` (merge `8d88a1da2a`, 2017-02-05): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0056` (merge `c236b596c9`, 2017-01-04): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0057` (merge `ea4d71ee21`, 2017-01-02): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0058` (merge `55be721615`, 2016-12-28): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0059` (merge `6fba52b6da`, 2016-12-12): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0060` (merge `a8522f391a`, 2016-11-26): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0061` (merge `1ed510c232`, 2016-11-25): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0062` (merge `ae7aaed4ac`, 2016-08-31): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+- `nlohmann-json-history-0063` (merge `cda84ba323`, 2016-08-21): the test
+  program does not build: `test/src/unit-allocator.cpp` fails a static
+  assertion of today's C++ library
+  (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
+
 ## Families that left the corpus whole
 
 A family none of whose merges can pass on this machine leaves the fetch
@@ -1952,4 +2050,31 @@ serde-history-0042
 serde-history-0043
 serde-history-0044
 serde-history-0045
+# nlohmann-json-history: the 26 that do not pass (see above)
+nlohmann-json-history-0035
+nlohmann-json-history-0036
+nlohmann-json-history-0040
+nlohmann-json-history-0041
+nlohmann-json-history-0042
+nlohmann-json-history-0043
+nlohmann-json-history-0044
+nlohmann-json-history-0045
+nlohmann-json-history-0046
+nlohmann-json-history-0047
+nlohmann-json-history-0048
+nlohmann-json-history-0049
+nlohmann-json-history-0050
+nlohmann-json-history-0051
+nlohmann-json-history-0052
+nlohmann-json-history-0053
+nlohmann-json-history-0054
+nlohmann-json-history-0055
+nlohmann-json-history-0056
+nlohmann-json-history-0057
+nlohmann-json-history-0058
+nlohmann-json-history-0059
+nlohmann-json-history-0060
+nlohmann-json-history-0061
+nlohmann-json-history-0062
+nlohmann-json-history-0063
 ```

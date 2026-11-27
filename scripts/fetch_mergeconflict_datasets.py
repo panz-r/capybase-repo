@@ -235,6 +235,8 @@ DATASETS: dict[str, Dataset] = {
         merge_limit=2000,
     ),
     # --- C++ repos ---
+    # 71 cases from 41 merge commits, 2015-01 to 2021-07. Twenty pass on
+    # their own tree; the other 26 are in corpus/UNBUILDABLE.md.
     "nlohmann-json-history": Dataset(
         id="nlohmann-json-history",
         kind="git-history",

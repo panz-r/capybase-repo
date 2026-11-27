@@ -71,11 +71,16 @@ import corpus._realworld_build as _B
 #: warnings, 2026-11-27. One case of each of the family's 23 merge commits
 #: was given it (12 to 54 s): ten pass, 19 of the 45 cases. The other 26 are
 #: in corpus/UNBUILDABLE.md.
+#: nlohmann-json-history: the library's own suite, built by the command
+#: itself, 2026-11-27. One case of each of the family's 41 merge commits was
+#: given it (16 to 313 s): twenty pass, 45 of the 71 cases. The other 26 are
+#: in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
     "sqlite-history", "libgit2-history", "laravel-history", "libuv-history",
-    "tokio-history", "sea-orm-history", "serde-history"})
+    "tokio-history", "sea-orm-history", "serde-history",
+    "nlohmann-json-history"})
 
 
 def admitted_families() -> frozenset:
@@ -554,3 +559,42 @@ def test_serde_suite_caps_the_lints_and_leaves_out_the_nightly_crate():
     green = "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured\n"
     assert _B.suite_verdict("serde-history", 0, green) is True
     assert _B.suite_verdict("serde-history", 101, green) is False
+
+
+def test_nlohmann_suite_is_read_by_either_summary():
+    """nlohmann/json's suite builds inside the command, one job, and leaves
+    out the test today's C++ library rejects and the tests that fetch from
+    the network. It is read by ctest's summary, or by the line of the one
+    test program of the 2016-01 trees; a run of no test is no suite."""
+    reg = _B.family_registration("nlohmann-json-history")
+    cmd = reg["test"]
+    assert "cmake --build bt -j1 -- -k" in cmd
+    assert "--target download_test_data" in cmd
+    assert cmd.endswith("then bt/json_unit; else ctest --test-dir bt "
+                        "--output-on-failure -j1 "
+                        "-E '^(test-allocator|download_test_data|cmake_)'; fi")
+    assert _B.clamp_build_jobs(cmd) == cmd
+    assert _B.suite_verdict(
+        "nlohmann-json-history", 0,
+        "100% tests passed, 0 tests failed out of 49\n") is True
+    assert _B.suite_verdict(
+        "nlohmann-json-history", 0,
+        "All tests passed (8082 assertions in 27 test cases)\n") is True
+    assert _B.suite_verdict(
+        "nlohmann-json-history", 8,
+        "98% tests passed, 2 tests failed out of 80\n") is False
+    for empty in ("100% tests passed, 0 tests failed out of 0\n",
+                  "All tests passed (0 assertions in 27 test cases)\n",
+                  "No tests were found!!!\n"):
+        assert _B.suite_verdict("nlohmann-json-history", 0, empty) is None
+
+
+def test_nlohmann_configure_takes_the_integer_header_along():
+    """The harness's own configure of a json tree force-includes <cstdint>,
+    as the suite's build does: the tree of 2015-01 uses the fixed-width
+    integer types without naming the header, and did not build without it
+    (nlohmann-json-history-0071, read on its build log)."""
+    prep = _B.C_PREPARE_COMMANDS["nlohmann-json-history"]
+    assert prep.endswith(
+        "-DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive "
+        "-Wno-error -include cstdint'")

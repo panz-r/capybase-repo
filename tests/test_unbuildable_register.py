@@ -130,6 +130,14 @@ SEA_ORM_IDS = frozenset(f"sea-orm-history-{n:04d}" for n in range(1, 30))
 SERDE_LIVE = frozenset(f"serde-history-{n:04d}" for n in range(5, 24))
 SERDE_IDS = frozenset(f"serde-history-{n:04d}" for n in range(1, 46))
 
+#: nlohmann-json-history: 71 cases from 41 merge commits, 2015-01 to 2021-07.
+#: One case of each merge was given the registered suite, which builds the
+#: tests itself; twenty pass, and these are their 45 cases.
+NLOHMANN_LIVE = frozenset(
+    f"nlohmann-json-history-{n:04d}"
+    for a, b in ((1, 34), (37, 39), (64, 71)) for n in range(a, b + 1))
+NLOHMANN_IDS = frozenset(f"nlohmann-json-history-{n:04d}" for n in range(1, 72))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -160,10 +168,11 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
         - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
         TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE) | (
-        SERDE_IDS - SERDE_LIVE)
+        SERDE_IDS - SERDE_LIVE) | (NLOHMANN_IDS - NLOHMANN_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
-                | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE) & ids
+                | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE
+                | NLOHMANN_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():

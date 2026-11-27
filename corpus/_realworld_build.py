@@ -506,6 +506,45 @@ def _serde_suite_command() -> str:
         "cargo test -j1 --workspace ${N:+--exclude \"$N\"}")
 
 
+def _nlohmann_suite_command() -> str:
+    """nlohmann/json's own suite, built by the command itself, as fmt's is.
+
+    The harness's own configure of a json tree leaves the tests off. The
+    command configures a second build directory with them on, under the
+    flags the trees need from today's compiler and C++ library:
+
+    * ``-include cstdint``: the era's headers drew ``<cstdint>`` in without
+      naming it, and today's no longer do.
+    * ``-D_GLIBCXX_NO_ASSERTIONS``: GCC 15 turns the library's assertions
+      on at ``-O0``, where the compilers these trees were written for had
+      them off.
+    * the SIGSTKSZ header: glibc takes a ``-DSIGSTKSZ`` given on the command
+      line away again, and the old test framework sizes an array with it. A
+      header included after ``<signal.h>`` pins it.
+
+    The build goes on past ``test-allocator``, which today's C++ library
+    rejects with a static assertion, and the suite leaves it out, with the
+    tests that fetch from hosts on the public network (``download_test_data``
+    itself and the ``cmake_`` consume tests). From 2020-05 on the tree's
+    build downloads its test data (a pinned release on GitHub) with a target
+    of its own: the command runs it. The trees of 2016-01 register no ctest
+    run: there the one test program, built at the root of the build
+    directory, runs.
+
+    VERIFIED on one case of each of the family's 41 merge commits,
+    2026-11-27: twenty pass, sixteen by ctest in 145 to 313 s and four of
+    2016-01 by their one program in 16 to 18 s; the others are in
+    corpus/UNBUILDABLE.md.
+    """
+    return (
+        "H=$(mktemp -d -p \"${TMPDIR:-/var/tmp}\"); printf '#include <signal.h>\\n#undef SIGSTKSZ\\n#define SIGSTKSZ 32768\\n' > $H/sigstksz.h; "
+        "cmake -S . -B bt -DJSON_BuildTests=ON -DBuildTests=ON -DJSON_MultipleHeaders=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
+        "-DCMAKE_CXX_FLAGS=\"-D_GLIBCXX_NO_ASSERTIONS -std=c++11 -fpermissive -Wno-error -include cstdint -include $H/sigstksz.h\" "
+        ">/dev/null 2>&1 || { echo CONFIGURE_FAILED; exit 1; }; "
+        "cmake --build bt -j1 -- -k > $H/build.log 2>&1; cmake --build bt --target download_test_data > $H/download.log 2>&1; rm -rf $H; "
+        "if [ \"$(ctest --test-dir bt -N 2>/dev/null | grep -c 'Test #')\" = 0 ]; then bt/json_unit; "
+        "else ctest --test-dir bt --output-on-failure -j1 -E '^(test-allocator|download_test_data|cmake_)'; fi")
+
 #: cargo's summary for one test binary. cargo exits nonzero when any binary
 #: fails or errors, so with a zero exit one "ok" line that counts tests is a
 #: green run. clap-history-0003: "test result: ok. 916 passed; 0 failed; 0
@@ -603,6 +642,7 @@ C_TEST_COMMANDS: dict[str, str] = {
     # each of the family's 20 merge commits, 2026-11-27: eleven pass, in 46
     # to 108 s; the others are in corpus/UNBUILDABLE.md.
     "sea-orm-history": _CARGO_SUITE,
+    "nlohmann-json-history": _nlohmann_suite_command(),
     # serde's own suite, today's rustc kept to warnings (_serde_suite_command).
     # VERIFIED on one case of each of the family's 23 merge commits,
     # 2026-11-27: ten pass, in 12 to 54 s; the others are in
@@ -654,6 +694,11 @@ C_TEST_OK: dict[str, str] = {
         r"\n# XFAIL:[ \t]+\d+\n# FAIL:[ \t]+0\n# XPASS:[ \t]+\d+"
         r"\n# ERROR:[ \t]+0$"),
     "fmt-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
+    # ctest's summary, or the line of the one test program of the 2016-01
+    # trees: "All tests passed (8082 assertions in 27 test cases)".
+    "nlohmann-json-history": (
+        r"(?m)^100% tests passed, 0 tests failed out of (?!0\b)\d+$"
+        r"|^All tests passed \((?!0\b)\d+ assertions in (?!0\b)\d+ test cases\)$"),
     # pytest's last line: some tests passed and nothing failed, errored or
     # was skipped wholesale. "1 failed, 491 passed" and "no tests ran" do
     # not match. flask-history-0001: "492 passed in 2.26s".
@@ -712,6 +757,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "php-history": 1800,
     "jsonc-history": 1800,
     "fmt-history": 1800,
+    "nlohmann-json-history": 1800,
     "flask-history": 1800,
     "guzzle-history": 1800,
     "clap-history": 1800,
@@ -792,7 +838,11 @@ C_PREPARE_COMMANDS: dict[str, str] = {
     # Sprint-26 A3's flag exists to suppress). BOTH names ride now
     # (the unknown one is ignored per era — harmless by CMake's
     # own contract).
-    "nlohmann-json-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DJSON_BuildTests=OFF -DBuildTests=OFF -DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive -Wno-error'",
+    # 2026-11-28: -include cstdint, as the suite's own build has it. The
+    # tree of nlohmann-json-history-0071 (2015-01) uses the fixed-width
+    # integer types without naming <cstdint>, which the headers of its
+    # time drew in; without the include that tree does not build here.
+    "nlohmann-json-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DJSON_BuildTests=OFF -DBuildTests=OFF -DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive -Wno-error -include cstdint'",
     "clickhouse-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     # S30-174: duckdb is a UNITY build (sources compile inside
     # build/**/ub_*.cpp TUs) — the export is what lets the per-unit
