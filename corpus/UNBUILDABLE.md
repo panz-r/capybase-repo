@@ -882,6 +882,106 @@ One merge passes with a test that is not steady: on
 expected a `ResponseTimeoutException` and got none once in the sweep,
 and the suite passed in the three runs after it.
 
+## libuv-history: the 35 of its 84 that do not pass
+
+(2026-11-27.) 84 cases from 47 merge commits, 2011-12 to 2015-01. One case of
+each merge was given the registered build and suite on the case's own tree:
+the tree's own `autogen.sh` and configure, or its hand-written Makefile, and
+the suite inside a terminal, because its `tty` test asks the terminal it has
+for a size. 28 trees pass, 49 of the 84 cases. The other 35 are here, 19
+merges.
+
+One test of the family depends on the network and was measured more than once:
+`tcp_close_while_connecting` opens a connection to an address that does not
+answer and closes the handle while it is pending. On this machine it fails on
+some runs of the trees that carry it: in five runs inside a terminal `libuv-
+history-0064` passed three, and in four runs each `-0068`, `-0070` and `-0072`
+three; those trees are among the ones that pass, with this said of them.
+
+
+### The merge commit's tree passes and the harness's does not (class B) — 5 cases
+
+For these cases the harness's tree is the flattened one: an intermediate
+commit of the series changed the anchored path, so the case's conflict does
+not reproduce through a per-commit replay, and one side's version of a file
+both sides changed stays beside the other's. On the merge commit's own tree
+the suite passes.
+
+- `libuv-history-0026` (merge `7d5ac7b9cc`, 2014-04-03): the build stops in
+  `include/uv.h`: `UV__EMLINK` is not declared. The harness's `include/uv-
+  errno.h` is not the merge's. The merge's own tree passes in 78 s.
+- `libuv-history-0030` through `libuv-history-0032` (merge `9aa48312bc`,
+  2014-03-06): the same, with `UV__ENXIO`: a kept `src/unix/error.c` beside a
+  `uv-errno.h` that is not the merge's. The merge's own tree passes in 77 s.
+- `libuv-history-0042` (merge `140c863ff0`, 2013-12-21): the test runner does
+  not link: `run_test_pipe_server_close` is undefined. The harness's
+  `Makefile.am` is not the merge's. The merge's own tree passes in 74 s.
+
+### The merge commit's own tree is red (class A) — 27 cases
+
+On the merge commit's own tree, with the same commands, the suite fails the
+same way: nothing a resolution of the conflict could change.
+
+- `libuv-history-0027` (merge `c84796ecc2`, 2014-03-26): the harness tree's
+  `test/test-spawn.c` passes the options to `uv_spawn` by value, and the
+  runner does not compile. On the merge's own tree it compiles, and the suite
+  fails `spawn_closed_process_io` and `tcp_close_while_connecting`.
+- `libuv-history-0040` (merge `53effc3dd8`, 2014-01-22): `test/test-spawn.c`
+  passes the options to `uv_spawn` by value where `uv.h` takes a pointer: the
+  runner does not compile, on the merge's own tree too.
+- `libuv-history-0048` (merge `17711b9053`, 2013-11-13): the test runner does
+  not link: `run_test_tcp_close_accept` is undefined, on the merge's own tree
+  too.
+- `libuv-history-0050` through `libuv-history-0051` (merge `6149b66ccb`,
+  2013-11-12): the test runner does not link: `run_test_tcp_close_accept` is
+  undefined, on the merge's own tree too.
+- `libuv-history-0052` through `libuv-history-0053` (merge `2bb3326c48`,
+  2013-11-08): the test runner does not link: `run_test_watcher_cross_stop` is
+  undefined, on the merge's own tree too.
+- `libuv-history-0078` through `libuv-history-0081` (merge `5cb4197deb`,
+  2012-10-25): the library does not compile: `fd` is not declared in
+  `uv__process_child_init` (`src/unix/process.c:325`), on the merge's own tree
+  too.
+- `libuv-history-0085` through `libuv-history-0092` (merge `e2cae340a6`,
+  2012-04-29): ten tests fail: `pipe_bind_error_addrinuse`, `tcp_ref2` to
+  `tcp_ref5`, `udp_ref3`, `pipe_ref3` to `pipe_ref5`, and `process_ref`. The
+  merge's own tree fails them too.
+- `libuv-history-0094` through `libuv-history-0095` (merge `e99fba47c8`,
+  2012-03-09): fourteen tests fail: those ten, and `udp_options`,
+  `shutdown_close_tcp`, `shutdown_close_pipe`, and `spawn_and_kill_with_std`
+  (a timeout). The merge's own tree fails them too.
+- `libuv-history-0096` (merge `2ef5798c6f`, 2012-03-08): eight tests fail:
+  `udp_options`, `pipe_bind_error_addrinuse`, `tcp_ref2`, `tcp_ref3`,
+  `udp_ref3`, `pipe_ref3`, and two timeouts, `spawn_and_kill_with_std` and
+  `process_ref`. The merge's own tree fails them too.
+- `libuv-history-0097` (merge `71f6c0edb8`, 2012-01-16): seven tests fail:
+  those without `udp_options`. The merge's own tree fails them too.
+- `libuv-history-0098` (merge `f9edaca5bd`, 2011-12-16): three tests fail:
+  `pipe_bind_error_addrinuse`, `spawn_and_kill_with_std` (a timeout) and
+  `tcp_ref2`. The merge's own tree fails them too.
+- `libuv-history-0099` (merge `4c6008f488`, 2011-12-12): three tests fail: the
+  same three. The merge's own tree fails them too.
+- `libuv-history-0100` through `libuv-history-0101` (merge `f5c2a4a1ae`,
+  2011-12-02): three tests fail: the same three; this tree's runner exits 0
+  whatever it counted. The merge's own tree fails them too.
+
+### Today's toolchain, on trees of their own time (class D) — 3 cases
+
+Today's toolchain, on trees written for that of their time. On the merge
+commit's own tree each stops the same way.
+
+- `libuv-history-0063` (merge `3d4099ebcb`, 2013-07-25): the first tree with a
+  `configure.ac` (2013-07). Today's automake reports the tree's sources in
+  subdirectories without `subdir-objects`, the tree's own `-Werror` makes that
+  an error, no `Makefile.in` is written, and configure stops: `config.status:
+  error: cannot find input file: 'Makefile.in'`.
+- `libuv-history-0076` (merge `44f0fcd033`, 2012-11-29): the suite's `make
+  test` links `libuv.so` from objects compiled without `-fPIC`, and today's
+  linker refuses: `relocation R_X86_64_PC32 against symbol 'uv_ok_' can not be
+  used when making a shared object; recompile with -fPIC`.
+- `libuv-history-0077` (merge `f352e40e00`, 2012-11-09): the same link,
+  refused the same way.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -1528,4 +1628,40 @@ guzzle-history-0419
 guzzle-history-0420
 guzzle-history-0421
 guzzle-history-0422
+# libuv-history: the 35 that do not pass (see above)
+libuv-history-0026
+libuv-history-0027
+libuv-history-0030
+libuv-history-0031
+libuv-history-0032
+libuv-history-0040
+libuv-history-0042
+libuv-history-0048
+libuv-history-0050
+libuv-history-0051
+libuv-history-0052
+libuv-history-0053
+libuv-history-0063
+libuv-history-0076
+libuv-history-0077
+libuv-history-0078
+libuv-history-0079
+libuv-history-0080
+libuv-history-0081
+libuv-history-0085
+libuv-history-0086
+libuv-history-0087
+libuv-history-0088
+libuv-history-0089
+libuv-history-0090
+libuv-history-0091
+libuv-history-0092
+libuv-history-0094
+libuv-history-0095
+libuv-history-0096
+libuv-history-0097
+libuv-history-0098
+libuv-history-0099
+libuv-history-0100
+libuv-history-0101
 ```

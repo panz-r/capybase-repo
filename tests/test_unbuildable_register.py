@@ -90,6 +90,20 @@ GUZZLE_IDS = frozenset(f"guzzle-history-{n:04d}" for n in range(1, 423)) - froze
     "guzzle-history-0232", "guzzle-history-0381", "guzzle-history-0391",
     "guzzle-history-0418"})
 
+#: libuv-history: 84 cases from 47 merge commits, 2011-12 to 2015-01. One case
+#: of each merge was given the registered suite inside a terminal; 28 merges
+#: pass, and these are their 49 cases.
+LIBUV_LIVE = frozenset(
+    f"libuv-history-{n:04d}"
+    for a, b in ((1, 25), (28, 29), (33, 35), (37, 37), (45, 47), (54, 54),
+                 (56, 59), (61, 61), (64, 66), (68, 68), (70, 70), (72, 72),
+                 (82, 84))
+    for n in range(a, b + 1))
+#: libuv-history's numbering has gaps: 84 cases, numbered up to 0101.
+LIBUV_IDS = frozenset(f"libuv-history-{n:04d}" for n in range(1, 102)) - frozenset(
+    f"libuv-history-{n:04d}"
+    for n in (36, 38, 39, 41, 43, 44, 49, 55, 60, 62, 67, 69, 71, 73, 74, 75, 93))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -118,9 +132,9 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"clap-history-{n:04d}" for n in range(1, 20)}
         - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
-        - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE)
+        - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
-                | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE) & ids
+                | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():

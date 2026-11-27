@@ -324,6 +324,8 @@ DATASETS: dict[str, Dataset] = {
         license="MIT", source_url="https://github.com/guzzle/guzzle",
         merge_limit=2000,
     ),
+    # 84 cases from 47 merge commits, 2011-12 to 2015-01. 49 pass on their own
+    # tree; the other 35 are in corpus/UNBUILDABLE.md.
     "libuv-history": Dataset(
         id="libuv-history", kind="git-history",
         url="https://github.com/libuv/libuv.git",

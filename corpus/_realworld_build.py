@@ -38,8 +38,10 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,13 +77,17 @@ C_BUILD_COMMANDS: dict[str, str] = {
     "nlohmann-json-history": "cmake --build build",
     "clickhouse-history": "cmake --build build",
     "protobuf-history": "cmake --build build",
-    # S28-56 (leg-2): without an entry, libuv gets pre_continue
-    # "true" and NO whole-tree gate — whole-file validation degrades to
-    # standalone header-as-C syntax checks (false -Wimplicit-int
-    # REPAIR_FAILUREs on test-list.h's TEST_DECLARE expansions, and the
-    # D10 GATE_UNAVAILABLE oracle-probe can never fire). libuv is
-    # CMake-native; libuv-0022/0047/0002 re-run post-fix.
-    "libuv-history": "cmake --build build",
+    # libuv-history's family is of 2011-12 to 2015-01, and no tree of it
+    # has a CMakeLists.txt. This is the arm of its seventeen merges before
+    # 2013-07, which carry a hand-written Makefile that takes its flags on
+    # the command line: today's gcc takes the era's empty parameter lists as
+    # (void) and rejects its K&R prototypes, and -std=gnu99 -fpermissive
+    # reads them as the era's compilers did. VERIFIED on the tree of
+    # libuv-history-0100, the oldest (2026-11-27): the library and the test
+    # runner build, where the plain make stops on an implicit declaration.
+    # The thirty autotools merges after them take the autotools arm
+    # (C_AUTOGEN_COMMANDS, C_DATASET_CFLAGS).
+    "libuv-history": "make -j1 CFLAGS='-std=gnu99 -fpermissive'",
     # libgit2 builds its library, its command-line tool and its test suite
     # from one cmake configure, with every dependency it needs inside the
     # tree. VERIFIED on its newest tree (2026-11-25): 110s at one job, a
@@ -416,6 +422,62 @@ def _sqlite_suite_command() -> str:
             "then T=quicktest; else T=test; fi; "
             "make $T CFLAGS='-std=gnu99 -O1'")
 
+#: Runs a shell command inside a pseudo-terminal of 40 rows and 100 columns,
+#: as the controlling terminal of the child, relays what the child prints
+#: with the terminal's line ends made newlines again, and exits with the
+#: child's status. A harness has no terminal to give a suite.
+_PTY_RUN_SOURCE = r"""\
+import fcntl, os, pty, struct, sys, termios
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("sh", ["sh", "-c", sys.argv[1]])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 100, 0, 0))
+out = sys.stdout.buffer
+held = b""
+while True:
+    try:
+        data = os.read(fd, 65536)
+    except OSError:
+        break
+    if not data:
+        break
+    data = held + data
+    # a CR at the end of one read may be the first half of CRLF, or a bare
+    # CR: the next read decides which
+    held = data[-1:] if data.endswith(b"\r") else b""
+    if held:
+        data = data[:-1]
+    out.write(data.replace(b"\r\n", b"\n"))
+    out.flush()
+out.write(held)
+out.flush()
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+"""
+
+
+def _libuv_suite_command() -> str:
+    """libuv's own suite, run inside a terminal.
+
+    The family's trees are of 2011-12 to 2015-01. The thirty autotools
+    merges from 2013-07 on run automake's ``make check``; the seventeen
+    before them carry a hand-written Makefile whose ``make test`` compiles
+    the runner and every test there, under the flags of their build.
+
+    The suite goes through a pseudo-terminal because its ``tty`` test asks
+    the terminal it has for a size and asserts a width over ten. A harness
+    has no terminal to give it: on nine trees of the family it was the only
+    test that failed (libuv-history-0056: "width=0 height=0"), and
+    ``script`` is no help, since it hands the child a terminal of 0 by 0.
+    The runner is the interpreter's own (``_PTY_RUN_SOURCE``).
+    """
+    runner = f"{shlex.quote(sys.executable or 'python3')} -c {shlex.quote(_PTY_RUN_SOURCE)}"
+    # the suite is ONE argument to the runner: unquoted, `make check` reached
+    # it as two, and the runner ran `make`
+    return (f"if [ -f configure.ac ]; then {runner} \"make check\"; "
+            f"else {runner} \"make test CFLAGS='-std=gnu99 -fpermissive'\"; fi")
+
+
 #: The Rust crates' suite. The harness rewrites a ``-j`` a command carries
 #: and adds none, and cargo without one builds on every core.
 _CARGO_SUITE = "cargo test -j1 --workspace"
@@ -451,6 +513,10 @@ C_TEST_COMMANDS: dict[str, str] = {
     # './runtest --single unit/type/string' all-pass). The full suite is
     # the command; the eval's timeout records None (not False) on overrun.
     "redis-history": "./runtest",
+    # libuv's own suite inside a terminal (_libuv_suite_command): `make
+    # check` on an autotools tree, `make test` on one that carries the
+    # hand-written Makefile.
+    "libuv-history": _libuv_suite_command(),
     # sqlite's own quick test target, or `make test` on a tree that has no
     # such rule (_sqlite_suite_command). Both build the test binary in the
     # tree from the Tcl flags configure recorded (dataset_configure_flags
@@ -581,6 +647,18 @@ C_TEST_OK: dict[str, str] = {
     # ctest's summary; libgit2-history's newest tree: "100% tests passed, 0
     # tests failed out of 3".
     "libgit2-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
+    # automake's lines for the one test of an autotools tree
+    # (libuv-history-0001: "PASS: test/run-tests", then "1 test passed"), or
+    # the last count of the hand-written Makefile's runner. That runner
+    # exits with the number of its failures on every tree but the oldest:
+    # libuv-history-0100's prints "[% 100|+  96|-   4]: Done." and exits
+    # 0, so a zero exit there says nothing and the count does. The first
+    # number is how far the run has got. The 2013 trees count the TODO and
+    # the skipped tests after the failures ("|T   0|S   0").
+    "libuv-history": (
+        r"(?m)^(?:PASS: test/run-tests|1 test passed)$"
+        r"|\[%\s*\d+\|\+\s*(?!0\b)\d+\|-\s*0"
+        r"(?:\|T\s*\d+\|S\s*\d+)?\]: Done\."),
     # the test binary's summary. sqlite-history-0053: "0 errors out of 137181
     # tests"; sqlite-history-0027 ends its line with the platform.
     "sqlite-history": r"(?m)^0 errors out of (?!0\b)\d+ tests",
@@ -600,6 +678,8 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "sqlite-history": 1800,
     "libgit2-history": 1800,
     "laravel-history": 1800,
+    # libuv-history-0001's suite, the longest of the family, took 99s.
+    "libuv-history": 600,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800
@@ -736,6 +816,12 @@ def clamp_build_jobs(cmd: str) -> str:
 #: Per-dataset era CFLAGS (sqlite's K&R-era sources need gnu99).
 C_DATASET_CFLAGS: dict[str, str] = {
     "sqlite-history": "-std=gnu99",
+    # libuv's autotools trees (2013-07 to 2015-01): the Makefile era's two
+    # flags (C_BUILD_COMMANDS), and the feature test macros of the glibc
+    # those trees were written against. Without one, libuv-history-0001's
+    # suite fails its fs_fstat test; with -D_BSD_SOURCE alone, the 2013
+    # trees stop on an undeclared setgroups (both measured, 2026-11-27).
+    "libuv-history": "-std=gnu99 -fpermissive -D_DEFAULT_SOURCE -D_BSD_SOURCE",
 }
 
 #: Per-dataset build commands for autotools trees (a configure.ac or a
@@ -751,6 +837,18 @@ C_DATASET_CFLAGS: dict[str, str] = {
 C_AUTOTOOLS_BUILD_COMMANDS: dict[str, str] = {
     "jsonc-history": (
         "make -j1 CFLAGS=\"$(sed -n 's/^CFLAGS = //p' Makefile) -Wno-error\""),
+}
+
+#: Per-dataset bootstrap scripts for autotools trees that carry their own in
+#: place of what ``autoreconf -fi`` does: the autotools arm runs the tree's
+#: script, then configures and builds as before. Only libuv-history has one.
+#: Its configure.ac includes m4/libuv-extra-automake-flags.m4, a file the
+#: repository never tracked: the tree's autogen.sh writes it, then runs
+#: libtoolize, aclocal, autoconf and automake. With autoreconf the prepare
+#: stops at once on the missing include (the tree of libuv-history-0001:
+#: autoreconf_rc=1, configure_rc=1).
+C_AUTOGEN_COMMANDS: dict[str, str] = {
+    "libuv-history": "sh autogen.sh",
 }
 
 def era_include_home() -> Path:
@@ -860,7 +958,9 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
 
     Detection order:
       1. cmake  — CMakeLists.txt present → cmake -B build ... / cmake --build build
-      2. autotools — configure.ac or Makefile.am present → autoreconf+configure / make
+      2. autotools — configure.ac or Makefile.am present → the tree's own
+         bootstrap where the dataset names one (C_AUTOGEN_COMMANDS), else
+         autoreconf; then configure / make
       3. pre-configured — a ``configure`` script exists → ./configure / make
       4. ready — a Makefile exists (redis) → (no prepare) / make
       5. unknown → (no prepare) / true (brace-balance + gcc -fsyntax-only only)
@@ -937,8 +1037,11 @@ def _c_build_pair_uncapped(has_cmake: bool, has_autotools: bool,
         # configure's rc; composed with `&& make` in corpus/checks.py
         # make stays gated on configure exactly as before (an
         # autoreconf-alone failure remains non-fatal there, as today).
+        # A dataset's own bootstrap (C_AUTOGEN_COMMANDS) takes autoreconf's
+        # place in the first step; the diagnostic keeps its first label.
         return (
-            f"{_env}autoreconf -fi >/dev/null 2>&1; _cb_ar=$?; "
+            f"{_env}{C_AUTOGEN_COMMANDS.get(dataset, 'autoreconf -fi')} "
+            f">/dev/null 2>&1; _cb_ar=$?; "
             f"./configure{_tcl} >/dev/null 2>&1; _cb_cfg=$?; "
             f"printf 'autoreconf_rc=%d configure_rc=%d\\n' "
             f"\"$_cb_ar\" \"$_cb_cfg\" >&2; "

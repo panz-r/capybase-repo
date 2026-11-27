@@ -131,6 +131,51 @@ def test_autotools_tree_of_a_dataset_with_an_era_build_command(
     assert build == "cmake --build build"
 
 
+def test_libuv_autotools_tree_runs_its_own_bootstrap(
+        tmp_path: Path, monkeypatch):
+    """libuv's configure.ac includes an m4 file that the tree's autogen.sh
+    writes and that the repository never tracked, so autoreconf stops on it.
+    The autotools arm runs the tree's script instead, under the flags of the
+    entry, and configures and builds as before. On a tree of that shape: the
+    script writes the file, the configure step needs it, and the flags the
+    entry exports are the ones configure sees."""
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
+    for sub in ("libuv", "other"):
+        (tmp_path / sub).mkdir()
+    tree = _make_tree(tmp_path / "libuv", configure_ac=True)
+    (tree / "autogen.sh").write_text(
+        "#!/bin/sh\nmkdir -p m4\n"
+        "echo built > m4/libuv-extra-automake-flags.m4\n")
+    (tree / "configure").write_text(
+        "#!/bin/sh\n"
+        "test -f m4/libuv-extra-automake-flags.m4 || exit 1\n"
+        "echo \"CFLAGS = $CFLAGS\" > Makefile\necho 'all:' >> Makefile\n")
+    (tree / "configure").chmod(0o755)
+    prepare, build = resolve_c_build(tree, "libuv-history", "")
+    assert "sh autogen.sh" in prepare and "autoreconf -fi" not in prepare
+    assert build == "make -j1"
+    p = subprocess.run(prepare + " && " + build + " && cat Makefile",
+                       shell=True, cwd=tree, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert ("CFLAGS = -std=gnu99 -fpermissive -D_DEFAULT_SOURCE -D_BSD_SOURCE"
+            in p.stdout), p.stdout
+    # any other dataset's autotools tree is bootstrapped as before
+    other, _ = resolve_c_build(
+        _make_tree(tmp_path / "other", configure_ac=True), "x-history", "")
+    assert "autoreconf -fi" in other and "autogen" not in other
+
+
+def test_libuv_s_hand_written_makefile_takes_the_era_flags(
+        tmp_path: Path, monkeypatch):
+    """The seventeen merges of libuv-history before 2013-07 carry a
+    hand-written Makefile and no configure: the arm of a ready Makefile
+    builds them with the entry's flags, at one job."""
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
+    tree = _make_tree(tmp_path, makefile=True)
+    assert resolve_c_build(tree, "libuv-history", "") == (
+        "", "make -j1 CFLAGS='-std=gnu99 -fpermissive'")
+
+
 def test_the_era_flag_comes_last_and_leaves_the_trees_flags(tmp_path: Path):
     """The command as the harness runs it, through a shell, on a Makefile of
     the shape configure writes for these trees (the tree's flags, then what

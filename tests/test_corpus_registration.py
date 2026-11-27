@@ -55,10 +55,15 @@ import corpus._realworld_build as _B
 #: family's 97 merge commits was given it on the case's own tree,
 #: 2026-11-26: three pass, 25 of the 246 cases. The other 221 are in
 #: corpus/UNBUILDABLE.md.
+#: libuv-history: the tree's own suite inside a terminal (the autotools
+#: trees' `make check`, the hand-written Makefile's `make test`). One case of
+#: each of the family's 47 merge commits was given it on the case's own tree
+#: with the registered commands, 2026-11-27: 28 pass, 49 of the 84 cases. The
+#: other 35 are in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
-    "sqlite-history", "libgit2-history", "laravel-history"})
+    "sqlite-history", "libgit2-history", "laravel-history", "libuv-history"})
 
 
 def admitted_families() -> frozenset:
@@ -190,6 +195,79 @@ def test_jsonc_suite_is_read_from_either_summary():
                    block.replace("# PASS:  13", "# PASS:  0")):
         assert _B.suite_verdict("jsonc-history", 0, broken) is None, broken
         assert _B.suite_verdict("jsonc-history", 2, broken) is False
+
+
+def test_libuv_suite_runs_inside_a_terminal(tmp_path):
+    """libuv's tty test asks the terminal it has for a size and asserts a
+    width over ten. A harness has no terminal to give it, and on nine trees
+    of the family that test was the only one that failed (libuv-history-0056:
+    "width=0 height=0"); `script` is no help either, since it hands the child
+    a terminal of 0 by 0. The command runs the tree's own suite inside a
+    pseudo-terminal of 40 rows and 100 columns: `make check` where the tree
+    has a configure.ac, the hand-written Makefile's `make test` elsewhere,
+    under the flags of the build."""
+    cmd = _B.family_registration("libuv-history")["test"]
+    automake, _, makefile = cmd.partition("; else ")
+    head = "if [ -f configure.ac ]; then "
+    assert automake.startswith(head) and automake.endswith(' "make check"')
+    runner = automake[len(head):-len(' "make check"')]
+    # the suite is one argument to the runner, on either arm: as two, the
+    # runner got `make` alone, and every autotools tree read "Nothing to be
+    # done for 'all'"
+    assert makefile == runner + " \"make test CFLAGS='-std=gnu99 -fpermissive'\"; fi"
+
+    def tree(name, configure_ac, recipe):
+        t = tmp_path / name
+        t.mkdir()
+        if configure_ac:
+            (t / "configure.ac").write_text("AC_INIT([x], [1])\n")
+        # `all` first: a plain `make` would stop there and print "built"
+        (t / "Makefile").write_text(
+            "all:\n\t@echo built\n"
+            + ("check" if configure_ac else "test") + ":\n" + recipe)
+        return t
+
+    green = "\t@stty size; echo '[% 100|+   4|-   0]: Done.'\n"
+    for name, configure_ac in (("hand", False), ("auto", True)):
+        p = subprocess.run(["bash", "-c", cmd], cwd=tree(name, configure_ac, green),
+                           capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        assert p.stdout.splitlines()[0].split() == ["40", "100"], p.stdout
+        assert _B.suite_verdict("libuv-history", p.returncode, p.stdout) is True
+    # the Makefile's flags ride along, and a failing recipe is a failure
+    flags = tree("flags", False, "\t@echo CFLAGS=$(CFLAGS)\n")
+    p = subprocess.run(["bash", "-c", cmd], cwd=flags, capture_output=True, text=True)
+    assert "CFLAGS=-std=gnu99 -fpermissive" in p.stdout, p.stdout
+    red = tree("red", False, "\t@exit 3\n")
+    p = subprocess.run(["bash", "-c", cmd], cwd=red, capture_output=True, text=True)
+    assert p.returncode != 0
+    # the shape of the oldest tree: the runner counts its failures and
+    # exits 0 all the same
+    flat = tree("flat", False, "\t@echo '[% 100|+  96|-   4]: Done.'\n")
+    p = subprocess.run(["bash", "-c", cmd], cwd=flat, capture_output=True, text=True)
+    assert p.returncode == 0
+    assert _B.suite_verdict("libuv-history", p.returncode, p.stdout) is None
+
+
+def test_libuv_suite_is_read_from_automake_or_the_runner_s_last_count():
+    """automake's lines on an autotools tree (libuv-history-0001: "PASS:
+    test/run-tests", then "1 test passed"); the count the hand-written
+    Makefile's runner prints last, in the format of each of its eras
+    (libuv-history-0100: "[% 100|+  96|-   4]: Done."; the 2013 trees count
+    the TODO and the skipped tests after the failures). A count with no test
+    in it is no suite."""
+    block = ("PASS: test/run-tests\n=============\n1 test passed\n"
+             "=============\n")
+    assert _B.suite_verdict("libuv-history", 0, block) is True
+    for green in ("[% 100|+  96|-   0]: Done.",
+                  "[% 130|+ 129|-   0|T   0|S   1]: Done."):
+        assert _B.suite_verdict("libuv-history", 0, green) is True, green
+    for red in ("FAIL: test/run-tests\n=============\n1 test failed\n",
+                "[% 100|+  96|-   4]: Done.",
+                "[% 130|+ 128|-   1|T   0|S   0]: Done.",
+                "[%   0|+   0|-   0]: Done."):
+        assert _B.suite_verdict("libuv-history", 0, red) is None, red
+        assert _B.suite_verdict("libuv-history", 4, red) is False, red
 
 
 def test_libgit2_suite_configures_builds_and_runs_its_local_tests_with_one_job():
