@@ -574,7 +574,11 @@ C_TEST_COMMANDS: dict[str, str] = {
         "&& ctest --test-dir build --output-on-failure "
         "-R '^(offline|invasive|util)$'"),
     "sea-orm-history": "cargo test --quiet",
-    "tokio-history": "cargo test --quiet --lib",
+    # tokio's own suite over the whole workspace, one build job. The command
+    # registered before selected the library's unit tests alone. VERIFIED on
+    # one case of each of the family's 17 merge commits, 2026-11-27: four
+    # pass, in 7 to 224 s; the others are in corpus/UNBUILDABLE.md.
+    "tokio-history": _CARGO_SUITE,
     # duckdb's cmake registers NO ctest tests. The suite is the unittest
     # binary (build/test/unittest), which the default build already links;
     # the target step is a no-op on a built tree and builds the binary on
@@ -644,6 +648,7 @@ C_TEST_OK: dict[str, str] = {
         r"Tests: (?!0\b)\d+, Assertions: \d+(?:, [A-Z][a-z]+: \d+)*\.)"),
     "clap-history": _CARGO_OK,
     "axum-history": _CARGO_OK,
+    "tokio-history": _CARGO_OK,
     # ctest's summary; libgit2-history's newest tree: "100% tests passed, 0
     # tests failed out of 3".
     "libgit2-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
@@ -675,6 +680,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "guzzle-history": 1800,
     "clap-history": 1800,
     "axum-history": 1800,
+    "tokio-history": 1800,
     "sqlite-history": 1800,
     "libgit2-history": 1800,
     "laravel-history": 1800,

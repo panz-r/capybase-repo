@@ -149,6 +149,8 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/clap-rs/clap",
         merge_limit=2000,
     ),
+    # 25 cases from 17 merge commits, 2016-11 to 2026-05. Four pass on their
+    # own tree; the other 21 are in corpus/UNBUILDABLE.md.
     "tokio-history": Dataset(
         id="tokio-history",
         kind="git-history",

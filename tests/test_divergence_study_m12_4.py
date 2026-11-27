@@ -56,21 +56,25 @@ def test_the_right_take_below_bar_specimen_cython_0110():
 
 
 def test_the_wrong_take_specimens_are_both_rewrite_shapes():
-    """S30-41's fix premise: the reproduced wrong-takes (0046, and a
-    second specimen that has since left the corpus with its family —
-    deterministic current-only takes, s29 sims reproduced to four
-    decimals) land on BOTH-REWRITE shapes (churn_ratio below the
-    asymmetry bar, no asymmetry side) — the shape where a one-side
-    take drops real work and the subsumption adjudication's question
-    is live. The inert-side shapes keep the designed-take exemption
-    (the 79-case woven band's protection)."""
+    """S30-41's fix premise: the reproduced wrong-takes (two specimens that
+    have since left the corpus with their families — deterministic
+    current-only takes, s29 sims reproduced to four decimals) land on
+    BOTH-REWRITE shapes (churn_ratio below the asymmetry bar, no asymmetry
+    side) — the shape where a one-side take drops real work and the
+    subsumption adjudication's question is live. The inert-side shapes keep
+    the designed-take exemption (the 79-case woven band's protection). The
+    specimen is rebuilt in synthetic code with the first case's numbers
+    (286 lines; churns 9 and 13; ratio 0.3077)."""
     from capybase.merge_intent import (
         FULL_FILE_ASYMMETRY_RATIO,
         full_file_context,
     )
-    for cid in ("tokio-history-0046",):
-        d = _case(cid)
-        ctx = full_file_context(
-            d["base"], d["current"], d["replayed"])
-        assert ctx["churn_ratio"] < FULL_FILE_ASYMMETRY_RATIO, cid
-        assert ctx.get("asymmetry_side") is None, cid
+    from tests.synthetic_cases import both_rewrite_merge
+    d = both_rewrite_merge()
+    ctx = full_file_context(d["base"], d["current"], d["replayed"])
+    assert (ctx["base_lines"], ctx["current_lines"],
+            ctx["replayed_lines"]) == (286, 293, 273)
+    assert (ctx["current_churn"], ctx["replayed_churn"]) == (9, 13)
+    assert ctx["churn_ratio"] == 0.3077
+    assert ctx["churn_ratio"] < FULL_FILE_ASYMMETRY_RATIO
+    assert ctx.get("asymmetry_side") is None

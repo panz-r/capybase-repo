@@ -982,6 +982,68 @@ commit's own tree each stops the same way.
 - `libuv-history-0077` (merge `f352e40e00`, 2012-11-09): the same link,
   refused the same way.
 
+## tokio-history: the 21 of its 25 that do not pass
+
+(2026-11-27.) 25 cases from 17 merge commits, 2016-11 to 2026-05. One case of
+each merge was given the registered suite on the case's own tree, cargo test
+over the whole workspace. Four pass, 4 cases: `tokio-history-0007`, `-0026`,
+`-0087` and `-0118`. The other 21 are here, 13 merges.
+
+### Today's rustc, its standard library and today's crates, on trees of their own time (class D) — 21 cases
+
+Each merge below was also run on the merge commit's own tree, with the
+harness's dependency recovery applied there as well, and fails the same test
+or the same compile. The trees of `-0100`, `-0106`, `-0107` and `-0117` were
+run once more with their own lints kept to warnings (RUSTFLAGS=--cap-
+lints=warn): none passes that way either.
+
+- `tokio-history-0037` through `tokio-history-0038` (merge `9faea740df`,
+  2025-04-07): `process_spawned_and_wait_in_different_runtime` fails: a child
+  spawned in one runtime and waited for in another is refused with "A Tokio
+  1.x context was found, but it is being shutdown". The other 76 test binaries
+  pass.
+- `tokio-history-0042` (merge `e3c3a56718`, 2025-04-04): the same test, with
+  the same message. The other 76 test binaries pass.
+- `tokio-history-0046` (merge `c1c8d1033d`, 2025-04-04): the same test, with
+  the same message. The other 76 test binaries pass.
+- `tokio-history-0054` (merge `22b3a65934`, 2023-12-19): `open_options_mode`
+  fails: the test reads the mode back out of the Debug text of std's
+  OpenOptions and expects "mode: 420 " in it, which today's standard library
+  prints otherwise.
+- `tokio-history-0058` (merge `ccb37c4f39`, 2023-09-22): the same test:
+  today's standard library prints OpenOptions' Debug text otherwise.
+- `tokio-history-0083` (merge `0d8fe5fe75`, 2023-01-17): `join_size` fails: it
+  asserts that a future joining two others takes 32 bytes, and today's rustc
+  lays it out in 16.
+- `tokio-history-0098` (merge `42d5a9fcd4`, 2022-05-14): `join_size` fails the
+  same way: 16 bytes where the test asserts 32.
+- `tokio-history-0100` (merge `0de05422ce`, 2021-07-26): the library does not
+  compile: it denies `unused_must_use`, and today's rustc reports the output
+  of `yield_now` (time/clock.rs). With the lints kept to warnings it compiles,
+  and the suite stops in the `watch` test of tokio-stream, whose import of
+  `tokio_stream::wrappers::WatchStream` does not resolve.
+- `tokio-history-0106` (merge `085f819f28`, 2021-01-28): the library does not
+  compile: `#[doc(inline)]` on an item that is not a `use`, which today's
+  rustc refuses, and a `drop` of a `ManuallyDrop`, which it refuses too. With
+  the lints kept to warnings the suite stops in a test of tokio-util, whose
+  import of `tokio_util::io` does not resolve.
+- `tokio-history-0107` through `tokio-history-0111` (merge `2348f678e6`,
+  2020-09-21): the library does not compile: the same `#[doc(inline)]`, a
+  `#[deprecated]` on a trait implementation, and the same `drop`. With the
+  lints kept to warnings the suite runs, and `join_size` is the one test that
+  fails.
+- `tokio-history-0112` through `tokio-history-0114` (merge `8d0f102de8`,
+  2019-06-05): `tokio-io` does not compile: `tokio-io/src/_tokio_codec/mod.rs`
+  carries `#![doc(html_root_url = ...)]` as an inner attribute of a module,
+  which today's rustc accepts at the crate level only.
+- `tokio-history-0115` through `tokio-history-0116` (merge `38092010c4`,
+  2019-05-14): the same attribute, refused the same way.
+- `tokio-history-0117` (merge `fd37fb0f17`, 2018-01-26): the library of 2018
+  does not compile: its `try!` macros and bare trait objects are errors under
+  a tree that denies deprecations (28 errors), and with the lints kept to
+  warnings twelve remain, a method called with one argument where today's
+  takes two and mismatched types.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -1664,4 +1726,26 @@ libuv-history-0098
 libuv-history-0099
 libuv-history-0100
 libuv-history-0101
+# tokio-history: the 21 that do not pass (see above)
+tokio-history-0037
+tokio-history-0038
+tokio-history-0042
+tokio-history-0046
+tokio-history-0054
+tokio-history-0058
+tokio-history-0083
+tokio-history-0098
+tokio-history-0100
+tokio-history-0106
+tokio-history-0107
+tokio-history-0108
+tokio-history-0109
+tokio-history-0110
+tokio-history-0111
+tokio-history-0112
+tokio-history-0113
+tokio-history-0114
+tokio-history-0115
+tokio-history-0116
+tokio-history-0117
 ```

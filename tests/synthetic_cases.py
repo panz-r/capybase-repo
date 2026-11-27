@@ -93,3 +93,28 @@ def ordinary_rename_merge() -> dict:
         "marker_original": marker_text(False),
         "expected_resolved": marker_text(True),
     }
+
+
+def both_rewrite_merge() -> dict:
+    """The shape of tokio-history-0046, the specimen the divergence-style
+    study's fix premise (M12-4) was pinned on: a whole file where each side
+    does work of its own and neither rewrites it.
+
+    One Rust-like file of 286 lines. One side replaces a line and adds
+    seven, for nine changed lines and a file of 293; the other deletes
+    thirteen lines, for a file of 273. The churns sit near each other
+    (ratio 0.3077, under the 0.90 asymmetry bar), so no side is the
+    asymmetry side: a resolution that takes one side whole drops the
+    other's real work.
+
+    Returns ``base``, ``current`` and ``replayed``.
+    """
+    n = 286
+    base = [f"let v{i} = step(v{i - 1}) + {i};" for i in range(n)]
+    current = list(base)
+    current[40] = "let v40 = step(v39) + 40 + margin();"
+    current[200:200] = [f"let extra_{k} = fold(v{k});" for k in range(7)]
+    replayed = base[:250] + base[263:]
+    return {"base": "\n".join(base) + "\n",
+            "current": "\n".join(current) + "\n",
+            "replayed": "\n".join(replayed) + "\n"}

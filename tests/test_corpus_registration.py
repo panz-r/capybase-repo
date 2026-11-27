@@ -60,10 +60,15 @@ import corpus._realworld_build as _B
 #: each of the family's 47 merge commits was given it on the case's own tree
 #: with the registered commands, 2026-11-27: 28 pass, 49 of the 84 cases. The
 #: other 35 are in corpus/UNBUILDABLE.md.
+#: tokio-history: cargo test over the workspace, on the trees of
+#: tokio-history-0007, -0026, -0087 and -0118 (7 to 224 s), 2026-11-27. One
+#: case of each of the family's 17 merge commits was given it: four pass, 4
+#: of the 25 cases. The other 21 are in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
-    "sqlite-history", "libgit2-history", "laravel-history", "libuv-history"})
+    "sqlite-history", "libgit2-history", "laravel-history", "libuv-history",
+    "tokio-history"})
 
 
 def admitted_families() -> frozenset:
@@ -518,7 +523,8 @@ def test_cargo_suite_is_read_from_a_test_binary_s_summary():
     assert _B.suite_verdict("axum-history", 0, empty) is None
 
 
-@pytest.mark.parametrize("family", ["clap-history", "axum-history"])
+@pytest.mark.parametrize("family",
+                         ["clap-history", "axum-history", "tokio-history"])
 def test_the_rust_suites_build_with_one_job(family):
     """The harness rewrites a ``-j`` a command carries and adds none; cargo
     without one builds on every core."""

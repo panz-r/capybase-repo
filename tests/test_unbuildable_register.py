@@ -104,6 +104,17 @@ LIBUV_IDS = frozenset(f"libuv-history-{n:04d}" for n in range(1, 102)) - frozens
     f"libuv-history-{n:04d}"
     for n in (36, 38, 39, 41, 43, 44, 49, 55, 60, 62, 67, 69, 71, 73, 74, 75, 93))
 
+#: tokio-history: 25 cases from 17 merge commits, 2016-11 to 2026-05. One case
+#: of each merge was given the registered suite, cargo test over the
+#: workspace; four pass, and these are their four cases.
+TOKIO_LIVE = frozenset(
+    f"tokio-history-{n:04d}" for n in (7, 26, 87, 118))
+#: tokio-history's numbering has gaps: 25 cases, numbered up to 0118.
+TOKIO_IDS = frozenset(
+    f"tokio-history-{n:04d}"
+    for n in (7, 26, 37, 38, 42, 46, 54, 58, 83, 87, 98, 100, 106, 107, 108,
+              109, 110, 111, 112, 113, 114, 115, 116, 117, 118))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -132,9 +143,11 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"clap-history-{n:04d}" for n in range(1, 20)}
         - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
-        - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE)
+        - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
+        TOKIO_IDS - TOKIO_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
-                | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE) & ids
+                | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
+                | TOKIO_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():
