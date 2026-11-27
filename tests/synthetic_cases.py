@@ -211,3 +211,60 @@ def cross_boundary_addition() -> dict:
     return {"marker": "\n".join(head + block_1 + middle + block_2) + "\n",
             "current": "\n".join(side("A")) + "\n",
             "replayed": "\n".join(side("B")) + "\n"}
+
+
+def mutual_rewrite_block() -> dict:
+    """The shape of polars-history-0015, the specimen the decision seats'
+    measured band was pinned on: a function of sixteen lines that each side
+    rewrote, one side keeping two of its lines and the other one.
+
+    One Rust-like file with one conflict region around a function's body.
+    The first side keeps the height lookup and the vector's allocation and
+    writes the rest anew; the second keeps the height lookup alone. The
+    retentions are 0.125 and 0.0625, both under the band's bar.
+
+    Returns ``base`` (the file without the region) and ``marker`` (the
+    file with it).
+    """
+    sig = "fn df_rows_to_hashes(df: &DataFrame) -> Series {"
+    body = [
+        "    let width = df.width();",
+        "    let height = df.height();",
+        "    let names = df.get_column_names();",
+        "    let seed = hash_one(names);",
+        "    let rows = df.iter_rows();",
+        "    let salts = df.column(\"salt\").unwrap();",
+        "    let salted = rows.zip(salts.iter());",
+        "    let mixed = salted.map(|(row, salt)| mix(seed, row, salt));",
+        "    let folded = mixed.fold(0u64, |acc, value| acc.wrapping_add(value));",
+        "    let mut hashes: Vec<u64> = Vec::with_capacity(height);",
+        "    hashes.extend(folded);",
+        "    let series = Series::from_vec(\"hash\", hashes);",
+        "    let sorted = series.sort(false);",
+        "    sorted",
+    ]
+    tail = "}"
+    current = [
+        "    let height = df.height();",
+        "    let groups = df.groupby_stable([\"key\"]).unwrap();",
+        "    let keys = groups.keys();",
+        "    let hashed = keys.hash_rows(Some(HashFn::Fx));",
+        "    let mut hashes: Vec<u64> = Vec::with_capacity(height);",
+        "    hashes.extend(hashed);",
+        "    let named = groups.into_series().with_name(\"group\");",
+        "    named.rechunk()",
+    ]
+    replayed = [
+        "    let height = df.height();",
+        "    let keys = df.clone().into_frame();",
+        "    let hashed = keys.hash_rows(Some(HashFn::Fx));",
+        "    let flat = hashed.rechunk();",
+        "    let u64s = flat.u64().unwrap();",
+        "    let out = Series::from_vec(\"hash\", u64s.values_iter().collect());",
+        "    out.with_name(\"row_hash\")",
+    ]
+    head = ["use polars::prelude::*;", "", sig]
+    return {"base": "\n".join(head + body + [tail, ""]),
+            "marker": "\n".join(
+                head + ["<<<<<<< A", *current, "=======", *replayed,
+                        ">>>>>>> B", tail, ""])}

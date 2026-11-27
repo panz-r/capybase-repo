@@ -601,30 +601,28 @@ def test_polars_block_lands_in_the_measured_band():
     """THE headline pin: the polars-0015 block (16-substantive-line
     base, retentions 0.125/0.062 measured on the real case) classifies
     MUTUAL_REWRITE deterministically — the misroute stays fixed with
-    NO systemone endpoint (the live read's fail-open gap)."""
+    NO systemone endpoint (the live read's fail-open gap). The case has
+    since left the corpus with its family; the block is rebuilt in
+    synthetic code with its numbers."""
     from capybase.decision_seats import measure_conflict_shape
-    # the real case's block, reconstructed from the case JSON's sides
-    import json
-    # RR46-18: checkout-relative (the absolute path broke any other
-    # clone location) + the handle closed
-    case_path = Path(__file__).resolve().parents[1] / (
-        "extracted-testdata/realworld/polars-history-0015.json")
-    with open(case_path) as _fh:
-        c = json.load(_fh)
-    mo = c["marker_original"].splitlines(keepends=True)
+    from tests.synthetic_cases import mutual_rewrite_block
+    # the block, reconstructed from the specimen's sides
+    import re
+    c = mutual_rewrite_block()
+    mo = c["marker"].splitlines(keepends=True)
     i = next(k for k, l in enumerate(mo) if l.startswith("<<<<<<<"))
     j = next(k for k in range(i + 1, len(mo))
              if mo[k].startswith("======="))
     m = next(k for k in range(j + 1, len(mo))
              if mo[k].startswith(">>>>>>>"))
     cur, rep = "".join(mo[i + 1:j]), "".join(mo[j + 1:m])
-    import re
     mt = re.search(r"fn df_rows_to_hashes.*?\n}", c["base"], re.S)
     base = mt.group(0)
     shape, m2 = measure_conflict_shape(base, cur, rep)
     assert shape == "MUTUAL_REWRITE"
-    assert m2["retention_current"] <= 0.34
-    assert m2["retention_replayed"] <= 0.34
+    assert m2["base_lines"] == 16
+    assert m2["retention_current"] == 0.125
+    assert m2["retention_replayed"] == 0.0625
 
 
 def test_measured_band_is_conservative():

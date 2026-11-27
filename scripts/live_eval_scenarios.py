@@ -19,7 +19,7 @@ from 2aa43668^ together. The docstring's original narration:
 
 Usage:
     .venv/bin/python scripts/live_eval_scenarios.py --provider NAME \
-        --scenario polars-history-rebase-0003 [--dataset ds] [--list] \
+        --scenario libuv-history-rebase-0003 [--dataset ds] [--list] \
         [--out results.json] [--preserve-flights DIR]
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 SCENARIO_DIR = Path(__file__).resolve().parent.parent / "extracted-testdata" / "rebase-scenarios"
 CLONES_NEW = Path("/var/tmp/capybase-live/s27-scenarios/external-datasets")
 CLONES_REPO = Path(__file__).resolve().parent.parent / "external-datasets"
-_SUBDIR = {"polars": "polars", "cython": "cython",
+_SUBDIR = {"cython": "cython",
            "php": "php-src", "libuv": "libuv",
            "duckdb": "duckdb"}
 

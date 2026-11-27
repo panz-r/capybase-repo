@@ -284,13 +284,6 @@ DATASETS: dict[str, Dataset] = {
     # tables in PLAN-LEDGER work log 2026-09-06). Non-winners removed;
     # re-add from the probe tables when a language needs depth.
     # ------------------------------------------------------------------
-    "polars-history": Dataset(
-        id="polars-history", kind="git-history",
-        url="https://github.com/pola-rs/polars.git",
-        extract_subdir="polars", extractor="git_history",
-        license="MIT", source_url="https://github.com/pola-rs/polars",
-        merge_limit=2000,
-    ),
     "cython-history": Dataset(
         id="cython-history", kind="git-history",
         url="https://github.com/cython/cython.git",

@@ -1189,6 +1189,23 @@ Python 3.14). No merge passes, on either tree.
   `InvalidURL` from a redirect to that URL, and with today's urllib3 (2.8;
   the tree pins only `<3`) nothing is raised.
 
+### polars-history (2026-11-27)
+
+27 cases from 4 merge commits, 2020-10 to 2021-06. One case of each merge
+was given the repository's own suite on the case's tree and on the merge
+commit's own tree: `make test` in polars/ for the two of 2021-06 (three
+packages, all features) and `cargo test --all-features` in polars/ for the
+two of 2020. No merge passes, on either tree, and `cargo test` at the
+root does not pass either. The project built these trees on a nightly
+compiler of their time; under today's stable one they stop in a
+dependency: `packed_simd_2` 0.3.8 does not compile (required directly by
+the older merge of 2020, and brought in by the `simd` feature in the other
+three), and that older merge's `arrow` 1.0.1 uses `#![feature]`. The two
+of 2021 do not compile with default features either (`polars-io` in one,
+`polars-core` in the other). On the bare merge tree of the merge of
+2020-12, cargo first fails to resolve `ahash` ^0.5; the harness's tree,
+with that requirement relaxed, stops in `packed_simd_2`.
+
 ## The exclusion list (machine-greppable)
 
 ```
