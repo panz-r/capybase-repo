@@ -129,6 +129,13 @@ All scratch goes under `/var/tmp` (disk-backed):
   sized no higher than what is free at launch.
 - **A case that needs more than about 7 GB to build is not a candidate for
   the corpus.**
+- **A case whose suite needs more than 5 GB is non-runnable** (2026-11-27,
+  the user's decision: such a case may be important, but it is not
+  practical for a corpus that must run many times over a development
+  cycle). It leaves the corpus and is registered in `corpus/UNBUILDABLE.md`
+  with the measured reason. A scope is stopped at that line, below its
+  cap: the cap alone lets the kernel's OOM killer fire inside the scope
+  (four times on 2026-11-27), which the user sees as an OOM kill.
 - Clean your own scratch (`/var/tmp` target caches, probe dirs) when a task
   finishes — don't leave it for the next run.
 - `du -sh /var/tmp/* | sort -rh | head` finds the consumers fast; week-old
