@@ -1162,6 +1162,33 @@ command, and fails the same way.
   manifest: the `serde_macros` dependency is given as a table where today's
   cargo reads a string.
 
+## Families that left the corpus whole
+
+A family none of whose merges can pass on this machine leaves the fetch
+registry and the clone registry, and its data leaves with it: there is no
+id left to list below. What was measured on each is kept here, as the
+reasons above are.
+
+### requests-history (2026-11-27)
+
+38 cases from 28 merge commits, 2011-02 to 2023-08. One case of each merge
+was given the tree's own suite on the case's tree and on the merge commit's
+own tree: pytest over `tests/` where the tree has that directory and over
+`test_requests.py` where it does not, the tree installed, with today's test
+tools unpinned (the trees pin pytest 6.2.5 and 2.8.7, which do not run on
+Python 3.14). No merge passes, on either tree.
+
+- Ten merges of 2011-02 to 2011-10 are Python 2: `setup.py` imports the
+  root modules by their bare names (`from core import *`), and the tree
+  cannot be installed on Python 3.14.
+- Seventeen merges of 2011-10 to 2016-03 import the standard library's
+  `cgi` (`requests/utils.py:12`), which Python 3.13 removed.
+- The newest tree (2023-08) installs and runs its suite. With the SOCKS
+  extra its dev requirements ask for, 580 tests pass and one fails:
+  `test_redirecting_to_bad_url[http://localhost:-1-InvalidURL]` expects
+  `InvalidURL` from a redirect to that URL, and with today's urllib3 (2.8;
+  the tree pins only `<3`) nothing is raised.
+
 ## The exclusion list (machine-greppable)
 
 ```
