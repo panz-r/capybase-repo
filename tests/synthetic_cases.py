@@ -118,3 +118,96 @@ def both_rewrite_merge() -> dict:
     return {"base": "\n".join(base) + "\n",
             "current": "\n".join(current) + "\n",
             "replayed": "\n".join(replayed) + "\n"}
+
+
+def cross_boundary_addition() -> dict:
+    """The shape of sea-orm-history-0007, the specimen the whole-side
+    obligation derivation's cross-boundary test was pinned on.
+
+    One Rust-like file with two conflict regions, plain markers (no base
+    section) and eighteen untouched lines between them. One side's first
+    region adds a call to a function inside an existing function's body;
+    its second region adds that function's definition, beside another
+    function the other side adds there. The definition and its call are
+    additions of the same side, far apart, and the other side's whole file
+    has neither.
+
+    Returns ``marker`` (the conflicted file) and ``replayed`` (that other
+    side's whole file, which the conflict spans).
+    """
+    head = [
+        "use crate::common::setup::create_table;",
+        "",
+        "pub async fn create_tables(db: &DbConn) -> Result<(), DbErr> {",
+        "    create_table(db).await?;",
+    ]
+    block_1 = [
+        "<<<<<<< A",
+        "    make_enum_table(db).await?;",
+        "    make_log_table(db).await?;",
+        "=======",
+        "    make_log_table(db).await?;",
+        "    make_byte_key_table(db).await?;",
+        ">>>>>>> B",
+    ]
+    middle = [
+        "    Ok(())",
+        "}",
+        "",
+    ]
+    for k in range(3):  # untouched functions between the two regions
+        middle += [
+            f"pub async fn list_table_{k}(db: &DbConn) -> Result<Vec<Row>, DbErr> {{",
+            f"    let name = Alias::new(\"item_{k}\");",
+            "    let stmt = Query::select().column(name).to_owned();",
+            "    db.query_all(stmt).await",
+            "}",
+            "",
+        ]
+    block_2 = [
+        "<<<<<<< A",
+        "pub async fn make_enum_table(db: &DbConn) -> Result<ExecResult, DbErr> {",
+        "    let backend = db.get_database_backend();",
+        "    let stmts = match backend {",
+        "        DbBackend::MySql | DbBackend::Sqlite => Vec::new(),",
+        "        DbBackend::Postgres => vec![Type::create().as_enum(Alias::new(\"kind\"))",
+        "            .values(vec![Alias::new(\"plain\"), Alias::new(\"spare\")])",
+        "            .to_owned()],",
+        "    };",
+        "    create_enum(db, &stmts).await",
+        "}",
+        "",
+        "pub async fn make_byte_key_table(db: &DbConn) -> Result<ExecResult, DbErr> {",
+        "    let stmt = Table::create().table(byte_key::Entity)",
+        "        .col(ColumnDef::new(byte_key::Column::Id).binary().not_null())",
+        "        .to_owned();",
+        "    db.execute(&stmt).await",
+        "}",
+        "=======",
+        "pub async fn make_byte_key_table(db: &DbConn) -> Result<ExecResult, DbErr> {",
+        "    let mut id = ColumnDef::new(byte_key::Column::Id);",
+        "    id.binary().not_null().primary_key();",
+        "    let stmt = Table::create().table(byte_key::Entity).col(&mut id)",
+        "        .to_owned();",
+        "    db.execute(&stmt).await",
+        "}",
+        ">>>>>>> B",
+    ]
+
+    def side(keep: str) -> list[str]:
+        """The file as one side has it: its own section of every block."""
+        out, section = [], None
+        for line in head + block_1 + middle + block_2:
+            if line.startswith("<<<<<<<"):
+                section = "A"
+            elif line == "=======":
+                section = "B"
+            elif line.startswith(">>>>>>>"):
+                section = None
+            elif section in (None, keep):
+                out.append(line)
+        return out
+
+    return {"marker": "\n".join(head + block_1 + middle + block_2) + "\n",
+            "current": "\n".join(side("A")) + "\n",
+            "replayed": "\n".join(side("B")) + "\n"}

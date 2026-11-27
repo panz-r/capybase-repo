@@ -1044,6 +1044,59 @@ lints=warn): none passes that way either.
   warnings twelve remain, a method called with one argument where today's
   takes two and mismatched types.
 
+## sea-orm-history: the 14 of its 29 that do not pass
+
+(2026-11-27.) 29 cases from 20 merge commits, 2021-05 to 2024-05. One case of
+each merge was given the registered suite on the case's own tree, cargo test
+over the whole workspace. Eleven pass, 15 cases: `sea-orm-history-0003`,
+`-0004` through `-0006`, `-0014`, `-0017` through `-0019` and `-0020` through
+`-0026`. The other 14 are here, 9 merges.
+
+### The merge commit's own tree is red (class A) — 3 cases
+
+- `sea-orm-history-0015` through `sea-orm-history-0016` (merge `5339696da2`,
+  2021-10-12): the library does not compile: `src/entity/active_model.rs`
+  names `DatabaseConnection` without importing it, and a trait bound on `Self`
+  does not hold (six errors), on the merge's own tree too.
+- `sea-orm-history-0027` (merge `ab7e7f3401`, 2021-09-01): the library does
+  not compile: its `try_get` returns `Result<Self, TryGetError>` where the
+  `TryGetable` trait of sea-query 0.15.0, the release its manifest resolves,
+  wants `Result<Self, DbErr>` (20 errors), on the merge's own tree too.
+
+### Today's rustdoc, and upstream branches that are no longer there (class D) — 11 cases
+
+Dependencies resolve on the day of the run. Each merge below was also run on
+the merge commit's own tree, with the harness's dependency recovery applied
+there as well, and fails the same way or stops one step later.
+
+- `sea-orm-history-0001` (merge `605ea19672`, 2024-05-09): `update_7` and
+  `update_8` fail: the SQL the tree builds quotes the type of a cast
+  (`CAST('EverydayTea' AS "tea")`) where the tests expect it bare. The tree
+  requires a release candidate of sea-query and cargo resolves 0.31.1, which
+  postdates the tree. 177 tests pass. The merge's own tree fails the same two.
+- `sea-orm-history-0002` (merge `3219e6ff42`, 2022-10-17): the tree's `sea-
+  query` dependency names a branch of the upstream repository that is no
+  longer there (`sqlite-bind-decimals`), and cargo cannot resolve it.
+- `sea-orm-history-0007` through `sea-orm-history-0008` (merge `0bbb50b7f6`,
+  2021-11-03): the tree's `sea-query` dependency names the upstream's default
+  branch, which now serves 1.0.2 where the tree requires ^0.26.4. On the
+  merge's own tree, with the harness's recovery pinning an older tag, the
+  `transaction_tests` binary does not compile.
+- `sea-orm-history-0009` through `sea-orm-history-0012` (merge `6018d3f1b9`,
+  2021-11-02): the tree's `sea-query` dependency names a branch that is no
+  longer there (`sea-orm/active-enum-1`).
+- `sea-orm-history-0013` (merge `a1382b1b41`, 2021-10-29): nine doctests of
+  sea-orm-macros fail: their code imports `sea_orm` and derives from it, and
+  today's rustdoc does not link the crate into them. The other 17 test
+  binaries pass. The merge's own tree fails the same nine.
+- `sea-orm-history-0028` (merge `e65db62e13`, 2021-07-12): the tree's `strum`
+  dependency names a branch of an upstream fork that is no longer there (`sea-
+  orm`), and cargo cannot resolve it.
+- `sea-orm-history-0029` (merge `73ed4b6f81`, 2021-05-27): a doctest of
+  `EntityTrait::find_by` fails: it expects the value bound into the SQL
+  (`11`), and the run prints the placeholder (`$1`). The merge's own tree
+  fails it too.
+
 ## The exclusion list (machine-greppable)
 
 ```
@@ -1748,4 +1801,19 @@ tokio-history-0114
 tokio-history-0115
 tokio-history-0116
 tokio-history-0117
+# sea-orm-history: the 14 that do not pass (see above)
+sea-orm-history-0001
+sea-orm-history-0002
+sea-orm-history-0007
+sea-orm-history-0008
+sea-orm-history-0009
+sea-orm-history-0010
+sea-orm-history-0011
+sea-orm-history-0012
+sea-orm-history-0013
+sea-orm-history-0015
+sea-orm-history-0016
+sea-orm-history-0027
+sea-orm-history-0028
+sea-orm-history-0029
 ```

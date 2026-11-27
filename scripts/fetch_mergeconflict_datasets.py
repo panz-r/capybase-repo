@@ -127,6 +127,8 @@ DATASETS: dict[str, Dataset] = {
         # grows to availability instead of a per-family mint cap).
         merge_limit=2000,
     ),
+    # 29 cases from 20 merge commits, 2021-05 to 2024-05. Eleven pass on
+    # their own tree; the other 14 are in corpus/UNBUILDABLE.md.
     "sea-orm-history": Dataset(
         id="sea-orm-history",
         kind="git-history",

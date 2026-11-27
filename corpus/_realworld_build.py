@@ -573,7 +573,12 @@ C_TEST_COMMANDS: dict[str, str] = {
         ">/dev/null 2>&1 && cmake --build build -j1 >/dev/null 2>&1 "
         "&& ctest --test-dir build --output-on-failure "
         "-R '^(offline|invasive|util)$'"),
-    "sea-orm-history": "cargo test --quiet",
+    # sea-orm's own suite over the whole workspace, one build job, read by
+    # cargo's summary. The command registered before ran the root crate
+    # alone, quietly, and nothing read its result. VERIFIED on one case of
+    # each of the family's 20 merge commits, 2026-11-27: eleven pass, in 46
+    # to 108 s; the others are in corpus/UNBUILDABLE.md.
+    "sea-orm-history": _CARGO_SUITE,
     # tokio's own suite over the whole workspace, one build job. The command
     # registered before selected the library's unit tests alone. VERIFIED on
     # one case of each of the family's 17 merge commits, 2026-11-27: four
@@ -649,6 +654,7 @@ C_TEST_OK: dict[str, str] = {
     "clap-history": _CARGO_OK,
     "axum-history": _CARGO_OK,
     "tokio-history": _CARGO_OK,
+    "sea-orm-history": _CARGO_OK,
     # ctest's summary; libgit2-history's newest tree: "100% tests passed, 0
     # tests failed out of 3".
     "libgit2-history": r"100% tests passed, 0 tests failed out of (?!0\b)\d+",
@@ -681,6 +687,7 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "clap-history": 1800,
     "axum-history": 1800,
     "tokio-history": 1800,
+    "sea-orm-history": 1800,
     "sqlite-history": 1800,
     "libgit2-history": 1800,
     "laravel-history": 1800,

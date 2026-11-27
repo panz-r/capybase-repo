@@ -115,6 +115,14 @@ TOKIO_IDS = frozenset(
     for n in (7, 26, 37, 38, 42, 46, 54, 58, 83, 87, 98, 100, 106, 107, 108,
               109, 110, 111, 112, 113, 114, 115, 116, 117, 118))
 
+#: sea-orm-history: 29 cases from 20 merge commits, 2021-05 to 2024-05. One
+#: case of each merge was given the registered suite, cargo test over the
+#: workspace; eleven pass, and these are their 15 cases.
+SEA_ORM_LIVE = frozenset(
+    f"sea-orm-history-{n:04d}"
+    for a, b in ((3, 6), (14, 14), (17, 26)) for n in range(a, b + 1))
+SEA_ORM_IDS = frozenset(f"sea-orm-history-{n:04d}" for n in range(1, 30))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -144,10 +152,10 @@ def test_register_ids_parse_from_the_fenced_block():
         - CLAP_LIVE) | (AXUM_IDS - AXUM_LIVE) | (
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
         - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
-        TOKIO_IDS - TOKIO_LIVE)
+        TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
-                | TOKIO_LIVE) & ids
+                | TOKIO_LIVE | SEA_ORM_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():

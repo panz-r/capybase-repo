@@ -513,25 +513,26 @@ class TestSplitFileClosureDerivation:
         assert "shared()" in cur and "tail()" in cur
 
     def test_file_level_derivation_sees_cross_boundary_additions(self):
-        # The 0007 shape: the fn definition and its call live in different
-        # sub-units; whole-side derivation finds both as non-exclusive.
+        # The sea-orm-history-0007 shape, in synthetic code: the fn definition
+        # and its call live in two conflict regions of one file, with
+        # untouched code between; whole-side derivation finds both as
+        # non-exclusive.
         from capybase.orchestrator import (
             _marker_side_text, _marker_base_text)
         from capybase.change_accounting import derive_missing_obligations
-        import json as _json
-        from pathlib import Path as _P
-        d = _json.loads((_P(__file__).parent.parent / "extracted-testdata"
-                         / "realworld" / "sea-orm-history-0007.json").read_text())
-        mo = d["marker_original"]
+        from tests.synthetic_cases import cross_boundary_addition
+        d = cross_boundary_addition()
+        mo = d["marker"]
         obs = derive_missing_obligations(
             _marker_base_text(mo),
             _marker_side_text(mo, "current"),
             _marker_side_text(mo, "replayed"),
             d["replayed"])
-        # the real function name: it locates the definition and its call in
-        # the recorded case loaded above
-        fn_obs = [o for o in obs if "create_active_enum_table" in (o.line or "")]
-        assert len(fn_obs) == 2  # the definition + the call
+        fn_obs = [o for o in obs if "make_enum_table" in (o.line or "")]
+        assert [o.line.strip() for o in fn_obs] == [
+            "make_enum_table(db).await?;",  # the call
+            "pub async fn make_enum_table(db: &DbConn) -> Result<ExecResult, "
+            "DbErr> {"]  # the definition
         assert all(not o.exclusive for o in fn_obs)
 
 
