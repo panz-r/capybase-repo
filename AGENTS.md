@@ -141,6 +141,16 @@ All scratch goes under `/var/tmp` (disk-backed):
 - `du -sh /var/tmp/* | sort -rh | head` finds the consumers fast; week-old
   session scratch is fair game to remove (its work is committed).
 
+## The corpus standard
+
+(2026-11-27, the user's direction, after the per-merge verification.) A
+smaller, higher-quality corpus that actually runs as intended, with its
+test cases actually extracted and usable, is worth much more than a larger
+one. This is the standard for every future extension of the corpus: a case
+enters only with build and test commands that were verified on its own
+tree, and a case that cannot pass on this machine leaves
+(`corpus/UNBUILDABLE.md`).
+
 ## Deterministic mechanisms
 
 A mechanism **derives candidates** for a resolution. It sits within a flow
