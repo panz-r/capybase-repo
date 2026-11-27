@@ -3,6 +3,8 @@
 RESUME*.md
 PLAN-LEDGER*.md
 REVIEW-REPORT*.md
+capabilities-c-review-response.md
+summary-since-feedback.md
 # build / dist
 build/
 dist/
