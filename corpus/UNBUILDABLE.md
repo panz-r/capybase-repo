@@ -1260,6 +1260,107 @@ same exit and in the same time.
   assertion of today's C++ library
   (`allocator_traits<A>::rebind_alloc<A::value_type> must be A`).
 
+## php-history: the 15 of its 177 that do not pass
+
+(2026-11-28.) 177 cases from 147 merge commits, 2026-01 to 2026-09. One case
+of each merge was given the registered suite on the case's own tree, 145
+merges; 132 passed at once. Three whose first run was red passed twice more on
+the same tree, and stay: `php-history-0091`, `-0101` and `-0120`, whose
+harness trees are the same as their merge commits' trees in every file and
+whose failing tests, of the `lstat_stat` family, pass run alone. 135 merges
+pass, 162 cases. The other 15 are here: 14 merges whose tree does not pass,
+and four cases the harness cannot draw.
+
+### The merge commit's tree passes and the harness's does not (class B) — 5 cases
+
+Each harness tree below differs from the merge commit's tree in the file of
+its failing test alone (a `diff -rq` of the two trees, each materialized as
+the harness materializes it): the harness's tree carries the test in its older
+form against the code of the merge. The test fails there run alone and in the
+whole suite, and the suite fails again on a second run. On the merge commit's
+own tree the whole suite passes.
+
+- `php-history-0020` through `php-history-0021` (merge `be6fa2bc48`,
+  2026-08-05): `ext/session/tests/user_session_module/gh23043.phpt` expects
+  the older text of a warning that names the session handler; the code of the
+  merge prints the other. The merge commit's tree passes 16209.
+- `php-history-0024` (merge `f4397bd1a8`, 2026-08-03): three reflection tests
+  of null bytes in error messages (`ext/reflection/tests/gh22905/`) expect the
+  older messages; the code of the merge prints others. The merge commit's tree
+  passes 16206.
+- `php-history-0051` (merge `fd7e1e2161`, 2026-07-13): the reflection test of
+  an enum case's doc comment (`ext/reflection/tests/gh22681/`) expects the
+  older dump, a class holding a constant where the code of the merge prints an
+  enum holding a case. The merge commit's tree passes 15641.
+- `php-history-0236` (merge `8389197768`, 2025-10-13): the test of a coercion
+  in the options of `unserialize()` (`ext/standard/tests/serialize/`) stands
+  in its older form against the fixed code. The merge commit's tree passes
+  14036.
+
+### Today's PHP, run on the generator of a PHP 8.4 tree (class D) — 4 cases
+
+The four merges below merge the 8.3 branch into the 8.4 branch, and their
+harness trees are the same as their merge commits' trees in every file. On the
+harness tree the build regenerates the VM headers and stops in
+`Zend/zend_vm_opcodes.h`: the generated line names an empty `ZEND_VM_KIND`.
+The host's PHP 8.5 is a hybrid-VM build and defines `ZEND_VM_KIND` at start-
+up, as the name of its own kind. The generator of that branch uses the same
+constant for its default and defines it only where it is not defined yet, so
+the default is never set and the table of the kinds' names is read under a key
+it has not. Run by the host's PHP on the merge commit's own generator and
+definition, outside any build, it gives the same two warnings and the same
+empty line, where the committed header names the kind. On the merge commit's
+own tree the build leaves the committed headers alone and passes.
+
+- `php-history-0218` (merge `ad248cfe58`, 2025-11-05): the build stops as
+  described and no test runs; the merge commit's tree passes 14046.
+- `php-history-0238` (merge `39ef16a496`, 2025-10-13): the build stops as
+  described and no test runs; the merge commit's tree passes 14035.
+- `php-history-0241` (merge `aa1585f110`, 2025-10-12): the build stops as
+  described and no test runs; the merge commit's tree passes 14034.
+- `php-history-0244` (merge `da7558ab4e`, 2025-10-09): the build stops as
+  described and no test runs; the merge commit's tree passes 14033.
+
+### The merge commit's own tree is red (class A) — 2 cases
+
+The trees below differ from their merge commits' trees in nothing that the
+suite reads (one in `NEWS` alone, one in an unrelated test of `ctype`), and
+the suite fails on both.
+
+- `php-history-0113` (merge `a6566e776d`, 2026-04-24): the PDO test of the
+  error cases of `setFetchMode()`
+  (`ext/pdo/tests/pdo_set_fetch_mode_errors.phpt`, run through the sqlite
+  driver) expects a mode to be accepted where the code of the merge throws a
+  `ValueError`. It fails run alone, and the whole suite fails on it again; the
+  harness tree and the merge commit's differ in `NEWS` alone. The six
+  `lstat_stat` tests of the sweep's first run passed run alone.
+- `php-history-0235` (merge `c2fd6d6c44`, 2025-10-15): eight tests fail, seven
+  of them run alone as well. Five tests of `stream_isatty` (`tests/output/`)
+  are the same files as on the 8.4 tree of two days before, where the suite
+  passes: the difference is in this branch's own backport.
+  `ext/standard/tests/file/disk_free_space_basic.phpt` stands here in its
+  older form, which wants the reported free space to drop after a write of 64
+  KB; on this filesystem it does not (the same number before and after), and
+  the 8.4 tree already takes the other comparison. The DOM test
+  `ext/dom/tests/gh10234.phpt` differs from the 8.4 tree's in three lines and
+  fails its comparison here.
+
+### The harness cannot draw the case (class B) — 4 cases
+
+A conflict file over 1 MiB is dropped by the harness's own draw (the size
+guard of `load_cases`): the case is never materialized, built or measured
+here, and so cannot pass. Three of the four have their conflict in the
+generated VM executor, one in the generated timezone database.
+
+- `php-history-0089` (merge `fc450aef69`, 2026-05-18):
+  `Zend/zend_vm_execute.h`, 3.8 MiB.
+- `php-history-0122` (merge `b6bee2cde9`, 2026-04-08):
+  `Zend/zend_vm_execute.h`, 3.8 MiB.
+- `php-history-0153` (merge `9daecc18e0`, 2026-03-02):
+  `ext/date/lib/timezonedb.h`, 6.3 MiB.
+- `php-history-0176` (merge `b95d2ee70a`, 2026-01-15):
+  `Zend/zend_vm_execute.h`, 4.0 MiB.
+
 ## Families that left the corpus whole
 
 A family none of whose merges can pass on this machine leaves the fetch
@@ -2077,4 +2178,20 @@ nlohmann-json-history-0060
 nlohmann-json-history-0061
 nlohmann-json-history-0062
 nlohmann-json-history-0063
+# php-history: the 15 that do not pass (see above)
+php-history-0020
+php-history-0021
+php-history-0024
+php-history-0051
+php-history-0113
+php-history-0218
+php-history-0235
+php-history-0236
+php-history-0238
+php-history-0241
+php-history-0244
+php-history-0089
+php-history-0122
+php-history-0153
+php-history-0176
 ```

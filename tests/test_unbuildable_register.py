@@ -138,6 +138,24 @@ NLOHMANN_LIVE = frozenset(
     for a, b in ((1, 34), (37, 39), (64, 71)) for n in range(a, b + 1))
 NLOHMANN_IDS = frozenset(f"nlohmann-json-history-{n:04d}" for n in range(1, 72))
 
+#: php-history: 177 cases from 147 merge commits, 2026-01 to 2026-09, numbered
+#: with gaps. One case of each merge was given the registered suite on the
+#: case's own tree; 135 merges pass, and these are their 162 cases.
+PHP_LIVE = frozenset(
+    f"php-history-{n:04d}"
+    for a, b in ((1, 12), (17, 19), (22, 23), (25, 29), (34, 42), (47, 50),
+                 (52, 55), (60, 70), (75, 84), (90, 92), (95, 112), (116, 116),
+                 (119, 121), (123, 140), (145, 152), (154, 155), (160, 160),
+                 (163, 167), (174, 175), (177, 181), (192, 196), (201, 203),
+                 (206, 217), (219, 219), (226, 234), (237, 237), (239, 240),
+                 (242, 243), (247, 247)) for n in range(a, b + 1))
+PHP_IDS = frozenset(
+    f"php-history-{n:04d}"
+    for a, b in ((1, 12), (17, 29), (34, 42), (47, 55), (60, 70), (75, 84),
+                 (89, 92), (95, 113), (116, 116), (119, 140), (145, 155),
+                 (160, 160), (163, 167), (174, 181), (192, 196), (201, 203),
+                 (206, 219), (226, 244), (247, 247)) for n in range(a, b + 1))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -168,11 +186,12 @@ def test_register_ids_parse_from_the_fenced_block():
         {f"sqlite-history-{n:04d}" for n in range(1, 134)}
         - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
         TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE) | (
-        SERDE_IDS - SERDE_LIVE) | (NLOHMANN_IDS - NLOHMANN_LIVE)
+        SERDE_IDS - SERDE_LIVE) | (NLOHMANN_IDS - NLOHMANN_LIVE) | (
+        PHP_IDS - PHP_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
-                | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE
-                | NLOHMANN_LIVE) & ids
+                | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE | NLOHMANN_LIVE
+                | PHP_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():
