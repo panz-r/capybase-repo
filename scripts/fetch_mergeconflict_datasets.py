@@ -269,16 +269,6 @@ DATASETS: dict[str, Dataset] = {
         source_url="https://github.com/fmtlib/fmt",
         merge_limit=2000,
     ),
-    "protobuf-history": Dataset(
-        id="protobuf-history",
-        kind="git-history",
-        url="https://github.com/protocolbuffers/protobuf.git",
-        extract_subdir="protobuf",
-        extractor="git_history",
-        license="BSD-3-Clause",
-        source_url="https://github.com/protocolbuffers/protobuf",
-        merge_limit=2000,
-    ),
     # ------------------------------------------------------------------
     # Sprint-27 corpus expansion — the 8 WINNERS (2 per language), selected
     # by extraction yield from a 32-repo probe/extraction evaluation

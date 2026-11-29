@@ -61,7 +61,6 @@ _GIT_HISTORY_CLONE_SUBDIR = {
     "guzzle-history": "guzzle",
     "nlohmann-json-history": "nlohmann-json",
     "clickhouse-history": "clickhouse",
-    "protobuf-history": "protobuf",
     "fmt-history": "fmtlib-fmt",
     "laravel-history": "framework",
 }

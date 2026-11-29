@@ -298,11 +298,11 @@ def test_rr46_22_registry_covers_the_fetch_history_ids():
         assert git_history_repo_path(ds).name, ds
         # the minted subdir rides first and matches the fetch's own
         assert git_history_repo_path(ds, subdir).name == subdir, ds
-    # the five re-opened ids resolve to the fetch's own subdirs
+    # the four re-opened ids resolve to the fetch's own subdirs (a fifth,
+    # protobuf-history, left the corpus with its family on 2026-11-29)
     expect = {"guzzle-history": "guzzle",
               "nlohmann-json-history": "nlohmann-json",
               "clickhouse-history": "clickhouse",
-              "protobuf-history": "protobuf",
               "fmt-history": "fmtlib-fmt"}
     for ds, subdir in expect.items():
         assert git_history_repo_path(ds).name == subdir, ds

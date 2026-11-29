@@ -84,7 +84,6 @@ C_BUILD_COMMANDS: dict[str, str] = {
     "sqlite-history": "./configure && make -j4",
     "nlohmann-json-history": "cmake --build build",
     "clickhouse-history": "cmake --build build",
-    "protobuf-history": "cmake --build build",
     # libuv-history's family is of 2011-12 to 2015-01, and no tree of it
     # has a CMakeLists.txt. This is the arm of its seventeen merges before
     # 2013-07, which carry a hand-written Makefile that takes its flags on
@@ -908,7 +907,6 @@ C_PREPARE_COMMANDS: dict[str, str] = {
     # build/**/ub_*.cpp TUs) — the export is what lets the per-unit
     # real-semantics gate resolve a source to its unity TU at all.
     "duckdb-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
-    "protobuf-history": "cmake -B build -S . -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -Dprotobuf_BUILD_TESTS=OFF",
 }
 
 

@@ -1495,6 +1495,45 @@ of 2021 do not compile with default features either (`polars-io` in one,
 2020-12, cargo first fails to resolve `ahash` ^0.5; the harness's tree,
 with that requirement relaxed, stops in `packed_simd_2`.
 
+### protobuf-history (2026-11-29)
+
+72 cases from 39 merge commits, 2017-07 to 2023-08. One case of each merge
+was given a command for its own layout on the case's tree — cmake with the
+tests on, or the tree's own `autogen.sh` and `make check` on an autotools
+tree — under the trial program's compiler cache and one build job. No merge
+passes.
+
+- Nine merges of 2022-03 to 2023-08 carry a `CMakeLists.txt` at the root.
+  Configured with the tests on and their submodules populated, the build
+  did not finish in the hour the suite has, peaking near 5 GB
+  (`protobuf-history-0001`, `-0014`, `-0015`, `-0017`, `-0019`, `-0023`,
+  `-0025`, `-0034`, `-0036`).
+- Three of that layout stop sooner: the configure of 2022-12 refuses for a
+  `third_party/utf8_range` that the harness's tree leaves empty (`-0006`);
+  the build of 2022-09 stops in a unit test's source under today's
+  compiler (`io/zero_copy_stream_unittest.cc`: no `std::mutex`, a lambda's
+  capture not found; `-0021`); the link of 2022-04 looks for Abseil's
+  libraries under their target names (`-0035`).
+- Six merges of 2020-10, the month upstream built with Bazel alone and
+  kept a `CMakeLists.txt`: three of them generate no test (`-0060`,
+  `-0061`, `-0062`), two stop at once in `upb/decode_fast.c`, which calls
+  a builtin today's GCC does not have (`-0058`, `-0059`), and one lacks a
+  header of its own (`upb/decode.int.h`; `-0063`).
+- Four merges carry a Bazel workspace and nothing this harness can run
+  (`-0037`, `-0038`, `-0040`, `-0056`).
+- Seventeen merges of 2017-07 to 2022-02 carry autotools. The four oldest
+  (`-0072`, `-0071`, `-0070`, `-0068`) build for ten minutes and stop in
+  `repeated_field.h`: today's C++ library deprecates `std::iterator`, and
+  the tree compiles with warnings taken for errors. The thirteen newer
+  stop at once at `make check`, at their test framework:
+  `third_party/googletest` is a submodule the harness's tree holds as a
+  directory with nothing in it but what `autogen.sh` made, and the
+  autotools prepare gives the harness no failure to key its population on.
+  Measured further on one tree, that of 2021-04 (`-0055`), with the
+  framework put in place by hand: the library itself stops in
+  `compiler/cpp/cpp_parse_function_generator.cc` under today's compiler.
+  The other twelve were not measured past the framework.
+
 ## The exclusion list (machine-greppable)
 
 ```
