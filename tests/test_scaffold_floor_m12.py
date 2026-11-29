@@ -30,7 +30,7 @@ from capybase.config import Config
 from capybase.merge_intent import scaffold_presence
 from capybase.orchestrator import Orchestrator, StepResult
 from tests.conftest import git
-from tests.synthetic_cases import ordinary_rename_merge
+from tests.synthetic_cases import ordinary_rename_merge, tall_module_one_hunk
 
 _ROOT = Path(__file__).resolve().parent.parent
 _TESTDATA = _ROOT / "extracted-testdata" / "realworld"
@@ -477,7 +477,9 @@ def test_s30243_the_windowed_law_and_bulk_invariance():
     assert re.search(r"else 0\.70\)", g), "the acceptance floor is not 0.70"
 
     # the redis shape: the oracle keeps everything windowed AND whole
-    d = _case("redis-history-0003")
+    # (redis-history-0003 left the corpus on 2026-11-28, as one whose suite
+    # fails here; the specimen carries the shape it was pinned on)
+    d = tall_module_one_hunk()
     m = d["marker_original"]
     assert scaffold_presence(m, d["expected_resolved"]) == 1.0
 
@@ -488,8 +490,8 @@ def test_s30243_the_windowed_law_and_bulk_invariance():
     lines = m.splitlines()
     hunk_ends = [i for i, l in enumerate(lines)
                  if l.startswith(">>>>>>>")]
-    # redis module.c: one hunk at lines 33-40 of 7560 — the tail is
-    # the far region; place the bomb deep in it
+    # one hunk near the top of ten thousand lines — the tail is the far
+    # region; place the bomb deep in it
     insert_at = hunk_ends[-1] + 3000
     assert insert_at + 500 < len(lines), "the fixture needs tail room"
     far = [f"// unrelated filler line {i} unique {i * 7919}"

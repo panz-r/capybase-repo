@@ -75,12 +75,17 @@ import corpus._realworld_build as _B
 #: itself, 2026-11-27. One case of each of the family's 41 merge commits was
 #: given it (16 to 313 s): twenty pass, 45 of the 71 cases. The other 26 are
 #: in corpus/UNBUILDABLE.md.
+#: redis-history: the repository's own Tcl suite with one client, in the
+#: layout of its tree, 2026-11-28. One case of each of the family's 44 merge
+#: commits was given it on the case's own tree (18 to 1077 s), and again
+#: where its suite holds a replication test: 22 pass, 23 of the 54 cases.
+#: The other 31 are in corpus/UNBUILDABLE.md.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
     "sqlite-history", "libgit2-history", "laravel-history", "libuv-history",
     "tokio-history", "sea-orm-history", "serde-history",
-    "nlohmann-json-history"})
+    "nlohmann-json-history", "redis-history"})
 
 
 def admitted_families() -> frozenset:
@@ -598,3 +603,65 @@ def test_nlohmann_configure_takes_the_integer_header_along():
     assert prep.endswith(
         "-DCMAKE_CXX_FLAGS='-DSIGSTKSZ=32768 -std=c++11 -fpermissive "
         "-Wno-error -include cstdint'")
+
+
+def test_redis_suite_follows_the_layout_of_its_tree():
+    """redis's own Tcl suite runs with one client where its runner takes the
+    option, and directly where the launcher would not run. A helper or
+    launcher of 2011-09 to 2012-03 names a tclsh8.5 that a host need not
+    have (redis-history-0033 and -0034, 2026-11-28): a link of the host's
+    tclsh goes under that name for the run. The script of the 2010-03 trees
+    connects to the loopback interface's default port whatever it is given
+    and empties what it finds: the command starts the tree's own server
+    there and runs the suite only once that server has answered. The
+    runner's last line, or the count the script prints, is read; a run of
+    no test is no suite."""
+    reg = _B.family_registration("redis-history")
+    cmd = reg["test"]
+    assert cmd.startswith(
+        "H=tests/test_helper.tcl; "
+        "if grep -q tclsh8.5 $H runtest 2>/dev/null; then D=$(mktemp -d); "
+        "ln -s \"$(command -v tclsh)\" $D/tclsh8.5; PATH=$D:$PATH; "
+        "trap 'rm -rf $D' EXIT; fi; ")
+    assert ("if [ -f $H ] && grep -q -- --clients $H; then C='--clients 1'; "
+            "else C=''; fi; ") in cmd
+    assert ("if [ -f runtest ]; then ./runtest $C; "
+            "elif [ -f $H ]; then tclsh $H $C; ") in cmd
+    assert cmd.endswith(
+        "else C=$(mktemp); { echo bind 127.0.0.1; cat redis.conf; } > $C; "
+        "./redis-server $C >/dev/null 2>&1 & P=$!; "
+        "for i in $(seq 1 20); do "
+        "./redis-cli ping 2>/dev/null | grep -q PONG && break; sleep 0.5; done; "
+        "kill -0 $P 2>/dev/null || { echo \"redis: the tree server is gone "
+        "before it answered on its default port\" >&2; rm -f $C; exit 1; }; "
+        "tclsh test-redis.tcl; rc=$?; "
+        "kill $P 2>/dev/null; wait $P 2>/dev/null; rm -f $C dump.rdb; "
+        "exit $rc; fi")
+    assert _B.clamp_build_jobs(cmd) == cmd
+    assert reg["test_timeout"] == 2400
+    assert _B.suite_verdict(
+        "redis-history", 0, "\\o/ All tests passed without errors!\n") is True
+    assert _B.suite_verdict(
+        "redis-history", 0, "738 tests, 738 passed, 0 failed\n") is True
+    assert _B.suite_verdict(
+        "redis-history", 0, "202 tests, 202 passed, 0 failed\n") is True
+    assert _B.suite_verdict(
+        "redis-history", 1, "\\o/ All tests passed without errors!\n") is False
+    for no_suite in ("515 tests, 510 passed, 5 failed\n",
+                     "0 tests, 0 passed, 0 failed\n",
+                     "couldn't execute \"tclsh8.5\": no such file or directory\n",
+                     "couldn't open socket: connection refused\n"):
+        assert _B.suite_verdict("redis-history", 0, no_suite) is None
+
+
+def test_redis_build_wraps_signed_overflow_and_keeps_an_era_warning():
+    """redis builds with one job, with signed overflow defined in the compiler
+    and in CFLAGS (two fuzz tests of the suite add the least 64-bit integer
+    to itself, redis-history-0002), and with today's implicit-declaration
+    error kept the warning a tree of 2019 was written under
+    (redis-history-0022)."""
+    build = _B.C_BUILD_COMMANDS["redis-history"]
+    assert build.startswith("make -j1 ")
+    assert build.count("-fwrapv") == 2
+    assert build.count("-Wno-error=implicit-function-declaration") == 2
+    assert _B.clamp_build_jobs(build) == build

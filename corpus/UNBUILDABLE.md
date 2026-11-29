@@ -1361,6 +1361,96 @@ generated VM executor, one in the generated timezone database.
 - `php-history-0176` (merge `b95d2ee70a`, 2026-01-15):
   `Zend/zend_vm_execute.h`, 4.0 MiB.
 
+## redis-history: the 31 of its 54 that do not pass
+
+(2026-11-29.) 54 cases from 44 merge commits, 2010-03 to 2020-03. One case of
+each merge was given the registered suite on the case's own tree, with one
+client where the tree's runner takes the option. A tree that was red was run
+again, and a tree that was green too where its suite holds the replication
+test: a red first run counts once a second agrees with it, and a green one is
+kept only when a second agrees with it. 22 merges pass, 23 cases; three of the
+kept trees failed a run after they were kept or in between, one of them twice
+(the newest on the psync2 count test, in the check of the registered commands),
+and stand on their passes. The other 31 are here, 22 merges.
+
+### The merge commit's own tree does not pass either (class A) — 11 cases
+
+Each tree below was run again on the merge commit's own tree, with the same
+build and suite, and does not pass there either. For the two trees of 2011 the
+bundled hiredis was given the harness's fix on that tree as well, or today's
+compiler would have stopped there before their own files were reached.
+
+- `redis-history-0011` through `redis-history-0014` (merge `0db3b0a0ff`,
+  2019-10-16): the build stops at the link: `src/lolwut.c` calls a command the
+  tree defines nowhere. Short of the suite in the sweep. The merge commit's
+  own tree does not build either.
+- `redis-history-0026` (merge `f63e81c202`, 2018-08-25): `src/config.c`, the
+  case's own file, does not parse once its resolution is in place: an `else`
+  with no `if` left before it. Short of the suite in the sweep. The merge
+  commit's own tree does not build either.
+- `redis-history-0032` (merge `8562798308`, 2012-03-09): two tests fail: the
+  hard limit on a client's output buffer, and the connection of several
+  replicas at once. The helper of this tree fixes sixteen clients and has no
+  option for one; the suite ran as the tree wrote it. Red in the sweep and red
+  again. The merge commit's own tree fails the suite as well.
+- `redis-history-0035` through `redis-history-0036` (merge `0681c5ad84`,
+  2011-07-12): `src/config.c`, the case's own file, ends inside an open
+  construct once its resolution is in place, at its last line; its sibling,
+  the other case of the merge, builds no better. Short of the suite in the
+  sweep. The merge commit's own tree does not build either.
+- `redis-history-0038` (merge `7d8c555e92`, 2011-04-06): the server of the
+  tree crashes in a sorted-set union test (`tests/unit/type/zset.tcl`, the
+  union of two sets), and the suite stops there. Red in the sweep and red
+  again. The merge commit's own tree fails the suite as well.
+- `redis-history-0047` (merge `4b93e5e267`, 2010-08-25): `src/redis-cli.c`,
+  the case's own file, reads a member its `struct config` has not. Short of
+  the suite in the sweep. The merge commit's own tree does not build either.
+- `redis-history-0052` (merge `c1d57a1063`, 2010-03-09): the server of the
+  tree closes the connection in the sorted-set union test of the 2010 script,
+  and the suite stops there. Red in the sweep and red again. The merge
+  commit's own tree fails the suite as well.
+
+### The suite's replication test, on this host (class D) — 20 cases
+
+The trees of 2018-07 to 2019-12 carry a test that brings replicas back one
+after another and wants the sum of their full resynchronizations to be exactly
+four; on this host the failing runs find five to sixteen. The test passes on
+some runs of one and the same tree, so one more run on the merge commit's tree
+would have said nothing about the materialization: none was made. The rule of
+the rest was kept: a red first run counts once a second agrees with it, and a
+green one is kept only when a second agrees with it.
+
+- `redis-history-0003` (merge `2968d8e3cb`, 2019-12-12): a replication test
+  fails: red in the sweep and red again.
+- `redis-history-0004` (merge `64c2508ee3`, 2019-11-21): a replication test
+  fails: red in the sweep and red again.
+- `redis-history-0005` (merge `70469b76d6`, 2019-11-21): a replication test
+  fails: red in the sweep and red again.
+- `redis-history-0006` (merge `e7144fbed8`, 2019-11-19): a replication test
+  fails: red in the sweep and red again.
+- `redis-history-0007` through `redis-history-0008` (merge `18b62a51e2`,
+  2019-11-04): a replication test fails: red in the sweep and red again.
+- `redis-history-0009` (merge `da44c54897`, 2019-11-04): a replication test
+  fails: green in the sweep, then red and red.
+- `redis-history-0010` (merge `fb1f4f4e7e`, 2019-10-25): a replication test
+  fails: green in the sweep, then red and red.
+- `redis-history-0015` (merge `bf759cc9c3`, 2019-10-04): a replication test
+  fails: red in the sweep, then green and red.
+- `redis-history-0016` through `redis-history-0018` (merge `d5c14c70b7`,
+  2019-09-30): a replication test fails: red in the sweep, then green and red.
+- `redis-history-0019` (merge `6129758558`, 2019-09-27): a replication test
+  fails: green in the sweep, then red and red.
+- `redis-history-0020` (merge `2303ba1441`, 2019-08-31): a replication test
+  fails: red in the sweep and red again.
+- `redis-history-0021` (merge `e5187ad2ae`, 2019-07-30): a replication test
+  fails: green in the sweep, then red and red.
+- `redis-history-0022` through `redis-history-0024` (merge `adfaf548e3`,
+  2019-01-21): a replication test fails: red in the sweep, then green and red.
+- `redis-history-0027` (merge `0420c3276f`, 2018-07-10): a replication test
+  fails: red in the sweep and red again.
+- `redis-history-0028` (merge `cbb2ac0799`, 2018-07-03): a replication test
+  fails: red in the sweep and red again.
+
 ## Families that left the corpus whole
 
 A family none of whose merges can pass on this machine leaves the fetch
@@ -2194,4 +2284,36 @@ php-history-0089
 php-history-0122
 php-history-0153
 php-history-0176
+# redis-history: the 31 that do not pass (see above)
+redis-history-0003
+redis-history-0004
+redis-history-0005
+redis-history-0006
+redis-history-0007
+redis-history-0008
+redis-history-0009
+redis-history-0010
+redis-history-0011
+redis-history-0012
+redis-history-0013
+redis-history-0014
+redis-history-0015
+redis-history-0016
+redis-history-0017
+redis-history-0018
+redis-history-0019
+redis-history-0020
+redis-history-0021
+redis-history-0022
+redis-history-0023
+redis-history-0024
+redis-history-0026
+redis-history-0027
+redis-history-0028
+redis-history-0032
+redis-history-0035
+redis-history-0036
+redis-history-0038
+redis-history-0047
+redis-history-0052
 ```

@@ -68,7 +68,15 @@ C_BUILD_COMMANDS: dict[str, str] = {
     # note recorded 0040/0047/0048 as era-honest oracle-dead; this demotion
     # restores the era compiler's semantics — VERIFIED: the aaada3f tree
     # builds rc=0 to a full redis-server with the flag, Error 1 without it.
-    "redis-history": "make -j4 CC='cc -std=gnu99 -fcommon -Wno-error=incompatible-pointer-types -Wl,--no-as-needed' CFLAGS='-std=gnu99 -fcommon' MALLOC=libc FORCE_LIBC_MALLOC=yes",
+    # 2026-11-27, -fwrapv in CC and in CFLAGS: two BITFIELD fuzz tests of the
+    # suite add the least value of a signed 64-bit integer to itself and read
+    # the sum as it wraps. Undefined under today's defaults, both failed on
+    # the tree of redis-history-0002 ("WRAP error: i64 min + min = max,
+    # should be 0") and pass with the flag. One job.
+    # A tree of 2019 calls strcasecmp without naming it, as C89 let a tree
+    # do; today's gcc takes that for an error in gnu99, and the flag gives
+    # the era's warning back (redis-history-0022).
+    "redis-history": "make -j1 CC='cc -std=gnu99 -fcommon -fwrapv -Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wl,--no-as-needed' CFLAGS='-std=gnu99 -fcommon -fwrapv -Wno-error=implicit-function-declaration' MALLOC=libc FORCE_LIBC_MALLOC=yes",
     # jsonc: the era repos build with -Werror; modern gcc emits warnings the era
     # compilers did not (unused-value etc), promoting clean-era code to build
     # failures — a false era-positive. Verified: -Wno-error builds the era clean.
@@ -422,6 +430,52 @@ def _sqlite_suite_command() -> str:
             "then T=quicktest; else T=test; fi; "
             "make $T CFLAGS='-std=gnu99 -O1'")
 
+def _redis_suite_command() -> str:
+    """redis's own Tcl suite, one client at a time, in the layout its tree has.
+
+    The trees from 2010-06 on carry the suite's runner,
+    ``tests/test_helper.tcl``, and from 2011-09 the ``./runtest`` script in
+    front of it. The runner starts a server of its own for each test file; one
+    client, where several would each start theirs at once.
+
+    The runner takes ``--clients`` from its later years on, and ``runtest``
+    passes it through. The runners of 2010 to 2012 take no such option. From
+    2011-09 to 2012-03 the helper starts its clients through a ``tclsh8.5``
+    it names in its own text, as the ``runtest`` beside it does: a host need
+    not have a Tcl by that name, so the command puts a link of the host's
+    ``tclsh`` under it on the path for the run. The command asks the runner
+    whether it knows the option. A runner without the option runs as the tree
+    wrote it: serial before 2012, and with the sixteen clients the runner of
+    2012-03 fixes.
+
+    The merges of 2010-03 predate the runner. Their ``test-redis.tcl`` talks
+    to one server that somebody else has started: its main part takes a host
+    and a port, but its beginning and its end connect to 127.0.0.1 and 6379
+    whatever it is given, and it empties the databases it finds there. The
+    command starts the tree's own server there, on the loopback interface,
+    waits until it answers, and stops it however the suite ends. Another
+    holding that port makes the tree's server exit at once, so a server that
+    is gone before it answers means the run stops there: the suite never
+    talks to a server that is not the tree's own.
+    """
+    return (
+        "H=tests/test_helper.tcl; "
+        "if grep -q tclsh8.5 $H runtest 2>/dev/null; then D=$(mktemp -d); "
+        "ln -s \"$(command -v tclsh)\" $D/tclsh8.5; PATH=$D:$PATH; "
+        "trap 'rm -rf $D' EXIT; fi; "
+        "if [ -f $H ] && grep -q -- --clients $H; then C='--clients 1'; else C=''; fi; "
+        "if [ -f runtest ]; then ./runtest $C; "
+        "elif [ -f $H ]; then tclsh $H $C; "
+        "else C=$(mktemp); { echo bind 127.0.0.1; cat redis.conf; } > $C; "
+        "./redis-server $C >/dev/null 2>&1 & P=$!; "
+        "for i in $(seq 1 20); do "
+        "./redis-cli ping 2>/dev/null | grep -q PONG && break; sleep 0.5; done; "
+        "kill -0 $P 2>/dev/null || { echo \"redis: the tree server is gone before "
+        "it answered on its default port\" >&2; rm -f $C; exit 1; }; "
+        "tclsh test-redis.tcl; rc=$?; "
+        "kill $P 2>/dev/null; wait $P 2>/dev/null; rm -f $C dump.rdb; exit $rc; fi")
+
+
 #: Runs a shell command inside a pseudo-terminal of 40 rows and 100 columns,
 #: as the controlling terminal of the child, relays what the child prints
 #: with the terminal's line ends made newlines again, and exits with the
@@ -571,11 +625,9 @@ C_TEST_COMMANDS: dict[str, str] = {
         "&& ctest --test-dir build --output-on-failure; "
         "else make check CFLAGS=\"$(sed -n 's/^CFLAGS = //p' Makefile) "
         "-Wno-error\"; fi"),
-    # D9 (s27): redis's TCL suite runs on system tclsh against the built
-    # binaries — VERIFIED on a materialized tree (era flag build, then
-    # './runtest --single unit/type/string' all-pass). The full suite is
-    # the command; the eval's timeout records None (not False) on overrun.
-    "redis-history": "./runtest",
+    # redis's own Tcl suite, one client at a time, in the layout its tree
+    # has (_redis_suite_command).
+    "redis-history": _redis_suite_command(),
     # libuv's own suite inside a terminal (_libuv_suite_command): `make
     # check` on an autotools tree, `make test` on one that carries the
     # hand-written Makefile.
@@ -725,6 +777,12 @@ C_TEST_OK: dict[str, str] = {
         r"(?m)^OK(?: \((?!0\b)\d+ tests?, \d+ assertions?\)"
         r"|, but (?:incomplete, skipped, or risky tests|there were issues)!\n"
         r"Tests: (?!0\b)\d+, Assertions: \d+(?:, [A-Z][a-z]+: \d+)*\.)"),
+    # the runner's last line on a green run (redis-history-0002: "\o/ All
+    # tests passed without errors!"), or the count the script of the 2010
+    # trees prints (redis-history-0055: "175 tests, 175 passed, 0 failed").
+    "redis-history": (
+        r"(?m)^(?:\\o/ )?All tests passed without errors!"
+        r"|^(?!0\b)\d+ tests, \d+ passed, 0 failed$"),
     "clap-history": _CARGO_OK,
     "axum-history": _CARGO_OK,
     "tokio-history": _CARGO_OK,
@@ -770,6 +828,8 @@ C_TEST_TIMEOUT: dict[str, int] = {
     "laravel-history": 1800,
     # libuv-history-0001's suite, the longest of the family, took 99s.
     "libuv-history": 600,
+    # redis-history-0002's suite took 976s at one client.
+    "redis-history": 2400,
 }
 
 _DEFAULT_TEST_TIMEOUT = 1800

@@ -156,6 +156,17 @@ PHP_IDS = frozenset(
                  (160, 160), (163, 167), (174, 181), (192, 196), (201, 203),
                  (206, 219), (226, 244), (247, 247)) for n in range(a, b + 1))
 
+#: redis-history: 54 cases from 44 merge commits, 2010-03 to 2020-03. One case
+#: of each merge was given the registered suite on the case's own tree, and
+#: repeated where its suite holds a replication test; 22 merges pass, and
+#: these are their 23 cases.
+REDIS_LIVE = frozenset(
+    f"redis-history-{n:04d}"
+    for a, b in ((2, 2), (25, 25), (29, 31), (33, 34), (37, 37), (39, 46),
+                 (48, 51), (53, 55)) for n in range(a, b + 1))
+#: numbered from 0002; 54 cases in all
+REDIS_IDS = frozenset(f"redis-history-{n:04d}" for n in range(2, 56))
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
@@ -187,11 +198,11 @@ def test_register_ids_parse_from_the_fenced_block():
         - SQLITE_LIVE) | (GUZZLE_IDS - GUZZLE_LIVE) | (LIBUV_IDS - LIBUV_LIVE) | (
         TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE) | (
         SERDE_IDS - SERDE_LIVE) | (NLOHMANN_IDS - NLOHMANN_LIVE) | (
-        PHP_IDS - PHP_LIVE)
+        PHP_IDS - PHP_LIVE) | (REDIS_IDS - REDIS_LIVE)
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
                 | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE | NLOHMANN_LIVE
-                | PHP_LIVE) & ids
+                | PHP_LIVE | REDIS_LIVE) & ids
 
 
 def test_no_registered_case_has_a_file_in_the_corpus():

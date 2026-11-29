@@ -268,3 +268,49 @@ def mutual_rewrite_block() -> dict:
             "marker": "\n".join(
                 head + ["<<<<<<< A", *current, "=======", *replayed,
                         ">>>>>>> B", tail, ""])}
+
+
+def tall_module_one_hunk() -> dict:
+    """The shape of redis-history-0003, the specimen the windowed-scaffold
+    law's bulk-invariance test was pinned on: a module of thousands of lines
+    whose single conflict sits near the top, and a resolution that keeps
+    every other line, so that a distant change moves the whole-file number
+    and leaves the windowed one alone.
+
+    One C-like file of 10014 lines. The hunk is the lookup of an entry by
+    its key, one line of which each side writes differently; the resolution
+    takes the first side whole.
+
+    Returns ``marker_original`` and ``expected_resolved``.
+    """
+    def entry(i: int) -> list:
+        n = f"{i:04d}"
+        return [f"/* entry {n} */",
+                f"static int entry_{n}(context *c)",
+                "{",
+                f"    return (c->flags ^ {i % 97}) & 255;",
+                "}"]
+
+    marker = ["/* a registry of small handlers */",
+              '#include "handlers.h"', ""]
+    resolved = list(marker)
+    marker += ["<<<<<<< current",
+               "static int lookup_entry(context *c, int key)",
+               "{",
+               "    return c->table[key & 63];",
+               "}",
+               "=======",
+               "static int lookup_entry(context *c, int key)",
+               "{",
+               "    return c->table[key % 61];",
+               "}",
+               ">>>>>>> topic"]
+    resolved += ["static int lookup_entry(context *c, int key)",
+                 "{",
+                 "    return c->table[key & 63];",
+                 "}"]
+    for i in range(2000):
+        marker += entry(i)
+        resolved += entry(i)
+    return {"marker_original": "\n".join(marker) + "\n",
+            "expected_resolved": "\n".join(resolved) + "\n"}
