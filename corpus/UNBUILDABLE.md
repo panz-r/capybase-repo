@@ -18,6 +18,17 @@ fetch registry and loses its clone as well. The ids stay listed, as
 refusals: a re-mine cannot return a case to the draw without a new
 measurement, and a request for one by name is still refused here.
 
+(2026-11-29, the user's direction, for now: a case is picked only when an
+oracle of it is measured to pass here — the human's resolution put in the
+conflict's place, then the registered build and the registered suite. The
+measure is how much of what a human's resolution solves here capybase solves;
+that the pick leaves out every other case is a limitation accepted for now. A
+measurement that comes out red says that the human's resolution does not
+build or pass on this machine; it does not say that no resolution could, and
+by itself it is not a reason for a case to leave the corpus. duckdb-history's
+cases are listed under that day's rule: they keep their files, and are
+withheld from a draw until an oracle of theirs is measured to pass.)
+
 Four classes, one eval disposition (the class distinction stays
 recorded — class B is revisitable if the materialization improves, and
 class D if the family's registered suite changes):
@@ -1451,6 +1462,68 @@ green one is kept only when a second agrees with it.
 - `redis-history-0028` (merge `cbb2ac0799`, 2018-07-03): a replication test
   fails: red in the sweep and red again.
 
+## duckdb-history: the 506 of its 508 that are not picked, for want of a measured oracle
+
+(2026-11-29.) 508 cases from 190 merge commits, all of 2026. For now a case is
+picked only when an oracle of it is measured to pass here (the user's
+direction of that day): the human's resolution put in the conflict's place,
+then the registered build and the registered suite. One case of each of 186
+merges is given that measurement on its tree, as the trial program builds it;
+2 cases are so measured to pass, of 1 merge. The tree the trial program builds
+is the merge commit's own in 34 of the 186 merges compared. Of the other 152,
+99 keep files the merge deleted and differ in nothing else; 53 differ besides,
+in the content of other files or in files the merge has. So a red measurement
+here says that the human's resolution does not build or pass on this machine;
+it does not say that no resolution could. These cases stay in the corpus with
+their files, listed as not picked; a merge whose oracle is measured to pass
+comes out of the list.
+
+### The human's resolution does not build or pass here (measured) — 54 cases
+
+One case of each of these merges was given the registered commands on its
+tree, with the human's resolution in the conflict's place. That is all a line
+below says: the human's resolution did not build there, or did not pass the
+suite. No other resolution was tried.
+
+- `duckdb-history-0001` through `duckdb-history-0002` (merge `6704c2722c`,
+  2026-09-03): the suite fails one test,
+  `test/extension/test_loadable_grammar_extension.test:13`: it sets
+  `debug_heap_based_parser`, a setting the tree defines nowhere (the tree
+  names `heap_based_parser`). The harness's tree is here the merge commit's
+  own.
+- `duckdb-history-0003` through `duckdb-history-0005` (merge `d5af39378c`,
+  2026-09-03): the build stops in
+  `src/planner/subquery/flatten_dependent_join.cpp`:
+  `RewriteCorrelatedAggregates` is not declared. The merge commit renamed that
+  class across headers, outside the conflict file; the harness's tree keeps
+  the older headers, and 101 files the merge deleted.
+- `duckdb-history-0006` through `duckdb-history-0050` (merge `fed74951ba`,
+  2026-09-03): the suite fails one test,
+  `test/sql/optimizer/topn_window_elimination_max_n.test:24`: the merge commit
+  changed that test's pattern, outside the conflict file, and the harness's
+  tree carries the older text.
+- `duckdb-history-0051` through `duckdb-history-0052` (merge `3610b292d5`,
+  2026-09-03): the suite fails six tests, the corrupted-file tests of the ALP
+  and ALPRD compressions (`alp_corrupted_offsets.test` and five more), which
+  the merge deleted and the harness's tree keeps, with their fixtures.
+- `duckdb-history-0053` (merge `54dcf000cb`, 2026-09-03): the suite fails six
+  tests of that same family (`alp_corrupted_exception_position.test` and five
+  more), which the merge deleted and the harness's tree keeps.
+- `duckdb-history-0054` (merge `5f96ff421e`, 2026-09-01): as `-0001`:
+  `test/extension/test_loadable_grammar_extension.test:13`, a setting the tree
+  defines nowhere.
+
+### Not measured here yet — 452 cases
+
+These merges' trees have not been given the registered build and suite with
+the human's resolution in place; each takes about three quarters of an hour of
+one build job. Nothing is known of an oracle of theirs: they are listed so
+that none is picked before one is measured to pass. `duckdb-history-0107`
+through `duckdb-history-0108` are each the one case of another merge, and over
+the one-mebibyte guard the trial program draws under. Seven cases the judgment
+of 2026-11-19 registered are counted in the two groups above where their merge
+is: their files are gone, and their ids stay listed under that judgment.
+
 ## Families that left the corpus whole
 
 A family none of whose merges can pass on this machine leaves the fetch
@@ -2355,4 +2428,504 @@ redis-history-0036
 redis-history-0038
 redis-history-0047
 redis-history-0052
+# duckdb-history: not picked for want of a measured oracle (see above)
+duckdb-history-0001
+duckdb-history-0002
+duckdb-history-0003
+duckdb-history-0005
+duckdb-history-0006
+duckdb-history-0007
+duckdb-history-0008
+duckdb-history-0009
+duckdb-history-0010
+duckdb-history-0011
+duckdb-history-0012
+duckdb-history-0013
+duckdb-history-0014
+duckdb-history-0015
+duckdb-history-0016
+duckdb-history-0017
+duckdb-history-0018
+duckdb-history-0019
+duckdb-history-0020
+duckdb-history-0021
+duckdb-history-0022
+duckdb-history-0023
+duckdb-history-0024
+duckdb-history-0025
+duckdb-history-0026
+duckdb-history-0027
+duckdb-history-0028
+duckdb-history-0029
+duckdb-history-0030
+duckdb-history-0031
+duckdb-history-0032
+duckdb-history-0033
+duckdb-history-0034
+duckdb-history-0035
+duckdb-history-0036
+duckdb-history-0037
+duckdb-history-0038
+duckdb-history-0039
+duckdb-history-0040
+duckdb-history-0041
+duckdb-history-0042
+duckdb-history-0043
+duckdb-history-0044
+duckdb-history-0045
+duckdb-history-0046
+duckdb-history-0047
+duckdb-history-0048
+duckdb-history-0049
+duckdb-history-0050
+duckdb-history-0051
+duckdb-history-0052
+duckdb-history-0053
+duckdb-history-0054
+duckdb-history-0057
+duckdb-history-0058
+duckdb-history-0059
+duckdb-history-0060
+duckdb-history-0061
+duckdb-history-0062
+duckdb-history-0063
+duckdb-history-0064
+duckdb-history-0065
+duckdb-history-0066
+duckdb-history-0067
+duckdb-history-0068
+duckdb-history-0069
+duckdb-history-0070
+duckdb-history-0071
+duckdb-history-0072
+duckdb-history-0073
+duckdb-history-0074
+duckdb-history-0075
+duckdb-history-0076
+duckdb-history-0077
+duckdb-history-0078
+duckdb-history-0079
+duckdb-history-0080
+duckdb-history-0081
+duckdb-history-0082
+duckdb-history-0083
+duckdb-history-0084
+duckdb-history-0085
+duckdb-history-0086
+duckdb-history-0087
+duckdb-history-0088
+duckdb-history-0089
+duckdb-history-0090
+duckdb-history-0091
+duckdb-history-0092
+duckdb-history-0093
+duckdb-history-0094
+duckdb-history-0095
+duckdb-history-0096
+duckdb-history-0097
+duckdb-history-0098
+duckdb-history-0099
+duckdb-history-0100
+duckdb-history-0101
+duckdb-history-0102
+duckdb-history-0103
+duckdb-history-0104
+duckdb-history-0105
+duckdb-history-0106
+duckdb-history-0107
+duckdb-history-0108
+duckdb-history-0109
+duckdb-history-0110
+duckdb-history-0111
+duckdb-history-0112
+duckdb-history-0113
+duckdb-history-0114
+duckdb-history-0115
+duckdb-history-0116
+duckdb-history-0119
+duckdb-history-0120
+duckdb-history-0121
+duckdb-history-0122
+duckdb-history-0123
+duckdb-history-0124
+duckdb-history-0125
+duckdb-history-0126
+duckdb-history-0127
+duckdb-history-0128
+duckdb-history-0130
+duckdb-history-0131
+duckdb-history-0132
+duckdb-history-0135
+duckdb-history-0136
+duckdb-history-0137
+duckdb-history-0138
+duckdb-history-0139
+duckdb-history-0140
+duckdb-history-0141
+duckdb-history-0142
+duckdb-history-0143
+duckdb-history-0144
+duckdb-history-0145
+duckdb-history-0146
+duckdb-history-0147
+duckdb-history-0148
+duckdb-history-0150
+duckdb-history-0151
+duckdb-history-0152
+duckdb-history-0153
+duckdb-history-0154
+duckdb-history-0155
+duckdb-history-0156
+duckdb-history-0157
+duckdb-history-0158
+duckdb-history-0159
+duckdb-history-0160
+duckdb-history-0161
+duckdb-history-0162
+duckdb-history-0163
+duckdb-history-0164
+duckdb-history-0165
+duckdb-history-0166
+duckdb-history-0167
+duckdb-history-0168
+duckdb-history-0169
+duckdb-history-0170
+duckdb-history-0171
+duckdb-history-0172
+duckdb-history-0173
+duckdb-history-0174
+duckdb-history-0175
+duckdb-history-0176
+duckdb-history-0177
+duckdb-history-0178
+duckdb-history-0179
+duckdb-history-0180
+duckdb-history-0181
+duckdb-history-0182
+duckdb-history-0183
+duckdb-history-0184
+duckdb-history-0185
+duckdb-history-0186
+duckdb-history-0187
+duckdb-history-0188
+duckdb-history-0189
+duckdb-history-0190
+duckdb-history-0191
+duckdb-history-0192
+duckdb-history-0193
+duckdb-history-0194
+duckdb-history-0195
+duckdb-history-0196
+duckdb-history-0197
+duckdb-history-0198
+duckdb-history-0199
+duckdb-history-0200
+duckdb-history-0201
+duckdb-history-0202
+duckdb-history-0203
+duckdb-history-0204
+duckdb-history-0205
+duckdb-history-0206
+duckdb-history-0207
+duckdb-history-0208
+duckdb-history-0209
+duckdb-history-0210
+duckdb-history-0211
+duckdb-history-0212
+duckdb-history-0213
+duckdb-history-0214
+duckdb-history-0215
+duckdb-history-0216
+duckdb-history-0217
+duckdb-history-0218
+duckdb-history-0219
+duckdb-history-0220
+duckdb-history-0221
+duckdb-history-0222
+duckdb-history-0223
+duckdb-history-0224
+duckdb-history-0225
+duckdb-history-0226
+duckdb-history-0227
+duckdb-history-0228
+duckdb-history-0229
+duckdb-history-0230
+duckdb-history-0231
+duckdb-history-0232
+duckdb-history-0233
+duckdb-history-0234
+duckdb-history-0235
+duckdb-history-0236
+duckdb-history-0237
+duckdb-history-0238
+duckdb-history-0239
+duckdb-history-0240
+duckdb-history-0241
+duckdb-history-0242
+duckdb-history-0243
+duckdb-history-0244
+duckdb-history-0245
+duckdb-history-0246
+duckdb-history-0247
+duckdb-history-0248
+duckdb-history-0249
+duckdb-history-0250
+duckdb-history-0251
+duckdb-history-0252
+duckdb-history-0253
+duckdb-history-0254
+duckdb-history-0255
+duckdb-history-0256
+duckdb-history-0257
+duckdb-history-0258
+duckdb-history-0259
+duckdb-history-0260
+duckdb-history-0261
+duckdb-history-0262
+duckdb-history-0263
+duckdb-history-0264
+duckdb-history-0265
+duckdb-history-0266
+duckdb-history-0267
+duckdb-history-0268
+duckdb-history-0269
+duckdb-history-0270
+duckdb-history-0271
+duckdb-history-0272
+duckdb-history-0273
+duckdb-history-0274
+duckdb-history-0275
+duckdb-history-0276
+duckdb-history-0277
+duckdb-history-0278
+duckdb-history-0279
+duckdb-history-0280
+duckdb-history-0281
+duckdb-history-0282
+duckdb-history-0283
+duckdb-history-0284
+duckdb-history-0285
+duckdb-history-0286
+duckdb-history-0287
+duckdb-history-0288
+duckdb-history-0289
+duckdb-history-0290
+duckdb-history-0291
+duckdb-history-0292
+duckdb-history-0293
+duckdb-history-0294
+duckdb-history-0295
+duckdb-history-0296
+duckdb-history-0297
+duckdb-history-0298
+duckdb-history-0299
+duckdb-history-0300
+duckdb-history-0301
+duckdb-history-0302
+duckdb-history-0303
+duckdb-history-0304
+duckdb-history-0305
+duckdb-history-0306
+duckdb-history-0307
+duckdb-history-0308
+duckdb-history-0309
+duckdb-history-0310
+duckdb-history-0311
+duckdb-history-0312
+duckdb-history-0313
+duckdb-history-0314
+duckdb-history-0315
+duckdb-history-0316
+duckdb-history-0317
+duckdb-history-0318
+duckdb-history-0319
+duckdb-history-0320
+duckdb-history-0321
+duckdb-history-0322
+duckdb-history-0323
+duckdb-history-0324
+duckdb-history-0325
+duckdb-history-0326
+duckdb-history-0327
+duckdb-history-0328
+duckdb-history-0329
+duckdb-history-0330
+duckdb-history-0331
+duckdb-history-0332
+duckdb-history-0333
+duckdb-history-0334
+duckdb-history-0335
+duckdb-history-0336
+duckdb-history-0337
+duckdb-history-0338
+duckdb-history-0339
+duckdb-history-0340
+duckdb-history-0341
+duckdb-history-0342
+duckdb-history-0343
+duckdb-history-0344
+duckdb-history-0345
+duckdb-history-0346
+duckdb-history-0347
+duckdb-history-0348
+duckdb-history-0349
+duckdb-history-0350
+duckdb-history-0351
+duckdb-history-0352
+duckdb-history-0353
+duckdb-history-0354
+duckdb-history-0355
+duckdb-history-0356
+duckdb-history-0357
+duckdb-history-0358
+duckdb-history-0359
+duckdb-history-0360
+duckdb-history-0361
+duckdb-history-0362
+duckdb-history-0363
+duckdb-history-0364
+duckdb-history-0365
+duckdb-history-0366
+duckdb-history-0367
+duckdb-history-0368
+duckdb-history-0369
+duckdb-history-0370
+duckdb-history-0371
+duckdb-history-0372
+duckdb-history-0373
+duckdb-history-0374
+duckdb-history-0375
+duckdb-history-0376
+duckdb-history-0377
+duckdb-history-0378
+duckdb-history-0379
+duckdb-history-0380
+duckdb-history-0381
+duckdb-history-0382
+duckdb-history-0383
+duckdb-history-0384
+duckdb-history-0385
+duckdb-history-0386
+duckdb-history-0387
+duckdb-history-0388
+duckdb-history-0389
+duckdb-history-0390
+duckdb-history-0391
+duckdb-history-0392
+duckdb-history-0393
+duckdb-history-0394
+duckdb-history-0395
+duckdb-history-0396
+duckdb-history-0397
+duckdb-history-0398
+duckdb-history-0399
+duckdb-history-0400
+duckdb-history-0401
+duckdb-history-0402
+duckdb-history-0403
+duckdb-history-0404
+duckdb-history-0405
+duckdb-history-0406
+duckdb-history-0407
+duckdb-history-0408
+duckdb-history-0409
+duckdb-history-0410
+duckdb-history-0411
+duckdb-history-0412
+duckdb-history-0413
+duckdb-history-0414
+duckdb-history-0415
+duckdb-history-0416
+duckdb-history-0417
+duckdb-history-0418
+duckdb-history-0419
+duckdb-history-0420
+duckdb-history-0421
+duckdb-history-0422
+duckdb-history-0423
+duckdb-history-0424
+duckdb-history-0425
+duckdb-history-0426
+duckdb-history-0427
+duckdb-history-0428
+duckdb-history-0429
+duckdb-history-0430
+duckdb-history-0431
+duckdb-history-0432
+duckdb-history-0433
+duckdb-history-0434
+duckdb-history-0435
+duckdb-history-0436
+duckdb-history-0437
+duckdb-history-0438
+duckdb-history-0439
+duckdb-history-0440
+duckdb-history-0441
+duckdb-history-0442
+duckdb-history-0443
+duckdb-history-0444
+duckdb-history-0445
+duckdb-history-0446
+duckdb-history-0447
+duckdb-history-0448
+duckdb-history-0449
+duckdb-history-0450
+duckdb-history-0451
+duckdb-history-0452
+duckdb-history-0453
+duckdb-history-0454
+duckdb-history-0455
+duckdb-history-0456
+duckdb-history-0457
+duckdb-history-0458
+duckdb-history-0459
+duckdb-history-0460
+duckdb-history-0461
+duckdb-history-0462
+duckdb-history-0463
+duckdb-history-0464
+duckdb-history-0465
+duckdb-history-0466
+duckdb-history-0467
+duckdb-history-0468
+duckdb-history-0469
+duckdb-history-0470
+duckdb-history-0471
+duckdb-history-0472
+duckdb-history-0473
+duckdb-history-0474
+duckdb-history-0475
+duckdb-history-0476
+duckdb-history-0477
+duckdb-history-0478
+duckdb-history-0479
+duckdb-history-0480
+duckdb-history-0481
+duckdb-history-0482
+duckdb-history-0483
+duckdb-history-0484
+duckdb-history-0485
+duckdb-history-0486
+duckdb-history-0487
+duckdb-history-0488
+duckdb-history-0489
+duckdb-history-0490
+duckdb-history-0491
+duckdb-history-0492
+duckdb-history-0493
+duckdb-history-0494
+duckdb-history-0495
+duckdb-history-0496
+duckdb-history-0497
+duckdb-history-0498
+duckdb-history-0499
+duckdb-history-0500
+duckdb-history-0501
+duckdb-history-0502
+duckdb-history-0503
+duckdb-history-0504
+duckdb-history-0505
+duckdb-history-0506
+duckdb-history-0507
+duckdb-history-0508
 ```

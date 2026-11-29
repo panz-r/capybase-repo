@@ -167,23 +167,36 @@ REDIS_LIVE = frozenset(
 #: numbered from 0002; 54 cases in all
 REDIS_IDS = frozenset(f"redis-history-{n:04d}" for n in range(2, 56))
 
+#: duckdb-history: 508 cases from 190 merge commits, all of 2026. Seven are the
+#: judgment of 2026-11-19's, whose files are gone. For now (the user's
+#: direction of 2026-11-29) a case is picked only when an oracle of it is
+#: measured to pass here: the human's resolution in the conflict's place, then
+#: the registered build and suite. One case of each of 186 merges is being
+#: given that measurement; the two cases not so given are over the
+#: one-mebibyte guard. One merge is measured to pass, and these are its cases.
+DUCKDB_LIVE = frozenset({"duckdb-history-0055", "duckdb-history-0056"})
+#: numbered from 0001; 508 cases in all, numbered up to 0508
+DUCKDB_IDS = frozenset(f"duckdb-history-{n:04d}" for n in range(1, 509))
+#: the judgment of 2026-11-19's: listed under it, their files gone
+DUCKDB_JUDGED = frozenset({
+    "duckdb-history-0004", "duckdb-history-0117", "duckdb-history-0118",
+    "duckdb-history-0129", "duckdb-history-0133", "duckdb-history-0134",
+    "duckdb-history-0149"})
+
 
 def test_register_ids_parse_from_the_fenced_block():
     """The register's machine-readable block parses to the judgment's
     seven ids (the 2026-11-19 classes A+B), the hundred of class C, the
-    zenodo-hdiff family, and of each family measured since every case but
-    the ones that pass on their own trees; no strays."""
+    zenodo-hdiff family, of each family measured since every case but the
+    ones that pass on their own trees, and of duckdb-history every case but
+    those whose oracle is measured to pass; no strays."""
     import sys
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     import live_eval_realworld as lev
     ids = lev._unbuildable_ids()
-    assert ids == {
-        "duckdb-history-0004", "duckdb-history-0117",
-        "duckdb-history-0118", "duckdb-history-0129",
-        "duckdb-history-0133", "duckdb-history-0134",
-        "duckdb-history-0149",
-    } | {f"zenodo-hdiff-{n:04d}" for n in range(1, 101)} | (
+    assert ids == (DUCKDB_IDS - DUCKDB_LIVE) | {
+        f"zenodo-hdiff-{n:04d}" for n in range(1, 101)} | (
         {f"libgit2-history-{n:04d}" for n in range(1, 32)}
         - LIBGIT2_LIVE) | (
         {f"laravel-history-{n:04d}" for n in range(1, 247)}
@@ -199,28 +212,28 @@ def test_register_ids_parse_from_the_fenced_block():
         TOKIO_IDS - TOKIO_LIVE) | (SEA_ORM_IDS - SEA_ORM_LIVE) | (
         SERDE_IDS - SERDE_LIVE) | (NLOHMANN_IDS - NLOHMANN_LIVE) | (
         PHP_IDS - PHP_LIVE) | (REDIS_IDS - REDIS_LIVE)
+    assert DUCKDB_JUDGED <= ids
     assert not (LIBGIT2_LIVE | LARAVEL_LIVE | FLASK_LIVE | JSONC_LIVE
                 | SMALL_LIVE | SQLITE_LIVE | GUZZLE_LIVE | LIBUV_LIVE
                 | TOKIO_LIVE | SEA_ORM_LIVE | SERDE_LIVE | NLOHMANN_LIVE
-                | PHP_LIVE | REDIS_LIVE) & ids
+                | PHP_LIVE | REDIS_LIVE | DUCKDB_LIVE) & ids
 
 
-def test_no_registered_case_has_a_file_in_the_corpus():
-    """The user's direction of 2026-11-26: a case that cannot pass on this
-    machine leaves the corpus whole. No id in the list has a case file. A
-    file that a re-mine brings back for one is caught here, before it reaches
-    a draw (the register refuses it by id either way)."""
-    import sys
+def test_a_withheld_duckdb_case_keeps_its_file():
+    """The user's direction of 2026-11-29, for now: a case is picked only when
+    an oracle of it is measured to pass here; the others are withheld from a
+    draw, not removed. (Until 2026-11-26's direction they left whole, and the
+    families measured before this day did.) Every duckdb-history case but the
+    judgment's seven keeps its file, so a measurement that finds an oracle can
+    return it to the draw without a restore."""
     from pathlib import Path
     realworld = (Path(__file__).resolve().parents[1]
                  / "extracted-testdata" / "realworld")
     if not realworld.is_dir():  # the corpus is not tracked; a machine without it reads nothing
         return
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-    import live_eval_realworld as lev
-    back = sorted(i for i in lev._unbuildable_ids()
-                  if (realworld / f"{i}.json").exists())
-    assert not back, back
+    gone = sorted(i for i in DUCKDB_IDS - DUCKDB_JUDGED
+                  if not (realworld / f"{i}.json").exists())
+    assert not gone, gone
 
 
 def test_load_cases_skips_registered_ids(monkeypatch, tmp_path):
