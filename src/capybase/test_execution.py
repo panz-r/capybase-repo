@@ -99,22 +99,36 @@ class TestExecutionMixin:
                    causal_decides: bool = True) -> bool:
         """The gate between a step's resolution and its continue.
 
-        The build stage is the label's command, as it always was. When it
-        passed and ``config.tests.suite`` is set, the suite stage runs
-        after it and the gate passes only if the suite passes too. Every
-        caller gets both stages — the between-steps gate and each repair
-        chain's re-gate — so a candidate the suite rejects is accepted
-        nowhere."""
+        The build stage is the label's command, as it always was. With
+        ``config.tests.suite`` set, the suite stage runs after it and the
+        gate passes only if the suite passes too. Every caller gets both
+        stages — the between-steps gate and each repair chain's re-gate —
+        so a candidate the suite rejects is accepted nowhere.
+
+        When the build stage fails, the suite stage still runs unless the
+        build's evidence has indicted the candidate. An indicted failure
+        has engaged the repair ladder, and its feedback stands (each
+        re-gate runs both stages). An unindicted one is, under an advisory
+        gate, a failure the step would be carried through: there the suite
+        is what judges, so a commit is never continued on a tree that
+        passed neither stage. The gate has still failed."""
         self._last_gate_reason = None
+        self._last_tests_compiler_indictment = False
         ok = self._run_command_stage(label, result,
                                      causal_decides=causal_decides)
         tests = getattr(getattr(self, "config", None), "tests", None)
         suite = getattr(tests, "suite", None)
-        if not ok or not suite:
+        if not suite:
             return ok
-        return self._run_suite_stage(
-            result, cmd=str(suite),
-            merged_paths=self._step_merged_paths(result))
+        if ok:
+            return self._run_suite_stage(
+                result, cmd=str(suite),
+                merged_paths=self._step_merged_paths(result))
+        if not getattr(self, "_last_tests_compiler_indictment", False):
+            self._run_suite_stage(
+                result, cmd=str(suite),
+                merged_paths=self._step_merged_paths(result))
+        return False
 
     def _run_suite_stage(self, result: StepResult, *, cmd: str,
                          merged_paths=()) -> bool:

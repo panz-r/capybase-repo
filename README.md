@@ -388,8 +388,10 @@ Every accepted resolution passes through:
   lockfiles, prose) are exempt from the structural compile gates; they are
   judged by marker-free-ness and content checks.
 - **Test suite** (when `[tests] suite` is set) — the project's own suite is
-  the second stage of the same gate: after the build passes, the suite runs,
-  and a conflicted commit is continued only if it passes. Compile and link
+  the second stage of the same gate: after the build, the suite runs, and
+  a conflicted commit is continued only if it passes. When the build fails
+  without evidence against the merge (a failure an advisory gate would
+  carry the step through), the suite is what judges. Compile and link
   errors of the test targets and each failed test are fed to the repair
   chains as the build's errors are. The suite runs once per content.
 - **Syntax / AST preservation** — the merge didn't drop unchanged structure.

@@ -220,16 +220,66 @@ def test_no_suite_configured_leaves_the_gate_as_it_was(tmp_path):
     assert ok is False and events == []
 
 
-def test_a_failed_command_stage_runs_no_suite(tmp_path):
-    """The build failed: its feedback stands, and the suite is not run on
-    a tree that does not build."""
+def _merging_repo(tmp_path: Path) -> Path:
+    """A repo whose build compiles one file; the file in the worktree
+    does not compile, and it is the file the step resolved."""
+    repo = _counting_repo(tmp_path)
+    (repo / "src").mkdir()
+    (repo / "src" / "x.c").write_text("int f(void) { return 1; }\n")
+    (repo / "Makefile").write_text("all:\n\tcc -c src/x.c -o /dev/null\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "a build")
+    (repo / "src" / "x.c").write_text("int f(void) { return nope; }\n")
+    return repo
+
+
+def test_a_build_failure_that_indicts_the_candidate_runs_no_suite(tmp_path):
+    """The compiler names the file the step resolved: that evidence has
+    engaged the repair ladder, and it stands — the suite is not run on a
+    tree that does not build."""
+    repo = _merging_repo(tmp_path)
+    orch = _orch(repo, pre_continue="make",
+                 suite=f"echo run >> runs.log; echo {OK_LINE}", suite_ok=OK_LINE)
+    result = StepResult(step_index=1)
+    result.units_by_path["src/x.c"] = []
+    assert orch._run_tests("pre_continue", result) is False
+    assert orch._last_tests_compiler_indictment is True
+    events = [e.payload for e in orch.journal.read_events()
+              if e.event_type == "suite_gate"]
+    assert events == [] and _runs(repo) == 0
+
+
+def test_a_build_failure_nothing_attributed_is_judged_by_the_suite(tmp_path):
+    """The build failed without evidence against the merge. Under the
+    trial program's advisory gate the step used to be carried through
+    that failure; the suite judges it now, and its failure engages the
+    repair ladder as a suite failure does."""
     repo = _counting_repo(tmp_path)
     orch, result, ok, events = _gate(
-        repo, pre_continue="false", suite=f"echo run >> runs.log; echo {OK_LINE}",
+        repo, pre_continue="false",
+        suite="echo run >> runs.log; printf 'not ok 1 - a_test\\n'; exit 1",
         suite_ok=OK_LINE)
-    assert ok is False
-    assert events == [] and _runs(repo) == 0
+    assert ok is False and _runs(repo) == 1
+    assert [e["outcome"] for e in events] == ["fail"]
+    assert orch._last_tests_compiler_indictment is True
+    (root,) = orch._last_causal_delta.root_new_diagnostics
+    assert root.symbol == "a_test"
+    assert orch._last_gate_reason == "suite gate failed: test failed: a_test"
+
+
+def test_a_passing_suite_does_not_turn_a_failed_build_into_a_pass(tmp_path):
+    """The gate has two stages: a tree whose build failed has failed the
+    gate, whatever the suite says. The suite's pass is kept — the step is
+    carried through an advisory failure, and is not left unverified."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, pre_continue="false",
+        suite=f"echo run >> runs.log; echo {OK_LINE}", suite_ok=OK_LINE)
+    assert ok is False and _runs(repo) == 1
+    assert [e["outcome"] for e in events] == ["pass"]
     assert orch._last_tests_compiler_indictment is False
+    assert orch._last_causal_delta is None
+    assert result.tests_passed is True
 
 
 def test_the_stage_runs_the_suite_through_a_shell_under_the_lift():
