@@ -11,7 +11,7 @@ Two members:
 
 2. ``composition_fallback`` — R30-F1, THE BOTH-SIDES-LOSSY COMPOSITION
    GUARD (found on libuv-history-0054, TRIAL-R30): a STRUCTURAL-MIX
-   buffer that keeps under half of BOTH sides' pooled hunk lines is a
+   buffer that carries under half of what BOTH sides added is a
    fragmentary splice, not a resolution — entity_disjoint's outputs on
    C declaration soup recombine side fragments (duplicated ``int err;``,
    mid-block cuts) while dropping most of both sides, and the assembled
@@ -19,7 +19,11 @@ Two members:
    in-hand current-alone wholesale take (0.8309) at 0.7849 — every gate
    green (union presence 0.5051 over its 0.5 bar; legal-C compile; the
    scaffold floor never approached — it judges ALIEN buffers, not lossy
-   compositions). The guard replaces such a buffer with the era vote's
+   compositions). What a side added is counted in words
+   (_side_keep_ratios): whole-line membership read every within-line
+   merge as a loss on both sides, and on one- and two-line units
+   replaced compositions equal to the human's with one side. The guard
+   replaces such a buffer with the era vote's
    wholesale side construction before the floor judges it. MODEL merges
    are exempt by construction: a synthesis that drops both sides' exact
    lines is the model's judgment call (the false-positive class); takes
@@ -28,6 +32,9 @@ Two members:
 """
 
 from __future__ import annotations
+
+import re
+from collections import Counter
 
 from capybase.merge_intent import FULL_FILE_DOMINANCE_FRACTION
 
@@ -99,24 +106,56 @@ def scaffold_floor_bars(accepted) -> tuple[float | None, bool]:
     return _floor_bar, bool(_context_merge)
 
 
+#: The unit of account is the word: a run of word characters. Punctuation
+#: and layout are not what a side adds to a merge.
+_WORD_RE = re.compile(r"\w+")
+
+
+def _added_words(base: str, text: str) -> "Counter[str]":
+    """The words ``text`` holds beyond ``base``, each as often as it
+    holds it beyond base."""
+    return Counter(_WORD_RE.findall(text)) - Counter(_WORD_RE.findall(base))
+
+
 def _side_keep_ratios(buffer: str, accepted) -> tuple[float, float] | None:
-    """(current_keep, replayed_keep) — pooled nonblank hunk-line
-    membership of the buffer, over every accepted unit's side texts
-    (a whole-file unit's side text IS the file). None when either side
-    pools empty (nothing to judge)."""
-    buf_lines = set(buffer.splitlines())
-    pooled: dict[str, set[str]] = {"current": set(), "replayed": set()}
-    for u, _c in accepted:
+    """(current_keep, replayed_keep): of the words each side ADDED to
+    its unit's base, the share the buffer carries. None when a side
+    added nothing (nothing to judge).
+
+    What a composition owes a side is that side's own additions. A line
+    of the side's hunk that the buffer does not hold verbatim is no drop
+    when the other side changed that line, nor when the buffer carries
+    this side's edit inside a line composed of both (the target adding a
+    qualifier, the series changing a type, on one signature line).
+    Whole-line membership read both as losses: on one- and two-line
+    units a within-line merge kept a third of each side, and the
+    wholesale side replaced the composition (jsonc-history-0010 and
+    -0011: each unit's composition was the human's own line).
+
+    The words of a unit are counted where the buffer holds the unit's
+    resolution: in that text, so that an identifier repeated elsewhere in
+    the file is not carried on the strength of its other occurrences. A
+    buffer that no longer holds a unit's resolution was changed after the
+    composition and shows no place for the unit; its words are counted
+    in the whole buffer, which is the lenient reading.
+    """
+    buffer_words = Counter(_WORD_RE.findall(buffer))
+    added: dict[str, "Counter[str]"] = {"current": Counter(), "replayed": Counter()}
+    kept: dict[str, int] = {"current": 0, "replayed": 0}
+    for u, c in accepted:
+        base_text = getattr(getattr(u, "base", None), "text", None) or ""
+        resolved = str(getattr(c, "resolved_text", "") or "")
+        where = (Counter(_WORD_RE.findall(resolved))
+                 if resolved and resolved in buffer else buffer_words)
         for side in ("current", "replayed"):
-            text = getattr(getattr(u, side, None), "text", None) or ""
-            pooled[side].update(
-                l for l in text.splitlines() if l.strip())
-    if not pooled["current"] or not pooled["replayed"]:
+            words = _added_words(base_text, str(
+                getattr(getattr(u, side, None), "text", None) or ""))
+            added[side].update(words)
+            kept[side] += sum((words & where).values())
+    if not added["current"] or not added["replayed"]:
         return None
-    keeps = tuple(
-        sum(1 for l in pooled[s] if l in buf_lines) / len(pooled[s])
-        for s in ("current", "replayed"))
-    return keeps[0], keeps[1]  # type: ignore[return-value]
+    return (kept["current"] / sum(added["current"].values()),   # type: ignore[return-value]
+            kept["replayed"] / sum(added["replayed"].values()))
 
 
 def _wholesale_side_buffer(accepted, side: str) -> str | None:
