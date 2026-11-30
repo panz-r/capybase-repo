@@ -48,6 +48,8 @@ from capybase.git_backend import GitBackend, GitError
 # TRIAL-R88 size re-triage: relocated verbatim to git_backend; the
 # re-export keeps every import site (and pin) alive.
 from capybase.git_backend import _rebase_continue_empty  # noqa: F401
+from capybase.continue_stash import (  # noqa: F401 — the split's re-export surface
+    ContinueStash, return_after_continue, stash_dirty_for_continue)
 import time as _cr_time
 
 # S30-154a: the causal ladder's problem-pace bounds (duckdb-0063's
@@ -7167,17 +7169,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # tool/lemon.c) fails `git rebase --continue` without ever
         # judging the landing — pre-stash exactly the run-loop
         # continue's discipline, so a mere dirty file cannot convert
-        # a sound landing into a decline.
+        # a sound landing into a decline. Written back after the continue,
+        # as the run loop does.
         _dirty = [f for f in self.git.dirty_tracked_files()
                   if f not in set(unmerged) | set(new_texts)]
+        _aside = None
         if _dirty:
-            _sr = self.git.stash_files(_dirty)
-            self._shadow_emit(
-                "plan_rescue_stash",
-                {"commit": stopped, "files": _dirty,
-                 "ok": bool(_sr.ok)}, self.step)
+            _aside = self._stash_dirty_for_continue(
+                _dirty, self._shadow_emit, "plan_rescue_stash",
+                {"commit": stopped})
         cont, _ = self.git.continue_rebase_seeded(
             "capybase: rebase continuation (seeded)")
+        self._return_after_continue(_aside, self._shadow_emit,
+                                    "plan_rescue_unstash")
         state_counts: dict[str, int] = {}
         for s in plan.obligation_states.values():
             state_counts[s.value] = state_counts.get(s.value, 0) + 1
@@ -11608,20 +11612,17 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # modifications that make EVERY continue refuse with "You must
             # edit all merge conflicts..." (on stdout — invisible in a
             # stderr-only journal). Stash the non-resolution dirty files
-            # (recoverable; what a human would run) before continuing.
+            # before continuing (what a human would run); they are written
+            # back after it (_stash_dirty_for_continue).
             try:
                 _dirty = self._continue_stash_files(
                     result, self.git.dirty_tracked_files())
             except Exception:  # noqa: BLE001 — staleness check is advisory
                 _dirty = []
+            _aside = None
             if _dirty:
-                _stash = self.git.stash_files(_dirty)
-                self.journal.emit(
-                    "continue_stash",
-                    {"files": _dirty[:10],
-                     "returncode": _stash.returncode},
-                    step_index=self.step,
-                )
+                _aside = self._stash_dirty_for_continue(
+                    _dirty, self._shadow_emit, "continue_stash")
             # s27-51 forensics: bracket the staging→continue interval with
             # the index's unmerged state — if staging was effective this is
             # empty; its reappearance AFTER the continue identifies a merge
@@ -11644,6 +11645,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # ARE the resolution).
             cont, _msg_seeded = self.git.continue_rebase_seeded(
                 "capybase: rebase continuation (seeded)")
+            # what the stash took away is back before anything else reads
+            # the tree
+            self._return_after_continue(_aside, self._shadow_emit,
+                                        "continue_unstash")
             if _msg_seeded:
                 self.journal.emit(
                     "rebase_message_seeded",
@@ -31287,6 +31292,17 @@ attach_brief_advisory(prompt, _brief, _window)
         stayed green)."""
         _resolved_paths = set(self._step_merged_paths(result))
         return [f for f in dirty if f not in _resolved_paths]
+
+    def _stash_dirty_for_continue(self, dirty, emit, event, extra=None):
+        """The stash that lets the continue run, kept to be returned after
+        it (continue_stash.stash_dirty_for_continue)."""
+        return stash_dirty_for_continue(
+            self.git, dirty, emit, self.step, event, extra)
+
+    def _return_after_continue(self, aside, emit, event):
+        """What that stash took away, written back once the continue has
+        run (continue_stash.return_after_continue)."""
+        return_after_continue(self.git, aside, emit, self.step, event)
 
     def _try_causal_repair(self, result) -> bool:
         """P37 (S29-235): the bounded causal CEGIS loop — the cluster-

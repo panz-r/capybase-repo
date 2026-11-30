@@ -836,9 +836,30 @@ class GitBackend:
         Used before ``rebase --continue``: in-tree build verification
         (autotools regenerates tracked files like config.h.in) leaves the
         worktree dirty, and git refuses to continue until it's clean.
-        Stashing is reversible — the stash survives for recovery.
+        The caller keeps what the files held and writes it back after the
+        continue (Orchestrator._stash_dirty_for_continue): what is stashed
+        is not only build dirt, but whatever the tree needs to build.
+        A push with nothing to save answers 0 and makes no entry: the
+        caller compares the stash's tip before and after (newest_stash).
         """
         return self._run(["stash", "push", "--", *files], what="stash push")
+
+    def newest_stash(self) -> str:
+        """The commit of the newest stash entry, or ``""`` when there is none."""
+        r = self._run(["rev-parse", "--verify", "--quiet", "refs/stash"],
+                      what="rev-parse refs/stash")
+        return r.stdout.strip() if r.ok else ""
+
+    def drop_stash(self, oid: str) -> GitResult:
+        """Drop the newest stash entry while it still is ``oid``.
+
+        An entry pushed since belongs to someone else and stays; so does
+        an empty ``oid`` (the push left no entry to drop).
+        """
+        if not oid or self.newest_stash() != oid:
+            return GitResult(ok=False, returncode=1, stdout="",
+                             stderr="the newest stash entry is not this one")
+        return self._run(["stash", "drop", "stash@{0}"], what="stash drop")
 
     def abort_rebase(self) -> GitResult:
         return self._run(["rebase", "--abort"], what="rebase --abort")

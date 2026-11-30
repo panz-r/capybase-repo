@@ -61,6 +61,8 @@ SPLIT_MODULES = {
     "test_execution": ["_classify_build_error_lines", "_repo_has_cargo"],
     "reporting": [],
     "interactive": ["_default_stdin_reader", "_toml_dump_config"],
+    "continue_stash": ["ContinueStash", "stash_dirty_for_continue",
+                       "return_after_continue"],
 }
 
 
