@@ -154,6 +154,16 @@ required = true
 # intent validators can't catch. Runs the suite at rebase() start (best-effort;
 # pytest is auto-run with -v so per-test node-IDs are parseable). OPT-OUT.
 enable_test_continuity = true
+# The project's own test suite, as the gate's second stage: once the command
+# above passes, the suite runs (in a shell, from the repo) and a conflicted
+# commit is continued only if it passes too. Its failures feed the repair
+# chains as the build's do. The suite runs once per content.
+# suite = "make check"
+# The line a passing run prints (a regular expression): a zero exit without it
+# is undecided, never a pass. Unset, the exit code alone decides.
+# suite_ok = "All tests passed"
+# The suite's own budget; a suite takes longer than a targeted command.
+# suite_timeout_seconds = 1800
 
 [validation]
 require_no_markers = true

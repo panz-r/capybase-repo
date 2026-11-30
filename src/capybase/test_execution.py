@@ -15,9 +15,42 @@ test_discovery.py under the same convention.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 from capybase.deterministic_rungs import _phase2_fallback_build_cmd
 from capybase.unit_outcomes import StepResult
 from pathlib import Path
+
+
+@dataclass
+class _SuiteRun:
+    """What one run of the suite stage found. Kept per content for the
+    session, so a later gate on the same content replays the verdict and
+    the feedback instead of running the suite again."""
+
+    outcome: str                      # pass | fail | timeout | undecided
+    passed: "bool | None"             # True, False, or None (undecided)
+    returncode: "int | None"
+    duration_s: float
+    sha: "str | None"
+    failing: list = field(default_factory=list)
+    tail: str = ""
+    delta: object = None              # the repair feed, when there is one
+    errors: list = field(default_factory=list)
+    reason: str = ""
+    verdict_text: str = ""
+
+    def event(self) -> dict:
+        return {"outcome": self.outcome,
+                "duration_s": self.duration_s, "returncode": self.returncode,
+                "content_sha": self.sha, "failing": list(self.failing),
+                "tail": self.tail}
+
+
+def _suite_text(stream) -> str:
+    return (stream or b"").decode("utf-8", "replace") if isinstance(
+        stream, bytes) else (stream or "")
+
 
 class TestExecutionMixin:
     # ------------------------------------------------------------------
@@ -58,8 +91,205 @@ class TestExecutionMixin:
         except Exception:  # noqa: BLE001 — the wall stays fail-open
             pass
 
+    # ------------------------------------------------------------------
+    # The gate: the label's command (the build stage), then the suite
+    # stage. One verdict for both; the stage that failed is the one whose
+    # feedback the repair chains read.
     def _run_tests(self, label: str, result: StepResult, *,
                    causal_decides: bool = True) -> bool:
+        """The gate between a step's resolution and its continue.
+
+        The build stage is the label's command, as it always was. When it
+        passed and ``config.tests.suite`` is set, the suite stage runs
+        after it and the gate passes only if the suite passes too. Every
+        caller gets both stages — the between-steps gate and each repair
+        chain's re-gate — so a candidate the suite rejects is accepted
+        nowhere."""
+        self._last_gate_reason = None
+        ok = self._run_command_stage(label, result,
+                                     causal_decides=causal_decides)
+        tests = getattr(getattr(self, "config", None), "tests", None)
+        suite = getattr(tests, "suite", None)
+        if not ok or not suite:
+            return ok
+        return self._run_suite_stage(
+            result, cmd=str(suite),
+            merged_paths=self._step_merged_paths(result))
+
+    def _run_suite_stage(self, result: StepResult, *, cmd: str,
+                         merged_paths=()) -> bool:
+        """The gate's second stage: the registered suite, once per content.
+
+        The suite runs in a shell from the repo, under its own budget and
+        with the address-space ceiling lifted (a suite can map far more
+        than a build). The verdict is the exit code and the success line: a
+        zero exit whose output carries the line passes; a nonzero exit
+        fails; anything else — no line, a timeout, a command that could
+        not run — is undecided, and never a pass.
+
+        Once per content: the tree the worktree's tracked files would
+        commit keys this session's verdicts. A later gate on the same
+        content replays what was recorded; the suite is not run again on
+        it. A run that does not agree with itself is the suite's property,
+        and a second run would only hide it.
+
+        A failure hands the repair chains what the output says — compile
+        and link errors of the test targets as located diagnostics, each
+        failed test as one root diagnostic — and always marks the gate
+        indicted: under an advisory gate the step would otherwise continue
+        past it. The suite is the gate's own requirement, so its failures
+        are read against a passing baseline: every one of them is the
+        candidate's to answer for."""
+        import re as _ss_re
+        import subprocess
+        import time as _ss_time
+        from capybase.causal_validation import (
+            ROLE_ROOT,
+            ValidationConclusion,
+            ValidationEvidence,
+            ValidatorOutcome,
+            classify_delta,
+            render_diagnostic,
+        )
+        from capybase.suite_output import parse_suite_output
+        from capybase.verification import _run_shell_tree
+        from capybase.worktree_content import worktree_content_sha
+
+        memo = getattr(self, "_suite_verdicts", None)
+        if memo is None:
+            memo = self._suite_verdicts = {}
+        repo = str(self.git.repo)
+        sha = worktree_content_sha(repo)
+        record = memo.get(sha) if sha else None
+        if record is not None:
+            self._suite_stage_apply(result, cmd, record)
+            self.journal.emit(
+                "suite_gate",
+                {**record.event(), "duration_s": 0.0,
+                 "command": cmd[:200], "reused": f"session:{sha}"},
+                step_index=self.step)
+            return record.passed is True
+
+        budget = int(getattr(self.config.tests, "suite_timeout_seconds", 0)
+                     or 1800)
+        _t0 = _ss_time.monotonic()
+        outcome, passed, returncode, output, note = (
+            "undecided", None, None, "", "")
+        try:
+            proc = _run_shell_tree(cmd, cwd=repo, timeout=budget,
+                                   lift_as_limit=True)
+            returncode = proc.returncode
+            output = _suite_text(proc.stdout) + _suite_text(proc.stderr)
+        except subprocess.TimeoutExpired as exc:
+            outcome = "timeout"
+            output = _suite_text(exc.stdout) + _suite_text(exc.stderr)
+        except Exception as exc:  # noqa: BLE001 — a suite that could not run
+            note = f"{type(exc).__name__}: {str(exc)[:160]}"
+        duration = round(_ss_time.monotonic() - _t0, 1)
+
+        if outcome == "timeout":
+            pass
+        elif returncode != 0:
+            outcome, passed = "fail", False
+        else:
+            pattern = str(getattr(self.config.tests, "suite_ok", "") or "")
+            try:
+                matched = (not pattern
+                           or _ss_re.search(pattern, output) is not None)
+            except _ss_re.error as exc:
+                note = f"suite_ok is not a regular expression: {exc}"
+                matched = False
+            if matched:
+                outcome, passed = "pass", True
+
+        delta, errors, failing, reason, verdict_text = None, [], [], "", ""
+        if passed is True:
+            result.tests_passed = True
+            verdict_text = "suite passed"
+        else:
+            # What the output says. Build shapes (a test target that does
+            # not compile, a symbol missing at link) come first, located;
+            # each failed test follows, named.
+            diags: list = []
+            if output:
+                try:
+                    diags.extend(self._gate_diagnostics(cmd, output))
+                except Exception:  # noqa: BLE001 — the feed is best-effort
+                    pass
+                diags.extend(parse_suite_output(output, (repo,)))
+            failing = [render_diagnostic(d)[:160] for d in diags
+                       if d.role == ROLE_ROOT][:12]
+            if outcome == "fail" and diags:
+                # One classification for both stages: against the gate's
+                # requirement, so every root diagnostic is new and the
+                # tree-owning rule (a failing baseline's blind spots) has
+                # nothing to withhold.
+                candidate = ValidationEvidence(
+                    validator="suite", command=cmd,
+                    outcome=ValidatorOutcome.FAIL,
+                    diagnostics=tuple(diags),
+                    timed_out=False, infra_failure=False)
+                _owned = set(merged_paths or ())
+                _owned |= set(getattr(self, "_step_conflict_paths", ()) or ())
+                _owned |= set(getattr(self, "_units_by_path", {}) or {})
+                report = classify_delta(
+                    ValidationEvidence(
+                        validator="suite", command=cmd,
+                        outcome=ValidatorOutcome.PASS),
+                    candidate, roots=(repo,), owned_paths=tuple(_owned))
+                if report.conclusion is ValidationConclusion.CANDIDATE_REGRESSION:
+                    errors = [render_diagnostic(d)
+                              for d in report.root_new_diagnostics[:10]]
+                    if errors:
+                        delta = report
+            if outcome == "fail":
+                reason = ("suite gate failed: " + "; ".join(failing[:5])
+                          if failing else
+                          f"suite gate failed (exit {returncode}) with no "
+                          "readable failure")
+            elif outcome == "timeout":
+                reason = f"suite gate timed out after {budget}s"
+            elif note:
+                reason = f"suite gate could not run: {note}"
+            else:
+                reason = ("suite gate undecided: exit 0 without the "
+                          "success line")
+            verdict_text = reason.split(": ", 1)[-1] if failing else reason
+            self.out("  " + self._warn(f"! {reason}"))
+
+        record = _SuiteRun(
+            outcome=outcome, passed=passed, returncode=returncode,
+            duration_s=duration, sha=sha, failing=failing,
+            tail=output[-600:], delta=delta, errors=errors, reason=reason,
+            verdict_text=verdict_text)
+        if sha:
+            memo[sha] = record
+        self._suite_stage_apply(result, cmd, record)
+        self.journal.emit(
+            "suite_gate", {**record.event(), "command": cmd[:200]},
+            step_index=self.step)
+        return passed is True
+
+    def _suite_stage_apply(self, result: StepResult, cmd: str,
+                           record: "_SuiteRun") -> None:
+        """Leave the suite stage's verdict where the gate's readers look:
+        the step's test fields, and — on a failure — the repair chains'
+        inputs and the indictment that keeps an advisory gate from
+        continuing past it."""
+        result.tests_passed = record.passed
+        result.tests_timed_out = record.outcome == "timeout"
+        self._last_test_verdict = record.verdict_text or None
+        self._last_tests_compiler_indictment = record.passed is not True
+        self._last_causal_delta = record.delta
+        self._last_attributed_merge_errors = list(record.errors)
+        self._last_gate_reason = (record.reason if record.passed is not True
+                                  else None)
+        if record.passed is not True:
+            self._last_gate_cmd = cmd
+
+    def _run_command_stage(self, label: str, result: StepResult, *,
+                           causal_decides: bool = True) -> bool:
+        """The gate's first stage: the label's command."""
         cmd = getattr(self.config.tests, label) if hasattr(self.config.tests, label) else None
         if not cmd:
             # Bug #10: when tests.required=True but the per-label command is

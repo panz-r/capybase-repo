@@ -1,0 +1,376 @@
+"""The session gate's suite stage: one gate, two stages.
+
+The gate that decides whether a conflicted commit may continue is the
+label's command and then, when a suite is configured, the suite. These
+drive the stage on synthetic repos: its verdicts, the once-per-content
+rule, and — end to end, through a real conflicted rebase against a fake
+model — a suite failure that the repair chain answers before the commit.
+
+The end-to-end fixtures are the causal loop's own golden shape (a renamed
+method and a caller left stale): there the gate command itself catches
+the stale call; here the command is a no-op and the suite is the judge.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+from capybase.candidate_ref import run_candidate_rebase
+from capybase.config import Config
+from capybase.orchestrator import Orchestrator, StepResult
+from capybase.resolution_engine import ResolutionEngine
+
+from tests.conftest import git
+from tests.test_causal_repair_loop import (
+    ConflictThenRepairClient,
+    _golden_repo,
+    _golden_repo_stalled,
+    _journal,
+)
+
+OK_LINE = "ALL TESTS PASSED"
+
+
+def _orch(repo: Path, *, pre_continue: str = "true", suite: "str | None" = None,
+          suite_ok: str = "", timeout: int = 60) -> Orchestrator:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    cfg.tests.required = False            # the trial program's posture
+    cfg.tests.pre_continue = pre_continue
+    cfg.tests.final = "true"
+    if suite is not None:
+        cfg.tests.suite = suite
+        cfg.tests.suite_ok = suite_ok
+        cfg.tests.suite_timeout_seconds = timeout
+    return Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+
+def _gate(repo: Path, **kw):
+    orch = _orch(repo, **kw)
+    result = StepResult(step_index=1)
+    ok = orch._run_tests("pre_continue", result)
+    events = [e.payload for e in orch.journal.read_events()
+              if e.event_type == "suite_gate"]
+    return orch, result, ok, events
+
+
+def _counting_repo(tmp_path: Path) -> Path:
+    """A repo whose suite records each of its runs in an ignored file."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("one\n")
+    (repo / ".gitignore").write_text("runs.log\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    return repo
+
+
+def _runs(repo: Path) -> int:
+    log = repo / "runs.log"
+    return len(log.read_text().splitlines()) if log.exists() else 0
+
+
+# ---------------------------------------------------------------------------
+# the stage on its own
+# ---------------------------------------------------------------------------
+
+def test_a_passing_suite_passes_the_gate(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite=f"echo run >> runs.log; echo {OK_LINE}", suite_ok=OK_LINE)
+    assert ok is True
+    assert result.tests_passed is True and result.tests_timed_out is False
+    assert orch._last_tests_compiler_indictment is False
+    assert [e["outcome"] for e in events] == ["pass"]
+    assert "reused" not in events[0]
+    assert events[0]["content_sha"] == git(
+        repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    assert events[0]["command"] == f"echo run >> runs.log; echo {OK_LINE}"
+
+
+def test_a_failed_test_fails_the_gate_and_feeds_the_repair_chains(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite="printf 'not ok 1 - a_test\\n'; exit 1", suite_ok=OK_LINE)
+    assert ok is False
+    assert result.tests_passed is False
+    assert events[0]["outcome"] == "fail" and events[0]["returncode"] == 1
+    # the stage that failed is the one the chains read
+    assert orch._last_tests_compiler_indictment is True
+    (root,) = orch._last_causal_delta.root_new_diagnostics
+    assert root.symbol == "a_test" and root.role == "root_cause"
+    assert orch._last_attributed_merge_errors == [
+        "test failed: a_test"]
+    assert orch._last_gate_cmd == "printf 'not ok 1 - a_test\\n'; exit 1"
+    assert orch._last_gate_reason == "suite gate failed: test failed: a_test"
+
+
+def test_a_test_target_that_does_not_compile_is_a_located_diagnostic(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite="printf 'test/test-x.c:42:5: error: something undeclared\\n'"
+                    " >&2; exit 2", suite_ok=OK_LINE)
+    assert ok is False
+    (root,) = orch._last_causal_delta.root_new_diagnostics
+    assert (root.path, root.line, root.col) == ("test/test-x.c", 42, 5)
+    assert "undeclared" in root.message
+    assert events[0]["returncode"] == 2
+
+
+def test_a_zero_exit_without_the_success_line_is_undecided(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite="echo ran nothing", suite_ok=OK_LINE)
+    assert ok is False and result.tests_passed is None
+    assert events[0]["outcome"] == "undecided"
+    # no feed: nothing says what is wrong, so nothing is proposed
+    assert orch._last_causal_delta is None
+    assert orch._last_attributed_merge_errors == []
+    assert orch._last_tests_compiler_indictment is True   # still no continue
+    assert "success line" in orch._last_gate_reason
+
+
+def test_an_empty_success_line_judges_by_the_exit_code_alone(tmp_path):
+    repo = _counting_repo(tmp_path)
+    assert _gate(repo, suite="true")[2] is True
+    assert _gate(repo, suite="false")[2] is False
+
+
+def test_a_malformed_success_line_is_not_a_pass(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(repo, suite="true", suite_ok="(unclosed")
+    assert ok is False and events[0]["outcome"] == "undecided"
+    assert "regular expression" in orch._last_gate_reason
+
+
+def test_a_timed_out_suite_fails_without_a_feed(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite="sleep 20; echo late", suite_ok=OK_LINE, timeout=1)
+    assert ok is False and result.tests_passed is None
+    assert result.tests_timed_out is True
+    assert events[0]["outcome"] == "timeout"
+    assert orch._last_causal_delta is None
+    assert orch._last_tests_compiler_indictment is True
+    assert "timed out" in orch._last_gate_reason
+
+
+def test_the_suite_runs_once_per_content(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch = _orch(repo, suite=f"echo run >> runs.log; echo {OK_LINE}",
+                 suite_ok=OK_LINE)
+    first = orch._run_tests("pre_continue", StepResult(step_index=1))
+    second = orch._run_tests("pre_continue", StepResult(step_index=1))
+    assert first is True and second is True
+    events = [e.payload for e in orch.journal.read_events()
+              if e.event_type == "suite_gate"]
+    assert _runs(repo) == 1
+    assert [(e["outcome"], e.get("reused"), e["duration_s"])
+            for e in events] == [
+        ("pass", None, events[0]["duration_s"]),
+        ("pass", f"session:{events[0]['content_sha']}", 0.0)]
+    assert events[0]["content_sha"] == events[1]["content_sha"]
+
+
+def test_new_content_runs_the_suite_again(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch = _orch(repo, suite=f"echo run >> runs.log; echo {OK_LINE}",
+                 suite_ok=OK_LINE)
+    orch._run_tests("pre_continue", StepResult(step_index=1))
+    (repo / "a.txt").write_text("two\n")
+    git(repo, "add", "a.txt")
+    orch._run_tests("pre_continue", StepResult(step_index=1))
+    events = [e.payload for e in orch.journal.read_events()
+              if e.event_type == "suite_gate"]
+    assert _runs(repo) == 2
+    assert [e["content_sha"] for e in events][0] != [e["content_sha"]
+                                                     for e in events][1]
+    assert not any(e.get("reused") for e in events)
+
+
+def test_a_failed_verdict_and_its_feedback_are_replayed_on_the_same_content(
+        tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch = _orch(repo, suite="echo run >> runs.log; "
+                            "printf 'not ok 1 - a_test\\n'; exit 1",
+                 suite_ok=OK_LINE)
+    orch._run_tests("pre_continue", StepResult(step_index=1))
+    # the chains' inputs are cleared, as a later stage of the step would
+    orch._last_causal_delta = None
+    orch._last_tests_compiler_indictment = False
+    orch._last_attributed_merge_errors = []
+    result = StepResult(step_index=1)
+    assert orch._run_tests("pre_continue", result) is False
+    assert _runs(repo) == 1                  # the suite did not run again
+    assert orch._last_tests_compiler_indictment is True
+    (root,) = orch._last_causal_delta.root_new_diagnostics
+    assert root.symbol == "a_test"
+    assert orch._last_attributed_merge_errors == ["test failed: a_test"]
+    assert result.tests_passed is False
+
+
+def test_no_suite_configured_leaves_the_gate_as_it_was(tmp_path):
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(repo)
+    assert ok is True and events == []
+    orch, result, ok, events = _gate(repo, pre_continue="false")
+    assert ok is False and events == []
+
+
+def test_a_failed_command_stage_runs_no_suite(tmp_path):
+    """The build failed: its feedback stands, and the suite is not run on
+    a tree that does not build."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, pre_continue="false", suite=f"echo run >> runs.log; echo {OK_LINE}",
+        suite_ok=OK_LINE)
+    assert ok is False
+    assert events == [] and _runs(repo) == 0
+    assert orch._last_tests_compiler_indictment is False
+
+
+def test_the_stage_runs_the_suite_through_a_shell_under_the_lift():
+    import inspect
+
+    from capybase.test_execution import TestExecutionMixin
+    src = inspect.getsource(TestExecutionMixin._run_suite_stage)
+    assert "lift_as_limit=True" in src
+    # the label's command still goes through the gate's own runner
+    assert "self._run_test_command(cmd, cwd=test_cwd)" in inspect.getsource(
+        TestExecutionMixin._run_command_stage)
+
+
+# ---------------------------------------------------------------------------
+# end to end: the gate inside a conflicted rebase
+# ---------------------------------------------------------------------------
+
+SUITE = f"python3 caller.py && echo {OK_LINE}"
+
+
+def _config() -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"          # this tree has no build
+    cfg.tests.final = "true"
+    cfg.tests.suite = SUITE
+    cfg.tests.suite_ok = OK_LINE
+    cfg.future.enable_source_portfolio = False
+    return cfg
+
+
+def _suite_outcomes(report) -> list:
+    return [e["payload"]["outcome"] for e in _journal(report)
+            if e["event_type"] == "suite_gate"]
+
+
+def test_a_suite_failure_is_repaired_before_the_commit(tmp_path):
+    """The model's merge leaves a caller on the old name. Nothing builds
+    this tree, so only the suite sees it. It fails, names the stale call,
+    the causal chain repairs the caller, and the re-gate runs the suite
+    again — on the repaired content — before the commit is accepted."""
+    repo = _golden_repo(tmp_path, "suite")
+    report = run_candidate_rebase(
+        _config(), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config().model, client=ConflictThenRepairClient()))
+    assert report.would_succeed, report.summary()
+    events = _journal(report)
+    kinds = [e["event_type"] for e in events]
+    assert _suite_outcomes(report) == ["fail", "pass"]
+    assert "causal_repair_succeeded" in kinds
+    round_ev = next(e for e in events
+                    if e["event_type"] == "causal_repair_round")
+    assert round_ev["payload"]["applications"][0]["file"] == "caller.py"
+    runs = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
+    assert runs[0]["content_sha"] != runs[1]["content_sha"]
+    assert not any(r.get("reused") for r in runs)
+    # the promoted branch carries the repair (the worktree may sit on the
+    # pre-promotion checkout), as in the causal loop's own golden fixture
+    from capybase.candidate_ref import promote_candidate
+    assert promote_candidate(repo, approve=True).promoted
+    text = git(repo, "show", "feat:caller.py").stdout
+    assert text.count("GetDefaultDatabase") == 1
+    assert "CurrentDefaultDatabase" not in text
+
+
+def test_a_suite_failure_no_chain_answers_escalates_with_the_suite_named(
+        tmp_path):
+    repo = _golden_repo_stalled(tmp_path, "suite-stall")
+
+    def _text(s):
+        from capybase.adapters.llm_openai import LLMResponse
+        return LLMResponse(text=s)
+
+    class GarbageRepairs(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                return _text("garbage {")
+            return _text(json.dumps({
+                "resolved_text": "    def dflt(self):\n        return 'x'",
+                "explanation": "merge", "self_reported_confidence": 0.9}))
+
+    report = run_candidate_rebase(
+        _config(), repo, "main",
+        resolution_engine=ResolutionEngine(
+            _config().model, client=GarbageRepairs()))
+    assert not report.would_succeed and report.escalated
+    assert _suite_outcomes(report) and set(_suite_outcomes(report)) == {"fail"}
+    assert report.reason.startswith("suite gate failed:"), report.reason
+
+
+def test_a_zero_exit_that_proves_nothing_never_continues(tmp_path):
+    """A correct merge makes the caller run cleanly — but the suite's
+    command prints no success line, so the gate has no verdict it can
+    pass on. The step escalates; it is never read as green. The stall
+    fork may probe a side meanwhile (a fresh content, a fresh run); the
+    reason still names the step's own verdict, not a probe's."""
+
+    class CleanClient(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            from capybase.adapters.llm_openai import LLMResponse
+            return LLMResponse(text=json.dumps({
+                "resolved_text": ("    def CurrentDefaultDatabase(self):\n"
+                                  "        return 'default'"),
+                "explanation": "merge", "self_reported_confidence": 0.9}))
+
+    cfg = _config()
+    cfg.tests.suite = "python3 caller.py"     # no success line printed
+    repo = _golden_repo(tmp_path, "suite-undecided")
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=CleanClient()))
+    assert not report.would_succeed and report.escalated
+    assert _suite_outcomes(report)[0] == "undecided"
+    assert "pass" not in _suite_outcomes(report)
+    assert "success line" in report.reason, report.reason
+
+
+def test_without_a_suite_the_gate_is_the_command_alone(tmp_path):
+    cfg = _config()
+    cfg.tests.suite = None
+    repo = _golden_repo(tmp_path, "no-suite")
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(
+            cfg.model, client=ConflictThenRepairClient()))
+    assert _suite_outcomes(report) == []
+
+
+def test_the_run_loop_names_the_stage_in_its_escalation_reason():
+    import inspect
+
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._run_inner)
+    entry = src.index("self._seam_entry_diagnostics = (")
+    assert "self._seam_entry_reason = getattr(" in src[entry:entry + 600]
+    i = src.index('"_last_tests_compiler_indictment", False):')
+    tail = src[i:i + 900]
+    assert '"_seam_entry_reason", None) or (' in tail
+    assert "compiler authority: pre-continue build failed" in tail

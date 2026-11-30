@@ -1,0 +1,116 @@
+"""The content identity the suite gate keys on.
+
+The suite stage runs once per content and a later stage may reuse its
+verdict on the same content. The identity is the tree the index would
+write, so it survives the continue that commits the gated content.
+"""
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from capybase.worktree_content import worktree_content_sha
+
+from tests.conftest import git
+
+
+def _repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("one\n")
+    (repo / "b.txt").write_text("two\n")
+    (repo / ".gitignore").write_text("*.o\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    return repo
+
+
+def _head_tree(repo: Path) -> str:
+    return git(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+
+
+def test_the_tree_of_what_the_index_would_commit(tmp_path):
+    repo = _repo(tmp_path)
+    assert worktree_content_sha(repo) == _head_tree(repo)
+    (repo / "a.txt").write_text("changed\n")
+    sha = worktree_content_sha(repo)
+    assert sha != _head_tree(repo)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "second")
+    assert sha == _head_tree(repo)
+
+
+def test_the_identity_survives_the_commit_that_moves_head(tmp_path):
+    """The gated content is staged, then the continue commits it: HEAD
+    moves, the content does not."""
+    repo = _repo(tmp_path)
+    (repo / "a.txt").write_text("gated\n")
+    git(repo, "add", "-A")
+    before = worktree_content_sha(repo)
+    git(repo, "commit", "-qm", "the continue")
+    assert git(repo, "rev-parse", "HEAD~1").stdout != git(
+        repo, "rev-parse", "HEAD").stdout
+    assert worktree_content_sha(repo) == before == _head_tree(repo)
+
+
+def test_every_tracked_change_moves_it(tmp_path):
+    repo = _repo(tmp_path)
+    base = worktree_content_sha(repo)
+    (repo / "c.txt").write_text("new\n")
+    git(repo, "add", "c.txt")
+    assert worktree_content_sha(repo) != base
+    added = worktree_content_sha(repo)
+    (repo / "c.txt").unlink()                   # staged, then gone
+    assert worktree_content_sha(repo) != added
+    assert worktree_content_sha(repo) == base
+    (repo / "b.txt").chmod(0o755)               # a mode is content
+    assert worktree_content_sha(repo) != base
+
+
+def test_build_output_and_untracked_files_do_not_enter(tmp_path):
+    repo = _repo(tmp_path)
+    base = worktree_content_sha(repo)
+    (repo / "a.o").write_text("object\n")
+    (repo / "notes.txt").write_text("untracked\n")
+    assert worktree_content_sha(repo) == base
+
+
+def test_an_unmerged_index_reads_the_worktree(tmp_path):
+    """A landing is judged before anything is staged: the index still
+    holds the conflict, the worktree holds the text under judgement."""
+    repo = _repo(tmp_path)
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / "a.txt").write_text("side\n")
+    git(repo, "commit", "-qam", "side")
+    git(repo, "checkout", "-q", "main")
+    (repo / "a.txt").write_text("main\n")
+    git(repo, "commit", "-qam", "main")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "side"],
+                   capture_output=True)
+    assert "UU a.txt" in git(repo, "status", "--short").stdout
+    (repo / "a.txt").write_text("resolved\n")
+    judged = worktree_content_sha(repo)
+    assert "UU a.txt" in git(repo, "status", "--short").stdout
+    git(repo, "add", "a.txt")                   # what the session stages
+    assert judged == worktree_content_sha(repo)
+
+
+def test_the_sessions_own_index_is_left_alone(tmp_path):
+    repo = _repo(tmp_path)
+    (repo / "a.txt").write_text("changed\n")
+    (repo / "b.txt").write_text("staged\n")
+    git(repo, "add", "b.txt")
+    before = (git(repo, "status", "--porcelain").stdout,
+              git(repo, "diff", "--cached").stdout)
+    worktree_content_sha(repo)
+    assert (git(repo, "status", "--porcelain").stdout,
+            git(repo, "diff", "--cached").stdout) == before
+
+
+def test_nothing_to_read_yields_none(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    git(empty, "init", "-q", "-b", "main")
+    assert worktree_content_sha(empty) is None
+    assert worktree_content_sha(tmp_path / "nowhere") is None

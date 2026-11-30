@@ -11503,6 +11503,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     or list(getattr(self,
                                     "_last_attributed_merge_errors",
                                     []) or []))
+                # ...and the failing stage's own words, taken here for the
+                # same reason: a probe's re-gate overwrites the last one.
+                self._seam_entry_reason = getattr(
+                    self, "_last_gate_reason", None)
                 # TRIAL-R94 M+D: the blame screen and its adjudication
                 # seat — VERDICT-NEUTRAL ladder skip (the wall arm;
                 # bodies in blame_screen.py, RF-811). Fires BEFORE the
@@ -11554,7 +11558,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         result.reason = "pre-continue tests failed"
                     elif getattr(self,
                                  "_last_tests_compiler_indictment", False):
-                        result.reason = (
+                        # the suite stage names itself (test_execution)
+                        result.reason = getattr(
+                            self, "_seam_entry_reason", None) or (
                             "compiler authority: pre-continue build failed "
                             "with errors attributed to a merged file")
                     else:

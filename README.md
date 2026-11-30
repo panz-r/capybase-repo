@@ -387,6 +387,11 @@ Every accepted resolution passes through:
   declines to). Non-code files (markdown,
   lockfiles, prose) are exempt from the structural compile gates; they are
   judged by marker-free-ness and content checks.
+- **Test suite** (when `[tests] suite` is set) — the project's own suite is
+  the second stage of the same gate: after the build passes, the suite runs,
+  and a conflicted commit is continued only if it passes. Compile and link
+  errors of the test targets and each failed test are fed to the repair
+  chains as the build's errors are. The suite runs once per content.
 - **Syntax / AST preservation** — the merge didn't drop unchanged structure.
 - **Both-sides-represented** — a side's additions weren't silently dropped.
 - **Verifier-model critic** (default on) — an LLM judge checks the resolution

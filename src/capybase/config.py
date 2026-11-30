@@ -333,6 +333,20 @@ class TestsConfig(BaseModel):
     # failed/missing baseline leaves the invariant inert). pytest is run with
     # -v so per-test node-IDs are parseable. OPT-OUT (default ON).
     enable_test_continuity: bool = True
+    # The project's own test suite: the gate's second stage. When the
+    # label's command (the build) passes, the suite runs — in a shell, from
+    # the repo — and the gate passes only if it passes too. Its failures
+    # feed the repair chains as the build's do; a commit is never continued
+    # past a suite that failed. None (the default) runs no suite: the gate
+    # is the label's command alone.
+    suite: str | None = None
+    # The suite's own budget, sized for a whole suite rather than a
+    # targeted command.
+    suite_timeout_seconds: int = 1800
+    # The line a passing run prints (a regular expression). A zero exit
+    # whose output lacks it is undecided, not a pass — a suite that ran
+    # nothing must not read as green. Empty judges by the exit code alone.
+    suite_ok: str = ""
 
 
 class PolicyRule(BaseModel):

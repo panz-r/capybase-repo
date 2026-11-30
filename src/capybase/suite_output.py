@@ -1,0 +1,253 @@
+"""Failed tests in a suite's output, as diagnostics.
+
+The suite stage of the session gate reads a failing run two ways. Compile
+and link errors of the test targets are build diagnostics, and the gate's
+own parser finds them. A test that ran and failed leaves a result line
+instead, in the format of whichever harness ran it; each such line becomes
+one root diagnostic that names the test and carries the test's own output
+below it, so a repair has more to go on than a name.
+
+The formats are the public ones — TAP, automake's harness, gtest, cargo,
+ctest, run-tests.php, doctest, tester.tcl, redis's Tcl helper — read by
+their shape. Nothing here knows a repository, and an output that carries
+none of these lines yields nothing: the gate then fails without a repair
+feed rather than on a guess.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from capybase.causal_validation import (
+    ROLE_ROOT,
+    Diagnostic,
+    normalize_path,
+)
+
+#: A failing result line. ``line`` names the test in its ``name`` group; a
+#: ``path`` group, when present, holds the test's own file.
+@dataclass(frozen=True)
+class _Format:
+    name: str
+    line: "re.Pattern[str]"
+    path_group: str | None = None
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+_FORMATS = (
+    # TAP: "not ok 3 - a test name". A directive makes it no failure:
+    # "not ok 3 - a test name # SKIP not on this platform" is a skip.
+    _Format("tap", re.compile(
+        r"^\s*not ok\b[ \t]*(?:\d+)?[ \t*-]*(?P<name>[^#\n]*?)"
+        r"[ \t]*(?P<directive>#\s*\S.*)?$")),
+    # automake's harness: "FAIL: test-name", "ERROR: test-name" (XFAIL is
+    # an expected failure and never listed here)
+    _Format("automake", re.compile(
+        r"^(?:FAIL|ERROR|XPASS):\s+(?P<name>\S.*)$")),
+    # gtest and its imitators: "[  FAILED  ] Suite.Name (12 ms)"
+    _Format("gtest", re.compile(
+        r"^\[\s*(?:FAILED|TIMEOUT)\s*\]\s*(?P<name>\S.*?)"
+        r"(?:\s+\(\d+\s*m?s\))?$")),
+    # cargo: "test tests::a_name ... FAILED"
+    _Format("cargo", re.compile(
+        r"^test\s+(?P<name>\S+)\s+\.\.\.\s+FAILED\s*$")),
+    # ctest's per-test line: "Test  #12: a name .....***Failed   1.2s"
+    _Format("ctest", re.compile(
+        r"^\s*Test\s+#\d+:\s*(?P<name>\S.*?)\s*\.{2,}\s*\*\*\*\S.*$")),
+    # run-tests.php lists a failed test as "A name [path/to/x.phpt]"
+    _Format("phpt", re.compile(
+        r"^(?:FAIL\s+)?(?P<name>.+?)\s+\[(?P<path>\S+?\.phpt)\]\s*$"),
+        path_group="path"),
+    # doctest: "src/file.cpp:123: ERROR: CHECK( x == y ) is NOT correct!"
+    _Format("doctest", re.compile(
+        r"^(?P<path>[^:\s]+):\d+:\s+"
+        r"(?:ERROR|FATAL ERROR|TEST_CASE_THROWN):"
+        r"\s*(?P<name>.*)$"),
+        path_group="path"),
+    # redis's Tcl helper: "[err] a test title"
+    _Format("redis", re.compile(
+        r"^\[err\][: \t]*(?P<name>\S.*)$")),
+)
+
+#: run-tests.php prints a line per test while it runs; only a failing one
+#: is a finding.
+_PHPT_NOT_FAILED = ("PASS", "SKIP", "XFAIL", "WARN", "UNABLE", "LEAKED",
+                    "EXTRA", "BROKEN")
+
+#: ctest's closing list: "The following tests FAILED:" then "  12 - a name
+#: (Failed)"; tests that never ran are listed the same way.
+_CTEST_SUMMARY = re.compile(r"^\s*The following tests \S.*:$")
+_CTEST_ENTRY = re.compile(
+    r"^\s*\d+\s+-\s+(?P<name>\S.*?)\s+\([^()\s]+\)\s*$")
+
+#: tester.tcl names what failed after this heading, names set off by blanks.
+_FAILURES_HEADING = "Failures on these tests:"
+
+#: A line that says an assertion failed, in the wording of the C assert
+#: ("prog: file.c:42: func: Assertion `x' failed.") and of the runners
+#: that print their own ("Assertion failed in test/x.c on line 42: ...").
+#: The whole line is the finding.
+_ASSERTION_RE = re.compile(r"\bAssertion\b.*\bfailed\b")
+
+_SKIP_DIRECTIVE_RE = re.compile(r"#\s*(?:SKIP|TODO)\b", re.IGNORECASE)
+
+#: A line that ends a test's own output: the next result, or a summary.
+_RESULT_LINE_RE = re.compile(
+    r"^\s*(?:not ok|ok\b|PASS:|FAIL:|ERROR:|XFAIL:|XPASS:|\[\s*(?:FAILED|"
+    r"TIMEOUT|RUN|OK|PASSED|==========|----------)\s*\]|test\s+\S+\s+\.\.\.|"
+    r"Test\s+(?:#\d+:|\d+(-|:))|\d+\s+-\s+|1\.\.\d+|# TOTAL:|"
+    r"The following tests |failures:|---- .* ----\s*$|"
+    r"make(?:\[\d+\])?: \*\*\*|Tests (?:passed|failed))")
+
+_MAX_DIAGNOSTICS = 40
+_EXCERPT_LINES = 12
+_EXCERPT_CHARS = 1500
+
+
+def _tidy(ln: str) -> str:
+    """One line of a test's output, as the test printed it."""
+    s = ln.rstrip()
+    # TAP carries a test's output as "# " comment lines; a bare "#" is
+    # its empty line
+    if s == "#":
+        return ""
+    if s.startswith("# "):
+        s = s[2:]
+    s = s.rstrip()
+    if len(s) > 200:
+        s = s[:200] + "..."
+    return s
+
+
+def _keep(kept: list[str], s: str) -> bool:
+    """Add ``s`` to the excerpt; False once the excerpt is full."""
+    kept.append(s)
+    return sum(len(k) + 1 for k in kept) <= _EXCERPT_CHARS \
+        and len(kept) < _EXCERPT_LINES
+
+
+def _excerpt(lines: list[str], start: int) -> str:
+    """The test's own output: the lines after its result line, up to the
+    next result or summary line."""
+    kept: list[str] = []
+    for ln in lines[start:start + _EXCERPT_LINES * 3]:
+        if _RESULT_LINE_RE.match(ln):
+            break
+        s = _tidy(ln)
+        if not s:
+            if kept:
+                break
+            continue
+        if not _keep(kept, s):
+            break
+    return "\n".join(kept)
+
+
+def _excerpt_before(lines: list[str], end: int) -> str:
+    """The lines a harness prints BEFORE its result line — gtest states
+    the failure as it happens and the verdict afterwards — back to the
+    previous result line."""
+    kept: list[str] = []
+    for ln in reversed(lines[max(0, end - _EXCERPT_LINES * 3):end]):
+        if _RESULT_LINE_RE.match(ln):
+            break
+        s = _tidy(ln)
+        if s:
+            kept.append(s)
+    kept.reverse()
+    out: list[str] = []
+    for s in kept:
+        if not _keep(out, s):
+            break
+    return "\n".join(out)
+
+
+def _cargo_stdout(lines: list[str], test: str) -> str:
+    """cargo repeats a failed test's output under its own heading:
+    "---- tests::a_name stdout ----"."""
+    head = f"---- {test} stdout ----"
+    for i, ln in enumerate(lines):
+        if ln.strip() == head:
+            return _excerpt(lines, i + 1)
+    return ""
+
+
+def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
+    """One root Diagnostic per failed test named in ``text`` (each test
+    once), in output order. A passing output yields nothing."""
+    lines = [_ANSI_RE.sub("", ln).rstrip() for ln in (text or "").splitlines()]
+    found: list[tuple[str, str, str | None]] = []   # name, excerpt, path
+    seen: set[str] = set()
+
+    def _add(name: str, excerpt: str, path: str | None) -> None:
+        name = name.strip()
+        if not name or name in seen:
+            return
+        seen.add(name)
+        found.append((name, excerpt, path))
+
+    in_failures = in_ctest_summary = False
+    last_result = -10 ** 6
+    for i, ln in enumerate(lines):
+        if ln.startswith(_FAILURES_HEADING):
+            in_failures, in_ctest_summary = True, False
+            for name in ln[len(_FAILURES_HEADING):].split():
+                _add(name, "", None)
+            continue
+        if _CTEST_SUMMARY.match(ln):
+            in_failures, in_ctest_summary = False, True
+            continue
+        if in_failures or in_ctest_summary:
+            if not ln.strip():
+                in_failures = in_ctest_summary = False
+                continue
+            if in_failures:
+                for name in ln.split():
+                    _add(name, "", None)
+            else:
+                m = _CTEST_ENTRY.match(ln)
+                if m:
+                    _add(m.group("name"), "", None)
+            continue
+        for fmt in _FORMATS:
+            m = fmt.line.match(ln)
+            if not m:
+                continue
+            directive = (m.groupdict().get("directive") or "")
+            if directive and _SKIP_DIRECTIVE_RE.search(directive):
+                last_result = i
+                break
+            name = m.group("name")
+            if (fmt.name == "phpt"
+                    and name.split(" ", 1)[0].upper() in _PHPT_NOT_FAILED):
+                break
+            if fmt.name == "gtest":
+                excerpt = _excerpt_before(lines, i)
+            elif fmt.name == "cargo":
+                excerpt = _cargo_stdout(lines, name)
+            else:
+                excerpt = _excerpt(lines, i + 1)
+            path = m.group(fmt.path_group) if fmt.path_group else None
+            _add(name, excerpt, path)
+            last_result = i
+            break
+        else:
+            # An assertion line is a finding of its own only when it is
+            # not the output of a result line just above it.
+            if (not ln.startswith("#")
+                    and i - last_result >= _EXCERPT_LINES * 3
+                    and _ASSERTION_RE.search(ln)):
+                _add(ln.strip(), _excerpt(lines, i + 1), None)
+
+    diags: list = []
+    for name, excerpt, path in found[:_MAX_DIAGNOSTICS]:
+        message = f"test failed: {name}"
+        if excerpt:
+            message += f"\n{excerpt}"
+        diags.append(Diagnostic(
+            tool="suite", message=message,
+            symbol=name[:120],
+            path=normalize_path(path, roots) if path else None,
+            failure_class="test_failed", role=ROLE_ROOT))
+    return diags
