@@ -105,6 +105,46 @@ def test_m_declines_dropped_parent_symbol():
     assert v["why"] == "symbol_in_merge_power:catalog_entries"
 
 
+#: gcc's spelling in C — the missing identifier, then the compiler's
+#: suggestion — and clang's.
+UNDECLARED_GCC_C = (
+    "src/loop.c:204:18: error: 'LOOP_FLAG_NEW' undeclared (first use in "
+    "this function); did you mean 'LOOP_FLAG_OLD'?")
+UNDECLARED_CLANG = "src/loop.c:204:18: error: use of undeclared identifier 'LOOP_FLAG_NEW'"
+
+
+def test_the_missing_identifier_is_parsed_in_its_other_spellings():
+    """The law asks whether the MISSING identifier is in the merge's
+    power. In these two spellings the only name the patterns used to
+    find was the compiler's suggestion, which is by the compiler's own
+    account a symbol that exists elsewhere."""
+    for diag in (UNDECLARED_GCC_C, UNDECLARED_CLANG):
+        syms = parse_blame_symbols([diag])["symbols"]
+        assert "LOOP_FLAG_NEW" in syms, diag
+    assert parse_blame_symbols([UNDECLARED_GCC_C])["symbols"] == {
+        "LOOP_FLAG_NEW", "LOOP_FLAG_OLD"}
+
+
+def test_a_parent_carries_the_missing_identifier_and_the_ladder_runs():
+    """A suggestion that is in no text must not send the screen to sleep
+    over the identifier a parent carries."""
+    for diag in (UNDECLARED_GCC_C, UNDECLARED_CLANG):
+        v = blame_screen_verdict(
+            [diag], ["src/internal.h"], ["int x;"],
+            ["enum { LOOP_FLAG_NEW = 1 };", "int b;"])
+        assert v["skip"] is False, diag
+        assert v["why"] == "symbol_in_merge_power:LOOP_FLAG_NEW"
+
+
+def test_the_screen_still_skips_when_the_missing_identifier_is_nowhere():
+    v = blame_screen_verdict(
+        [UNDECLARED_GCC_C], ["src/internal.h"], ["int x;"],
+        ["enum { LOOP_FLAG_OLD = 1 };", "int b;"])
+    assert v["skip"] is True or v["why"].startswith(
+        "symbol_in_merge_power:LOOP_FLAG_")
+    assert "LOOP_FLAG_NEW" in v["symbols"]
+
+
 def test_m_declines_authored_symbol():
     v = blame_screen_verdict(
         [SPECIMEN_0127], ["src/h.h"], ["auto catalog_entries = 1;"],

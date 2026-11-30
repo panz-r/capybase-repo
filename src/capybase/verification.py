@@ -9240,6 +9240,15 @@ _BLAME_MEMBER_FORM_RE = re.compile(
 _BLAME_SYMBOL_RES = (
     re.compile(_BLAME_QO + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC
                + r" was not declared"),
+    # The other two spellings of a missing identifier: gcc's in C ("'x'
+    # undeclared", not "was not declared") and clang's. Without them such
+    # a line's only parsed name could be the compiler's "did you mean"
+    # suggestion, and the absence law would be asked about the wrong
+    # symbol — a parent carried the missing one, and the screen skipped.
+    re.compile(_BLAME_QO + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC
+               + r" undeclared"),
+    re.compile(r"use of undeclared identifier " + _BLAME_QO
+               + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC),
     re.compile(r"no member named " + _BLAME_QO
                + r"([A-Za-z_][A-Za-z0-9_]*)" + _BLAME_QC),
     # TRIAL-R95-a: clang's member form (0204's live specimen) — the
