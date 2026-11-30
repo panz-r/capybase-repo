@@ -68,6 +68,7 @@ import argparse
 import json
 import os
 import re
+import resource as _res_ceiling
 import shutil
 import subprocess
 import sys
@@ -6252,9 +6253,12 @@ def _run_registered_tests(repo: Path, case: Case) -> "tuple[bool | None, str]":
     if not case.test_command:
         return None, ""
     try:
+        # lift_as_limit: the suite runs up to the hard limit the case child
+        # was given for it (its own ceiling, _SUITE_AS_LIMIT), not under the
+        # session's
         proc = _run_shell_tree(
             clamp_build_jobs(case.test_command), cwd=str(repo),
-            timeout=case.test_timeout or 1800)
+            timeout=case.test_timeout or 1800, lift_as_limit=True)
     except subprocess.TimeoutExpired as exc:
         return None, (_decode(exc.stdout) + _decode(exc.stderr))[-600:]
     except Exception as exc:  # noqa: BLE001 — a suite that could not run
@@ -7375,17 +7379,18 @@ def _stale_worktree_dirs() -> list[str]:
 _PER_CASE_ISOLATION = os.environ.get("CAPYBASE_CASE_ISOLATION", "1") != "0"
 
 
-def _parse_as_limit(raw, default: int) -> int:
-    """RR43-26 (RF-896): the tolerant size parser for
-    CAPYBASE_CASE_AS_LIMIT — plain bytes or a K/M/G/T suffix
-    (case-insensitive, optional B). The old bare ``int()`` CRASHED THE
-    IMPORT on ``16G``; garbage now reads the default with a printed
-    warning, never bricking the launch."""
+def _parse_as_limit(raw, default: int,
+                    knob: str = "CAPYBASE_CASE_AS_LIMIT") -> int:
+    """RR43-26 (RF-896): the tolerant size parser for the address-space
+    ceilings (CAPYBASE_CASE_AS_LIMIT, CAPYBASE_SUITE_AS_LIMIT) — plain
+    bytes or a K/M/G/T suffix (case-insensitive, optional B). The old bare
+    ``int()`` CRASHED THE IMPORT on ``16G``; garbage now reads the default
+    with a printed warning, never bricking the launch."""
     s = str(raw).strip().upper()
     m = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)B?", s)
     if not m:
         if str(raw).strip():
-            print(f"[CAPYBASE_CASE_AS_LIMIT={raw!r} unparseable — "
+            print(f"[{knob}={raw!r} unparseable — "
                   f"using the default ceiling] ", end=" ")
         return default
     mult = {"": 1, "K": 1024, "M": 1024 ** 2,
@@ -7396,6 +7401,25 @@ def _parse_as_limit(raw, default: int) -> int:
 _CASE_AS_LIMIT = _parse_as_limit(
     os.environ.get("CAPYBASE_CASE_AS_LIMIT", ""),
     16 * 1024 ** 3)
+
+#: The registered suite's address-space ceiling in a multi-case run. The case
+#: child runs the session under the ceiling above as RLIMIT_AS's soft limit;
+#: its hard limit is the suite's, and the suite's process raises its soft
+#: limit to the hard one before it runs (_run_registered_tests). The session's
+#: ceiling is sized for the session, and the suite inherited it for no reason
+#: but the order of the spawns — and a suite can map far more address space
+#: than it ever occupies. The duckdb unittest peaks at 280 GiB of address
+#: space with 2.6 GiB resident; under the session's ceiling every mapping
+#: past it failed ("failed to map segment from shared object"), so a suite
+#: that passes on its own read ERA_DEAD in a trial, and 64 GiB was still too
+#: little for it. The session and its builds keep the session's ceiling.
+#: Default 0: the suite has no ceiling of its own and runs as it does in a
+#: single-case run, where nothing isolates; what bounds a suite's memory is
+#: the memory limit the run itself is given. A size (K/M/G/T) bounds the
+#: suite at that; one under the session's ceiling is the session's ceiling.
+_SUITE_AS_LIMIT = _parse_as_limit(
+    os.environ.get("CAPYBASE_SUITE_AS_LIMIT", ""),
+    0, "CAPYBASE_SUITE_AS_LIMIT")
 
 
 def _case_ceiling_status() -> "tuple[bool, str]":
@@ -7422,6 +7446,30 @@ def _case_ceiling_status() -> "tuple[bool, str]":
     if hard != _res_ccs.RLIM_INFINITY and hard < _CASE_AS_LIMIT:
         return False, f"skipped:hard_as_limit={hard}"
     return True, ""
+
+
+def _apply_case_ceiling() -> None:
+    """In the case child, between fork and exec: RLIMIT_AS's soft limit
+    becomes the session's ceiling, its hard limit the suite's (as far as
+    the parent's own hard limit allows; none, by default). The suite
+    raises the soft limit to the hard one when it runs; nothing else does.
+    Only two syscalls through what is bound at import — nothing here
+    imports or locks. A refusal leaves the child uncapped, which the
+    parent's pre-check makes the rare unknown class (RR43-26's belt)."""
+    if _CASE_AS_LIMIT <= 0:
+        return
+    try:
+        parent_hard = _res_ceiling.getrlimit(_res_ceiling.RLIMIT_AS)[1]
+        if _SUITE_AS_LIMIT <= 0:
+            suite = _res_ceiling.RLIM_INFINITY       # the suite's own: none
+        else:
+            suite = max(_SUITE_AS_LIMIT, _CASE_AS_LIMIT)
+        if parent_hard != _res_ceiling.RLIM_INFINITY and (
+                suite == _res_ceiling.RLIM_INFINITY or suite > parent_hard):
+            suite = parent_hard                       # a hard limit cannot be raised
+        _res_ceiling.setrlimit(_res_ceiling.RLIMIT_AS, (_CASE_AS_LIMIT, suite))
+    except (OSError, ValueError):
+        pass
 
 
 def _child_argv_posture(argv: "list[str] | None" = None) -> list[str]:
@@ -7531,7 +7579,6 @@ def _run_case_isolated_child(
     a spawn failure — RR43-25: the synthetic rc=-9 must never read
     like a kernel OOM).
     """
-    import resource as _res_ic
     import subprocess as _sp_ic
     import sys as _sys_ic
     import tempfile as _tf_ic
@@ -7554,15 +7601,10 @@ def _run_case_isolated_child(
 
     def _ceiling():
         # RR43-26 belt: a preexec_fn exception kills the spawn with
-        # SubprocessError — swallow (the child runs uncapped; the
-        # parent's pre-check makes this the rare unknown class).
-        if _CASE_AS_LIMIT > 0:
-            try:
-                _res_ic.setrlimit(
-                    _res_ic.RLIMIT_AS,
-                    (_CASE_AS_LIMIT, _CASE_AS_LIMIT))
-            except (OSError, ValueError):
-                pass
+        # SubprocessError — the ceiling function swallows its own
+        # refusals (the child runs uncapped; the parent's pre-check
+        # makes this the rare unknown class).
+        _apply_case_ceiling()
 
     death = ""
     try:

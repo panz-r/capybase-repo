@@ -8098,6 +8098,7 @@ def _run_shell_tree(
     cwd: str,
     timeout: float,
     env: dict[str, str] | None = None,
+    lift_as_limit: bool = False,
 ) -> subprocess.CompletedProcess:
     """Run a shell build command, reaping the WHOLE process tree on timeout.
 
@@ -8109,6 +8110,12 @@ def _run_shell_tree(
     process group on timeout reaps every descendant at once. On timeout,
     raises ``subprocess.TimeoutExpired`` with the partial output attached,
     preserving ``subprocess.run``'s contract for existing callers.
+
+    ``lift_as_limit``: the child raises RLIMIT_AS's soft limit to its hard
+    limit before it runs — a registered suite under a case child's session
+    ceiling, which carries the suite's own ceiling (none, by default) as its
+    hard limit. Where the two limits are equal (no ceiling, a single-case
+    run) it changes nothing.
     """
     import os as _rst_os
     import signal
@@ -8120,11 +8127,22 @@ def _run_shell_tree(
     # forever (the exact mechanism the round walled at the four LSP
     # runners, one module over). Every subprocess this module spawns
     # reads from nowhere.
+    preexec = None
+    if lift_as_limit:
+        import resource as _rst_res
+        _get, _set, _RLIMIT_AS = (_rst_res.getrlimit, _rst_res.setrlimit,
+                                  _rst_res.RLIMIT_AS)
+
+        def preexec():  # between fork and exec: what is bound above, nothing else
+            soft, hard = _get(_RLIMIT_AS)
+            if soft != hard:
+                _set(_RLIMIT_AS, (hard, hard))
+
     proc = subprocess.Popen(
         cmd, shell=True, cwd=cwd, env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=False,
-        start_new_session=True,
+        start_new_session=True, preexec_fn=preexec,
     )
 
     try:
