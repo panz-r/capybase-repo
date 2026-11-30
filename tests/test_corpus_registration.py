@@ -9,8 +9,11 @@ been seen passing on a pristine tree of the family on this machine.
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +24,11 @@ import corpus._realworld_build as _B
 #: php-history: the PHPT suite minus PHP_SUITE_EXCLUDED, on the tree of
 #: php-src at merge 5ee2add76b44, 2026-11-25: 14,080 passed, 6,468 skipped,
 #: none failed, exit 0. (That merge's conflict was a version define alone,
-#: so it is not a case of the corpus.)
+#: so it is not a case of the corpus.) Serial since 2026-11-30, by the
+#: runner's own switch: php-history-0003 (PHP 8.5.11-dev, 21,905 tests)
+#: passed in 228 s and php-history-0150 (PHP 8.5.5-dev, 21,584 tests) in
+#: 248 s, one test process alive at a time; the first took 193 s while its
+#: workers ran on every core.
 #: jsonc-history: ctest on jsonc-history-0006, 22 tests, 2026-11-25. The
 #: trees of 2012 to 2016 build with autotools and run their own `make
 #: check`: four merges pass it (jsonc-history-0010, -0012, -0013 and -0016,
@@ -80,6 +87,12 @@ import corpus._realworld_build as _B
 #: commits was given it on the case's own tree (18 to 1077 s), and again
 #: where its suite holds a replication test: 22 pass, 23 of the 54 cases.
 #: The other 31 are in corpus/UNBUILDABLE.md.
+#: The Rust families' suites run serially since 2026-11-30, by the test
+#: binaries' own switch (--test-threads=1; cargo already ran one binary at
+#: a time). Seen passing with it: axum-history-0005 (128 s), clap-history-
+#: 0004 (311 s), sea-orm-history-0003 (203 s) and tokio-history-0007 (412 s),
+#: each in the session of the trial program; serde-history-0006 (61 s) on
+#: its own tree.
 ADMITTED = frozenset({
     "duckdb-history", "php-history", "jsonc-history", "fmt-history",
     "flask-history", "guzzle-history", "clap-history", "axum-history",
@@ -144,15 +157,76 @@ def test_php_suite_is_read_from_its_summary():
     assert _B.suite_verdict("php-history", 1, green) is False
 
 
-def test_php_suite_runs_one_test_at_a_time_under_a_memory_limit():
+def _fake_php_tree(tmp_path: Path, *, jobs_in_help: bool) -> Path:
+    """A tree whose runner records the arguments it was given. ``php``
+    takes its own options and runs the script; ``run-tests.php`` prints
+    its help on ``-h`` and otherwise one argument a line."""
+    tree = tmp_path / ("runner-with-jobs" if jobs_in_help else "runner-serial")
+    (tree / "sapi" / "cli").mkdir(parents=True)
+    php = tree / "sapi" / "cli" / "php"
+    php.write_text(
+        "#!/bin/sh\n"
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    -n) shift ;;\n"
+        "    -d) shift 2 ;;\n"
+        "    *) break ;;\n"
+        "  esac\n"
+        "done\n"
+        'exec sh "$@"\n')      # the first argument left is the script
+    php.chmod(0o755)
+    help_text = ["Synopsis:", "    php run-tests.php [options] [files]"]
+    if jobs_in_help:
+        help_text.append(
+            "    -j<workers> Run up to <workers> simultaneous testing"
+            " processes in parallel.")
+    help_text.append("    -l <file>   Read the testfiles to be executed from <file>.")
+    (tree / "run-tests.php").write_text(
+        "#!/bin/sh\n"
+        'for a in "$@"; do\n'
+        '  case "$a" in -h|--help)\n'
+        "    printf '%s\\n' " + " ".join(shlex.quote(x) for x in help_text) + "\n"
+        "    exit 0 ;;\n"
+        "  esac\n"
+        "done\n"
+        'printf \'%s\\n\' "$@"\n')
+    (tree / "run-tests.php").chmod(0o755)
+    return tree
+
+
+def _what_the_runner_got(tree: Path, cmd: str) -> list:
+    """The command run in the fake tree: what reached the runner."""
+    run = subprocess.run(["sh", "-c", cmd], cwd=tree, capture_output=True,
+                         text=True, timeout=60,
+                         env={k: v for k, v in os.environ.items()
+                              if k != "CAPYBASE_BUILD_JOBS"})
+    assert run.returncode == 0, run.stderr
+    return run.stdout.split("\n")
+
+
+def test_php_suite_runs_one_test_at_a_time_under_a_memory_limit(monkeypatch,
+                                                                tmp_path):
     """The machine the trials run on is loaded: one test at a time, and a
-    test keeps a memory limit unless it declares a larger one itself."""
-    cmd = _B.family_registration("php-history")["test"]
-    assert "-j" not in cmd
+    test keeps a memory limit unless it declares a larger one itself.
+
+    One test at a time is the runner's switch to pass, not its default:
+    since PHP 7.4 run-tests.php starts one worker per CPU. The switch is
+    passed where the runner's help lists an option that starts with -j
+    (the trees write it `-j<workers>`); a runner without a parallel mode
+    is left its own arguments."""
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
+    cmd = _B.clamp_build_jobs(_B.family_registration("php-history")["test"])
     assert "-d memory_limit=-1" not in cmd
     # the runner's log goes to a file; only its tail is printed, so the
     # summary is what the harness captures
     assert '> "$O" 2>&1' in cmd and 'tail -n 45 "$O"' in cmd
+    with_jobs = _what_the_runner_got(
+        _fake_php_tree(tmp_path, jobs_in_help=True), cmd)
+    without = _what_the_runner_got(
+        _fake_php_tree(tmp_path, jobs_in_help=False), cmd)
+    assert with_jobs[:3] == ["-n", "-q", "-j1"]
+    assert without[:2] == ["-n", "-q"]
+    assert not [a for a in without if a.startswith("-j")]
 
 
 def test_php_suite_names_every_test_it_leaves_out():
@@ -543,10 +617,15 @@ def test_cargo_suite_is_read_from_a_test_binary_s_summary():
 @pytest.mark.parametrize("family",
                          ["clap-history", "axum-history", "tokio-history",
                           "sea-orm-history"])
-def test_the_rust_suites_build_with_one_job(family):
+def test_the_rust_suites_run_serially(family):
     """The harness rewrites a ``-j`` a command carries and adds none; cargo
-    without one builds on every core."""
-    assert _B.family_registration(family)["test"] == "cargo test -j1 --workspace"
+    without one builds on every core. It runs one test binary at a time,
+    but a binary's tests take a thread a core unless the binary is told
+    otherwise: the arguments after the second ``--`` are the binaries'."""
+    cmd = _B.family_registration(family)["test"]
+    assert cmd == "cargo test -j1 --workspace -- --test-threads=1"
+    # the harness's clamp leaves the binaries' argument as it is
+    assert _B.clamp_build_jobs(cmd) == cmd
 
 
 def test_serde_suite_caps_the_lints_and_leaves_out_the_nightly_crate():
@@ -558,7 +637,8 @@ def test_serde_suite_caps_the_lints_and_leaves_out_the_nightly_crate():
     cmd = reg["test"]
     assert cmd.startswith("export RUSTFLAGS=--cap-lints=warn; ")
     assert 'test_suite/no_std/Cargo.toml' in cmd
-    assert cmd.endswith('cargo test -j1 --workspace ${N:+--exclude "$N"}')
+    assert cmd.endswith(
+        'cargo test -j1 --workspace ${N:+--exclude "$N"} -- --test-threads=1')
     assert _B.clamp_build_jobs(cmd) == cmd
     assert reg["test_ok"] == _B._CARGO_OK
     green = "test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured\n"

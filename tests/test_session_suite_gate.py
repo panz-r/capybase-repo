@@ -92,7 +92,7 @@ def test_a_case_without_a_registered_suite_configures_none(config_for):
 
 @pytest.mark.parametrize("language, path, command", [
     ("python", "src/a.py", "pytest -q"),
-    ("rust", "src/lib.rs", "cargo test -j1 --workspace"),
+    ("rust", "src/lib.rs", "cargo test -j1 --workspace -- --test-threads=1"),
     ("c++", "Zend/zend.h", "make test"),
 ])
 def test_every_language_gets_the_gate(config_for, language, path, command):

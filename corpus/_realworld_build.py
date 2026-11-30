@@ -281,7 +281,15 @@ def _php_suite_command() -> str:
     way. So the registered command runs one test at a time, tests on the
     runner's own default memory limit (128M; a test that needs more
     declares it), and the runner on 1G, which buffers one test's 128MB of
-    output. The whole run peaked at 2.1 GB and took 170 seconds.
+    output.
+
+    One test at a time is the runner's switch to pass, not its default:
+    since PHP 7.4 run-tests.php starts one worker per CPU unless it is
+    told otherwise, and the command below relied on a default it did not
+    have (about ten test processes ran at once). The switch is passed
+    where the runner's help lists an option that starts with ``-j``; an
+    older runner has no such line, no parallel mode, and runs serially by
+    itself.
 
     The runner's output is kept in a file and only its last lines are
     printed: the summary is then what the harness captures, whatever
@@ -297,7 +305,9 @@ def _php_suite_command() -> str:
     return (
         "L=$(mktemp) && O=$(mktemp) && find \"$PWD\" -name '*.phpt' " + without
         + ' > "$L"'
-        + ' && sapi/cli/php -n -d memory_limit=1G run-tests.php -n -q -l "$L"'
+        + " && J=\"\"; sapi/cli/php -n run-tests.php -h 2>&1"
+          " | grep -q '^[[:space:]]*-j' && J=-j1;"
+        + ' sapi/cli/php -n -d memory_limit=1G run-tests.php -n -q $J -l "$L"'
           ' -d open_basedir= -d output_buffering=0 > "$O" 2>&1;'
           ' rc=$?; tail -n 45 "$O"; rm -f "$L" "$O"; exit $rc')
 
@@ -532,8 +542,11 @@ def _libuv_suite_command() -> str:
 
 
 #: The Rust crates' suite. The harness rewrites a ``-j`` a command carries
-#: and adds none, and cargo without one builds on every core.
-_CARGO_SUITE = "cargo test -j1 --workspace"
+#: and adds none, and cargo without one builds on every core. Cargo runs
+#: one test binary at a time, but the tests of a binary run on a thread
+#: per core unless the binary is told otherwise: the arguments after the
+#: second ``--`` are the binaries' own, and they reach the doctests too.
+_CARGO_SUITE = "cargo test -j1 --workspace -- --test-threads=1"
 
 def _serde_suite_command() -> str:
     """serde's own suite over the workspace, with today's rustc kept to
@@ -556,7 +569,7 @@ def _serde_suite_command() -> str:
         "export RUSTFLAGS=--cap-lints=warn; "
         "N=$(sed -n 's/^name = \"\\(.*\\)\"/\\1/p' "
         "test_suite/no_std/Cargo.toml 2>/dev/null); "
-        "cargo test -j1 --workspace ${N:+--exclude \"$N\"}")
+        "cargo test -j1 --workspace ${N:+--exclude \"$N\"} -- --test-threads=1")
 
 
 def _nlohmann_suite_command() -> str:
