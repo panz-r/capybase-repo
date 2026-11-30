@@ -115,6 +115,7 @@ from capybase.verification import (  # noqa: E402
     _ccache_env,
     _run_shell_tree,
 )
+from capybase.worktree_content import worktree_content_sha  # noqa: E402
 
 TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
 
@@ -1279,6 +1280,11 @@ class CaseResult:
     # S29-163: the ran-None rows were undiagnosable — the test output
     # was pattern-checked and dropped. The tail rides the row.
     output_tests_detail: str = ""
+    # The session's own run of the registered suite (the gate's second
+    # stage): the outcome of its last gate — pass, fail, timeout or
+    # undecided — or empty when the session gated no content. Each run
+    # is in harness_builds under the site session_suite_gate.
+    session_suite: str = ""
     # Sprint-20 S20.2: toolchain-era preflight — both pristine sides AND
     # the oracle fail the real gate with identical compile-error
     # signatures (un-passable under this toolchain; the tokio-0109
@@ -3192,6 +3198,14 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
         cfg.tests.pre_continue = "true"
     cfg.tests.final = cfg.tests.pre_continue
     cfg.tests.required = False  # harness judges; don't double-gate
+    # The registered suite is the gate's second stage: the same command,
+    # success line and budget the scoring stage judges by. The session's
+    # verdict on the tree it leaves stands at scoring (see
+    # _session_suite_reuse_row); the suite is not run twice on one content.
+    cfg.tests.suite = (clamp_build_jobs(case.test_command)
+                       if case.test_command else None)
+    cfg.tests.suite_ok = case.test_ok or C_TEST_OK.get(case.dataset, "")
+    cfg.tests.suite_timeout_seconds = case.test_timeout or 1800
     # S29-380 (the pre-harvest trials): the FULL intended posture's
     # pass-throughs — the v1 witness snapshot (config-only knob, no
     # env path; the harness's own env-knob pattern) and the
@@ -5318,6 +5332,20 @@ def _lift_session_build_records(events) -> "tuple[list, list]":
             if p.get("worktree_diff_sha"):
                 _row["worktree_diff_sha"] = p["worktree_diff_sha"]
             rows.append(_row)
+        elif et == "suite_gate":
+            # the gate's second stage: the session's own run of the
+            # registered suite, on the content it judged (content_sha)
+            _row = {
+                "site": "session_suite_gate",
+                "duration_s": p.get("duration_s"),
+                "outcome": p.get("outcome"),
+                "content_sha": p.get("content_sha"),
+            }
+            if p.get("failing"):
+                _row["failing"] = list(p["failing"])[:12]
+            if p.get("reused"):
+                _row["reused"] = p["reused"]
+            rows.append(_row)
         elif et == "gate_infra_abstain" and p.get("signature"):
             if p["signature"] not in sigs:
                 sigs.append(p["signature"])
@@ -5979,6 +6007,51 @@ def _session_verified_reuse_row(harness_builds, sha: "str | None"):
             "outcome": "pass", "label": "scoring",
             "reused": f"session_verified_sha:{sha}",
             "worktree_diff_sha": sha}
+
+
+def _session_suite_reuse_row(
+        events, sha: "str | None") -> "tuple[bool | None, str] | None":
+    """The session's suite verdict on exactly this content.
+
+    The session's gate runs the registered suite on the tree it judges
+    (the gate's second stage; ``suite_gate`` in the journal). When the
+    tree the session left is that content — the same tree id, which
+    survives the continue that commits it — the verdict is already in:
+    a pass or a fail, it stands, and the suite is not run again on it. A
+    re-run here could only disagree through the suite's own
+    nondeterminism, and a failure flipped to a pass would read as a PASS
+    row for a commit the gate had refused (the verdict law passes any row
+    whose suite passed). Content the session never gated returns None:
+    the scoring stage runs the suite itself, as before.
+
+    Returns (verdict, the tail of the gate's output), else None.
+    """
+    if not sha:
+        return None
+    last = None
+    for e in events or []:
+        if getattr(e, "event_type", None) != "suite_gate":
+            continue
+        payload = getattr(e, "payload", None) or {}
+        if payload.get("content_sha") == sha:
+            last = payload
+    if last is None:
+        return None
+    outcome = last.get("outcome")
+    verdict = (True if outcome == "pass"
+               else False if outcome == "fail" else None)
+    return verdict, str(last.get("tail") or "")[-600:]
+
+
+def _last_suite_gate_outcome(events) -> str:
+    """The session's last suite gate: pass, fail, timeout or undecided;
+    empty when the session gated no content."""
+    last = ""
+    for e in events or []:
+        if getattr(e, "event_type", None) == "suite_gate":
+            last = str((getattr(e, "payload", None) or {}).get("outcome")
+                       or "")
+    return last
 
 
 def _touch_session_written(repo: Path, case: Case,
@@ -6755,6 +6828,9 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
             _tb.print_exc()
             res.escalated = True
             res.reason = f"orch raised: {type(exc).__name__}: {str(exc)[:100]}"
+        # The tree the session left, as the content identity its suite gate
+        # keys on — read here, before anything below is done to the tree.
+        _session_content_sha = worktree_content_sha(repo)
         # FR2a flight recorder: copy the per-case session artifacts out of the
         # temp repo. The session root contains the full §1 artifact list.
         res.session_id = getattr(orch, "session_id", "")
@@ -6845,6 +6921,7 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         # orchestrator journals them, the row carries them).
         _pc_rows, _infra_sigs = _lift_session_build_records(_session_events)
         _harness_builds.extend(_pc_rows)
+        res.session_suite = _last_suite_gate_outcome(_session_events)
         if _infra_sigs:
             res.gate_infra_abstain = True
             res.gate_infra_signatures = _infra_sigs
@@ -7028,15 +7105,29 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
         if (case.test_command and content
                 and res.build_state in ("pass", "none")
                 and not _contains_markers(content)):
-            try:
-                output_tests_result, _output_tests_detail = (
-                    _timed_harness_build(
-                        "output_tests", _run_registered_tests, repo, case))
-            except Exception:  # noqa: BLE001 — the row reads "no verdict"
-                output_tests_result = None
-            _harness_builds[-1]["outcome"] = (
-                "pass" if output_tests_result is True
-                else "fail" if output_tests_result is False else "na")
+            # The session gated this exact content with the same suite: its
+            # verdict stands (_session_suite_reuse_row). The suite runs here
+            # only on content the session never gated.
+            _suite_reuse = _session_suite_reuse_row(
+                _session_events, _session_content_sha)
+            if _suite_reuse is not None:
+                output_tests_result, _output_tests_detail = _suite_reuse
+                _harness_builds.append({
+                    "site": "output_tests", "duration_s": 0.0,
+                    "outcome": ("pass" if output_tests_result is True
+                                else "fail" if output_tests_result is False
+                                else "na"),
+                    "reused": f"session_suite_sha:{_session_content_sha}"})
+            else:
+                try:
+                    output_tests_result, _output_tests_detail = (
+                        _timed_harness_build(
+                            "output_tests", _run_registered_tests, repo, case))
+                except Exception:  # noqa: BLE001 — the row reads "no verdict"
+                    output_tests_result = None
+                _harness_builds[-1]["outcome"] = (
+                    "pass" if output_tests_result is True
+                    else "fail" if output_tests_result is False else "na")
         if (case.test_command and content
                 and not _contains_markers(content)
                 and (res.build_state == "fail"

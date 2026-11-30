@@ -139,10 +139,15 @@ every denominator).
 - The `--case` flag selects exact ids for targeted reruns;
   `--skip-existing` continues the trial that wrote `--out`, skipping the cases
   already in it.
-- **The session's build gate** gets 1800 seconds for the C and C++ families
-  (`CAPYBASE_BUILD_GATE_TIMEOUT` overrides it). A case's wall must hold its
-  builds and its registered suite — a tree whose build takes minutes needs
-  `--case-timeout 3600` or more.
+- **The session's gate is the build, then the registered suite.** The build
+  gets 1800 seconds for the C and C++ families
+  (`CAPYBASE_BUILD_GATE_TIMEOUT` overrides it); the suite gets its family's
+  registered budget. The suite runs once per content the session judges, so
+  a case the repair chains work on pays a suite run for each repaired
+  candidate. At scoring the session's verdict on the same content stands;
+  the suite runs there only on content the session never gated. A case's
+  wall must hold all of that — a tree with a long suite needs
+  `--case-timeout 7200` or more.
 - **A case is admitted only when its family's suite is registered**: a
   test-suite command and the success line that proves a green run of it, in
   `corpus/_realworld_build.py` (`C_TEST_COMMANDS`, `C_TEST_OK`), with the set
