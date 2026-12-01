@@ -103,3 +103,51 @@ def test_rr22_33_merge_file_runs_under_plumbing_env(monkeypatch):
     blocks = g3.merge_file_diff3(
         "a\nb\nc\n", "a\nX\nc\n", "a\nY\nc\n")
     assert blocks and blocks[0].ours == "X"
+
+
+def test_merge_file_and_is_available_set_stdin_devnull(monkeypatch):
+    import subprocess as sp
+    from capybase.adapters import git_diff3 as g3
+
+    seen = []
+
+    def fake_run(cmd, **kwargs):
+        seen.append((cmd, kwargs))
+
+        class _P:
+            returncode = 0
+            stdout = b""
+            stderr = b""
+        return _P()
+
+    monkeypatch.setattr(sp, "run", fake_run)
+    assert g3.is_available() is True
+    g3._run_merge_file("a\n", "b\n", "c\n", "myers")
+    assert len(seen) == 2
+    for _cmd, kw in seen:
+        assert kw.get("stdin") is sp.DEVNULL
+
+
+def test_empty_side_stage_sides_uses_shared_runner_for_carriers(monkeypatch):
+    """_empty_side_stage_sides delegates to adapters.git_diff3._run_merge_file
+    so non-UTF-8 carrier content yields diff3 blocks instead of failing the
+    write and degrading to an empty block list."""
+    from capybase.orchestrator import Orchestrator
+
+    base = "a\n/* caf\udcff */\nc\n"
+    cur = "a\n/* caf\udcff cur */\nc\n"
+    rep = "a\n/* caf\udcff rep */\nc\n"
+
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.step = 1
+    orch.git = object()
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": cur, "replayed": rep}, base),
+    )
+    res = orch._empty_side_stage_sides("a.c")
+    assert res is not None
+    _sides, _base, blocks = res
+    assert len(blocks) == 1
+    assert "\udcff" in blocks[0].base_text
+

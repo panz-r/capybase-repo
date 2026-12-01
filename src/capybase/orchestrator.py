@@ -2863,21 +2863,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 sides, base_text = staged
                 blocks = []
                 try:
-                    import subprocess as _sp, tempfile as _tf
+                    from capybase.adapters.git_diff3 import _run_merge_file
                     from capybase.adapters.parsers import parse_marker_blocks
-                    with _tf.TemporaryDirectory() as _td:
-                        td = Path(_td)
-                        for _n, _t in (("c", sides.get("current", "")),
-                                       ("b", base_text),
-                                       ("r", sides.get("replayed", ""))):
-                            (td / _n).write_bytes(
-                                (_t or "").encode("utf-8", "surrogateescape"))
-                        _proc = _sp.run(
-                            ["git", "merge-file", "-p", "--diff3",
-                             str(td / "c"), str(td / "b"), str(td / "r")],
-                            capture_output=True, text=True, timeout=30)
-                    if _proc.returncode > 0 and _proc.stdout:
-                        blocks = parse_marker_blocks(_proc.stdout)
+                    _res = _run_merge_file(
+                        base_text or "",
+                        sides.get("current", "") or "",
+                        sides.get("replayed", "") or "",
+                        "myers",
+                    )
+                    if _res is not None and _res[0] > 0 and _res[1]:
+                        blocks = parse_marker_blocks(_res[1])
                 except Exception:  # noqa: BLE001 - regions are advisory
                     blocks = []
                 memo[key] = (sides, base_text, blocks)

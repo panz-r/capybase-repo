@@ -110,7 +110,7 @@ def _run_merge_file(
                     "-L", labels[0], "-L", labels[1], "-L", labels[2],
                     str(ours_p), str(base_p), str(theirs_p),
                 ],
-                capture_output=True, timeout=30,
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
                 # RR22-33: the house law — every git invocation in this
                 # codebase runs under plumbing_env() (GIT_DIR and friends
                 # scrubbed). CALIBRATED: merge-file is repo-independent —
@@ -373,7 +373,7 @@ def is_available() -> bool:
     try:
         proc = subprocess.run(
             ["git", "--version"], capture_output=True, text=True,
-            timeout=5, env=plumbing_env(),
+            stdin=subprocess.DEVNULL, timeout=5, env=plumbing_env(),
         )
         return proc.returncode == 0
     except (FileNotFoundError, subprocess.TimeoutExpired):
