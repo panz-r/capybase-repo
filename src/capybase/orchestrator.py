@@ -936,10 +936,10 @@ def _takeover_union_bar_flag(orch, path, side, original, buffer,
     hatch bar's precedent) of the conflict union FLAGS the step: the
     write stands (compile-clean is still the best shippable state),
     the escalation is the honesty, not a revert. The registration
-    named the F1 takeover path alone; the bar has since ridden three
+    named the F1 takeover path alone; the bar has since ridden four
     further one-sided landings (R71-IC1's phase2 union_share arm, the
-    side-collapse accept arm, R94-d's wsr landing). The S28-149 drift
-    rescue's landing remains out of scope."""
+    side-collapse accept arm, R94-d's wsr landing, and the S28-149 drift
+    rescue landing)."""
     if not getattr(getattr(orch.config, "features", None),
                    "takeover_union_bar", False):
         return
@@ -12222,7 +12222,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             if self._wall_active_now() >= wall_deadline:
                 self.journal.emit(
                     "context_merge_declined",
-                    {"path": path, "reason": "wall deadline exhausted"})
+                    {"path": path, "reason": "wall deadline exhausted"},
+                    step_index=self.step, path=path)
                 return None
         self.journal.emit(
             "pipeline_mechanism",
@@ -12236,7 +12237,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                                  and sides.get("replayed", "").strip()):
                 self.journal.emit(
                     "context_merge_declined",
-                    {"path": path, "reason": "sides unavailable"})
+                    {"path": path, "reason": "sides unavailable"},
+                    step_index=self.step, path=path)
                 return None
             failures = (
                 file_validation.hard_failures
@@ -12318,7 +12320,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     "context_merge_declined",
                     {"path": path,
                      "reason": "empty, unparseable, or marker-bearing "
-                               "response"})
+                               "response"},
+                    step_index=self.step, path=path)
                 return None
             fl = []
             for f in (failures or [])[:10]:
@@ -12343,7 +12346,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     "context_merge_declined",
                     {"path": path,
                      "reason": "malformed region ids",
-                     "ids": sorted(set(by_id))[:6]})
+                     "ids": sorted(set(by_id))[:6]},
+                    step_index=self.step, path=path)
                 return None
             merged = self.merge_context_builder.apply_replacements(
                 buffer or "", _regions_idx, by_id)
@@ -12351,7 +12355,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path,
-                     "reason": "empty spliced merge"})
+                     "reason": "empty spliced merge"},
+                    step_index=self.step, path=path)
                 return None
             # RR-N-03: a NO-OP merge is never a landing. The floored
             # seam passes the gutted takeover buffer here as the merge
@@ -12367,7 +12372,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     "context_merge_declined",
                     {"path": path,
                      "reason": "no-op merge — the model returned the "
-                               "buffer unchanged"})
+                               "buffer unchanged"},
+                    step_index=self.step, path=path)
                 return None
             check = self.verification.verify_file(
                 path, language,
@@ -12380,7 +12386,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     {"path": path, "reason": "build failed",
                      "hard_failures": [
                          str(f.message)[:120]
-                         for f in check.hard_failures[:3]]})
+                         for f in check.hard_failures[:3]]},
+                    step_index=self.step, path=path)
                 return None
             unit = units[0].model_copy(update={
                 "unit_id": f"{path}:context_merge",
@@ -12411,7 +12418,8 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception as exc:  # noqa: BLE001 — the leg never breaks escalation
             self.journal.emit(
                 "context_merge_declined",
-                {"path": path, "reason": f"error: {exc}"[:160]})
+                {"path": path, "reason": f"error: {exc}"[:160]},
+                step_index=self.step, path=path)
             return None
 
     def _post_stop_spend_gate(self, path: str) -> tuple[bool, dict]:
@@ -12636,9 +12644,6 @@ attach_brief_advisory(prompt, _brief, _budget)
         # step, but across steps the history advances (a future commit becomes
         # the current one), so we reset between steps.
         self._clear_history_caches()
-        # Per-step seeded-file set (convergence seeds): only paths seeded in
-        # THIS step skip Phase 2.
-        self._step_seeded_files = set()
         # S28-85: the signature-injection decline memo is per-STEP, not
         # per-rebase — a declined (identifier, declaration) pair is a fact
         # about ONE step's buffer and sides; the same path conflicting at a
@@ -13404,8 +13409,6 @@ attach_brief_advisory(prompt, _brief, _budget)
 
         # ---- Phase 2: per-file Phase-B validation + CEGIS repair + stage ----
         for path, units in result.units_by_path.items():
-            if path in getattr(self, "_step_seeded_files", set()):
-                continue  # convergence seed: already validated, written, staged
             accepted = accepted_by_path[path]
             original = originals[path]
             language = units[0].language
@@ -16693,7 +16696,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         if not step_scoped:
             channels.insert(0, getattr(self, "_units_by_path", None) or {})
         for _src in channels:
-            for _p in (_src if isinstance(_src, dict) else _src):
+            for _p in _src:
                 if _p not in merged:
                     merged.append(_p)
         return merged
@@ -23875,6 +23878,17 @@ attach_brief_advisory(prompt, _brief, _window)
                                 decision="accept", reason=outcome.reason)
                         except Exception:  # noqa: BLE001 — recording best-effort
                             pass
+                        try:
+                            self.journal.emit(
+                                "candidate_accepted",
+                                {"candidate_id": _rc.candidate_id,
+                                 "via": "exhaustion_rescue",
+                                 "provenance": getattr(
+                                     _rc, "provenance", "") or ""},
+                                step_index=self.step, path=unit.path,
+                                unit_id=unit.unit_id)
+                        except Exception:  # noqa: BLE001 — journaling best-effort
+                            pass
                     else:
                         try:
                             self._record_resolution_attempt(
@@ -23928,6 +23942,7 @@ attach_brief_advisory(prompt, _brief, _window)
         )
         self._record_resolution_attempt(
             outcome, mechanism="llm",
+            candidate=cand, validation=validation,
             decision="accept", reason=outcome.reason,
         )
         self.journal.emit(
@@ -25185,6 +25200,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 _rc_br = cand.model_copy(
                                     update={"resolved_text": _rt_br})
                                 _rv_br = self.verification.verify(unit, _rc_br)
+                                self._journal_validation(unit, _rc_br, _rv_br)
                                 # RR29-41: the strictness consult — a
                                 # decline leaves the unstripped candidate
                                 # to the normal retry/risk flow
@@ -31367,11 +31383,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 paths = sorted(set(merged) | set(diag_paths))
                 import subprocess
 
-                head_tree = self.git.head_oid()
                 proc = subprocess.run(
                     ["git", "-C", str(self.git.repo), "rev-parse",
                      "HEAD^{tree}"], capture_output=True, text=True,
-                    timeout=30)
+                    stdin=subprocess.DEVNULL, timeout=30)
                 tree_oid = proc.stdout.strip() if proc.returncode == 0 \
                     else None
                 cand_texts = {}
