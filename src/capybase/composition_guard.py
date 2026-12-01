@@ -117,33 +117,52 @@ def _added_words(base: str, text: str) -> "Counter[str]":
     return Counter(_WORD_RE.findall(text)) - Counter(_WORD_RE.findall(base))
 
 
+def _unit_base_text(u) -> str | None:
+    """The unit's own-scope base text for word-addition accounting.
+
+    Marker-block units carry the whole stage-1 file in ``u.base.text``
+    for context while parking the hunk's own base in ``marker_base_text``
+    or ``structural_metadata['diff3_refined']['base']``. Subtracting the
+    whole-file base from a hunk hides any added line whose words already
+    appear elsewhere in the file. Prefer ``marker_base_text``, then
+    ``diff3_refined['base']``; for a whole-file unit (``marker_span is
+    None``) use ``u.base.text``; for a marker unit with neither hunk base,
+    decline (``None``) when ``u.base`` carries a whole-file blob.
+    """
+    mb = getattr(u, "marker_base_text", "") or ""
+    if mb:
+        return mb
+    meta = getattr(u, "structural_metadata", None) or {}
+    refined = meta.get("diff3_refined")
+    if isinstance(refined, dict) and refined.get("base") is not None:
+        return str(refined["base"])
+    base_side = getattr(u, "base", None)
+    base_text = getattr(base_side, "text", None) or ""
+    if getattr(u, "marker_span", None) is None:
+        return base_text
+    if getattr(base_side, "blob_oid", None):
+        return None
+    cur_text = str(getattr(getattr(u, "current", None), "text", None) or "")
+    rep_text = str(getattr(getattr(u, "replayed", None), "text", None) or "")
+    from capybase.obligations import _base_far_exceeds_sides
+    if _base_far_exceeds_sides(base_text, cur_text, rep_text):
+        return None
+    return base_text
+
+
 def _side_keep_ratios(buffer: str, accepted) -> tuple[float, float] | None:
     """(current_keep, replayed_keep): of the words each side ADDED to
     its unit's base, the share the buffer carries. None when a side
-    added nothing (nothing to judge).
-
-    What a composition owes a side is that side's own additions. A line
-    of the side's hunk that the buffer does not hold verbatim is no drop
-    when the other side changed that line, nor when the buffer carries
-    this side's edit inside a line composed of both (the target adding a
-    qualifier, the series changing a type, on one signature line).
-    Whole-line membership read both as losses: on one- and two-line
-    units a within-line merge kept a third of each side, and the
-    wholesale side replaced the composition (jsonc-history-0010 and
-    -0011: each unit's composition was the human's own line).
-
-    The words of a unit are counted where the buffer holds the unit's
-    resolution: in that text, so that an identifier repeated elsewhere in
-    the file is not carried on the strength of its other occurrences. A
-    buffer that no longer holds a unit's resolution was changed after the
-    composition and shows no place for the unit; its words are counted
-    in the whole buffer, which is the lenient reading.
+    added nothing or a marker unit lacks a hunk-scoped base (nothing to
+    judge).
     """
     buffer_words = Counter(_WORD_RE.findall(buffer))
     added: dict[str, "Counter[str]"] = {"current": Counter(), "replayed": Counter()}
     kept: dict[str, int] = {"current": 0, "replayed": 0}
     for u, c in accepted:
-        base_text = getattr(getattr(u, "base", None), "text", None) or ""
+        base_text = _unit_base_text(u)
+        if base_text is None:
+            return None
         resolved = str(getattr(c, "resolved_text", "") or "")
         where = (Counter(_WORD_RE.findall(resolved))
                  if resolved and resolved in buffer else buffer_words)

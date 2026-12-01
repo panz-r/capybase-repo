@@ -202,3 +202,58 @@ def test_the_write_seat_lands_the_merge_of_both_sides(tmp_path):
     assert "file_written" in kinds
     assert target.read_text() == buffer
     assert _BOTH_0 in target.read_text() and _BOTH_1 in target.read_text()
+
+
+def test_marker_unit_uses_hunk_base_not_whole_stage1_blob():
+    """Real extracted marker units store the whole stage-1 file in u.base.text
+    and the hunk base in marker_base_text (or diff3_refined['base']). Using
+    u.base.text hides additions made of words that appear elsewhere in the
+    file (like 'int err = 0;')."""
+    whole_base = (
+        "int helper(void) { int err = 0; int rc = 0; return err + rc; }\n" * 10
+        + "void compute(void);\n"
+    )
+    hunk_base = "void compute(void);\n"
+    cur_hunk = "void compute(void);\nint err = 0;\n"
+    rep_hunk = "void compute(void);\nint rc = 0;\n"
+
+    u_marker = ConflictUnit(
+        session_id="s", step_index=1, path=_PATH, language="c",
+        unit_id=f"{_PATH}:1:0", marker_span=(10, 16),
+        marker_base_text=hunk_base,
+        base=ConflictSide(label="BASE", text=whole_base, blob_oid="a" * 40),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur_hunk),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep_hunk),
+        original_worktree_text=whole_base,
+    )
+    # Lossy buffer drops BOTH sides' added lines (keeps only base line)
+    lossy = _accepted([u_marker], [hunk_base])
+    ratios = _side_keep_ratios(hunk_base, lossy)
+    assert ratios is not None
+    assert ratios == (0.0, 0.0)
+
+    # Same via diff3_refined['base'] when marker_base_text is absent
+    u_refined = ConflictUnit(
+        session_id="s", step_index=1, path=_PATH, language="c",
+        unit_id=f"{_PATH}:1:1", marker_span=(10, 16),
+        marker_base_text="",
+        base=ConflictSide(label="BASE", text=whole_base, blob_oid="a" * 40),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur_hunk),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep_hunk),
+        original_worktree_text=whole_base,
+        structural_metadata={"diff3_refined": {"base": hunk_base}},
+    )
+    assert _side_keep_ratios(hunk_base, _accepted([u_refined], [hunk_base])) == (0.0, 0.0)
+
+    # Neither marker_base_text nor diff3_refined with a whole-file base -> decline
+    u_no_hunk_base = ConflictUnit(
+        session_id="s", step_index=1, path=_PATH, language="c",
+        unit_id=f"{_PATH}:1:2", marker_span=(10, 16),
+        marker_base_text="",
+        base=ConflictSide(label="BASE", text=whole_base, blob_oid="a" * 40),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur_hunk),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep_hunk),
+        original_worktree_text=whole_base,
+    )
+    assert _side_keep_ratios(hunk_base, _accepted([u_no_hunk_base], [hunk_base])) is None
+
