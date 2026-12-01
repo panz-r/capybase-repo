@@ -12720,6 +12720,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         # ---- Phase 1: resolve + write all files (no staging, no cargo) ----
         import time as _p1time
         _file_wall_budget = self.config.policy.max_wall_time_per_file_seconds
+        _p1_active_by_path: dict[str, float] = {}
         for path, units in result.units_by_path.items():
             # File-level wall deadline: computed at the START of each file's
             # processing (Phase 1 + Phase 2 combined). Bounds total resolution
@@ -12733,8 +12734,9 @@ attach_brief_advisory(prompt, _brief, _budget)
             # resolver's own active time was ~50s). The check sites
             # read _wall_active_now(); build_probe durations deposit
             # through the journal subscriber wired below (once).
+            _p1_file_start = _p1time.monotonic()
             _file_wall_deadline = (
-                _p1time.monotonic() + _file_wall_budget
+                _p1_file_start + _file_wall_budget
                 if _file_wall_budget > 0 else None
             )
             self._file_wall_build_seconds = 0.0
@@ -13360,6 +13362,8 @@ attach_brief_advisory(prompt, _brief, _budget)
             # sibling files' cargo checks in Phase 2 see a marker-free crate.
             # An accepted whole-file deletion removes the worktree file instead.
             self._write_worktree_only(path, buffer, accepted=accepted)
+            _p1_active_by_path[path] = max(
+                0.0, self._wall_active_now() - _p1_file_start)
 
         # ---- Phase 2: per-file Phase-B validation + CEGIS repair + stage ----
         for path, units in result.units_by_path.items():
@@ -13368,6 +13372,17 @@ attach_brief_advisory(prompt, _brief, _budget)
             accepted = accepted_by_path[path]
             original = originals[path]
             language = units[0].language
+            # Re-anchor the per-file active wall deadline and build-time
+            # meter for THIS file's Phase 2 using only this file's own
+            # Phase-1 active elapsed time (never another file's deadline
+            # or build seconds).
+            _p2_rem = max(
+                0.0, _file_wall_budget - _p1_active_by_path.get(path, 0.0))
+            _file_wall_deadline = (
+                _p1time.monotonic() + _p2_rem
+                if _file_wall_budget > 0 else None
+            )
+            self._file_wall_build_seconds = 0.0
             # Refresh the unit-count-aware budget for THIS file (Phase 2 has its
             # own per-file loop, so self._file_max_retries from Phase 1's last
             # file would be stale here). RR-N-31: the SAME knee law as Phase 1

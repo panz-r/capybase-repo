@@ -123,3 +123,17 @@ def test_r97a_source_every_wall_comparison_reads_the_active_clock():
             / "test_execution.py").read_text(encoding="utf-8")
     assert "def _wall_active_now" in msrc
     assert "def _wall_deposit_event" in msrc
+
+
+def test_phase2_reanchors_file_wall_deadline_and_build_meter_per_file():
+    """Phase 2 must re-anchor _file_wall_deadline and reset
+    _file_wall_build_seconds at each file's loop head using only that
+    file's own Phase-1 active elapsed time (not the last Phase-1 file's
+    deadline or build seconds)."""
+    src = _SRC.read_text(encoding="utf-8")
+    p2_head = src.index("# ---- Phase 2: per-file Phase-B validation")
+    p2_body = src[p2_head:p2_head + 1500]
+    assert "_p1_active_by_path.get(path, 0.0)" in p2_body
+    assert "_file_wall_deadline = (" in p2_body
+    assert "self._file_wall_build_seconds = 0.0" in p2_body
+
