@@ -30773,14 +30773,16 @@ attach_brief_advisory(prompt, _brief, _window)
                       ["gcc", "-dumpfullversion"],
                       ["python3", "--version"]):
             try:
-                proc = subprocess.run(probe, capture_output=True, text=True,
-                                      timeout=10)
+                proc = subprocess.run(
+                    probe, capture_output=True, text=True,
+                    stdin=subprocess.DEVNULL, timeout=10)
                 if proc.returncode == 0 and proc.stdout.strip():
                     parts.append(proc.stdout.strip().splitlines()[0])
             except Exception:  # noqa: BLE001 — best-effort
                 continue
         fp = " | ".join(parts)
-        self._causal_toolchain_fp = fp
+        if fp:
+            self._causal_toolchain_fp = fp
         return fp
 
     def _causal_tool_for(self, cmd: str) -> str:
@@ -30857,16 +30859,17 @@ attach_brief_advisory(prompt, _brief, _window)
             proc = subprocess.run(
                 ["git", "-C", str(self.git.repo), "ls-files", "-z"],
                 capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
-            files = (
-                {ln.replace("\\", "/")
-                 for ln in (proc.stdout or b"").decode(
-                     "utf-8", "surrogateescape").split("\0") if ln}
-                if proc.returncode == 0 else set()
-            )
+            if proc.returncode == 0:
+                files = {
+                    ln.replace("\\", "/")
+                    for ln in (proc.stdout or b"").decode(
+                        "utf-8", "surrogateescape").split("\0") if ln
+                }
+                self._tracked_files = files
+                return files
         except Exception:  # noqa: BLE001 — the intake must not crash
-            files = set()
-        self._tracked_files = files
-        return files
+            pass
+        return set()
 
     def _compile_commands_index(self) -> dict[str, str]:
         """P52's index: canonical repo-relative source paths from
@@ -30903,7 +30906,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     index[posixpath.normpath(rel)] = \
                         posixpath.normpath(rel)
         except Exception:  # noqa: BLE001 — best-effort
-            index = {}
+            return {}
         self._cc_path_index = index
         return index
 
