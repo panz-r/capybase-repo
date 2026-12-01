@@ -164,3 +164,78 @@ def test_declined_side_probe_diagnostics_do_not_skip_pre_llm_cascade(tmp_path):
     assert seen["oversized_guard"] == 1
     assert seen["llm_failures"][0] == ["a.c:1: error: side probe diag"]
 
+
+def test_sibling_publication_keeps_deletions_and_covers_ordered_splice(tmp_path):
+    """_publish_sibling_resolutions must include siblings accepted as
+    deletions (resolved_text == '') and stay active across _try_ordered_splice
+    in _resolve_unit_loop, clearing only in its finally block."""
+    from capybase.conflict_model import CandidateResolution
+    from capybase.unit_outcomes import UnitOutcome
+
+    repo = _init_repo(tmp_path)
+    cfg = Config()
+    cfg.model.model = "fake"
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+    orch.step = 1
+
+    u0 = ConflictUnit(
+        session_id=orch.session_id,
+        step_index=1,
+        path="a.c",
+        language="c",
+        conflict_type="UU",
+        unit_id="a.c:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int old;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int old;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+        original_worktree_text="int old;\n",
+        marker_span=(0, 3),
+    )
+    u1 = ConflictUnit(
+        session_id=orch.session_id,
+        step_index=1,
+        path="a.c",
+        language="c",
+        conflict_type="UU",
+        unit_id="a.c:1:1",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int x = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int x = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int x = 3;\n"),
+        original_worktree_text="int x = 2;\n",
+        marker_span=(5, 8),
+    )
+    deleted_cand = CandidateResolution(
+        candidate_id="c0",
+        unit_id=u0.unit_id,
+        model_name="structural",
+        prompt_version="v1",
+        resolved_text="",
+        provenance="delete_side",
+    )
+    orch._step_accepted_by_path = {"a.c": [(u0, deleted_cand)]}
+
+    # Verify deletion sibling "" is published directly
+    orch._publish_sibling_resolutions(u1)
+    assert orch._ccs_syntax_validator._sibling_resolutions == {
+        "path": "a.c",
+        "spans": {(0, 3): ""},
+    }
+    orch._publish_sibling_resolutions(None)
+    assert orch._ccs_syntax_validator._sibling_resolutions is None
+
+    # Verify sibling publication stays live across real _resolve_unit_core into _try_ordered_splice
+    seen_during_splice = []
+    orch._resolve_unit_core_inner = lambda u, **kw: UnitOutcome(unit=u, escalated=True)
+
+    def spy_ordered_splice(u):
+        seen_during_splice.append(orch._ccs_syntax_validator._sibling_resolutions)
+        return None
+
+    orch._try_ordered_splice = spy_ordered_splice
+    orch._resolve_unit_loop(u1)
+    assert seen_during_splice == [{"path": "a.c", "spans": {(0, 3): ""}}]
+    assert orch._ccs_syntax_validator._sibling_resolutions is None
+
+

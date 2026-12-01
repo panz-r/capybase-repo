@@ -22765,24 +22765,28 @@ attach_brief_advisory(prompt, _brief, _window)
         case escalated. The restored candidate keeps its
         flagged_by_preservation_heuristic tag for the file-level guard.
         """
-        outcome = self._resolve_unit_core(
-            unit, seed_failures=seed_failures,
-            seed_candidate=seed_candidate,
-            wall_deadline=wall_deadline, max_retries=max_retries,
-        )
-        # S28-139 ordered-splice RESCUE (post-failure placement is evidence-
-        # based, s139 A/B): when the full LLM loop ended WITHOUT an accepted
-        # candidate and the conflict is an additive shape in SBCR's ambiguity
-        # band, the model's ordering over verbatim blocks is a cheap second
-        # chance before escalation. Generation keeps priority where it
-        # succeeds (libuv-0089: its 0.92 generation beat a validated 0.65
-        # splice when the stage ran pre-LLM); the splice converts the
-        # generation-failure class (libuv-0056 0.42→0.85, duckdb-0046
-        # 0.85→0.92 in the same A/B).
-        if outcome.accepted is None:
-            rescue = self._try_ordered_splice(unit)
-            if rescue is not None and rescue.accepted is not None:
-                return rescue
+        # S30-188: publish the SAME path's already-accepted units to the
+        # ccs validator across BOTH _resolve_unit_core and the post-loop
+        # ordered-splice rescue so every stage-2 verify judges against the
+        # accepted composition (including accepted deletions as "").
+        self._publish_sibling_resolutions(unit)
+        try:
+            outcome = self._resolve_unit_core(
+                unit, seed_failures=seed_failures,
+                seed_candidate=seed_candidate,
+                wall_deadline=wall_deadline, max_retries=max_retries,
+            )
+            # S28-139 ordered-splice RESCUE (post-failure placement is evidence-
+            # based, s139 A/B): when the full LLM loop ended WITHOUT an accepted
+            # candidate and the conflict is an additive shape in SBCR's ambiguity
+            # band, the model's ordering over verbatim blocks is a cheap second
+            # chance before escalation.
+            if outcome.accepted is None:
+                rescue = self._try_ordered_splice(unit)
+                if rescue is not None and rescue.accepted is not None:
+                    return rescue
+        finally:
+            self._publish_sibling_resolutions(None)
         if outcome.accepted is not None:
             self._maybe_journal_mutual_wholesale(unit, outcome.accepted)
             return outcome
@@ -23813,89 +23817,67 @@ attach_brief_advisory(prompt, _brief, _window)
         # loop that exited without recording must not leak
         # into this unit's window)
         self._llm_attempt_baseline = None
-        # S30-188: publish the SAME path's already-accepted units to the
-        # ccs validator so stage-2 judges this candidate against the
-        # accepted composition — not the manufactured-starvation world
-        # (siblings at their current side, S30-187: duckdb-0137's unit-1
-        # candidates were rejected at a FIXED-CONTEXT line whose
-        # declaration lives in unit 0's replayed side). Un-resolved
-        # siblings stay at the current-side floor; cleared in the finally
-        # so no state leaks into the next unit's verification.
-        self._publish_sibling_resolutions(unit)
-        try:
-            outcome = self._resolve_unit_core_inner(
-                unit, seed_failures=seed_failures,
-                seed_candidate=seed_candidate,
-                wall_deadline=wall_deadline, max_retries=max_retries)
-            # S30-SEATS ROUND 2: the EXHAUSTION RESCUE — one ranking
-            # question over the unit's hard-validated registry when the
-            # unit escalates anyway (the polars run-1 shape: a clean
-            # candidate died in the registry while broken content
-            # ground the budget). Every fail-open shape keeps today's
-            # escalated outcome byte-identically; the chosen record's
-            # OWN passing validation rides with the accept; the
-            # file-level gates still judge the composed buffer.
-            if (getattr(outcome, "accepted", None) is None
-                    and getattr(outcome, "escalated", False)):
-                if not (getattr(self, "_unit_validated_registry",
-                                None) or []):
-                    # FU-SEATS-TRIAL (the census gap): the rescue's
-                    # empty-registry decline was SILENT — journal it
-                    # like every other seat idle shape (flag-off stays
-                    # inert; only a flag-on run censuses).
-                    try:
-                        self._seat_a_skip_journal(
-                            unit, "exhaustion",
-                            "kept_default_no_candidates")
-                    except Exception:  # noqa: BLE001
-                        pass
-                else:
-                    try:
-                        _last = (outcome.attempts[-1]
-                                 if getattr(outcome, "attempts", None)
-                                 else None)
-                        _rescue = self._exhaustion_rescue_select(
-                            unit, _last)
-                    except Exception:  # noqa: BLE001 — the seat never
-                        _rescue = None        # breaks the escalation
-                    if _rescue is not None:
-                        _rc, _rv = _rescue
-                        # RR56-04: the exhaustion rescue accepted the
-                        # Seat A ranking winner unconditionally — the
-                        # cap-boundary caller (its own sibling seat)
-                        # gates the same ranking on the strictness
-                        # policy, and CI/unattended runs must not ship
-                        # a ranked candidate that dropped obligations.
-                        if not self._strictness_blocks_pre_llm(
-                                unit, _rc, _rv, "exhaustion_rescue"):
-                            outcome.accepted = _rc
-                            outcome.validation = _rv
-                            outcome.escalated = False
-                            outcome.reason = (
-                                "exhaustion rescue: ranking-selected validated "
-                                "candidate (s30 seat A)")
-                            try:
-                                self._record_resolution_attempt(
-                                    outcome,
-                                    mechanism=(getattr(_rc, "provenance", "")
-                                               or "plain_llm"),
-                                    candidate=_rc, validation=_rv,
-                                    decision="accept", reason=outcome.reason)
-                            except Exception:  # noqa: BLE001 — recording best-effort
-                                pass
-                        else:
-                            try:
-                                self._record_resolution_attempt(
-                                    outcome,
-                                    mechanism="exhaustion_rescue",
-                                    candidate=_rc, validation=_rv,
-                                    decision="skip",
-                                    reason="strictness declined")
-                            except Exception:  # noqa: BLE001
-                                pass
-            return outcome
-        finally:
-            self._publish_sibling_resolutions(None)
+        outcome = self._resolve_unit_core_inner(
+            unit, seed_failures=seed_failures,
+            seed_candidate=seed_candidate,
+            wall_deadline=wall_deadline, max_retries=max_retries)
+        # S30-SEATS ROUND 2: the EXHAUSTION RESCUE — one ranking
+        # question over the unit's hard-validated registry when the
+        # unit escalates anyway (the polars run-1 shape: a clean
+        # candidate died in the registry while broken content
+        # ground the budget). Every fail-open shape keeps today's
+        # escalated outcome byte-identically; the chosen record's
+        # OWN passing validation rides with the accept; the
+        # file-level gates still judge the composed buffer.
+        if (getattr(outcome, "accepted", None) is None
+                and getattr(outcome, "escalated", False)):
+            if not (getattr(self, "_unit_validated_registry",
+                            None) or []):
+                try:
+                    self._seat_a_skip_journal(
+                        unit, "exhaustion",
+                        "kept_default_no_candidates")
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                try:
+                    _last = (outcome.attempts[-1]
+                             if getattr(outcome, "attempts", None)
+                             else None)
+                    _rescue = self._exhaustion_rescue_select(
+                        unit, _last)
+                except Exception:  # noqa: BLE001 — the seat never
+                    _rescue = None        # breaks the escalation
+                if _rescue is not None:
+                    _rc, _rv = _rescue
+                    if not self._strictness_blocks_pre_llm(
+                            unit, _rc, _rv, "exhaustion_rescue"):
+                        outcome.accepted = _rc
+                        outcome.validation = _rv
+                        outcome.escalated = False
+                        outcome.reason = (
+                            "exhaustion rescue: ranking-selected validated "
+                            "candidate (s30 seat A)")
+                        try:
+                            self._record_resolution_attempt(
+                                outcome,
+                                mechanism=(getattr(_rc, "provenance", "")
+                                           or "plain_llm"),
+                                candidate=_rc, validation=_rv,
+                                decision="accept", reason=outcome.reason)
+                        except Exception:  # noqa: BLE001 — recording best-effort
+                            pass
+                    else:
+                        try:
+                            self._record_resolution_attempt(
+                                outcome,
+                                mechanism="exhaustion_rescue",
+                                candidate=_rc, validation=_rv,
+                                decision="skip",
+                                reason="strictness declined")
+                        except Exception:  # noqa: BLE001
+                            pass
+        return outcome
 
     def _publish_sibling_resolutions(self, unit) -> None:
         """S30-188: the ccs stage-2 sibling publication (fail-open —
@@ -23913,7 +23895,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 u.marker_span: c.resolved_text
                 for u, c in acc
                 if u.marker_span is not None and u.unit_id != unit.unit_id
-                and getattr(c, "resolved_text", "")}
+                and getattr(c, "resolved_text", None) is not None}
             ccs.set_sibling_resolutions(unit.path, sibs)
         except Exception:  # noqa: BLE001 — publication never blocks resolution
             pass
