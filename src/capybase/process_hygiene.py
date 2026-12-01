@@ -148,7 +148,10 @@ def kill_stale_build_processes() -> int:
             or any(p in t for p in SCRATCH_PREFIXES)
             or "ccache-tmp/cpp_stdout" in t
             for t in tokens)
-        cwd_hit = cwd.startswith(cwd_prefixes)
+        cwd_hit = cwd.startswith(cwd_prefixes) or (
+            "/.rebase-agent/sessions/" in cwd
+            and ("/wt/" in cwd or cwd.endswith("/wt"))
+        )
         if not (marker_hit or cwd_hit):
             continue
         # s27-89: the cwd rule requires the directory to be DELETED — that
