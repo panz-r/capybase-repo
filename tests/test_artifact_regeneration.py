@@ -312,6 +312,47 @@ def test_r3_stub_conflicted_and_missing_pieces_decline():
     (fake.repo / "build" / "gen_stub.php").unlink()
     assert _rung_php(fake, PATH) is False
     assert _events(fake)[-1]["reason"] == "gen_stub_missing"
+
+
+def test_generator_unchanged_and_left_markers_decline_without_staging():
+    """A generator that exits 0 without rewriting the target (e.g. make
+    saying 'up to date') or leaves conflict markers in the output must
+    decline with a named reason before staging anything."""
+    # Case 1: generator exits 0 but does not touch the conflicted file
+    fake1 = _FakeOrch()
+    path = "ext/foo/foo_arginfo.h"
+    _mk(fake1, {
+        path: "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> side\n",
+        "ext/foo/foo.stub.php": "<?php\n",
+        "build/gen_stub.php": "#!/usr/bin/env php\n",
+    })
+    gen1 = str(fake1.repo / "build" / "gen_stub.php")
+    fake1.generator_results[("php", gen1, "ext/foo/foo.stub.php")] = (0, [])
+    assert _rung_php(fake1, path) is False
+    assert _events(fake1)[-1]["reason"] == "generator_unchanged"
+    assert fake1.git.staged == []
+
+    # Case 2: generator rewrites the file, but conflict markers remain in it
+    fake2 = _FakeOrch()
+    _mk(fake2, {
+        path: "// old content\n",
+        "ext/foo/foo.stub.php": "<?php\n",
+        "build/gen_stub.php": "#!/usr/bin/env php\n",
+    })
+    orig_run = fake2._run_generator
+
+    def write_markers(cmd, cwd):
+        (fake2.repo / path).write_text(
+            "<<<<<<< HEAD\nnew_a\n=======\nnew_b\n>>>>>>> side\n",
+            encoding="utf-8",
+        )
+        return 0
+
+    fake2._run_generator = write_markers
+    assert _rung_php(fake2, path) is False
+    assert _events(fake2)[-1]["reason"] == "generator_left_markers"
+    assert fake2.git.staged == []
+
     # no stub sibling at all
     fake2 = _FakeOrch()
     _mk(fake2, {"ext/bar/bar_arginfo.h": "// conflicted\n"})

@@ -27208,19 +27208,34 @@ attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — best-effort
                 return set()
         _before = _dirty()
+        _target = repo / path
+        try:
+            _before_bytes = _target.read_bytes() if _target.is_file() else None
+        except OSError:
+            _before_bytes = None
         _t0 = _rg_t.monotonic()
         try:
             proc = _sp.run(
                 cmd, cwd=str(repo), capture_output=True, text=True,
-                timeout=600)
+                stdin=_sp.DEVNULL, timeout=600)
         except Exception as _rg:  # noqa: BLE001 — a broken generator
             return _decline("generator_failed",
                             error=f"{type(_rg).__name__}")
-        ok = proc.returncode == 0 and (repo / path).is_file()
+        ok = proc.returncode == 0 and _target.is_file()
         if not ok:
             return _decline(
                 "generator_failed", rc=proc.returncode,
                 tail=((proc.stderr or proc.stdout) or "")[-200:])
+        try:
+            _after_bytes = _target.read_bytes()
+        except OSError as _rg:
+            return _decline("generator_unreadable",
+                            error=f"{type(_rg).__name__}")
+        if _before_bytes is not None and _after_bytes == _before_bytes:
+            return _decline("generator_unchanged")
+        from capybase.adapters.parsers import contains_markers
+        if contains_markers(_after_bytes.decode("utf-8", "surrogateescape")):
+            return _decline("generator_left_markers")
         _staged = sorted((_dirty() - _before) | {path})
         try:
             self.git.stage_paths(_staged)
@@ -27553,9 +27568,9 @@ attach_brief_advisory(prompt, _brief, _window)
             # just the validator hard-checks. These are the "epistemic
             # uncertainty" features the system already computed and journaled;
             # this is the seam that lets the offline flywheel actually see them.
-            if (getattr(outcome, "tests_passed", None) is None
-                    and result.tests_passed is not None):
-                outcome.tests_passed = result.tests_passed
+            _step_tp = getattr(result, "tests_passed", None)
+            if getattr(outcome, "tests_passed", None) is None and _step_tp is not None:
+                outcome.tests_passed = _step_tp
             features = self._merge_resolution_features(
                 features, outcome, accepted)
             try:
