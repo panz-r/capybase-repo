@@ -175,3 +175,17 @@ def test_ctest_s_output_stops_at_the_next_counted_line():
                 "  3/49 Test  #3: c .....   Passed    0.01 sec\n"
                 "not part of b's output\n")
     assert diag.message == "test failed: b\nfirst line of its output"
+
+
+def test_run_tests_php_s_progress_line_is_not_a_failure():
+    """run-tests.php prints a line as each test starts, with the count for
+    a name, and lists the failures under "FAILED TEST SUMMARY" at the end.
+    The start lines read as failures with "TEST 21884/21905" for the test:
+    a failing suite's list named no test that failed (php-history-0003)."""
+    assert [(d.symbol, d.path) for d in parse_suite_output(
+            "TEST 21893/21905 [ext/a/tests/x.phpt]\n"
+            "PASS a passing test [ext/a/tests/x.phpt]\n"
+            "FAILED TEST SUMMARY\n"
+            "-----------------------------------------------------------------\n"
+            "a failing test [ext/a/tests/y.phpt]\n")] == [
+        ("a failing test", "ext/a/tests/y.phpt")]

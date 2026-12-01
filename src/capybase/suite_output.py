@@ -77,6 +77,9 @@ _FORMATS = (
 #: is a finding.
 _PHPT_NOT_FAILED = ("PASS", "SKIP", "XFAIL", "WARN", "UNABLE", "LEAKED",
                     "EXTRA", "BROKEN")
+#: ... and a line as each test starts, with the count for a name ("TEST
+#: 21884/21905 [path]"): the shape of a result, and not one.
+_PHPT_PROGRESS_RE = re.compile(r"TEST \d+/\d+$")
 
 #: ctest's closing list: "The following tests FAILED:" then "  12 - a name
 #: (Failed)", in a column of labels when the tests carry any; tests that
@@ -233,7 +236,8 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
                 break
             name = m.group("name")
             if (fmt.name == "phpt"
-                    and name.split(" ", 1)[0].upper() in _PHPT_NOT_FAILED):
+                    and (name.split(" ", 1)[0].upper() in _PHPT_NOT_FAILED
+                         or _PHPT_PROGRESS_RE.match(name))):
                 break
             if fmt.name == "gtest":
                 excerpt = _excerpt_before(lines, i)

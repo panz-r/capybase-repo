@@ -120,6 +120,26 @@ def test_a_test_target_that_does_not_compile_is_a_located_diagnostic(tmp_path):
     assert events[0]["returncode"] == 2
 
 
+def test_a_runner_s_summary_head_is_not_a_diagnostic(tmp_path):
+    """run-tests.php ends with "FAILED TEST SUMMARY" and the failures under
+    it. The head is shaped like a pytest line, and the build parser read it
+    as a root cause with no message, first in the gate's list
+    (php-history-0003). A diagnostic that says nothing is left out."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo,
+        suite="printf 'TEST 21893/21905 [ext/a/tests/x.phpt]\\n"
+              "PASS a passing test [ext/a/tests/x.phpt]\\n"
+              "FAILED TEST SUMMARY\\n-----\\n"
+              "a failing test [ext/a/tests/y.phpt]\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False
+    assert events[0]["failing"] == ["test failed: a failing test"]
+    (root,) = orch._last_causal_delta.root_new_diagnostics
+    assert root.symbol == "a failing test"
+    assert orch._last_attributed_merge_errors == ["test failed: a failing test"]
+
+
 def test_a_zero_exit_without_the_success_line_is_undecided(tmp_path):
     repo = _counting_repo(tmp_path)
     orch, result, ok, events = _gate(

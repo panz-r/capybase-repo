@@ -227,7 +227,13 @@ class TestExecutionMixin:
             diags: list = []
             if output:
                 try:
-                    diags.extend(self._gate_diagnostics(cmd, output))
+                    # A section head of a runner's summary can be shaped
+                    # like a line of another tool (run-tests.php's "FAILED
+                    # TEST SUMMARY" reads as a pytest line); what that
+                    # yields has no message and says nothing to the ladder.
+                    diags.extend(
+                        d for d in self._gate_diagnostics(cmd, output)
+                        if str(getattr(d, "message", "") or "").strip())
                 except Exception:  # noqa: BLE001 — the feed is best-effort
                     pass
                 diags.extend(parse_suite_output(output, (repo,)))
