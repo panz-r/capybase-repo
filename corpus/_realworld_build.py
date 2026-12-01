@@ -597,19 +597,37 @@ def _nlohmann_suite_command() -> str:
     run: there the one test program, built at the root of the build
     directory, runs.
 
+    The suite's build directory is the command's own: one the command
+    configured before (its cache is there) is removed first, so a test
+    program that does not compile can never be an older one left by that
+    build for the runner to pass. After the run the command prints the
+    build's error lines, each distinct one once and the test it leaves out
+    excepted, and exits with the run's code. A session's gate used to read
+    "exit 8, Unable to find executable" with no error to give its repair
+    ladder: the log held the error until the command returned.
+
     VERIFIED on one case of each of the family's 41 merge commits,
     2026-11-27: twenty pass, sixteen by ctest in 145 to 313 s and four of
     2016-01 by their one program in 16 to 18 s; the others are in
-    corpus/UNBUILDABLE.md.
+    corpus/UNBUILDABLE.md. That sweep ran the form before the three changes
+    above; on a tree never built they read the same. The present form was
+    verified 2026-12-01 on nlohmann-json-history-0006 both ways (the
+    human's file passes as before; a resolution of the session's that keeps
+    its test programs from compiling fails with its error named) and
+    through the trial program on -0027.
     """
     return (
         "H=$(mktemp -d -p \"${TMPDIR:-/var/tmp}\"); printf '#include <signal.h>\\n#undef SIGSTKSZ\\n#define SIGSTKSZ 32768\\n' > $H/sigstksz.h; "
+        "[ -e bt/CMakeCache.txt ] && rm -rf bt; "
         "cmake -S . -B bt -DJSON_BuildTests=ON -DBuildTests=ON -DJSON_MultipleHeaders=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "
         "-DCMAKE_CXX_FLAGS=\"-D_GLIBCXX_NO_ASSERTIONS -std=c++11 -fpermissive -Wno-error -include cstdint -include $H/sigstksz.h\" "
         ">/dev/null 2>&1 || { echo CONFIGURE_FAILED; exit 1; }; "
-        "cmake --build bt -j1 -- -k > $H/build.log 2>&1; cmake --build bt --target download_test_data > $H/download.log 2>&1; rm -rf $H; "
-        "if [ \"$(ctest --test-dir bt -N 2>/dev/null | grep -c 'Test #')\" = 0 ]; then bt/json_unit; "
-        "else ctest --test-dir bt --output-on-failure -j1 -E '^(test-allocator|download_test_data|cmake_)'; fi")
+        "cmake --build bt -j1 -- -k > $H/build.log 2>&1; cmake --build bt --target download_test_data > $H/download.log 2>&1; "
+        "if [ \"$(ctest --test-dir bt -N 2>/dev/null | grep -c 'Test #')\" = 0 ]; then bt/json_unit; R=$?; "
+        "else ctest --test-dir bt --output-on-failure -j1 -E '^(test-allocator|download_test_data|cmake_)'; R=$?; fi; "
+        "awk '/^ *\\[ *[0-9]+% *\\] / { skip = /test-allocator/ } "
+        "!skip && /: (fatal )?error: |undefined reference/ && !seen[$0]++' $H/build.log | head -n 40; "
+        "rm -rf $H; exit $R")
 
 #: cargo's summary for one test binary. cargo exits nonzero when any binary
 #: fails or errors, so with a zero exit one "ok" line that counts tests is a

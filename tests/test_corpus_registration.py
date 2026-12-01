@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -655,9 +656,15 @@ def test_nlohmann_suite_is_read_by_either_summary():
     cmd = reg["test"]
     assert "cmake --build bt -j1 -- -k" in cmd
     assert "--target download_test_data" in cmd
-    assert cmd.endswith("then bt/json_unit; else ctest --test-dir bt "
+    assert "[ -e bt/CMakeCache.txt ] && rm -rf bt; " in cmd
+    assert cmd.endswith("then bt/json_unit; R=$?; else ctest --test-dir bt "
                         "--output-on-failure -j1 "
-                        "-E '^(test-allocator|download_test_data|cmake_)'; fi")
+                        "-E '^(test-allocator|download_test_data|cmake_)'; "
+                        "R=$?; fi; awk '/^ *\\[ *[0-9]+% *\\] / "
+                        "{ skip = /test-allocator/ } !skip && "
+                        "/: (fatal )?error: |undefined reference/ "
+                        "&& !seen[$0]++' $H/build.log | head -n 40; "
+                        "rm -rf $H; exit $R")
     assert _B.clamp_build_jobs(cmd) == cmd
     assert _B.suite_verdict(
         "nlohmann-json-history", 0,
@@ -672,6 +679,153 @@ def test_nlohmann_suite_is_read_by_either_summary():
                   "All tests passed (0 assertions in 27 test cases)\n",
                   "No tests were found!!!\n"):
         assert _B.suite_verdict("nlohmann-json-history", 0, empty) is None
+
+
+_FAKE_CMAKE = (
+    "#!/bin/sh\n"
+    'case "$1" in\n'
+    '  -S) mkdir -p bt; : > bt/CMakeCache.txt; exit 0 ;;\n'
+    "  --build)\n"
+    '    case " $* " in *" --target download_test_data "*) exit 0 ;; esac\n'
+    '    cat "$FAKE_BUILD_LOG"; exit 2 ;;\n'
+    "esac\n"
+    "exit 99\n")
+#: ``FAKE_TESTS`` is how many tests ctest lists; a tree of 2016-01 lists none
+_FAKE_CTEST = (
+    "#!/bin/sh\n"
+    'case " $* " in\n'
+    '  *" -N "*) i=1; while [ "$i" -le "${FAKE_TESTS:-1}" ]; do '
+    'echo "Test #$i: test-udt"; i=$((i+1)); done; exit 0 ;;\n'
+    "esac\n"
+    'cat "$FAKE_CTEST_OUT"; exit "$FAKE_CTEST_RC"\n')
+#: a build log as cmake's makefiles print it: the test the suite leaves out
+#: fails as it always does today; a test the suite needs fails too, in two
+#: of its programs; one fails to link
+_BUILD_LOG = (
+    "[  1%] Building CXX object test/CMakeFiles/test-allocator.dir/src/unit-allocator.cpp.o\n"
+    "/usr/include/c++/15/bits/alloc_traits.h:85:31: error: static assertion failed\n"
+    "make: *** [test/CMakeFiles/test-allocator.dir/build.make:76: "
+    "test/CMakeFiles/test-allocator.dir/src/unit-allocator.cpp.o] Error 1\n"
+    "[ 50%] Building CXX object test/CMakeFiles/test-udt.dir/src/unit-udt.cpp.o\n"
+    "In file included from /tree/include/nlohmann/json.hpp:58:\n"
+    "/tree/include/nlohmann/detail/input/parser.hpp:1234:56: error: "
+    "'json_sax_dom_parser' has no member named 'x'\n"
+    "/tree/include/nlohmann/detail/input/parser.hpp:1240:5: warning: unused variable\n"
+    "/tree/include/nlohmann/detail/input/parser.hpp:1241:5: note: in expansion of macro\n"
+    "make: *** [test/CMakeFiles/test-udt.dir/build.make:76: "
+    "test/CMakeFiles/test-udt.dir/src/unit-udt.cpp.o] Error 1\n"
+    "[ 60%] Linking CXX executable test-unicode\n"
+    "/usr/bin/ld: unit-unicode.cpp:(.text+0x10): undefined reference to `foo::bar()'\n"
+    "[ 70%] Linking CXX executable test-allocator\n"
+    "/usr/bin/ld: unit-allocator.cpp:(.text+0x10): undefined reference to `q::r()'\n"
+    "[ 75%] Building CXX object test/CMakeFiles/test-wstring.dir/src/unit-wstring.cpp.o\n"
+    "In file included from /tree/include/nlohmann/json.hpp:58:\n"
+    "/tree/include/nlohmann/detail/input/parser.hpp:1234:56: error: "
+    "'json_sax_dom_parser' has no member named 'x'\n")
+_CTEST_FAILED = "Unable to find executable: /tree/bt/test/test-udt\n"
+_CTEST_PASSED = "100% tests passed, 0 tests failed out of 49\n"
+
+
+def _run_suite(tree: Path, monkeypatch, *, build_log: str, ctest_out: str,
+               ctest_rc: int, tests: int = 1) -> subprocess.CompletedProcess:
+    (tree / "build.log").write_text(build_log)
+    (tree / "ctest.out").write_text(ctest_out)
+    monkeypatch.setenv("PATH", f"{tree / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setenv("TMPDIR", str(tree / "tmp"))
+    monkeypatch.setenv("FAKE_BUILD_LOG", str(tree / "build.log"))
+    monkeypatch.setenv("FAKE_CTEST_OUT", str(tree / "ctest.out"))
+    monkeypatch.setenv("FAKE_CTEST_RC", str(ctest_rc))
+    monkeypatch.setenv("FAKE_TESTS", str(tests))
+    monkeypatch.delenv("CAPYBASE_BUILD_JOBS", raising=False)
+    cmd = _B.clamp_build_jobs(
+        _B.family_registration("nlohmann-json-history")["test"])
+    return subprocess.run(["sh", "-c", cmd], cwd=tree, capture_output=True,
+                          text=True, timeout=60)
+
+
+def _error_lines(out: str) -> list:
+    return [ln for ln in out.split("\n")
+            if ": error: " in ln or "undefined reference" in ln]
+
+
+def test_nlohmann_suite_keeps_the_build_errors(tmp_path, monkeypatch):
+    """A test program that does not compile has to reach the gate with its
+    error, and has to fail the run even where an earlier build left its
+    program behind. The command wrote the build's output to a log and
+    deleted it, so a session's gate read "exit 8, Unable to find
+    executable" and had nothing to give the repair ladder
+    (nlohmann-json-history-0006: build and suite green on either parent's
+    whole file, the commit carried through on the merged one); and on a
+    tree built before, a later header that kept a test program from
+    compiling left the old program in place for ctest to run: the first
+    form of this fix printed the errors and still passed.
+
+    The suite's build directory is the command's own: one it configured
+    before (a cache in it) is removed first. After the run the command
+    prints the build's error lines, each once, those of the test it
+    leaves out excepted, and the exit code is still the run's. A green
+    run prints none."""
+    tree = tmp_path / "json"
+    (tree / "bin").mkdir(parents=True)
+    (tree / "tmp").mkdir()
+    # what an earlier build leaves: the command's cache and a test program
+    (tree / "bt").mkdir()
+    (tree / "bt" / "CMakeCache.txt").write_text("cache\n")
+    (tree / "bt" / "test-udt").write_text("the program of an earlier build\n")
+    for name, body in (("cmake", _FAKE_CMAKE), ("ctest", _FAKE_CTEST)):
+        (tree / "bin" / name).write_text(body)
+        (tree / "bin" / name).chmod(0o755)
+    run = _run_suite(tree, monkeypatch, build_log=_BUILD_LOG,
+                     ctest_out=_CTEST_FAILED, ctest_rc=8)
+    assert run.returncode == 8, run.stderr
+    assert _CTEST_FAILED in run.stdout
+    # the same error in two test programs is printed once
+    assert _error_lines(run.stdout) == [
+        "/tree/include/nlohmann/detail/input/parser.hpp:1234:56: error: "
+        "'json_sax_dom_parser' has no member named 'x'",
+        "/usr/bin/ld: unit-unicode.cpp:(.text+0x10): "
+        "undefined reference to `foo::bar()'"]
+    # the program of the earlier build is gone
+    assert [p.name for p in (tree / "bt").iterdir()] == ["CMakeCache.txt"]
+    assert sorted(p.name for p in (tree / "tmp").iterdir()) == []
+    green = _BUILD_LOG.replace(
+        "/tree/include/nlohmann/detail/input/parser.hpp:1234:56: error: "
+        "'json_sax_dom_parser' has no member named 'x'",
+        " 1234 |     return sax->x();").replace(
+        "unit-unicode.cpp:(.text+0x10): undefined reference to `foo::bar()'",
+        "unit-unicode.cpp:(.text+0x10)").replace(
+        "unit-allocator.cpp:(.text+0x10): undefined reference to `q::r()'",
+        "unit-allocator.cpp:(.text+0x10)")
+    run = _run_suite(tree, monkeypatch, build_log=green,
+                     ctest_out=_CTEST_PASSED, ctest_rc=0)
+    assert (run.returncode, _error_lines(run.stdout)) == (0, [])
+    # a directory that carries no cache of the command's is not its own
+    shutil.rmtree(tree / "bt")
+    (tree / "bt").mkdir()
+    (tree / "bt" / "not-mine").write_text("kept\n")
+    run = _run_suite(tree, monkeypatch, build_log=green,
+                     ctest_out=_CTEST_PASSED, ctest_rc=0)
+    assert (run.returncode, sorted(p.name for p in (tree / "bt").iterdir())) \
+        == (0, ["CMakeCache.txt", "not-mine"])
+    # the trees of 2016-01: one program at the root of the build directory
+    # (no cache of the command's there before, as on a tree never built)
+    (tree / "bt" / "CMakeCache.txt").unlink()
+    (tree / "bt" / "not-mine").unlink()
+    program = tree / "bt" / "json_unit"
+    program.write_text("#!/bin/sh\necho 'All tests passed (8082 assertions "
+                       "in 27 test cases)'\n")
+    program.chmod(0o755)
+    run = _run_suite(tree, monkeypatch, build_log=green, ctest_out="",
+                     ctest_rc=0, tests=0)
+    assert (run.returncode, _B.suite_verdict(
+        "nlohmann-json-history", run.returncode, run.stdout)) == (0, True)
+    program.unlink()
+    run = _run_suite(tree, monkeypatch, build_log=_BUILD_LOG, ctest_out="",
+                     ctest_rc=0, tests=0)
+    assert run.returncode == 127          # bt/json_unit was not built
+    assert _error_lines(run.stdout)       # and the errors say why
+    assert _B.suite_verdict("nlohmann-json-history", run.returncode,
+                            run.stdout) is False
 
 
 def test_nlohmann_configure_takes_the_integer_header_along():
