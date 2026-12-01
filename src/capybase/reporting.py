@@ -231,3 +231,99 @@ class ReportingMixin:
             f"{s('-- CURRENT_UPSTREAM_SIDE --', CYAN)}\n{unit.current.text}\n"
             f"{s('-- REPLAYED_COMMIT_SIDE --', MAGENTA)}\n{unit.replayed.text}\n"
         )
+
+    def _merge_resolution_features(
+        self,
+        features: dict,
+        outcome: "UnitOutcome",
+        accepted: "CandidateResolution | None",
+    ) -> dict:
+        """Merge resolution-process signals into the feature dict for recording."""
+        out = dict(features)
+        rep = outcome.consensus
+        out["consensus_entropy"] = float(getattr(rep, "entropy", 0.0) or 0.0)
+        out["consensus_agreement"] = float(getattr(rep, "agreement_score", 0.0) or 0.0)
+        out["consensus_cluster_count"] = float(getattr(rep, "cluster_count", 0) or 0)
+        out["intent_agreement"] = float(getattr(rep, "intent_agreement", 1.0) or 1.0)
+        out["low_consistency_fact_count"] = float(
+            getattr(rep, "low_consistency_fact_count", 0) or 0
+        )
+        out["difficulty_complex"] = 1.0 if outcome.difficulty == "complex" else 0.0
+        out["retry_count"] = float(outcome.retry_count)
+        unit = outcome.unit
+        out["conflict_side_chars"] = float(
+            len(unit.base.text) + len(unit.current.text) + len(unit.replayed.text)
+        )
+        out["conflict_severity"] = {"low": 0.0, "medium": 1.0, "high": 2.0}.get(
+            unit.severity, 1.0
+        )
+        span = unit.structural_metadata.get("enclosing_node_span")
+        node_lines = 0.0
+        if isinstance(span, (list, tuple)) and len(span) == 2:
+            try:
+                node_lines = float(int(span[1]) - int(span[0]) + 1)
+            except (TypeError, ValueError):
+                node_lines = 0.0
+        out["enclosing_node_lines"] = node_lines
+        hist_feats = self._history_features_for(unit)
+        out.update(hist_feats)
+        cand = accepted if accepted is not None else (
+            outcome.attempts[-1] if outcome.attempts else None
+        )
+        out["self_reported_confidence"] = float(
+            getattr(cand, "self_reported_confidence", 0.0) or 0.0
+        )
+        out["mean_token_entropy"] = getattr(cand, "mean_token_entropy", None)
+        _tp = getattr(outcome, "tests_passed", None)
+        if _tp is not None:
+            out["tests_passed"] = bool(_tp)
+        _fp_probed = getattr(outcome, "future_apply_probe_probed", None)
+        if _fp_probed is not None:
+            out["future_apply_probe_probed"] = bool(_fp_probed)
+        _fp_applies = getattr(outcome, "future_apply_probe_applies", None)
+        if _fp_applies is not None:
+            out["future_apply_probe_applies"] = bool(_fp_applies)
+        return out
+
+    def _dump_conflict_bundles(self, result: StepResult) -> None:
+        """Write runtime conflict inputs for non-PASS outcomes."""
+        import json as _json_dbg
+        debug_root = self.paths.final / "debug"
+
+        def _wb(p, s: str) -> None:
+            p.write_bytes(s.encode("utf-8", "surrogateescape"))
+
+        for outcome in result.outcomes:
+            try:
+                unit = outcome.unit
+                safe_id = unit.unit_id.replace("/", "_").replace(":", "_")
+                d = debug_root / safe_id
+                d.mkdir(parents=True, exist_ok=True)
+                _wb(d / "base.txt", unit.base.text or "")
+                _wb(d / "current.txt", unit.current.text or "")
+                _wb(d / "replayed.txt", unit.replayed.text or "")
+                refined = unit.refined_sides
+                if refined:
+                    _wb(d / "refined_current.txt", refined[0])
+                    _wb(d / "refined_base.txt", refined[1])
+                    _wb(d / "refined_replayed.txt", refined[2])
+                meta = {
+                    "unit_id": unit.unit_id,
+                    "path": unit.path,
+                    "language": unit.language,
+                    "marker_span": list(unit.marker_span) if unit.marker_span else None,
+                    "parent_unit_id": unit.structural_metadata.get("parent_unit_id"),
+                    "parent_has_asymmetry": unit.structural_metadata.get("parent_has_asymmetry", False),
+                    "has_refined_sides": refined is not None,
+                    "escalated": outcome.accepted is None,
+                    "reason": outcome.reason or "",
+                }
+                if outcome.accepted:
+                    _wb(d / "candidate.txt", outcome.accepted.resolved_text or "")
+                    meta["resolved_via"] = outcome.accepted.provenance or ""
+                elif outcome.attempts:
+                    _wb(d / "last_attempt.txt", outcome.attempts[-1].resolved_text or "")
+                (d / "metadata.json").write_text(
+                    _json_dbg.dumps(meta, indent=2), encoding="utf-8")
+            except Exception:  # noqa: BLE001 — instrumentation only
+                continue

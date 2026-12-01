@@ -109,6 +109,9 @@ class UnitOutcome:
     # case is attributed to the stale per-unit mechanism instead of the
     # whole-file swap that actually produced the file).
     superseded: bool = False
+    tests_passed: bool | None = None
+    future_apply_probe_probed: bool | None = None
+    future_apply_probe_applies: bool | None = None
 
 @dataclass
 class StepResult:

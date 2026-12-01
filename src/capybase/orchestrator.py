@@ -8210,6 +8210,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 intervening_commits=intervening,
                 worktree_root=probe_root,
             )
+            outcome.future_apply_probe_probed = bool(probe_result.probed)
+            outcome.future_apply_probe_applies = bool(probe_result.applies)
             # Journal the result for the review bundle + calibration.
             self.journal.emit(
                 "future_apply_probe",
@@ -11553,6 +11555,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                             "pre-continue build failed with UNATTRIBUTED "
                             "errors (no merged file blamed; the repair "
                             "ladder declined)")
+                    if self.memory_store is not None:
+                        try:
+                            self.memory_store.patch_step_features(
+                                self.session_id, result)
+                        except Exception:  # noqa: BLE001 — telemetry only
+                            pass
                     break
             # RP14: the ACCEPTED replays feed the flywheel — the
             # acceptance is 'the step did not escalate', not 'the
@@ -11578,6 +11586,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # break the next source commit touching the same region? Advisory
             # (journals the result); in unattended mode, a failed probe escalates.
             self._run_future_apply_probe(result)
+            if self.memory_store is not None:
+                try:
+                    self.memory_store.patch_step_features(
+                        self.session_id, result)
+                except Exception:  # noqa: BLE001 — telemetry only
+                    pass
             # M9/SA21: the semantic shadow pass — AFTER the gates
             # pass, BEFORE the continue commits the step: the
             # four-version probe in shadow posture (journal,
@@ -27200,77 +27214,6 @@ attach_brief_advisory(prompt, _brief, _window)
             step_index=self.step, path=path)
         return True
 
-    def _merge_resolution_features(
-        self,
-        features: dict,
-        outcome: "UnitOutcome",
-        accepted: CandidateResolution | None,
-    ) -> dict:
-        """Merge resolution-process signals into the feature dict for recording.
-
-        These are the cheap, deterministic "epistemic uncertainty" features the
-        system already computed during resolution (consensus stats, difficulty
-        class, conflict size, candidate confidence, retry count). They never
-        reach the validator's own features dict, so without this merge they'd
-        be dropped at the memory seam and the calibration model couldn't learn
-        from them. Keys match the extended ``_FEATURE_KEYS``.
-        """
-        out = dict(features)
-        rep = outcome.consensus
-        out["consensus_entropy"] = float(getattr(rep, "entropy", 0.0) or 0.0)
-        out["consensus_agreement"] = float(getattr(rep, "agreement_score", 0.0) or 0.0)
-        out["consensus_cluster_count"] = float(getattr(rep, "cluster_count", 0) or 0)
-        # FactSelfCheck rationale-consistency: agreement over the
-        # candidates' own intent claims, surfaced from the consensus report.
-        # Defaults (1.0 / 0) when no multi-sample consensus ran.
-        out["intent_agreement"] = float(getattr(rep, "intent_agreement", 1.0) or 1.0)
-        out["low_consistency_fact_count"] = float(
-            getattr(rep, "low_consistency_fact_count", 0) or 0
-        )
-        out["difficulty_complex"] = 1.0 if outcome.difficulty == "complex" else 0.0
-        out["retry_count"] = float(outcome.retry_count)
-        unit = outcome.unit
-        out["conflict_side_chars"] = float(
-            len(unit.base.text) + len(unit.current.text) + len(unit.replayed.text)
-        )
-        # Pre-resolution severity: a triage signal computed at
-        # extraction, before any model call. Encoded numerically so the risk
-        # score / calibration model can consume it (low=0, medium=1, high=2).
-        out["conflict_severity"] = {"low": 0.0, "medium": 1.0, "high": 2.0}.get(
-            unit.severity, 1.0
-        )
-        # Enclosing AST node line count, if structural metadata recorded it.
-        span = unit.structural_metadata.get("enclosing_node_span")
-        node_lines = 0.0
-        if isinstance(span, (list, tuple)) and len(span) == 2:
-            try:
-                node_lines = float(int(span[1]) - int(span[0]) + 1)
-            except (TypeError, ValueError):
-                node_lines = 0.0
-        out["enclosing_node_lines"] = node_lines
-        # History-aware advisory features (#history step 8): compact signals
-        # about the conflict's replay position + future-commit relevance. These
-        # flow to the experience store (step 6), the accept report (#4), and
-        # (later) the risk/calibration spine. Advisory only — they never gate
-        # acceptance in interactive mode (step 10's strictness policy may use
-        # them in unattended mode). Empty when no RebasePlan is active.
-        hist_feats = self._history_features_for(unit)
-        out.update(hist_feats)
-        # Candidate self-reported confidence (model-side); use the accepted one
-        # or, for escalations, the last attempt.
-        cand = accepted if accepted is not None else (
-            outcome.attempts[-1] if outcome.attempts else None
-        )
-        out["self_reported_confidence"] = float(
-            getattr(cand, "self_reported_confidence", 0.0) or 0.0
-        )
-        # TECP token-entropy (model-side uncertainty): None when the candidate
-        # didn't capture logprobs (e.g. a failed/technical candidate, or entropy
-        # capture is off). features_to_vector maps None → 0.0 (treated as
-        # "confident / not atypical"), which is the safe default.
-        out["mean_token_entropy"] = getattr(cand, "mean_token_entropy", None)
-        return out
-
     def _synthetic_unit_mechanism(self, unit: ConflictUnit) -> str | None:
         """The deterministic mechanism that BUILT this unit, when the unit is
         a synthetic mechanism unit (S28-130): `:true_side_stage` (the
@@ -27467,54 +27410,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 return True
         return False
 
-    def _dump_conflict_bundles(self, result: StepResult) -> None:
-        """Write runtime conflict inputs for non-PASS outcomes.
-
-        For every unit in an escalated step, dump the exact base/current/
-        replayed/refined texts + metadata to ``final/debug/<unit_id>/``.
-        This lets future investigations reproduce the exact runtime conflict
-        without guessing whether the rule saw diff3-refined or whole-file
-        sides. Pure instrumentation — no behavioral change.
-        """
-        import json as _json_dbg
-        debug_root = self.paths.final / "debug"
-        def _wb(p: Path, s: str) -> None:
-            p.write_bytes(s.encode("utf-8", "surrogateescape"))
-        for outcome in result.outcomes:
-            try:
-                unit = outcome.unit
-                safe_id = unit.unit_id.replace("/", "_").replace(":", "_")
-                d = debug_root / safe_id
-                d.mkdir(parents=True, exist_ok=True)
-                _wb(d / "base.txt", unit.base.text or "")
-                _wb(d / "current.txt", unit.current.text or "")
-                _wb(d / "replayed.txt", unit.replayed.text or "")
-                refined = unit.refined_sides
-                if refined:
-                    _wb(d / "refined_current.txt", refined[0])
-                    _wb(d / "refined_base.txt", refined[1])
-                    _wb(d / "refined_replayed.txt", refined[2])
-                meta = {
-                    "unit_id": unit.unit_id,
-                    "path": unit.path,
-                    "language": unit.language,
-                    "marker_span": list(unit.marker_span) if unit.marker_span else None,
-                    "parent_unit_id": unit.structural_metadata.get("parent_unit_id"),
-                    "parent_has_asymmetry": unit.structural_metadata.get("parent_has_asymmetry", False),
-                    "has_refined_sides": refined is not None,
-                    "escalated": outcome.accepted is None,
-                    "reason": outcome.reason or "",
-                }
-                if outcome.accepted:
-                    _wb(d / "candidate.txt", outcome.accepted.resolved_text or "")
-                    meta["resolved_via"] = outcome.accepted.provenance or ""
-                elif outcome.attempts:
-                    _wb(d / "last_attempt.txt", outcome.attempts[-1].resolved_text or "")
-                (d / "metadata.json").write_text(
-                    _json_dbg.dumps(meta, indent=2), encoding="utf-8")
-            except Exception:  # noqa: BLE001 — instrumentation only
-                continue
-
     def _reconcile_and_record(self, result: StepResult) -> None:
         """Reconcile whole-file swaps into result.outcomes FIRST, then
         record to memory — otherwise memory stores the DISCARDED per-unit
@@ -27638,7 +27533,11 @@ attach_brief_advisory(prompt, _brief, _window)
             # just the validator hard-checks. These are the "epistemic
             # uncertainty" features the system already computed and journaled;
             # this is the seam that lets the offline flywheel actually see them.
-            features = self._merge_resolution_features(features, outcome, accepted)
+            if (getattr(outcome, "tests_passed", None) is None
+                    and result.tests_passed is not None):
+                outcome.tests_passed = result.tests_passed
+            features = self._merge_resolution_features(
+                features, outcome, accepted)
             try:
                 self.memory_store.append(
                     Experience(

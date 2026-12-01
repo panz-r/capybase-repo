@@ -372,3 +372,79 @@ def test_rr26_35_unknown_buckets_render_and_failures_track():
         _bump(MechanismStats(provenance="x"), "nonsense")
     assert _bump(MechanismStats(provenance="x"),
                  "accepted").accepted == 1
+
+
+def test_orchestrator_writes_and_backfills_probe_and_test_features(tmp_path):
+    """_merge_resolution_features and ExperienceStore.patch_step_features
+    populate tests_passed, future_apply_probe_probed, and
+    future_apply_probe_applies from typed fields so compute_metrics and
+    exact_reuse._validation_evidence see real verdicts in production."""
+    from types import SimpleNamespace as NS
+    from capybase.conflict_model import (
+        CandidateResolution,
+        ConflictSide,
+        ConflictUnit,
+    )
+    from capybase.exact_reuse import _validation_evidence
+    from capybase.memory.store import ExperienceStore
+    from capybase.orchestrator import Orchestrator
+    from capybase.unit_outcomes import StepResult, UnitOutcome
+
+    unit = ConflictUnit(
+        session_id="s-feat",
+        step_index=1,
+        path="a.py",
+        language="python",
+        conflict_type="UU",
+        unit_id="a.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="x = 1\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="x = 2\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="x = 3\n"),
+        original_worktree_text="x = 1\n",
+    )
+    cand = CandidateResolution(
+        candidate_id="c1",
+        unit_id=unit.unit_id,
+        model_name="m",
+        prompt_version="v1",
+        resolved_text="x = 4\n",
+        provenance="model",
+    )
+    outcome = UnitOutcome(unit=unit, accepted=cand)
+    step_res = StepResult(step_index=1, outcomes=[outcome], tests_passed=None)
+
+    store = ExperienceStore(tmp_path / "experiences.jsonl")
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.session_id = "s-feat"
+    orch.step = 1
+    orch.memory_store = store
+    orch._history_features_for = lambda u: {}
+    orch._record_conflict_observation = lambda u, esc: None
+    orch._region_kind_for = lambda u: "function"
+    orch._conflict_shape_for = lambda u: "s1"
+
+    # Initial record before step tests and future-apply probe run
+    orch._record_outcomes_to_memory(step_res)
+    assert len(list(store)) == 1
+
+    # Step tests fail and future-apply probe fails -> backfill updates stored features
+    step_res.tests_passed = False
+    outcome.future_apply_probe_probed = True
+    outcome.future_apply_probe_applies = False
+    assert store.patch_step_features("s-feat", step_res) == 1
+
+    rep = compute_metrics(store)
+    assert rep.by_mechanism["model"].later_test_failures == 1
+    assert rep.by_mechanism["model"].later_probe_failures == 1
+
+    # Direct merge with typed fields set also writes all three keys
+    outcome.tests_passed = True
+    outcome.future_apply_probe_applies = True
+    merged = orch._merge_resolution_features({}, outcome, cand)
+    assert merged["tests_passed"] is True
+    assert merged["future_apply_probe_probed"] is True
+    assert merged["future_apply_probe_applies"] is True
+    exp = NS(validator_features=merged)
+    assert _validation_evidence(exp) is True
+

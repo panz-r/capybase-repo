@@ -182,6 +182,78 @@ class ExperienceStore:
             fh.write(json.dumps(experience.to_dict(),
                                 ensure_ascii=True) + "\n")
 
+    def patch_step_features(self, session_id: str, result: Any) -> int:
+        """Backfill step-level ``tests_passed`` and per-outcome
+        ``future_apply_probe_*`` verdicts onto experiences already
+        appended for ``session_id`` during this step.
+
+        Atomically rewrites the JSONL store (preserving non-matching and
+        unreadable lines verbatim). Returns the count of patched rows.
+        """
+        if not self.path.is_file():
+            return 0
+        updates_by_unit: dict[str, dict[str, Any]] = {}
+        step_tp = getattr(result, "tests_passed", None)
+        for outcome in getattr(result, "outcomes", ()) or ():
+            if getattr(outcome, "superseded", False):
+                continue
+            uid = getattr(getattr(outcome, "unit", None), "unit_id", "")
+            if not uid:
+                continue
+            upd: dict[str, Any] = {}
+            tp = (
+                step_tp if step_tp is not None
+                else getattr(outcome, "tests_passed", None)
+            )
+            if tp is not None:
+                upd["tests_passed"] = bool(tp)
+            fp_probed = getattr(outcome, "future_apply_probe_probed", None)
+            if fp_probed is not None:
+                upd["future_apply_probe_probed"] = bool(fp_probed)
+            fp_applies = getattr(outcome, "future_apply_probe_applies", None)
+            if fp_applies is not None:
+                upd["future_apply_probe_applies"] = bool(fp_applies)
+            if upd:
+                updates_by_unit[uid] = upd
+        if not updates_by_unit:
+            return 0
+        import os
+        import time as _t
+        raw_lines = self.path.read_bytes().splitlines(keepends=True)
+        patched = 0
+        out_lines: list[bytes] = []
+        for raw_line in raw_lines:
+            try:
+                line = raw_line.decode("utf-8").strip()
+                payload = json.loads(line) if line else None
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                out_lines.append(raw_line)
+                continue
+            if (
+                isinstance(payload, dict)
+                and payload.get("session_id") == session_id
+                and payload.get("unit_id") in updates_by_unit
+            ):
+                vf = dict(payload.get("validator_features") or {})
+                vf.update(updates_by_unit[payload["unit_id"]])
+                payload["validator_features"] = vf
+                out_lines.append(
+                    (json.dumps(payload, ensure_ascii=True) + "\n").encode(
+                        "utf-8"
+                    )
+                )
+                patched += 1
+            else:
+                out_lines.append(raw_line)
+        if not patched:
+            return 0
+        tmp = self.path.with_name(
+            f"{self.path.name}.{os.getpid()}.{_t.monotonic_ns()}.tmp"
+        )
+        tmp.write_bytes(b"".join(out_lines))
+        os.replace(tmp, self.path)
+        return patched
+
     def _rows(self) -> "Iterator[Experience | None]":
         """The load barrier: yields each parsed Experience, or None
         for an unreadable row (RR38-50: the skip is NAMED, never
