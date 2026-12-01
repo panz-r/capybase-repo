@@ -597,3 +597,32 @@ def test_multi_frame_take_no_duplicate_tracking():
     assert tracked.count(fake.path) == 1, \
         f"duplicate tracking: {tracked}"
     assert "pkg/other.c" in tracked
+
+
+def test_multi_frame_writes_bytes_back_when_a_stem_matches_a_binary_file():
+    """An error in the merged file has that file's stem, and the probe's
+    lookup by stem can find a file of another kind first
+    (nlohmann-json-history-0027: the stem "json" of an error in
+    include/nlohmann/json.hpp matched doc/json.gif). The blob is read as
+    bytes through surrogateescape (RR58-09); written through a strict
+    encoder it emptied the file and raised before the restore ran, and
+    the session died with a traceback on a tree it had changed. The probe
+    writes bytes now, and restores whatever its gate did."""
+    gif = b"GIF89a\x80\x00" + bytes(range(256))
+    fake = _MultiFake(
+        blobs={("HEAD", "doc/file.gif"): gif,
+               ("REBASE_HEAD", "doc/file.gif"): gif},
+        gate_ok=False)
+    (fake.repo / "doc").mkdir()
+    (fake.repo / "doc" / "file.gif").write_bytes(gif)
+    fake._last_gate_new_diagnostics = [
+        "pkg/file.c:6803:21: error: 'x' has no member named 'get'"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    assert _run_multi(fake) is False
+    # both files are the session's again, byte for byte
+    assert (fake.repo / "doc" / "file.gif").read_bytes() == gif
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    probes = [p for n, p in fake.journal.events
+              if n == "stall_frame_probe" and p.get("multi")]
+    assert [p["files"] for p in probes] == [["doc/file.gif"]] * 2

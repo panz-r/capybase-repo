@@ -16769,14 +16769,24 @@ attach_brief_advisory(prompt, _brief, _budget)
         except OSError:
             return None
 
+        def _write_bytes(rel, text):
+            # RR58-09's cells go back as they came: these texts were
+            # read as bytes through surrogateescape, and a strict
+            # encoder truncated the file it could not encode and raised
+            # before any restore ran (nlohmann-json-history-0027: the
+            # stem "json" of an error in include/nlohmann/json.hpp
+            # matched doc/json.gif).
+            (repo / rel).write_bytes(
+                text.encode("utf-8", "surrogateescape"))
+
         def _write_all(texts):
             for rel, text in texts.items():
-                (repo / rel).write_text(text, encoding="utf-8")
+                _write_bytes(rel, text)
 
         def _restore_all():
             for rel, text in snapshots.items():
                 try:
-                    (repo / rel).write_text(text, encoding="utf-8")
+                    _write_bytes(rel, text)
                 except OSError:
                     pass
 
@@ -16790,13 +16800,14 @@ attach_brief_advisory(prompt, _brief, _budget)
             texts = dict(blobs)
             texts[path] = frame_text[side]
             _t0 = _mp_t.monotonic()
-            _write_all(texts)
             try:
+                _write_all(texts)
                 # RR-F-04: read-only probe — no staging of the probed
                 # multi-frame (the take re-gates with staging).
                 ok = bool(self._micro_re_gate(result, stage=False))
             except Exception:  # noqa: BLE001 — not-proven
                 ok = False
+            # whatever happened above, the tree is the session's again
             _restore_all()
             multi[side] = ok
             self.journal.emit(
