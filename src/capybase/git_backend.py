@@ -22,6 +22,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+_REAL_SUBPROCESS_RUN = subprocess.run
+
 
 #: RF-752/RR38-13: the nine git CONTEXT variables — env overrides
 #: beat `-C` discovery (GIT_DIR/GIT_WORK_TREE re-home the session,
@@ -293,31 +295,65 @@ class GitBackend:
         else:
             _out = None
         _err = subprocess.PIPE if (capture or stdout_devnull) else None
+        _wall = self.timeout_seconds or None
         try:
-            if input_bytes is not None:
+            if (
+                _wall is not None
+                and (capture or stdout_devnull)
+                and subprocess.run is _REAL_SUBPROCESS_RUN
+            ):
+                import signal as _sig
+                p = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
+                    stdout=_out,
+                    stderr=_err,
+                    env=full_env,
+                    start_new_session=True,
+                )
+                try:
+                    raw_out, raw_err = p.communicate(input=input_bytes, timeout=_wall)
+                    proc = subprocess.CompletedProcess(cmd, p.returncode, raw_out, raw_err)
+                except subprocess.TimeoutExpired as exc:
+                    try:
+                        os.killpg(p.pid, _sig.SIGKILL)
+                    except OSError:
+                        p.kill()
+                    try:
+                        raw_out, raw_err = p.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        raw_out = exc.stdout or b""
+                        raw_err = exc.stderr or b""
+                    out_s = (raw_out or b"").decode("utf-8", errors="replace") if isinstance(raw_out, bytes) else (raw_out or "")
+                    err_s = (raw_err or b"").decode("utf-8", errors="replace") if isinstance(raw_err, bytes) else (raw_err or "")
+                    tail = f"git command timed out\n{err_s}".strip() if err_s else "git command timed out"
+                    return GitResult(ok=False, returncode=-1, stdout=out_s, stderr=tail)
+            elif input_bytes is not None:
                 proc = subprocess.run(
                     cmd,
                     input=input_bytes,
                     env=full_env,
                     stdout=_out,
                     stderr=_err,
-                    timeout=self.timeout_seconds or None,
+                    timeout=_wall,
                 )
             else:
-                # s27-85: stdin=DEVNULL — a git hook/subcommand that reads
-                # stdin must consume the void, not the orchestrator's
-                # terminal (or hang a non-interactive run).
                 proc = subprocess.run(
                     cmd,
                     stdin=subprocess.DEVNULL,
                     env=full_env,
                     stdout=_out,
                     stderr=_err,
-                    timeout=self.timeout_seconds or None,
+                    timeout=_wall,
                 )
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as exc:
+            out_b = exc.stdout or b""
+            err_b = exc.stderr or b""
+            out_s = out_b.decode("utf-8", errors="replace") if isinstance(out_b, bytes) else str(out_b)
+            err_s = err_b.decode("utf-8", errors="replace") if isinstance(err_b, bytes) else str(err_b)
+            tail = f"git command timed out\n{err_s}".strip() if err_s else "git command timed out"
             return GitResult(
-                ok=False, returncode=-1, stdout="", stderr="git command timed out",
+                ok=False, returncode=-1, stdout=out_s, stderr=tail,
             )
         res = GitResult(
             ok=proc.returncode == 0,

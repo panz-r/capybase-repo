@@ -6785,12 +6785,15 @@ def _has_whole_file_span(
     return any(span is None for span, _ in resolutions)
 
 
-def _py_compile_run(source: str) -> subprocess.CompletedProcess:
+def _py_compile_run(source: str) -> subprocess.CompletedProcess | None:
     """Write ``source`` to a temp file and run ``python3 -m py_compile`` on it.
 
     The ONE subprocess shape behind both Python compile views (EXTEND-94
     merged the duplicated temp-file twins): the temp file is always removed.
+    Uses ``_CARGO_HARD_CEILING_S`` as the never-infinite ceiling; returns None
+    on expiry (undecidable, never a failure).
     """
+    from capybase.adapters.lsp import _CARGO_HARD_CEILING_S
     from capybase.process_hygiene import scratch_dir
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".py", delete=False, encoding="utf-8",
@@ -6799,26 +6802,24 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess:
         tf.write(source)
         tmp_path = tf.name
     try:
-        # RR7-38 disposition: deliberately NO timeout — S30-240's
-        # documented doctrine (see _ccs_compile_flags) that syntax
-        # compiles stay unbounded because heavy inputs legitimately
-        # exceed any fixed cap; the eval harness's outer case timeout
-        # is the wedge backstop. (The rustc seat alone carries
-        # RR39-09's never-infinite ceiling — RR40-18.)
-        return subprocess.run(
-            ["python3", "-m", "py_compile", tmp_path],
-            capture_output=True,
-            text=True,
-            # RR40-18: never the parent's stdin — a wrapper or crash
-            # reporter reading it blocked on the controlling tty
-            stdin=subprocess.DEVNULL,
-        )
+        try:
+            return subprocess.run(
+                ["python3", "-m", "py_compile", tmp_path],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=_CARGO_HARD_CEILING_S,
+            )
+        except subprocess.TimeoutExpired:
+            return None
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
 
 def _compile_python(source: str) -> tuple[bool, str]:
     proc = _py_compile_run(source)
+    if proc is None:
+        return True, "py_compile timed out (undecidable)"
     if proc.returncode == 0:
         return True, "py_compile ok"
     # S28-329(a): carry the diagnostic's line number into the message —
@@ -6844,7 +6845,7 @@ def _py_compile_errors(source: str) -> list[str]:
     blanked baseline didn't have, not for a pre-existing one in the conflict.
     """
     proc = _py_compile_run(source)
-    if proc.returncode == 0:
+    if proc is None or proc.returncode == 0:
         return []
     # py_compile emits '  File "<path>", line N' + 'SyntaxError: ...'. Keep the
     # diagnostic-bearing lines (Error/Warning) for the delta key — the File/

@@ -100,7 +100,11 @@ def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
             os.killpg(proc.pid, signal.SIGKILL)
         except Exception:  # noqa: BLE001 — the group may be gone
             proc.kill()
-        out, err = proc.communicate()  # returns — the holders are dead
+        try:
+            out, err = proc.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            out = "" if text else b""
+            err = "" if text else b""
         return subprocess.CompletedProcess(
             argv, proc.returncode, stdout=out, stderr=err), True
     return subprocess.CompletedProcess(
