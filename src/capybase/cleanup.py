@@ -395,11 +395,18 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
             break
     if state_dir is None:
         return ""
-    if journal_mtime < state_dir.stat().st_mtime - 300:
+    try:
+        state_mtime = state_dir.stat().st_mtime
+    except OSError:
+        return ""
+    # Contemporaneity: refuse if the rebase state dir is newer than the
+    # unfinished journal by more than a brief flush slack (30s) — a user
+    # rebase started after a prior capybase crash must never be aborted.
+    if state_mtime > journal_mtime + 30:
         return ""
     r = subprocess.run(
         ["git", "-C", str(repo), "rebase", "--abort"],
-        capture_output=True, text=True, timeout=120,
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
         errors="replace")  # RR43-36 (RF-881)
     if r.returncode != 0 or git.operation_in_progress():
         return ""
@@ -436,17 +443,29 @@ def clean_capybase_state(
     git = GitBackend(repo, check_git=True)
     report = CleanReport(dry_run=dry_run)
 
-    # Liveness first: git's sentinels say an op is unfinished but nothing
-    # about WHO or whether anything is alive to finish it — and neither
-    # do crashed journals. The run lock is the one signal that can't lie
-    # about a LIVE run on THIS directory (a copied dir inherits the
-    # original's lock, but the lock's recorded repo path is not this one).
-    live = live_lock(repo)
-    if live:
-        report.refused = (
-            f"an active capybase run (pid {live['pid']}) holds this repo — "
-            "stop it before cleaning")
-        return report
+    # Liveness first: check THIS repo AND every linked worktree sharing the
+    # common git dir — clean deletes shared refs/branches/worktrees, so an
+    # active run in any sibling worktree must block cleaning.
+    lock_roots: list[Path] = [repo]
+    try:
+        wt_list = subprocess.run(
+            ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+        if wt_list.returncode == 0:
+            for line in os.fsdecode(wt_list.stdout).splitlines():
+                if line.startswith("worktree "):
+                    wt_p = Path(line[len("worktree "):].strip()).resolve()
+                    if wt_p not in lock_roots:
+                        lock_roots.append(wt_p)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    for check_root in lock_roots:
+        live = live_lock(check_root)
+        if live:
+            report.refused = (
+                f"an active capybase run (pid {live['pid']}) holds "
+                f"{check_root} — stop it before cleaning")
+            return report
 
     op = git.operation_in_progress()
     if op:
@@ -551,6 +570,23 @@ def clean_capybase_state(
     if state_dir.exists():
         shutil.rmtree(state_dir, ignore_errors=True)
         report.state_dir_removed = not state_dir.exists()
+    # Re-prune after removing .rebase-agent/ so any detached session worktree
+    # under .rebase-agent/sessions/<sid>/wt has its .git/worktrees/ entry cleared.
+    git.prune_worktrees()
+
+    # Remove the exact .rebase-agent/ line capybase added to <common>/info/exclude.
+    try:
+        exclude_path = git_dir / "info" / "exclude"
+        if exclude_path.is_file():
+            orig_lines = exclude_path.read_text(
+                encoding="utf-8", errors="replace").splitlines(keepends=True)
+            kept_lines = [
+                ln for ln in orig_lines if ln.strip() != ".rebase-agent/"
+            ]
+            if len(kept_lines) != len(orig_lines):
+                exclude_path.write_text("".join(kept_lines), encoding="utf-8")
+    except OSError:
+        pass
 
     # The object store is NEVER touched: no reflog expiry, no gc. The
     # deleted branches/worktrees already unpinned capybase's objects,
