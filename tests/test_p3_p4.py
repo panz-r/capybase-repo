@@ -63,7 +63,7 @@ def test_dependent_insertion_declines():
         "        pass",
         "",
         "def main():",
-        "    return Handler()",
+        "    return None",
     ])
     deleter = "\n".join([  # deletes the class (pure deletion)
         "def main():",
@@ -86,7 +86,7 @@ def test_dependent_insertion_declines():
         "        return Handler()",  # the insertion's dependency
         "",
         "def main():",
-        "    return Handler()",
+        "    return None",
     ])
     out = _try_insertion_within_deletion(base, deleter, inserter)
     assert out is None, (
@@ -105,7 +105,7 @@ def test_dependent_insertion_declines():
         "        return 42",
         "",
         "def main():",
-        "    return Handler()",
+        "    return None",
     ])
     ok = _try_insertion_within_deletion(base, deleter, independent)
     assert ok is not None and "def note" in ok, ok
@@ -202,6 +202,21 @@ def test_rr_n24_out_of_zone_insertion_declines_no_silent_drop():
     out = _try_insertion_within_deletion(
         BASE_TWO_BLOCK, CUR_TWO_BLOCK, inserter)
     assert out is None
+
+
+def test_insertion_within_deletion_declines_impure_deleter():
+    """A deleter that also inserts lines before the deleted block shifts
+    _deleter_pos's delete-only arithmetic and would splice the rescued
+    insertion before surviving neighbors. Decline unless the deleter's
+    opcodes are equal/delete only."""
+    base = "\n".join(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]) + "\n"
+    deleter = "\n".join(["a", "X", "b", "i", "j"]) + "\n"
+    inserter = (
+        "\n".join(["a", "b", "c", "d", "new1", "e", "f", "g", "h", "i", "j"])
+        + "\n"
+    )
+    assert _try_insertion_within_deletion(base, deleter, inserter) is None
+    assert _try_insertion_within_deletion(base, inserter, deleter) is None
 
 
 def _mk_unit(base: str, cur: str, rep: str):

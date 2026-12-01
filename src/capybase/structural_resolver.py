@@ -1271,14 +1271,22 @@ def _try_insertion_within_deletion(
         if any(tag not in ("equal", "insert") for tag, *_ in inserter_ops):
             continue
 
+        # Deleter purity guard: symmetric with the inserter guard above.
+        # _deleter_pos maps base->deleter positions assuming delete-only
+        # arithmetic; a deleter that also inserted or replaced lines would
+        # shift the splice position before surviving neighbors.
+        deleter_ops = _dl.SequenceMatcher(
+            None, bl, dl_, autojunk=False).get_opcodes()
+        if any(tag not in ("equal", "delete") for tag, *_ in deleter_ops):
+            continue
+
         # The CONTIGUOUS deletion blocks (RR-N-24: each block is its
         # own capture zone — the old min/max zone spanned the surviving
         # gaps between blocks and hoisted insertions to the first
         # block's start). The size gate stays SUMMED across blocks
         # (the shape's total deletion magnitude).
         del_ops = [
-            (i1, i2) for tag, i1, i2, _, _ in _dl.SequenceMatcher(
-                None, bl, dl_, autojunk=False).get_opcodes()
+            (i1, i2) for tag, i1, i2, _, _ in deleter_ops
             if tag == "delete"]
         if not del_ops:
             continue
