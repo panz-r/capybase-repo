@@ -413,7 +413,8 @@ def counterexample_id_for(probe: ProbeRef, classification:
         probe.input_fingerprint,
         classification.value, expected, candidate,
         *sorted(violated_obligations)))
-    return "cx-" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    return "cx-" + hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 def counterexample_from(classification: BehaviorClassification,

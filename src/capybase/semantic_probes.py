@@ -439,7 +439,8 @@ class ProbeSpec:
 def _probe_id_for(command: tuple, focus: str,
                   input_class: str) -> str:
     blob = "\x00".join(("\x00".join(command), focus, input_class))
-    return "pr-" + hashlib.sha256(blob.encode("utf-8")) \
+    from capybase.carrier import carrier_key
+    return "pr-" + hashlib.sha256(carrier_key(blob)) \
         .hexdigest()[:16]
 
 

@@ -302,7 +302,8 @@ def unit_body_fingerprint(body: str, *, lang: str | None = None) -> str:
     meaningful = len(_filter_code_lines(rest.split("\n"), lang=lang))
     if not norm:
         return f"l{meaningful}"
-    digest = hashlib.sha1(norm.encode("utf-8")).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    digest = hashlib.sha1(carrier_key(norm)).hexdigest()[:16]
     return f"l{meaningful}:{digest}"
 
 

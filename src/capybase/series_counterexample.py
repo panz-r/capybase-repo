@@ -132,8 +132,9 @@ class SeriesCounterexample:
             # json.dumps(sort_keys=True) sorts at EVERY level.
             json.dumps(self.fingerprints, sort_keys=True,
                        default=repr)))
+        from capybase.carrier import carrier_key
         self.counterexample_id = hashlib.sha256(
-            material.encode()).hexdigest()[:16]
+            carrier_key(material)).hexdigest()[:16]
         self.statement = DEAD_END_STATEMENT
         return self
 

@@ -103,8 +103,9 @@ def conflict_shape_hash(
     base_n = _normalize(base)
     cur_shape = _side_shape(base_n, _normalize(current))
     rep_shape = _side_shape(base_n, _normalize(replayed))
+    from capybase.carrier import carrier_key
     blob = f"cur={cur_shape}|rep={rep_shape}"
-    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(carrier_key(blob)).hexdigest()[:12]
 
 
 def shape_for_unit(unit: Any) -> str:

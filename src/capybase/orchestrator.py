@@ -43,6 +43,7 @@ from capybase.context_builder import (
                            # LIVE — tests bind it through this
                            # namespace (the affinity class)
 )
+from capybase.carrier import carrier_bytes, carrier_key
 from capybase.escalation import write_review_bundle
 from capybase.git_backend import GitBackend, GitError
 # TRIAL-R88 size re-triage: relocated verbatim to git_backend; the
@@ -1968,7 +1969,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             + (unit.current.text or "") + "\x00"
             + (unit.replayed.text or "")
         )
-        key = f"{_hl.sha1(content.encode()).hexdigest()[:16]}:{unit.path}"
+        key = f"{_hl.sha1(carrier_key(content)).hexdigest()[:16]}:{unit.path}"
         cached_text = cache.get(key)
         if cached_text is None:
             return None
@@ -4304,7 +4305,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 "mode": result.mode,
                 "candidate_lines": len((result.text or "").splitlines()),
                 "declined_text_sha8": __import__("hashlib").sha256(
-                    (result.text or "").encode()).hexdigest()[:8],
+                    carrier_key(result.text or "")).hexdigest()[:8],
             },
             step_index=self.step,
             path=unit.path,
@@ -8873,7 +8874,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         try:
             _cur_sha = hashlib.sha1(
-                (buffer or "").encode("utf-8")).hexdigest()[:16]
+                carrier_bytes(buffer or "")).hexdigest()[:16]
         except Exception:  # noqa: BLE001
             _cur_sha = None
         for _sha, _buf in entries:
@@ -12006,7 +12007,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         recomposes and the file gate judges), None otherwise.
         """
         import hashlib as _coh_hl
-        key = _coh_hl.sha1((buffer or "").encode()).hexdigest()[:16]
+        key = _coh_hl.sha1(carrier_key(buffer or "")).hexdigest()[:16]
         checked = getattr(self, "_coherence_checked", None)
         if checked is None:
             checked = {}
@@ -13067,7 +13068,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                             + (unit.current.text or "") + "\x00"
                             + (unit.replayed.text or "")
                         )
-                        _key = f"{_hl.sha1(_content.encode()).hexdigest()[:16]}:{unit.path}"
+                        _key = f"{_hl.sha1(carrier_key(_content)).hexdigest()[:16]}:{unit.path}"
                         self._step_shape_cache[_key] = (
                             outcome.accepted.resolved_text
                         )
@@ -22181,8 +22182,8 @@ attach_brief_advisory(prompt, _brief, _window)
                          ("dw:keep_delete", "")],
                         "dw:keep_replay",
                         _hl3.sha256(
-                            (unit.original_worktree_text
-                             or base or "").encode()).hexdigest(),
+                            carrier_key(unit.original_worktree_text
+                                        or base or "")).hexdigest(),
                         replay_item=self._current_replay_item(),
                         evidence={
                             "seat": "delete_rewrite_adjudication",
@@ -27339,7 +27340,7 @@ attach_brief_advisory(prompt, _brief, _window)
             return
         from capybase.resolution_engine import _render_failure
         hard = list(validation.hard_failures or [])
-        sha8 = hashlib.sha256(text.encode()).hexdigest()[:8]
+        sha8 = hashlib.sha256(carrier_key(text)).hexdigest()[:8]
         prev = unit.structural_metadata.get("_deterministic_near_miss")
         unit.structural_metadata["_deterministic_near_miss"] = {
             "mechanism": mechanism,
@@ -28396,7 +28397,7 @@ attach_brief_advisory(prompt, _brief, _window)
         except Exception:  # noqa: BLE001
             saved = None
         try:
-            self.git.write_worktree_file(path, text.encode("utf-8"))
+            self.git.write_worktree_file(path, carrier_bytes(text))
             ok, _out = self._run_raw_test(cmd)
             return bool(ok)
         except Exception:  # noqa: BLE001 — the adjudication is advisory
@@ -28947,7 +28948,7 @@ attach_brief_advisory(prompt, _brief, _window)
                              (f"take:{taken}", buffer)],
                             f"flip:{other}",
                             _hl2.sha256(
-                                (base_text or "").encode()
+                                carrier_key(base_text or "")
                             ).hexdigest(),
                             replay_item=self._current_replay_item(),
                             evidence={
@@ -29283,7 +29284,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     self.journal, self.step, path,
                     [(f"model_merge", merged), (f"take:{taken}", buffer)],
                     "model_merge",
-                    _hl3.sha256((base_text or "").encode()).hexdigest(),
+                    _hl3.sha256(carrier_key(base_text or "")).hexdigest(),
                     replay_item=self._current_replay_item(),
                     evidence={
                         "seat": "both_rewrite_adjudication",
@@ -29744,7 +29745,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # end-of-step flow.
         try:
             from pathlib import Path as _P24
-            _pre_probe = (_P24(self.git.repo) / path).read_text()
+            _pre_probe = (_P24(self.git.repo) / path).read_text(
+                encoding="utf-8", errors="surrogateescape")
         except Exception:  # noqa: BLE001 — restore fallback only
             _pre_probe = (per_unit_buffer if per_unit_buffer is not None
                           else original)
@@ -30333,7 +30335,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # never the buffer (the wsr rung's restore contract is mid-loop and
         # does not transfer here).
         try:
-            _pre_probe_text = (Path(self.git.repo) / path).read_text()
+            _pre_probe_text = (Path(self.git.repo) / path).read_text(
+                encoding="utf-8", errors="surrogateescape")
         except Exception:  # noqa: BLE001 — restore fallback only
             _pre_probe_text = buffer
         outcomes: dict[str, tuple[bool, object]] = {}

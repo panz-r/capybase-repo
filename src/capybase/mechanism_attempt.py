@@ -69,13 +69,14 @@ def routing_state_key(*, step: int, unit_id: str, path: str,
     enter the key at the routing points where they exist —
     M10-6's re-route-after-progress. The registration's full
     input set is honored where the inputs are real."""
+    from capybase.carrier import carrier_key
     blob = json.dumps({
         "step": step, "unit_id": unit_id, "path": path,
         "sides": sides_digest, "residuals": residual_set_digest,
         "obligations": obligations_digest,
         "failures": failures_digest,
     }, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 def attempt_fingerprint(state_key: str, mechanism: str) -> str:
@@ -83,10 +84,11 @@ def attempt_fingerprint(state_key: str, mechanism: str) -> str:
     the mechanism attempted against it (the M10-1 event's
     fingerprint — same state, different mechanism, different
     attempt)."""
+    from capybase.carrier import carrier_key
     blob = json.dumps({"state": state_key,
                        "mechanism": mechanism},
                       sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 def digest_of_strings(parts) -> str:
@@ -95,9 +97,10 @@ def digest_of_strings(parts) -> str:
     the obligations' content, the failures' content."""
     # RR27-10: None reads as no parts — the sorted() over None
     # crashed callers passing an absent set
+    from capybase.carrier import carrier_key
     blob = json.dumps(sorted(str(p) for p in (parts or ())),
                       separators=(",", ":"))
-    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:12]
 
 
 def sides_digest(unit) -> str:

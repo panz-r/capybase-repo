@@ -196,8 +196,9 @@ def build_provenance_prompt(packet: EvidencePacket) -> str:
     # old global-random.shuffle made 12 identical calls produce 11
     # distinct prompts.
     evidence = list(d["evidence"])
+    from capybase.carrier import carrier_key
     seed = int(hashlib.sha256(
-        str(d["claim"]["claim_id"]).encode()).hexdigest()[:8], 16)
+        carrier_key(str(d["claim"]["claim_id"]))).hexdigest()[:8], 16)
     random.Random(seed).shuffle(evidence)
     # RR30-15: same quoting law as the contradiction prompt — the
     # provenance juror's evidence lines are untrusted source content.

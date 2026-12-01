@@ -105,8 +105,9 @@ class OriginalEscalationSnapshot:
         """The tamper check: the self-fingerprint recomputes over
         every content field — ANY post-capture mutation (even via
         object.__setattr__) breaks it."""
+        from capybase.carrier import carrier_key
         want = hashlib.sha256(
-            self._material().encode()).hexdigest()[:16]
+            carrier_key(self._material())).hexdigest()[:16]
         return bool(self.snapshot_fingerprint) and \
             self.snapshot_fingerprint == want
 
@@ -206,8 +207,9 @@ def capture_from_repo(repo, session_id: str, todo_position: int,
         root_diagnostics=tuple(root_diagnostics),
         validation_evidence=validation_evidence,
         failure_state=failure_state)
+    from capybase.carrier import carrier_key
     object.__setattr__(snap, "snapshot_fingerprint", hashlib.sha256(
-        snap._material().encode()).hexdigest()[:16])
+        carrier_key(snap._material())).hexdigest()[:16])
     return snap
 
 

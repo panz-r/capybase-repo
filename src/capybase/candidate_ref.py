@@ -138,7 +138,8 @@ def _config_fingerprint(config: Config) -> str:
         blob = json.dumps(config.model_dump(), sort_keys=True, default=str)
     except Exception:  # noqa: BLE001 — fingerprint is best-effort
         blob = repr(config)
-    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 def _profile_fingerprint() -> str:

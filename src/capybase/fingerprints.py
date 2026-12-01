@@ -72,17 +72,19 @@ def diagnostic_ref_id(line_free_key: tuple) -> str:
     — same defect at a different line is the SAME ref; this is the
     EntityRef stable_id for diagnostic:<id>, so claims about a
     diagnostic survive line drift between runs."""
+    from capybase.carrier import carrier_key
     return hashlib.sha256(
-        "\x00".join(str(part) for part in line_free_key)
-        .encode()).hexdigest()[:16]
+        carrier_key("\x00".join(str(part) for part in line_free_key))
+    ).hexdigest()[:16]
 
 
 def command_fingerprint(validator: str, command: str) -> str:
     """VALIDATOR COMMAND identity (seed 1): sha256(validator \\0
     command)[:16]. Same formula, byte-identical to
     causal_validation.command_fingerprint — the pin proves it."""
+    from capybase.carrier import carrier_key
     return hashlib.sha256(
-        f"{validator}\x00{command}".encode()).hexdigest()[:16]
+        carrier_key(f"{validator}\x00{command}")).hexdigest()[:16]
 
 
 def baseline_cache_key(tree_oid: str, validator: str, command: str,
@@ -99,10 +101,11 @@ def baseline_cache_key(tree_oid: str, validator: str, command: str,
     # hit, P24's MUST-miss broken). NUL never occurs in a real env
     # name or value (execve semantics), so the \x00 framing is
     # injective here.
+    from capybase.carrier import carrier_key
     parts = [tree_oid, validator, command, toolchain or ""]
     for k in sorted((env or {}).items()):
         parts.extend((str(k[0]), str(k[1])))
-    return hashlib.sha256("\x00".join(parts).encode()).hexdigest()
+    return hashlib.sha256(carrier_key("\x00".join(parts))).hexdigest()
 
 
 def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
@@ -114,11 +117,12 @@ def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
     'd'} and the novelty guard discarded a distinct tree as a
     repeat. Byte-identical to
     repair_loop.candidate_fingerprint."""
+    from capybase.carrier import carrier_key
     blob = "\x00".join(
         f"{len(p)}:{p}:{len(candidate_texts[p])}:"
         f"{candidate_texts[p]}"
         for p in sorted(candidate_texts))
-    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 def diagnostic_identity(diagnostic, roots: tuple[str, ...] = ()) \

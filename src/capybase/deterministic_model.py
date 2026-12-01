@@ -53,7 +53,8 @@ class TextEdit:
 
 def text_hash(text: str) -> str:
     """The short content hash used across all primitives."""
-    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    return hashlib.sha256(carrier_key(text or "")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)

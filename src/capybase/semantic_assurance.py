@@ -109,9 +109,10 @@ class BehaviorVector:
     def fingerprint(self) -> str:
         scrub = self._VOLATILE_RE.sub("<vol>",
                                        f"{self.stdout}\x00{self.stderr}")
+        from capybase.carrier import carrier_key
         blob = f"{self.exit_code}\x00{self.timed_out}\x00" \
                f"{scrub}\x00{self.exception_class}"
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 _EXCEPTION_RE = re.compile(
@@ -191,13 +192,15 @@ class BehaviorObservation:
 
 
 def _env_fingerprint() -> str:
+    from capybase.carrier import carrier_key
     blob = f"{sys.version_info[:3]}|{sys.platform}"
-    return hashlib.sha256(blob.encode()).hexdigest()[:12]
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:12]
 
 
 def _input_fingerprint(command: list[str], cwd_rel: str) -> str:
+    from capybase.carrier import carrier_key
     blob = "\x00".join(command) + f"\x00{cwd_rel}"
-    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 def run_behavior_probe(git: GitBackend, *, probe_id: str,

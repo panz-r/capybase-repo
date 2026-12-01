@@ -270,7 +270,8 @@ def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
         f"{len(p)}:{p}:{len(candidate_texts[p])}:"
         f"{candidate_texts[p]}"
         for p in sorted(candidate_texts))
-    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 @dataclass

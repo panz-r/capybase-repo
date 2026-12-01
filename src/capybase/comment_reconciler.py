@@ -1331,7 +1331,8 @@ def flight_key(
         frozen_fingerprint, candidate_fingerprint, ledger_fingerprint,
         evidence_builder_version, jury_prompt_version, model_version,
     ])
-    return hashlib.sha256(parts.encode("utf-8")).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    return hashlib.sha256(carrier_key(parts)).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------

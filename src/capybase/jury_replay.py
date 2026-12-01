@@ -214,9 +214,10 @@ def _build_full_ledger(
 
 def _compute_fingerprint(frozen_code_path: Path, lang: str = "python") -> str:
     """Recompute the executable-token fingerprint from the frozen code file."""
-    code = frozen_code_path.read_text(encoding="utf-8")
+    from capybase.carrier import carrier_key
+    code = frozen_code_path.read_text(encoding="utf-8", errors="surrogateescape")
     tokens = _executable_tokens(code, lang)
-    return hashlib.sha256(tokens.encode()).hexdigest()[:16]
+    return hashlib.sha256(carrier_key(tokens)).hexdigest()[:16]
 
 
 def _detect_lang(code: str) -> str:

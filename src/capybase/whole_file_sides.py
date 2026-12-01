@@ -213,8 +213,9 @@ def _retain_series_choice_point(
         identity=lbl, current_verdict="VALID")
         for lbl in ordered]
     ranking = rank_candidates(rcs)
+    from capybase.carrier import carrier_key
     tree_oids = {
-        lbl: hashlib.sha256(buf.encode()).hexdigest()[:16]
+        lbl: hashlib.sha256(carrier_key(buf)).hexdigest()[:16]
         for lbl, buf in sides_bufs}
     parent_oid = f"pre_pick:{parent_fingerprint[:16]}"
     try:
@@ -425,13 +426,14 @@ def _try_whole_file_portfolio(
         # telemetry-never-blocks law)
         try:
             import hashlib as _hl
+            from capybase.carrier import carrier_key
             _retain_series_choice_point(
                 journal, step_index, path,
                 [(f"wf_side:{s}", buf)
                  for s, buf, _ic in _qualifying],
                 f"wf_side:{_side}",
                 _hl.sha256(
-                    (_per_unit_buf or "").encode()).hexdigest(),
+                    carrier_key(_per_unit_buf or "")).hexdigest(),
                 replay_item=replay_item,
                 evidence={"seat": "whole_file_portfolio",
                           "intent_coverage": {

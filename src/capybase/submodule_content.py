@@ -495,7 +495,8 @@ def _tripwire(before: dict, after: dict, written=()) -> str:
 def _cache_repo(cache_dir: Path, url: str) -> Path:
     tail = re.sub(r"[^A-Za-z0-9._-]+", "_",
                   url.split("://", 1)[-1]).strip("_")[-60:]
-    digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
+    from capybase.carrier import carrier_key
+    digest = hashlib.sha256(carrier_key(url)).hexdigest()[:12]
     return cache_dir / f"{tail}-{digest}.git"
 
 

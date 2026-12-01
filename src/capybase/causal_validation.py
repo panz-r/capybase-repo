@@ -138,7 +138,9 @@ class ValidationEvidence:
 def command_fingerprint(validator: str, command: str) -> str:
     """P22: a stable identity for WHAT ran (the draft's validator
     configuration + command component of the cache key)."""
-    return hashlib.sha256(f"{validator}\x00{command}".encode()).hexdigest()[:16]
+    from capybase.carrier import carrier_key
+    return hashlib.sha256(
+        carrier_key(f"{validator}\x00{command}")).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------
@@ -597,10 +599,11 @@ def baseline_cache_key(tree_oid: str, validator: str, command: str,
     # hit, P24's MUST-miss broken). NUL never occurs in a real env
     # name or value (execve semantics), so the \x00 framing is
     # injective here.
+    from capybase.carrier import carrier_key
     parts = [tree_oid, validator, command, toolchain or ""]
     for k in sorted((env or {}).items()):
         parts.extend((str(k[0]), str(k[1])))
-    return hashlib.sha256("\x00".join(parts).encode()).hexdigest()
+    return hashlib.sha256(carrier_key("\x00".join(parts))).hexdigest()
 
 
 # ---------------------------------------------------------------------------

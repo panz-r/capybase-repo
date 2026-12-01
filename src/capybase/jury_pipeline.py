@@ -695,8 +695,10 @@ class JuryPipelineMixin:
                 from capybase.jury_enforce import EnforcementRouter, EnforcementContext
                 from capybase.comment_reconciler import _executable_tokens
                 import hashlib as _hashlib
+                from capybase.carrier import carrier_key
                 frozen_fp = _hashlib.sha256(
-                    _executable_tokens(frozen_code, lang).encode()).hexdigest()[:16]
+                    carrier_key(_executable_tokens(frozen_code, lang))
+                ).hexdigest()[:16]
                 enable_reopen = getattr(
                     self.config.future, "enable_jury_code_reopen", False)
                 enforce_router = EnforcementRouter(enable_code_reopen=enable_reopen)

@@ -1219,7 +1219,8 @@ def _line_col_to_byte(text: str, lineno: int, col: int) -> int:
     if lineno >= len(lines):
         return len(text)
     char_pos = sum(len(lines[i]) + 1 for i in range(lineno))
-    line_bytes = lines[lineno].encode("utf-8")
+    from capybase.carrier import carrier_key
+    line_bytes = carrier_key(lines[lineno])
     col_clipped = max(0, min(col, len(line_bytes)))
     char_offset = len(line_bytes[:col_clipped].decode(
         "utf-8", errors="ignore"))
