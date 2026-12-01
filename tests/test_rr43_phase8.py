@@ -30,6 +30,47 @@ def test_rr43_03_rustc_declines_the_bridge():
         assert not _is_c_build_command(cmd), cmd
 
 
+def test_validator_stability_defaults_nondeterministic_except_pure_builds():
+    """Only known compile/build commands (with no test/check target) read as
+    deterministic; test runners, build-driver test targets, and unknown
+    commands default to potentially_nondeterministic."""
+    from capybase.orchestrator import Orchestrator
+
+    orch = Orchestrator.__new__(Orchestrator)
+    for cmd in (
+        "make -j1",
+        "cmake --build build",
+        "ninja -C out",
+        "gcc -c foo.c",
+        "clang++ -std=c++20 a.cpp",
+        "cargo check",
+        "cargo build --tests",
+        "go build ./...",
+        "rustc main.rs",
+        "tsc --noEmit",
+    ):
+        assert orch._validator_stability(cmd) == "deterministic", cmd
+
+    for cmd in (
+        "pytest -q",
+        "make test",
+        "make check",
+        "ninja test",
+        "meson test",
+        "cargo test",
+        "cargo nextest run",
+        "phpunit",
+        "jest",
+        "tox",
+        "./run-tests.sh",
+        "sh -c 'make && make test'",
+        "",
+    ):
+        assert (
+            orch._validator_stability(cmd) == "potentially_nondeterministic"
+        ), cmd
+
+
 # ---------------------------------------------------------------------------
 # RR43-04 — the restore identity keys on the head language's
 # overloading law

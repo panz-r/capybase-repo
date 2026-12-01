@@ -30721,17 +30721,46 @@ attach_brief_advisory(prompt, _brief, _window)
     def _validator_stability(self, cmd: str) -> str:
         """P31 (S29-235): causal comparison assumes V(T)/V(C) are
         reproducible. Compilers/linkers/builds are DETERMINISTIC_ENOUGH;
-        test runners and generated integration gates are
+        test runners, test targets, and unknown commands default to
         POTENTIALLY_NONDETERMINISTIC — an apparent candidate-only
         regression there gets ONE confirmation run before it may arm
         the causal authority (a single flaky test must never acquire
         authoritative regression status)."""
         import re
+        import shlex
 
-        if re.search(r"\bpytest\b|\bcargo test\b|\bctest\b|\bgo test\b"
-                     r"|\bmvn test\b|\bunittest\b", cmd or ""):
+        c = (cmd or "").strip()
+        if not c:
             return "potentially_nondeterministic"
-        return "deterministic"
+        if re.search(
+            r"\b(?:pytest|ctest|unittest|phpunit|jest|tox|nextest|run-tests)\b"
+            r"|\b(?:make|gmake|ninja|meson)\b[^;&|]*\b(?:test|check)\b"
+            r"|\b(?:cargo|go|mvn|npm|yarn|pnpm)\b[^;&|]*\btest\b",
+            c,
+        ):
+            return "potentially_nondeterministic"
+        try:
+            toks = shlex.split(c)
+        except ValueError:
+            return "potentially_nondeterministic"
+        prog = next((t for t in toks if not re.match(r"^\w+=", t)), "")
+        base = prog.rsplit("/", 1)[-1]
+        if base in ("cargo", "go"):
+            idx = toks.index(prog)
+            sub = next((t for t in toks[idx + 1:] if not t.startswith("-")), "")
+            return (
+                "deterministic"
+                if sub in ("check", "build", "clippy", "vet")
+                else "potentially_nondeterministic"
+            )
+        if re.match(
+            r"^(?:cc|gcc|gcc-[-\w]+|clang|clang\+\+|clang\+\+-[-\w]+"
+            r"|g\+\+|g\+\+-[-\w]+|c\+\+|cl|clang-cl|make|gmake|ninja"
+            r"|cmake|meson|nmake|scons|rustc|tsc)$",
+            base,
+        ):
+            return "deterministic"
+        return "potentially_nondeterministic"
 
     def _causal_enabled(self) -> bool:
         """P29's INTERNAL diagnostic kill switch (never user-facing
