@@ -846,15 +846,25 @@ def rust_cargo_probe_diag(repo_root) -> dict:
     try:
         import subprocess as _sp
         import os as _os
+        from capybase.adapters.lsp import _CARGO_HARD_CEILING_S
+
         _diag = _sp.run(
             ["cargo", "check", "--message-format=short"],
-            cwd=str(repo_root), capture_output=True, text=True,
-            timeout=None)
+            cwd=str(repo_root),
+            stdin=_sp.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_CARGO_HARD_CEILING_S,
+        )
+        _secret_parts = ("token", "key", "password")
         return {
             "diag_rc": _diag.returncode,
             "diag_tail": (_diag.stderr or "")[-600:],
-            "env": {k: v for k, v in _os.environ.items()
-                    if k.startswith(("CARGO", "RUST", "CC", "PATH"))},
+            "env": {
+                k: v for k, v in _os.environ.items()
+                if k.startswith(("CARGO", "RUST", "CC", "PATH"))
+                and not any(s in k.lower() for s in _secret_parts)
+            },
         }
     except Exception:  # noqa: BLE001 — diagnostic is best-effort
         return {}
