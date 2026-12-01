@@ -186,6 +186,10 @@ class TestExecutionMixin:
 
         budget = int(getattr(self.config.tests, "suite_timeout_seconds", 0)
                      or 1800)
+        self.journal.emit(
+            "suite_gate_started",
+            {"command": cmd[:200], "content_sha": sha, "timeout_s": budget},
+            step_index=self.step)
         _t0 = _ss_time.monotonic()
         outcome, passed, returncode, output, note = (
             "undecided", None, None, "", "")
@@ -199,7 +203,22 @@ class TestExecutionMixin:
             output = _suite_text(exc.stdout) + _suite_text(exc.stderr)
         except Exception as exc:  # noqa: BLE001 — a suite that could not run
             note = f"{type(exc).__name__}: {str(exc)[:160]}"
-        duration = round(_ss_time.monotonic() - _t0, 1)
+        elapsed_s = _ss_time.monotonic() - _t0
+        duration = round(elapsed_s, 1)
+        _ledger = getattr(self, "cost_ledger", None)
+        if _ledger is not None:
+            try:
+                from capybase.cost_ledger import CostRecord
+                _ledger.charge(
+                    CostRecord(
+                        mechanism="test_gate",
+                        wall_ms=int(elapsed_s * 1000),
+                        process_launches=1,
+                    ),
+                    step=self.step,
+                )
+            except Exception:  # noqa: BLE001 — accounting never blocks the gate
+                pass
 
         if outcome == "timeout":
             pass
@@ -302,6 +321,9 @@ class TestExecutionMixin:
         self._last_tests_compiler_indictment = record.passed is not True
         self._last_causal_delta = record.delta
         self._last_attributed_merge_errors = list(record.errors)
+        self._last_gate_error_lines = (
+            list(record.failing) if record.passed is not True else []
+        )
         self._last_gate_reason = (record.reason if record.passed is not True
                                   else None)
         if record.passed is not True:

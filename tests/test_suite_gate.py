@@ -104,8 +104,13 @@ def test_a_failed_test_fails_the_gate_and_feeds_the_repair_chains(tmp_path):
     assert root.symbol == "a_test" and root.role == "root_cause"
     assert orch._last_attributed_merge_errors == [
         "test failed: a_test"]
+    assert orch._last_gate_error_lines == ["test failed: a_test"]
     assert orch._last_gate_cmd == "printf 'not ok 1 - a_test\\n'; exit 1"
     assert orch._last_gate_reason == "suite gate failed: test failed: a_test"
+    started = [e for e in orch.journal.read_events()
+               if e.event_type == "suite_gate_started"]
+    assert len(started) == 1
+    assert orch.cost_ledger.totals()["process_launches"] >= 2
 
 
 def test_a_test_target_that_does_not_compile_is_a_located_diagnostic(tmp_path):
