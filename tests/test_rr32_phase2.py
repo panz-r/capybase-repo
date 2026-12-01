@@ -116,21 +116,20 @@ def test_rr32_15_dirty_read_checks_ok():
     timeout's empty stdout parsed as 'no dirty files', the stash was
     skipped, and the continue refused on a genuinely dirty
     worktree."""
-    from capybase.git_backend import GitBackend
+    from capybase.git_backend import GitBackend, GitError
 
     class _FakeGB(GitBackend):
         def __init__(self):  # noqa: D107
             pass
 
-        def _run(self, *a, **k):
-            return NS(ok=False, returncode=-1, stdout="",
-                      stderr="wall")
+        def _run_raw(self, *a, **k):
+            raise GitError("wall")
 
     assert _FakeGB().dirty_tracked_files() == []
     src = (REPO / "src/capybase/git_backend.py").read_text()
     i = src.index("def dirty_tracked_files")
     seg = src[i:i + 700]
-    assert "if not r.ok:" in seg
+    assert "except GitError:" in seg
 
 
 def test_rr32_03_defer_seat_carries_the_own_bytes_law():

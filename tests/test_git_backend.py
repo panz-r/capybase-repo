@@ -214,3 +214,66 @@ def test_rr21_49_blob_at_preserves_binary_bytes(tmp_path):
     assert git.blob_at("HEAD", "bin.dat") == payload
     assert git.blob_at("HEAD", "t.txt") == b"plain\n"
     assert git.blob_at("HEAD", "nope.bin") is None
+
+
+def test_path_listings_preserve_non_ascii_and_leading_space(tmp_path):
+    """dirty_tracked_files, unmerged_paths, untracked_files, and
+    Orchestrator._tracked_files_index use -z + surrogateescape so
+    non-ASCII and leading-space paths are never C-quoted or stripped."""
+    import subprocess as sp
+    from capybase.continue_stash import stash_dirty_for_continue
+    from capybase.orchestrator import Orchestrator
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+
+    def g(*a, ok=True):
+        r = sp.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
+        if ok:
+            assert r.returncode == 0, (a, r.stderr)
+        return r
+
+    g("init", "-q", "-b", "main")
+    g("config", "core.quotePath", "true")
+    (repo / "café.txt").write_text("base\n", encoding="utf-8")
+    (repo / " lead.txt").write_text("base\n", encoding="utf-8")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+
+    # Branch conflict on café.txt
+    g("checkout", "-qb", "side")
+    (repo / "café.txt").write_text("side\n", encoding="utf-8")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "side")
+
+    g("checkout", "-q", "main")
+    (repo / "café.txt").write_text("main\n", encoding="utf-8")
+    g("add", "-A")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "main")
+
+    # Dirty tracked leading-space file and untracked non-ASCII/leading-space files
+    (repo / " lead.txt").write_text("dirty\n", encoding="utf-8")
+    (repo / "untr café.txt").write_text("u\n", encoding="utf-8")
+    (repo / " untr.txt").write_text("u2\n", encoding="utf-8")
+
+    git = GitBackend(repo)
+    assert git.dirty_tracked_files() == [" lead.txt"]
+    assert sorted(git.untracked_files()) == [" untr.txt", "untr café.txt"]
+
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.git = git
+    assert orch._tracked_files_index() == {"café.txt", " lead.txt"}
+
+    # Stash dirty tracked café.txt cleanly (previously quoted pathspec failed)
+    (repo / " lead.txt").write_text("base\n", encoding="utf-8")
+    (repo / "café.txt").write_text("dirty cafe\n", encoding="utf-8")
+    assert git.dirty_tracked_files() == ["café.txt"]
+    stashed = stash_dirty_for_continue(
+        git, ["café.txt"], lambda *a, **k: None, 1, "stash")
+    assert stashed is not None
+    assert git.dirty_tracked_files() == []
+
+    # Merge conflict on café.txt -> unmerged_paths returns unquoted path
+    g("merge", "side", ok=False)
+    assert git.unmerged_paths() == ["café.txt"]
+

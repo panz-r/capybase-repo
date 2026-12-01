@@ -51,6 +51,23 @@ def session_git_env() -> dict:
     return env
 
 
+def parse_porcelain_z(raw: bytes) -> list[tuple[str, str]]:
+    """Parse ``git status --porcelain -z`` bytes into ``(xy, path)`` pairs,
+    preserving leading/trailing spaces and non-UTF-8 bytes via surrogateescape."""
+    parts = raw.decode("utf-8", "surrogateescape").split("\0")
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i < len(parts):
+        rec = parts[i]
+        i += 1
+        if len(rec) < 4:
+            continue
+        out.append((rec[:2], rec[3:]))
+        if rec[0] in ("R", "C") or rec[1] in ("R", "C"):
+            i += 1
+    return out
+
+
 class GitError(RuntimeError):
     """A git command failed or returned unexpected output."""
 
@@ -481,12 +498,10 @@ class GitBackend:
         the rebase creates. Same .rebase-agent exclusion as
         worktree_is_clean.
         """
-        out = self._run_ok(
-            ["status", "--porcelain", "--", ":(exclude).rebase-agent"],
-            what="status --porcelain",
+        raw = self._run_raw(
+            ["status", "--porcelain", "-z", "--", ":(exclude).rebase-agent"],
         )
-        return [line[3:].strip() for line in out.splitlines()
-                if line.startswith("?? ")]
+        return [path for xy, path in parse_porcelain_z(raw) if xy == "??"]
 
     def worktree_is_clean(self) -> bool:
         """True if the worktree has no user changes.
@@ -808,27 +823,28 @@ class GitBackend:
         return cont, False
 
     def dirty_tracked_files(self) -> list[str]:
-        """Unstaged modifications to tracked files (``git diff --name-only``).
+        """Unstaged modifications to tracked files (``git diff --name-only -z``).
 
         RR32-15: returns [] on an unreadable result — a wall timeout's
         EMPTY stdout otherwise parsed as "no dirty files", the stash
         was skipped, and the continue refused on a genuinely dirty
         worktree; the caller re-checks .ok when [] is load-bearing."""
-        r = self._run(["diff", "--name-only"], what="diff --name-only")
-        if not r.ok:
+        try:
+            raw = self._run_raw(["diff", "--name-only", "-z"])
+        except GitError:
             return []
-        return [ln.strip() for ln in (r.stdout or "").splitlines() if ln.strip()]
+        return [
+            p for p in raw.decode("utf-8", "surrogateescape").split("\0") if p
+        ]
 
     def unmerged_paths(self) -> list[str]:
-        """Distinct paths with conflict stages in the index (``git ls-files -u``).
+        """Distinct paths with conflict stages in the index (``git ls-files -u -z``).
 
         The staging→continue interval's health check: a staged resolution
         clears these; their reappearance means a merge re-ran and overwrote
         the staging (the cython-0020 continue-loop forensics — s27-51).
         """
-        r = self._run(["ls-files", "-u"], what="ls-files -u")
-        return sorted({ln.split("\t", 1)[-1].strip()
-                       for ln in (r.stdout or "").splitlines() if ln.strip()})
+        return sorted({u.path for u in self.list_unmerged_paths()})
 
     def stash_files(self, files: list[str]) -> GitResult:
         """``git stash push -- <files>`` — set aside worktree modifications.

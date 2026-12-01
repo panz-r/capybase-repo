@@ -6522,12 +6522,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         try:
             ls = subprocess.run(
                 ["git", "-C", str(scratch_git.repo),
-                 "ls-files", "-u"],
-                capture_output=True, text=True, timeout=30, env=env)
+                 "ls-files", "-u", "-z"],
+                capture_output=True, stdin=subprocess.DEVNULL,
+                timeout=30, env=env)
         except Exception:  # noqa: BLE001 — fail-open
             return None
+        if ls.returncode != 0:
+            return None
         unmerged: dict = {}
-        for ln in (ls.stdout or "").splitlines():
+        for ln in (ls.stdout or b"").decode(
+                "utf-8", "surrogateescape").split("\0"):
             meta, _, path = ln.partition("\t")
             parts = meta.split()
             if len(parts) >= 3 and path:
@@ -27164,12 +27168,13 @@ attach_brief_advisory(prompt, _brief, _window)
         # one. Snapshot the dirty set before, stage the DELTA after.
         def _dirty() -> set:
             try:
+                from capybase.git_backend import parse_porcelain_z
                 out = _sp.run(
-                    ["git", "-C", str(repo), "status", "--porcelain"],
-                    capture_output=True, text=True, timeout=30)
-                return {ln[3:].strip().split(" -> ")[-1]
-                        for ln in (out.stdout or "").splitlines()
-                        if ln.strip()}
+                    ["git", "-C", str(repo), "status", "--porcelain", "-z"],
+                    capture_output=True, stdin=_sp.DEVNULL, timeout=30)
+                if out.returncode != 0:
+                    return set()
+                return {p for _xy, p in parse_porcelain_z(out.stdout or b"")}
             except Exception:  # noqa: BLE001 — best-effort
                 return set()
         _before = _dirty()
@@ -30913,10 +30918,14 @@ attach_brief_advisory(prompt, _brief, _window)
 
         try:
             proc = subprocess.run(
-                ["git", "-C", str(self.git.repo), "ls-files"],
-                capture_output=True, text=True, timeout=30)
-            files = {ln.replace("\\", "/")
-                     for ln in (proc.stdout or "").splitlines() if ln}
+                ["git", "-C", str(self.git.repo), "ls-files", "-z"],
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            files = (
+                {ln.replace("\\", "/")
+                 for ln in (proc.stdout or b"").decode(
+                     "utf-8", "surrogateescape").split("\0") if ln}
+                if proc.returncode == 0 else set()
+            )
         except Exception:  # noqa: BLE001 — the intake must not crash
             files = set()
         self._tracked_files = files
