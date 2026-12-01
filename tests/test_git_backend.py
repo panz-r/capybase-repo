@@ -277,3 +277,50 @@ def test_path_listings_preserve_non_ascii_and_leading_space(tmp_path):
     g("merge", "side", ok=False)
     assert git.unmerged_paths() == ["café.txt"]
 
+
+def test_write_worktree_file_preserves_executable_mode_on_absent_unmerged(tmp_path):
+    """Recreating an absent unmerged executable (e.g. modify/delete conflict
+    where the deleting side unlinked the file) must keep mode 100755."""
+    import subprocess as sp
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+
+    def g(*a, ok=True):
+        r = sp.run(["git", "-C", str(repo), *a], capture_output=True, text=True)
+        if ok:
+            assert r.returncode == 0, (a, r.stderr)
+        return r
+
+    g("init", "-q", "-b", "main")
+    script = repo / "run.sh"
+    script.write_text("#!/bin/sh\necho base\n", encoding="utf-8")
+    script.chmod(0o755)
+    g("add", "run.sh")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base")
+
+    g("checkout", "-qb", "side")
+    script.write_text("#!/bin/sh\necho side\n", encoding="utf-8")
+    g("add", "run.sh")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "side")
+
+    g("checkout", "-q", "main")
+    g("rm", "-q", "run.sh")
+    g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "delete")
+
+    # Modify/delete conflict: main deleted run.sh, side modified it (100755)
+    g("merge", "side", ok=False)
+    if script.exists():
+        script.unlink()  # simulate absent worktree file
+    git = GitBackend(repo)
+    unmerged = git.list_unmerged_paths()
+    assert len(unmerged) == 1 and unmerged[0].stage_modes.get(3) == "100755"
+
+    git.write_worktree_file("run.sh", b"#!/bin/sh\necho kept\n")
+    assert script.stat().st_mode & 0o111
+    git.stage_paths(["run.sh"])
+    summary = g("diff", "--cached", "--summary").stdout
+    assert "mode change 100755 => 100644" not in summary
+    assert "create mode 100755 run.sh" in summary
+
+

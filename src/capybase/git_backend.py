@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 _REAL_SUBPROCESS_RUN = subprocess.run
@@ -125,6 +125,7 @@ class UnmergedPath:
     path: str
     mode: str
     stages: dict[int, str]  # stage -> blob oid
+    stage_modes: dict[int, str] = field(default_factory=dict)  # stage -> octal mode
 
 
 @dataclass(frozen=True)
@@ -950,8 +951,15 @@ class GitBackend:
                 continue
             existing = by_path.get(path)
             stages = dict(existing.stages) if existing else {}
+            stage_modes = dict(existing.stage_modes) if existing else {}
             stages[stage] = oid
-            by_path[path] = UnmergedPath(path=path, mode=_synthesize_mode(stages), stages=stages)
+            stage_modes[stage] = _mode_hex
+            by_path[path] = UnmergedPath(
+                path=path,
+                mode=_synthesize_mode(stages),
+                stages=stages,
+                stage_modes=stage_modes,
+            )
         return list(by_path.values())
 
     def read_stage_blob(self, path: str, stage: int) -> bytes:
@@ -1109,8 +1117,28 @@ class GitBackend:
 
     def write_worktree_file(self, path: str, data: bytes) -> None:
         full = self.repo / path
+        existed = full.exists() or full.is_symlink()
         full.parent.mkdir(parents=True, exist_ok=True)
+        stage_mode = ""
+        if not existed:
+            try:
+                for u in self.list_unmerged_paths():
+                    if u.path == path:
+                        for st in (STAGE_CURRENT, STAGE_REPLAYED, STAGE_BASE):
+                            if st in u.stage_modes:
+                                stage_mode = u.stage_modes[st]
+                                break
+                        break
+            except GitError:
+                pass
+        if stage_mode == "120000":
+            if full.is_symlink() or full.exists():
+                full.unlink()
+            full.symlink_to(os.fsdecode(data))
+            return
         full.write_bytes(data)
+        if stage_mode == "100755":
+            full.chmod(0o755)
 
     def stage_paths(self, paths: list[str]) -> None:
         if not paths:
