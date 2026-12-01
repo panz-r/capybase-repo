@@ -2685,6 +2685,72 @@ def test_rr15_40_unrepairable_imbalance_declines():
     assert r3.count("{") == r3.count("}")
 
 
+def test_deferred_core_preserves_outer_unit_state_and_forwards_budget():
+    """The nested _resolve_unit in _resolve_deferred_core must receive
+    the outer unit's wall_deadline and max_retries, and must restore
+    every per-unit state slot on self when the nested call finishes."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    class _OblVal:
+        def __init__(self, obls):
+            self._obligations = obls
+
+        def set_obligations(self, obls):
+            self._obligations = obls
+
+    outer_unit = _rr15_40_unit({})
+    outer_obls = object()
+    outer_attempted = {"outer_state": {"structural"}}
+    outer_reg = [("outer_cand", "outer_val")]
+    outer_failures = ["outer_fail"]
+    published = []
+    forwarded_kw = {}
+
+    orch = NS(
+        journal=NS(emit=lambda *a, **k: None),
+        _unit_verify_time=1.5,
+        _attempted_for_state=outer_attempted,
+        _llm_attempt_baseline="outer_base",
+        _current_unit_failures=outer_failures,
+        _unit_validated_registry=outer_reg,
+        _active_unit_wall_deadline=999.0,
+        _active_unit_max_retries=2,
+        _future_obligation_validator=_OblVal(outer_obls),
+        _publish_sibling_resolutions=lambda u: published.append(u),
+    )
+
+    def _clobbering_resolve_unit(core_unit, **kw):
+        forwarded_kw.update(kw)
+        orch._unit_verify_time = 0.25
+        orch._attempted_for_state = {"core_state": set()}
+        orch._llm_attempt_baseline = None
+        orch._current_unit_failures = None
+        orch._unit_validated_registry = [("core_cand", "core_val")]
+        orch._active_unit_wall_deadline = None
+        orch._active_unit_max_retries = None
+        orch._future_obligation_validator.set_obligations(None)
+        orch._publish_sibling_resolutions(None)
+        return NS(accepted=None)
+
+    orch._resolve_unit = _clobbering_resolve_unit
+    cand = NS(resolved_text="fn a() {\n    x\n}\n")
+    res = Orchestrator._resolve_deferred_core(
+        orch, outer_unit, cand, "b", "    x", "r", core_offset=9
+    )
+    assert res is None
+    assert forwarded_kw == {"wall_deadline": 999.0, "max_retries": 2}
+    assert orch._unit_verify_time == 1.75
+    assert orch._attempted_for_state is outer_attempted
+    assert orch._llm_attempt_baseline == "outer_base"
+    assert orch._current_unit_failures is outer_failures
+    assert orch._unit_validated_registry is outer_reg
+    assert orch._active_unit_wall_deadline == 999.0
+    assert orch._active_unit_max_retries == 2
+    assert orch._future_obligation_validator._obligations is outer_obls
+    assert published[-1] is outer_unit
+
+
 def test_rr16_52_disjoint_delete_plus_keep_stays_the_r40_doctrine():
     """RR16-52 DISPOSITIONED REJECTED (live evidence): the report is
     right that the ``deleted - other_changed`` guards decline every

@@ -2551,14 +2551,51 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 severity=unit.severity,
                 structural_metadata=core_meta,
             )
-            # _resolve_unit resets self._unit_verify_time to 0.0 at entry. The
-            # core's verify time should still be excluded from the OUTER unit's
-            # wall budget, so capture the parent's total first, then fold the
-            # core's verify time back in after the recursive call returns.
+            # _resolve_unit resets per-unit state on self at entry and clears
+            # sibling publication on exit. Snapshot every enclosing-unit slot
+            # (verify time, attempted-state registry, LLM baseline, failure
+            # seed, validated registry, future obligations, active budgets,
+            # and sibling publication) and restore them in finally so an
+            # unresolved core never leaks core state into the outer unit.
+            _UNSET = object()
             _outer_verify_time = getattr(self, "_unit_verify_time", 0.0)
-            outcome = self._resolve_unit(core_unit)
-            _core_verify_time = getattr(self, "_unit_verify_time", 0.0)
-            self._unit_verify_time = _outer_verify_time + _core_verify_time
+            _saved_attrs = {
+                name: getattr(self, name, _UNSET)
+                for name in (
+                    "_attempted_for_state",
+                    "_llm_attempt_baseline",
+                    "_current_unit_failures",
+                    "_unit_validated_registry",
+                    "_active_unit_wall_deadline",
+                    "_active_unit_max_retries",
+                )
+            }
+            _obl_val = getattr(self, "_future_obligation_validator", None)
+            _outer_obls = (
+                getattr(_obl_val, "_obligations", None)
+                if _obl_val is not None else None
+            )
+            _core_kw: dict = {}
+            _outer_wd = getattr(self, "_active_unit_wall_deadline", None)
+            if _outer_wd is not None:
+                _core_kw["wall_deadline"] = _outer_wd
+            _outer_mr = getattr(self, "_active_unit_max_retries", None)
+            if _outer_mr is None:
+                _outer_mr = getattr(self, "_file_max_retries", None)
+            if _outer_mr is not None:
+                _core_kw["max_retries"] = _outer_mr
+            try:
+                outcome = self._resolve_unit(core_unit, **_core_kw)
+            finally:
+                _core_verify_time = getattr(self, "_unit_verify_time", 0.0)
+                self._unit_verify_time = _outer_verify_time + _core_verify_time
+                for _k, _v in _saved_attrs.items():
+                    if _v is not _UNSET:
+                        setattr(self, _k, _v)
+                if _obl_val is not None:
+                    _obl_val.set_obligations(_outer_obls)
+                if hasattr(self, "_publish_sibling_resolutions"):
+                    self._publish_sibling_resolutions(unit)
             if outcome.accepted is not None and outcome.accepted.resolved_text:
                 core_resolved = outcome.accepted.resolved_text
                 # Splice the resolved core back into the candidate text BY LINE
@@ -23940,6 +23977,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # inert in the legacy flow by construction.
         self._attempted_for_state = {}
         self._current_unit_failures = seed_failures
+        self._active_unit_wall_deadline = wall_deadline
+        self._active_unit_max_retries = max_retries
         outcome = UnitOutcome(unit=unit)
         # D1: inherit per-step convergence hashes so _whole_file_repair's
         # re-resolve of this unit sees the cosmetic variations already rejected
