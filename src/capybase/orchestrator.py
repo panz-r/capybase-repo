@@ -15299,6 +15299,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # failures). Never land an unverified side —
                                 # decline to escalate instead.
                                 _f2_ok = False
+                                _f2_check = None
                                 if _f2_text.strip():
                                     try:
                                         _f2_check = self.verification.verify_file(
@@ -16648,12 +16649,19 @@ attach_brief_advisory(prompt, _brief, _budget)
                     _ok, out = self._run_raw_test(cmd)
                     side_errs |= _norm_err_lines((out or "").splitlines())
             finally:
+                _restore_err: OSError | None = None
                 for p, blob in snap.items():
                     f = repo / p
-                    if blob is None:
-                        f.unlink(missing_ok=True)
-                    else:
-                        f.write_bytes(blob)
+                    try:
+                        if blob is None:
+                            f.unlink(missing_ok=True)
+                        else:
+                            f.write_bytes(blob)
+                    except OSError as exc:
+                        if _restore_err is None:
+                            _restore_err = exc
+                if _restore_err is not None:
+                    raise _restore_err
             return attributed_norm <= side_errs
         except Exception:  # noqa: BLE001 — fail closed: today's indictment
             return False
@@ -24578,7 +24586,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # the journaled prompt mirror see the exact prompt text.
                 # Recompute the R5 ladder variant around the call.
                 _mirror_ladder_base = None
-                if retry_count >= 1:
+                if retry_count >= 1 and not pending_recovery:
                     try:
                         from capybase.prompt_profile import (
                             active_profile as _mp_ap,
@@ -28107,9 +28115,17 @@ attach_brief_advisory(prompt, _brief, _window)
             # (rc 0, e.g. an importorskip dependency the merge broke) has
             # node lines but zero passing, and diffing it flagged the whole
             # baseline. Only PASSED/FAILED/ERROR lines prove the tests ran.
-            if not _re.search(
+            if not (
+                _re.search(
                     r"::\S+\s+(PASSED|FAILED|ERROR)",
-                    postmerge_stdout or ""):
+                    postmerge_stdout or "",
+                )
+                or _re.search(
+                    r"^test\s+\S+\s+\.\.\.\s+(ok|FAILED)\b",
+                    postmerge_stdout or "",
+                    _re.MULTILINE,
+                )
+            ):
                 return []
         regressed = sorted(baseline - postmerge_passing)
         return regressed
@@ -30026,16 +30042,16 @@ attach_brief_advisory(prompt, _brief, _window)
             if adj_info is not None:
                 _choice = adj_info["choice"]
                 _conf = float(adj_info["confidence"])
-                if _choice in ("current", "replayed") and _conf >= 0.70:
+                if (_choice in ("current", "replayed")
+                        and _conf >= ADJUDICATION_CONFIDENCE_FLOOR):
                     choice, via = _choice, "repair_adjudication"
                 # S30-42(b): THE ABSTENTION-HANDOFF GUARD — a confident
                 # `neither` (the semantic layer saying NO side is right,
-                # at >= 0.70 — duckdb-0094's live specimen said it at
-                # 1.0) BINDS the exhaustion arms: the side-takeover
-                # rescue declines for this path, so a proximity
+                # at >= ADJUDICATION_CONFIDENCE_FLOOR — duckdb-0094's live
+                # specimen said it at 1.0) BINDS the exhaustion arms: the
+                # side-takeover rescue declines for this path, so a proximity
                 # heuristic can never override a semantic verdict.
-                if (_choice == "neither" and _conf >= 0.70
-                       ):
+                if _choice == "neither" and _conf >= ADJUDICATION_CONFIDENCE_FLOOR:
                     # keyed by path -> STEP: a later step's re-conflict
                     # of the same path is NEW content — a stale neither
                     # must not bind it (S30-42b).
@@ -30059,7 +30075,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 path, language, base_text, sides, ok_side)
             adj_info = adj
             if (adj is not None and adj.get("verdict") == "superseded"
-                    and _safe_conf(adj.get("confidence", 0.0)) >= 0.70):
+                    and _safe_conf(adj.get("confidence", 0.0))
+                    >= ADJUDICATION_CONFIDENCE_FLOOR):
                 choice, via = ok_side, "subsumption_adjudication"
             self.journal.emit(
                 "whole_side_repair_adjudication",
@@ -30284,120 +30301,106 @@ attach_brief_advisory(prompt, _brief, _window)
                 _restore_spliced()
                 raise
 
-        ok_sides = [s for s, (ok, _) in outcomes.items() if ok]
-        if not ok_sides:
-            _decline_restored(
-                _restore_spliced, self.journal,
-                "side_takeover_rescue_declined",
-                {"reason": "no_side_verifies"}, self.step, path)
-            return None
-        if len(ok_sides) == 2:
-            # Both sides file-validate. When the drifted buffer is known,
-            # the side NEAREST to it wins (S28-158: the REPAIR_FAILURE
-            # rows ended with near-oracle buffers — the nearest side is
-            # the intended content; the churn policy is blind to that).
-            # Near-tie (|Δratio| < 0.02) or no usable buffer → the churn
-            # heuristic decides (_whole_side_heuristic's exact policy,
-            # corpus-validated: massive asymmetry → the higher-churn side
-            # carries the merge intent; near-symmetric → replayed, the
-            # commit being applied). Journaled for post-hoc audit.
-            from capybase.merge_intent import side_churn as _str_churn
+        try:
+            ok_sides = [s for s, (ok, _) in outcomes.items() if ok]
+            if not ok_sides:
+                _decline_restored(
+                    _restore_spliced, self.journal,
+                    "side_takeover_rescue_declined",
+                    {"reason": "no_side_verifies"}, self.step, path)
+                return None
+            if len(ok_sides) == 2:
+                from capybase.merge_intent import side_churn as _str_churn
 
-            cur_ratio = rep_ratio = None
-            if buffer:
-                import difflib as _str_difflib
+                cur_ratio = rep_ratio = None
+                if buffer:
+                    import difflib as _str_difflib
 
-                def _norm_sim(a: str, b: str) -> float:
-                    al = [ln.rstrip() for ln in a.split("\n") if ln.strip()]
-                    bl = [ln.rstrip() for ln in b.split("\n") if ln.strip()]
-                    if not al and not bl:
-                        return 1.0
-                    return _str_difflib.SequenceMatcher(
-                        None, al, bl, autojunk=False).ratio()
+                    def _norm_sim(a: str, b: str) -> float:
+                        al = [ln.rstrip() for ln in a.split("\n") if ln.strip()]
+                        bl = [ln.rstrip() for ln in b.split("\n") if ln.strip()]
+                        if not al and not bl:
+                            return 1.0
+                        return _str_difflib.SequenceMatcher(
+                            None, al, bl, autojunk=False).ratio()
 
-                cur_ratio = _norm_sim(buffer, sides.get("current", ""))
-                rep_ratio = _norm_sim(buffer, sides.get("replayed", ""))
-            if (cur_ratio is not None
-                    and abs(cur_ratio - rep_ratio) >= 0.02):
-                choice = ("current" if cur_ratio > rep_ratio
-                          else "replayed")
-                via = "nearest_side"
-            else:
-                cur_churn = _str_churn(base_text, sides.get("current", ""))
-                rep_churn = _str_churn(base_text, sides.get("replayed", ""))
-                if (max(cur_churn, rep_churn) == 0
-                        or (abs(cur_churn - rep_churn)
-                            / max(cur_churn, rep_churn)) < 0.35):
-                    choice = "replayed"
-                else:
-                    choice = ("current" if cur_churn > rep_churn
+                    cur_ratio = _norm_sim(buffer, sides.get("current", ""))
+                    rep_ratio = _norm_sim(buffer, sides.get("replayed", ""))
+                if (cur_ratio is not None
+                        and abs(cur_ratio - rep_ratio) >= 0.02):
+                    choice = ("current" if cur_ratio > rep_ratio
                               else "replayed")
-                via = "churn_tiebreak"
-        else:
-            choice = ok_sides[0]
-            via = "single_validating_side"
-        side, text, val = choice, sides[choice], outcomes[choice][1]
-        # R75-IC1's SECOND landing (the duckdb-0020 re-proof's draw):
-        # the nearest_side/churn_tiebreak choice is the same evidence-
-        # blind selection the churn fallback had — bytes that already
-        # failed a session tree build must not beat a probe-clean side
-        # here either (same helper, same flag, same journal event).
-        _str_flip = _churn_evidence_flip(
-            self, path, side, text, sides,
-            {s: bool(ok) for s, (ok, _v) in outcomes.items()})
-        if _str_flip is not None:
-            side = _str_flip
-            text, val = sides[side], outcomes[side][1]
-        # R38-F1: the take DECLINES when it resurrects content the
-        # current side deleted (sqlite-0011: a 0.994 buffer was
-        # superseded for a 0.72 take the end-of-rebase stop refused).
-        _res = _takeover_resurrection_blocks(
-            self, base_text, sides.get("current", ""), text)
-        if _res:
-            _decline_restored(
-                _restore_spliced, self.journal,
-                "side_takeover_rescue_declined",
-                {"reason": "take_resurrects_deleted_content",
-                 "side": side, "blocks": len(_res),
-                 "lines": sum(b.block_line_count for b in _res)},
-                self.step, path)
-            return None
-        from capybase.conflict_model import (
-            CandidateResolution as _STR_CR,
-            ConflictSide as _STR_CS,
-        )
-        unit = ConflictUnit(
-            session_id=units[0].session_id,
-            step_index=units[0].step_index,
-            path=path,
-            language=units[0].language,
-            unit_id=f"{path}:true_side_stage",
-            unit_kind="whole_file",
-            base=_STR_CS(label="BASE", text=base_text),
-            current=_STR_CS(
-                label="CURRENT_UPSTREAM_SIDE",
-                text=sides.get("current", "")),
-            replayed=_STR_CS(
-                label="REPLAYED_COMMIT_SIDE",
-                text=sides.get("replayed", "")),
-            original_worktree_text=original,
-            marker_span=None,
-        )
-        cand = _STR_CR(
-            candidate_id=f"{unit.unit_id}:{side}",
-            unit_id=unit.unit_id,
-            model_name="side_takeover_rescue",
-            resolved_text=text,
-            provenance=f"deterministic_source_{side}_only_stage",
-            prompt_version="side_takeover_rescue.v1",
-        )
-        self.journal.emit(
-            "side_takeover_rescue",
-            {"side": side, "via": via, "n_units": len(units),
-             "both_validated": len(ok_sides) == 2},
-            step_index=self.step, path=path,
-        )
-        return [(unit, cand)], text, val
+                    via = "nearest_side"
+                else:
+                    cur_churn = _str_churn(base_text, sides.get("current", ""))
+                    rep_churn = _str_churn(base_text, sides.get("replayed", ""))
+                    if (max(cur_churn, rep_churn) == 0
+                            or (abs(cur_churn - rep_churn)
+                                / max(cur_churn, rep_churn)) < 0.35):
+                        choice = "replayed"
+                    else:
+                        choice = ("current" if cur_churn > rep_churn
+                                  else "replayed")
+                    via = "churn_tiebreak"
+            else:
+                choice = ok_sides[0]
+                via = "single_validating_side"
+            side, text, val = choice, sides[choice], outcomes[choice][1]
+            _str_flip = _churn_evidence_flip(
+                self, path, side, text, sides,
+                {s: bool(ok) for s, (ok, _v) in outcomes.items()})
+            if _str_flip is not None:
+                side = _str_flip
+                text, val = sides[side], outcomes[side][1]
+            if not _takeover_land(
+                    self, path, side, text, sides, base_text,
+                    "side_takeover_rescue"):
+                _decline_restored(
+                    _restore_spliced, self.journal,
+                    "side_takeover_rescue_declined",
+                    {"reason": "take_resurrects_deleted_content",
+                     "side": side},
+                    self.step, path)
+                return None
+            from capybase.conflict_model import (
+                CandidateResolution as _STR_CR,
+                ConflictSide as _STR_CS,
+            )
+            unit = ConflictUnit(
+                session_id=units[0].session_id,
+                step_index=units[0].step_index,
+                path=path,
+                language=units[0].language,
+                unit_id=f"{path}:true_side_stage",
+                unit_kind="whole_file",
+                base=_STR_CS(label="BASE", text=base_text),
+                current=_STR_CS(
+                    label="CURRENT_UPSTREAM_SIDE",
+                    text=sides.get("current", "")),
+                replayed=_STR_CS(
+                    label="REPLAYED_COMMIT_SIDE",
+                    text=sides.get("replayed", "")),
+                original_worktree_text=original,
+                marker_span=None,
+            )
+            cand = _STR_CR(
+                candidate_id=f"{unit.unit_id}:{side}",
+                unit_id=unit.unit_id,
+                model_name="side_takeover_rescue",
+                resolved_text=text,
+                provenance=f"deterministic_source_{side}_only_stage",
+                prompt_version="side_takeover_rescue.v1",
+            )
+            self.journal.emit(
+                "side_takeover_rescue",
+                {"side": side, "via": via, "n_units": len(units),
+                 "both_validated": len(ok_sides) == 2},
+                step_index=self.step, path=path,
+            )
+            return [(unit, cand)], text, val
+        except Exception:
+            _restore_spliced()
+            raise
 
     def _f1_tier2_adjudicate(
         self, path: str, language: str | None,
@@ -30436,7 +30439,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 )
                 return None
             choice, conf, reason = parsed
-            if choice in ("current", "replayed") and conf >= 0.70:
+            if (choice in ("current", "replayed")
+                    and conf >= ADJUDICATION_CONFIDENCE_FLOOR):
                 self.journal.emit(
                     "f1_tier2_adjudication",
                     {"choice": choice, "confidence": conf,
@@ -30484,7 +30488,14 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             prompt = _whole_side_adjudication_prompt(
                 path, language, base_text, sides)
-            resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
+            _ws_max = max(
+                2048,
+                int(getattr(
+                    getattr(self.resolution_engine, "config", None),
+                    "max_tokens", 0) or 0),
+            )
+            resp = self.resolution_engine.raw_complete(
+                prompt, json_mode=True, max_tokens=_ws_max)
             raw = resp.text if hasattr(resp, "text") else str(resp)
             from capybase.adapters.parsers import parse_micro_json
             parsed = parse_micro_json(raw)
@@ -30499,7 +30510,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     "confidence": round(conf, 2),
                     "reason": str(parsed.get("reason", ""))[:200],
                 }
-                if conf >= 0.70:
+                if conf >= ADJUDICATION_CONFIDENCE_FLOOR:
                     self.journal.emit(
                         "whole_side_adjudication",
                         {"llm": llm_info, "heuristic": heuristic,
@@ -30507,8 +30518,16 @@ attach_brief_advisory(prompt, _brief, _window)
                         step_index=self.step, path=path,
                     )
                     return choice, "llm_adjudication"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 — fallback to heuristic
             llm_info = None
+            try:
+                self.journal.emit(
+                    "whole_side_adjudication_failed",
+                    {"error": f"{type(exc).__name__}: {exc}"[:200]},
+                    step_index=self.step, path=path,
+                )
+            except Exception:  # noqa: BLE001 — journaling best-effort
+                pass
         self.journal.emit(
             "whole_side_adjudication",
             {"llm": llm_info, "heuristic": heuristic,
@@ -31046,11 +31065,15 @@ attach_brief_advisory(prompt, _brief, _window)
             cache[key] = ev
             return ev, False
         finally:
-            subprocess.run(
-                ["git", "-C", str(self.git.repo), "worktree", "remove",
-                 "--force", wt], capture_output=True,
-                stdin=subprocess.DEVNULL, timeout=60)
-            shutil.rmtree(wt, ignore_errors=True)
+            try:
+                subprocess.run(
+                    ["git", "-C", str(self.git.repo), "worktree", "remove",
+                     "--force", wt], capture_output=True,
+                    stdin=subprocess.DEVNULL, timeout=60)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+            finally:
+                shutil.rmtree(wt, ignore_errors=True)
 
     def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd,
                               *, confirmation_run: bool = False,
