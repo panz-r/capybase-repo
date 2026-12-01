@@ -75,14 +75,15 @@ max_tokens = 8192
 # `capybase calibrate` detects support and stores it in the model profile below.
 json_mode = true
 request_timeout_seconds = 600
-# Hard wall-clock cap on one generation attempt. A stalled stream aborts and
-# becomes a retryable failure rather than hanging indefinitely.
+# Hard wall-clock cap on one generation attempt. A stalled stream aborts fast
+# without transport retry so the orchestrator's wall-budget / recovery path
+# handles it instead of burning another generation window.
 generation_timeout_seconds = 180
 # Transport-layer retry on transient LLM failures (connection reset, socket
-# timeout, HTTP 5xx, the stalled-connection hard-deadline above). Sits BELOW the
-# application-level CEGIS re-prompt loop (policy.max_retries_per_unit): a single
-# generation gets up to retry_attempts transport tries, then CEGIS re-prompts
-# with feedback. Does NOT retry HTTP 4xx (caller errors). 1 = no retries.
+# timeout, HTTP 5xx). Does NOT retry HTTP 4xx or hard-deadline generation
+# stalls. Sits BELOW the application-level CEGIS re-prompt loop
+# (policy.max_retries_per_unit): a single generation gets up to retry_attempts
+# transport tries, then CEGIS re-prompts with feedback. 1 = no retries.
 retry_attempts = 3
 retry_base_delay_seconds = 1.0   # exponential backoff base; full jitter applied
 retry_max_delay_seconds = 30.0   # backoff cap per sleep

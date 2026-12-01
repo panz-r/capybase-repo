@@ -144,9 +144,9 @@ class ModelConfig(BaseModel):
     request_timeout_seconds: int = 600
     # Hard wall-clock deadline for ONE generation attempt (across all streamed
     # tokens). Distinct from request_timeout_seconds (per-read socket timeout):
-    # a generation that trickles data forever without finishing must still abort
-    # and become a retryable failure. Real completions on a 3B reasoning model
-    # take ~30-90s; this gives headroom without hanging for minutes on a stall.
+    # a generation that trickles data forever without finishing aborts fast
+    # without transport retry (handled by the orchestrator's wall-budget /
+    # recovery paths rather than burning another full generation window).
     generation_timeout_seconds: int = 180
     # TECP token-entropy capture: when on, requests per-token
     # logprobs from the API and reduces them to a scalar mean token-entropy
@@ -157,15 +157,15 @@ class ModelConfig(BaseModel):
     # simply omits ``logprobs`` from the request body when off.
     capture_token_entropy: bool = False
     # Transport-layer retry for transient LLM failures (connection reset, socket
-    # timeout, HTTP 5xx, or the stalled-connection hard-deadline RuntimeError the
-    # adapter raises). This sits BELOW the application-level CEGIS re-prompt loop
-    # (policy.max_retries_per_unit, which re-prompts with feedback): a single
-    # generation gets up to retry_attempts transport retries, then CEGIS takes
-    # over. Does NOT retry HTTP 4xx (caller errors) or the "unexpected response
-    # shape" error (malformed — a retry would just fail identically). 1 = no
-    # retries. 3 (default) favors first-use resilience over latency on a flaky
-    # local endpoint. Exponential backoff with full jitter is applied between
-    # attempts (see llm_openai._with_retry), capped by retry_max_delay_seconds.
+    # timeout, HTTP 5xx). Hard-deadline generation stalls are NOT retried at the
+    # transport layer (see llm_openai._is_retryable). This sits BELOW the
+    # application-level CEGIS re-prompt loop (policy.max_retries_per_unit): a
+    # single generation gets up to retry_attempts transport retries, then CEGIS
+    # takes over. Does NOT retry HTTP 4xx (caller errors) or "unexpected
+    # response shape" errors. 1 = no retries. 3 (default) favors first-use
+    # resilience over latency on a flaky local endpoint. Exponential backoff
+    # with full jitter is applied between attempts (see llm_openai._with_retry),
+    # capped by retry_max_delay_seconds.
     retry_attempts: int = 3
     retry_base_delay_seconds: float = 1.0
     retry_max_delay_seconds: float = 30.0

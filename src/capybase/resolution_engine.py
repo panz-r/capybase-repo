@@ -5786,6 +5786,18 @@ class ResolutionEngine:
                 n=n,
             )
         except Exception as exc:  # noqa: BLE001 - fall back to thread pool
+            # Hard-deadline stalls are explicitly non-retryable
+            # (llm_openai._is_retryable): fail fast with a request_failed
+            # candidate instead of falling back to N single-sample calls of
+            # the same stalling prompt.
+            if (isinstance(exc, RuntimeError)
+                    and "exceeded hard deadline" in str(exc).lower()):
+                return [
+                    _failed_candidate(
+                        unit, self.config.model, prompt_version, str(exc), "",
+                        failure_kind="request_failed",
+                    )
+                ]
             return None
         # complete_many is duck-typed (getattr above); coerce defensively.
         responses = list(responses) if responses is not None else []
