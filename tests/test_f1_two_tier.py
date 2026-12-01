@@ -252,3 +252,30 @@ def test_rr22_08_decorated_decisions_parse_negations_abstain():
         d("weave"))[0] == "weave"
     assert parse_f1_tier2_response(d("garbage")) is None
     assert parse_f1_tier2_response("not json") is None
+
+
+def test_f1_pipeline_locals_initialized_and_guarded_before_tier2_and_churn():
+    """An exception swallowed inside Phase A/B of the F1 block must not
+    leave _sides_f1, _pipe, or _pipe_ctx unbound when the tier-2 or
+    churn-fallback legs execute."""
+    from pathlib import Path
+
+    src = (
+        Path(__file__).resolve().parent.parent
+        / "src/capybase/orchestrator.py"
+    ).read_text(encoding="utf-8")
+    i = src.index('"f1_tier1_trigger_check"')
+    head = src[i:i + 900]
+    assert "_sides_f1 = None" in head
+    assert "_pipe = None" in head
+    assert "_pipe_ctx = None" in head
+    assert head.index("_pipe = None") < head.index("if _f1_eligible:")
+
+    j = src.index("_f2_side = None", i)
+    t2 = src[j:j + 300]
+    assert "_pipe is not None" in t2 and "_pipe_ctx is not None" in t2
+
+    k = src.index("_hf_side_from_pipe = None", j)
+    churn = src[k:k + 300]
+    assert "_pipe is not None" in churn and "_pipe_ctx is not None" in churn
+

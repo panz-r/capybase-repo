@@ -14901,6 +14901,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                              "path": path},
                             step_index=self.step, path=path,
                         )
+                        _sides_f1 = None
+                        _pipe = None
+                        _pipe_ctx = None
                         if _f1_eligible:
                             try:
                                 _sides_f1, _base_f1 = self._micro_stage_sides(path)
@@ -15239,7 +15242,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                             # Phases A (tier-1) and B (compile-clean) both
                             # declined.
                             _f2_side = None
-                            if _f1_eligible and _sides_f1:
+                            if (_f1_eligible and _sides_f1
+                                    and _pipe is not None
+                                    and _pipe_ctx is not None):
                                 _f2_result_c = _pipe.execute(
                                     Stage.POST_REPAIR_EXHAUSTION, _pipe_ctx)
                                 if (_f2_result_c is not None
@@ -15467,7 +15472,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                             except NameError:  # eligibility/exception paths skip P1b
                                 _both_clean = False
                             _hf_side_from_pipe = None
-                            if _f2_side is None and _both_clean and _sides_f1:
+                            if (_f2_side is None and _both_clean and _sides_f1
+                                    and _pipe is not None
+                                    and _pipe_ctx is not None):
                                 self._churn_fallback_mech.set_compiling_sides(
                                     dict(_compiling), path=path)
                                 self._f1_tier2_mech.enabled = False
