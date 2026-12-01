@@ -162,3 +162,84 @@ def test_run_ambiguity_fails_open():
     fixed, records = _repair_lost_both_sides_lines(side, side, buf)
     assert fixed == buf  # unchanged — no unique site
     assert records == []
+
+
+def test_repair_does_not_resurrect_line_deleted_by_other_parent():
+    """Cross-function multiset coincidence (php-history-0009 shape): current
+    refactored cleanup() to void (deleting 'return OK;' between 'state = 0;'
+    and '}'), while replayed removed 'return OK;' from a different function.
+    Neither the per-line pass nor the consecutive-run pass may reinsert
+    'return OK;' at a site where the other parent explicitly omits it."""
+    cur = (
+        b"void cleanup(void) {\n"
+        b"    state = 0;\n"
+        b"}\n"
+        b"int other(void) {\n"
+        b"    work();\n"
+        b"    return OK;\n"
+        b"}\n"
+    )
+    rep = (
+        b"int cleanup(void) {\n"
+        b"    state = 0;\n"
+        b"    return OK;\n"
+        b"}\n"
+        b"void other(void) {\n"
+        b"    work();\n"
+        b"}\n"
+    )
+    merged = (
+        b"void cleanup(void) {\n"
+        b"    state = 0;\n"
+        b"}\n"
+        b"void other(void) {\n"
+        b"    work();\n"
+        b"}\n"
+    )
+    fixed, records = _repair_lost_both_sides_lines(cur, rep, merged)
+    assert fixed == merged
+    assert records == []
+
+
+def test_run_repair_does_not_resurrect_run_deleted_by_other_parent():
+    """Same guard on the consecutive-run pass: a 2-line run explicitly deleted
+    by current at (a, b) must not be reinserted even if replayed deleted an
+    identical 2-line run elsewhere."""
+    cur = (
+        b"void f1(void) {\n"
+        b"    a();\n"
+        b"    b();\n"
+        b"}\n"
+        b"void f2(void) {\n"
+        b"    c();\n"
+        b"    step1();\n"
+        b"    step2();\n"
+        b"    d();\n"
+        b"}\n"
+    )
+    rep = (
+        b"void f1(void) {\n"
+        b"    a();\n"
+        b"    step1();\n"
+        b"    step2();\n"
+        b"    b();\n"
+        b"}\n"
+        b"void f2(void) {\n"
+        b"    c();\n"
+        b"    d();\n"
+        b"}\n"
+    )
+    merged = (
+        b"void f1(void) {\n"
+        b"    a();\n"
+        b"    b();\n"
+        b"}\n"
+        b"void f2(void) {\n"
+        b"    c();\n"
+        b"    d();\n"
+        b"}\n"
+    )
+    fixed, records = _repair_lost_both_sides_lines(cur, rep, merged)
+    assert fixed == merged
+    assert records == []
+

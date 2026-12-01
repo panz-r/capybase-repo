@@ -670,19 +670,81 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                 break
         return prev_n, next_n
 
+    def _other_side_deleted_at(side_l: "list[str]", prev_n: str,
+                               next_n: str, cand_lines: "set[str]") -> bool:
+        """True when ``prev_n`` and ``next_n`` stand immediately adjacent
+        (ignoring blank lines) in ``side_l`` and none of ``cand_lines``
+        appears locally within the same block — i.e., that parent explicitly
+        deleted the line(s) at that site rather than reordering them nearby."""
+        def _is_boundary(s: str) -> bool:
+            return s in ("{", "}") or s.endswith("{") or s.startswith("}")
+
+        for idx, raw in enumerate(side_l):
+            if raw.strip() != prev_n:
+                continue
+            nxt = idx + 1
+            while nxt < len(side_l) and not side_l[nxt].strip():
+                nxt += 1
+            if nxt >= len(side_l) or side_l[nxt].strip() != next_n:
+                continue
+            # Check a small same-block neighborhood for a local reorder
+            # (e.g. a kwarg moved a couple of lines within the same call).
+            reordered = False
+            seen = 0
+            if not _is_boundary(prev_n):
+                for b in range(idx - 1, -1, -1):
+                    s = side_l[b].strip()
+                    if not s:
+                        continue
+                    if _is_boundary(s):
+                        break
+                    if s in cand_lines:
+                        reordered = True
+                        break
+                    seen += 1
+                    if seen >= 4:
+                        break
+            if not reordered and not _is_boundary(next_n):
+                seen = 0
+                for f in range(nxt + 1, len(side_l)):
+                    s = side_l[f].strip()
+                    if not s:
+                        continue
+                    if _is_boundary(s):
+                        break
+                    if s in cand_lines:
+                        reordered = True
+                        break
+                    seen += 1
+                    if seen >= 4:
+                        break
+            if not reordered:
+                return True
+        return False
+
     def _lost_on(b: bytes):
         return _lost_both_sides_lines(cur, rep, b)
 
     for line, want, have in _lost_on(buf):
         while have < want and len(records) < max_lines:
             inserted = False
-            for via, side_l in (("replayed", rep_l), ("current", cur_l)):
+            for via, side_l, other_l in (
+                ("replayed", rep_l, cur_l),
+                ("current", cur_l, rep_l),
+            ):
                 sites: dict[tuple[int, int], tuple[str, str, str, int]] = {}
                 for i, raw in enumerate(side_l):
                     if raw.strip() != line:
                         continue
                     prev_n, next_n = _neighbors(side_l, i)
                     if not prev_n or not next_n:
+                        continue
+                    # Never reinsert a line at a site where the other parent
+                    # holds (prev_n, next_n) adjacent without it — that parent
+                    # explicitly deleted the line there (e.g. refactoring a
+                    # function to void while another occurrence of the same
+                    # line text changed elsewhere in the file).
+                    if _other_side_deleted_at(other_l, prev_n, next_n, {line}):
                         continue
                     for j in range(len(buf_l)):
                         if buf_l[j].strip() != prev_n:
@@ -726,7 +788,10 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
         if not missing:
             break
         placed = False
-        for via, side_l in (("replayed", rep_l), ("current", cur_l)):
+        for via, side_l, other_l in (
+            ("replayed", rep_l, cur_l),
+            ("current", cur_l, rep_l),
+        ):
             best = None  # (at, run_lines, prev_n, next_n)
             i = 0
             while i < len(side_l):
@@ -738,6 +803,12 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                 while (j + 1 < len(side_l) and side_l[j + 1].strip()
                         and side_l[j + 1].strip() in missing):
                     j += 1
+                # Genuine consecutive run (>= 2 lines) only: a 1-line loss
+                # already had its chance in the per-line pass above and must
+                # not bypass its ambiguity/uniqueness check here.
+                if j == i:
+                    i = j + 1
+                    continue
                 prev_n = next_n = None
                 for k in range(i - 1, -1, -1):
                     if side_l[k].strip():
@@ -747,7 +818,9 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                     if side_l[k].strip():
                         next_n = side_l[k].strip()
                         break
-                if prev_n and next_n:
+                run_set = {ln.strip() for ln in side_l[i:j + 1] if ln.strip()}
+                if prev_n and next_n and not _other_side_deleted_at(
+                        other_l, prev_n, next_n, run_set):
                     hits = 0
                     site = None
                     for b in range(len(buf_l)):
