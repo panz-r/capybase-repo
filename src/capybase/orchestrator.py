@@ -24582,23 +24582,19 @@ attach_brief_advisory(prompt, _brief, _window)
             # Surface the retrieval explanations onto the outcome (#9 step 5) so
             # the accept report can show why each few-shot example was chosen.
             outcome.retrieval_explanations = list(context.retrieval_explanations)
-            if self.config.journal.enabled and self.config.journal.store_prompts:
-                # Audit-2 D2: the journal mirror no longer re-implements
-                # propose()'s dispatch — it calls the SAME shared builder the
-                # model path uses (ResolutionEngine.build_attempt_prompt), so
-                # the journaled prompt is byte-identical to the sent one BY
-                # CONSTRUCTION (the former mirror copy had already diverged:
-                # the D5c declaration guard and the failed-patch memory lived
-                # only here, never reaching the model).
-                # The R5 ladder variant is recomputed around the call —
-                # retry_profile_variant is deterministic in the attempt index,
-                # so the mirror builds under exactly the variant the model saw.
-                # Best-effort: test fakes without the shared builder skip the
-                # mirror (journal + oversized check) entirely.
-                _attempt_builder = getattr(
-                    self.resolution_engine, "build_attempt_prompt", None)
+            _store_prompts = bool(
+                self.config.journal.enabled and self.config.journal.store_prompts
+            )
+            _attempt_builder = getattr(
+                self.resolution_engine, "build_attempt_prompt", None)
+            if _attempt_builder is not None:
+                # Audit-2 D2: call the SAME shared builder the model path uses
+                # (ResolutionEngine.build_attempt_prompt) so both the
+                # post-construction oversized-prompt guard and (when enabled)
+                # the journaled prompt mirror see the exact prompt text.
+                # Recompute the R5 ladder variant around the call.
                 _mirror_ladder_base = None
-                if _attempt_builder is not None and retry_count >= 1:
+                if retry_count >= 1:
                     try:
                         from capybase.prompt_profile import (
                             active_profile as _mp_ap,
@@ -24615,93 +24611,50 @@ attach_brief_advisory(prompt, _brief, _window)
                     except Exception:  # noqa: BLE001 — mirror is best-effort
                         _mirror_ladder_base = None
                 try:
-                    if _attempt_builder is not None:
-                        prompt, _pv, _trims = _attempt_builder(
-                            unit, context,
-                            failures=failures, prev_candidate=prev_candidate,
-                            pending_recovery=pending_recovery, attempt=retry_count,
-                            # RR33-04: the mirror must carry the draw's
-                            # recovery axis — the ladder's draw 2+ sends
-                            # the REDUCED-context build (halved budget,
-                            # cegis_recovery_rc.v1); a mirror without
-                            # the axis stored the full-context prompt
-                            # and the sent one became unrecoverable.
-                            # RR42-36: the axis comes from the ladder's
-                            # OWN predicate — the stale `>= 2` copy here
-                            # missed fix 12's truncation shortcut (rc=1
-                            # after a truncated draw sends reduced
-                            # context; the journal stored the full one).
-                            recovery_reduced_context=(
-                                pending_recovery
-                                and _recovery_strategy_for(
-                                    recovery_retry_count, prev_candidate)
-                                == "reduced_context"),
-                        )
-                        # Post-construction oversized check: the pre-construction
-                        # guard (_llm_oversized_for_window) measures only the
-                        # windowed marker block, assuming augmentation is
-                        # trimmable. But the obligations block is budget-PROTECTED
-                        # (folded into sides_text), so a prompt with whole-file
-                        # sides + obligations can blow the window without the
-                        # pre-guard catching it. Measure the ACTUAL prompt size
-                        # here and escalate as "oversized" before burning an
-                        # HTTP-400 round-trip. Surfaced in the C live-eval
-                        # (sqlite-history-0005): a 148KB prompt (37K tokens vs
-                        # 8K window) hit HTTP 400. Threshold: only fire when the
-                        # prompt exceeds the window AND is large in absolute
-                        # terms (>10K tokens) — catches the whole-file-sides
-                        # blowup without pre-empting legitimately-tight prompts.
-                        _window = int(getattr(self.config.model, "context_window", 0) or 0)
-                        if _window > 0:
-                            _prompt_t = estimate_tokens(prompt)
-                            if _prompt_t > _window and _prompt_t > 10000:
-                                # S31-IMPROVE #4 (live-verified need:
-                                # the S31T2 forensics had to reconstruct
-                                # the composition from code): store the
-                                # oversized prompt AT the skip — the
-                                # store below sits after the return and
-                                # never sees it.
+                    prompt, _pv, _trims = _attempt_builder(
+                        unit, context,
+                        failures=failures, prev_candidate=prev_candidate,
+                        pending_recovery=pending_recovery, attempt=retry_count,
+                        recovery_reduced_context=(
+                            pending_recovery
+                            and _recovery_strategy_for(
+                                recovery_retry_count, prev_candidate)
+                            == "reduced_context"),
+                    )
+                    # Post-construction oversized check: runs regardless of
+                    # journal.store_prompts so storage flags never disable a
+                    # guard or rescue.
+                    _window = int(getattr(self.config.model, "context_window", 0) or 0)
+                    if _window > 0:
+                        _prompt_t = estimate_tokens(prompt)
+                        if _prompt_t > _window and _prompt_t > 10000:
+                            if _store_prompts:
                                 self.journal.store_prompt(
                                     unit.unit_id, retry_count, prompt)
-                                self.journal.emit(
-                                    "llm_skipped_oversized_prompt",
-                                    {"prompt_tokens": _prompt_t, "window": _window,
-                                     "prompt_chars": len(prompt)},
-                                    step_index=self.step, path=unit.path, unit_id=unit.unit_id,
-                                )
-                                # Sprint-19 P5 (journal-only): correlate the skip
-                                # with a measured class-member split candidate when
-                                # one exists (the protobuf-0055 class).
-                                self._journal_class_member_candidate(unit)
-                                # M10-16 (the review's find):
-                                # routed — the NO_ELIGIBLE
-                                # class (the pre-construction
-                                # guard's sibling)
-                                self._stop_decision(
-                                    unit, eligible=(),
-                                    attempted=set(),
-                                    budget_exhausted=False,
-                                    state_seen_before=False,
-                                    cegis_cap_reached=False)
-                                # M12-6 (S30-46): THE DECOMPOSED
-                                # RESOLVE — before escalating on the
-                                # oversized prompt, split the unit's
-                                # interior entity-components and solve
-                                # each within the window; the assembled
-                                # candidate walks the FULL accept
-                                # machinery (verify + strictness), and
-                                # the whole-file gate at the file level
-                                # remains the acceptance authority.
-                                if (_dco := self._accept_decomposed_resolve(
-                                        unit)) is not None:
-                                    return _dco
-                                outcome.escalated = True
-                                outcome.retry_count = retry_count
-                                outcome.reason = (
-                                    f"oversized prompt: {_prompt_t}t > {_window}t window "
-                                    f"(obligations/sides exceeded the context window)"
-                                )
-                                return outcome
+                            self.journal.emit(
+                                "llm_skipped_oversized_prompt",
+                                {"prompt_tokens": _prompt_t, "window": _window,
+                                 "prompt_chars": len(prompt)},
+                                step_index=self.step, path=unit.path, unit_id=unit.unit_id,
+                            )
+                            self._journal_class_member_candidate(unit)
+                            self._stop_decision(
+                                unit, eligible=(),
+                                attempted=set(),
+                                budget_exhausted=False,
+                                state_seen_before=False,
+                                cegis_cap_reached=False)
+                            if (_dco := self._accept_decomposed_resolve(
+                                    unit)) is not None:
+                                return _dco
+                            outcome.escalated = True
+                            outcome.retry_count = retry_count
+                            outcome.reason = (
+                                f"oversized prompt: {_prompt_t}t > {_window}t window "
+                                f"(obligations/sides exceeded the context window)"
+                            )
+                            return outcome
+                    if _store_prompts:
                         self.journal.store_prompt(unit.unit_id, retry_count, prompt)
                         # near_miss_used: the POST-BUDGET prompt actually
                         # carried the rejected deterministic draft (#nm in
