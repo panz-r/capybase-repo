@@ -114,3 +114,35 @@ def test_nothing_to_read_yields_none(tmp_path):
     git(empty, "init", "-q", "-b", "main")
     assert worktree_content_sha(empty) is None
     assert worktree_content_sha(tmp_path / "nowhere") is None
+
+
+def test_worktree_content_sha_scrubs_ambient_git_env_and_bounds_git(
+    tmp_path, monkeypatch
+):
+    """Ambient GIT_DIR / GIT_WORK_TREE must not redirect worktree_content_sha,
+    and every git call must pass stdin=DEVNULL and a finite timeout."""
+    repo = _repo(tmp_path)
+    expected = worktree_content_sha(repo)
+    assert expected is not None
+
+    seen = []
+    real_run = subprocess.run
+
+    def spy_run(*a, **kw):
+        seen.append(kw)
+        return real_run(*a, **kw)
+
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "bogus.git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "bogus-wt"))
+    monkeypatch.setattr(subprocess, "run", spy_run)
+
+    got = worktree_content_sha(repo)
+    assert got == expected
+    assert len(seen) >= 3
+    for kw in seen:
+        assert kw.get("stdin") is subprocess.DEVNULL
+        assert kw.get("timeout") is not None and kw["timeout"] > 0
+        env = kw.get("env") or {}
+        assert "GIT_DIR" not in env
+        assert "GIT_WORK_TREE" not in env
+

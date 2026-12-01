@@ -87,7 +87,8 @@ def run_git(cwd, *args, env: dict | None = None) \
         stdout=res.stdout, stderr=res.stderr)
 
 
-def run_git_bytes(cwd, *args, env: dict | None = None) \
+def run_git_bytes(cwd, *args, env: dict | None = None,
+                  timeout: float | None = None) \
         -> "subprocess.CompletedProcess[bytes]":
     """run_git's BYTES twin, for callers that parse raw paths or blobs
     (a path must never pass a text decoder): the same legs — stdin
@@ -98,10 +99,9 @@ def run_git_bytes(cwd, *args, env: dict | None = None) \
     if env:
         full_env.update(env)
     cmd = ["git", "-C", str(cwd), *args]
-    wall = GitBackend(cwd, check_git=False).timeout_seconds
-    # RR58-21: an UNSET wall (0/None) meant unbounded — floor at the
-    # strict-law ceiling so the tail is never wall-unset.
-    wall = wall or 300
+    wall = timeout if timeout is not None else (
+        GitBackend(cwd, check_git=False).timeout_seconds or 300
+    )
     try:
         return subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL,

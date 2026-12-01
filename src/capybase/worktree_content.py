@@ -22,9 +22,8 @@ from pathlib import Path
 
 
 def _git(repo: str, *args: str, env: dict | None = None) -> str:
-    proc = subprocess.run(
-        ["git", "-C", repo, *args], capture_output=True, text=True,
-        env=env, stdin=subprocess.DEVNULL)
+    from capybase.git_backend import run_git
+    proc = run_git(repo, *args, env=env)
     if proc.returncode != 0:
         raise RuntimeError(f"git {args[0]} failed: {proc.stderr.strip()[:200]}")
     return proc.stdout
@@ -34,9 +33,13 @@ def worktree_content_sha(repo) -> "str | None":
     """The tree id of the worktree's tracked content, or None when it
     cannot be read (no index yet, a git failure). Advisory: callers fall
     back to running what they would have reused."""
+    from capybase.git_backend import run_git_bytes
     repo = str(repo)
     try:
-        index = Path(_git(repo, "rev-parse", "--git-path", "index").strip())
+        idx_proc = run_git_bytes(repo, "rev-parse", "--git-path", "index")
+        if idx_proc.returncode != 0:
+            return None
+        index = Path(os.fsdecode(idx_proc.stdout).strip())
         if not index.is_absolute():
             index = Path(repo) / index
         if not index.is_file():
@@ -47,7 +50,7 @@ def worktree_content_sha(repo) -> "str | None":
         try:
             os.close(fd)
             shutil.copyfile(index, tmp)
-            env = {**os.environ, "GIT_INDEX_FILE": tmp}
+            env = {"GIT_INDEX_FILE": tmp}
             _git(repo, "add", "-u", "--", ".", env=env)
             return _git(repo, "write-tree", env=env).strip() or None
         finally:

@@ -348,10 +348,9 @@ def declared_files(path: str, text: str, language: str | None) -> list[str]:
 
 
 def _git(repo, *args, timeout=60):
-    return subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True,
-        stdin=subprocess.DEVNULL, env=session_git_env(), timeout=timeout,
-        check=False)
+    from capybase.git_backend import run_git_bytes
+    from capybase.lookahead import plumbing_env
+    return run_git_bytes(repo, *args, env=plumbing_env(), timeout=timeout)
 
 
 def gather_winner_tree(repo, path: str, language: str | None, winner: str,

@@ -10553,26 +10553,25 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         promisor's own batched lazy fetch, bounded to the tree and
         the simulated commits). False = the closure is unavailable
         (the dry run is skipped, the reason surfaced)."""
-        import subprocess as _sp
-        from capybase.lookahead import plumbing_env
+        from capybase.lookahead import _git_bounded, plumbing_env
         try:
             revs = [tree_oid, *next_shas]
-            rl = _sp.run(
+            rl = _git_bounded(
                 ["git", "-C", str(self.git.repo),
                  "rev-list", "--objects", "--no-walk=unsorted",
                  *revs],
-                capture_output=True, text=True, check=False,
-                env=plumbing_env())
+                cwd=self.git.repo, timeout=60, env=plumbing_env(),
+                text=True)
             if rl.returncode != 0:
                 return False
             bare = "\n".join(dict.fromkeys(
                 ln.split()[0] for ln in rl.stdout.splitlines()
                 if ln.strip()))
-            batch = _sp.run(
+            batch = _git_bounded(
                 ["git", "-C", str(self.git.repo),
                  "cat-file", "--batch-check"],
-                input=bare, capture_output=True, text=True,
-                check=False, env=plumbing_env())
+                cwd=self.git.repo, timeout=60, env=plumbing_env(),
+                text=True, input=bare)
             if (batch.returncode != 0
                     or " missing" in batch.stdout):
                 return False
@@ -10849,22 +10848,21 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 'fatal: missing blob object') on a reachable
                 missing blob (the S30-105 pin's find), so None
                 ALSO means 'objects missing'."""
-                rl = _sp.run(
+                from capybase.lookahead import _git_bounded
+                rl = _git_bounded(
                     ["git", "-C", str(repo), "rev-list",
                      "--objects", "--no-walk=unsorted", *suffix],
-                    capture_output=True, text=True, check=False,
-                    env=plumbing_env())
+                    cwd=repo, timeout=60, env=plumbing_env(), text=True)
                 if rl.returncode != 0:
                     return None
                 shas = [ln.split()[0]
                         for ln in rl.stdout.splitlines()
                         if ln.strip()]
-                batch = _sp.run(
+                batch = _git_bounded(
                     ["git", "-C", str(repo),
                      "cat-file", "--batch-check"],
-                    input="\n".join(dict.fromkeys(shas)),
-                    capture_output=True, text=True, check=False,
-                    env=plumbing_env())
+                    cwd=repo, timeout=60, env=plumbing_env(), text=True,
+                    input="\n".join(dict.fromkeys(shas)))
                 if batch.returncode != 0:
                     return None
                 return {"objects": len(set(shas)),
@@ -11089,12 +11087,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # THE SERIES DISCOVERY (the C-0A1 law, live): only the
             # ancestry-preserving materialization carries the
             # refs; the flattened shape has no rewindable series
-            import subprocess as _sp
-            from capybase.lookahead import plumbing_env
+            from capybase.lookahead import _git_bounded, plumbing_env
             def _rev(*a):
-                r = _sp.run(["git", "-C", str(repo), *a],
-                            capture_output=True, text=True,
-                            check=False, env=plumbing_env())
+                r = _git_bounded(
+                    ["git", "-C", str(repo), *a],
+                    cwd=repo, timeout=60, env=plumbing_env(), text=True)
                 return r.stdout.strip() if r.returncode == 0 else ""
             topic = _rev("rev-parse", "--verify",
                          "refs/heads/topic^{commit}")
