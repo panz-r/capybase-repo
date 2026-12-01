@@ -936,7 +936,7 @@ class JuryPipelineMixin:
         language: str | None, original: str,
         outcomes: list,
         pre_comment_buffer: str | None = None,
-    ) -> str:
+    ) -> str | None:
         """Act on a list of :class:`EnforcementOutcome` (enforce mode).
 
         The four first-class routes become side effects:

@@ -1244,7 +1244,6 @@ class FutureObligationValidator:
         # Split the dropped symbols by obligation kind for the feature spine.
         required = obls.required_symbols
         expected_keys = obls.expected_keys
-        dropped_imports = [s for s in dropped if s in required]
         return VerificationCheckResult(
             name=self.name,
             passed=satisfied,
@@ -1986,7 +1985,7 @@ class PolicyGateValidator:
             severity = _rule_field(rule, "severity", "error")
             hit = False
             if kind == "forbid_import":
-                hit = any(m == pattern or m.startswith(pattern + ".") or m == pattern
+                hit = any(m == pattern or m.startswith(pattern + ".")
                           for m in facts.imports)
             elif kind == "forbid_call":
                 hit = any(m == pattern or m.startswith(pattern + ".")
@@ -8633,10 +8632,11 @@ def _unity_tu_substitute(tu_text: str, include_line: str,
     return "\n".join(lines)
 
 
-def _cc_own_file_verdict(rc: int, stderr: str,
-                         tmp_path: str | None = None) -> tuple[bool, str] | None:
-    """(failed, first_own_error) from an adapted run — failed only when a
-    diagnostic is attributed to our replacement file (the candidate's
+def _cc_own_file_verdict(
+    rc: int, stderr: str, tmp_path: str | None = None
+) -> tuple[bool, str, int | None] | None:
+    """``(failed, first_own_error, own_line)`` from an adapted run — failed
+    only when a diagnostic is attributed to our replacement file (the candidate's
     own semantics). ``tmp_path`` (the replacement file's actual location —
     /tmp for the direct route, the TU's build dir for the unity route)
     is used when provided; otherwise the /tmp heuristic recovers it from
@@ -8715,9 +8715,9 @@ def _real_semantics_check(
     copy with the include line inlined to the candidate text). Lookups are
     by exact repo-relative path (basename fuzziness collides across dirs).
 
-    Returns ``(route, failed, error_message)`` or None (no route available
-    — the caller keeps its legacy verdict byte-identically). ``failed`` is
-    True ONLY when an error is attributed to our replacement file.
+    Returns ``(route, failed, error_message, own_line)`` or None (no route
+    available — the caller keeps its legacy verdict byte-identically).
+    ``failed`` is True ONLY when an error is attributed to our replacement file.
     """
     if not repo_root or not spliced_text:
         return None
@@ -9047,6 +9047,7 @@ def _is_build_driver_noise_line(line: str) -> bool:
         or "CMake Error" in s
         or "Error 1" in s
         or "Error 2" in s
+        or "Waiting for unfinished jobs" in s
         or "fatal error: killed" in low
         or "killed signal terminated program" in low
         or _is_missing_build_system(s)
@@ -10872,17 +10873,6 @@ class VerificationEngine:
                                     # shouldn't be attributed to the conflict file.
                                     # The actual gcc error line(s) appear separately
                                     # and ARE classified below.
-                                    _is_build_driver_line = (
-                                        lambda ln: (
-                                            ln.startswith("make[")
-                                            or ln.startswith("make:")
-                                            or "CMake Error" in ln
-                                            or ln.startswith("ninja:")
-                                            or ln.startswith("*** ")
-                                            or "Error 1" in ln
-                                            or "Error 2" in ln
-                                        )
-                                    )
                                     for ln in err_lines:
                                         if "error" not in ln.lower():
                                             continue
@@ -10890,7 +10880,7 @@ class VerificationEngine:
                                         # — they reference build targets, not source
                                         # files. The gcc diagnostic lines are what
                                         # carry the file:line:col: location.
-                                        if _is_build_driver_line(ln):
+                                        if _is_build_driver_noise_line(ln):
                                             continue
                                         # -Werror warning promotion?
                                         if _is_cc_werror_warning(ln):
@@ -10965,22 +10955,13 @@ class VerificationEngine:
                                 # protobuf-0051's tails were all driver
                                 # lines). The gcc diagnostic (which the
                                 # driver line references) is the signal.
-                                def _is_driver_summary(ln: str) -> bool:
-                                    s = ln.strip()
-                                    return (
-                                        s.startswith("make[")
-                                        or s.startswith("make:")
-                                        or s.startswith("ninja:")
-                                        or "Error 1" in s or "Error 2" in s
-                                        or "Waiting for unfinished jobs" in s
-                                    )
                                 _probe_err_sel = [
                                     ln for ln in err_lines
                                     if "error" in ln.lower()
-                                    and not _is_driver_summary(ln)
+                                    and not _is_build_driver_noise_line(ln)
                                 ] or [
                                     ln for ln in err_lines
-                                    if not _is_driver_summary(ln)
+                                    if not _is_build_driver_noise_line(ln)
                                 ] or err_lines
                                 # S28-287 (redis-0032): HEAD-biased selection —
                                 # gcc's primary diagnostic precedes its caret/
@@ -11649,7 +11630,7 @@ class VerificationEngine:
         repo_root: str,
         hard: list[VerificationFailure],
         features: dict[str, float | int | str | bool],
-    ) -> bool:
+    ) -> tuple[bool, str | None]:
         """Run ``cargo check`` as the default Rust syntax/compile check.
 
         This is the correct, crate-aware verification for Rust (the only way to
@@ -12693,11 +12674,10 @@ def _run_rust_shadow_test(
 
     ``target`` is currently always "" (run the whole suite); the parameter is
     kept for a future per-module filter once a reliable one is available.
-    ``passed`` is None when cargo is absent or the invocation fails (e.g. a
-    compile error in unrelated code) — the caller treats that as "not run"
-    rather than a failure, mirroring the Python path's tolerance for missing
-    pytest. A non-zero return code from cargo (a failed ``#[test]`` assertion
-    or a compile error in the merged code) is a failure.
+    ``passed`` is None when cargo is absent, no Cargo.toml exists, or the run
+    times out — the caller treats that as "not run" rather than a failure. Any
+    non-zero return code from cargo (whether a failed ``#[test]`` assertion or
+    a compile error) returns False.
     RR57-79: the cap is LIVE (the old None default left candidate
     `#[test]` code — a `loop {}` test — parking verify_file forever;
     every sibling seat is capped). RR57-78: the session-kill runner —
