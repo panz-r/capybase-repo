@@ -29,6 +29,10 @@ LIVE = "\n".join(f"live_{i} = {i}" for i in range(90))
 BASE = f"{LIVE}\n\n{DEAD_BLOCK}\n\ntail = 2\n"
 CUR = f"{LIVE}\n\ntail = 2\n"                      # upstream deleted the block
 REP = f"{LIVE}\n\n{DEAD_BLOCK}\n\ntail = 3\n"     # replayed kept it + edit
+# The PURE-resurrection buffer: upstream plus the deleted block, and nothing
+# else — the only shape the swap may act on. REP is NOT it: REP also carries
+# the replayed commit's own edit (`tail = 3`), which no finding explains.
+PURE = CUR.replace("tail = 2", f"\n{DEAD_BLOCK}\ntail = 2")
 
 
 def _repo_at_conflict(repo: Path) -> None:
@@ -74,13 +78,16 @@ def test_swap_replaces_context_resurrection(tmp_path: Path):
     unit = _unit(repo)
     # The buffer the per-unit flow produced: correct current_only units, but
     # git's auto-merge context carried the dead block back in.
-    buffer = CUR.replace("tail = 2", f"\n{DEAD_BLOCK}\ntail = 2")
-    out = orch._try_deletion_respect_swap("app.py", "python", [unit], buffer)
+    assert PURE == CUR.replace("tail = 2", f"\n{DEAD_BLOCK}\ntail = 2")
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
     assert out is not None, "context resurrection should swap to upstream"
     assert out[0][1].resolved_text == CUR
     assert out[0][1].provenance == "deterministic_source_current_only"
     events = [e.event_type for e in orch.journal.read_events()]
     assert "deletion_respect_swap" in events
+    probe = next(e.payload for e in orch.journal.read_events()
+                 if e.event_type == "deletion_respect_swap_probe")
+    assert (probe["foreign_lines"], probe["missing_lines"]) == (0, 0)
 
 
 def test_no_swap_when_buffer_is_clean(tmp_path: Path):
@@ -112,6 +119,130 @@ def test_no_swap_for_woven_merge(tmp_path: Path):
     )
     assert orch._try_deletion_respect_swap(
         "app.py", "python", [unit], woven) is None
+
+
+# ---------------------------------------------------------------------------
+# The swap's warrant: upstream plus the detected blocks, and nothing else
+# ---------------------------------------------------------------------------
+
+
+def _declines(orch: Orchestrator) -> dict:
+    declined = [e.payload for e in orch.journal.read_events()
+                if e.event_type == "deletion_respect_swap_declined"]
+    assert len(declined) == 1, declined
+    assert declined[0]["reason"] == "buffer_beyond_upstream"
+    return declined[0]
+
+
+def test_no_swap_when_a_small_replayed_edit_rides_the_resurrection(
+        tmp_path: Path):
+    """php-history-0017's shape in miniature: the buffer is upstream plus
+    the resurrected block PLUS the replayed commit's own edit. The edit is
+    a rounding error against the file (containment ~0.99) — the old ratio
+    let the swap fire and the edit was silently dropped. The swap's warrant
+    is "upstream plus the detected blocks, and nothing else": one line
+    beyond it declines, and the edit stays in the buffer."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    assert "tail = 3" in REP and "tail = 3" not in CUR
+    assert orch._try_deletion_respect_swap("app.py", "python", [unit], REP) is None
+    d = _declines(orch)
+    # the edit replaced one upstream line: one foreign, one missing
+    assert (d["foreign_lines"], d["missing_lines"]) == (1, 1)
+    kinds = [e.event_type for e in orch.journal.read_events()]
+    assert "deletion_respect_swap" not in kinds
+    assert "deletion_respect_swap_reverted" not in kinds
+
+
+def test_no_swap_when_the_buffer_dropped_an_upstream_line(tmp_path: Path):
+    """The other direction: a line upstream has that the buffer lacks is a
+    deletion the replayed side made — the swap would silently undo it."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _repo_at_conflict(repo)
+    orch = _orch(repo)
+    unit = _unit(repo)
+    dropped = PURE.replace("live_7 = 7\n", "")
+    assert "live_7 = 7" in CUR and "live_7 = 7" not in dropped
+    assert orch._try_deletion_respect_swap(
+        "app.py", "python", [unit], dropped) is None
+    d = _declines(orch)
+    assert (d["foreign_lines"], d["missing_lines"]) == (0, 1)
+
+
+def test_no_swap_when_an_upstream_move_is_read_as_a_resurrection(
+        tmp_path: Path):
+    """Upstream MOVES a helper (and changes one line of it on the way): the
+    diff reports the old position as a clean deletion, the detector finds
+    the block's lines "back" in the buffer — they are upstream's own, at
+    the new position — and a buffer carrying a small replayed fix elsewhere
+    reads as ~99% upstream. Nothing was resurrected; the only thing the
+    swap would have changed is dropping the replayed fix."""
+    from capybase.merge_intent import detect_resurrection
+
+    live = "\n".join(f"live_{i} = {i}" for i in range(60))
+    helper = "\n".join(f"def helper_{i}():\n    work({i})" for i in range(10))
+    moved = helper.replace("work(3)", "work(33)")
+    base = f"{live}\n\n{helper}\n\nfinish = 1\n"
+    # upstream moved the helper above the live region AND edited the tail
+    cur = f"{moved}\n\n{live}\n\nfinish = 3\n"
+    # the replayed commit: one fix line among the live ones, plus its own
+    # edit of the tail — the two tail edits are what makes the rebase stop
+    rep = (base.replace("live_9 = 9", "live_9 = 9  # fixed")
+              .replace("finish = 1", "finish = 2"))
+    # the per-unit flow resolved the tail conflict upstream's way; what is
+    # left beyond upstream is exactly the replayed commit's fix line
+    buffer = cur.replace("live_9 = 9", "live_9 = 9  # fixed")
+    findings = detect_resurrection(base, cur, buffer)
+    assert [f.block_line_count for f in findings] == [20]
+    assert findings[0].coverage >= 0.85
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    build_multistep_rebase(
+        repo,
+        base_files={"app.py": base},
+        feat_commits=[CommitEdit("feat: fix", {"app.py": rep})],
+        main_commits=[CommitEdit("main: move helper", {"app.py": cur})],
+        stop_early=True,
+    )
+    worktree = (repo / "app.py").read_text()
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="app.py", language="python",
+        conflict_type="UU", unit_id="app.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=base),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=worktree, marker_span=(2, 4),
+    )
+    orch = _orch(repo)
+    assert orch._try_deletion_respect_swap(
+        "app.py", "python", [unit], buffer) is None
+    d = _declines(orch)
+    assert (d["foreign_lines"], d["missing_lines"]) == (1, 1)
+
+
+def test_beyond_upstream_is_exact_over_normalized_nonblank_lines():
+    from capybase.merge_intent import beyond_upstream, detect_resurrection
+
+    findings = detect_resurrection(BASE, CUR, PURE)
+    assert [f.block_line_count for f in findings] == [8]
+    assert beyond_upstream(PURE, CUR, findings) == (0, 0)
+    # re-indented / extra-blank-line variants of upstream are still upstream
+    reindented = "\n".join(
+        f"    {ln}" if ln.strip() else ln for ln in PURE.splitlines()) + "\n\n"
+    assert beyond_upstream(reindented, CUR, findings) == (0, 0)
+    # a PARTIAL resurrection is within the warrant too
+    half = CUR.replace("tail = 2",
+                       "\n" + "\n".join(DEAD_BLOCK.splitlines()[:6]) + "\ntail = 2")
+    assert beyond_upstream(half, CUR, findings) == (0, 0)
+    assert beyond_upstream(REP, CUR, findings) == (1, 1)        # tail = 3
+    assert beyond_upstream(CUR, CUR, findings) == (0, 0)
 
 
 def test_no_swap_when_detection_disabled(tmp_path: Path):
@@ -941,9 +1072,11 @@ def test_swap_reverts_when_it_breaks_a_passing_build(tmp_path: Path):
     _repo_at_conflict(repo)
     orch = _orch(repo)
     unit = _unit(repo)
-    verdicts = {CUR: False, REP: True}  # swapped=cur fails, pre-swap passes
+    # the pre-swap buffer must be the pure-resurrection shape (upstream plus
+    # the block, nothing else) for the swap to reach its build adjudication
+    verdicts = {CUR: False, PURE: True}  # swapped=cur fails, pre-swap passes
     orch._swap_build_verdict = lambda path, text: verdicts.get(text)
-    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
     assert out is None
     kinds = [e.event_type for e in orch.journal.read_events()]
     assert "deletion_respect_swap_reverted" in kinds
@@ -961,7 +1094,7 @@ def test_swap_stands_when_both_fail_the_build(tmp_path: Path):
     orch = _orch(repo)
     unit = _unit(repo)
     orch._swap_build_verdict = lambda path, text: False
-    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
     assert out is not None
     assert out[0][1].resolved_text == CUR
     kinds = [e.event_type for e in orch.journal.read_events()]
@@ -978,7 +1111,7 @@ def test_swap_accepts_when_the_swapped_text_builds(tmp_path: Path):
     orch = _orch(repo)
     unit = _unit(repo)
     orch._swap_build_verdict = lambda path, text: True
-    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
     assert out is not None and out[0][1].resolved_text == CUR
     kinds = [e.event_type for e in orch.journal.read_events()]
     assert "deletion_respect_swap_reverted" not in kinds
@@ -1026,7 +1159,7 @@ def test_no_targeted_gate_leaves_the_swap_unchanged(tmp_path: Path):
     # asserted directly.)
     orch._swap_build_verdict = (
         lambda path, text: (called.append(text), None)[1])
-    out = orch._try_deletion_respect_swap("app.py", "python", [unit], REP)
+    out = orch._try_deletion_respect_swap("app.py", "python", [unit], PURE)
     assert out is not None  # None verdict → accept as before
     # RR53-03: the gate-consult law asserted directly — the swap WAS
     # consulted, exactly once, and the ACCEPTED text is the text it

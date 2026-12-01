@@ -28397,10 +28397,13 @@ attach_brief_advisory(prompt, _brief, _window)
         - ``detect_resurrection(base, upstream_stage, buffer)`` finds blocks
           (>= 3 non-blank lines at >= 0.85 coverage) — the buffer carries
           content the upstream parent deleted;
-        - the buffer is OTHERWISE the upstream side: >= 0.90 of the buffer's
-          non-blank line content is present in the upstream stage. A woven
-          merge carrying real replayed-side features fails this and is left
-          alone (the end-of-rebase scan decides);
+        - the buffer is OTHERWISE the upstream side: exactly upstream plus
+          the detected blocks — every non-blank buffer line is upstream's
+          or a detected block's, and no upstream line is missing
+          (``beyond_upstream`` == ``(0, 0)``). A buffer carrying real
+          replayed-side additions or deletions — however small against the
+          file — fails this and is left alone (the end-of-rebase scan
+          decides);
         - the upstream side verbatim verifies clean whole-file.
         Returns the whole-file acceptance list, or None (the scan remains the
         backstop — SAFE_STOP is still the honest outcome for anything this
@@ -28436,7 +28439,7 @@ attach_brief_advisory(prompt, _brief, _window)
         rep = sides.get("replayed", "") or ""
         if not cur.strip() or not rep.strip() or not base_text.strip():
             return None
-        from capybase.merge_intent import detect_resurrection
+        from capybase.merge_intent import beyond_upstream, detect_resurrection
 
         findings = detect_resurrection(base_text, cur, buffer)
         if not findings:
@@ -28449,11 +28452,13 @@ attach_brief_advisory(prompt, _brief, _window)
         if not buf_set or not cur_set:
             return None
         containment = len(buf_set & cur_set) / len(buf_set)
+        foreign, missing = beyond_upstream(buffer, cur, findings)
         self.journal.emit(
             "deletion_respect_swap_probe",
             {"blocks": [f.block_line_count for f in findings],
              "coverage": [f.coverage for f in findings],
-             "buffer_in_current": round(containment, 4)},
+             "buffer_in_current": round(containment, 4),
+             "foreign_lines": foreign, "missing_lines": missing},
             step_index=self.step, path=path,
         )
         if containment < 0.90:
@@ -28462,6 +28467,19 @@ attach_brief_advisory(prompt, _brief, _window)
             # prune instead of swap.
             return self._try_deletion_respect_prune(
                 path, language, units, buffer, findings, sides, base_text)
+        if foreign or missing:
+            # The buffer is upstream PLUS something no finding explains:
+            # lines the replayed side added or rewrote, or upstream lines
+            # it deleted. Swapping would drop or undo that silently — the
+            # php-history-0017 shape (a five-line replayed fix inside the
+            # ratio's slack on a seven-thousand-line file). The buffer
+            # carries real replayed-side content: not the swap's to touch.
+            self.journal.emit(
+                "deletion_respect_swap_declined",
+                {"path": path, "reason": "buffer_beyond_upstream",
+                 "foreign_lines": foreign, "missing_lines": missing},
+                step_index=self.step, path=path)
+            return None
         try:
             if (language and structural_gate_applies(path)
                     and not _braces_balanced(cur, language)):

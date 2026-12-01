@@ -421,6 +421,41 @@ def find_block_run(result: str, block: str) -> tuple[int, int] | None:
     return None
 
 
+def beyond_upstream(
+    buffer: str, upstream: str, findings: list[ResurrectedBlock],
+) -> tuple[int, int]:
+    """How far a buffer lies beyond ``upstream`` plus the detected blocks.
+
+    The deletion-respect swap's whole warrant is that the buffer is the
+    upstream side plus the detected resurrections, AND NOTHING ELSE — only
+    then does replacing it with upstream undo the resurrection and no more.
+    A share of shared lines over the whole file cannot state that: on a
+    file of thousands of lines a replayed commit's entire change sits well
+    inside any ratio's slack, and was discarded (php-history-0017: a
+    five-line fix on a seven-thousand-line file, whose "resurrection" was
+    upstream's own in-place refactor read as a deletion). So this states
+    the warrant exactly, over whitespace-normalized non-blank line sets:
+
+    - ``foreign``: buffer lines that are neither upstream's nor a line of
+      a detected block — content the replayed side added or rewrote, which
+      a swap would silently drop;
+    - ``missing``: upstream lines the buffer lacks — a deletion the
+      replayed side made, which a swap would silently undo.
+
+    ``(0, 0)`` is the pure-resurrection shape, the only one the swap may
+    act on. Pure function; no git, no I/O.
+    """
+    detected: set[str] = set()
+    for finding in findings:
+        detected.update(
+            _norm_key(ln) for ln in finding.text.splitlines() if ln.strip())
+    buffer_set = {_norm_key(ln) for ln in buffer.splitlines() if ln.strip()}
+    upstream_set = {
+        _norm_key(ln) for ln in upstream.splitlines() if ln.strip()}
+    return (len(buffer_set - upstream_set - detected),
+            len(upstream_set - buffer_set))
+
+
 def _norm_key(ln: str) -> str:
     return "".join(ln.split())
 
