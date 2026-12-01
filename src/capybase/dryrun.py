@@ -373,26 +373,11 @@ def rehearse_rebase(
     scratch_git: GitBackend | None = None
     scratch_repo: Path | None = None
     pre_sid: str | None = None
-    # Install a SIGTERM/SIGHUP handler so a killed dry-run (e.g. `timeout`,
-    # closing the terminal) still runs the `finally` cleanup below. Python's
-    # default SIGTERM terminates immediately WITHOUT running finally, which
-    # would orphan the worktree + throwaway branch. SIGINT (Ctrl-C) already
-    # raises KeyboardInterrupt (so finally runs) — we only need to convert the
-    # terminate-style signals. Restored in finally so we don't leak the handler.
-    import signal
-    from capybase.adapters.llm_openai import Interrupted
+    import contextlib
+    from capybase.candidate_ref import interrupt_on_terminate
 
-    _signals = (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM))
-    _prev_handlers: dict[int, object] = {}
-
-    def _interrupt(signum, _frame):
-        raise Interrupted(f"capybase interrupted by signal {signum}")
-
-    for _sig in _signals:
-        try:
-            _prev_handlers[_sig] = signal.signal(_sig, _interrupt)
-        except (ValueError, OSError):
-            pass  # not in main thread / unsupported — best effort
+    _sig_stack = contextlib.ExitStack()
+    _sig_stack.enter_context(interrupt_on_terminate())
 
     try:
         # 3. The isolated run: anchor the run in the MAIN repo, then build
@@ -502,12 +487,7 @@ def rehearse_rebase(
             discard_session_scratch(scratch_repo)
         if pre_sid is not None:
             _delete_anchors(git, pre_sid)
-        # Restore the prior signal handlers so we don't leak the interrupt hook.
-        for _sig, _prev in _prev_handlers.items():
-            try:
-                signal.signal(_sig, _prev)  # type: ignore[arg-type]
-            except (ValueError, OSError, TypeError):
-                pass
+        _sig_stack.close()
         _log.info(
             "dry-run complete: target=%s would_succeed=%s steps=%d llm_calls=%d",
             target, report.would_succeed, len(report.steps), report.llm_calls,

@@ -24,6 +24,7 @@ capybase-produced objects take into the user's ODB.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -336,6 +337,36 @@ def discard_session_scratch(scratch_repo: Path) -> None:
             pass
 
 
+@contextlib.contextmanager
+def interrupt_on_terminate():
+    """Convert SIGTERM/SIGHUP into :class:`Interrupted` so ``finally``
+    teardown runs (Python's default SIGTERM exits without running finally).
+    Restores prior signal handlers on exit."""
+    import signal
+
+    from capybase.adapters.llm_openai import Interrupted
+
+    _signals = (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM))
+    _prev_handlers: dict[int, object] = {}
+
+    def _interrupt(signum, _frame):
+        raise Interrupted(f"capybase interrupted by signal {signum}")
+
+    for _sig in _signals:
+        try:
+            _prev_handlers[_sig] = signal.signal(_sig, _interrupt)
+        except (ValueError, OSError):
+            pass
+    try:
+        yield
+    finally:
+        for _sig, _prev in _prev_handlers.items():
+            try:
+                signal.signal(_sig, _prev)  # type: ignore[arg-type]
+            except (ValueError, OSError, TypeError):
+                pass
+
+
 def _delete_anchors(git: GitBackend, session_id: str) -> None:
     """Delete a session's anchor refs (best-effort — cleanup never masks
     the primary outcome)."""
@@ -535,23 +566,10 @@ def run_candidate_rebase(
                 prior_path)
             return report
 
-    # SIGTERM-safe teardown (mirrors dryrun: without this, a killed run
-    # orphans the worktree — Python's default SIGTERM skips finally).
-    import signal
-
-    from capybase.adapters.llm_openai import Interrupted
-
-    _signals = (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM))
-    _prev_handlers: dict[int, object] = {}
-
-    def _interrupt(signum, _frame):
-        raise Interrupted(f"capybase interrupted by signal {signum}")
-
-    for _sig in _signals:
-        try:
-            _prev_handlers[_sig] = signal.signal(_sig, _interrupt)
-        except (ValueError, OSError):
-            pass
+    # SIGTERM-safe teardown via shared context manager (without this, a
+    # killed run orphans the worktree — Python's default SIGTERM skips finally).
+    _sig_stack = contextlib.ExitStack()
+    _sig_stack.enter_context(interrupt_on_terminate())
 
     worktree_path: Path | None = None
     orch = None  # s27-84: bound at construction; the interrupt salvage reads it
@@ -745,20 +763,13 @@ def run_candidate_rebase(
                 # DISCARD: the scratch (every speculative object of the
                 # run) and the anchors go — rm, never git gc; the main
                 # ODB was never touched.
-                shutil.rmtree(scratch_repo, ignore_errors=True)
-                sid_parent = scratch_repo.parent
-                if sid_parent.is_dir() and not any(sid_parent.iterdir()):
-                    sid_parent.rmdir()
+                discard_session_scratch(scratch_repo)
                 _delete_anchors(git, pre_sid)
         # scratch_git is None only when _create_session_odb itself failed
         # before the scratch existed — and it cleans its own anchors then;
         # there is nothing left to tear down (the shared-ODB candidate
         # mode is removed).
-        for _sig, _prev in _prev_handlers.items():
-            try:
-                signal.signal(_sig, _prev)  # type: ignore[arg-type]
-            except (ValueError, OSError, TypeError):
-                pass
+        _sig_stack.close()
         _log.info(
             "candidate run complete: source=%s target=%s outcome=%s",
             report.source_ref, target,
@@ -1056,10 +1067,7 @@ def promote_candidate(
             # keeping it means keeping the scratch.
             pass
         else:
-            shutil.rmtree(state["scratch_repo"], ignore_errors=True)
-            sid_parent = Path(state["scratch_repo"]).parent
-            if sid_parent.is_dir() and not any(sid_parent.iterdir()):
-                sid_parent.rmdir()
+            discard_session_scratch(Path(state["scratch_repo"]))
     elif not keep_ref:
         cand_ref = state.get("candidate_ref")
         if cand_ref:
@@ -1077,6 +1085,7 @@ class PublishResult:
     """The outcome of a lease-protected remote publication (P5)."""
 
     published: bool = False
+    dry_run: bool = False
     refused_reason: str = ""
     remote: str = ""
     remote_ref: str = ""
@@ -1085,6 +1094,13 @@ class PublishResult:
 
     def summary(self) -> str:
         if self.published:
+            if self.dry_run:
+                return (
+                    f"DRY-RUN (would publish): {self.remote_ref} -> "
+                    f"{self.candidate_oid[:8]} on {self.remote} "
+                    f"(lease would hold against "
+                    f"{self.expected_remote_oid[:8]})"
+                )
             return (
                 f"PUBLISHED: {self.remote_ref} -> {self.candidate_oid[:8]} "
                 f"on {self.remote} (lease held against "
@@ -1114,7 +1130,7 @@ def publish_candidate(
     the service operator's explicit act).
     """
     git = GitBackend(repo)
-    result = PublishResult()
+    result = PublishResult(dry_run=dry_run)
 
     if state_path is None:
         found = _latest_candidate_state(Path(repo))
@@ -1192,7 +1208,8 @@ def publish_candidate(
     # FROM THERE (the transfer reads the closure through the scratch's
     # alternates and sends everything the remote needs — the main ODB is
     # not involved until promote).
-    push_git = git
+    push_timeout = 0 if git.timeout_seconds == 0 else max(git.timeout_seconds, 600)
+    push_git = GitBackend(repo, timeout_seconds=push_timeout)
     push_dest: str = result.remote
     scratch = state.get("scratch_repo")
     if scratch:
@@ -1208,7 +1225,7 @@ def publish_candidate(
                 f"cannot resolve remote {result.remote!r}: "
                 f"{u.stderr.strip()[:200]}")
             return result
-        push_git = GitBackend(scratch)
+        push_git = GitBackend(scratch, timeout_seconds=push_timeout)
         push_dest = u.stdout.strip()
     args = [
         "push", f"--force-with-lease={result.remote_ref}:"
@@ -1222,20 +1239,26 @@ def publish_candidate(
     ]
     res = push_git._run(args, what="publish lease push")
     if not res.ok:
-        result.refused_reason = (
-            f"lease push refused: {res.stderr.strip()[:200]} — the remote "
-            f"moved since the snapshot (the lease held; never forced). "
-            f"Fetch, re-run the candidate against the new remote tip."
-        )
+        if res.returncode == -1 and "timed out" in (res.stderr or "").lower():
+            result.refused_reason = (
+                f"publish push timed out: {res.stderr.strip()[:200]}"
+            )
+        else:
+            result.refused_reason = (
+                f"lease push refused: {res.stderr.strip()[:200]} — the remote "
+                f"moved since the snapshot (the lease held; never forced). "
+                f"Fetch, re-run the candidate against the new remote tip."
+            )
         return result
     result.published = True
-    try:
-        state["published"] = {
-            "at": time.strftime("%Y%m%d-%H%M%S"),
-            "remote": result.remote,
-            "dry_run": dry_run,
-        }
-        _write_state(Path(state_path), state)
-    except Exception:  # noqa: BLE001 — state update is advisory
-        _log.debug("publish: state update failed", exc_info=True)
+    if not dry_run:
+        try:
+            state["published"] = {
+                "at": time.strftime("%Y%m%d-%H%M%S"),
+                "remote": result.remote,
+                "dry_run": False,
+            }
+            _write_state(Path(state_path), state)
+        except Exception:  # noqa: BLE001 — state update is advisory
+            _log.debug("publish: state update failed", exc_info=True)
     return result

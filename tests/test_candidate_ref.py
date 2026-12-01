@@ -632,10 +632,17 @@ def test_publish_dry_run_transfers_nothing(py_repo_before_rebase, tmp_path):
         _config(), repo, "main", resolution_engine=engine)
     remote_before = _remote_ref_oid(bare)
 
-    from capybase.candidate_ref import publish_candidate
+    from capybase.candidate_ref import publish_candidate, _latest_candidate_state
+    import json as _json
+
+    state_before = _json.loads(_latest_candidate_state(repo).read_text())
     result = publish_candidate(repo, approve=True, dry_run=True)
     assert result.published  # the lease held in rehearsal
+    assert result.dry_run is True
+    assert "DRY-RUN" in result.summary()
     assert _remote_ref_oid(bare) == remote_before  # nothing transferred
+    state_after = _json.loads(_latest_candidate_state(repo).read_text())
+    assert "published" not in state_after and state_after == state_before
 
 
 def test_rr16_24_interrupted_run_writes_a_state_file(py_repo_before_rebase,
