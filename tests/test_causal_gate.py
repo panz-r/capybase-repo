@@ -337,7 +337,15 @@ def test_p31_deterministic_validators_never_confirm_run(tmp_path,
     entirely — its failures are trusted on the first comparison."""
     monkeypatch.delenv("CAPYBASE_CAUSAL_VALIDATION", raising=False)
     repo = _value_conflict_repo(tmp_path, "p31-det")
-    cfg = _config(_cand_only_fail_cmd(pytest_word=False))
+    mk = tmp_path / "det.mk"
+    mk.write_text(
+        "all:\n"
+        '\t@case "$$PWD" in *capybase-causal*) '
+        "echo 'error: base-only failure'; exit 1;; "
+        "*) echo 'error: cand-only failure'; exit 1;; esac\n",
+        encoding="utf-8",
+    )
+    cfg = _config(f"make -s -f {mk}")
     report = run_candidate_rebase(
         cfg, repo, "main",
         resolution_engine=ResolutionEngine(cfg.model,

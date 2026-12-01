@@ -30721,24 +30721,24 @@ attach_brief_advisory(prompt, _brief, _window)
         import shlex
 
         c = (cmd or "").strip()
-        if not c:
-            return "potentially_nondeterministic"
-        if re.search(
-            r"\b(?:pytest|ctest|unittest|phpunit|jest|tox|nextest|run-tests)\b"
-            r"|\b(?:make|gmake|ninja|meson)\b[^;&|]*\b(?:test|check)\b"
-            r"|\b(?:cargo|go|mvn|npm|yarn|pnpm)\b[^;&|]*\btest\b",
-            c,
-        ):
+        if not c or any(op in c for op in ("&&", "||", ";", "|")):
             return "potentially_nondeterministic"
         try:
             toks = shlex.split(c)
         except ValueError:
             return "potentially_nondeterministic"
-        prog = next((t for t in toks if not re.match(r"^\w+=", t)), "")
-        base = prog.rsplit("/", 1)[-1]
+        while toks and re.match(r"^\w+=", toks[0]):
+            toks.pop(0)
+        if not toks:
+            return "potentially_nondeterministic"
+        base = toks[0].rsplit("/", 1)[-1]
+        rest = [t for t in toks[1:] if not t.startswith("-")]
+        if base in ("make", "gmake", "ninja", "meson"):
+            if any(t in ("test", "tests", "check") for t in rest):
+                return "potentially_nondeterministic"
+            return "deterministic"
         if base in ("cargo", "go"):
-            idx = toks.index(prog)
-            sub = next((t for t in toks[idx + 1:] if not t.startswith("-")), "")
+            sub = rest[0] if rest else ""
             return (
                 "deterministic"
                 if sub in ("check", "build", "clippy", "vet")
@@ -30746,8 +30746,7 @@ attach_brief_advisory(prompt, _brief, _window)
             )
         if re.match(
             r"^(?:cc|gcc|gcc-[-\w]+|clang|clang\+\+|clang\+\+-[-\w]+"
-            r"|g\+\+|g\+\+-[-\w]+|c\+\+|cl|clang-cl|make|gmake|ninja"
-            r"|cmake|meson|nmake|scons|rustc|tsc)$",
+            r"|g\+\+|g\+\+-[-\w]+|c\+\+|cl|clang-cl|cmake|nmake|scons|rustc|tsc)$",
             base,
         ):
             return "deterministic"
