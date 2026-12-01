@@ -109,6 +109,10 @@ Rule = Literal[
     # shape (Cargo.toml, fenced-TOML-in-markdown) the prose rule's brace gate
     # excludes. Both take the semver/lexicographic 'newer' value.
     "text_value_resolution", "dependency_version_resolution",
+    "text_additive_union", "lint_vs_refactor", "lint_transform",
+    "insertion_within_deletion", "fragment_superset_merge",
+    "convergent_addition_merge", "partial_disjoint_merge",
+    "mini_conflict", "mini_conflict_deterministic",
 ]
 
 
@@ -3431,16 +3435,7 @@ def _try_generalized_mini_conflict(
         # else: deterministic (at most one side changed it)
 
     if not ambiguous_indices:
-        # All lines are deterministic! Resolve them all.
-        resolved_lines: list[str] = []
-        # Use a simple line-by-line resolution: for each base line,
-        # pick whichever side changed it (or base if neither).
-        # Also handle inserts (one-sided additions between base lines).
-        cur_matcher = line_matcher(base_lines, cur_lines)
-        rep_matcher = line_matcher(base_lines, rep_lines)
-        # Walk all three together using a base-aligned merge.
-        # Simple approach: use _try_disjoint_merge on the whole thing.
-        # If that fails, just pick the side with more content.
+        # All lines are deterministic! Resolve via _try_disjoint_merge.
         merged = _try_disjoint_merge(base, current, replayed)
         if merged is not None:
             # Verify side-intent coverage
@@ -3633,20 +3628,21 @@ def _try_generalized_mini_conflict(
         )
     ]
     tails_text = "\n".join(tails_only_lines)
-    # Compute additions that are OUTSIDE the ambiguous region — these must
-    # survive in the tails. Lines inside the ambiguous region are the LLM's job.
-    base_set = {l.strip() for l in base.split("\n") if l.strip()}
-    cur_added = {l.strip() for l in current.split("\n") if l.strip()} - base_set
-    rep_added = {l.strip() for l in replayed.split("\n") if l.strip()} - base_set
-    # Lines in the ambiguous core region are expected to be resolved by the LLM
-    core_cur_set = {l.strip() for l in merged_core_cur.split("\n") if l.strip()}
-    core_rep_set = {l.strip() for l in merged_core_rep.split("\n") if l.strip()}
-    # Only check additions NOT in the core's version (those are the LLM's job)
-    cur_tail_adds = cur_added - core_cur_set
-    rep_tail_adds = rep_added - core_rep_set
-    tails_set = {l.strip() for l in tails_text.split("\n") if l.strip()}
-    cur_tail_cov = len(cur_tail_adds & tails_set) / len(cur_tail_adds) if cur_tail_adds else 1.0
-    rep_tail_cov = len(rep_tail_adds & tails_set) / len(rep_tail_adds) if rep_tail_adds else 1.0
+    # Compute additions OUTSIDE the ambiguous region as multisets (matching
+    # intent_coverage_score's Counter law so thinned duplicates are caught).
+    from collections import Counter as _Ctr
+    base_ctr = _Ctr(l.strip() for l in base.split("\n") if l.strip())
+    cur_added = _Ctr(l.strip() for l in current.split("\n") if l.strip()) - base_ctr
+    rep_added = _Ctr(l.strip() for l in replayed.split("\n") if l.strip()) - base_ctr
+    core_cur_ctr = _Ctr(l.strip() for l in merged_core_cur.split("\n") if l.strip())
+    core_rep_ctr = _Ctr(l.strip() for l in merged_core_rep.split("\n") if l.strip())
+    cur_tail_adds = cur_added - core_cur_ctr
+    rep_tail_adds = rep_added - core_rep_ctr
+    tails_ctr = _Ctr(l.strip() for l in tails_text.split("\n") if l.strip())
+    cur_tot = sum(cur_tail_adds.values())
+    rep_tot = sum(rep_tail_adds.values())
+    cur_tail_cov = sum((cur_tail_adds & tails_ctr).values()) / cur_tot if cur_tot else 1.0
+    rep_tail_cov = sum((rep_tail_adds & tails_ctr).values()) / rep_tot if rep_tot else 1.0
     tail_cov = min(cur_tail_cov, rep_tail_cov)
     if tail_cov < 0.5:
         return None  # shrinking dropped side-specific additions from the tails
@@ -4366,8 +4362,8 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
         return None
     ca, cd = _side_add_del_counts(wf_base, wf_cur)
     ra, rd = _side_add_del_counts(wf_base, wf_rep)
-    if ca == 0 and ra == 0:
-        return None  # nobody added anything — not an additive merge
+    if ca == 0 or ra == 0:
+        return None  # one-sided change belongs to Rule 3 (one_sided_change)
     for added, deleted in ((ca, cd), (ra, rd)):
         if deleted > 8:
             return None
@@ -4610,8 +4606,9 @@ def _extract_definition_names(lines: list[str]) -> dict[str, str]:
         # A definition like ``void foo();`` or ``std::string bar()`` has a
         # type prefix before the name.
         pre_call = stripped[:m.start()].strip()
-        if not pre_call:
-            # No return type before the name → likely a function call.
+        if not pre_call or "=" in pre_call:
+            # No return type before the name, or an assignment RHS call
+            # (e.g. ``auto x = make_foo(ctx);``) — not a definition.
             continue
         # Confirm this is a definition/declaration: the line ends with ``;``,
         # ``{`` (brace on same line), or ``}`` (one-line body like

@@ -89,25 +89,33 @@ def _tadd(path, base, cur, rep, hunk_cur, hunk_base, hunk_rep):
 
 def test_rr39_11_current_deleted_lines_stay_deleted():
     """A CHANGELOG whose current side added 40 entries and retracted 5
-    old notes (40 >= 8*5, 5 <= 8: the gate admits the shape): the union
-    must keep current's additions and NEVER resurrect the retracted
-    notes. Pre-fix all five `- retracted*` lines came back at the
-    output's tail under rule="text_additive_union"."""
+    old notes (40 >= 8*5, 5 <= 8: the gate admits the shape) while
+    replayed also added an entry: the union must keep both sides'
+    additions and NEVER resurrect the retracted notes."""
     notes = "".join(f"- retracted{i}\n" for i in range(1, 6))
     base_f = "# Changelog\n" + notes + "tail\n"
     cur_f = ("# Changelog\n"
              + "".join(f"- new{i}\n" for i in range(40)) + "tail\n")
-    rep_f = base_f  # the replayed side never touched the file
+    rep_f = "# Changelog\n" + notes + "- rep_entry\ntail\n"
     hunk_cur = "".join(f"- new{i}\n" for i in range(40))
     hunk_base = notes + "tail\n"
-    hunk_rep = notes + "tail\n"
+    hunk_rep = notes + "- rep_entry\ntail\n"
     out = _tadd("CHANGELOG.md", base_f, cur_f, rep_f,
                 hunk_cur, hunk_base, hunk_rep)
     assert out is not None, "the additive merge itself must still fire"
     assert "retracted" not in out, (
         "a base line current deleted is never re-anchorable "
         "(pre-fix: resurrected at the output tail)")
-    assert "- new0" in out and "- new39" in out
+    assert "- new0" in out and "- new39" in out and "- rep_entry" in out
+
+
+def test_text_additive_union_declines_one_sided_prose_change():
+    """A one-sided prose addition (only one side added) must decline
+    _try_text_additive_union so Rule 3 (one_sided_change) handles it."""
+    base_f = "# Notes\n- old\n"
+    cur_f = "# Notes\n- old\n- added\n"
+    assert _tadd("NOTES.md", base_f, cur_f, base_f,
+                 cur_f, base_f, base_f) is None
 
 
 def test_rr39_11_both_sides_append_still_unions_control():
