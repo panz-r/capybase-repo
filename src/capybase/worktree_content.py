@@ -41,7 +41,9 @@ def worktree_content_sha(repo) -> "str | None":
             index = Path(repo) / index
         if not index.is_file():
             return None
-        fd, tmp = tempfile.mkstemp(prefix="capybase-index-")
+        from capybase.process_hygiene import scratch_dir
+        fd, tmp = tempfile.mkstemp(
+            prefix="capybase-index-", dir=scratch_dir())
         try:
             os.close(fd)
             shutil.copyfile(index, tmp)

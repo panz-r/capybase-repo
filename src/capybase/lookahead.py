@@ -150,9 +150,14 @@ class _Scratch:
     the alternates file — the source is read as OBJECT FILES, never
     run as a git process."""
 
-    def __init__(self, source_repo, budget: "Budget | None" = None):
+    def __init__(self, source_repo, budget: "Budget | None" = None,
+                 worktree_root=None):
+        from capybase.process_hygiene import scratch_dir
         objects = _objects_dir(source_repo)
-        self.path = tempfile.mkdtemp(prefix="capybase-lookahead-")
+        self.path = tempfile.mkdtemp(
+            prefix="capybase-lookahead-",
+            dir=scratch_dir(worktree_root),
+        )
         # RR18-02: mkdtemp lands BEFORE anything that can fail —
         # a spent budget (git() spends before running), a missing
         # git binary, or a failed init used to leave the directory

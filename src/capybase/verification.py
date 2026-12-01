@@ -6791,8 +6791,10 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess:
     The ONE subprocess shape behind both Python compile views (EXTEND-94
     merged the duplicated temp-file twins): the temp file is always removed.
     """
+    from capybase.process_hygiene import scratch_dir
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".py", delete=False, encoding="utf-8"
+        mode="w", suffix=".py", delete=False, encoding="utf-8",
+        errors="surrogateescape", dir=scratch_dir(),
     ) as tf:
         tf.write(source)
         tmp_path = tf.name
@@ -7482,8 +7484,10 @@ def _rustc_metadata_compile(
                       # (`include_str !(…)`) is valid Rust tokenization
                       r"include_(?:str|bytes)\s*!\s*\(", source):
         return None
+    from capybase.process_hygiene import scratch_dir
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=".rs", delete=False, encoding="utf-8"
+        mode="w", suffix=".rs", delete=False, encoding="utf-8",
+        errors="surrogateescape", dir=scratch_dir(),
     ) as tf:
         tf.write(source)
         tmp_path = tf.name
@@ -7586,8 +7590,10 @@ def _ccs_syntax_compile(
     ``None`` on timeout (undecidable); ``FileNotFoundError`` propagates
     (callers gate on ``_resolve`` first).
     """
+    from capybase.process_hygiene import scratch_dir
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=suffix, delete=False, encoding="utf-8"
+        mode="w", suffix=suffix, delete=False, encoding="utf-8",
+        errors="surrogateescape", dir=scratch_dir(),
     ) as tf:
         tf.write(source)
         tmp_path = tf.name
@@ -9702,13 +9708,15 @@ def _rust_parse_floor(source: str, repo_root: str,
     except UnicodeEncodeError:
         return None, ("rustfmt did not run: the text carries non-UTF-8 "
                       "bytes (an encoding question, not a parse verdict)")
+    from capybase.process_hygiene import scratch_dir
+    _rf_cwd = scratch_dir()
     first = ""
     for ed in editions:
         try:
             r = subprocess.run(
                 [rustfmt, "--emit", "stdout", "--edition", ed],
                 input=payload, capture_output=True, timeout=120,
-                cwd=tempfile.gettempdir())
+                cwd=_rf_cwd)
         except Exception:  # noqa: BLE001 — the did-not-run contract
             return None, "rustfmt did not run"
         if r.returncode == 0:
@@ -10553,7 +10561,7 @@ class VerificationEngine:
                                 # location to the conflict file: the error IS
                                 # in its content (S28-349, probe-proven).
                                 _pf_tmp = re.search(
-                                    r"/tmp/tmp[A-Za-z0-9_]+\.(?:c|cpp|cc|cxx)",
+                                    r"(?:/[^\s:]+/)?tmp[A-Za-z0-9_]+\.(?:c|cpp|cc|cxx)",
                                     _pf_msg or "")
                                 _pf_view = (
                                     _pf_msg.replace(_pf_tmp.group(0), path)

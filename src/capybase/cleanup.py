@@ -82,8 +82,13 @@ def _dir_size(path: Path) -> int:
 #: makes crashed-run cleanup safe and complete. A NAME signal (admin
 #: entry or path) counts only together with capybase's PLACEMENT
 #: (:func:`_under_capybase_root`, RR37-01).
-OWNED_ADMIN_PREFIXES = ("capybase-candidate-", "capybase-dryrun-",
-                        "capybase-futureprobe-")
+OWNED_ADMIN_PREFIXES = (
+    "capybase-candidate-",
+    "capybase-dryrun-",
+    "capybase-futureprobe-",
+    "capybase-causal-",
+    "capybase-lookahead-",
+)
 
 
 def _git_common_dir(repo: Path) -> Path | None:
@@ -130,22 +135,16 @@ def _under_capybase_root(wt_path: str, main: Path, repo: Path) -> bool:
     not under it.
     """
     try:
+        from capybase.process_hygiene import worktree_root
         p = Path(wt_path).resolve()
         tmp = Path(tempfile.gettempdir()).resolve()
+        wt_root = Path(worktree_root()).resolve()
     except (OSError, RuntimeError):
         return False
-    # RF-769/RR38-72: the tempdir placement leg means a DIRECT
-    # mkdtemp child (p.parent == tmp, the S29-200 shape) — the old
-    # is_relative_to(tmp) answered "anywhere under the system
-    # tempdir", so INSIDE the tempdir the NAME signal alone owned and
-    # a user worktree under /tmp with a capybase-shaped segment
-    # (e.g. /tmp/<proj>/nested/capybase-candidate-mine, dirty user
-    # work) was force-removed: the exact shape the placement law
-    # exists to close, relocated to the directory users populate
-    # with scratch work. Name alone never owns, inside or outside.
     return (p.is_relative_to(main / STATE_DIR)
             or p.is_relative_to(repo / STATE_DIR)
-            or p.parent == tmp)
+            or p.parent == tmp
+            or p.parent == wt_root)
 
 
 @dataclass

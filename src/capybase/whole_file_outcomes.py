@@ -49,10 +49,12 @@ class _BetterBufferTracker:
 # to have that shape (…/tmp/tmpabcd1234) normalizes too — the blanket
 # /tmp/\S+ rewrite the report suggested would have merged every
 # distinct file of a harness repo under /tmp instead.
+from capybase.process_hygiene import worktree_root as _wt_root
+
 _TEMPFILE_NAME_RE = re.compile(
     r"(?:" + "|".join(
         re.escape(_r.rstrip("/")) for _r in sorted(
-            {tempfile.gettempdir(), "/tmp", "/var/tmp"},
+            {tempfile.gettempdir(), "/tmp", "/var/tmp", _wt_root()},
             key=len, reverse=True))
     + r")/tmp[a-z0-9_]{8}(?![a-z0-9_])")
 

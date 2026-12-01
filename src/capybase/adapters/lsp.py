@@ -125,9 +125,10 @@ class PyrightRunner:
         exe = _resolve(self.pyright_path)
         if exe is None:
             return Diagnostics(checked=False, tool="pyright")
+        from capybase.process_hygiene import scratch_dir
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".py", delete=False, encoding="utf-8",
-            errors="surrogateescape",
+            errors="surrogateescape", dir=scratch_dir(),
         ) as tf:
             tf.write(source)
             tmp = tf.name
@@ -325,9 +326,10 @@ class RustAnalyzerRunner:
         exe = _resolve(self.rust_analyzer_path)
         if exe is None:
             return Diagnostics(checked=False, tool="rust-analyzer")
+        from capybase.process_hygiene import scratch_dir
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".rs", delete=False, encoding="utf-8",
-            errors="surrogateescape",
+            errors="surrogateescape", dir=scratch_dir(),
         ) as tf:
             tf.write(source)
             tmp = tf.name

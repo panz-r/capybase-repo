@@ -79,7 +79,8 @@ def _run_merge_file(
     labels = (f"capy-ours-{nonce}", f"capy-base-{nonce}",
               f"capy-theirs-{nonce}")
     try:
-        with tempfile.TemporaryDirectory() as td:
+        from capybase.process_hygiene import scratch_dir
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as td:
             tdp = Path(td)
             base_p = tdp / "base"
             ours_p = tdp / "ours"

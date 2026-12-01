@@ -6534,9 +6534,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 unmerged[path] = parts[0]
         if not unmerged:
             return None
+        from capybase.process_hygiene import scratch_dir
         repo = Path(self.git.repo)
         tmp = tempfile.NamedTemporaryFile(
-            prefix="r-uncapture-idx-", delete=False)
+            prefix="r-uncapture-idx-", dir=scratch_dir(), delete=False)
         tmp.close()
         try:
             _sh.copyfile(index, tmp.name)
@@ -30963,10 +30964,20 @@ attach_brief_advisory(prompt, _brief, _window)
             self._causal_baseline_cache = cache
         if key in cache:
             return cache[key], True
-        wt = tempfile.mkdtemp(prefix="capybase-causal-")
+        from capybase.process_hygiene import scratch_dir
+        _causal_root = (
+            Path(self.paths.repo_root) / ".rebase-agent" / "causal-wt"
+            / self.session_id
+            if getattr(self, "paths", None) is not None
+            and getattr(self, "session_id", None)
+            else None
+        )
+        wt = tempfile.mkdtemp(
+            prefix="capybase-causal-", dir=scratch_dir(_causal_root))
         added = subprocess.run(
             ["git", "-C", str(self.git.repo), "worktree", "add", "--detach",
-             wt, tree_commit], capture_output=True, text=True, timeout=120)
+             wt, tree_commit], capture_output=True, text=True,
+            stdin=subprocess.DEVNULL, timeout=120)
         if added.returncode != 0:
             shutil.rmtree(wt, ignore_errors=True)
             return None, False
@@ -30995,7 +31006,8 @@ attach_brief_advisory(prompt, _brief, _window)
         finally:
             subprocess.run(
                 ["git", "-C", str(self.git.repo), "worktree", "remove",
-                 "--force", wt], capture_output=True, timeout=60)
+                 "--force", wt], capture_output=True,
+                stdin=subprocess.DEVNULL, timeout=60)
             shutil.rmtree(wt, ignore_errors=True)
 
     def _causal_gate_analysis(self, label: str, cmd: str, run, used_cwd,

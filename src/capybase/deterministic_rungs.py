@@ -832,8 +832,10 @@ def _try_gcc_fixit_repair(
     suffix = ".cpp" if _cpp_lang else ".c"
     import tempfile
     import subprocess as _sp_fixit
+    from capybase.process_hygiene import scratch_dir
     with tempfile.NamedTemporaryFile(
-        mode="w", suffix=suffix, delete=False, encoding="utf-8"
+        mode="w", suffix=suffix, delete=False, encoding="utf-8",
+        errors="surrogateescape", dir=scratch_dir(),
     ) as tf:
         tf.write(spliced)
         tmp_path = tf.name
@@ -841,7 +843,8 @@ def _try_gcc_fixit_repair(
         proc = _sp_fixit.run(
             [cc, "-fsyntax-only", f"-std={std}",
              "-fdiagnostics-parseable-fixits", tmp_path],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, stdin=_sp_fixit.DEVNULL,
+            timeout=30,
         )
     except Exception:  # noqa: BLE001 — fix-it is advisory
         from pathlib import Path as _P

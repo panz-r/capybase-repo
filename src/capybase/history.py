@@ -729,13 +729,11 @@ def future_apply_probe(
         #    placement root the tree lives inside the run's own state (a
         #    crash leftover is swept with it); tempdir only for direct
         #    callers without one.
-        if worktree_root is not None:
-            root = Path(worktree_root)
-            root.mkdir(parents=True, exist_ok=True)
-            worktree_path = tempfile.mkdtemp(
-                prefix="capybase-futureprobe-", dir=str(root))
-        else:
-            worktree_path = tempfile.mkdtemp(prefix="capybase-futureprobe-")
+        from capybase.process_hygiene import scratch_dir
+        worktree_path = tempfile.mkdtemp(
+            prefix="capybase-futureprobe-",
+            dir=scratch_dir(worktree_root),
+        )
         try:
             git.add_worktree(worktree_path, detach=True)
             is_worktree = True

@@ -60,6 +60,23 @@ def worktree_root() -> str:
     return os.environ.get("CAPYBASE_WORKTREE_DIR") or "/var/tmp/capy-rw"
 
 
+def scratch_dir(session_scratch: "str | os.PathLike[str] | None" = None) -> str:
+    """Disk-backed scratch directory for temp files, indexes, and throwaway
+    worktrees (never the default /tmp tmpfs when TMPDIR is unset).
+
+    Uses ``session_scratch`` when a session provides one, otherwise
+    :func:`worktree_root`. Falls back to ``tempfile.gettempdir()`` only if
+    the configured root cannot be created.
+    """
+    root = str(session_scratch) if session_scratch is not None else worktree_root()
+    try:
+        os.makedirs(root, exist_ok=True)
+        return root
+    except OSError:
+        import tempfile
+        return tempfile.gettempdir()
+
+
 def worktree_roots() -> tuple[str, ...]:
     """Every root a capy-rw-* worktree can live under: the pre-law
     /tmp trees, /var/tmp (the law's home), and the configured one —
