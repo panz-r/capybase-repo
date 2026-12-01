@@ -49,7 +49,7 @@ from capybase.git_backend import GitBackend, GitError
 # re-export keeps every import site (and pin) alive.
 from capybase.git_backend import _rebase_continue_empty  # noqa: F401
 from capybase.continue_stash import (  # noqa: F401 — the split's re-export surface
-    ContinueStash, return_after_continue, stash_dirty_for_continue)
+    return_after_continue, stash_dirty_for_continue)
 import time as _cr_time
 
 # S30-154a: the causal ladder's problem-pace bounds (duckdb-0063's
@@ -95,15 +95,12 @@ from capybase.reporting import ReportingMixin as _ReportingMixin
 from capybase.interactive import InteractiveMixin as _InteractiveMixin
 from capybase.interactive import (  # noqa: F401 — compat surface
     _default_stdin_reader, _is_interactive_terminal,
-    _toml_dump_config, _toml_value)
+    _toml_dump_config)
 
 # RF-811 (model_profiles): moved verbatim to capybase.model_profiles; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.model_profiles import (  # noqa: F401 — compat surface
     _apply_model_profile,
-    _apply_profile_capability_flags,
-    _apply_prompt_profile,
-    _apply_safety_profile,
     _reconstruct_calibration,
     _repair_registry_path_for,
     _run_shadows,
@@ -113,20 +110,15 @@ from capybase.model_profiles import (  # noqa: F401 — compat surface
 # so every existing import and monkeypatch seam keeps working.
 from capybase.cross_unit import (  # noqa: F401 — compat surface
     _ARITY_ERROR_RE,
-    _FREE_CALL_RE,
-    _LOCAL_VAR_DECL_RE,
-    _RUST_FN_DEF_RE,
     _arity_pair_note,
     _attribute_whole_file_failure,
     _cross_unit_arity_mismatches,
     _detect_cross_unit_coordination,
-    _failure_site_lines,
     _repair_seed_in_range,
     _repair_seed_subset,
     _scan_fn_definitions,
     _scan_free_calls,
     _splice_context_snippet,
-    _top_level_list_count,
     _try_coordinated_side_swap,
 )
 
@@ -142,12 +134,9 @@ from capybase.whole_file_outcomes import (  # noqa: F401 — compat surface
 # RF-811 (critic_dedup): moved verbatim to capybase.critic_dedup; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.critic_dedup import (  # noqa: F401 — compat surface
-    _CRITIC_DEDUP_DIFFERENT,
-    _CRITIC_DEDUP_EQUIVALENT,
     _all_critic_warnings,
     _critic_cosine,
     _critic_failure,
-    _critic_warning,
     _critic_warning_text,
     _dedupe_critic_warnings,
 )
@@ -194,7 +183,6 @@ from capybase.micro_ops import (  # noqa: F401 — compat surface
     _MICRO_REDEF_RE,
     _MICRO_UNUSED_RE,
     _micro_delete_base_verbatim_duplicate,
-    _micro_delete_span,
     _micro_delete_unused_function,
     _micro_extract_brace_block,
     _micro_symbol_decls,
@@ -208,7 +196,6 @@ from capybase.whole_file_sides import (  # noqa: F401 — compat surface
     _fragment_share,
     _lost_both_sides_lines,
     _marker_base_text,
-    _marker_section_states,
     _marker_side_text,
     _reconstruct_sides_from_markers,
     _retain_series_choice_point,
@@ -238,9 +225,7 @@ from capybase.era_votes import (  # noqa: F401 — compat surface
 # so every existing import and monkeypatch seam keeps working.
 from capybase.dup_definition_evidence import (  # noqa: F401 — compat surface
     _ACTIONABLE_SOFT_WARNINGS,
-    _ADVISORY_WHEN_HARD_EXISTS,
     _DUP_DEF_MARKERS,
-    _TYPE_DEF_START,
     _dropped_units_for,
     _dup_def_side_recommendation,
     _enrich_duplicate_definition_failures,
@@ -257,16 +242,11 @@ from capybase.dup_definition_evidence import (  # noqa: F401 — compat surface
 # RF-811 (deterministic_rungs): moved verbatim to capybase.deterministic_rungs; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.deterministic_rungs import (  # noqa: F401 — compat surface
-    _StructuralSignature,
     _detect_side_collapse,
     _dup_eradication_regions,
-    _find_lcs_insertion_point,
-    _is_modification_duplicate,
     _phase2_fallback_build_cmd,
     _py_dup_eradication_regions,
     _py_name_def_count,
-    _strip_string_literals,
-    _structural_signature,
     _try_alternation_collapse,
     _try_deterministic_brace_repair,
     _try_deterministic_cc_repair,
@@ -290,7 +270,6 @@ from capybase.deterministic_rungs import (  # noqa: F401 — compat surface
     _try_restore_common_lines,
     _try_side_consensus_repair,
     _try_side_consistency_repair,
-    _unit_grain_failures,
 )
 
 # RF-811 (marker_sides): moved verbatim to capybase.marker_sides; re-imported here
@@ -302,9 +281,7 @@ from capybase.marker_sides import (  # noqa: F401 — compat surface
 # RF-811 (edit_patterns): moved verbatim to capybase.edit_patterns; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.edit_patterns import (  # noqa: F401 — compat surface
-    _BOUNDARY_ECHO_CONTEXT_LINES,
     _STATEMENT_KEYWORDS,
-    _TOKEN_RE_PAT,
     _boundary_overlap_len,
     _boundary_suffix_overlap_len,
     _boundary_windowed_overlap_len,
@@ -313,16 +290,12 @@ from capybase.edit_patterns import (  # noqa: F401 — compat surface
     _extract_alternates,
     _extract_edit_pattern,
     _find_core_line_span,
-    _find_subsequence_simple,
     _has_undeclared_side_local_identifier,
     _instantiate_pattern,
     _is_statement_line,
-    _normalize_line_for_overlap,
     _overlap_is_actionable,
     _same_statement_head,
-    _statement_head,
     _strip_boundary_echo,
-    _token_category,
     _tokenize_for_pattern,
     _try_boundary_echo_strip,
 )
@@ -331,7 +304,6 @@ from capybase.edit_patterns import (  # noqa: F401 — compat surface
 # so every existing import and monkeypatch seam keeps working.
 from capybase.diagnostic_text import (  # noqa: F401 — compat surface
     _FIXIT_RE,
-    _TA_SYMBOL_PATTERNS,
     _UNIT_VARIANT_PROV,
     _categorize_failure_mode,
     _count_gcc_errors,
@@ -342,7 +314,6 @@ from capybase.diagnostic_text import (  # noqa: F401 — compat surface
     _failures_shape_is_type_only,
     _fixit_slice_bounds,
     _hard_failure_signature,
-    _normalize_failure_message,
     _python_find_mismatched_closer_line,
     _python_find_unterminated_string_line,
     _python_mismatch_closer_fix,

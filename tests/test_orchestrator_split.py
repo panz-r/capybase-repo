@@ -38,7 +38,7 @@ SPLIT_MODULES = {
         "_try_deterministic_cc_repair",
         "_try_duplicate_eradication_repair",
         "_try_side_consistency_repair", "_try_side_consensus_repair",
-        "_try_deterministic_prefix_dedup", "_structural_signature"],
+        "_try_deterministic_prefix_dedup"],
     "dup_definition_evidence": [
         "_enrich_duplicate_definition_failures", "_DUP_DEF_MARKERS",
         "_shared_context_duplicate_definitions"],
@@ -61,7 +61,7 @@ SPLIT_MODULES = {
     "test_execution": ["_classify_build_error_lines", "_repo_has_cargo"],
     "reporting": [],
     "interactive": ["_default_stdin_reader", "_toml_dump_config"],
-    "continue_stash": ["ContinueStash", "stash_dirty_for_continue",
+    "continue_stash": ["stash_dirty_for_continue",
                        "return_after_continue"],
 }
 
