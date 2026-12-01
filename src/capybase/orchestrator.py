@@ -30368,14 +30368,17 @@ attach_brief_advisory(prompt, _brief, _window)
             if _str_flip is not None:
                 side = _str_flip
                 text, val = sides[side], outcomes[side][1]
-            if not _takeover_land(
+            _res = _takeover_resurrection_blocks(
+                self, base_text, sides.get("current", ""), text)
+            if _res or not _takeover_land(
                     self, path, side, text, sides, base_text,
                     "side_takeover_rescue"):
                 _decline_restored(
                     _restore_spliced, self.journal,
                     "side_takeover_rescue_declined",
                     {"reason": "take_resurrects_deleted_content",
-                     "side": side},
+                     "side": side, "blocks": len(_res),
+                     "lines": sum(b.block_line_count for b in _res)},
                     self.step, path)
                 return None
             from capybase.conflict_model import (
