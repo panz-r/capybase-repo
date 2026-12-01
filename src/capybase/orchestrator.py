@@ -30605,8 +30605,9 @@ attach_brief_advisory(prompt, _brief, _window)
             # for a one-sentence JSON on a 5K-char prompt, scaling up with
             # prompt size); a fragment-sized config cap returns empty
             # content with finish_reason=length. Floor at 2048.
+            _DRAWS = 3
             samples: list[dict] = []
-            for _ in range(3):
+            for _ in range(_DRAWS):
                 resp = self.resolution_engine.raw_complete(
                     prompt, json_mode=True,
                     max_tokens=max(2048, self.resolution_engine.config.max_tokens))
@@ -30638,11 +30639,11 @@ attach_brief_advisory(prompt, _brief, _window)
             )
             winners = [s for s in samples if s["verdict"] == verdict]
             conf = round(sum(s["confidence"] for s in winners) / len(winners), 2)
-            # Unanimous-majority agreement is required to fire at the caller's
-            # 0.70 bar: a 2-1 split halves the effective confidence so a
-            # borderline shape rarely takes over. The samples ride the result
-            # for journal attribution.
-            agreement = round(len(winners) / len(samples), 2)
+            # Unanimous-majority agreement over ALL draws (not just
+            # surviving draws): a lost/unparseable draw counts against
+            # unanimity so a lone survivor cannot read as 1.00 and fire
+            # a coin-flip takeover.
+            agreement = round(len(winners) / _DRAWS, 2)
             eff_conf = round(conf * agreement, 2)
             return {
                 "verdict": verdict,

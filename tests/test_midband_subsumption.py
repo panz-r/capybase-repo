@@ -136,14 +136,18 @@ class _FakeEngine:
     def __init__(self, texts):
         # Cycle-C: adjudication draws 3 self-consistency samples; cycle a
         # list of responses (a bare string broadcasts to every call).
-        self._texts = [texts] if isinstance(texts, str) else list(texts)
+        self._broadcast = texts if isinstance(texts, str) else None
+        self._texts = [] if isinstance(texts, str) else list(texts)
         self.calls: list[dict] = []
         self.config = SimpleNamespace(max_tokens=8192)
 
     def raw_complete(self, prompt, *, json_mode=False, temperature=None,
                      max_tokens=None):
         self.calls.append({"prompt": prompt, "max_tokens": max_tokens})
-        text = self._texts.pop(0) if self._texts else ""
+        if self._broadcast is not None:
+            text = self._broadcast
+        else:
+            text = self._texts.pop(0) if self._texts else ""
         return SimpleNamespace(text=text)
 
 
@@ -233,6 +237,35 @@ def test_adjudicate_garbage_json_is_keep():
         "f.c", "c", "int a;\n", {"current": "int a;\n", "replayed": "int b;\n"},
         "current")
     assert out is None
+
+
+def test_adjudicate_lost_draws_count_against_agreement():
+    """Agreement is winners / total draws (3), not winners / survivors, so
+    a single surviving 'superseded' draw cannot read as unanimous (1.0) and
+    clear the 0.70 takeover floor."""
+    orch_one = _stub_orchestrator(_FakeEngine([
+        '{"verdict": "superseded", "confidence": 0.95, "reason": "r"}',
+        "",
+        "unparseable",
+    ]))
+    out1 = orch_one._adjudicate_subsumption(
+        "f.c", "c", "int a;\n", {"current": "int a;\n", "replayed": "int b;\n"},
+        "current")
+    assert out1 is not None
+    assert out1["agreement"] == 0.33
+    assert out1["confidence"] < 0.70
+
+    orch_two = _stub_orchestrator(_FakeEngine([
+        '{"verdict": "superseded", "confidence": 0.95, "reason": "r1"}',
+        '{"verdict": "superseded", "confidence": 0.95, "reason": "r2"}',
+        "unparseable",
+    ]))
+    out2 = orch_two._adjudicate_subsumption(
+        "f.c", "c", "int a;\n", {"current": "int a;\n", "replayed": "int b;\n"},
+        "current")
+    assert out2 is not None
+    assert out2["agreement"] == 0.67
+    assert out2["confidence"] < 0.70
 
 
 # ---------------------------------------------------------------------------
