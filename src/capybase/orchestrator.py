@@ -24221,19 +24221,19 @@ attach_brief_advisory(prompt, _brief, _window)
         # asserts ==9090). The documented job of the test gate (conftest port
         # pattern), but as a PRE-LLM discriminator instead of post-LLM. Only on a
         # FRESH resolve, same as the other pre-LLM layers.
+        _side_probe_failures = None
         if self._phase_gate("test_gated_side", failures):
             self._last_side_probe_failures = None  # reset before the probe
             early = self._cascade_mechanism(
                 "test_gated_side", self._try_test_gated_side, unit)
             if early is not None:
                 return early  # accepted via test-gated side pick; LLM loop skipped
-            # CEGIS loop hardening: if the picker DECLINED (neither side passed
-            # the test gate), thread its captured diagnostics into the LLM path
-            # as seed_failures. The model starts with the concrete compile errors
-            # instead of a feedback-free fresh resolve — it finally sees WHY
-            # neither side verbatim works.
+            # Keep captured diagnostics in a local until the pre-LLM cascade
+            # (block_capture, source_portfolio, common-span factoring, and the
+            # pre-construction oversized guard) finishes, so `failures is None`
+            # stays intact as the fresh-resolve phase marker.
             if self._last_side_probe_failures:
-                failures = list(self._last_side_probe_failures)
+                _side_probe_failures = list(self._last_side_probe_failures)
 
         # Block-capture resolution (large modify/delete): when one side deleted a
         # large block and the structural rule declined (the keeper modified it),
@@ -24359,6 +24359,8 @@ attach_brief_advisory(prompt, _brief, _window)
                     return _aet
                 return outcome
 
+        if failures is None and _side_probe_failures:
+            failures = _side_probe_failures
         _dup_def_retried = False  # one duplicate-def CEGIS retry per unit
         # M10-1: the LLM attempt's baseline — the model loop
         # begins here; the recorder journals the attempt (wall,

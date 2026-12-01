@@ -81,3 +81,86 @@ def test_post_construction_oversized_guard_runs_with_journal_disabled(tmp_path):
     assert "oversized prompt" in (outcome.reason or "")
     assert propose_calls == []
     assert store_prompt_calls == []
+
+
+def test_declined_side_probe_diagnostics_do_not_skip_pre_llm_cascade(tmp_path):
+    """When _try_test_gated_side declines and records _last_side_probe_failures,
+    the remaining pre-LLM cascade (source_portfolio, oversized guard) must still
+    run as a fresh resolve, and the diagnostics must still reach the LLM loop."""
+    repo = _init_repo(tmp_path)
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.model.context_window = 0
+    cfg.future.enable_source_portfolio = True
+
+    seen = {"portfolio": 0, "oversized_guard": 0, "llm_failures": []}
+
+    class _FakeEngine:
+        config = cfg.model
+
+        def build_attempt_prompt(self, unit, context, **kw):
+            seen["llm_failures"].append(kw.get("failures"))
+            return ("prompt", "v1", [])
+
+        def propose(self, *a, **kw):
+            from capybase.conflict_model import CandidateResolution
+            return [CandidateResolution(
+                candidate_id="c1",
+                unit_id="a.c:1:0",
+                model_name="fake",
+                prompt_version="v1",
+                resolved_text="",
+                failure_kind="parse_failed",
+                explanation="stop",
+                parse_warnings=[],
+                self_reported_confidence=0.0,
+                provenance="model",
+            )]
+
+        propose_recovery = propose
+
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=_FakeEngine())
+    orch.step = 1
+    orch._try_structural_resolve = lambda unit: None
+    orch._try_combination_search = lambda unit: None
+
+    def fake_side_probe(unit):
+        orch._last_side_probe_failures = ["a.c:1: error: side probe diag"]
+        return None
+
+    orch._try_test_gated_side = fake_side_probe
+    orch._try_block_capture = lambda unit: None
+
+    def fake_portfolio(unit):
+        seen["portfolio"] += 1
+        return None
+
+    orch._try_source_candidate_portfolio = fake_portfolio
+    orig_oversized = orch._llm_oversized_for_window
+
+    def spy_oversized(unit):
+        seen["oversized_guard"] += 1
+        return orig_oversized(unit)
+
+    orch._llm_oversized_for_window = spy_oversized
+
+    unit = ConflictUnit(
+        session_id=orch.session_id,
+        step_index=1,
+        path="a.c",
+        language="c",
+        conflict_type="UU",
+        unit_id="a.c:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int x = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int x = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int x = 3;\n"),
+        original_worktree_text="int x = 2;\n",
+        marker_span=(0, 1),
+    )
+
+    orch._resolve_unit(unit, max_retries=0)
+    assert seen["portfolio"] == 1
+    assert seen["oversized_guard"] == 1
+    assert seen["llm_failures"][0] == ["a.c:1: error: side probe diag"]
+
