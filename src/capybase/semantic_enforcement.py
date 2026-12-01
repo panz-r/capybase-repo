@@ -334,12 +334,10 @@ def consider_from_roots(roots, *,
 
 def record_enforcement_decision(decision: EnforcementDecision,
                                 path) -> None:
-    """Write the decision record (the explicit act — recorded,
+    """Write the decision record atomically (the explicit act — recorded,
     not presumed; the caller chooses the location)."""
-    p = Path(path)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(decision.to_dict(), indent=2) + "\n",
-                 encoding="utf-8")
+    from capybase.atomic_io import atomic_write_json
+    atomic_write_json(path, decision.to_dict(), indent=2, newline=True)
 
 
 def load_enforcement_decision(path) \
