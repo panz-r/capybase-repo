@@ -1975,6 +1975,47 @@ def test_placement_wrapper_shifts_deferred_core_offset():
         f"not core_cur {core_cur!r}")
 
 
+def test_placement_wrapper_shifts_deferred_core_offset_crlf():
+    """On CRLF files, reembed_in_placement still joins prefix + core +
+    suffix with '\\n' (the '\\r' already sits inside each prefix cell), so
+    each prefix line advances deferred_core_offset by len(p) + 1, not + 2."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.structural_resolver import resolve_structurally
+
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="f.c", language="c",
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(
+            label="BASE", text="void f() {\r\n    x = 1;\r\n}"),
+        current=ConflictSide(
+            label="CURRENT_UPSTREAM_SIDE",
+            text="void f() {\r\n    x = 2;\r\n}"),
+        replayed=ConflictSide(
+            label="REPLAYED_COMMIT_SIDE",
+            text="void f() {\r\n    x = 3;\r\n}"),
+        original_worktree_text="H1\r\nH2\r\nvoid f() {\r\n    x = 2;\r\n}\r\nT1\r\n",
+        structural_metadata={
+            "diff3_refined": {
+                "current": "void f() {\r\n    x = 2;\r\n}",
+                "base": "void f() {\r\n    x = 1;\r\n}",
+                "replayed": "void f() {\r\n    x = 3;\r\n}",
+            },
+            "refined_placement": {
+                "prefix": ["H1\r", "H2\r"], "suffix": ["T1\r"],
+            },
+        },
+    )
+    res = resolve_structurally(unit)
+    assert res.resolved and res.deferred_core is not None
+    assert res.text.startswith("H1\r\nH2\r\n") and res.text.endswith("\nT1\r")
+    _core_base, core_cur, _core_rep = res.deferred_core
+    off = res.deferred_core_offset
+    assert off is not None
+    assert res.text[off:off + len(core_cur)] == core_cur
+    assert res.text[:off].count("\n") == 3
+
+
+
 # ---------------------------------------------------------------------------
 # RR-F-20: pure insertions at zone boundaries — a pure insert's base
 # slice is EMPTY (i1 == i2), and the shared strict-inequality condition

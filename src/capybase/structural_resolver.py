@@ -495,18 +495,13 @@ def resolve_structurally(unit: ConflictUnit,
         updates: dict = {
             "text": reembed_in_placement(result.text, placement)}
         if prefix and result.deferred_core_offset is not None:
-            # RR-F-17: the offset was recorded against the core's
-            # UNWRAPPED text; the prefix's lines (each + its newline)
-            # now precede the core — an unshifted offset points into
-            # the prefix, and _resolve_deferred_core splices there.
-            # RR39-83: the terminator's WIDTH is the file's own — the
-            # hardcoded +1 drifted by len(prefix) bytes on CRLF trees
-            # and the deferred splice landed mid-token.
-            _nl = 2 if "\r\n" in (
-                getattr(unit, "original_worktree_text", None) or "") else 1
+            # The offset was recorded against the core's unwrapped text;
+            # reembed_in_placement joins prefix + core + suffix with "\n"
+            # unconditionally (any CRLF '\r' already rides inside len(p)),
+            # so each prefix cell shifts the offset by len(p) + 1.
             updates["deferred_core_offset"] = (
                 result.deferred_core_offset
-                + sum(len(p) + _nl for p in prefix))
+                + sum(len(p) + 1 for p in prefix))
         result = replace(result, **updates)
     return result
 
