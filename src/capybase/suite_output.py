@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass
 
 from capybase.causal_validation import (
+    ROLE_DERIVATIVE,
     ROLE_ROOT,
     Diagnostic,
     normalize_path,
@@ -52,9 +53,11 @@ _FORMATS = (
     # cargo: "test tests::a_name ... FAILED"
     _Format("cargo", re.compile(
         r"^test\s+(?P<name>\S+)\s+\.\.\.\s+FAILED\s*$")),
-    # ctest's per-test line: "Test  #12: a name .....***Failed   1.2s"
+    # ctest's per-test line: "Test  #12: a name .....***Failed   1.2s";
+    # since 3.21 each line is counted, " 12/49 Test  #12: ..."
     _Format("ctest", re.compile(
-        r"^\s*Test\s+#\d+:\s*(?P<name>\S.*?)\s*\.{2,}\s*\*\*\*\S.*$")),
+        r"^\s*(?:\d+/\d+\s+)?Test\s+#\d+:\s*(?P<name>\S.*?)"
+        r"\s*\.{2,}\s*\*\*\*(?P<state>\S.*)$")),
     # run-tests.php lists a failed test as "A name [path/to/x.phpt]"
     _Format("phpt", re.compile(
         r"^(?:FAIL\s+)?(?P<name>.+?)\s+\[(?P<path>\S+?\.phpt)\]\s*$"),
@@ -76,10 +79,13 @@ _PHPT_NOT_FAILED = ("PASS", "SKIP", "XFAIL", "WARN", "UNABLE", "LEAKED",
                     "EXTRA", "BROKEN")
 
 #: ctest's closing list: "The following tests FAILED:" then "  12 - a name
-#: (Failed)"; tests that never ran are listed the same way.
+#: (Failed)", in a column of labels when the tests carry any; tests that
+#: never ran are listed the same way, "(Not Run)".
 _CTEST_SUMMARY = re.compile(r"^\s*The following tests \S.*:$")
 _CTEST_ENTRY = re.compile(
-    r"^\s*\d+\s+-\s+(?P<name>\S.*?)\s+\([^()\s]+\)\s*$")
+    r"^\s*\d+\s+-\s+(?P<name>\S.*?)\s+\((?P<state>[^()\s]+(?: \S+)?)\)"
+    r"(?:\s+\S.*)?$")
+_CTEST_NOT_RUN = "not run"
 
 #: tester.tcl names what failed after this heading, names set off by blanks.
 _FAILURES_HEADING = "Failures on these tests:"
@@ -96,7 +102,8 @@ _SKIP_DIRECTIVE_RE = re.compile(r"#\s*(?:SKIP|TODO)\b", re.IGNORECASE)
 _RESULT_LINE_RE = re.compile(
     r"^\s*(?:not ok|ok\b|PASS:|FAIL:|ERROR:|XFAIL:|XPASS:|\[\s*(?:FAILED|"
     r"TIMEOUT|RUN|OK|PASSED|==========|----------)\s*\]|test\s+\S+\s+\.\.\.|"
-    r"Test\s+(?:#\d+:|\d+(-|:))|\d+\s+-\s+|1\.\.\d+|# TOTAL:|"
+    r"(?:\d+/\d+\s+)?Test\s+(?:#\d+:|\d+(-|:))|Start\s+\d+:|\d+\s+-\s+|"
+    r"1\.\.\d+|# TOTAL:|"
     r"The following tests |failures:|---- .* ----\s*$|"
     r"make(?:\[\d+\])?: \*\*\*|Tests (?:passed|failed))")
 
@@ -175,17 +182,22 @@ def _cargo_stdout(lines: list[str], test: str) -> str:
 
 def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
     """One root Diagnostic per failed test named in ``text`` (each test
-    once), in output order. A passing output yields nothing."""
+    once), in output order; a test ctest lists as never run is one
+    derivative Diagnostic. A passing output yields nothing."""
     lines = [_ANSI_RE.sub("", ln).rstrip() for ln in (text or "").splitlines()]
-    found: list[tuple[str, str, str | None]] = []   # name, excerpt, path
+    # name, excerpt, path, whether the test ran and failed (a test that
+    # never ran did not fail: ctest lists it, and the reason it did not run
+    # is elsewhere in the output)
+    found: list[tuple[str, str, str | None, bool]] = []
     seen: set[str] = set()
 
-    def _add(name: str, excerpt: str, path: str | None) -> None:
+    def _add(name: str, excerpt: str, path: str | None,
+             failed: bool = True) -> None:
         name = name.strip()
         if not name or name in seen:
             return
         seen.add(name)
-        found.append((name, excerpt, path))
+        found.append((name, excerpt, path, failed))
 
     in_failures = in_ctest_summary = False
     last_result = -10 ** 6
@@ -208,7 +220,8 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
             else:
                 m = _CTEST_ENTRY.match(ln)
                 if m:
-                    _add(m.group("name"), "", None)
+                    _add(m.group("name"), "", None,
+                         failed=_CTEST_NOT_RUN not in m.group("state").lower())
             continue
         for fmt in _FORMATS:
             m = fmt.line.match(ln)
@@ -229,7 +242,9 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
             else:
                 excerpt = _excerpt(lines, i + 1)
             path = m.group(fmt.path_group) if fmt.path_group else None
-            _add(name, excerpt, path)
+            failed = (fmt.name != "ctest"
+                      or _CTEST_NOT_RUN not in m.group("state").lower())
+            _add(name, excerpt, path, failed=failed)
             last_result = i
             break
         else:
@@ -241,13 +256,16 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
                 _add(ln.strip(), _excerpt(lines, i + 1), None)
 
     diags: list = []
-    for name, excerpt, path in found[:_MAX_DIAGNOSTICS]:
-        message = f"test failed: {name}"
+    for name, excerpt, path, failed in found[:_MAX_DIAGNOSTICS]:
+        message = f"test failed: {name}" if failed else f"test not run: {name}"
         if excerpt:
             message += f"\n{excerpt}"
         diags.append(Diagnostic(
             tool="suite", message=message,
             symbol=name[:120],
             path=normalize_path(path, roots) if path else None,
-            failure_class="test_failed", role=ROLE_ROOT))
+            failure_class="test_failed" if failed else "test_not_run",
+            # fallout of what kept the test from running, never a repair
+            # objective of its own
+            role=ROLE_ROOT if failed else ROLE_DERIVATIVE))
     return diags

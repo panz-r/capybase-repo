@@ -124,3 +124,54 @@ def test_doctest_names_the_check_and_its_file():
                 "  values: CHECK( 1 == 2 )\n")
     assert diag.path == "src/x.cpp"
     assert diag.symbol == "CHECK( x == y ) is NOT correct!"
+
+
+def test_ctest_counts_its_lines_and_sets_its_labels_in_a_column():
+    """Since 3.21 ctest counts each line (" 2/49 Test  #2: ..."), and its
+    closing list sets the tests' labels in a column when they carry any.
+    The parser read neither form, so a failed test of every ctest family
+    went unnamed (nlohmann-json-history-0006: forty-nine "Not Run" lines
+    and a closing list, and no diagnostic)."""
+    counted = _one("      Start  2: b\n"
+                   "  2/49 Test  #2: b ..................***Failed    0.02 sec\n"
+                   "assertion x\n")
+    assert counted.symbol == "b"
+    assert "assertion x" in counted.message
+    first, second = parse_suite_output(
+        "The following tests FAILED:\n"
+        "\t  2 - b (Failed)                         all\n"
+        "\t  3 - c (Timeout)                        all\n")
+    assert (first.symbol, second.symbol) == ("b", "c")
+
+
+def test_ctest_names_a_test_that_never_ran_once_as_fallout():
+    """A test whose program was not built is listed twice, in its line and
+    in the closing list: one diagnostic, named after the test, and not a
+    repair objective of its own — it did not run, and what kept it from
+    running is elsewhere in the output."""
+    diags = parse_suite_output(
+        "      Start  1: a\n"
+        "  1/49 Test  #1: a ...................***Not Run    0.00 sec\n"
+        "      Start  2: b\n"
+        "  2/49 Test  #2: b ...................***Not Run    0.00 sec\n"
+        "\n"
+        "The following tests FAILED:\n"
+        "\t  1 - a (Not Run)                           all\n"
+        "\t  2 - b (Not Run)                           all\n")
+    assert [(d.symbol, d.role, d.message) for d in diags] == [
+        ("a", "derivative", "test not run: a"),
+        ("b", "derivative", "test not run: b")]
+    # from the closing list alone
+    (diag,) = parse_suite_output(
+        "The following tests FAILED:\n\t  2 - b (Failed)   all\n"
+        "\t  3 - c (Not Run)     all\n")[1:]
+    assert (diag.symbol, diag.role) == ("c", "derivative")
+
+
+def test_ctest_s_output_stops_at_the_next_counted_line():
+    """The next test's counted line ends the excerpt of the one before."""
+    diag = _one("  2/49 Test  #2: b .....***Failed  0.02 sec\n"
+                "first line of its output\n"
+                "  3/49 Test  #3: c .....   Passed    0.01 sec\n"
+                "not part of b's output\n")
+    assert diag.message == "test failed: b\nfirst line of its output"
