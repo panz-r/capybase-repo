@@ -227,19 +227,28 @@ def test_a_modified_symlink_comes_back_as_a_symlink(tmp_path):
     assert _git(repo, "stash", "list").stdout == ""
 
 
-def test_a_file_that_cannot_be_read_keeps_the_stash_entry(tmp_path):
-    """A tracked file deleted from the worktree cannot be read, so it
-    cannot be written back. The stash entry holds it and is kept, and the
-    event says that not every file is back."""
+def test_a_file_that_cannot_be_read_keeps_the_stash_entry(tmp_path, monkeypatch):
+    """A tracked file whose bytes cannot be read (e.g. PermissionError) is
+    omitted from kept. The stash entry holds it and is kept, and the event
+    says that not every file is back."""
+    import capybase.continue_stash as _cs
+
     repo = _stopped_on_a_conflict(tmp_path)
     orch = _orchestrator(repo)
     _stage_resolution(orch)
     header = repo / "include" / "gen.h"
+    extra = repo / "include" / "extra.h"
     patched = "int a;\n#include <stddef.h>\n"
     header.write_text(patched)
-    (repo / "include" / "extra.h").unlink()
+    extra.write_text("int b = 2;\n")
     dirty = orch.git.dirty_tracked_files()
     assert {"include/gen.h", "include/extra.h"} <= set(dirty)
+
+    real_held = _cs.held
+    monkeypatch.setattr(
+        _cs, "held",
+        lambda p: None if p == extra else real_held(p),
+    )
 
     aside = orch._stash_dirty_for_continue(
         ["include/gen.h", "include/extra.h"], orch._shadow_emit, "continue_stash")
@@ -329,3 +338,28 @@ def test_both_stash_sites_return_what_they_stash():
         "self._return_after_continue(")
     for src in (run_loop, rescue):
         assert "git.stash_files(" not in src
+
+
+def test_an_unstaged_deletion_is_reapplied_and_stash_dropped(tmp_path):
+    """An unstaged deletion of a tracked file is kept as ('absent', b'', 0);
+    after the continue, the re-created file is unlinked again and the stash
+    entry is dropped when all stashed files return cleanly."""
+    repo = _stopped_on_a_conflict(tmp_path)
+    orch = _orchestrator(repo)
+    _stage_resolution(orch)
+    victim = repo / "include" / "gen.h"
+    victim.unlink()
+    assert orch.git.dirty_tracked_files() == ["include/gen.h"]
+    aside = orch._stash_dirty_for_continue(
+        ["include/gen.h"], orch._shadow_emit, "continue_stash")
+    assert aside is not None
+    assert victim.exists()  # stash restored it to HEAD
+    _continue(orch)
+    orch._return_after_continue(aside, orch._shadow_emit, "continue_unstash")
+    assert not victim.exists()  # deletion re-applied
+    assert orch.git.dirty_tracked_files() == ["include/gen.h"]
+    (ev,) = _events(orch, "continue_unstash")
+    assert ev["restored"] == 1
+    assert ev["skipped"] == 0
+    assert ev["stash_dropped"] is True
+    assert _git(repo, "stash", "list").stdout == ""

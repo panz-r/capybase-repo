@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 #: What stands at a path: ``("bytes", content, mode)`` for a file, a symlink
-#: as ``("link", target, 0)``. None when it cannot be read.
+#: as ``("link", target, 0)``, ``("absent", b"", 0)`` for an unstaged deletion.
+#: None when it cannot be read.
 Held = "tuple[str, bytes | str, int] | None"
 
 
@@ -21,6 +22,8 @@ def held(p: Path) -> "Held":
         if p.is_symlink():
             return "link", str(p.readlink()), 0
         return "bytes", p.read_bytes(), p.stat().st_mode & 0o7777
+    except FileNotFoundError:
+        return "absent", b"", 0
     except OSError:
         return None
 
@@ -105,7 +108,10 @@ def return_after_continue(
             if held(p) != aside.left.get(rel):
                 skipped += 1      # not what the stash left: the continue's
                 continue
-            if kind == "link":
+            if kind == "absent":
+                if p.is_symlink() or p.exists():
+                    p.unlink()
+            elif kind == "link":
                 if p.is_symlink() or p.exists():
                     p.unlink()
                 p.symlink_to(content)
