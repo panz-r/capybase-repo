@@ -9036,30 +9036,47 @@ def _is_build_infra_error_line(line: str, path: str = "") -> bool:
         for p in patterns)
 
 
+def _is_build_driver_noise_line(line: str) -> bool:
+    """Build-driver summary or OOM-kill lines that carry 'error' but are
+    never compiler diagnostics on a conflict file."""
+    s = (line or "").strip()
+    low = s.lower()
+    return (
+        s.startswith(("make[", "make:", "ninja:", "*** "))
+        or "CMake Error" in s
+        or "Error 1" in s
+        or "Error 2" in s
+        or "fatal error: killed" in low
+        or "killed signal terminated program" in low
+        or _is_missing_build_system(s)
+    )
+
+
 def _phase2_error_lines(build_output: str, path: str) -> list[str]:
     """Phase-2's error-line pre-filter: the (capped) lines that reach
     the build-error classifier.
 
     An ``error`` line rides through when it names a C-family source
     (the ``.c`` substring) OR carries a build-infra signature
-    (:func:`_is_build_infra_error_line` — the S30-10b fix: the
-    pathless libtool line keyed on no ``.c`` and was DROPPED here, so
-    the classifier never saw it and the block synthesized a
-    file-level failure out of machinery death). The ``[:5]`` cap
-    bounds the classifier's input. RR51-05: this admission logic
-    lived as an INLINE comprehension at the orchestrator's seat while
-    the S30 pin drove a byte-identical LOCAL copy — green by
-    construction, blind to any drift in the production seat (a
-    dropped infra admission would re-create the S30-10b disease with
-    the pin green). The named helper is the one implementation both
-    share.
+    (:func:`_is_build_infra_error_line`). When none of those appear,
+    build-driver summary and OOM-kill lines (:func:`_is_build_driver_noise_line`)
+    are admitted so the downstream classifier marks summary-only failures
+    environmental instead of falling through to a bare ``build failed``.
     """
-    return [
-        ln for ln in (build_output or "").splitlines()
-        if "error" in ln.lower()
-        and (".c" in ln.lower()
-             or _is_build_infra_error_line(ln, path))
-    ][:5]
+    primary: list[str] = []
+    driver: list[str] = []
+    for ln in (build_output or "").splitlines():
+        low = ln.lower()
+        if "error" not in low:
+            continue
+        if ".c" in low or _is_build_infra_error_line(ln, path):
+            primary.append(ln)
+            if len(primary) >= 5:
+                break
+        elif _is_build_driver_noise_line(ln):
+            if len(driver) < 5:
+                driver.append(ln)
+    return primary if primary else driver
 
 
 _NO_RULE_TARGET_RE = re.compile(

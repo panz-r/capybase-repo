@@ -364,6 +364,28 @@ def test_phase2_error_line_filter_admits_infra_lines():
     assert picked3 == [f"main.c:{i}:5: error: x" for i in range(5)]
 
 
+def test_summary_only_and_oom_build_failures_classify_as_environmental():
+    """Summary-only driver lines (make/CMake/ninja Error 1/2) and compiler
+    OOM-kill lines carry 'error' with no .c path; _phase2_error_lines must
+    admit them when no primary compiler lines exist so
+    _classify_build_error_lines marks them environmental instead of
+    synthesizing a bare 'build failed' repair loop."""
+    from capybase.orchestrator import _classify_build_error_lines
+    from capybase.verification import _phase2_error_lines
+
+    for output in (
+        "make: *** [Makefile:42: all] Error 2\n",
+        "CMake Error at CMakeLists.txt:10: could not find package\n",
+        "g++: fatal error: Killed signal terminated program cc1plus\n",
+    ):
+        picked = _phase2_error_lines(output, "src/foo.c")
+        assert picked, f"summary/OOM line must be admitted: {output!r}"
+        merge_lines, env_ct = _classify_build_error_lines(picked, "src/foo.c")
+        assert merge_lines == []
+        assert env_ct == len(picked)
+
+
+
 # ---------------------------------------------------------------------------
 # S30-4c — the causal gate's infra consult (the S30-10b note)
 # ---------------------------------------------------------------------------

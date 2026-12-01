@@ -897,9 +897,9 @@ def _classify_build_error_lines(
     classified as sibling/-Werror/build-driver noise.
     """
     from capybase.verification import (
+        _is_build_driver_noise_line,
         _is_build_infra_error_line,
         _is_cc_werror_warning,
-        _is_missing_build_system,
         _parse_cc_error_location,
     )
 
@@ -907,20 +907,8 @@ def _classify_build_error_lines(
     merge_lines: list[str] = []
     env_ct = 0
     for ln in error_lines:
-        if (
-            ln.startswith("make[")
-            or ln.startswith("make:")
-            or "CMake Error" in ln
-            or ln.startswith("ninja:")
-            or ln.startswith("*** ")
-            or "Error 1" in ln
-            or "Error 2" in ln
-            # S28-152: the unconfigured-build-dir class ("Error: not a
-            # CMake build directory (missing CMakeCache.txt)") is the
-            # gate being inapplicable — never a merge defect.
-            or _is_missing_build_system(ln)
-        ):
-            env_ct += 1  # build-driver summary, not a gcc diagnostic
+        if _is_build_driver_noise_line(ln):
+            env_ct += 1  # build-driver summary or OOM kill, not a gcc diagnostic
             continue
         # S30-4a: machinery death (the infra signatures — libtool version
         # mismatch and siblings) is environmental by doctrine; without
