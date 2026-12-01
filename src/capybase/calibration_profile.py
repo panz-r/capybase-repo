@@ -207,7 +207,7 @@ class SafetyProfile:
 
     max_retries_per_unit: int = 2
     max_critic_retries_per_unit: int = 0   # 0 = mirror max_retries (RiskEngine convention)
-    max_recovery_retries_per_unit: int = 1
+    max_recovery_retries_per_unit: int = 2
     critic_confidence_escalate_threshold: float = 0.8
 
     def problems(self) -> list[str]:
@@ -246,7 +246,7 @@ class SafetyProfile:
         return (
             self.max_retries_per_unit == 2
             and self.max_critic_retries_per_unit == 0
-            and self.max_recovery_retries_per_unit == 1
+            and self.max_recovery_retries_per_unit == 2
             and self.critic_confidence_escalate_threshold == 0.8
         )
 
@@ -554,7 +554,7 @@ class ModelProfile:
                     raw_safety.get("max_critic_retries_per_unit", 0)),
                 max_recovery_retries_per_unit=_int_value(
                     "safety", "max_recovery_retries_per_unit",
-                    raw_safety.get("max_recovery_retries_per_unit", 1)),
+                    raw_safety.get("max_recovery_retries_per_unit", 2)),
                 critic_confidence_escalate_threshold=_float_value(
                     "safety", "critic_confidence_escalate_threshold",
                     raw_safety.get(

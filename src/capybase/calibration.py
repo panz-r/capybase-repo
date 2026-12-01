@@ -508,7 +508,7 @@ class CalibratedRiskEngine:
         min_agreement: float = 0.0,
         max_critic_retries_per_unit: int = 0,
         critic_confidence_escalate_threshold: float = 0.8,
-        max_recovery_retries_per_unit: int = 1,
+        max_recovery_retries_per_unit: int = 2,
         enable_recovery_retry: bool = True,
     ) -> None:
         self.fallback = fallback or RiskEngine(
@@ -533,7 +533,7 @@ class CalibratedRiskEngine:
         min_agreement: float = 0.0,
         max_critic_retries_per_unit: int = 0,
         critic_confidence_escalate_threshold: float = 0.8,
-        max_recovery_retries_per_unit: int = 1,
+        max_recovery_retries_per_unit: int = 2,
         enable_recovery_retry: bool = True,
     ) -> "CalibratedRiskEngine":
         """Build from config: load the conformal model if present, else the

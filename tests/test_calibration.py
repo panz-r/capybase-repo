@@ -667,7 +667,7 @@ def test_rr25_06_drop_in_parity_and_typed_loading(tmp_path):
         max_retries_per_unit=2, model_path=str(p),
         escalate_threshold=0.5)
     assert eng2.model is None  # honest passthrough, no inversion
-    assert eng2.fallback.max_recovery_retries_per_unit == 1
+    assert eng2.fallback.max_recovery_retries_per_unit == 2
     # and a GOOD conformal file still loads conformal through
     # from_config (the load order is untouched)
     p.write_text(json.dumps({
