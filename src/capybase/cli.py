@@ -409,7 +409,9 @@ def build_parser() -> argparse.ArgumentParser:
         "paths",
         nargs="+",
         help="journal.jsonl files or directories to search "
-             "recursively (the plan_correctness events)",
+             "recursively (the plan_correctness events; judged count "
+             "remains zero on live journals until plan_oracle is wired "
+             "into the session emit path)",
     )
     ta_p.add_argument(
         "--record",
