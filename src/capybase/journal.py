@@ -23,6 +23,51 @@ from capybase.conflict_model import (
 from capybase.session import SessionPaths
 
 
+def _demote_carriers(value: Any) -> Any:
+    """Lone surrogates made visible. File text the pipeline carries holds
+    non-UTF-8 bytes as surrogates, and no JSON serializer can encode one;
+    each becomes its escape, ``\\xff`` for a byte, ``\\ud800`` for anything
+    else a decoder minted. The exact bytes stay in the text artifacts this
+    module writes beside every event."""
+    if isinstance(value, str):
+        out = []
+        for ch in value:
+            cp = ord(ch)
+            if 0xDC80 <= cp <= 0xDCFF:
+                out.append(f"\\x{cp - 0xDC00:02x}")
+            elif 0xD800 <= cp <= 0xDFFF:
+                out.append(f"\\u{cp:04x}")
+            else:
+                out.append(ch)
+        return "".join(out)
+    if isinstance(value, dict):
+        return {
+            _demote_carriers(k): _demote_carriers(v)
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_demote_carriers(v) for v in value]
+    return value
+
+
+def _model_json(model: Any, *, indent: int | None = None) -> str:
+    """A model's JSON, with carrier-bearing text in it. The model's own
+    serializer goes first: its bytes stay as they were for every model
+    without a carrier, and it raises on one (the unit loop's candidate
+    store took a resolvable step down with it)."""
+    try:
+        return model.model_dump_json(indent=indent)
+    except ValueError:
+        try:
+            clean = _demote_carriers(model.model_dump(mode="python"))
+            return type(model).model_validate(clean).model_dump_json(
+                indent=indent)
+        except Exception:  # noqa: BLE001 — fallback if a field validator rejects demoted text
+            return json.dumps(
+                _demote_carriers(model.model_dump(mode="json")),
+                ensure_ascii=True, indent=indent)
+
+
 class Journal:
     def __init__(self, paths: SessionPaths) -> None:
         self.paths = paths
@@ -98,7 +143,7 @@ class Journal:
 
     def _append(self, event: JournalEvent) -> None:
         self.paths.journal.parent.mkdir(parents=True, exist_ok=True)
-        line = event.model_dump_json()
+        line = _model_json(event)
         with open(self.paths.journal, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
 
@@ -208,13 +253,13 @@ class Journal:
     def store_candidate(self, candidate: CandidateResolution) -> Path:
         return self.write_artifact(
             self.paths.candidates, f"{_safe(candidate.candidate_id)}.json",
-            candidate.model_dump_json(indent=2),
+            _model_json(candidate, indent=2),
         )
 
     def store_validation(self, result: VerificationResult) -> Path:
         return self.write_artifact(
             self.paths.validations, f"{_safe(result.candidate_id)}.json",
-            result.model_dump_json(indent=2),
+            _model_json(result, indent=2),
         )
 
     def store_gate_buffer(

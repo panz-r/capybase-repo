@@ -276,3 +276,84 @@ def test_rr23_23_concurrent_artifact_writers_never_collide(tmp_path):
     assert _re.fullmatch(r"worker-[12]-content", content), content
     # no stale tmp left behind by either writer
     assert list(art.glob("*.tmp")) == []
+
+
+def test_journal_serializes_models_carrying_lone_surrogates(tmp_path):
+    """Non-UTF-8 bytes ride through the pipeline as lone surrogates
+    (surrogateescape). Pydantic's JSON serializer rejects them, so
+    emitting an event or storing a candidate or validation result that
+    carries file text raised out of the resolve loop. Each surrogate is
+    demoted to a visible escape and the stored JSON reads back cleanly."""
+    from capybase.conflict_model import (
+        CandidateResolution,
+        VerificationFailure,
+        VerificationResult,
+    )
+
+    paths = SessionPaths("carrier-json", tmp_path)
+    j = Journal(paths)
+
+    cand = CandidateResolution(
+        candidate_id="cand-1",
+        unit_id="u:1",
+        model_name="m",
+        prompt_version="v1",
+        resolved_text='char *s = "caf\udcff"; // \ud800',
+        explanation="kept \udce9",
+    )
+    val = VerificationResult(
+        candidate_id="cand-1",
+        unit_id="u:1",
+        passed=False,
+        resolved_text='char *s = "caf\udcff";',
+        hard_failures=[
+            VerificationFailure(
+                validator="build",
+                code="compile_error",
+                message="err in caf\udcff.c",
+            ),
+        ],
+    )
+
+    cand_path = j.store_candidate(cand)
+    val_path = j.store_validation(val)
+    j.emit(
+        "unit_resolved",
+        {"msg": "caf\udcff", "key_\udce9": ["item_\udc80"]},
+        path="src/caf\udcff.c",
+    )
+
+    cand_back = CandidateResolution.model_validate_json(
+        cand_path.read_text(encoding="utf-8"))
+    val_back = VerificationResult.model_validate_json(
+        val_path.read_text(encoding="utf-8"))
+    events = j.read_events()
+
+    assert cand_back.resolved_text == 'char *s = "caf\\xff"; // \\ud800'
+    assert cand_back.explanation == "kept \\xe9"
+    assert val_back.resolved_text == 'char *s = "caf\\xff";'
+    assert val_back.hard_failures[0].message == "err in caf\\xff.c"
+    assert len(events) == 1
+    assert events[0].path == "src/caf\\xff.c"
+    assert events[0].payload == {
+        "msg": "caf\\xff",
+        "key_\\xe9": ["item_\\x80"],
+    }
+
+
+def test_journal_clean_models_keep_pydantic_json_verbatim(tmp_path):
+    """Models without lone surrogates still serialize through Pydantic's
+    own JSON encoder with byte-identical output."""
+    from capybase.conflict_model import CandidateResolution
+    from capybase.journal import _model_json
+
+    cand = CandidateResolution(
+        candidate_id="cand-2",
+        unit_id="u:2",
+        model_name="m",
+        prompt_version="v1",
+        resolved_text="int café = 1;\n",
+    )
+    assert _model_json(cand) == cand.model_dump_json()
+    assert _model_json(cand, indent=2) == cand.model_dump_json(indent=2)
+
