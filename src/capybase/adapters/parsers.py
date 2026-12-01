@@ -370,40 +370,7 @@ def splice_all_resolutions(
     raised so the caller escalates rather than silently writing a bad file.
     An empty list returns ``original`` unchanged.
     """
-    if not spans_and_texts:
-        return original
-    lines = original.split("\n")
-    n = len(lines)
-    # Validate ranges and non-overlap up front (fail loudly, not mid-splice).
-    spans: list[tuple[int, int, str]] = []
-    for (start, end), text in spans_and_texts:
-        if start < 0 or end >= n or start > end:
-            raise ValueError(
-                f"marker_span ({start}, {end}) out of range for {n} lines"
-            )
-        spans.append((start, end, text))
-    # Sort by start ascending; detect overlap against the previous span.
-    spans.sort(key=lambda t: t[0])
-    prev_end: int | None = None
-    for start, end, _ in spans:
-        if prev_end is not None and start <= prev_end:
-            raise ValueError(
-                f"overlapping spans: ({start},{end}) overlaps a span ending at {prev_end}"
-            )
-        prev_end = end
-    # Apply in a SINGLE forward line-list pass (s27-82, B4): the old loop
-    # re-ran splice_resolution (split + join of the whole buffer) per span —
-    # quadratic, seconds of CPU on generated multi-hunk files.
-    out: list[str] = []
-    cursor = 0  # next raw line index to copy (inclusive)
-    for start, end, text in spans:
-        out.extend(lines[cursor:start])
-        # RR-F-07 (zero lines for a delete) + the RR3-14 context law,
-        # through the ONE shared helper (see splice_resolution).
-        out.extend(_resolved_splice_lines(text, followed=end + 1 < n))
-        cursor = end + 1
-    out.extend(lines[cursor:])
-    return "\n".join(out)
+    return splice_all_resolutions_with_ranges(original, spans_and_texts)[0]
 
 
 def splice_all_resolutions_with_ranges(
@@ -602,9 +569,9 @@ def parse_resolution_json(
             return _as_dict(data, warnings)
         if repair_mode != "strict":
             data, ok = _try_repair(cand)
-        if ok and isinstance(data, dict):
-            warnings.append("embedded object salvaged via json-repair")
-            return _as_dict(data, warnings)
+            if ok and isinstance(data, dict):
+                warnings.append("embedded object salvaged via json-repair")
+                return _as_dict(data, warnings)
     warnings.append("no valid JSON object found in response")
     return {}, warnings
 
