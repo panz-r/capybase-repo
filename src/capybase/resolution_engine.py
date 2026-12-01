@@ -5340,7 +5340,7 @@ class ResolutionEngine:
                 f"---\n\n"
                 f"```\n{prompt}\n```\n"
             )
-            fpath.write_text(wrapper, encoding="utf-8")
+            fpath.write_bytes(wrapper.encode("utf-8", "surrogateescape"))
         except Exception:  # noqa: BLE001 - diagnostic; never block
             pass
 

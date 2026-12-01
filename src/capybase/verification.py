@@ -10518,7 +10518,8 @@ class VerificationEngine:
                     _bs_t0 = _bs_time.monotonic()
                     try:
                         target_path.parent.mkdir(parents=True, exist_ok=True)
-                        target_path.write_text(whole, encoding="utf-8")
+                        target_path.write_bytes(
+                            whole.encode("utf-8", "surrogateescape"))
                         syntax_checked = True
                         # RR-F-02: stamp the strong oracle. Without this,
                         # syntax_tool stays unset after a project-build
@@ -12581,7 +12582,7 @@ def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
         target.parent.mkdir(parents=True, exist_ok=True)
         if is_symlink:
             target.unlink()
-        target.write_text(text, encoding="utf-8")
+        target.write_bytes(text.encode("utf-8", "surrogateescape"))
         yield target
     finally:
         if is_symlink and symlink_dest is not None:

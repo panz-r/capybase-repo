@@ -2869,7 +2869,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         for _n, _t in (("c", sides.get("current", "")),
                                        ("b", base_text),
                                        ("r", sides.get("replayed", ""))):
-                            (td / _n).write_text(_t or "", encoding="utf-8")
+                            (td / _n).write_bytes(
+                                (_t or "").encode("utf-8", "surrogateescape"))
                         _proc = _sp.run(
                             ["git", "merge-file", "-p", "--diff3",
                              str(td / "c"), str(td / "b"), str(td / "r")],
@@ -7738,7 +7739,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                              what=f"rescue restore {path}")
 
         for path, text in results.items():
-            Path(self.git.repo, path).write_text(text, encoding="utf-8")
+            Path(self.git.repo, path).write_bytes(
+                text.encode("utf-8", "surrogateescape"))
         # S30-183: THE LANDING GATE — judge the landed tree BEFORE the
         # add/continue commits it. Introduced regressions (vs the HEAD
         # baseline, by diagnostic family) revert the landing to the
@@ -7914,8 +7916,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             for path, text in results.items():
                 self.git._run_ok(["checkout", "HEAD", "--", path],
                                  what=f"partial restore {path}")
-                Path(self.git.repo, path).write_text(text,
-                                                     encoding="utf-8")
+                Path(self.git.repo, path).write_bytes(
+                    text.encode("utf-8", "surrogateescape"))
                 self.git._run_ok(["add", path], what=f"partial stage {path}")
             # P19: the resolved residuals carry their mechanism's
             # provenance — the per-commit obligation breakdown the
@@ -16570,7 +16572,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                             return False
                         texts[p] = text
                     for p, text in texts.items():
-                        (repo / p).write_text(text, encoding="utf-8")
+                        (repo / p).write_bytes(
+                            text.encode("utf-8", "surrogateescape"))
                     _ok, out = self._run_raw_test(cmd)
                     side_errs |= _norm_err_lines((out or "").splitlines())
             finally:
@@ -16973,44 +16976,50 @@ attach_brief_advisory(prompt, _brief, _budget)
         if not new_text or new_text == buffer:
             return _decline("no_applicable_edits",
                             warnings=(warnings or [])[:3])
-        self._write_worktree_only(path, new_text, accepted=None)
-        if getattr(self, "_micro_patched_paths", None) is None:
-            self._micro_patched_paths = []
-        self._micro_patched_paths.append(path)
-        if revalidate is not None:
-            # F1's second flavor: the caller's criterion (verify_file
-            # on the repaired buffer — language-independent); staging
-            # is explicit here (no _micro_re_gate to do it).
-            try:
-                ok = bool(revalidate(new_text))
-            except Exception:  # noqa: BLE001 — a broken check declines
-                ok = False
-            if ok:
+        ok = False
+        try:
+            self._write_worktree_only(path, new_text, accepted=None)
+            if getattr(self, "_micro_patched_paths", None) is None:
+                self._micro_patched_paths = []
+            self._micro_patched_paths.append(path)
+            if revalidate is not None:
+                # F1's second flavor: the caller's criterion (verify_file
+                # on the repaired buffer — language-independent); staging
+                # is explicit here (no _micro_re_gate to do it).
                 try:
-                    self.git.stage_paths([path])
-                except Exception:  # noqa: BLE001 — staging best-effort
+                    ok = bool(revalidate(new_text))
+                except Exception:  # noqa: BLE001 — a broken check declines
+                    ok = False
+                if ok:
+                    try:
+                        self.git.stage_paths([path])
+                    except Exception:  # noqa: BLE001 — staging best-effort
+                        pass
+                    # RR-F-04: the ship consumes the list entry (the real
+                    # gate's own staged-success clear, mirrored here — this
+                    # flavor bypasses _micro_re_gate).
+                    if path in self._micro_patched_paths:
+                        self._micro_patched_paths.remove(path)
+            else:
+                try:
+                    ok = bool(self._micro_re_gate(result))
+                except Exception:  # noqa: BLE001 — a broken gate declines
+                    ok = False
+        finally:
+            if not ok:
+                # restore: the honest escalation judges the pre-round tree
+                try:
+                    file_p.write_bytes(
+                        buffer.encode("utf-8", "surrogateescape"))
+                except OSError:
                     pass
-                # RR-F-04: the ship consumes the list entry (the real
-                # gate's own staged-success clear, mirrored here — this
-                # flavor bypasses _micro_re_gate).
-                if path in self._micro_patched_paths:
+                # RR-F-04: the declined entry must not ride as a stale
+                # _micro_patched_paths member — a later staged re-gate
+                # would git-add whatever the worktree held at ITS moment.
+                if (getattr(self, "_micro_patched_paths", None)
+                        and path in self._micro_patched_paths):
                     self._micro_patched_paths.remove(path)
-        else:
-            try:
-                ok = bool(self._micro_re_gate(result))
-            except Exception:  # noqa: BLE001 — a broken gate declines
-                ok = False
         if not ok:
-            # restore: the honest escalation judges the pre-round tree
-            try:
-                file_p.write_text(buffer, encoding="utf-8")
-            except OSError:
-                pass
-            # RR-F-04: the declined entry must not ride as a stale
-            # _micro_patched_paths member — a later staged re-gate
-            # would git-add whatever the worktree held at ITS moment.
-            if path in self._micro_patched_paths:
-                self._micro_patched_paths.remove(path)
             return _decline("regate_failed")
         self.journal.emit(
             "context_fault_round",
@@ -27466,22 +27475,24 @@ attach_brief_advisory(prompt, _brief, _window)
         without guessing whether the rule saw diff3-refined or whole-file
         sides. Pure instrumentation — no behavioral change.
         """
-        try:
-            import json as _json_dbg
-            debug_root = self.paths.final / "debug"
-            for outcome in result.outcomes:
+        import json as _json_dbg
+        debug_root = self.paths.final / "debug"
+        def _wb(p: Path, s: str) -> None:
+            p.write_bytes(s.encode("utf-8", "surrogateescape"))
+        for outcome in result.outcomes:
+            try:
                 unit = outcome.unit
                 safe_id = unit.unit_id.replace("/", "_").replace(":", "_")
                 d = debug_root / safe_id
                 d.mkdir(parents=True, exist_ok=True)
-                (d / "base.txt").write_text(unit.base.text or "", encoding="utf-8")
-                (d / "current.txt").write_text(unit.current.text or "", encoding="utf-8")
-                (d / "replayed.txt").write_text(unit.replayed.text or "", encoding="utf-8")
+                _wb(d / "base.txt", unit.base.text or "")
+                _wb(d / "current.txt", unit.current.text or "")
+                _wb(d / "replayed.txt", unit.replayed.text or "")
                 refined = unit.refined_sides
                 if refined:
-                    (d / "refined_current.txt").write_text(refined[0], encoding="utf-8")
-                    (d / "refined_base.txt").write_text(refined[1], encoding="utf-8")
-                    (d / "refined_replayed.txt").write_text(refined[2], encoding="utf-8")
+                    _wb(d / "refined_current.txt", refined[0])
+                    _wb(d / "refined_base.txt", refined[1])
+                    _wb(d / "refined_replayed.txt", refined[2])
                 meta = {
                     "unit_id": unit.unit_id,
                     "path": unit.path,
@@ -27494,16 +27505,14 @@ attach_brief_advisory(prompt, _brief, _window)
                     "reason": outcome.reason or "",
                 }
                 if outcome.accepted:
-                    (d / "candidate.txt").write_text(
-                        outcome.accepted.resolved_text or "", encoding="utf-8")
+                    _wb(d / "candidate.txt", outcome.accepted.resolved_text or "")
                     meta["resolved_via"] = outcome.accepted.provenance or ""
                 elif outcome.attempts:
-                    (d / "last_attempt.txt").write_text(
-                        outcome.attempts[-1].resolved_text or "", encoding="utf-8")
+                    _wb(d / "last_attempt.txt", outcome.attempts[-1].resolved_text or "")
                 (d / "metadata.json").write_text(
                     _json_dbg.dumps(meta, indent=2), encoding="utf-8")
-        except Exception:  # noqa: BLE001 — instrumentation only
-            pass
+            except Exception:  # noqa: BLE001 — instrumentation only
+                continue
 
     def _reconcile_and_record(self, result: StepResult) -> None:
         """Reconcile whole-file swaps into result.outcomes FIRST, then
@@ -27938,7 +27947,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 _trips.add(path)
                 self.git.write_worktree_file(
                     path, accepted[0][0].original_worktree_text.encode(
-                        "utf-8"))
+                        "utf-8", "surrogateescape"))
                 result.escalated = True
                 result.reason = (
                     "scaffold floor: the resolved buffer kept only "
