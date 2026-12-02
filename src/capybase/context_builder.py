@@ -18,6 +18,7 @@ share — the S30-217 law: share the general parts, NEVER the task contracts.
 from __future__ import annotations
 
 import json
+import re
 import string
 from typing import TYPE_CHECKING, Callable
 
@@ -303,6 +304,125 @@ class MergeContextBuilder:
             {"id": i, "replacement": "\n".join(lines[s:e + 1])}
             for i, (s, e) in enumerate(regions, start=1)]})
 
+    _DIAG_SYM_PATTERNS = (
+        re.compile(
+            r"(?:function|method|call to|argument \d+ of|types for|declaration of)"
+            r"\s+['\"\u2018`]([A-Za-z_][A-Za-z0-9_]{2,})['\"\u2019`]"),
+        re.compile(
+            r"['\"\u2018`]([A-Za-z_][A-Za-z0-9_]{2,})['\"\u2019`]\s+undeclared"),
+        re.compile(
+            r"(?:undeclared identifier|unknown type name)\s+"
+            r"['\"\u2018`]([A-Za-z_][A-Za-z0-9_]{2,})['\"\u2019`]"),
+    )
+    _DECL_PREFIXES = (
+        "def ", "async def ", "fn ", "pub fn ", "pub(crate) fn ", "async fn ",
+        "func ", "function ", "static ", "inline ", "extern ", "virtual ",
+        "template",
+    )
+    _CALL_STMT_LEADERS = ("return", "if", "while", "for", "else", "switch", "case")
+
+    @classmethod
+    def diagnostic_symbols(cls, failures: list) -> list[str]:
+        """Deduplicated symbol names cited by compiler diagnostics (max 3)."""
+        found: list[str] = []
+        seen: set[str] = set()
+        for f in failures or ():
+            msg = str(getattr(f, "message", f) or "")
+            for pat in cls._DIAG_SYM_PATTERNS:
+                for m in pat.finditer(msg):
+                    sym = m.group(1)
+                    if sym not in seen:
+                        seen.add(sym)
+                        found.append(sym)
+                        if len(found) >= 3:
+                            return found
+        return found
+
+    @classmethod
+    def referenced_declarations(
+        cls,
+        composed_buffer: str,
+        regions: list[tuple[int, int]],
+        failures: list,
+    ) -> str:
+        """In-file declarations (and one outside-window call site) for symbols
+        named by compiler diagnostics that sit outside the shown regions.
+
+        php-history-0028: a non-conflicting call site failed with 'too few
+        arguments to function reflection_property_get_effective_prop; expected
+        4, have 3' while the function's 4-argument definition sat 240 lines
+        above the k=25 window; without the declaration the model echoed the
+        3-argument call."""
+        syms = cls.diagnostic_symbols(failures)
+        if not syms or not (composed_buffer or "").strip():
+            return ""
+        lines = composed_buffer.split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+
+        def _in_regions(idx: int) -> bool:
+            return any(s <= idx <= e for s, e in regions)
+
+        snippets: list[str] = []
+        for sym in syms:
+            call_re = re.compile(rf"\b{re.escape(sym)}\s*\(")
+            def_idx: int | None = None
+            caller_idx: int | None = None
+            for idx, ln in enumerate(lines):
+                if _in_regions(idx):
+                    continue
+                m = call_re.search(ln)
+                if not m:
+                    continue
+                before = ln[:m.start()]
+                stripped = ln.lstrip()
+                first_tok = (stripped.split(None, 1)[0].rstrip("(")
+                             if stripped else "")
+                looks_like_def = (
+                    "=" not in before
+                    and first_tok not in cls._CALL_STMT_LEADERS
+                    and not stripped.startswith(("//", "/*", "*", "#"))
+                    and (not ln[:1].isspace()
+                         or stripped.startswith(cls._DECL_PREFIXES))
+                )
+                if looks_like_def and def_idx is None:
+                    def_idx = idx
+                elif not looks_like_def and caller_idx is None:
+                    caller_idx = idx
+                if def_idx is not None and caller_idx is not None:
+                    break
+            if def_idx is not None:
+                end = def_idx
+                depth = 0
+                seen_paren = False
+                for j in range(def_idx, min(len(lines), def_idx + 12)):
+                    end = j
+                    cur = lines[j]
+                    depth += cur.count("(") - cur.count(")")
+                    if "(" in cur:
+                        seen_paren = True
+                    if seen_paren and depth <= 0 and (
+                            ";" in cur or "}" in cur):
+                        break
+                    if j > def_idx and cur.strip() == "}":
+                        break
+                snippets.append(
+                    f"-- declaration of `{sym}` (lines {def_idx + 1}-{end + 1}) --\n"
+                    + "\n".join(lines[def_idx:end + 1]))
+            if caller_idx is not None:
+                end = caller_idx
+                depth = 0
+                for j in range(caller_idx, min(len(lines), caller_idx + 4)):
+                    end = j
+                    cur = lines[j]
+                    depth += cur.count("(") - cur.count(")")
+                    if ";" in cur or (depth <= 0 and ")" in cur):
+                        break
+                snippets.append(
+                    f"-- existing call to `{sym}` (lines {caller_idx + 1}-{end + 1}) --\n"
+                    + "\n".join(lines[caller_idx:end + 1]))
+        return "\n\n".join(snippets)
+
     def build_prompt(
         self,
         path: str,
@@ -406,8 +526,15 @@ class MergeContextBuilder:
             _top.sort(key=lambda ib: ib[0])  # file order for the prompt
             hunks = [hunks[i] for i, _b in _top]
         hunks_s = "\n\n".join(hunks[:6]) or "(no marker blocks recorded)"
+        ref_decls = self.referenced_declarations(
+            composed_buffer, regions, failures)
 
-        prompt = f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
+        def _render(decls: str) -> str:
+            decls_sec = (
+                f"\nReferenced declarations in this file (read-only — do not edit):\n"
+                f"```{lang}\n{decls}\n```\n"
+                if decls else "")
+            return f"""You are performing the FINAL file-level merge for `{path}`, a git rebase conflict whose resolution requires editing lines OUTSIDE the conflict markers.
 
 The merged buffer below FAILS to build: git's auto-merge placed some of the replayed commit's changes into the context (outside the old markers) and those lines are wrong for the correct merge. The buffer is shown WINDOWED: every region that may need edits is shown in full; runs marked "elided — unchanged" are verified-untouched scaffold you must NOT alter.
 
@@ -415,7 +542,7 @@ The merged buffer (region-windowed):
 ```{lang}
 {windowed}
 ```
-
+{decls_sec}
 The original conflict blocks (the two sides of each contested region):
 {hunks_s}
 
@@ -427,8 +554,14 @@ For EACH region above, decide its final content: weave both sides' intent, and w
 Respond with ONLY a JSON object:
 {{"regions": [{{"id": <region number>, "replacement": "<the full final text of that region>"}}]}}
 
-"id" is the REGION number from the windowed buffer above ({', '.join(str(i) for i in range(1, len(regions) + 1))}), never a conflict block's letter. Every shown region must appear exactly once; copy a region verbatim when it needs no edit."""
+"id" is the REGION number from the windowed buffer above ({', '.join(str(i) for i in range(1, len(regions) + 1))}), never a conflict block's letter. Every shown region must appear exactly once; write the complete region text verbatim — never abbreviate lines with '...' or elision comments."""
+
+        prompt = _render(ref_decls)
         if budget and not self.core.fits(prompt, budget):
+            if ref_decls:
+                prompt = _render("")
+                if self.core.fits(prompt, budget):
+                    return prompt
             return None  # the caller declines loudly — never a swallowed 400
         return prompt
 
@@ -549,6 +682,13 @@ Respond with ONLY a JSON object:
             out_lines.extend(buf_lines[pos:s])
             if i in by_id:
                 rep = _resolved_splice_lines(by_id[i], followed=True)
+                orig_region = buf_lines[s:e + 1]
+                # php-history-0028: reject a model replacement that introduces
+                # a standalone '...' elision placeholder not present in the
+                # original region (preserves legitimate Python '...' stubs).
+                if (any(ln.strip() == "..." for ln in rep)
+                        and not any(ln.strip() == "..." for ln in orig_region)):
+                    return None
                 if "\r\n" in (composed_buffer or ""):
                     # RR57-91 (the RR7-37 class): a CRLF buffer's
                     # model-replaced regions shipped LF-only lines —

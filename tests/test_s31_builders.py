@@ -288,3 +288,75 @@ def test_rr14_07_prompt_carries_the_conflicted_blocks():
                   src)
     assert m and m.group(1) == "original", \
         "the context-merge prompt must receive the conflicted original"
+
+
+def test_diagnostic_symbols_extracts_compiler_named_callees():
+    from types import SimpleNamespace as NS
+    from capybase.context_builder import MergeContextBuilder as MB
+
+    failures = [
+        NS(message="f.c:620:42: error: too few arguments to function "
+                   "'resolve_target'; expected 4, have 3"),
+        NS(message="f.c:620:81: error: passing argument 1 of "
+                   "\u2018resolve_target\u2019 from incompatible pointer type"),
+        NS(message="f.c:622:5: error: \u2018old_flag\u2019 undeclared"),
+        NS(message="f.c:625:5: error: implicit declaration of function 'init_ctx'"),
+        NS(message="f.c:630:5: error: unknown type name 'extra_type'"),
+    ]
+    assert MB.diagnostic_symbols(failures) == [
+        "resolve_target", "old_flag", "init_ctx"]
+
+
+def test_build_prompt_includes_referenced_declaration_and_caller_outside_window():
+    from types import SimpleNamespace as NS
+    from capybase.context_builder import MergeContextBuilder
+
+    mb = MergeContextBuilder.__new__(MergeContextBuilder)
+    mb.core = NS(parse_failure_line=lambda f: 112, fits=lambda p, b: True)
+    lines = [
+        "static int *resolve_target(",
+        "    int *prop, const char *name, int scope, int obj) {",
+        "    return prop;",
+        "}",
+        "void caller_a(int *p, const char *n, int s, int o) {",
+        "    int *r = resolve_target(p, n, s, o);",
+        "}",
+    ] + [f"int pad_{i} = {i};" for i in range(100)] + [
+        "void caller_b(int *ref, int s, int o) {",
+        "    int *r = resolve_target(ref, s, o);",
+        "}",
+    ]
+    buf = "\n".join(lines) + "\n"
+    failures = [NS(
+        message="f.c:109:14: error: too few arguments to function "
+                "'resolve_target'; expected 4, have 3")]
+    p = mb.build_prompt(
+        "src/f.c", "c", buf, buf, failures,
+        composed_ranges=[(107, 109)], context_k=3)
+    assert p is not None
+    assert "Referenced declarations in this file (read-only" in p
+    assert "static int *resolve_target(" in p
+    assert "int *prop, const char *name, int scope, int obj" in p
+    assert "int *r = resolve_target(p, n, s, o);" in p
+    assert "never abbreviate lines with '...'" in p
+    # when the declaration is already inside the shown region, omit duplicate section
+    small = "\n".join(lines[:4] + lines[107:]) + "\n"
+    p_in = mb.build_prompt(
+        "src/f.c", "c", small, small, failures,
+        composed_ranges=[(0, 6)], context_k=3)
+    assert p_in is not None
+    assert "Referenced declarations in this file" not in p_in
+
+
+def test_apply_replacements_rejects_spurious_ellipsis_but_keeps_python_stub():
+    from capybase.context_builder import MergeContextBuilder as MB
+
+    buf = "int f(void) {\n    int a = 1;\n    return a;\n}\n"
+    assert MB.apply_replacements(
+        buf, [(1, 2)], {1: "...\n    return a;"}) is None
+    # legitimate Python stub already containing '...' is preserved
+    py_stub = "def f(x: int) -> int:\n    ...\n"
+    assert MB.apply_replacements(
+        py_stub, [(0, 1)], {1: "def f(x: int) -> str:\n    ..."}) == (
+            "def f(x: int) -> str:\n    ...\n")
+
