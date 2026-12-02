@@ -3635,6 +3635,25 @@ def test_rr55_01_law_b_arms_and_escapes():
         "self.weight = init()\nuse(self.weight)\n",
         "self.w = init()\nuse(self.w)\nconfig.w = 2\n",
         "self.weight = init()\nconfig.w = 2\n", "python")
+    # escape (php-history-0003 shape): a side replaces old flag assignments
+    # with a new assignment to an external enum constant while the other side
+    # edits adjacent lines; the old flag bindings do NOT survive in merged,
+    # so the enum constant is not a half-renamed use of a surviving binding.
+    base_flags = (
+        "\tflag_a = 1;\n\tflag_b = 0;\n"
+        "\tp = fetch_first(ctx, p);\n\tout = (TargetPtr)p;\n")
+    cur_flags = (
+        "\tmode = MODE_A;\n"
+        "\tp = fetch_first(ctx, p);\n\tout = (TargetPtr)p;\n")
+    rep_flags = (
+        "\tflag_a = 1;\n\tflag_b = 0;\n"
+        "\tout = (TargetPtr)fetch_first(ctx, p);\n")
+    want_flags = "\tmode = MODE_A;\n\tout = (TargetPtr)fetch_first(ctx, p);\n"
+    assert not sr._identifier_inconsistent(
+        base_flags, cur_flags, rep_flags, want_flags, "c")
+    res = resolve_structurally(_unit(base_flags, cur_flags, rep_flags))
+    assert res.resolved and res.rule == "disjoint_edits"
+    assert res.text.strip() == want_flags.strip()
 
 
 def test_rr55_03_half_rename_compose_defers_to_the_identifier_leg():

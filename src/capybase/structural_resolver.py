@@ -2549,14 +2549,20 @@ def _identifier_inconsistent(
                 return True  # the merge dropped the side's own binding
             if side_counts[n] > 0 and any(
                     base_counts[b] - side_counts.get(b, 0) == side_counts[n]
-                    for b in base_bindings):
+                    for b in (base_bindings & merged_bindings)):
                 # RR57-11 fallout, fixed: the count leg requires n to
                 # HAVE free uses — an attr-introduced name counts ZERO
                 # on the attr-blanked counter, and `0 == 0` fired on
-                # every unchanged base binding (the correct
-                # both-sides-add-methods rust impl declined out of
-                # entity_disjoint into an insertion_union mangle).
-                return True  # a base binding's uses renamed onto n
+                # every unchanged base binding. Restricting b to
+                # `base_bindings & merged_bindings` enforces the law's
+                # own premise ("the declaration surviving beside the
+                # renamed use is the half-rename"): when a side replaces
+                # a removed binding with a new binding + constant RHS
+                # (php-history-0003: `attribs = 1; elements = 0;` ->
+                # `access_mode = SXE_ACCESS_ATTRIBS;`), the removed
+                # binding does not survive in `merged_bindings` and the
+                # constant is not a half-renamed use of it.
+                return True  # a surviving base binding's uses renamed onto n
     return False
 
 
