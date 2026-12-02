@@ -12308,6 +12308,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                     4096, self.resolution_engine.config.max_tokens))
             merged = (resp.text if hasattr(resp, "text") else str(resp)
                       ).strip()
+            # A reply the server CUT is never spliced: a region cut
+            # mid-function splices as unbalanced braces (php-history-0028:
+            # ~921-token region, server stopped at ~525). By name, pre-parse.
+            _cm_fr = str(getattr(resp, "finish_reason", "") or "").lower()
+            if _cm_fr in ("length", "max_tokens", "content_filter"):
+                self._cm_decline(
+                    path, "reply_truncated", finish_reason=_cm_fr,
+                    reply_chars=len(merged), reply_head=merged[:600])
+                return None
             # S30-189: the region-replacement contract — parse the JSON,
             # splice each region's replacement by line range into the
             # buffer. Elided runs are carried verbatim by construction.

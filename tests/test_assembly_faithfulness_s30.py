@@ -706,6 +706,31 @@ def test_context_merge_tolerates_over_answer_when_every_region_is_covered(
                 if e == "context_merge_region_ids_dropped"]
 
 
+def test_context_merge_declines_a_truncated_reply_before_splicing(tmp_path):
+    """php-history-0028: the server cut the reply at finish_reason=length
+    (~525 tokens against a ~921-token region). A cut region splices as
+    unbalanced braces and read like a model error; it now declines by name
+    before the parse, with the reply's head on the event."""
+    orch, calls = _cm_orch(tmp_path, merged_text="EDITED", verify_passes=True)
+    fv = SimpleNamespace(passed=False, hard_failures=[
+        SimpleNamespace(message="f.c:2:1: error: boom")])
+
+    def _raw_cut(prompt, json_mode=False, max_tokens=None):
+        calls["raw"].append(prompt)
+        return SimpleNamespace(
+            text='{"regions": [{"id": 1, "replacement": "int fixed(',
+            finish_reason="length")
+    orch.resolution_engine.raw_complete = _raw_cut
+    assert orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "a\nb\nc", fv) is None
+    decls = [p for e, p in orch.journal.events
+             if e == "context_merge_declined"]
+    assert decls and decls[-1]["reason"] == "reply_truncated"
+    assert decls[-1]["finish_reason"] == "length"
+    assert decls[-1]["reply_head"].startswith('{"regions"')
+    assert calls["verify"] == []  # the cut text never reached the gate
+
+
 def test_context_merge_prompt_letters_conflict_blocks(tmp_path):
     """The windowed buffer numbers REGIONS; the reference conflict blocks
     are LETTERED and marked as not regions, so a second numbering cannot
