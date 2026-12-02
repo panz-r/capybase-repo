@@ -496,7 +496,8 @@ def _container_header(line: str) -> bool:
 
 
 def deletion_respecting_union(base: str, survivor: str,
-                              language: str | None) -> str | None | bool:
+                              language: str | None,
+                              region_survivor: str = "") -> str | None | bool:
     """The surviving side with the deleting side's deletion honored and its
     ADDITIONS kept — ``_accept_deletion``'s law at the empty-side seat
     (never drop what the keeper added). clickhouse-0013's region 1: the
@@ -511,9 +512,17 @@ def deletion_respecting_union(base: str, survivor: str,
     at top level or inside a GROUPING container (namespace / class /
     struct / union / enum / extern — kept around its new members), and
     False when an addition lives in a non-grouping body (a modify/delete:
-    the model judges) or no balanced cut exists."""
+    the model judges) or no balanced cut exists.
+
+    ``survivor`` may be a split sub-unit's slice of the conflict region's
+    surviving side; pass that side as ``region_survivor`` and ``base`` (the
+    region's base) is first scoped to the slice's own aligned lines
+    (:func:`union_base_slice`) — a fragment against the whole region's base
+    aligns nowhere."""
     from capybase.verification import _braces_balanced
 
+    if region_survivor:
+        base = union_base_slice(base, region_survivor, survivor)
     b_keys = [_norm_key(l) for l in base.splitlines()]
     lines = survivor.split("\n")
     s_keys = [_norm_key(l) for l in lines]
@@ -581,6 +590,64 @@ def deletion_respecting_union(base: str, survivor: str,
            or (not s_keys[i] and any(keep[:i]) and any(keep[i + 1:]))]
     text = "\n".join(out)
     return text if text.strip() and _braces_balanced(text, language) else False
+
+
+def union_base_slice(region_base: str, region_survivor: str,
+                     sub_survivor: str) -> str:
+    """The region's base lines aligned with ``sub_survivor``, a strict
+    contiguous slice of the region's surviving side — the base a split
+    sub-unit's ``deletion_respecting_union`` must see.
+
+    php-history-0049's block (134 base lines, a 20-line function inserted
+    ahead of them) splits into three sub-units. The first carries the
+    function and the region's first 8 base lines; aligned against the WHOLE
+    region base those 29 lines match nothing in place — the insertion
+    dissolves into replace opcodes, the union reports "nothing added", and
+    honoring the deletion dropped a function two other files call. Aligned
+    against its own 8 base lines the insertion is the one insertion it is.
+
+    The slice follows the region-level alignment: an ``equal`` line's base
+    counterpart bounds it; a ``replace`` keeps its base lines inside (they
+    are edits of deleted content, never additions); an ``insert`` has none
+    (every line of the sub-unit is new). The first exact occurrence of the
+    slice is taken. ``region_base`` itself when the text is not a strict
+    slice of the survivor (the whole region, or not found)."""
+    from capybase.diff import line_matcher
+
+    surv = region_survivor.split("\n")
+    sub = sub_survivor.split("\n")
+    if not sub_survivor.strip() or len(sub) >= len(surv):
+        return region_base
+    a = next((i for i in range(len(surv) - len(sub) + 1)
+              if surv[i:i + len(sub)] == sub), None)
+    if a is None:
+        return region_base
+    b = a + len(sub)
+    base = region_base.splitlines()
+    b_at = [i for i, ln in enumerate(base) if _norm_key(ln)]
+    s_at = [i for i, ln in enumerate(surv) if _norm_key(ln)]
+    s_pos = {i: k for k, i in enumerate(s_at)}
+    op_of: dict[int, tuple] = {}
+    for tag, i1, i2, j1, j2 in line_matcher(
+            [_norm_key(base[i]) for i in b_at],
+            [_norm_key(surv[i]) for i in s_at]).get_opcodes():
+        for j in range(j1, j2):
+            op_of[s_at[j]] = (tag, i1, i2, j1)
+
+    def _edge(x: int, upper: bool) -> int:
+        end = len(surv) if upper else min(b, len(surv))
+        i = next((k for k in range(x, end) if _norm_key(surv[k])), None)
+        if i is None:
+            return len(base) if upper else 0
+        tag, i1, i2, j1 = op_of[i]
+        if tag == "equal":
+            return b_at[i1 + (s_pos[i] - j1)]
+        if upper and tag == "replace":
+            return b_at[i2 - 1] + 1
+        return b_at[i1] if i1 < len(b_at) else len(base)
+
+    lo, hi = _edge(a, False), _edge(b, True)
+    return "\n".join(base[lo:max(hi, lo)])
 
 
 def _brace_deltas(lines: list[str], language: str | None) -> list[int]:

@@ -204,7 +204,8 @@ class EmptySideMixin:
         kind = classify_side(base_text, deleting_file)
         if kind == "deleted":
             winner, why = "", "coherent deletion honored (empty side)"
-            _u = self._dr_union(unit, best_blk_base, other_block)
+            _u = self._dr_union(unit, best_blk_base, other_block,
+                                best_blk_other)
             if _u is False:
                 return None
             if _u:
@@ -547,7 +548,8 @@ class EmptySideMixin:
                  "obligations": len(ev["obligated"]),
                  "commit_subject": ev["subject"]},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id)
-            _u = self._dr_union(unit, region_base, other_block)
+            _u = self._dr_union(unit, region_base, other_block,
+                                region_survivor)
             if _u is False:
                 return None
             return self._accept_empty_side_winner(
@@ -587,15 +589,23 @@ class EmptySideMixin:
             step_index=self.step, path=unit.path, unit_id=unit.unit_id)
         return None
 
-    def _dr_union(self, unit, region_base, other_block):
+    def _dr_union(self, unit, region_base, other_block,
+                  region_survivor=""):
         """TRIAL-R39: honoring an empty side's deletion never drops the
         keeper's ADDITIONS (_accept_deletion's law; merge_intent.
         deletion_respecting_union — None: plain deletion, str: the union,
-        False: decline to the model)."""
+        False: decline to the model).
+
+        ``region_survivor`` is the conflict region's whole surviving side;
+        when ``other_block`` is a split sub-unit's slice of it, the union
+        sees the base lines aligned with that slice, not the whole
+        region's base (php-history-0049: a 29-line fragment against 134
+        base lines aligned nowhere, its insertion dissolved into replace
+        opcodes, and the deletion dropped a function two files call)."""
         from capybase.merge_intent import deletion_respecting_union
         lang = unit.language if structural_gate_applies(unit.path) else None
         return deletion_respecting_union(region_base or "", other_block or "",
-                                         lang)
+                                         lang, region_survivor)
 
     def _accept_empty_side_winner(
         self, unit: ConflictUnit, winner: str, why: str,
