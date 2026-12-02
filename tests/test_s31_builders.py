@@ -88,8 +88,9 @@ def test_the_advisory_guard_lives_in_the_core():
 
 
 def test_the_k_ladder_fit_discipline():
-    """fitted_prompt = the widest window that fits; None only when even
-    the narrowest (k=3) does not — the S30-189 loud decline."""
+    """fitted_prompt = the widest window whose prompt and reply fit; None
+    only when even the narrowest (k=3) does not — the S30-189 loud
+    decline."""
     mb = MergeContextBuilder()
     base = "int a;\n<<<<<<< H\nint cur();\n=======\nint rep();\n>>>>>>> R\nint z;\n"
     buf = "\n".join(f"line {i}" for i in range(400))
@@ -99,16 +100,45 @@ def test_the_k_ladder_fit_discipline():
     fit25 = mb.fitted_prompt("f.c", "c", base, buf, failures)
     assert fit25 == (
         mb.build_prompt("f.c", "c", base, buf, failures, context_k=25), 25)
-    # a budget that kills k=25 but admits k=12: the fit narrows
+    # a budget that admits k=25's PROMPT alone but not the reply the
+    # contract makes the model echo (every region back inside the JSON):
+    # the fit narrows. php-history-0028: a prompt-only fit took k=25 and
+    # the endpoint cut the ~921-token echo at ~525.
     from capybase.conflict_model import estimate_tokens
     p25 = mb.build_prompt("f.c", "c", base, buf, failures, context_k=25)
-    p12 = mb.build_prompt("f.c", "c", base, buf, failures, context_k=12)
-    mid = (estimate_tokens(p25) + estimate_tokens(p12)) // 2  # token budget
+    budget = estimate_tokens(p25) + estimate_tokens(
+        mb.reply_floor(buf, [], failures, 25)) // 2
+    assert estimate_tokens(p25) <= budget            # the prompt alone fits
     fitted, fitted_k = mb.fitted_prompt(
-        "f.c", "c", base, buf, failures, budget=mid)
-    assert fitted == p12 and len(fitted) < len(p25) and fitted_k == 12
+        "f.c", "c", base, buf, failures, budget=budget)
+    assert fitted_k < 25 and len(fitted) < len(p25)
+    assert fitted == mb.build_prompt(
+        "f.c", "c", base, buf, failures, context_k=fitted_k)
+    # at the winning k the prompt AND its smallest reply fit
+    assert estimate_tokens(fitted) + estimate_tokens(
+        mb.reply_floor(buf, [], failures, fitted_k)) <= budget
     # nothing fits: loud None
     assert mb.fitted_prompt("f.c", "c", base, buf, failures, budget=8) is None
+
+
+def test_the_reply_floor_is_every_region_echoed_in_the_contract_json():
+    """reply_floor(k) is the smallest reply the contract admits: the
+    regions at k, numbered as the prompt numbers them, each replaced by
+    its own lines — so the ladder's fit measures what the model must at
+    least write."""
+    import json
+    mb = MergeContextBuilder()
+    buf = "\n".join(f"line {i}" for i in range(60)) + "\n"
+    ranges = [(10, 12), (40, 42)]
+    regions, lines = mb.window_lines(buf, ranges, [], 3)
+    floor = json.loads(mb.reply_floor(buf, ranges, [], 3))
+    assert [r["id"] for r in floor["regions"]] == [1, 2]
+    assert floor["regions"][0]["replacement"] == "\n".join(
+        lines[regions[0][0]:regions[0][1] + 1])
+    assert floor["regions"][0]["replacement"].startswith("line 7\n")
+    assert floor["regions"][1]["replacement"].endswith("line 45")
+    # a wider k merges nothing here but grows the echo
+    assert len(mb.reply_floor(buf, ranges, [], 25)) > len(mb.reply_floor(buf, ranges, [], 3))
 
 
 def test_parse_and_apply_contract():

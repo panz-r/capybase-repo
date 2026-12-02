@@ -17,6 +17,7 @@ share — the S30-217 law: share the general parts, NEVER the task contracts.
 
 from __future__ import annotations
 
+import json
 import string
 from typing import TYPE_CHECKING, Callable
 
@@ -256,6 +257,52 @@ class MergeContextBuilder:
                 merged.append((s, e))
         return merged
 
+    def window_lines(
+        self,
+        composed_buffer: str,
+        composed_ranges: list[tuple[int, int]] | None,
+        failures: list,
+        k: int,
+    ) -> "tuple[list[tuple[int, int]], list[str]]":
+        """The regions at k and the buffer's lines, in the ONE coordinate
+        space every seat of this contract shares.
+
+        RR28-04: the enumeration is ``split("\n")`` — the space of the
+        range producer (parsers.py's splice_all_resolutions_with_ranges)
+        and of the splice; the rendered window and the spliced region
+        must be the SAME lines. ``splitlines()`` counts \x0c/\x0b/
+        \u2028/\r as extra boundaries, shifting every clamp on buffers
+        that carry them. The trailing-``""`` terminator element is not a
+        line (popped: a region never reaches it, and the elision notes
+        count real lines only). The failure lines are in buffer
+        coordinates (1-based from the diagnostics)."""
+        fl = []
+        for f in (failures or [])[:10]:
+            m = self.core.parse_failure_line(f)
+            if m:
+                fl.append(m)
+        regions = self.regions_for(
+            composed_buffer or "", composed_ranges or [], fl, k)
+        lines = (composed_buffer or "").split("\n")
+        if lines and lines[-1] == "":
+            lines.pop()
+        return regions, lines
+
+    def reply_floor(
+        self,
+        composed_buffer: str,
+        composed_ranges: list[tuple[int, int]] | None,
+        failures: list,
+        k: int,
+    ) -> str:
+        """The smallest reply the contract admits at this k: every shown
+        region echoed back verbatim in the region-replacement JSON."""
+        regions, lines = self.window_lines(
+            composed_buffer, composed_ranges, failures, k)
+        return json.dumps({"regions": [
+            {"id": i, "replacement": "\n".join(lines[s:e + 1])}
+            for i, (s, e) in enumerate(regions, start=1)]})
+
     def build_prompt(
         self,
         path: str,
@@ -287,25 +334,9 @@ class MergeContextBuilder:
             f"  - {str(getattr(f, 'message', f))[:160]}"
             for f in (failures or [])[:5]) or "  - (none recorded)"
 
-        # failure lines in buffer coordinates (1-based from the diagnostics)
-        fl = []
-        for f in (failures or [])[:10]:
-            m = self.core.parse_failure_line(f)
-            if m:
-                fl.append(m)
-        regions = self.regions_for(
-            composed_buffer or "", composed_ranges or [], fl, context_k)
+        regions, lines = self.window_lines(
+            composed_buffer, composed_ranges, failures, context_k)
 
-        # RR28-04: same split("\n") space as regions_for and the
-        # splice — the rendered window and the spliced region must be
-        # the SAME lines (the model answers replacements for what it
-        # saw; splitlines() shifts both on wide-boundary bytes). The
-        # trailing-"" terminator element is popped (not a line — a
-        # region never reaches it, and the elision notes count real
-        # lines only).
-        lines = (composed_buffer or "").split("\n")
-        if lines and lines[-1] == "":
-            lines.pop()
         blocks: list[str] = []
         pos = 0
         for i, (s, e) in enumerate(regions, start=1):
@@ -412,8 +443,17 @@ Respond with ONLY a JSON object:
         budget: int = 0,
     ) -> "tuple[str, int] | None":
         """The k-ladder (S30-189's fit discipline, promoted with the
-        machinery): the widest window that fits the budget wins; None when
-        even the narrowest does not — the caller declines loudly.
+        machinery): the widest window whose prompt AND reply fit the
+        budget wins; None when even the narrowest does not — the caller
+        declines loudly.
+
+        The reply counts: the contract makes the model echo every shown
+        region back inside the JSON, and a prompt-only fit picked k=25
+        on php-history-0028 with a ~921-token echo the endpoint cut at
+        ~525 (it bills the prompt's pre-fill against the completion
+        budget). A k fits when the prompt plus the smallest reply the
+        contract admits (``reply_floor``) fit the budget, so the
+        completion reserve stays what it was meant to be.
 
         RR-F-03: returns ``(prompt, k)`` — the winning k MUST ride back to
         the caller. The prompt's regions are numbered at k; the model
@@ -421,12 +461,20 @@ Respond with ONLY a JSON object:
         SAME k (a hardcoded-mismatch recomputation either rejects valid ids
         or splices narrow replacements over wide spans, silently deleting
         the between-window context)."""
+        from capybase.conflict_model import estimate_tokens
         for k in self.K_LADDER:
             prompt = self.build_prompt(
                 path, language, conflict_text, composed_buffer, failures,
                 composed_ranges=composed_ranges, budget=budget, context_k=k)
-            if prompt is not None:
-                return prompt, k
+            if prompt is None:
+                continue
+            if budget:
+                reply = self.reply_floor(
+                    composed_buffer, composed_ranges, failures, k)
+                if (estimate_tokens(prompt) + estimate_tokens(reply)
+                        > budget):
+                    continue
+            return prompt, k
         return None
 
     @staticmethod
