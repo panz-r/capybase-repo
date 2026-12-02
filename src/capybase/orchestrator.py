@@ -11575,6 +11575,34 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             {"path": path, "reason": reason, **extra},
             step_index=self.step, path=path)
 
+    def _composed_ranges_for(self, original, accepted) -> list:
+        """The units' occupied ranges in the COMPOSED buffer (line
+        coordinates), from the accepted candidates' spans — empty when they
+        cannot be computed (callers treat that as no range information)."""
+        try:
+            from capybase.adapters.parsers import (
+                splice_all_resolutions_with_ranges,
+            )
+            _spans = [(u.marker_span, c.resolved_text)
+                      for u, c in (accepted or []) if u.marker_span]
+            if _spans and original:
+                _t, _entries = splice_all_resolutions_with_ranges(
+                    original, _spans)
+                return [r for _s, r in _entries]
+        except Exception:  # noqa: BLE001 — ranges are best-effort
+            pass
+        return []
+
+    def _try_arity_repair(self, path, language, original, units, accepted,
+                          buffer, file_validation, composed_ranges):
+        """A compiler-named argument-count mismatch on a call outside every
+        unit: arity_repair.py derives the broken call and asks for that
+        statement alone; the whole-file gate judges."""
+        from capybase.arity_repair import try_arity_repair
+        return try_arity_repair(
+            self, path, language, original, units, accepted, buffer,
+            file_validation, composed_ranges)
+
     def _try_context_merge(
         self, path, language, original, units, accepted, buffer,
         file_validation, wall_deadline=None,
@@ -11642,19 +11670,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # failed". v2 windows the buffer around the regions and
             # failures and asks for REGION REPLACEMENTS; an unfittable
             # prompt declines LOUDLY before any engine call.
-            _ranges: list[tuple[int, int, int]] = []
-            try:
-                from capybase.adapters.parsers import (
-                    splice_all_resolutions_with_ranges,
-                )
-                _spans = [(u.marker_span, c.resolved_text)
-                          for u, c in (accepted or []) if u.marker_span]
-                if _spans and original:
-                    _t, _entries = splice_all_resolutions_with_ranges(
-                        original, _spans)
-                    _ranges = [r for _s, r in _entries]
-            except Exception:  # noqa: BLE001 — ranges are best-effort
-                _ranges = []
+            _ranges: list[tuple[int, int, int]] = (
+                self._composed_ranges_for(original, accepted))
             _budget = self.merge_context_builder.core.window_budget(
                 self.config.model)
             _fit = self.merge_context_builder.fitted_prompt(
@@ -14995,13 +15012,28 @@ attach_brief_advisory(prompt, _brief, _budget)
                         # resolution can fix it): ONE file-scope model
                         # merge, build-verified, landed like a takeover.
                         _cm = None
-                        try:
-                            _cm = self._try_context_merge(
-                                path, language, original, units, accepted,
-                                buffer, file_validation,
-                                wall_deadline=_file_wall_deadline)
-                        except Exception:  # noqa: BLE001 — last door, never breaks
-                            _cm = None
+                        # A call whose argument count the compiler named,
+                        # outside every unit: one surgical ask for that
+                        # statement alone, before the file-scope merge (whose
+                        # contract makes the model re-type the whole window
+                        # to change one line — php-history-0028).
+                        if file_validation is not None:
+                            try:
+                                _cm = self._try_arity_repair(
+                                    path, language, original, units, accepted,
+                                    buffer, file_validation,
+                                    self._composed_ranges_for(
+                                        original, accepted))
+                            except Exception:  # noqa: BLE001 — never breaks
+                                _cm = None
+                        if _cm is None:
+                            try:
+                                _cm = self._try_context_merge(
+                                    path, language, original, units, accepted,
+                                    buffer, file_validation,
+                                    wall_deadline=_file_wall_deadline)
+                            except Exception:  # noqa: BLE001 — last door, never breaks
+                                _cm = None
                         if _cm is not None:
                             _cm_accepted, _cm_buffer = _cm
                             accepted = _cm_accepted
@@ -27338,7 +27370,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 self.journal.emit(
                     "scaffold_floor_exempt",
                     {"check": "scaffold_floor",
-                     "provenance": "model_context_merge",
+                     "provenance": str(getattr(accepted[0][1], "provenance", "")
+                                      or "model_context_merge"),
                      "share": (round(_share, 4)
                                if _share is not None else None),
                      "path": path},

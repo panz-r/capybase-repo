@@ -94,6 +94,7 @@ def test_provenance_values_match_spec():
             "model_decomposed",
             "model_context_merge",
             "model_side_take_reopen",
+            "model_arity_repair",
             "deterministic_delete_adjudicated",
             "deterministic_replay_adjudicated",
         "deterministic_source_cur_rep",
@@ -369,7 +370,7 @@ def test_rr16_39_the_three_provenance_surfaces_cannot_drift():
         "plain_llm", "history_augmented_llm",
         "model_merge_adjudicated", "model_decomposed",
         "model_context_merge", "model_side_take_reopen",
-        "micro_patch_repair",
+        "model_arity_repair", "micro_patch_repair",
         "llm_whole_file_region"}
 
 

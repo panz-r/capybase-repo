@@ -84,8 +84,14 @@ def scaffold_floor_bars(accepted) -> tuple[float | None, bool]:
     # floor's baseline includes exactly those lines, so the floor
     # structurally cannot judge it; the build + both-sides prompts are
     # the authority). Journaled — an exemption must never be silent.
+    # arity_repair is the same class by construction: its landing is a
+    # whole_file unit carrying the whole buffer, and the one line it
+    # changed is an auto-merged line the baseline includes — the floor
+    # cannot judge it; the whole-file build (already passed) is the
+    # authority. Journaled with its own provenance below.
     _context_merge = bool(accepted) and all(
-        str(getattr(c, "provenance", "") or "") == "model_context_merge"
+        str(getattr(c, "provenance", "") or "")
+        in ("model_context_merge", "model_arity_repair")
         for _u, c in accepted)
     _designed_take = bool(accepted) and all(
         str(getattr(c, "provenance", "") or "").startswith(
@@ -628,7 +634,7 @@ def add_add_consult(orch, path, accepted, buffer):
     _model_id = str(getattr(orch.config.model, "model", "") or "")
     if any(str(getattr(c, "model_name", "") or "") == _model_id
            or str(getattr(c, "provenance", "") or "")
-           == "model_context_merge"
+           in ("model_context_merge", "model_arity_repair")
            for _u, c in (accepted or [])):
         return None
     tried = getattr(orch, "_add_add_consult_tried", None)

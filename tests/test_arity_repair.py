@@ -1,0 +1,291 @@
+"""A call whose argument count a compiler diagnostic names, repaired surgically
+(arity_repair.py).
+
+php-history-0028: a merge left one auto-merged call carrying the rebased
+branch's three arguments while upstream had changed the function to four.
+The build named the function and both counts exactly; the context merge
+would have had the model re-type the whole 99-line window to change one
+line, and it kept the broken call. The rung asks for ONLY the broken
+statement, splices it by line range, and lets the whole-file gate judge.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
+from capybase.arity_repair import (
+    APPLIED,
+    DECLINED,
+    PROVENANCE,
+    arity_diagnostic,
+    broken_call,
+    parse_replacement,
+    surgical_prompt,
+    try_arity_repair,
+)
+
+PATH = "ext/f.c"
+DEF = (
+    "static struct prop *resolve_prop(\n"
+    "\t\tstruct prop *p, const char *name, int scope, const obj *o) {\n"
+    "\treturn p;\n"
+    "}\n")
+GOOD_CALLER = (
+    "void first(void) {\n"
+    "\tconst struct prop *p = resolve_prop(ref->prop,\n"
+    "\t\t\tref->name, ce, Z_OBJ_P(object));\n"
+    "}\n")
+PAD = "".join(f"int pad_{i} = {i};\n" for i in range(20))
+BROKEN = (
+    "void second(void) {\n"
+    "\tconst struct prop *p = resolve_prop(ref,\n"
+    "\t\t\tce, object);\n"
+    "\tif (!p) return;\n"
+    "}\n")
+BUFFER = DEF + GOOD_CALLER + PAD + BROKEN
+MSG = ("ext/f.c:30:14: error: too few arguments to function "
+       "'resolve_prop'; expected 4, have 3")
+FAILURES = [NS(message=MSG)]
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, dict(payload)))
+
+
+class _Engine:
+    def __init__(self, replies: list[str], finishes: list[str] | None = None,
+                 window: int = 8192) -> None:
+        self.config = NS(context_window=window, max_tokens=2048)
+        self.replies = list(replies)
+        self.finishes = list(finishes or ["stop"] * len(replies))
+        self.asks: list[str] = []
+
+    def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+        self.asks.append(prompt)
+        return LLMResponse(text=self.replies.pop(0) if self.replies else "",
+                           finish_reason=self.finishes.pop(0) if self.finishes else "stop")
+
+
+def _orch(tmp_path: Path, engine, *, verify=(), on_disk: str = ""):
+    orch = NS(step=1, journal=_Journal(), git=NS(repo=str(tmp_path)),
+              resolution_engine=engine,
+              verification=NS(verify_file=lambda *a, **k: NS(
+                  passed=(verify or [True]).pop(0) if verify else True,
+                  hard_failures=[])))
+    (tmp_path / PATH).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / PATH).write_text(on_disk or BUFFER)
+    return orch
+
+
+def _unit() -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="c",
+        conflict_type="UU", unit_id="ext/f.c:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int x;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int y;\n"),
+        original_worktree_text="int x;\n", marker_span=(0, 0), structural_metadata={})
+
+
+def _events(orch, name):
+    return [p for n, p in orch.journal.events if n == name]
+
+
+def _reply(statement: str) -> str:
+    return json.dumps({"replacement": statement})
+
+
+# ---------------------------------------------------------------------------
+# the pure derivations
+# ---------------------------------------------------------------------------
+
+
+def test_the_diagnostic_names_function_and_both_counts_in_each_wording():
+    gcc = arity_diagnostic([NS(message=MSG)])
+    assert gcc[:3] == ("resolve_prop", 4, 3)
+    # rustc's wording: the headline has no function name; the snippet's
+    # last line quotes it, and that is where the rung reads it
+    assert arity_diagnostic([NS(
+        message="error[E0061]: this function takes 2 arguments but 3 "
+                "arguments were supplied")]) is None
+    rust = arity_diagnostic([NS(
+        message="error[E0061]: this function takes 2 arguments but 3 "
+                "arguments were supplied\n--> f.rs:9:5\n   |\n9 |     'lookup' "
+                "takes 2 arguments but 3 arguments were supplied")])
+    assert rust[:3] == ("lookup", 2, 3)
+    # a non-arity failure, or equal counts, derive nothing
+    assert arity_diagnostic([NS(message="f.c:1:1: error: 'x' undeclared")]) is None
+    assert arity_diagnostic([NS(message=MSG.replace("have 3", "have 4"))]) is None
+    assert arity_diagnostic([]) is None
+
+
+def test_the_broken_call_is_the_one_with_the_diagnostic_count():
+    call = broken_call(BUFFER, "resolve_prop", 4, 3, 30)
+    assert call["first"] == 29 and call["last"] == 30
+    assert call["statement"] == (
+        "\tconst struct prop *p = resolve_prop(ref,\n\t\t\tce, object);")
+    # nothing in the buffer carries the supplied count: nothing derived
+    assert broken_call(BUFFER, "resolve_prop", 4, 9, 30) is None
+
+
+def test_several_candidates_need_the_diagnostic_line():
+    two = BUFFER + BROKEN.replace("second", "third")
+    # the diagnostic line disambiguates
+    call = broken_call(two, "resolve_prop", 4, 3, 30)
+    assert call["first"] == 29 and "ref,\n" in call["statement"]
+    # without a line, two different statements: the rung never guesses
+    assert broken_call(two, "resolve_prop", 4, 3, None) is None
+
+
+def test_the_prompt_shows_definition_sibling_and_only_the_statement():
+    lines = BUFFER.split("\n")
+    call = broken_call(BUFFER, "resolve_prop", 4, 3, 30)
+    from capybase.arity_repair import _definition_block, _sibling_call
+    d = _definition_block(lines, "resolve_prop")
+    s = _sibling_call(lines, "resolve_prop", 4, (call["first"], call["last"]))
+    # the sibling is the 4-argument CALLER, never the definition's own head
+    assert d[1] == 0 and s[1] == 5
+    assert "Z_OBJ_P(object)" in s[0] and "static" not in s[0]
+    p = surgical_prompt(PATH, "c", lines, call, d[0], d[1], s[0], s[1], MSG)
+    assert MSG in p and "static struct prop *resolve_prop(" in p
+    assert "expected 4, have 3" in p
+    assert "An existing call with the right number of arguments (line 6)" in p
+    assert 'Respond with ONLY a JSON object: {"replacement":' in p
+    assert "int pad_" in p            # bounded context, not the whole file
+    assert "void second(void) {" in p
+
+
+def test_parse_replacement_declines_the_unusable():
+    ok = _reply("x = f(a, b, c, d);")
+    assert parse_replacement(ok) == "x = f(a, b, c, d);"
+    assert parse_replacement("not json") is None
+    assert parse_replacement(json.dumps({"replacement": "   "})) is None
+    assert parse_replacement(json.dumps({"other": "x = 1;"})) is None
+    assert parse_replacement(json.dumps({"replacement": "x = f(a,\n<<<<<<< A\n)"})) is None
+    # the model summarising instead of writing
+    assert parse_replacement(json.dumps({"replacement": "...\n"})) is None
+
+
+def test_repair_lines_keeps_indentation_and_terminator():
+    from capybase.arity_repair import _repair_lines
+    lines = BUFFER.split("\n")
+    call = broken_call(BUFFER, "resolve_prop", 4, 3, 30)
+    out = _repair_lines(call, "const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tce, object)", lines)
+    assert out[0].startswith("\tconst struct prop *p =")
+    assert out[-1].endswith(";") and out[-1] == "\t\t\tce, object);"
+
+
+# ---------------------------------------------------------------------------
+# the rung (every gate scripted)
+# ---------------------------------------------------------------------------
+
+
+def test_nothing_fires_without_an_arity_diagnostic(tmp_path):
+    orch = _orch(tmp_path, _Engine([]))
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=[NS(message="boom")]), [])
+    assert out is None and orch.resolution_engine.asks == []
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "entry" and ev["reason"] == "no_arity_diagnostic"
+
+
+def test_a_failure_inside_a_unit_is_left_to_that_unit(tmp_path):
+    orch = _orch(tmp_path, _Engine([]))
+    # the diagnostic's line (30) sits inside a unit's composed range
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [(28, 32)])
+    assert out is None
+    ev, = _events(orch, DECLINED)
+    assert ev["reason"] == "failure_inside_unit" and ev["line"] == 30
+
+
+def test_the_corrected_call_lands_as_a_whole_file_unit(tmp_path):
+    fixed = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tce, object);")
+    orch = _orch(tmp_path, _Engine([fixed]))
+    seen: list[str] = []
+    def _gate(*a, **k):
+        seen.append(k.get("whole_text", ""))
+        return NS(passed=True, hard_failures=[])
+    orch.verification = NS(verify_file=_gate)
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is not None
+    landed, merged = out
+    ((unit, cand),) = landed
+    assert unit.unit_kind == "whole_file" and unit.marker_span is None
+    assert cand.provenance == PROVENANCE and cand.prompt_version == "arity_repair_v1"
+    assert "resolve_prop(ref->prop, ref->name," in merged
+    assert "resolve_prop(ref,\n" not in merged
+    # everything but the statement is byte-identical
+    assert merged.startswith(BUFFER[:BUFFER.index("\tconst struct prop *p = resolve_prop(ref,")])
+    assert merged.endswith("\tif (!p) return;\n}\n")
+    (gate_text,) = seen
+    assert gate_text == merged
+    # the worktree was restored: the caller writes and stages the landing
+    assert (tmp_path / PATH).read_text() == BUFFER
+    ev, = _events(orch, APPLIED)
+    assert ev["function"] == "resolve_prop" and ev["line"] == 30 and ev["asks"] == 1
+
+
+def test_an_empty_draw_is_reasked_once_then_lands(tmp_path):
+    fixed = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tce, object);")
+    engine = _Engine(["", fixed], finishes=["length", "stop"])
+    orch = _orch(tmp_path, engine)
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is not None and len(engine.asks) == 2
+    assert _events(orch, APPLIED)[0]["asks"] == 2
+
+
+def test_two_empty_draws_decline_by_name(tmp_path):
+    engine = _Engine(["", ""], finishes=["length", "length"])
+    orch = _orch(tmp_path, engine)
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None and len(engine.asks) == 2
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "reply" and ev["reason"] == "reply_truncated"
+    assert ev["asks"] == 2
+
+
+def test_a_failed_gate_restores_the_bytes_and_declines_with_the_replacement(tmp_path):
+    fixed = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tce, bogus);")
+    orch = _orch(tmp_path, _Engine([fixed]), verify=[False])
+    orch.verification = NS(verify_file=lambda *a, **k: NS(
+        passed=False, hard_failures=["f.c:30: error: 'bogus' undeclared"]))
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None
+    assert (tmp_path / PATH).read_text() == BUFFER
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "verify" and "bogus" in ev["replacement"]
+    assert _events(orch, APPLIED) == []
+
+
+def test_a_no_op_reply_is_never_a_landing(tmp_path):
+    same = _reply("const struct prop *p = resolve_prop(ref,\n\t\t\tce, object);")
+    orch = _orch(tmp_path, _Engine([same]))
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "splice" and ev["reason"] == "no_op_replacement"
+
+
+def test_a_prompt_that_cannot_fit_declines_before_any_call(tmp_path):
+    fixed = _reply("x = resolve_prop(a, b, c, d);")
+    engine = _Engine([fixed], window=700)
+    orch = _orch(tmp_path, engine)
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None and engine.asks == []
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "prompt" and ev["reason"] == "prompt_over_window"

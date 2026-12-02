@@ -1,0 +1,410 @@
+"""A call whose argument count a compiler diagnostic names, repaired surgically.
+
+php-history-0028: a three-way merge left ONE auto-merged call site
+(``reflection_property_get_effective_prop(ref, intern->ce, object)``,
+outside both conflict blocks) carrying the arity of the branch that was
+rebased away, while the upstream branch had changed the function to four
+parameters. The build said so exactly — ``too few arguments to function
+'...'; expected 4, have 3`` — and the one rung built for context-owned
+failures, the context merge, asks the model to re-type the whole windowed
+region (99 lines here) to change one of them. Measured: the model
+reproduced 90 of the 99 lines byte-exactly, kept the broken call, and
+reverted the weave inside the conflict region on the way.
+
+This rung asks for LESS: it derives the broken call from the diagnostic
+(the function name and the arity the compiler expects) and from the buffer
+(every call to that function with its argument count, its definition, one
+existing call with the expected count), and asks the model for ONLY the
+broken statement. The reply is spliced by line range and the same
+build gate judges; a declined rung leaves the buffer and the outcomes as
+they were. Nothing here decides whether the candidate is right.
+
+Derivation is sound on its inputs: the compiler names the function and
+the arity; the scanner finds the calls; the definition line and an
+arity-correct sibling come from the buffer. The candidate may be wrong —
+the gate decides.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+MECHANISM = "arity_repair"
+APPLIED = "arity_repair_applied"
+DECLINED = "arity_repair_declined"
+PROVENANCE = "model_arity_repair"
+_TRUNCATED = ("length", "max_tokens", "content_filter")
+
+# gcc/clang: too few|many arguments to function 'f'; expected N, have M
+# rustc:   takes N arguments but M arguments were supplied
+# (rustc's E0061 wording is also read by cross_unit._ARITY_ERROR_RE)
+_ARITY_DIAG_RE = re.compile(
+    r"(?:too (?:few|many) arguments to (?:function|macro)\s+"
+    r"['\"\u2018`]([A-Za-z_]\w*)['\"\u2019`]\s*;?\s*expected\s+(\d+)\s*,\s*"
+    r"(?:have|given)\s+(\d+))"
+    r"|(?:['\"\u2018`]([A-Za-z_]\w*)['\"\u2019`]\s+takes\s+(\d+)\s+"
+    r"arguments?\s+but\s+(\d+)\s+"
+    r"(?:arguments?\s+w(?:as|ere)\s+supplied|supplied))",
+    re.IGNORECASE,
+)
+
+
+def arity_diagnostic(failures: list) -> tuple[str, int, int, str] | None:
+    """``(function, expected, supplied, message)`` for the first failure that
+    names a call's argument count against a function's; None when none does."""
+    for f in failures or ():
+        msg = str(getattr(f, "message", f) or "")
+        m = _ARITY_DIAG_RE.search(msg)
+        if not m:
+            continue
+        if m.group(1) is not None:
+            name, exp, got = m.group(1), int(m.group(2)), int(m.group(3))
+        else:
+            name, exp, got = m.group(4), int(m.group(5)), int(m.group(6))
+        if exp != got:
+            return name, exp, got, msg
+    return None
+
+
+def _diag_line(message: str) -> int | None:
+    """The 1-based line a ``file:line:col: error:`` diagnostic points at."""
+    m = re.search(r":(\d+):\d+:\s*(?:fatal )?error:", message)
+    return int(m.group(1)) if m else None
+
+
+def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int, int]:
+    """``(first, last)`` 0-based inclusive line range of the statement that
+    contains the call opening on line ``start``: from the start of the
+    statement (the line, or the one after the previous ``;``/``}`` when the
+    call spans lines) through the line that closes the call's parentheses
+    and ends the statement."""
+    from capybase.cross_unit import _top_level_list_count
+    # locate the call's opening paren on `start`
+    line = lines[start]
+    depth_paren = 0
+    open_pos = None
+    for i, ch in enumerate(line):
+        if ch == "(":
+            open_pos = i
+            break
+    if open_pos is None:
+        return start, start
+    # walk forward counting parens from open_pos to find the closing line
+    depth = 0
+    last = start
+    for j in range(start, min(len(lines), start + limit)):
+        seg = lines[j][open_pos:] if j == start else lines[j]
+        depth += seg.count("(") - seg.count(")")
+        if depth <= 0:
+            last = j
+            break
+        last = j
+    # the statement may continue past the closing paren (a cast, `);`, `);`)
+    # walk to the first line that ends the statement
+    while last + 1 < min(len(lines), start + limit) and ";" not in lines[last]:
+        last += 1
+    return start, last
+
+
+def broken_call(buffer: str, name: str, expected: int, supplied: int,
+                diag_line: int | None) -> dict | None:
+    """The one call to ``name`` in ``buffer`` whose argument count is the
+    diagnostic's ``supplied``, with its statement's line range. None when
+    no call matches, or when several do and the diagnostic names none of
+    them (the rung never guesses which call the compiler meant)."""
+    from capybase.cross_unit import _scan_free_calls
+    lines = buffer.split("\n")
+    hits = [(n, a, ln) for n, a, ln in _scan_free_calls(buffer)
+            if n == name and a == supplied]
+    if not hits:
+        return None
+    if diag_line is not None:
+        near = [h for h in hits if abs(h[2] + 1 - diag_line) <= 3]
+        if near:
+            hits = near
+    if len(hits) > 1:
+        # one statement can hold the same call twice, or a macro invoke it:
+        # accept only when every hit sits inside one statement
+        extents = {_statement_extent(lines, h[2]) for h in hits}
+        if len(extents) != 1:
+            return None
+    _n, _a, ln = hits[0]
+    first, last = _statement_extent(lines, ln)
+    return {
+        "name": name, "expected": expected, "supplied": supplied,
+        "call_line": ln, "first": first, "last": last,
+        "statement": "\n".join(lines[first:last + 1]),
+    }
+
+
+def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
+    """The function's definition head in ``lines`` (the line through the
+    closing of its parameter list), with its 0-based first line."""
+    pat = re.compile(rf"^[ \t]*(?:static\s+|inline\s+|extern\s+|const\s+)*"
+                     rf"(?:[A-Za-z_][\w \t*]*?[\s*])?{re.escape(name)}[ \t]*\(")
+    for i, ln in enumerate(lines):
+        m = pat.match(ln)
+        if not m:
+            continue
+        if "=" in ln[:m.start()]:
+            continue
+        end = i
+        depth = 0
+        for j in range(i, min(len(lines), i + 8)):
+            end = j
+            depth += lines[j].count("(") - lines[j].count(")")
+            if depth <= 0:
+                break
+        return "\n".join(lines[i:end + 1]), i
+    return None
+
+
+def _sibling_call(lines: list[str], name: str, expected: int,
+                  skip: tuple[int, int]) -> tuple[str, int] | None:
+    """One existing call to ``name`` with ``expected`` arguments, outside
+    ``skip``, as a line block with its 0-based first line."""
+    from capybase.cross_unit import _scan_free_calls
+    definition = _definition_block(lines, name)
+    for n, a, ln in _scan_free_calls("\n".join(lines)):
+        if n != name or a != expected:
+            continue
+        if skip[0] <= ln <= skip[1]:
+            continue
+        # the definition's own head is `name(params)` too — not a call
+        if definition is not None and definition[1] == ln:
+            continue
+        end = ln
+        depth = 0
+        seg_start = lines[ln].find(name)
+        for j in range(ln, min(len(lines), ln + 6)):
+            seg = lines[j][seg_start:] if j == ln else lines[j]
+            depth += seg.count("(") - seg.count(")")
+            end = j
+            if depth <= 0:
+                break
+        while end + 1 < min(len(lines), ln + 8) and ";" not in lines[end]:
+            end += 1
+        return "\n".join(lines[ln:end + 1]), ln
+    return None
+
+
+def _fence(text: str, lang: str) -> str:
+    return f"```{lang}\n{text}\n```"
+
+
+def surgical_prompt(path: str, lang: str, lines: list[str], call: dict,
+                    definition: str | None, definition_line: int | None,
+                    sibling: str | None, sibling_line: int | None,
+                    message: str, context_k: int = 12) -> str:
+    """The ask: the diagnostic, the definition, one correct sibling call, the
+    broken statement in bounded context — and ONLY that statement back."""
+    first, last = call["first"], call["last"]
+    ctx = "\n".join(lines[max(0, first - context_k):min(len(lines), last + 1 + context_k)])
+    parts = [
+        f"In `{path}` a three-way merge left ONE call with the wrong number of "
+        "arguments. The build says:\n\n"
+        f"    {message}\n",
+    ]
+    if definition is not None:
+        parts.append(
+            f"The function's definition (line {definition_line + 1}):\n"
+            + _fence(definition, lang) + "\n")
+    if sibling is not None:
+        parts.append(
+            f"An existing call with the right number of arguments (line "
+            f"{sibling_line + 1}):\n" + _fence(sibling, lang) + "\n")
+    parts.append(
+        f"The broken call is the statement at line {first + 1}"
+        f"{'-' + str(last + 1) if last != first else ''}:\n"
+        + _fence(call["statement"], lang) + "\n")
+    parts.append(
+        f"The code around it (lines {max(0, first - context_k) + 1}-"
+        f"{min(len(lines), last + 1 + context_k)}):\n"
+        + _fence(ctx, lang) + "\n")
+    parts.append(
+        "Rewrite ONLY that statement so the call passes the arguments the "
+        "definition takes, using the variables in scope at that call site. "
+        "Keep the statement's type, assignment target and indentation "
+        "exactly; write the statement on as many lines as it needs. Do not "
+        "touch any other line.\n\n"
+        'Respond with ONLY a JSON object: {"replacement": "<the corrected statement>"}')
+    return "\n".join(parts)
+
+
+def parse_replacement(raw: str) -> str | None:
+    """The corrected statement from ``{"replacement": "..."}``; None when the
+    reply is not that shape, is empty, or carries conflict markers or an
+    elision placeholder (the model summarising instead of writing)."""
+    from capybase.adapters.parsers import parse_micro_json
+    try:
+        obj = parse_micro_json((raw or "").strip())
+    except Exception:  # noqa: BLE001 — an unparseable reply declines
+        return None
+    rep = (obj or {}).get("replacement") if isinstance(obj, dict) else None
+    if not isinstance(rep, str) or not rep.strip():
+        return None
+    if any(m in rep for m in ("<<<<<<<", "=======", ">>>>>>>")):
+        return None
+    if any(ln.strip() in ("...", "\u2026") for ln in rep.splitlines()):
+        return None
+    return rep
+
+
+def _indent_of(line: str) -> str:
+    return line[:len(line) - len(line.lstrip())]
+
+
+def _repair_lines(call: dict, replacement: str, lines: list[str]) -> list[str]:
+    """The statement's replacement lines, re-indented to the original
+    statement's first-line indentation (the reply is bare)."""
+    rep_lines = replacement.strip("\n").split("\n")
+    base = _indent_of(lines[call["first"]])
+    if rep_lines and not rep_lines[0][:1].isspace():
+        rep_lines[0] = base + rep_lines[0]
+    out = [ln.rstrip() for ln in rep_lines]
+    if not out[-1].rstrip().endswith(";"):
+        out[-1] = out[-1].rstrip() + ";"
+    return out
+
+
+def try_arity_repair(orch, path, language, original, units, accepted, buffer,
+                     file_validation, composed_ranges) -> tuple | None:
+    """The rung. ``([(unit, cand)], merged_buffer)`` when the corrected call
+    passes the whole-file gate, else None (journaled). Never raises."""
+    def _decline(stage, reason, **extra):
+        try:
+            orch.journal.emit(
+                DECLINED, {"path": path, "stage": stage, "reason": reason, **extra},
+                step_index=orch.step, path=path)
+        except Exception:  # noqa: BLE001 — the journal never breaks the rung
+            pass
+
+    try:
+        failures = list(
+            getattr(file_validation, "hard_failures", None) or [])
+        diag = arity_diagnostic(failures)
+        if diag is None:
+            _decline("entry", "no_arity_diagnostic")
+            return None
+        name, expected, supplied, message = diag
+        if not (buffer or "").strip():
+            _decline("entry", "no_buffer")
+            return None
+        # the diagnostic must point OUTSIDE every unit's composed range: a
+        # call inside a conflict region belongs to that unit's re-resolve
+        dline = _diag_line(message)
+        if dline is not None and composed_ranges and any(
+                s + 1 <= dline <= e + 1 for s, e, *_ in composed_ranges):
+            _decline("entry", "failure_inside_unit", line=dline)
+            return None
+        call = broken_call(buffer, name, expected, supplied, dline)
+        if call is None:
+            _decline("derive", "no_unique_broken_call",
+                     function=name, expected=expected, supplied=supplied)
+            return None
+        lines = buffer.split("\n")
+        definition = _definition_block(lines, name)
+        sibling = _sibling_call(lines, name, expected, (call["first"], call["last"]))
+        prompt = surgical_prompt(
+            path, language or "", lines, call,
+            definition[0] if definition else None,
+            definition[1] if definition else None,
+            sibling[0] if sibling else None,
+            sibling[1] if sibling else None,
+            message)
+        engine = orch.resolution_engine
+        cfg = getattr(engine, "config", None)
+        window = int(getattr(cfg, "context_window", 0) or 0) or 8192
+        from capybase.conflict_model import estimate_tokens
+        prompt_tok = estimate_tokens(prompt)
+        out_tok = 1024
+        if prompt_tok + out_tok > window - 256:
+            _decline("prompt", "prompt_over_window",
+                     prompt_tokens=prompt_tok, window=window)
+            return None
+        # The local endpoint bills hidden reasoning against the completion
+        # budget: the same prompt returns a full reply on one draw and
+        # nothing (finish_reason=length, zero content) on the next. One
+        # bounded re-ask; the gate judges whatever comes back.
+        replacement, finish, raw, asks = None, "", "", 0
+        for _attempt in (1, 2):
+            resp = engine.raw_complete(prompt, json_mode=True,
+                                       max_tokens=out_tok)
+            asks += 1
+            finish = str(getattr(resp, "finish_reason", "") or "").lower()
+            raw = resp.text if hasattr(resp, "text") else str(resp)
+            if finish not in _TRUNCATED:
+                replacement = parse_replacement(raw)
+                if replacement is not None:
+                    break
+        if replacement is None:
+            _decline("reply", "reply_truncated" if finish in _TRUNCATED
+                     else "unparseable_replacement",
+                     finish_reason=finish or None, reply_head=raw[:300],
+                     asks=asks)
+            return None
+        new_lines = _repair_lines(call, replacement, lines)
+        merged_lines = (lines[:call["first"]] + new_lines + lines[call["last"] + 1:])
+        merged = "\n".join(merged_lines)
+        if merged.strip() == (buffer or "").strip():
+            _decline("splice", "no_op_replacement")
+            return None
+        target = Path(str(orch.git.repo)) / path
+        try:
+            snapshot: bytes | None = target.read_bytes()
+        except OSError:
+            snapshot = None
+        try:
+            target.write_bytes(merged.encode("utf-8", "surrogateescape"))
+            try:
+                check = orch.verification.verify_file(
+                    path, language, original or "", [],
+                    repo_root=str(orch.git.repo), whole_text=merged)
+            except Exception as exc:  # noqa: BLE001 — a failed gate declines
+                check = SimpleNamespace(passed=False, hard_failures=[f"{type(exc).__name__}: {exc}"])
+            if not check.passed:
+                _decline(
+                    "verify", str(getattr(check, "hard_failures", [""])[0] or "verify failed")[:160],
+                    replacement="\n".join(new_lines)[:400])
+                return None
+        finally:
+            if snapshot is not None:
+                target.write_bytes(snapshot)
+        unit = units[0].model_copy(update={
+            "unit_id": f"{path}:arity_repair",
+            "unit_kind": "whole_file",
+            "marker_span": None,
+        })
+        cand = _candidate(unit, path, merged, new_lines)
+        try:
+            orch.journal.emit(
+                APPLIED,
+                {"path": path, "function": name, "expected": expected,
+                 "supplied": supplied, "line": call["first"] + 1,
+                 "replacement": "\n".join(new_lines)[:400],
+                 "bytes": len(merged), "asks": asks},
+                step_index=orch.step, path=path)
+        except Exception:  # noqa: BLE001
+            pass
+        return [(unit, cand)], merged
+    except Exception as exc:  # noqa: BLE001 — the rung never breaks escalation
+        _decline("error", f"{type(exc).__name__}: {exc}"[:160])
+        return None
+
+
+def _candidate(unit, path: str, merged: str, new_lines: list[str]):
+    from capybase.conflict_model import CandidateResolution
+    return CandidateResolution(
+        candidate_id=f"{path}:arity_repair",
+        unit_id=unit.unit_id,
+        model_name="arity_repair",
+        resolved_text=merged,
+        prompt_version="arity_repair_v1",
+        provenance=PROVENANCE,
+        self_reported_confidence=0.0,
+        explanation=(
+            "a compiler diagnostic named a call's argument count against its "
+            "function's; one model ask rewrote only that statement, "
+            "whole-file verified"),
+    )

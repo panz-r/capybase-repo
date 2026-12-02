@@ -98,6 +98,7 @@ ResolutionProvenance = Literal[
     "model_decomposed",
     "model_context_merge",
     "model_side_take_reopen",
+    "model_arity_repair",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
     "deterministic_source_cur_rep",
@@ -173,6 +174,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "model_decomposed",
     "model_context_merge",
     "model_side_take_reopen",
+    "model_arity_repair",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
     "deterministic_source_cur_rep",
@@ -272,6 +274,9 @@ PROVENANCE_LABELS: dict[str, str] = {
         "suite-failure re-open of a side-taken unit (one bounded model weave "
         "over the units whose text was one side verbatim, the failing tests "
         "named; whole-file verified, then the gate)"),
+    "model_arity_repair": (
+        "compiler-named argument-count repair (one bounded model ask rewriting "
+        "only the broken call statement; whole-file verified)"),
     "deterministic_delete_adjudicated": "S30-47 delete-vs-rewrite adjudication (the deletion stands)",
     "deterministic_replay_adjudicated": "S30-47 delete-vs-rewrite adjudication (the replayed rewrite stands, verify-gated)",
     "deterministic_source_cur_rep": "source portfolio (current + replayed)",
@@ -309,7 +314,8 @@ PROVENANCE_LABELS: dict[str, str] = {
 LLM_PROVENANCES: frozenset[str] = frozenset({
     "plain_llm", "history_augmented_llm", "model_merge_adjudicated",
     "model_decomposed",
-    "model_context_merge", "model_side_take_reopen", "micro_patch_repair",
+    "model_context_merge", "model_side_take_reopen",
+    "model_arity_repair", "micro_patch_repair",
     "llm_whole_file_region",
 })
 
