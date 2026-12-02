@@ -150,6 +150,57 @@ def _unit_base_text(u) -> str | None:
     return base_text
 
 
+def region_base_texts(
+    units: list,
+    base_text: str = "",
+    sides: dict | None = None,
+) -> list[str | None]:
+    """Hunk-scoped base text for each conflict unit in a region-merge prompt.
+
+    Marker-block units carry the whole stage-1 file on ``u.base.text`` for
+    context; reading it directly in ``_both_rewrite_model_merge`` stuffed the
+    entire base file into every region's prompt and triggered
+    ``prompt_over_window`` declines on large files even for tiny hunks
+    (php-history-0025: 75K tokens for an 8-line hunk).
+
+    Resolution order per unit:
+    1. ``_unit_base_text(u)`` — prefers ``marker_base_text``, then
+       ``structural_metadata['diff3_refined']['base']``, then ``u.base.text``
+       when already hunk-scoped.
+    2. Lazy ``merge_file_diff3(base_text, current, replayed)`` bound to ``u``
+       by unique content match on ``(ours, theirs)`` when stage blobs are
+       supplied and step 1 returned ``None``.
+    3. ``None`` when no hunk-scoped base can be derived (caller omits the BASE
+       section and skips base-echo matching rather than feeding a whole file).
+    """
+    resolved: list[str | None] = [_unit_base_text(u) for u in units]
+    if all(b is not None for b in resolved):
+        return resolved
+    cur_stage = (sides or {}).get("current") or ""
+    rep_stage = (sides or {}).get("replayed") or ""
+    if not (base_text and cur_stage and rep_stage):
+        return resolved
+    try:
+        from capybase.adapters.git_diff3 import merge_file_diff3
+        d3_blocks = merge_file_diff3(base_text, cur_stage, rep_stage) or []
+    except Exception:  # noqa: BLE001 — fail-open to None (omit BASE)
+        return resolved
+    if not d3_blocks:
+        return resolved
+    for i, u in enumerate(units):
+        if resolved[i] is not None:
+            continue
+        cur_k = (getattr(getattr(u, "current", None), "text", None) or "").strip()
+        rep_k = (getattr(getattr(u, "replayed", None), "text", None) or "").strip()
+        matches = [
+            blk.base for blk in d3_blocks
+            if blk.ours.strip() == cur_k and blk.theirs.strip() == rep_k
+        ]
+        if len(matches) == 1:
+            resolved[i] = matches[0]
+    return resolved
+
+
 def _side_keep_ratios(buffer: str, accepted) -> tuple[float, float] | None:
     """(current_keep, replayed_keep): of the words each side ADDED to
     its unit's base, the share the buffer carries. None when a side
