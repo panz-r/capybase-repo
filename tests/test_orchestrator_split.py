@@ -63,7 +63,35 @@ SPLIT_MODULES = {
     "interactive": ["_default_stdin_reader", "_toml_dump_config"],
     "continue_stash": ["stash_dirty_for_continue",
                        "return_after_continue"],
+    # a mixin, not a re-import surface: its members are methods the
+    # orchestrator inherits (the stage-5 law); listed so the acyclicity
+    # and size pins cover it
+    "empty_side": [],
 }
+
+
+def test_empty_side_family_is_a_mixin_the_orchestrator_inherits():
+    """The empty-side rule and its decision fork moved verbatim out of
+    orchestrator.py as self-bound methods: they stay on Orchestrator
+    through inheritance (instance overrides and getsource keep working),
+    the stage read still resolves through orchestrator's globals (the
+    one patch seam the family crosses), and no bare call of the seam
+    name remains on the module side."""
+    import inspect
+    import re
+    from capybase.empty_side import EmptySideMixin
+    assert O.Orchestrator.__mro__[5] is EmptySideMixin  # after the stage-5 mixins
+    for name in ("_empty_side_stage_sides", "_try_empty_side_fragment",
+                 "_empty_side_decision_fork", "_dr_union",
+                 "_accept_empty_side_winner", "_subject_note"):
+        assert name in EmptySideMixin.__dict__
+        assert getattr(O.Orchestrator, name) is getattr(EmptySideMixin, name)
+        assert "def " + name.split(".")[0] in inspect.getsource(
+            getattr(O.Orchestrator, name))
+    assert O.Orchestrator._FORK_HONOR is EmptySideMixin._FORK_HONOR
+    text = (REPO / "src/capybase/empty_side.py").read_text()
+    assert not re.search(r"(?<![.\w])_true_stage_sides\(", text)
+    assert "_orch_mod._true_stage_sides(" in text
 
 
 def test_reexport_identity():

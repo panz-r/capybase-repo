@@ -245,14 +245,19 @@ def test_rr56_02_rf957_accept_records_ride_the_returned_outcome():
     accepts. Structural pin (the RR54-01 AST idiom): within each
     mechanism's accept block, the accept record's first argument is the
     NAME `outcome`, never a fresh UnitOutcome."""
-    tree = ast.parse((_SRC / "orchestrator.py").read_text())
+    # the empty-side rule's accept moved to its own module (a mixin);
+    # the pin walks both files so that record stays under it
+    nodes = [node
+             for name in ("orchestrator.py", "empty_side.py")
+             for node in ast.walk(ast.parse((_SRC / name).read_text()))]
     # the mechanisms whose ACCEPT records must pass `outcome`
     mechs = ["empty_side", "docs_union", "list_union",
              "generated_file_side", "structural", "source_portfolio",
              "sbcr", "test_gated_side", "ordered_splice", "block_capture",
              "step_shape_reuse", "step_pattern_reuse",
              "f1_noprogress_rescue", "model_typed_plan"]
-    for node in ast.walk(tree):
+    seen = set()
+    for node in nodes:
         if not (isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "_record_resolution_attempt"):
@@ -269,12 +274,14 @@ def test_rr56_02_rf957_accept_records_ride_the_returned_outcome():
                 decision = kw.value.value
         if decision != "accept":
             continue
+        seen.add(mech)
         arg = node.args[0] if node.args else None
         # every accept record passes the returned `outcome` NAME — a
         # fresh UnitOutcome(...) call here is the RR56-02 disease
         assert isinstance(arg, ast.Name) and arg.id == "outcome", (
             f"{mech}: accept record does not ride the returned outcome "
             f"(got {ast.dump(arg)[:80]})")
+    assert "empty_side" in seen
 
 
 # ---------------------------------------------------------------------------
@@ -330,8 +337,9 @@ def test_rr56_0709_margin_guards_at_the_fork_wires():
     assert "boundary_margin_ok" in window
     assert "probability_margin_declined" in window
     # the empty side fork (the report's _try_empty_side_fork — the
-    # seat lives inside _try_empty_side_fragment): anchor on the
-    # fork's honor arm and look BACK to its ask
+    # seat lives inside _try_empty_side_fragment, now in the empty_side
+    # mixin module): anchor on the fork's honor arm and look BACK to its ask
+    src = (_SRC / "empty_side.py").read_text()
     j = src.index("def _try_empty_side_fragment")
     j2 = src.index('"outcome": "honor"', j)    # the fork's honor arm
     j3 = src.rindex("unit_key=unit.unit_id", j, j2)
