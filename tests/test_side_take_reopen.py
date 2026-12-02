@@ -543,6 +543,61 @@ def test_flip_error_omitted_when_flip_compiled_cleanly_and_failed_only_at_gate(t
     assert "Taking the other side verbatim failed verification/build:" not in prompt
 
 
+def test_model_weave_verify_failure_retries_once_with_compiler_error_and_lands(tmp_path):
+    u = _unit()
+    bad_weave = "def a():\n    return old_flag + 3\n"
+    good_weave = "def a():\n    return 3\n"
+    replies = [f"```python\n{bad_weave}```", f"```python\n{good_weave}```"]
+
+    class _SeqEngine(_Engine):
+        def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+            self.asks.append((prompt, max_tokens))
+            return LLMResponse(text=replies.pop(0), finish_reason="stop")
+
+    engine = _SeqEngine()
+    orch = _FakeOrch(tmp_path, verify=[False, False, True], gate=[True],
+                     engine=engine)
+    err_seq = ["'old_flag' undeclared", "'old_flag' undeclared"]
+    orig_v = orch.verification.verify_file
+
+    def _v(path, language, original, spans, **kw):
+        res = orig_v(path, language, original, spans, **kw)
+        if not res.passed:
+            return NS(passed=False, hard_failures=[err_seq.pop(0)])
+        return res
+
+    orch.verification = NS(verify_file=_v)
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    assert len(engine.asks) == 2
+    retry_prompt = engine.asks[1][0]
+    assert "return old_flag + 3" in retry_prompt
+    assert "'old_flag' undeclared" in retry_prompt
+    assert (tmp_path / PATH).read_text() == _spliced(good_weave)
+
+
+def test_model_weave_verify_decline_journals_reply_head_and_evidence_flags(tmp_path):
+    u = _unit()
+    replies = ["```python\ndef a():\n    return bad1\n```",
+               "```python\ndef a():\n    return bad2\n```"]
+
+    class _SeqEngine(_Engine):
+        def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+            self.asks.append((prompt, max_tokens))
+            return LLMResponse(text=replies.pop(0), finish_reason="stop")
+
+    engine = _SeqEngine()
+    orch = _FakeOrch(tmp_path, verify=[False, False, False], engine=engine)
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is False
+    decl = [e for e in _events(orch, DECLINED) if e["candidate"] == "model_weave"]
+    assert len(decl) == 1
+    ev = decl[0]
+    assert ev["stage"] == "verify"
+    assert ev["retried"] is True
+    assert ev["had_flip_error"] is True
+    assert ev["has_base"] is False
+    assert "return bad2" in ev["reply_head"]
+
+
 def _show(repo: Path, spec: str) -> str:
     from tests.conftest import git
     return git(repo, "show", spec).stdout

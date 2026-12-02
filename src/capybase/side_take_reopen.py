@@ -392,10 +392,58 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
         if _land(orch, result, path, target, buffer, here, weaves,
                  "model_weave", val, _decline):
             return True
-    else:
-        _decline("model_weave", "verify",
-                 str((getattr(val, "hard_failures", None) or [""])[0])[:160]
-                 or "verify failed")
+        _restore()
+        return False
+
+    # One bounded compiler-feedback retry when the first weave parsed cleanly
+    # but failed whole-file verification (e.g. an undeclared identifier carried
+    # over from the other arm).
+    retried = False
+    hard1 = getattr(val, "hard_failures", None) or []
+    err1 = "\n".join(
+        getattr(f, "message", None) or str(f) for f in hard1[:4]
+    )[:600]
+    retry_prompt = (
+        f"{prompt}\n\n"
+        f"Your previous merged output:\n{raw.strip()}\n\n"
+        f"Failed verification/build with:\n```\n{err1 or 'verify failed'}\n```\n"
+        f"Fix the error (remove or adapt any undeclared or incompatible "
+        f"identifier) and output ONLY the corrected {len(taken_arms)} fenced "
+        f"```{language or ''} block(s).")
+    retry_tok = estimate_tokens(retry_prompt)
+    if retry_tok + out_tok <= window - 256:
+        try:
+            resp2 = engine.raw_complete(
+                retry_prompt, json_mode=False,
+                max_tokens=max(256, min(window - retry_tok, max(out_tok, model_max))))
+            finish2 = str(getattr(resp2, "finish_reason", "") or "").lower()
+            raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
+        except Exception:  # noqa: BLE001 — fall through to decline with attempt 1
+            finish2, raw2 = "", ""
+        if raw2 and finish2 not in _TRUNCATED:
+            blocks2, _why2 = parse_weave(raw2, taken_arms)
+            if blocks2 is not None and blocks2 != blocks:
+                retried = True
+                weaves2 = {unit.unit_id: body + "\n"
+                           for (_ou, unit, _c, _s), body in zip(here, blocks2)}
+                spans2 = file_spans(accepted, weaves2)
+                buffer2 = splice_all_resolutions(original, spans2)
+                val2 = _verify(spans2, buffer2)
+                if val2.passed:
+                    if _land(orch, result, path, target, buffer2, here, weaves2,
+                             "model_weave", val2, _decline):
+                        return True
+                    _restore()
+                    return False
+                val, raw = val2, raw2
+
+    _decline("model_weave", "verify",
+             str((getattr(val, "hard_failures", None) or [""])[0])[:160]
+             or "verify failed",
+             reply_head=raw[:300],
+             has_base=any(bool(b) for b in bases),
+             had_flip_error=bool(flip_error.strip()),
+             retried=retried)
     _restore()
     return False
 
