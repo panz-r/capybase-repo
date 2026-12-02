@@ -194,7 +194,21 @@ def reconcile_whole_file_outcomes(result, accepted_by_path: dict) -> int:
         if not all(
                 getattr(u, "unit_kind", "") == "whole_file"
                 for u, _c in pairs):
-            continue  # per-unit resolutions — outcomes are already accurate
+            # Sync per-unit Phase-2 replacements (e.g. marker-scoped side-pick
+            # or deterministic repair rungs) into existing non-superseded
+            # outcomes so downstream rungs such as side_take_reopen and
+            # provenance accounting see the shipped candidate.
+            by_uid = {u.unit_id: c for u, c in pairs}
+            for o in result.outcomes:
+                if o.unit.path != path or getattr(o, "superseded", False):
+                    continue
+                new_c = by_uid.get(o.unit.unit_id)
+                if new_c is not None and (
+                        o.accepted is None
+                        or o.accepted.candidate_id != new_c.candidate_id
+                        or o.accepted.resolved_text != new_c.resolved_text):
+                    o.accepted = new_c
+            continue
         pair_ids = {c.candidate_id for _u, c in pairs}
         for o in result.outcomes:
             if o.unit.path == path and not getattr(o, "superseded", False):

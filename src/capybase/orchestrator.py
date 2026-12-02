@@ -19626,8 +19626,9 @@ attach_brief_advisory(
                     except Exception:  # noqa: BLE001
                         pass
             _sp_guard = self._side_pick_churn_ok(path)
+            _sp_skip_for_depth = _depth_owned and not deterministic_only
             if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
-                    and _sp_owner is None):
+                    and not _sp_skip_for_depth and _sp_owner is None):
                 _tried.add(f"sidepick:{_sig}")
                 self.journal.emit(
                     "side_pick_declined",
@@ -19635,7 +19636,7 @@ attach_brief_advisory(
                      "reason": "no_owning_unit"},
                     step_index=self.step, path=path)
             if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
-                    and _sp_owner is not None):
+                    and not _sp_skip_for_depth and _sp_owner is not None):
                 _tried.add(f"sidepick:{_sig}")
                 try:
                     # the pick changes the OWNER's resolution only; every
@@ -19668,6 +19669,41 @@ attach_brief_advisory(
                         self._journal_validation(
                             _sp_cands[0][0], _sp_cands[0][1], _sp_val)
                         if _sp_val.passed:
+                            _sp_acc = {ou.unit_id: c.resolved_text
+                                       for ou, c in (accepted or [])}
+                            self.journal.emit(
+                                "side_pick_applied",
+                                {"side": _sp_side, "path": path,
+                                 "sig": _sig[:60], "hoisted": True,
+                                 "owner_unit": _sp_owner_unit.unit_id,
+                                 "units_total": len(_sp_list),
+                                 "units_overwritten": [
+                                     u.unit_id for u, c in _sp_list
+                                     if (c.resolved_text or "")
+                                     != (_sp_acc.get(u.unit_id) or "")][:8]},
+                                step_index=self.step, path=path)
+                            if _sp_owner_unit.marker_span is not None:
+                                _sp_picked = _sp_cands[0][1].model_copy(
+                                    update={
+                                        "candidate_id": (
+                                            _sp_cands[0][1].candidate_id
+                                            + f":sidepick-{_sp_side}"),
+                                        "prompt_version":
+                                            "deterministic_side_pick",
+                                        "provenance": (
+                                            f"deterministic_source_"
+                                            f"{_sp_side}_only"),
+                                        "self_reported_confidence": 0.7,
+                                        "explanation": (
+                                            f"F4 side-pick: merged splice "
+                                            f"failed the gate; the {_sp_side} "
+                                            f"splice verifies"),
+                                    })
+                                return [
+                                    (u, _sp_picked
+                                     if u.unit_id == _sp_owner_unit.unit_id
+                                     else c)
+                                    for u, c in _sp_list]
                             # s27-66: a whole_file unit's resolved_text IS the
                             # file — carry the FULL verified splice, not the
                             # side's block fragment (sqlite-0016 wrote a
@@ -19690,19 +19726,6 @@ attach_brief_advisory(
                                         f"failed the gate; the {_sp_side} "
                                         f"splice verifies"),
                                 })
-                            _sp_acc = {ou.unit_id: c.resolved_text
-                                       for ou, c in (accepted or [])}
-                            self.journal.emit(
-                                "side_pick_applied",
-                                {"side": _sp_side, "path": path,
-                                 "sig": _sig[:60], "hoisted": True,
-                                 "owner_unit": _sp_owner_unit.unit_id,
-                                 "units_total": len(_sp_list),
-                                 "units_overwritten": [
-                                     u.unit_id for u, c in _sp_list
-                                     if (c.resolved_text or "")
-                                     != (_sp_acc.get(u.unit_id) or "")][:8]},
-                                step_index=self.step, path=path)
                             return [(_sp_unit, _sp_cand)]
                 except Exception as _rung_exc:  # noqa: BLE001 — side-pick is best-effort
                     # S27-extend-21: journal the error — a silently swallowed
@@ -20010,7 +20033,7 @@ attach_brief_advisory(
             # S27-extend-21: the same churn guard as the hoisted site —
             # no side-landing on two-sided conflicts (content loss).
             if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
-                    and _sp_owner is None):
+                    and not _sp_skip_for_depth and _sp_owner is None):
                 _tried.add(f"sidepick:{_sig}")
                 self.journal.emit(
                     "side_pick_declined",
@@ -20018,7 +20041,7 @@ attach_brief_advisory(
                      "reason": "no_owning_unit"},
                     step_index=self.step, path=path)
             if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
-                    and _sp_owner is not None):
+                    and not _sp_skip_for_depth and _sp_owner is not None):
                 _tried.add(f"sidepick:{_sig}")
                 try:
                     _sp_sides, _ = self._micro_stage_sides(path)
@@ -20049,6 +20072,35 @@ attach_brief_advisory(
                         self._journal_validation(
                             _sp_cands[0][0], _sp_cands[0][1], _sp_val)
                         if _sp_val.passed:
+                            self.journal.emit(
+                                "side_pick_applied",
+                                {"side": _sp_side, "path": path,
+                                 "sig": _sig[:60],
+                                 "owner_unit": _sp_owner_unit.unit_id,
+                                 "units_total": len(_sp_list)},
+                                step_index=self.step, path=path)
+                            if _sp_owner_unit.marker_span is not None:
+                                _sp_picked = _sp_cands[0][1].model_copy(
+                                    update={
+                                        "candidate_id": (
+                                            _sp_cands[0][1].candidate_id
+                                            + f":sidepick-{_sp_side}"),
+                                        "prompt_version":
+                                            "deterministic_side_pick",
+                                        "provenance": (
+                                            f"deterministic_source_"
+                                            f"{_sp_side}_only"),
+                                        "self_reported_confidence": 0.7,
+                                        "explanation": (
+                                            f"F4 side-pick: merged splice "
+                                            f"failed the gate; the {_sp_side} "
+                                            f"splice verifies"),
+                                    })
+                                return [
+                                    (u, _sp_picked
+                                     if u.unit_id == _sp_owner_unit.unit_id
+                                     else c)
+                                    for u, c in _sp_list]
                             # s27-66: carry the FULL verified splice (see the
                             # sibling site) — the block fragment must not ride
                             # a whole_file unit.
@@ -20071,13 +20123,6 @@ attach_brief_advisory(
                                         f"failed the gate; the {_sp_side} "
                                         f"splice verifies"),
                                 })
-                            self.journal.emit(
-                                "side_pick_applied",
-                                {"side": _sp_side, "path": path,
-                                 "sig": _sig[:60],
-                                 "owner_unit": _sp_owner_unit.unit_id,
-                                 "units_total": len(_sp_list)},
-                                step_index=self.step, path=path)
                             return [(_sp_unit, _sp_cand)]
                 except Exception as _rung_exc:  # noqa: BLE001 — side-pick is best-effort
                     try:

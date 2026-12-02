@@ -81,6 +81,11 @@ def _events(orch, name):
 
 
 def test_the_pick_takes_the_owner_side_and_keeps_the_other_units(tmp_path):
+    from capybase.marker_sides import _resolved_buffer
+    from capybase.side_take_reopen import side_taken_units
+    from capybase.unit_outcomes import StepResult, UnitOutcome
+    from capybase.whole_file_outcomes import reconcile_whole_file_outcomes
+
     u0, u1 = _unit(0, SPAN0), _unit(1, SPAN1)
     accepted = [(u0, _weave(u0)), (u1, _weave(u1))]
     # composed: a / 0-weave / b / 1-weave / c — the failure sits on unit 1
@@ -89,8 +94,20 @@ def test_the_pick_takes_the_owner_side_and_keeps_the_other_units(tmp_path):
     got = orch._whole_file_repair(
         PATH, accepted, ORIGINAL, [_failure(4)], deterministic_only=True)
     assert got is not None
-    (wf_unit, cand), = got
-    assert cand.resolved_text == want and cand.prompt_version == "deterministic_side_pick"
+    assert _resolved_buffer(ORIGINAL, got) == want
+    # marker-unit identity stays intact: unit 0 keeps its weave, unit 1 carries
+    # the picked side text and marker_span so side_take_reopen can see the take
+    assert len(got) == 2
+    assert got[0][0].marker_span == SPAN0 and got[0][1].resolved_text == "0-weave\n"
+    assert got[1][0].marker_span == SPAN1 and got[1][1].resolved_text == "W1-cur\n"
+    assert got[1][1].prompt_version == "deterministic_side_pick"
+    assert got[1][1].provenance == "deterministic_source_current_only"
+    res = StepResult(step_index=1, outcomes=[
+        UnitOutcome(unit=u, accepted=c) for u, c in accepted])
+    reconcile_whole_file_outcomes(res, {PATH: got})
+    taken = side_taken_units(res.outcomes)
+    assert [(u.unit_id, side) for _o, u, _c, side in taken] == [
+        ("src/f.c:1:1", "current")]
     ev, = _events(orch, "side_pick_applied")
     assert ev["owner_unit"] == "src/f.c:1:1" and ev["side"] == "current"
     assert ev["units_total"] == 2 and ev["units_overwritten"] == ["src/f.c:1:1"]

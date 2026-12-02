@@ -153,3 +153,42 @@ def test_a_region_that_agrees_with_its_arms_stays_context_owned(tmp_path):
                 if e.get("fault_attribution") == "brace_depth_disagreement"]
     ev, = _events(orch, "context_failure_detected")
     assert ev["path"] == PATH
+
+
+def test_depth_owned_imbalance_skips_pre_model_side_pick_so_model_sees_feedback(tmp_path):
+    """php-history-0037: when brace_depth_disagreement owns the failure during
+    a model-allowed repair round, pre-model side-pick must NOT preempt
+    _resolve_unit — the model must receive depth_feedback first."""
+    from types import SimpleNamespace
+    from capybase.conflict_model import VerificationResult
+    from capybase.unit_outcomes import UnitOutcome
+
+    u = _unit()
+    failure = VerificationFailure(
+        validator="syntax", severity="error",
+        message=("splice coherence: unbalanced braces at line 5 (extra "
+                 "closing brace — depth went negative (remove a stray '}' "
+                 "near line 5))"),
+        detail={"brace_imbalance_line": 5})
+    orch = _orch(tmp_path)
+    # Even if verify_file would accept current's side, side-pick must not steal
+    # the turn from the model re-resolve when _depth_owned is True.
+    orch.verification = SimpleNamespace(
+        verify_file=lambda *a, **kw: VerificationResult(
+            candidate_id="sp", unit_id=u.unit_id, passed=True, hard_failures=[]))
+    seen_failures: list[str] = []
+    repaired_cand = _cand(u, "\tif (a && b) {\n\t\tif (c) {\n\t\t\tx = 3;\n")
+
+    def fake_resolve(unit, seed_failures=None, **kw):
+        seen_failures.extend(
+            getattr(f, "message", "") or str(f) for f in (seed_failures or ()))
+        return UnitOutcome(unit=unit, accepted=repaired_cand)
+
+    orch._resolve_unit = fake_resolve
+    got = orch._whole_file_repair(
+        PATH, [(u, _cand(u, WEAVE))], ORIGINAL, [failure],
+        deterministic_only=False)
+    assert _events(orch, "side_pick_applied") == []
+    assert any("net brace depth is +0" in m and "keep the region's net depth at +2" in m
+               for m in seen_failures)
+    assert got is not None and got[0][1].resolved_text == repaired_cand.resolved_text
