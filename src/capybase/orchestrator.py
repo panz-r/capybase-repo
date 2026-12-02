@@ -17812,9 +17812,40 @@ attach_brief_advisory(
                     failures, [u for u, _ in accepted], _composed_ranges)
         except Exception:  # noqa: BLE001 — bad spans keep legacy attribution
             _composed_ranges = None
+        # php-history-0037: both arms leave the block at the same net brace
+        # depth (they open braces the lines AFTER the block close); the
+        # model's region was self-contained, those lines over-closed, and
+        # the coherence failure's line fell outside the unit — read as
+        # context-owned although the region caused it. A region whose net
+        # depth differs from its arms' agreed depth owns the imbalance:
+        # attribute it, hand the unit the depths, and leave the
+        # context-owned latch alone (brace_depth.py states the fact).
+        _depth_owned = False
+        if any("unbalanced braces" in (getattr(f, "message", "") or "")
+               for f in failures):
+            from capybase.brace_depth import (
+                depth_disagreements, depth_feedback)
+            _dd = (depth_disagreements(accepted, accepted[0][0].language)
+                   if accepted else [])
+            if _dd and not any(i == fault_idx for i, _a, _g in _dd):
+                fault_idx, _d_arms, _d_got = _dd[0]
+                _depth_owned = True
+                failures = list(failures) + [VerificationFailure(
+                    validator="syntax", severity="error",
+                    message=depth_feedback(_d_arms, _d_got),
+                    detail={"brace_depth_region": _d_got,
+                            "brace_depth_arms": _d_arms})]
+                self.journal.emit(
+                    "candidate_validated",
+                    {"fault_attribution": "brace_depth_disagreement",
+                     "attributed_unit_index": fault_idx,
+                     "units_at_fault": [i for i, _a, _g in _dd][:6],
+                     "arms_net_depth": _d_arms,
+                     "region_net_depth": _d_got},
+                    step_index=self.step, path=path)
         _context_owned = False
         _oos_lines: list[int] = []
-        if _composed_ranges:
+        if _composed_ranges and not _depth_owned:
             _context_owned, _oos_lines = _failure_lines_out_of_span(
                 failures, _composed_ranges)
             if _context_owned:
