@@ -12180,6 +12180,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 )
         return out if fixed else None
 
+    def _cm_decline(self, path: str, reason: str, **extra) -> None:
+        """One context-merge decline: the seat's event, its reason,
+        and whatever evidence the decline carries."""
+        self.journal.emit(
+            "context_merge_declined",
+            {"path": path, "reason": reason, **extra},
+            step_index=self.step, path=path)
+
     def _try_context_merge(
         self, path, language, original, units, accepted, buffer,
         file_validation, wall_deadline=None,
@@ -12220,10 +12228,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         if wall_deadline is not None:
             import time as _cm_time
             if self._wall_active_now() >= wall_deadline:
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path, "reason": "wall deadline exhausted"},
-                    step_index=self.step, path=path)
+                self._cm_decline(path, "wall deadline exhausted")
                 return None
         self.journal.emit(
             "pipeline_mechanism",
@@ -12235,10 +12240,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             sides, base_text = self._micro_stage_sides(path)
             if not sides or not (sides.get("current", "").strip()
                                  and sides.get("replayed", "").strip()):
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path, "reason": "sides unavailable"},
-                    step_index=self.step, path=path)
+                self._cm_decline(path, "sides unavailable")
                 return None
             failures = (
                 file_validation.hard_failures
@@ -12272,12 +12274,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 path, language, original or "", buffer or "",
                 failures, composed_ranges=_ranges, budget=_budget)
             if _fit is None:
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path,
-                     "reason": "prompt_exceeds_context_budget",
-                     "budget_tokens": _budget},
-                    step_index=self.step, path=path)
+                self._cm_decline(
+                    path, "prompt_exceeds_context_budget",
+                    budget_tokens=_budget)
                 return None
             # RR-F-03: the winning k rides with the prompt — the model
             # answers region ids numbered at THIS k, and the splice below
@@ -12325,14 +12324,9 @@ attach_brief_advisory(prompt, _brief, _budget)
             # the orchestrator owns the flow, the builder the contract.
             by_id = self.merge_context_builder.parse_replacements(merged)
             if by_id is None:
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path,
-                     "reason": "empty, unparseable, or marker-bearing "
-                               "response",
-                     "reply_head": merged[:600],
-                     "reply_chars": len(merged)},
-                    step_index=self.step, path=path)
+                self._cm_decline(
+                    path, "empty, unparseable, or marker-bearing response",
+                    reply_head=merged[:600], reply_chars=len(merged))
                 return None
             fl = []
             for f in (failures or [])[:10]:
@@ -12370,26 +12364,16 @@ attach_brief_advisory(prompt, _brief, _budget)
                     by_id = {i: t for i, t in by_id.items()
                              if i in _valid_ids}
                 else:
-                    self.journal.emit(
-                        "context_merge_declined",
-                        {"path": path,
-                         "reason": "malformed region ids",
-                         "ids": sorted(set(by_id))[:6],
-                         "regions_total": len(_regions_idx),
-                         # the declined reply, bounded: this seat left no
-                         # trace of what the model answered
-                         "reply_head": merged[:600],
-                         "reply_chars": len(merged)},
-                        step_index=self.step, path=path)
+                    self._cm_decline(
+                        path, "malformed region ids",
+                        ids=sorted(set(by_id))[:6],
+                        regions_total=len(_regions_idx),
+                        reply_head=merged[:600], reply_chars=len(merged))
                     return None
             merged = self.merge_context_builder.apply_replacements(
                 buffer or "", _regions_idx, by_id)
             if merged is None:
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path,
-                     "reason": "empty spliced merge"},
-                    step_index=self.step, path=path)
+                self._cm_decline(path, "empty spliced merge")
                 return None
             # RR-N-03: a NO-OP merge is never a landing. The floored
             # seam passes the gutted takeover buffer here as the merge
@@ -12401,12 +12385,9 @@ attach_brief_advisory(prompt, _brief, _budget)
             # scaffold floor's refusal with a model call that changed
             # nothing.
             if merged.strip() == (buffer or "").strip():
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path,
-                     "reason": "no-op merge — the model returned the "
-                               "buffer unchanged"},
-                    step_index=self.step, path=path)
+                self._cm_decline(
+                    path, "no-op merge — the model returned the buffer "
+                          "unchanged")
                 return None
             check = self.verification.verify_file(
                 path, language,
@@ -12420,16 +12401,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                 _repl_head = "\n".join(
                     f"--- region {i} ---\n{by_id[i][:1200]}"
                     for i in sorted(by_id))[:2400]
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path, "reason": "build failed",
-                     "hard_failures": [
-                         str(f.message)[:120]
-                         for f in check.hard_failures[:3]],
-                     "regions_total": len(_regions_idx),
-                     "regions_returned": sorted(by_id)[:6],
-                     "replacements_head": _repl_head},
-                    step_index=self.step, path=path)
+                self._cm_decline(
+                    path, "build failed",
+                    hard_failures=[str(f.message)[:120]
+                                   for f in check.hard_failures[:3]],
+                    regions_total=len(_regions_idx),
+                    regions_returned=sorted(by_id)[:6],
+                    replacements_head=_repl_head)
                 return None
             unit = units[0].model_copy(update={
                 "unit_id": f"{path}:context_merge",
@@ -12458,10 +12436,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             )
             return [(unit, cand)], merged
         except Exception as exc:  # noqa: BLE001 — the leg never breaks escalation
-            self.journal.emit(
-                "context_merge_declined",
-                {"path": path, "reason": f"error: {exc}"[:160]},
-                step_index=self.step, path=path)
+            self._cm_decline(path, f"error: {exc}"[:160])
             return None
 
     def _post_stop_spend_gate(self, path: str) -> tuple[bool, dict]:

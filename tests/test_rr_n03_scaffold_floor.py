@@ -61,8 +61,9 @@ class _FakeOrch:
         self._scaffold_floor_trips = None
 
 
-# the unbound-method driving convention
-for _name in ("_try_context_merge", "_write_and_stage"):
+# the unbound-method driving convention (_cm_decline is the context
+# merge's one decline seat, called from _try_context_merge)
+for _name in ("_try_context_merge", "_write_and_stage", "_cm_decline"):
     setattr(_FakeOrch, _name, Orchestrator.__dict__[_name])
 
 
