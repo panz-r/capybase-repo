@@ -336,6 +336,30 @@ def test_classifier_marks_infra_lines_environmental():
     assert merge3 and env3 == 0
 
 
+def test_classifier_keeps_a_plain_tag_hard_error_in_the_conflict_file():
+    """php-history-0037: the conflict file's own wrong-pointer-type error
+    carried gcc's plain ``[-Wincompatible-pointer-types]`` tag. The phase-2
+    seat classified it environmental (a "-Werror promotion"), broke with
+    accept, and committed a tree the build rejects. The promotion is read
+    from the build's own compile line: with no -Werror there, the line is
+    merge-relevant; with one, it is environmental."""
+    from capybase.orchestrator import _classify_build_error_lines
+    ln = ("ext/standard/user_filters.c:191:51: error: passing argument 3 of "
+          "'userfilter_assign_stream' from incompatible pointer type "
+          "[-Wincompatible-pointer-types]")
+    build = ("cc -DZEND_SIGNALS -c ext/standard/user_filters.c -o "
+             "ext/standard/user_filters.lo\n" + ln + "\n"
+             "make: *** [Makefile:1982: ext/standard/user_filters.lo] Error 1\n")
+    merge, env = _classify_build_error_lines([ln], "ext/standard/user_filters.c", build)
+    assert merge == [ln] and env == 0
+    strict = build.replace("-DZEND_SIGNALS", "-DZEND_SIGNALS -Werror")
+    merge2, env2 = _classify_build_error_lines([ln], "ext/standard/user_filters.c", strict)
+    assert merge2 == [] and env2 == 1
+    # no output handed over: nothing assumed — the line stays merge-relevant
+    merge3, env3 = _classify_build_error_lines([ln], "ext/standard/user_filters.c")
+    assert merge3 == [ln] and env3 == 0
+
+
 def test_phase2_error_line_filter_admits_infra_lines():
     """The S30-10b companion fix: phase-2's error-line pre-filter keyed
     on '.c' substrings, which DROPPED the pathless libtool line — the

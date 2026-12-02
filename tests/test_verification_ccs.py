@@ -697,6 +697,66 @@ def test_is_cc_werror_warning_plain_warning():
     )
 
 
+def test_is_cc_werror_warning_plain_tag_is_a_hard_error_without_werror():
+    """php-history-0037 (fails pre-fix): gcc 14+ makes several warnings hard
+    errors by DEFAULT and tags them with the option's plain name —
+    ``error: … [-Wincompatible-pointer-types]`` — in the exact shape a
+    -Werror promotion wears. The old classifier read the plain tag as a
+    promotion from a category list alone; a wrong pointer type in the
+    merged file was excused as environmental and a tree that could not
+    build was committed. With no -Werror on the build's compile line the
+    line is a real error; with one, it is a promotion."""
+    hard = ("ext/standard/user_filters.c:191:51: error: passing argument 3 "
+            "of 'userfilter_assign_stream' from incompatible pointer type "
+            "[-Wincompatible-pointer-types]")
+    compile_line = ("cc -I. -DZEND_SIGNALS -c user_filters.c -o user_filters.o")
+    # no build output at hand: nothing is assumed — a real error
+    assert not _is_cc_werror_warning(hard)
+    # the compile line carries no -Werror: a real error
+    assert not _is_cc_werror_warning(hard, compile_line)
+    assert not _is_cc_werror_warning(hard, compile_line + " -Wall -Wextra")
+    # the compile line promotes warnings: a promotion
+    assert _is_cc_werror_warning(hard, compile_line + " -Werror")
+    assert _is_cc_werror_warning(hard, compile_line + " -Werror=incompatible-pointer-types")
+    # an explicit [-Werror=…] tag stays a promotion by construction
+    assert _is_cc_werror_warning(hard.replace("[-W", "[-Werror="))
+    # a specific -Wno-error= turns that one category back off (last wins)
+    assert not _is_cc_werror_warning(
+        hard, compile_line + " -Werror -Wno-error=incompatible-pointer-types")
+    # -Werror=OTHER promotes only OTHER: this line's error stays a real one
+    # (the php compile line carries -Werror=implicit-fallthrough=1)
+    assert not _is_cc_werror_warning(
+        hard, compile_line + " -Werror=implicit-fallthrough=1")
+    assert _is_cc_werror_warning(
+        "f.c:9:3: error: this statement may fall through "
+        "[-Wimplicit-fallthrough]",
+        compile_line + " -Werror=implicit-fallthrough")
+    # a structural diagnostic is never a promotion, whatever the line says
+    assert not _is_cc_werror_warning(
+        "a.cc:4:1: error: expected '}' at end of input [-Wtemplate-body]",
+        compile_line + " -Werror")
+
+
+def test_cmd_promotes_warnings_reads_the_compile_line_per_category():
+    from capybase.verification import _cmd_promotes_warnings
+    assert _cmd_promotes_warnings(None) is False
+    assert _cmd_promotes_warnings("") is False
+    assert _cmd_promotes_warnings("cc -c a.c -o a.o\nmake: *** Error 1") is False
+    assert _cmd_promotes_warnings("cc -Werror -c a.c", "unused-variable") is True
+    assert _cmd_promotes_warnings("g++ -Werror=vla -c a.cc", "vla") is True
+    assert _cmd_promotes_warnings("g++ -Werror=vla -c a.cc", "unused-variable") is False
+    assert _cmd_promotes_warnings("-Wno-error -c a.c", "unused-variable") is False
+    assert _cmd_promotes_warnings(
+        "-Werror -Wno-error=unused-variable -c a.c", "unused-variable") is False
+    assert _cmd_promotes_warnings(
+        "-Werror -Wno-error=unused-variable -c a.c", "format") is True
+    # the php compile line's own shape
+    php = ("cc -Wall -Wextra -Wno-unused-parameter -Wimplicit-fallthrough=1 "
+           "-Werror=implicit-fallthrough=1 -c ext/standard/user_filters.c")
+    assert _cmd_promotes_warnings(php, "incompatible-pointer-types") is False
+    assert _cmd_promotes_warnings(php, "implicit-fallthrough") is True
+
+
 # ---------------------------------------------------------------------------
 # Build-gate error localization: sibling-file errors pass, conflict-file
 # errors fail. Uses shell commands that emit gcc-style error output.

@@ -13532,7 +13532,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         _build_output, path)
                                     _merge_lines, _env_ct = (
                                         _classify_build_error_lines(
-                                            _error_lines, path)
+                                            _error_lines, path, _build_output)
                                     )
                                     if _error_lines and not _merge_lines and _env_ct > 0:
                                         self.journal.emit(
@@ -29368,7 +29368,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 if "error" in ln.lower()
                             ][:5]
                             _fb_merge, _fb_env = _classify_build_error_lines(
-                                _fb_errors, path)
+                                _fb_errors, path, _fb_out)
                             if _fb_merge:
                                 self.journal.emit(
                                     "phase1_fast_path_declined",
@@ -32328,7 +32328,8 @@ attach_brief_advisory(prompt, _brief, _window)
             owners[owner] = owners.get(owner, 0) + 1
         return merged_path
 
-    def _attribute_gate_errors(self, error_lines, result, test_cwd):
+    def _attribute_gate_errors(self, error_lines, result, test_cwd,
+                               build_output=None):
         """FU-PH15-1b (extracted): the gate failure's ATTRIBUTED error
         lines — direct stem matches first, then localization through a
         generated amalgamation. Returns ``(lines, paths, localized)``
@@ -32395,7 +32396,11 @@ attach_brief_advisory(prompt, _brief, _window)
             # attributed to the merge, tripped the compiler-authority
             # stop, and the case escalated 3x at 0.98 while the eval's
             # own build check passed it (compiles=True).
-            if _is_cc_werror_warning(ln):
+            # The promotion is read from the build's own compile line
+            # (build_output): a plain [-W…] tag is a hard error on gcc 14+
+            # (php-history-0037 — a wrong pointer type in the merged file
+            # was waved through here and the non-building tree committed).
+            if _is_cc_werror_warning(ln, build_output):
                 continue
             # RR5-29: the extension-bearing match first — the regex's
             # file group carries the basename the stem-only parser drops

@@ -477,7 +477,8 @@ class TestExecutionMixin:
         if _is_build_gate and not run.passed and _error_lines and not run.timed_out:
             (_attributed, _attributed_paths, _localized_attribution,
              _attribution_declines) = self._attribute_gate_errors(
-                _error_lines, result, test_cwd)
+                _error_lines, result, test_cwd,
+                build_output=(run.stdout or "") + (run.stderr or ""))
         _tests_payload = {
             "label": label,
             "passed": run.passed,
@@ -908,7 +909,7 @@ class TestExecutionMixin:
 
 
 def _classify_build_error_lines(
-    error_lines: list[str], path: str,
+    error_lines: list[str], path: str, build_output: str | None = None,
 ) -> tuple[list[str], int]:
     """Split build error lines into (merge-relevant, environmental count).
 
@@ -917,6 +918,11 @@ def _classify_build_error_lines(
     not caused by the merge. Returns the lines that implicate the conflict
     file (or are unparseable — conservative) plus how many were positively
     classified as sibling/-Werror/build-driver noise.
+
+    ``build_output`` (the raw build output, its compile lines included) is
+    the evidence a plain ``[-W…]`` tag is a ``-Werror`` promotion: gcc 14+
+    tags hard errors by default in that shape, so the tag alone never
+    excuses a conflict-file error.
     """
     from capybase.verification import (
         _is_build_driver_noise_line,
@@ -941,7 +947,7 @@ def _classify_build_error_lines(
         if _is_build_infra_error_line(ln, path):
             env_ct += 1
             continue
-        if _is_cc_werror_warning(ln):
+        if _is_cc_werror_warning(ln, build_output):
             env_ct += 1
             continue
         stem, _ = _parse_cc_error_location(ln)

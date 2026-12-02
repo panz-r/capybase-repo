@@ -8860,28 +8860,70 @@ def _tool_version(tool_path: str) -> str:
 
 _CC_WERROR_TAG_RE = re.compile(r"\[-W(error[=+])?([^\]]+)\]")
 
-#: Warning-option categories observed as promotions in this corpus —
-#: semantic warnings that can also appear as plain warnings without
-#: -Werror. Structural diagnostics (template-body, return-type, ...)
-#: are NOT here: they indicate genuinely broken code.
-_PROMOTION_W_CATEGORIES = frozenset({
-    "incompatible-pointer-types", "implicit-function-declaration",
-    "unused-function", "unused-variable", "unused-value",
-    "unused-but-set-variable", "missing-braces", "calloc-transposed-args",
-    "format-security", "format", "sign-compare", "int-conversion",
-    "pointer-sign", "discarded-qualifiers", "deprecated-declarations",
-    "uninitialized", "maybe-uninitialized", "unused-result", "pedantic",
+#: Every warning-to-error switch on a compile line:
+#: ``-Werror`` (bare: all), ``-Werror=CAT`` / ``-Werror+CAT`` (one),
+#: ``-Wno-error`` (bare: none), ``-Wno-error=CAT`` (one, turned back off).
+_CC_WERROR_SWITCH_RE = re.compile(
+    r"(?:^|\s)-W(no-)?error(?:[=+]([^\s]+))?")
+
+
+def _cmd_promotes_warnings(build_output: str | None,
+                           category: str = "") -> bool:
+    """Does the build's own compile line turn ``category`` into an error?
+
+    gcc 14 made several warnings hard errors by DEFAULT and tags them with
+    the option's plain name — ``error: … [-Wincompatible-pointer-types]`` —
+    in exactly the shape a ``-Werror`` promotion wears, with or without any
+    ``-Werror`` on the line (php-history-0037: a wrong pointer type in the
+    merged file was classified environmental and a tree that could not
+    build was committed). The tag cannot tell the two apart; the compile
+    line can.
+
+    The switches apply in order and the last one wins for the category:
+    bare ``-Werror`` promotes every category, ``-Werror=CAT`` only CAT,
+    bare ``-Wno-error`` promotes none, ``-Wno-error=CAT`` turns CAT back
+    off. The php compile line carries ``-Werror=implicit-fallthrough=1`` —
+    ONE category — which must not excuse an unrelated
+    ``-Wincompatible-pointer-types`` error. No ``-Werror`` anywhere:
+    nothing is promoted.
+    """
+    if not build_output:
+        return False
+    promoted = False
+    for m in _CC_WERROR_SWITCH_RE.finditer(build_output):
+        off = m.group(1) is not None
+        cats = m.group(2) or ""
+        if not cats:                      # bare -Werror / -Wno-error
+            promoted = not off
+            continue
+        names = {c.strip().rstrip("=0123456789") for c in cats.split(",")}
+        if category:
+            if category in names:
+                promoted = not off
+        elif not off:
+            promoted = True
+    return promoted
+
+
+#: Structural diagnostics gcc tags with a ``-W…`` name although they are
+#: not warnings a build can promote — never read as promotions.
+_NON_PROMOTABLE_W_CATEGORIES = frozenset({
+    "template-body", "return-type", "invalid-noreturn", "attributes",
 })
 
 
-def _is_cc_werror_warning(msg: str) -> bool:
+def _is_cc_werror_warning(msg: str, build_output: str | None = None) -> bool:
     """True when a gcc error line is a -Werror warning promotion.
 
-    gcc emits ``error: ...`` for -Werror promotions, indistinguishable from
-    real errors except for the trailing ``[-W...]`` tag — and even the tag
-    is ambiguous (structural errors carry -Wtemplate-body). Excused:
-    explicit ``-Werror=``/``-Werror+`` tags and plain ``-W`` tags in the
-    known warning categories. Everything else is a real error.
+    An explicit ``[-Werror=…]`` tag is a promotion by construction. A plain
+    ``[-W…]`` tag is NOT evidence on its own: gcc 14+ emits hard errors by
+    default in that exact shape (``[-Wincompatible-pointer-types]`` with no
+    ``-Werror`` anywhere — php-history-0037, a tree that could not build was
+    committed). The promotion is read from the build's own compile line
+    (``build_output``): when that line turns the tag's category into an
+    error, and the category is a warning, the line is a promotion; when the
+    line does not, or no build output is at hand, the line is a real error.
+    Callers that hold the build output pass it; nothing is assumed.
     """
     if msg.lstrip().startswith(("warning:", "note:")):
         return False
@@ -8890,7 +8932,9 @@ def _is_cc_werror_warning(msg: str) -> bool:
         return False
     if m.group(1):  # -Werror= / -Werror+ form — a promotion by construction
         return True
-    return m.group(2) in _PROMOTION_W_CATEGORIES
+    if m.group(2) in _NON_PROMOTABLE_W_CATEGORIES:
+        return False
+    return _cmd_promotes_warnings(build_output, m.group(2))
 
 
 def _parse_cc_error_line(msg: str) -> int | None:
@@ -10513,6 +10557,8 @@ class VerificationEngine:
                     if not ok_fb and _CCS_SEMANTIC_RE.search(msg_fb):
                         return True, (f"cc fallback: semantic pattern skipped "
                                       f"({msg_fb[:50]})")
+                    # this standalone parse adds no -Werror itself: only an
+                    # explicit [-Werror=…] tag is a promotion here
                     if not ok_fb and _is_cc_werror_warning(msg_fb):
                         return True, f"cc fallback: -Werror skipped ({msg_fb[:50]})"
                     if not ok_fb and original:
@@ -10882,8 +10928,13 @@ class VerificationEngine:
                                         # carry the file:line:col: location.
                                         if _is_build_driver_noise_line(ln):
                                             continue
-                                        # -Werror warning promotion?
-                                        if _is_cc_werror_warning(ln):
+                                        # -Werror warning promotion? Read
+                                        # from the build's own compile line
+                                        # (in this output): a plain [-W…]
+                                        # tag alone is a hard error on
+                                        # gcc 14+ (php-history-0037).
+                                        if _is_cc_werror_warning(
+                                                ln, "\n".join(err_lines)):
                                             werror_lines.append(ln)
                                             continue
                                         _attr = _cc_attribution(ln, path)
@@ -11258,6 +11309,8 @@ class VerificationEngine:
                     # compile failure and not a merge defect. The trailing
                     # [-Werror=...] tag is the only signal that distinguishes
                     # these from genuine errors (gcc emits 'error:' for both).
+                    # the standalone command adds no -Werror: a plain tag
+                    # is a real error; only [-Werror=…] is a promotion
                     if not ok and _is_cc_werror_warning(msg):
                         ok = True
                         msg = f"cc: -Werror warning promotion skipped in standalone mode ({msg[:60]})"
