@@ -500,6 +500,10 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         "deletion_respect_swap_declined",  # the pre-stage swap's NAMED
         # decline (buffer_beyond_upstream): the buffer goes to the gate
         # unchanged — admission telemetry, never a funnel stage
+        "side_take_reopen_declined",  # the suite-failure re-open of a
+        # side-taken unit (side_take_reopen.py): every candidate decline
+        # is journaled with its stage and reason; the landing shows as
+        # side_take_reopened — admission telemetry, never a funnel stage
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

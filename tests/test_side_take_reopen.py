@@ -1,0 +1,475 @@
+"""The suite-failure re-open of a side-taken unit (side_take_reopen).
+
+php-history-0050: the source portfolio resolved an add/add block to
+current's text, the build passed, the suite failed on the one test that
+checks the change the take dropped, and the repair ladder had no unit to
+reopen — its cluster was the failing test's file. The rung derives two
+candidates from the step's own side-taken units (the other side; one model
+weave with the failing tests named) and lets the same gate judge; every
+decline restores the pre-rung bytes and the units' accepted candidates.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import pytest
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
+from capybase.config import Config
+from capybase.side_take_reopen import (
+    DECLINED,
+    REOPENED,
+    file_spans,
+    other_side,
+    parse_weave,
+    side_taken_units,
+    taken_side,
+    try_reopen_side_taken,
+    weave_prompt,
+)
+from capybase.unit_outcomes import StepResult, UnitOutcome
+
+PATH = "lib.py"
+CUR = "def a():\n    return 1\n"
+REP = "def a():\n    return 2\n"
+ORIGINAL = ("x = 0\n<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\ny = 0\n")
+SPAN = (1, 7)
+
+
+def _unit(unit_id: str = "lib.py:1:0", cur: str = CUR, rep: str = REP,
+          *, span=SPAN, original: str = ORIGINAL) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="python",
+        conflict_type="UU", unit_id=unit_id, unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=original, marker_span=span,
+        enclosing_symbol=None, risk_tags=[], structural_metadata={},
+    )
+
+
+def _take(unit: ConflictUnit, text: str, side: str) -> UnitOutcome:
+    return UnitOutcome(unit=unit, accepted=CandidateResolution(
+        candidate_id=f"{unit.unit_id}:{side}_only", unit_id=unit.unit_id,
+        model_name="source_portfolio", prompt_version="p", resolved_text=text,
+        provenance=f"deterministic_source_{side}_only"))
+
+
+def _spliced(text: str) -> str:
+    from capybase.adapters.parsers import splice_all_resolutions
+    return splice_all_resolutions(ORIGINAL, [(SPAN, text)])
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, dict(payload)))
+
+
+class _Engine:
+    """resolution_engine stand-in: one canned raw reply, the window, the ask."""
+
+    def __init__(self, reply: str = "", finish: str = "stop", window: int = 8192):
+        self.config = NS(context_window=window, max_tokens=2048)
+        self.reply, self.finish, self.asks = reply, finish, []
+
+    def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+        self.asks.append((prompt, max_tokens))
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return LLMResponse(text=self.reply, finish_reason=self.finish)
+
+
+class _FakeOrch:
+    """The minimum self the rung touches; every gate is scripted."""
+
+    def __init__(self, tmp: Path, *, reason="suite gate failed: test failed: a_returns_two",
+                 failing=("test failed: a_returns_two",), verify=(), gate=(),
+                 engine=None, on_disk: str | None = None):
+        self.step = 1
+        self.journal = _Journal()
+        self.git = NS(repo=str(tmp))
+        self.verification = NS(verify_file=self._verify)
+        self.resolution_engine = engine or _Engine()
+        self._last_gate_reason = reason
+        self._last_gate_error_lines = list(failing)
+        self._verify = list(verify) or [True]
+        self._gate = list(gate) or [True]
+        self.records: list[tuple] = []
+        self._micro_patched_paths: list = []
+        (tmp / PATH).write_text(_spliced(CUR) if on_disk is None else on_disk)
+
+    def _verify(self, path, language, original, spans, **kw):
+        passed = self._verify.pop(0)
+        return NS(passed=passed, hard_failures=[] if passed else ["build failed"])
+
+    def _micro_re_gate(self, result):
+        ok = self._gate.pop(0)
+        on_disk = (Path(self.git.repo) / PATH).read_text()
+        self.records.append(("gate", tuple(self._micro_patched_paths), on_disk))
+        return ok
+
+    def _record_resolution_attempt(self, ou, **kw):
+        self.records.append(("attempt", ou.unit.unit_id, kw["decision"]))
+
+    def _stall_stage_sides(self, path):
+        return {"current": "x = 0\n" + CUR + "y = 0\n",
+                "replayed": "x = 0\n" + REP + "y = 0\n"}
+
+
+def _result(*outcomes: UnitOutcome) -> StepResult:
+    return StepResult(step_index=1, outcomes=list(outcomes))
+
+
+def _events(orch, name):
+    return [p for n, p in orch.journal.events if n == name]
+
+
+# ---------------------------------------------------------------------------
+# the pure derivations
+# ---------------------------------------------------------------------------
+
+
+def test_a_text_is_a_take_only_when_it_is_one_side_verbatim():
+    u = _unit()
+    assert taken_side(u, CUR) == "current"
+    assert taken_side(u, "  \n" + REP + "\n") == "replayed"
+    assert taken_side(u, "def a():\n    return 3\n") is None   # a weave
+    assert taken_side(u, "") is None
+    assert taken_side(_unit(cur=CUR, rep=CUR), CUR) is None      # arms equal
+    assert taken_side(_unit(rep=""), CUR) is None                # one arm blank
+    assert other_side("current") == "replayed" and other_side("replayed") == "current"
+
+
+def test_only_accepted_marker_units_count():
+    u = _unit()
+    woven = UnitOutcome(unit=u, accepted=CandidateResolution(
+        candidate_id="w", unit_id=u.unit_id, model_name="m", prompt_version="p",
+        resolved_text="def a():\n    return 3\n", provenance="plain_llm"))
+    whole = _unit("lib.py:whole")
+    whole.marker_span = None
+    out = side_taken_units([_take(u, CUR, "current"), woven,
+                            UnitOutcome(unit=u, accepted=None),
+                            _take(whole, CUR, "current")])
+    assert [(o.unit.unit_id, side) for o, _u, _c, side in out] == [
+        ("lib.py:1:0", "current")]
+
+
+def test_the_file_keeps_every_other_units_accepted_text():
+    a, b = _unit("lib.py:1:0"), _unit("lib.py:1:1")
+    ca, cb = _take(a, CUR, "current").accepted, _take(b, REP, "replayed").accepted
+    spans = file_spans([(a, ca), (b, cb)], {a.unit_id: REP})
+    assert spans == [(a.marker_span, REP), (b.marker_span, cb.resolved_text)]
+
+
+def test_the_weave_reply_must_be_one_new_region_per_unit():
+    u = _unit()
+    taken = [(u, "current")]
+    good = "```python\ndef a():\n    return 3\n```\n"
+    assert parse_weave(good, taken) == (["def a():\n    return 3"], None)
+    assert parse_weave(good + good, taken)[1].startswith("block_count_mismatch")
+    assert parse_weave("no fences here", taken)[1].startswith("block_count_mismatch")
+    assert parse_weave(f"```python\n{CUR}```", taken) == (None, "arm_echo")
+    assert parse_weave("```python\n   \n```", taken) == (None, "empty_region")
+    # one region: a sound weave of a one-line block shares no whole line
+    # with either arm; the gate judges it, not the text shape
+    assert parse_weave("```python\n    return 3\n```", taken)[1] is None
+    # several regions: one that shares no line with its own unit's arms
+    # came back swapped or truncated
+    a, b = _unit("lib.py:1:0", cur=CUR), _unit("lib.py:1:1", "def c():\n    x\n")
+    swapped = "```python\ndef c():\n    y\n```\n```python\n" + REP + "```"
+    assert parse_weave(swapped, [(a, "current"), (b, "current")]) == (
+        None, "region_mismatch")
+
+
+def test_the_weave_prompt_names_the_failing_tests_and_both_arms():
+    u = _unit()
+    prompt = weave_prompt(PATH, "python", [(u, "current")], [None],
+                          ["test failed: a_returns_two"])
+    assert "test failed: a_returns_two" in prompt
+    assert "took one side VERBATIM" in prompt and "CURRENT" in prompt
+    assert CUR in prompt and REP in prompt and "from CURRENT" in prompt
+    assert "Output exactly 1 fenced ```python block(s)" in prompt
+
+
+# ---------------------------------------------------------------------------
+# the rung (every gate scripted)
+# ---------------------------------------------------------------------------
+
+
+def test_nothing_fires_unless_the_indictment_is_the_suites(tmp_path):
+    u = _unit()
+    orch = _FakeOrch(tmp_path, reason="build failed: error: x")
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is False
+    assert orch.journal.events == []
+
+
+def test_a_suite_failure_with_no_side_taken_unit_declines_by_name(tmp_path):
+    u = _unit()
+    woven = UnitOutcome(unit=u, accepted=CandidateResolution(
+        candidate_id="w", unit_id=u.unit_id, model_name="m", prompt_version="p",
+        resolved_text="def a():\n    return 3\n", provenance="plain_llm"))
+    orch = _FakeOrch(tmp_path)
+    assert try_reopen_side_taken(orch, _result(woven)) is False
+    (ev,), = [_events(orch, DECLINED)]
+    assert ev["reason"] == "no_side_taken_unit" and ev["stage"] == "entry"
+
+
+def test_the_other_side_passes_and_lands(tmp_path):
+    u = _unit()
+    orch = _FakeOrch(tmp_path)
+    res = _result(_take(u, CUR, "current"))
+    assert try_reopen_side_taken(orch, res) is True
+    assert (tmp_path / PATH).read_text() == _spliced(REP)
+    cand = res.outcomes[0].accepted
+    assert cand.resolved_text == REP
+    assert cand.provenance == "deterministic_source_replayed_only"
+    assert cand.candidate_id == "lib.py:1:0:side_take_reopen.other_side"
+    attempts = [r for r in orch.records if r[0] == "attempt"]
+    gates = [r for r in orch.records if r[0] == "gate"]
+    assert attempts == [("attempt", "lib.py:1:0", "accept")]
+    (gate, paths, text), = gates
+    assert list(paths) == [PATH] and text == _spliced(REP)
+    (ev,), = [_events(orch, REOPENED)]
+    assert ev["candidate"] == "other_side" and ev["units"] == ["lib.py:1:0"]
+    assert orch.resolution_engine.asks == []          # no model call
+    # latched: the step asks once
+    assert try_reopen_side_taken(orch, res) is False
+    assert len(orch.records) == 2
+
+
+def test_a_failed_flip_is_restored_then_the_weave_lands(tmp_path):
+    u = _unit()
+    weave = "def a():\n    return 3\n"
+    engine = _Engine(reply=f"```python\n{weave}```")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                     engine=engine)
+    res = _result(_take(u, CUR, "current"))
+    assert try_reopen_side_taken(orch, res) is True
+    assert (tmp_path / PATH).read_text() == _spliced(weave)
+    cand = res.outcomes[0].accepted
+    assert cand.resolved_text == weave
+    assert cand.provenance == "model_side_take_reopen"
+    assert cand.candidate_id.endswith("side_take_reopen.model_weave")
+    # the flip was gated first, the weave second: two gate runs
+    assert [r[0] for r in orch.records if r[0] == "gate"] == ["gate", "gate"]
+    (prompt, ask), = engine.asks
+    assert "test failed: a_returns_two" in prompt and CUR in prompt and REP in prompt
+    assert ask >= 256
+    reasons = [(e["candidate"], e["stage"], e["reason"])
+               for e in _events(orch, DECLINED)]
+    assert reasons == [("other_side", "gate", "the gate still fails")]
+    assert [r[2] for r in orch.records if r[0] == "attempt"] == [
+        "accept", "skip", "accept"]
+
+
+def test_a_failed_weave_restores_the_bytes_and_the_take(tmp_path):
+    u = _unit()
+    before = _spliced(CUR)
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[False], engine=engine)
+    take = _take(u, CUR, "current")
+    res = _result(take)
+    assert try_reopen_side_taken(orch, res) is False
+    assert (tmp_path / PATH).read_text() == before
+    assert res.outcomes[0].accepted is take.accepted
+    assert orch._micro_patched_paths == []
+    reasons = [(e["candidate"], e["stage"], e["reason"])
+               for e in _events(orch, DECLINED)]
+    assert reasons == [("other_side", "verify", "build failed"),
+                       ("model_weave", "gate", "the gate still fails")]
+
+
+def test_the_flips_verify_failure_alone_leaves_the_take(tmp_path):
+    u = _unit()
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    orch = _FakeOrch(tmp_path, verify=[False, False], engine=engine,
+                     on_disk=_spliced(REP))
+    res = _result(_take(u, REP, "replayed"))      # a replayed take flips to CUR
+    assert try_reopen_side_taken(orch, res) is False
+    assert (tmp_path / PATH).read_text() == _spliced(REP)
+    reasons = [(e["candidate"], e["stage"], e["reason"])
+               for e in _events(orch, DECLINED)]
+    assert reasons == [("other_side", "verify", "build failed"),
+                       ("model_weave", "verify", "build failed")]
+
+
+@pytest.mark.parametrize("engine, reason", [
+    (_Engine(reply=f"```python\n{CUR}```"), "arm_echo"),
+    (_Engine(reply=f"```python\n{REP}```"), "arm_echo"),
+    (_Engine(reply="```python\ndef a():\n    return 3", finish="length"),
+     "truncated_reply"),
+    (_Engine(reply="```\ndef a():\n    return 3\n```\n```\nx\n```"),
+     None),  # two blocks for one region: a count mismatch
+    (_Engine(reply=RuntimeError("endpoint down")), "model_call_failed"),
+    (_Engine(reply="```python\ndef a():\n    return 3\n```", window=600),
+     "prompt_over_window"),
+])
+def test_a_reply_that_is_not_a_weave_declines_by_name(tmp_path, engine, reason):
+    u = _unit()
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[False], engine=engine)
+    res = _result(_take(u, CUR, "current"))
+    assert try_reopen_side_taken(orch, res) is False
+    (decline,) = [e for e in _events(orch, DECLINED)
+                  if e["candidate"] == "model_weave"]
+    if reason is None:
+        assert decline["reason"].startswith("block_count_mismatch")
+    else:
+        assert decline["reason"] == reason
+    assert (tmp_path / PATH).read_text() == _spliced(CUR)
+    if reason == "prompt_over_window":
+        assert engine.asks == [] and decline["window"] == 600
+
+
+TWO_BLOCKS = ("x = 0\n<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\n"
+              "z = 0\n<<<<<<< A\ndef b():\n    return 5\n=======\n"
+              "def b():\n    return 6\n>>>>>>> B\ny = 0\n")
+SPAN_A, SPAN_B = (1, 7), (9, 15)
+
+
+def test_only_the_side_taken_units_of_the_file_change(tmp_path):
+    a = _unit("lib.py:1:0", span=SPAN_A, original=TWO_BLOCKS)
+    b = _unit("lib.py:1:1", "def b():\n    return 5\n", "def b():\n    return 6\n",
+              span=SPAN_B, original=TWO_BLOCKS)
+    take_a, take_b = _take(a, CUR, "current"), _take(b, REP, "replayed")
+    woven_b = "def b():\n    return 5\n    return 6\n"
+    take_b.accepted = take_b.accepted.model_copy(
+        update={"resolved_text": woven_b, "provenance": "deterministic_structural"})
+    on_disk = TWO_BLOCKS.replace("<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\n", CUR) \
+                           .replace("<<<<<<< A\ndef b():\n    return 5\n=======\n"
+                                    "def b():\n    return 6\n>>>>>>> B\n", woven_b)
+    orch = _FakeOrch(tmp_path, on_disk=on_disk)
+    assert try_reopen_side_taken(orch, _result(take_a, take_b)) is True
+    assert take_a.accepted.resolved_text == REP
+    assert take_b.accepted.resolved_text == woven_b       # not a take: untouched
+    assert (tmp_path / PATH).read_text() == on_disk.replace(CUR, REP)
+    (ev,), = [_events(orch, REOPENED)]
+    assert ev["units"] == ["lib.py:1:0"]
+
+
+# ---------------------------------------------------------------------------
+# end to end: the real run loop, a real conflicted rebase, a fake model
+# ---------------------------------------------------------------------------
+
+OK_LINE = "ALL TESTS PASSED"
+SUITE = f"python3 -B check.py && echo {OK_LINE}"   # -B: no bytecode cache
+
+
+def _repo(tmp_path: Path, expect: str) -> Path:
+    """A one-line modification conflict in lib.py; the suite asserts what
+    a() returns, so a take of either side fails it unless ``expect`` is
+    that side's value."""
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "lib.py").write_text("def a():\n    return 0\n")
+    # the suite speaks TAP, so the gate's feed names the failed test
+    (repo / "check.py").write_text(
+        "import lib\n"
+        "ok = lib.a() == %s\n"
+        "print('ok 1 - a_value' if ok else 'not ok 1 - a_value')\n"
+        "raise SystemExit(0 if ok else 1)\n" % expect)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feat")
+    (repo / "lib.py").write_text("def a():\n    return 2\n")
+    git(repo, "commit", "-qam", "feat: a returns two")
+    git(repo, "checkout", "-q", "main")
+    (repo / "lib.py").write_text("def a():\n    return 1\n")
+    git(repo, "commit", "-qam", "main: a returns one")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _cfg() -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.tests.suite = SUITE
+    cfg.tests.suite_ok = OK_LINE
+    return cfg
+
+
+class _WeaveClient:
+    """The conflict asks get current's text verbatim (a take); the re-open's
+    weave ask gets ``weave``; anything else declines."""
+
+    def __init__(self, cur: str, weave: str) -> None:
+        self.cur, self.weave, self.weave_asks = cur, weave, 0
+
+    def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+        prompt = messages[-1]["content"] if messages else ""
+        if "re-merging" in prompt and "fenced code block" in prompt:
+            self.weave_asks += 1
+            return LLMResponse(text=f"```python\n{self.weave}```")
+        return LLMResponse(text=json.dumps({
+            "resolved_text": self.cur, "explanation": "take current",
+            "self_reported_confidence": 0.9}))
+
+
+def _report_events(report):
+    from tests.test_causal_repair_loop import _journal
+    return _journal(report)
+
+
+def test_the_run_loop_flips_the_take_the_suite_failed_on(tmp_path):
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+
+    cfg = _cfg()
+    repo = _repo(tmp_path, expect=2)          # replayed's value is right
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(
+            cfg.model, client=_WeaveClient("    return 1\n", "")))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    assert [e["payload"]["candidate"] for e in events
+            if e["event_type"] == REOPENED] == ["other_side"]
+    gates = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
+    assert [g["outcome"] for g in gates] == ["fail", "pass"]
+    assert gates[0]["failing"] == ["test failed: a_value"]
+    from capybase.candidate_ref import promote_candidate
+    assert promote_candidate(repo, approve=True).promoted
+    assert "return 2" in _show(repo, "feat:lib.py")
+
+
+def test_the_run_loop_weaves_when_neither_side_passes(tmp_path):
+    from capybase.candidate_ref import run_candidate_rebase
+    from capybase.resolution_engine import ResolutionEngine
+
+    cfg = _cfg()
+    repo = _repo(tmp_path, expect=3)          # neither side has it
+    # the unit's arms are the conflict block alone (the shared ``def``
+    # line sits outside it), so the weave is the block's replacement
+    client = _WeaveClient("    return 1\n", "    return 3\n")
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(
+            cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    assert [e["payload"]["candidate"] for e in events
+            if e["event_type"] == REOPENED] == ["model_weave"]
+    assert [e["payload"]["outcome"] for e in events
+            if e["event_type"] == "suite_gate"] == ["fail", "fail", "pass"]
+    assert client.weave_asks == 1
+    declined = [(e["payload"]["candidate"], e["payload"]["reason"])
+                for e in events if e["event_type"] == DECLINED]
+    assert ("other_side", "the gate still fails") in declined
+    from capybase.candidate_ref import promote_candidate
+    assert promote_candidate(repo, approve=True).promoted
+    assert "return 3" in _show(repo, "feat:lib.py")
+
+
+def _show(repo: Path, spec: str) -> str:
+    from tests.conftest import git
+    return git(repo, "show", spec).stdout

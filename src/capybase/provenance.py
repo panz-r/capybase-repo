@@ -97,6 +97,7 @@ ResolutionProvenance = Literal[
     "model_merge_adjudicated",
     "model_decomposed",
     "model_context_merge",
+    "model_side_take_reopen",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
     "deterministic_source_cur_rep",
@@ -171,6 +172,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "model_merge_adjudicated",
     "model_decomposed",
     "model_context_merge",
+    "model_side_take_reopen",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
     "deterministic_source_cur_rep",
@@ -266,6 +268,10 @@ PROVENANCE_LABELS: dict[str, str] = {
     "model_merge_adjudicated": "TRIAL-R55 IC-ADVISORY-ROUTE confident-neither weave (one bounded model merge over a both-rewrite take, whole-file verified)",
     "model_decomposed": "M12-6 decomposed resolve (entity-component merges reassembled on the current frame)",
     "model_context_merge": "S30-175b context merge (one file-scope model merge for a context-owned failure, build-verified)",
+    "model_side_take_reopen": (
+        "suite-failure re-open of a side-taken unit (one bounded model weave "
+        "over the units whose text was one side verbatim, the failing tests "
+        "named; whole-file verified, then the gate)"),
     "deterministic_delete_adjudicated": "S30-47 delete-vs-rewrite adjudication (the deletion stands)",
     "deterministic_replay_adjudicated": "S30-47 delete-vs-rewrite adjudication (the replayed rewrite stands, verify-gated)",
     "deterministic_source_cur_rep": "source portfolio (current + replayed)",
@@ -303,7 +309,7 @@ PROVENANCE_LABELS: dict[str, str] = {
 LLM_PROVENANCES: frozenset[str] = frozenset({
     "plain_llm", "history_augmented_llm", "model_merge_adjudicated",
     "model_decomposed",
-    "model_context_merge", "micro_patch_repair",
+    "model_context_merge", "model_side_take_reopen", "micro_patch_repair",
     "llm_whole_file_region",
 })
 

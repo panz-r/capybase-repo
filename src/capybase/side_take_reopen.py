@@ -1,0 +1,362 @@
+"""Re-open a side-taken unit when the suite fails on the take.
+
+The source portfolio orders its side candidates by the file's era and
+accepts the first the build passes. On php-history-0050 the third of three
+add/add blocks went to current's three lines; the fifteen-line null-safe
+rewrite the replayed commit carried is what one test checks. The suite
+failed, and the repair ladder had nowhere to go: its cluster is the failing
+test's file, and a test file is never the repair.
+
+This rung sits in the run loop's gate-failure ladder, after micro-CEGIS and
+before the causal loop, and fires only when the indictment is the suite's
+(the build stage passed). The cluster is the step's side-taken units —
+marker units whose accepted text IS one side verbatim — and the candidates,
+each judged by the same build-and-suite gate, are:
+
+1. the other side, for every side-taken unit of the file at once (a pure
+   flip: no model);
+2. one bounded model weave over the side-taken units with the failing tests
+   named, spliced like any resolution and whole-file verified.
+
+A candidate lands only when the gate passes on it. Every decline restores
+the pre-rung worktree bytes and the units' accepted candidates, and
+journals ``side_take_reopen_declined`` with its reason. Latched once per
+step. Nothing here vets its own candidate beyond the splice checks every
+resolution passes through the whole-file gauntlet; the gate decides.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from capybase.adapters.parsers import _iter_fenced_blocks, splice_all_resolutions
+from capybase.composition_guard import region_base_texts
+from capybase.conflict_model import estimate_tokens
+
+SUITE_FAILED = "suite gate failed"
+MECHANISM = "side_take_reopen"
+REOPENED = "side_take_reopened"
+DECLINED = "side_take_reopen_declined"
+WEAVE_PROVENANCE = "model_side_take_reopen"
+_TRUNCATED = ("length", "max_tokens", "content_filter")
+
+
+def taken_side(unit, text) -> str | None:
+    """Which pristine side a resolution text IS, verbatim: ``"current"``,
+    ``"replayed"``, or None. Both arms must be non-blank and differ; a text
+    that is neither arm is a weave, not a take."""
+    cur = (getattr(getattr(unit, "current", None), "text", "") or "").strip()
+    rep = (getattr(getattr(unit, "replayed", None), "text", "") or "").strip()
+    got = (text or "").strip()
+    if not cur or not rep or cur == rep or not got:
+        return None
+    if got == cur:
+        return "current"
+    if got == rep:
+        return "replayed"
+    return None
+
+
+def other_side(side: str) -> str:
+    return "replayed" if side == "current" else "current"
+
+
+def side_text(unit, side: str) -> str:
+    return getattr(unit, side).text or ""
+
+
+def side_taken_units(outcomes) -> list[tuple]:
+    """``(outcome, unit, candidate, side)`` for every accepted marker unit
+    whose text is one of its sides verbatim."""
+    out = []
+    for ou in outcomes or ():
+        unit = getattr(ou, "unit", None)
+        cand = getattr(ou, "accepted", None)
+        if unit is None or cand is None or unit.marker_span is None:
+            continue
+        side = taken_side(unit, cand.resolved_text)
+        if side is not None:
+            out.append((ou, unit, cand, side))
+    return out
+
+
+def file_spans(accepted: list, new_texts: dict) -> list:
+    """``(marker_span, text)`` for the whole file: the units named in
+    ``new_texts`` (unit_id -> text) take the new text, every other unit
+    keeps its accepted text."""
+    return [(u.marker_span, new_texts.get(u.unit_id, c.resolved_text))
+            for u, c in accepted]
+
+
+def weave_prompt(path: str, lang: str, taken: list, bases: list,
+                 failing: list) -> str:
+    """The merge ask for the side-taken units: both arms, the region's base
+    when known, and the suite's failing tests as the evidence."""
+    lang = lang or ""
+    parts = [
+        f"You are re-merging {len(taken)} git conflict region(s) in "
+        f"`{path}` after a failed merge. In every region the first merge "
+        "took one side VERBATIM; the build passed but the project's test "
+        "suite failed. For EACH region below, merge CURRENT and REPLAYED "
+        "into one correct region that preserves BOTH sides' changes and "
+        "makes the failing tests pass. Output ONE fenced code block per "
+        "region, in order, nothing else."]
+    if failing:
+        parts.append("\nThe suite's failing tests (the evidence that the "
+                     "verbatim take lost work):")
+        parts += [f"- {name}" for name in failing]
+    for i, ((unit, side), base) in enumerate(zip(taken, bases), 1):
+        cur_a = side_text(unit, "current")
+        rep_a = side_text(unit, "replayed")
+        base_sec = (
+            f"BASE (the region's common ancestor):\n```{lang}\n{base}\n```\n"
+            if base else "")
+        parts.append(
+            f"\n--- REGION {i} ({unit.unit_id}) --- first taken verbatim "
+            f"from {side.upper()}\n{base_sec}"
+            f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
+            f"REPLAYED (the commit being applied):\n```{lang}\n{rep_a}\n```")
+    return "\n".join(parts) + (
+        f"\n\nOutput exactly {len(taken)} fenced ```{lang} block(s), "
+        "region 1 first.")
+
+
+def parse_weave(raw: str, taken: list) -> tuple[list | None, str | None]:
+    """The weave text per side-taken unit, in order; ``(None, reason)``
+    when the reply is not one closed non-JSON fence per unit or a fence is
+    an arm verbatim (that is a take again, and the flip already offered it)."""
+    fences = [body for _lang, body, is_code in _iter_fenced_blocks(raw)
+              if is_code]
+    torn = sum(1 for ln in raw.splitlines()
+               if ln.strip().startswith(("```", "~~~"))) > 2 * len(fences)
+    if len(fences) != len(taken) or torn:
+        return None, (f"block_count_mismatch ({len(fences)} blocks for "
+                      f"{len(taken)} regions)")
+    out = []
+    for body, (unit, _side) in zip(fences, taken):
+        text = (body or "").strip("\n")
+        if not text.strip():
+            return None, "empty_region"
+        if text.strip() in (side_text(unit, "current").strip(),
+                            side_text(unit, "replayed").strip()):
+            return None, "arm_echo"
+        # with several regions a reply can come back SWAPPED: each region
+        # must share a line with its own unit's arms. One region has
+        # nothing to be swapped with, and a sound weave of a one-line
+        # block (``return 3`` of ``return 1`` / ``return 2``) shares no
+        # whole line with either arm — the gate judges that one.
+        if len(taken) > 1:
+            lines = _line_set(text)
+            if not (lines & _line_set(side_text(unit, "current"))
+                    and lines & _line_set(side_text(unit, "replayed"))):
+                return None, "region_mismatch"
+        out.append(text)
+    return out, None
+
+
+def _line_set(text: str) -> set:
+    return {"".join(ln.split()) for ln in text.splitlines() if ln.strip()}
+
+
+def try_reopen_side_taken(orch, result) -> bool:
+    """The run loop's rung. True only when the same gate passed on a
+    reopened candidate; the take then no longer stands."""
+    reason = getattr(orch, "_last_gate_reason", None) or ""
+    if not reason.startswith(SUITE_FAILED):
+        return False
+    latch = getattr(orch, "_side_take_reopen_latch", None)
+    if latch is None:
+        latch = orch._side_take_reopen_latch = set()
+    if orch.step in latch:
+        return False
+    latch.add(orch.step)
+    taken = side_taken_units(getattr(result, "outcomes", None))
+    if not taken:
+        _emit(orch, DECLINED, path=None, candidate=None, stage="entry",
+              reason="no_side_taken_unit")
+        return False
+    failing = [str(x) for x in
+               (getattr(orch, "_last_gate_error_lines", None) or []) if x][:6]
+    paths: list = []
+    for _ou, unit, _c, _s in taken:
+        if unit.path not in paths:
+            paths.append(unit.path)
+    for path in paths:
+        if _reopen_path(orch, result, path, taken, failing):
+            return True
+    return False
+
+
+def _emit(orch, event: str, *, path, candidate, stage: str, reason=None,
+          **extra) -> None:
+    try:
+        orch.journal.emit(
+            event,
+            {"path": path, "candidate": candidate, "stage": stage,
+             "reason": reason, **extra},
+            step_index=orch.step, **({"path": path} if path else {}))
+    except Exception:  # noqa: BLE001 — the journal never breaks the rung
+        pass
+
+
+def _reopen_path(orch, result, path, taken, failing) -> bool:
+    accepted = [(ou.unit, ou.accepted) for ou in (result.outcomes or [])
+                if ou.accepted is not None and ou.unit.path == path
+                and ou.unit.marker_span is not None]
+    if not accepted:
+        return False
+    original = accepted[0][0].original_worktree_text or ""
+    if not original.strip():
+        return False
+    language = accepted[0][0].language
+    here = [(ou, unit, cand, side) for ou, unit, cand, side in taken
+            if unit.path == path]
+    target = Path(str(orch.git.repo)) / path
+    try:
+        snapshot: bytes | None = target.read_bytes()
+    except OSError:
+        snapshot = None
+    pristine = None
+    try:
+        sides = orch._stall_stage_sides(path) or {}
+        pristine = [t for t in sides.values() if (t or "").strip()] or None
+    except Exception:  # noqa: BLE001 — the sides are advisory evidence
+        pristine = None
+
+    def _decline(candidate, stage, why, **extra):
+        _emit(orch, DECLINED, path=path, candidate=candidate, stage=stage,
+              reason=why, units=[u.unit_id for _o, u, _c, _s in here][:8],
+              **extra)
+
+    def _restore():
+        if snapshot is not None:
+            target.write_bytes(snapshot)
+
+    def _verify(spans, buffer):
+        # the gauntlet builds from disk: the candidate goes on the worktree
+        # first and the snapshot goes back when it fails
+        target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
+        try:
+            return orch.verification.verify_file(
+                path, language, original, spans,
+                repo_root=str(orch.git.repo), whole_text=buffer,
+                pristine_side_texts=pristine)
+        except Exception as exc:  # noqa: BLE001 — a failed gauntlet declines
+            return SimpleNamespace(
+                passed=False,
+                hard_failures=[f"{type(exc).__name__}: {exc}"[:160]],
+                resolved_text=None)
+        finally:
+            _restore()
+
+    # 1. the other side
+    flips = {unit.unit_id: side_text(unit, other_side(side))
+             for _ou, unit, _c, side in here}
+    spans = file_spans(accepted, flips)
+    buffer = splice_all_resolutions(original, spans)
+    val = _verify(spans, buffer)
+    if val.passed:
+        if _land(orch, result, path, target, buffer, here, flips,
+                 "other_side", val, _decline):
+            return True
+    else:
+        _decline("other_side", "verify",
+                 str((getattr(val, "hard_failures", None) or [""])[0])[:160]
+                 or "verify failed")
+    _restore()
+
+    # 2. the model weave
+    taken_arms = [(unit, side) for _ou, unit, _c, side in here]
+    try:
+        bases = region_base_texts([u for u, _s in taken_arms], "", None)
+    except Exception:  # noqa: BLE001 — the base is optional in the prompt
+        bases = [None] * len(taken_arms)
+    prompt = weave_prompt(path, language, taken_arms, bases, failing)
+    arms_tok = sum(
+        estimate_tokens(side_text(u, "current"))
+        + estimate_tokens(side_text(u, "replayed"))
+        + (estimate_tokens(b) if b else 0)
+        for (u, _s), b in zip(taken_arms, bases))
+    engine = orch.resolution_engine
+    cfg = getattr(engine, "config", None)
+    window = int(getattr(cfg, "context_window", 0) or 0) or 8192
+    prompt_tok = estimate_tokens(prompt)
+    out_tok = max(256, arms_tok // 2 + 64)
+    if prompt_tok + out_tok > window - 256:
+        _decline("model_weave", "prompt", "prompt_over_window",
+                 prompt_tokens=prompt_tok, output_tokens=out_tok,
+                 window=window)
+        return False
+    model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
+    ask = min(window - prompt_tok, max(out_tok, model_max))
+    try:
+        resp = engine.raw_complete(prompt, json_mode=False,
+                                   max_tokens=max(256, ask))
+        finish = str(getattr(resp, "finish_reason", "") or "").lower()
+        raw = resp.text if hasattr(resp, "text") else str(resp)
+    except Exception as exc:  # noqa: BLE001 — a failed call declines
+        _decline("model_weave", "prompt", "model_call_failed",
+                 error=f"{type(exc).__name__}: {exc}"[:120])
+        return False
+    if finish in _TRUNCATED:
+        _decline("model_weave", "prompt", "truncated_reply",
+                 finish_reason=finish)
+        return False
+    blocks, why = parse_weave(raw, taken_arms)
+    if blocks is None:
+        _decline("model_weave", "prompt", why, reply_head=raw[:300])
+        return False
+    weaves = {unit.unit_id: body + "\n"        # the unit-text convention
+              for (_ou, unit, _c, _s), body in zip(here, blocks)}
+    spans = file_spans(accepted, weaves)
+    buffer = splice_all_resolutions(original, spans)
+    val = _verify(spans, buffer)
+    if val.passed:
+        if _land(orch, result, path, target, buffer, here, weaves,
+                 "model_weave", val, _decline):
+            return True
+    else:
+        _decline("model_weave", "verify",
+                 str((getattr(val, "hard_failures", None) or [""])[0])[:160]
+                 or "verify failed")
+    _restore()
+    return False
+
+
+def _land(orch, result, path, target: Path, buffer: str, here: list,
+          new_texts: dict, candidate: str, val, _decline) -> bool:
+    """Write the reopened buffer, re-point the units' accepted candidates,
+    and let the same gate judge. On a failed gate the take stands again."""
+    target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
+    saved = []
+    for ou, unit, cand, side in here:
+        saved.append((ou, cand))
+        ou.accepted = cand.model_copy(update={
+            "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
+            "resolved_text": new_texts[unit.unit_id],
+            "provenance": (
+                f"deterministic_source_{other_side(side)}_only"
+                if candidate == "other_side" else WEAVE_PROVENANCE),
+            "prompt_version": f"{MECHANISM}.{candidate}",
+            "explanation": (
+                f"the suite failed on the {side} take; "
+                + ("the other side passes the gate" if candidate
+                   == "other_side" else
+                   "the model's weave of both arms passes the gate")),
+        })
+        orch._record_resolution_attempt(
+            ou, mechanism=MECHANISM, candidate=ou.accepted, decision="accept",
+            reason=f"{candidate} passes the whole-file gauntlet")
+    orch._micro_patched_paths = [path]
+    if orch._micro_re_gate(result):
+        _emit(orch, REOPENED, path=path, candidate=candidate, stage="gate",
+              reason=None, units=[u.unit_id for _o, u, _c, _s in here][:8])
+        return True
+    for ou, cand in saved:
+        ou.accepted = cand
+        orch._record_resolution_attempt(
+            ou, mechanism=MECHANISM, candidate=None, decision="skip",
+            reason=f"{candidate}: the gate still fails")
+    orch._micro_patched_paths = []
+    _decline(candidate, "gate", "the gate still fails")
+    return False

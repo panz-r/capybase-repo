@@ -10918,6 +10918,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     and self._try_micro_cegis(result))
                 if _micro_repaired:
                     test_ok = True  # re-gate clean — proceed, don't escalate
+                elif self._try_reopen_side_taken(result):
+                    # The suite failed on a build that passed, and a
+                    # unit's accepted text is one side verbatim: the other
+                    # side, then one model weave with the failing tests
+                    # named; the same gate judges (side_take_reopen.py).
+                    test_ok = True
                 elif (hasattr(self, "_causal_enabled")
                       and self._causal_enabled()
                       and self._try_causal_repair(result)):
@@ -16913,6 +16919,14 @@ attach_brief_advisory(prompt, _brief, _budget)
              "chosen": chosen, "wire_error": wire_error, **_common},
             step_index=self.step, path=path)
         return False
+
+    def _try_reopen_side_taken(self, result) -> bool:
+        """The suite failed on a build that passed and a unit's accepted
+        text is one side verbatim: offer the other side, then one model
+        weave with the failing tests named; the same gate judges. True
+        only when it passed (side_take_reopen.py carries the rung)."""
+        from capybase.side_take_reopen import try_reopen_side_taken
+        return try_reopen_side_taken(self, result)
 
     def _try_micro_cegis(self, result) -> bool:
         """Sprint-20 S20.6: bounded micro-repair before a compiler-authority
