@@ -406,6 +406,14 @@ def test_context_merge_declines_honestly_on_build_fail(tmp_path):
     assert "context_merge_declined" in kinds
     assert "context_merge_applied" not in kinds
     assert len(calls["raw"]) == 1  # ONE call, then honest decline
+    # the decline carries what the model wrote for each region, bounded,
+    # so a splice-coherence failure can be read back
+    decl = [p for e, p in orch.journal.events
+            if e == "context_merge_declined"][-1]
+    assert decl["reason"] == "build failed"
+    assert decl["regions_returned"] == [1] and decl["regions_total"] == 1
+    assert decl["replacements_head"].startswith("--- region 1 ---\nint broken(;")
+    assert len(decl["replacements_head"]) <= 2400
 
 
 def test_context_merge_is_latched_once_per_path(tmp_path):

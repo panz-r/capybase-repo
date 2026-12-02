@@ -12405,12 +12405,21 @@ attach_brief_advisory(prompt, _brief, _budget)
                              if units else "") or "",
                 [], repo_root=str(self.git.repo), whole_text=merged)
             if not check.passed:
+                # the merged text's changed regions ride the decline
+                # (bounded): this seat kept none of what the model wrote,
+                # and a splice-coherence failure cannot be read without it
+                _repl_head = "\n".join(
+                    f"--- region {i} ---\n{by_id[i][:1200]}"
+                    for i in sorted(by_id))[:2400]
                 self.journal.emit(
                     "context_merge_declined",
                     {"path": path, "reason": "build failed",
                      "hard_failures": [
                          str(f.message)[:120]
-                         for f in check.hard_failures[:3]]},
+                         for f in check.hard_failures[:3]],
+                     "regions_total": len(_regions_idx),
+                     "regions_returned": sorted(by_id)[:6],
+                     "replacements_head": _repl_head},
                     step_index=self.step, path=path)
                 return None
             unit = units[0].model_copy(update={
