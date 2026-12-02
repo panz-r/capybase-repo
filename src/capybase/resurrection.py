@@ -30,6 +30,12 @@ from capybase.merge_intent import (
     classify_deletion_stability,
     detect_resurrection,
 )
+from capybase.merge_intent import _SIDE_CHURN_MULTISETH_LINES
+
+#: The scan declines a path past this many lines (the histogram seam's
+#: cross-product memory; see scan_resurrections). The same count the
+#: other two callers of that seam decline at.
+_SCAN_MAX_LINES = _SIDE_CHURN_MULTISETH_LINES
 
 #: Lockfile suffixes AND NAMES exempt from resurrection scanning
 #: (see scan_resurrections). RR20-42: npm/pnpm/yarn lockfiles carry no
@@ -81,6 +87,7 @@ def scan_resurrections(
     min_coverage: float = 0.85,
     history_depth: int = 50,
     exclude_paths: set[str] | None = None,
+    on_oversized=None,
 ) -> list[ResurrectionFinding]:
     """Find content either side deleted (vs ``base_oid``) that ``result`` resurrected.
 
@@ -136,6 +143,24 @@ def scan_resurrections(
             side_blob = _blob_text(git, side_oid, path)
             result_blob = _blob_text(git, result_oid, path)
             if base_blob is None or result_blob is None:
+                continue
+            # The histogram seam's memory is the full cross-product of
+            # matching line positions, unbounded on a generated file of
+            # repeated lines (php-history-0042's end-of-rebase scan over the
+            # whole 8.4->8.5 delta: ext/fileinfo/data_file.c, 438K lines,
+            # 144 billion candidate pairs, killed the session at 7 GB after
+            # the rebase had committed). The same line count side_churn and
+            # the deletion-respect swap already decline at; a block-level
+            # resurrection scan on such a file was never going to finish.
+            if max(len(base_blob.splitlines()),
+                   len((side_blob or "").splitlines()),
+                   len(result_blob.splitlines())
+                   ) > _SCAN_MAX_LINES:
+                if on_oversized is not None:
+                    try:
+                        on_oversized(path)
+                    except Exception:  # noqa: BLE001 - telemetry
+                        pass
                 continue
             candidates = detect_resurrection(
                 base_blob,

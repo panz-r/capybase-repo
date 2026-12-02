@@ -77,6 +77,60 @@ def _build_resurrection_repo(repo: Path) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def test_scan_declines_a_path_too_large_to_diff():
+    """php-history-0042: the end-of-rebase scan walks every path changed
+    since the merge base and diffs each with the histogram seam, whose
+    memory is the cross-product of matching line positions. A generated
+    file of repeated lines (ext/fileinfo/data_file.c: 438K lines, 144
+    billion candidate pairs) killed the session at 7 GB after the rebase
+    had committed. Past the seam's shared line count the path is
+    declined and named through on_oversized; the ordinary file beside it
+    is still scanned."""
+    import tempfile
+    from capybase import resurrection as _rz
+
+    with tempfile.TemporaryDirectory() as d:
+        rp = Path(d)
+        git(rp, "init", "-q", "-b", "main")
+        ctx = _build_resurrection_repo(rp)
+        g = GitBackend(rp)
+        # A second file in every tree: huge and repetitive. onto drops its
+        # last row; the result keeps it whole — a resurrection the seam
+        # would find if it could diff the file at all. Built on the
+        # builder's own history so app.py's dead() is deleted on onto.
+        big = ("\t{0, 0, 0, 0, 0, 0, 0},\n" * (_rz._SCAN_MAX_LINES + 5))
+        row = "\t{0, 0, 0, 0, 0, 0, 0},\n"
+        g_ = lambda rev: git(rp, "rev-parse", rev).stdout.strip()
+        git(rp, "checkout", "-q", ctx["base_oid"])
+        (rp / "data.c").write_text(big)
+        git(rp, "add", "data.c")
+        git(rp, "commit", "-q", "-m", "base: adds the generated table")
+        base_oid = g_("HEAD")
+        git(rp, "checkout", "-q", ctx["onto_oid"])
+        (rp / "data.c").write_text(big[:-len(row)])
+        git(rp, "add", "data.c")
+        git(rp, "commit", "-q", "-m", "onto: drops the table's last row")
+        onto_oid = g_("HEAD")
+        git(rp, "checkout", "-q", "-b", "res", base_oid)
+        (rp / "app.py").write_text(
+            (rp / "app.py").read_text() + "\n# replay\n")
+        git(rp, "commit", "-q", "-am", "result: the table kept whole")
+        result_oid = g_("HEAD")
+
+        seen: list[str] = []
+        findings = scan_resurrections(
+            g, base_oid=base_oid, onto_oid=onto_oid,
+            result_oid=result_oid, on_oversized=seen.append)
+        assert seen == ["data.c"]
+        assert [f.path for f in findings] == ["app.py"]  # the scan still ran
+        # without the callback the decline is silent, never a raise; the
+        # ordinary file's finding is unchanged
+        assert [f.path for f in scan_resurrections(
+            g, base_oid=base_oid, onto_oid=onto_oid,
+            result_oid=result_oid)] == ["app.py"]
+        assert seen == ["data.c"]  # one report per scan that reaches it
+
+
 def test_scan_detects_silent_resurrection():
     """The headline case: the merge result resurrects deliberately-deleted dead()."""
     import tempfile
