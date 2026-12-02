@@ -642,6 +642,79 @@ def test_context_merge_malformed_region_ids_decline(tmp_path):
     decls = [p for e, p in orch.journal.events
              if e == "context_merge_declined"]
     assert decls and decls[-1]["reason"] == "malformed region ids"
+    # the declined reply rides the event, bounded
+    assert decls[-1]["reply_head"].startswith('{"regions"')
+    assert decls[-1]["reply_chars"] > 0
+
+
+def test_context_merge_tolerates_over_answer_when_every_region_is_covered(
+        tmp_path):
+    """php-history-0028's shape: ONE region shown, the model keyed its
+    replacements by conflict block as well and answered ids [1, 2]. Every
+    shown region present → the extra id is dropped and named, region 1
+    splices; a reply that MISSES a region still declines."""
+    import json as _j
+    orch, calls = _cm_orch(tmp_path, merged_text="EDITED", verify_passes=True)
+    fv = SimpleNamespace(passed=False, hard_failures=[
+        SimpleNamespace(message="f.c:2:1: error: boom")])
+
+    def _raw_over(prompt, json_mode=False, max_tokens=None):
+        calls["raw"].append(prompt)
+        return _CmResp(_j.dumps(
+            {"regions": [{"id": 1, "replacement": "EDITED"},
+                         {"id": 2, "replacement": "block B's text"}]}))
+    orch.resolution_engine.raw_complete = _raw_over
+    out = orch._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], "a\nb\nc", fv)
+    assert out is not None and out[1] == "EDITED"
+    dropped = [p for e, p in orch.journal.events
+               if e == "context_merge_region_ids_dropped"]
+    assert dropped and dropped[0]["dropped"] == [2]
+    assert dropped[0]["regions_total"] == 1
+
+    # the under-answer: two regions shown, only the first answered. The
+    # merge is latched once per path per session, so this leg gets its own
+    # orchestrator.
+    orch_u, calls_u = _cm_orch(
+        tmp_path, merged_text="EDITED", verify_passes=True)
+    big_buffer = "\n".join(f"line{i}" for i in range(200))
+    fv2 = SimpleNamespace(passed=False, hard_failures=[
+        SimpleNamespace(message="f.c:10:1: error: boom-a"),
+        SimpleNamespace(message="f.c:150:1: error: boom-b")])
+
+    def _raw_under(prompt, json_mode=False, max_tokens=None):
+        calls_u["raw"].append(prompt)
+        return _CmResp(_j.dumps(
+            {"regions": [{"id": 1, "replacement": "EDITED"},
+                         {"id": 7, "replacement": "elsewhere"}]}))
+    orch_u.resolution_engine.raw_complete = _raw_under
+    assert orch_u._try_context_merge(
+        "f.c", "c", "orig", [_unit()], [], big_buffer, fv2) is None
+    decls = [p for e, p in orch_u.journal.events
+             if e == "context_merge_declined"]
+    assert decls and decls[-1]["reason"] == "malformed region ids"
+    assert decls[-1]["regions_total"] == 2 and decls[-1]["ids"] == [1, 7]
+    assert not [e for e, _p in orch_u.journal.events
+                if e == "context_merge_region_ids_dropped"]
+
+
+def test_context_merge_prompt_letters_conflict_blocks(tmp_path):
+    """The windowed buffer numbers REGIONS; the reference conflict blocks
+    are LETTERED and marked as not regions, so a second numbering cannot
+    be read as region ids; the contract names the valid region numbers."""
+    from capybase.context_builder import MergeContextBuilder
+    conflict_text = (
+        "top\n<<<<<<< current\nint cur(void);\n=======\nint rep(void);\n"
+        ">>>>>>> replayed\nmid\n<<<<<<< current\nint cur2(void);\n=======\n"
+        "int rep2(void);\n>>>>>>> replayed\nend\n")
+    b = MergeContextBuilder()
+    prompt = b.build_prompt(
+        "f.c", "c", conflict_text, "x\ny\nz\n",
+        [SimpleNamespace(message="f.c:2:1: error: boom")], budget=0)
+    assert "-- original conflict block A (reference only; NOT a region) --" in prompt
+    assert "-- original conflict block B (reference only; NOT a region) --" in prompt
+    assert "conflict block 1" not in prompt and "conflict block 2" not in prompt
+    assert '"id" is the REGION number from the windowed buffer above (1)' in prompt
 
 
 def test_repair_seed_in_range_filters_by_exact_bounds():

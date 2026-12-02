@@ -235,7 +235,7 @@ def test_rr14_07_prompt_carries_the_conflicted_blocks():
     failures = [NS(message="error: unresolved")]
     p = mb.build_prompt("src/x.rs", "rust", MARKED, MARKED, failures)
     assert "(no marker blocks recorded)" not in p
-    assert "original conflict block 1" in p
+    assert "original conflict block A (reference only; NOT a region)" in p
     assert "let a = 1;" in p and "let a = 2;" in p
     # control: a genuinely marker-free text still says so
     p2 = mb.build_prompt("src/x.rs", "rust", "fn main() {}\n",

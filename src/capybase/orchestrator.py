@@ -12320,7 +12320,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                     "context_merge_declined",
                     {"path": path,
                      "reason": "empty, unparseable, or marker-bearing "
-                               "response"},
+                               "response",
+                     "reply_head": merged[:600],
+                     "reply_chars": len(merged)},
                     step_index=self.step, path=path)
                 return None
             fl = []
@@ -12342,13 +12344,35 @@ attach_brief_advisory(prompt, _brief, _budget)
             # outside {1..N}.
             _valid_ids = set(range(1, len(_regions_idx) + 1))
             if not by_id or not set(by_id) <= _valid_ids:
-                self.journal.emit(
-                    "context_merge_declined",
-                    {"path": path,
-                     "reason": "malformed region ids",
-                     "ids": sorted(set(by_id))[:6]},
-                    step_index=self.step, path=path)
-                return None
+                # An OVER-answer is tolerated, an under-answer is not: every
+                # shown region present, plus ids beyond the last (the model
+                # keyed its replacements by conflict block as well as by
+                # region — php-history-0028 answered ids [1, 2] against one
+                # region). The extra ids are dropped and named; a MISSING
+                # region still declines, since that replacement would
+                # silently ride verbatim over a line the build rejected.
+                if by_id and _valid_ids <= set(by_id):
+                    _extra = sorted(set(by_id) - _valid_ids)
+                    self.journal.emit(
+                        "context_merge_region_ids_dropped",
+                        {"path": path, "dropped": _extra[:6],
+                         "regions_total": len(_regions_idx)},
+                        step_index=self.step, path=path)
+                    by_id = {i: t for i, t in by_id.items()
+                             if i in _valid_ids}
+                else:
+                    self.journal.emit(
+                        "context_merge_declined",
+                        {"path": path,
+                         "reason": "malformed region ids",
+                         "ids": sorted(set(by_id))[:6],
+                         "regions_total": len(_regions_idx),
+                         # the declined reply, bounded: this seat left no
+                         # trace of what the model answered
+                         "reply_head": merged[:600],
+                         "reply_chars": len(merged)},
+                        step_index=self.step, path=path)
+                    return None
             merged = self.merge_context_builder.apply_replacements(
                 buffer or "", _regions_idx, by_id)
             if merged is None:

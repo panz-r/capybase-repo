@@ -17,6 +17,7 @@ share — the S30-217 law: share the general parts, NEVER the task contracts.
 
 from __future__ import annotations
 
+import string
 from typing import TYPE_CHECKING, Callable
 
 from capybase.conflict_model import ContextBundle, ConflictUnit, TokenBudget
@@ -329,9 +330,17 @@ class MergeContextBuilder:
         try:
             from capybase.adapters.parsers import parse_marker_blocks
             mo_blocks = parse_marker_blocks(conflict_text or "")
+            # The blocks are LETTERED, never numbered: the output contract
+            # keys replacements by REGION number, and a prompt showing one
+            # region above two "conflict blocks 1 and 2" had the model key
+            # its answer by block (php-history-0028: ids [1, 2] against one
+            # region, the whole merge declined as malformed)
             for i, b in enumerate(mo_blocks):
                 hunks.append(
-                    f"-- original conflict block {i + 1} --\n"
+                    f"-- original conflict block "
+                    f"{string.ascii_uppercase[i % 26]}"
+                    f"{'2' if i >= 26 else ''} (reference only; NOT a region)"
+                    f" --\n"
                     f"BASE:\n{b.base_text or '(empty)'}\n"
                     f"CURRENT (upstream):\n{b.current_text}\n"
                     f"REPLAYED (the replayed commit):\n{b.replayed_text}")
@@ -387,7 +396,7 @@ For EACH region above, decide its final content: weave both sides' intent, and w
 Respond with ONLY a JSON object:
 {{"regions": [{{"id": <region number>, "replacement": "<the full final text of that region>"}}]}}
 
-Every shown region must appear exactly once; copy a region verbatim when it needs no edit."""
+"id" is the REGION number from the windowed buffer above ({', '.join(str(i) for i in range(1, len(regions) + 1))}), never a conflict block's letter. Every shown region must appear exactly once; copy a region verbatim when it needs no edit."""
         if budget and not self.core.fits(prompt, budget):
             return None  # the caller declines loudly — never a swallowed 400
         return prompt
