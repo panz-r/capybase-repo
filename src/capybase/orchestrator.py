@@ -20233,10 +20233,20 @@ attach_brief_advisory(
                                         f"failed the gate; the {_sp_side} "
                                         f"splice verifies"),
                                 })
+                            # the pick replaces EVERY unit's accepted
+                            # text (php-history-0029: one unit's compile
+                            # error discarded two correct resolutions)
+                            _sp_acc = {ou.unit_id: c.resolved_text
+                                       for ou, c in (accepted or [])}
                             self.journal.emit(
                                 "side_pick_applied",
                                 {"side": _sp_side, "path": path,
-                                 "sig": _sig[:60], "hoisted": True},
+                                 "sig": _sig[:60], "hoisted": True,
+                                 "units_total": len(_sp_cands),
+                                 "units_overwritten": [
+                                     u.unit_id for u, _c in _sp_cands
+                                     if (getattr(u, _sp_side, None).text or "")
+                                     != _sp_acc.get(u.unit_id)][:8]},
                                 step_index=self.step, path=path)
                             return [(_sp_unit, _sp_cand)]
                 except Exception as _rung_exc:  # noqa: BLE001 — side-pick is best-effort
