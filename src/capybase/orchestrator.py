@@ -1064,6 +1064,31 @@ def _recovery_strategy_for(recovery_retry_count: int, prev_candidate) -> str:
     return ("reduced_context" if recovery_retry_count >= 2 or truncated
             else "reframe")
 
+
+def _composed_ranges_for(original, accepted) -> list:
+    """The units' occupied ranges in the COMPOSED buffer (line
+    coordinates), from the accepted candidates' spans — empty when they
+    cannot be computed (callers treat that as no range information).
+
+    Module-level on purpose: the exhaustion seam and the context-merge leg
+    both call it through the module's globals, so a patch on
+    ``capybase.orchestrator._composed_ranges_for`` intercepts and a
+    stand-in orchestrator (the seam's tests) needs no method for it."""
+    try:
+        from capybase.adapters.parsers import (
+            splice_all_resolutions_with_ranges,
+        )
+        _spans = [(u.marker_span, c.resolved_text)
+                  for u, c in (accepted or []) if u.marker_span]
+        if _spans and original:
+            _t, _entries = splice_all_resolutions_with_ranges(
+                original, _spans)
+            return [r for _s, r in _entries]
+    except Exception:  # noqa: BLE001 — ranges are best-effort
+        pass
+    return []
+
+
 class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  _ReportingMixin, _InteractiveMixin, _EmptySideMixin):
     # S31-1(b): the merge machinery's promoted home — the file-scope
@@ -11575,24 +11600,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             {"path": path, "reason": reason, **extra},
             step_index=self.step, path=path)
 
-    def _composed_ranges_for(self, original, accepted) -> list:
-        """The units' occupied ranges in the COMPOSED buffer (line
-        coordinates), from the accepted candidates' spans — empty when they
-        cannot be computed (callers treat that as no range information)."""
-        try:
-            from capybase.adapters.parsers import (
-                splice_all_resolutions_with_ranges,
-            )
-            _spans = [(u.marker_span, c.resolved_text)
-                      for u, c in (accepted or []) if u.marker_span]
-            if _spans and original:
-                _t, _entries = splice_all_resolutions_with_ranges(
-                    original, _spans)
-                return [r for _s, r in _entries]
-        except Exception:  # noqa: BLE001 — ranges are best-effort
-            pass
-        return []
-
     def _try_arity_repair(self, path, language, original, units, accepted,
                           buffer, file_validation, composed_ranges):
         """A compiler-named argument-count mismatch on a call outside every
@@ -11671,7 +11678,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # failures and asks for REGION REPLACEMENTS; an unfittable
             # prompt declines LOUDLY before any engine call.
             _ranges: list[tuple[int, int, int]] = (
-                self._composed_ranges_for(original, accepted))
+                _composed_ranges_for(original, accepted))
             _budget = self.merge_context_builder.core.window_budget(
                 self.config.model)
             _fit = self.merge_context_builder.fitted_prompt(
@@ -15022,7 +15029,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _cm = self._try_arity_repair(
                                     path, language, original, units, accepted,
                                     buffer, file_validation,
-                                    self._composed_ranges_for(
+                                    _composed_ranges_for(
                                         original, accepted))
                             except Exception:  # noqa: BLE001 — never breaks
                                 _cm = None
