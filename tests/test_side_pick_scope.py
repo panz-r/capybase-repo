@@ -1,0 +1,138 @@
+"""The side-pick repair rung changes the unit that owns the failure only.
+
+php-history-0029: three conflicts resolved by the structural rules; the
+composed file failed to build on one unit's line; the side-pick rung
+re-spliced ALL THREE units to the current side, it compiled, and it shipped
+— two correct resolutions discarded, and the suite failed on the change one
+of them carried. The pick now takes the owner's resolution only (the unit
+the failure is attributed to; a whole-file unit is the file) and declines
+by name when no unit owns the failure (php-history-0037: a coherence
+failure outside the lone unit's range let the pick replace the weave with
+the whole current file).
+"""
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from capybase.config import Config
+from capybase.conflict_model import (
+    CandidateResolution,
+    ConflictSide,
+    ConflictUnit,
+    VerificationResult,
+)
+from capybase.orchestrator import Orchestrator
+from capybase.verification import VerificationFailure
+
+PATH = "src/f.c"
+ORIGINAL = ("a\n<<<<<<< A\nW0-cur\n=======\nW0-rep\n>>>>>>> B\n"
+            "b\n<<<<<<< A\nW1-cur\n=======\nW1-rep\n>>>>>>> B\nc\n")
+SPAN0, SPAN1 = (1, 5), (7, 11)
+
+
+def _unit(n: int, span) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="c",
+        conflict_type="UU", unit_id=f"src/f.c:1:{n}", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=f"W{n}-cur\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=f"W{n}-rep\n"),
+        original_worktree_text=ORIGINAL, marker_span=span,
+        structural_metadata={})
+
+
+def _weave(unit: ConflictUnit) -> CandidateResolution:
+    return CandidateResolution(
+        candidate_id=f"{unit.unit_id}:structural", unit_id=unit.unit_id,
+        model_name="structural", prompt_version="structural",
+        resolved_text=f"{unit.unit_id[-1]}-weave\n", provenance="deterministic_structural")
+
+
+def _orch(tmp_path, *, passes_when):
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    orch = Orchestrator(Config(), repo=str(repo), resolution_engine=None)
+    seen: list[str] = []
+
+    def verify_file(path, language, original, spans, **kw):
+        text = kw.get("whole_text") or ""
+        seen.append(text)
+        return VerificationResult(
+            candidate_id="under-test", unit_id="src/f.c:1:0",
+            passed=text == passes_when,
+            hard_failures=[] if text == passes_when else [
+                VerificationFailure(validator="syntax", severity="error",
+                                    message="still broken", detail={})])
+
+    orch.verification = SimpleNamespace(verify_file=verify_file)
+    return orch, seen
+
+
+def _failure(line: int) -> VerificationFailure:
+    return VerificationFailure(
+        validator="syntax", severity="error",
+        message=f"SyntaxError: boom (at line {line})", detail={})
+
+
+def _events(orch, name):
+    return [e.payload for e in orch.journal.read_events() if e.event_type == name]
+
+
+def test_the_pick_takes_the_owner_side_and_keeps_the_other_units(tmp_path):
+    u0, u1 = _unit(0, SPAN0), _unit(1, SPAN1)
+    accepted = [(u0, _weave(u0)), (u1, _weave(u1))]
+    # composed: a / 0-weave / b / 1-weave / c — the failure sits on unit 1
+    want = "a\n0-weave\nb\nW1-cur\nc\n"
+    orch, seen = _orch(tmp_path, passes_when=want)
+    got = orch._whole_file_repair(
+        PATH, accepted, ORIGINAL, [_failure(4)], deterministic_only=True)
+    assert got is not None
+    (wf_unit, cand), = got
+    assert cand.resolved_text == want and cand.prompt_version == "deterministic_side_pick"
+    ev, = _events(orch, "side_pick_applied")
+    assert ev["owner_unit"] == "src/f.c:1:1" and ev["side"] == "current"
+    assert ev["units_total"] == 2 and ev["units_overwritten"] == ["src/f.c:1:1"]
+    assert u0.original_worktree_text == ORIGINAL       # nothing rewritten in place
+
+
+def test_a_failure_no_unit_owns_declines_the_pick_by_name(tmp_path):
+    u0, u1 = _unit(0, SPAN0), _unit(1, SPAN1)
+    accepted = [(u0, _weave(u0)), (u1, _weave(u1))]
+    # line 1 is the context above both blocks: nothing owns it
+    orch, seen = _orch(tmp_path, passes_when="never")
+    orch._whole_file_repair(
+        PATH, accepted, ORIGINAL, [_failure(1)], deterministic_only=True)
+    ev, = _events(orch, "side_pick_declined")
+    assert ev["reason"] == "no_owning_unit" and ev["path"] == PATH
+    assert _events(orch, "side_pick_applied") == []
+    # no side swap was ever offered to the gate: nothing verified is the
+    # file with a unit resolved to a pristine side
+    assert "a\nW0-cur\nb\nW1-cur\nc\n" not in seen
+    assert "a\nW0-cur\nb\nW1-weave\nc\n" not in seen
+    assert "a\nW0-rep\nb\nW1-weave\nc\n" not in seen
+
+
+def test_a_whole_file_unit_owns_its_failures(tmp_path):
+    """One whole-file unit IS the file: an unattributed line still leaves
+    nothing else to blame, and the pick takes the side's file."""
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="python",
+        conflict_type="AA", unit_id="src/f.py:whole", unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="def f():\n    return 1\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="def f():\n    return 1\n"),
+        original_worktree_text="def f():\nreturn 1\n", marker_span=None,
+        structural_metadata={})
+    broken = CandidateResolution(
+        candidate_id="b", unit_id=unit.unit_id, model_name="m", prompt_version="v",
+        resolved_text="def f():\nreturn 1\n", provenance="plain_llm")
+    good = "def f():\n    return 1\n"
+    orch, _seen = _orch(tmp_path, passes_when=good)
+    got = orch._whole_file_repair(
+        PATH, [(unit, broken)], unit.original_worktree_text, [_failure(2)],
+        deterministic_only=True)
+    assert got is not None and got[0][1].resolved_text == good
+    ev, = _events(orch, "side_pick_applied")
+    assert ev["owner_unit"] == unit.unit_id

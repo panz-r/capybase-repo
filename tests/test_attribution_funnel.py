@@ -504,6 +504,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # side-taken unit (side_take_reopen.py): every candidate decline
         # is journaled with its stage and reason; the landing shows as
         # side_take_reopened — admission telemetry, never a funnel stage
+        "side_pick_declined",  # the side-pick rung's NAMED decline
+        # (no_owning_unit): the pick changes the attributed unit only
+        # — admission telemetry, never a funnel stage
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"

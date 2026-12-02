@@ -18286,6 +18286,16 @@ attach_brief_advisory(
         # the conditional context.
         _tiered_active = self.config.policy.max_whole_file_repair_seconds > 0
         _skip_model_re_resolve = False
+        # The side-pick's owner: the unit the failure is ATTRIBUTED to
+        # (a whole-file unit is the file, so it owns every failure). The
+        # last-unit fallback below feeds the model re-resolve, never the
+        # pick — php-history-0037: a coherence failure outside the lone
+        # unit's range (context-owned) let the pick replace the weave
+        # with the whole current file.
+        _sp_owner: "int | None" = fault_idx if fault_idx >= 0 else None
+        if _sp_owner is None and len(units) == 1 \
+                and units[0].marker_span is None:
+            _sp_owner = 0
         if fault_idx < 0:
             fault_idx = max(0, len(accepted) - 1)
             _is_pp_failure = any(
@@ -18388,6 +18398,7 @@ attach_brief_advisory(
                             best_idx = i
                     if best_idx >= 0:
                         fault_idx = best_idx
+                        _sp_owner = best_idx
                         self.journal.emit(
                             "candidate_validated",
                             {
@@ -19584,20 +19595,37 @@ attach_brief_advisory(
                     except Exception:  # noqa: BLE001
                         pass
             _sp_guard = self._side_pick_churn_ok(path)
-            if f"sidepick:{_sig}" not in _tried and _sp_guard is not False:
+            if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
+                    and _sp_owner is None):
+                _tried.add(f"sidepick:{_sig}")
+                self.journal.emit(
+                    "side_pick_declined",
+                    {"path": path, "sig": _sig[:60], "hoisted": True,
+                     "reason": "no_owning_unit"},
+                    step_index=self.step, path=path)
+            if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
+                    and _sp_owner is not None):
                 _tried.add(f"sidepick:{_sig}")
                 try:
+                    # the pick changes the OWNER's resolution only; every
+                    # other unit keeps its accepted text (php-history-0029:
+                    # one unit's compile error re-spliced all three units
+                    # to one side and discarded two correct resolutions)
+                    _sp_owner_unit = units[_sp_owner]
                     for _sp_side, _sp_cands in _whole_file_side_candidates(
-                    units,
+                    [_sp_owner_unit],
                     on_decline=lambda s, u, sh: _emit_wf_side_decline(
                         self.journal, self.step, path, s, u, sh)):
+                        _sp_by_id = {u.unit_id: c for u, c in _sp_cands}
+                        _sp_list = [(u, _sp_by_id.get(u.unit_id, c))
+                                    for u, c in accepted]
                         _sp_spans = [
                             (u.marker_span, c.resolved_text)
-                            for u, c in _sp_cands]
+                            for u, c in _sp_list]
                         _sp_val = self.verification.verify_file(
                             path, language, original, _sp_spans,
                             repo_root=str(self.git.repo),
-                            whole_text=_resolved_buffer(original, _sp_cands),
+                            whole_text=_resolved_buffer(original, _sp_list),
                             pristine_side_texts=(
                                 [t for t in (self._micro_stage_sides(path)[0]
                                  or {}).values() if t.strip()] or None),
@@ -19610,7 +19638,7 @@ attach_brief_advisory(
                             # side's block fragment (sqlite-0016 wrote a
                             # 118-byte fragment over 57KB of oracle-equal
                             # content through this exact hole).
-                            _sp_full = _resolved_buffer(original, _sp_cands)
+                            _sp_full = _resolved_buffer(original, _sp_list)
                             _sp_unit = _sp_cands[0][0].model_copy(
                                 update={"marker_span": None,
                                         "unit_kind": "whole_file"})
@@ -19628,20 +19656,18 @@ attach_brief_advisory(
                                         f"failed the gate; the {_sp_side} "
                                         f"splice verifies"),
                                 })
-                            # the pick replaces EVERY unit's accepted
-                            # text (php-history-0029: one unit's compile
-                            # error discarded two correct resolutions)
                             _sp_acc = {ou.unit_id: c.resolved_text
                                        for ou, c in (accepted or [])}
                             self.journal.emit(
                                 "side_pick_applied",
                                 {"side": _sp_side, "path": path,
                                  "sig": _sig[:60], "hoisted": True,
-                                 "units_total": len(_sp_cands),
+                                 "owner_unit": _sp_owner_unit.unit_id,
+                                 "units_total": len(_sp_list),
                                  "units_overwritten": [
-                                     u.unit_id for u, _c in _sp_cands
-                                     if (getattr(u, _sp_side, None).text or "")
-                                     != _sp_acc.get(u.unit_id)][:8]},
+                                     u.unit_id for u, c in _sp_list
+                                     if (c.resolved_text or "")
+                                     != (_sp_acc.get(u.unit_id) or "")][:8]},
                                 step_index=self.step, path=path)
                             return [(_sp_unit, _sp_cand)]
                 except Exception as _rung_exc:  # noqa: BLE001 — side-pick is best-effort
@@ -19949,23 +19975,37 @@ attach_brief_advisory(
             # re-merges into the same gate failure every round.
             # S27-extend-21: the same churn guard as the hoisted site —
             # no side-landing on two-sided conflicts (content loss).
-            if f"sidepick:{_sig}" not in _tried and _sp_guard is not False:
+            if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
+                    and _sp_owner is None):
+                _tried.add(f"sidepick:{_sig}")
+                self.journal.emit(
+                    "side_pick_declined",
+                    {"path": path, "sig": _sig[:60],
+                     "reason": "no_owning_unit"},
+                    step_index=self.step, path=path)
+            if (f"sidepick:{_sig}" not in _tried and _sp_guard is not False
+                    and _sp_owner is not None):
                 _tried.add(f"sidepick:{_sig}")
                 try:
                     _sp_sides, _ = self._micro_stage_sides(path)
                     _sp_pristine = [t for t in (_sp_sides or {}).values()
                                     if t.strip()] or None
+                    # the owner's resolution only (the hoisted site's law)
+                    _sp_owner_unit = units[_sp_owner]
                     for _sp_side, _sp_cands in _whole_file_side_candidates(
-                    units,
+                    [_sp_owner_unit],
                     on_decline=lambda s, u, sh: _emit_wf_side_decline(
                         self.journal, self.step, path, s, u, sh)):
+                        _sp_by_id = {u.unit_id: c for u, c in _sp_cands}
+                        _sp_list = [(u, _sp_by_id.get(u.unit_id, c))
+                                    for u, c in accepted]
                         _sp_spans = [
                             (u.marker_span, c.resolved_text)
-                            for u, c in _sp_cands]
+                            for u, c in _sp_list]
                         _sp_val = self.verification.verify_file(
                             path, language, original, _sp_spans,
                             repo_root=str(self.git.repo),
-                            whole_text=_resolved_buffer(original, _sp_cands),
+                            whole_text=_resolved_buffer(original, _sp_list),
                             pristine_side_texts=_sp_pristine,
                         )
                         self._journal_validation(
@@ -19974,7 +20014,7 @@ attach_brief_advisory(
                             # s27-66: carry the FULL verified splice (see the
                             # sibling site) — the block fragment must not ride
                             # a whole_file unit.
-                            _sp_full = _resolved_buffer(original, _sp_cands)
+                            _sp_full = _resolved_buffer(original, _sp_list)
                             _sp_unit = _sp_cands[0][0].model_copy(
                                 update={"marker_span": None,
                                         "unit_kind": "whole_file"})
@@ -19997,7 +20037,9 @@ attach_brief_advisory(
                             self.journal.emit(
                                 "side_pick_applied",
                                 {"side": _sp_side, "path": path,
-                                 "sig": _sig[:60]},
+                                 "sig": _sig[:60],
+                                 "owner_unit": _sp_owner_unit.unit_id,
+                                 "units_total": len(_sp_list)},
                                 step_index=self.step, path=path)
                             return [(_sp_unit, _sp_cand)]
                 except Exception as _rung_exc:  # noqa: BLE001 — side-pick is best-effort
