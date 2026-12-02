@@ -470,6 +470,79 @@ def test_the_run_loop_weaves_when_neither_side_passes(tmp_path):
     assert "return 3" in _show(repo, "feat:lib.py")
 
 
+def test_weave_prompt_recovers_hunk_base_surrounding_context_and_flip_error(tmp_path):
+    """When unit.base holds the whole file blob (as in real extraction),
+    _reopen_path passes base_file + stage sides to region_base_texts so the
+    model receives the hunk-scoped BASE, bounded surrounding context, and
+    Candidate 1's compile error."""
+    base_hunk = "    old_flag = 1\n    v = fetch()\n"
+    cur_hunk = "    mode = NEW_MODE\n    v = fetch()\n"
+    rep_hunk = "    old_flag = 1\n    v = fetch_safe()\n"
+    head = "def run(mode):\n    setup()\n"
+    tail = "    finish(v)\n    return v\n"
+    orig = (head + "<<<<<<< A\n" + cur_hunk + "=======\n" + rep_hunk
+            + ">>>>>>> B\n" + tail)
+    span = (2, 8)
+    u = ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="python",
+        conflict_type="UU", unit_id="lib.py:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=head + base_hunk + tail,
+                          blob_oid="deadbeef"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur_hunk),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep_hunk),
+        original_worktree_text=orig, marker_span=span,
+        enclosing_symbol=None, risk_tags=[], structural_metadata={},
+    )
+    weave = "    mode = NEW_MODE\n    v = fetch_safe()\n"
+    engine = _Engine(reply=f"```python\n{weave}```")
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[True],
+                     engine=engine, on_disk=head + cur_hunk + tail)
+    orch._stall_stage_sides = lambda _p: {
+        "current": head + cur_hunk + tail,
+        "replayed": head + rep_hunk + tail,
+    }
+    orch._verify = [False, True]
+    orig_verify = orch.verification.verify_file
+    def _verify_err(path, language, original, spans, **kw):
+        res = orig_verify(path, language, original, spans, **kw)
+        if not res.passed:
+            return NS(passed=False, hard_failures=["NameError: 'old_flag' undeclared"])
+        return res
+    orch.verification = NS(verify_file=_verify_err)
+
+    assert try_reopen_side_taken(orch, _result(_take(u, cur_hunk, "current"))) is True
+    (prompt, _ask), = engine.asks
+    assert "BASE (the region's common ancestor):" in prompt
+    assert "old_flag = 1\n    v = fetch()" in prompt
+    assert "SURROUNDING CONTEXT BEFORE" in prompt and "def run(mode):" in prompt
+    assert "SURROUNDING CONTEXT AFTER" in prompt and "finish(v)" in prompt
+    assert "Taking the other side verbatim failed verification/build:" in prompt
+    assert "'old_flag' undeclared" in prompt
+
+
+def test_surrounding_context_stops_at_neighboring_conflict_markers():
+    orig = ("top()\n<<<<<<< A\na()\n=======\nb()\n>>>>>>> B\n"
+            "mid()\n<<<<<<< A\nc()\n=======\nd()\n>>>>>>> B\nend()\n")
+    u = _unit("lib.py:1:1", cur="c()\n", rep="d()\n", span=(7, 11), original=orig)
+    prompt = weave_prompt(PATH, "python", [(u, "current")], [None], [],
+                          original=orig)
+    assert "mid()" in prompt
+    assert "end()" in prompt
+    assert ">>>>>>> B" not in prompt
+    assert "a()" not in prompt
+
+
+def test_flip_error_omitted_when_flip_compiled_cleanly_and_failed_only_at_gate(tmp_path):
+    u = _unit()
+    weave = "def a():\n    return 3\n"
+    engine = _Engine(reply=f"```python\n{weave}```")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                     engine=engine)
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    (prompt, _ask), = engine.asks
+    assert "Taking the other side verbatim failed verification/build:" not in prompt
+
+
 def _show(repo: Path, spec: str) -> str:
     from tests.conftest import git
     return git(repo, "show", spec).stdout

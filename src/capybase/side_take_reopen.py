@@ -88,10 +88,44 @@ def file_spans(accepted: list, new_texts: dict) -> list:
             for u, c in accepted]
 
 
+_MARKER_PREFIXES = ("<<<<<<<", "|||||||", "=======", ">>>>>>>")
+
+
+def _surrounding_context(
+    original: str,
+    marker_span: tuple[int, int] | None,
+    radius: int = 12,
+) -> tuple[str, str]:
+    """Bounded read-only lines immediately before and after ``marker_span``
+    in ``original``, stopping at any neighboring conflict marker."""
+    if not original or marker_span is None or radius <= 0:
+        return "", ""
+    lines = original.splitlines()
+    start, end = marker_span
+    if start < 0 or end >= len(lines) or start > end:
+        return "", ""
+    before_lines: list[str] = []
+    for ln in reversed(lines[max(0, start - radius):start]):
+        if ln.startswith(_MARKER_PREFIXES):
+            break
+        before_lines.append(ln)
+    before_lines.reverse()
+    after_lines: list[str] = []
+    for ln in lines[end + 1:min(len(lines), end + 1 + radius)]:
+        if ln.startswith(_MARKER_PREFIXES):
+            break
+        after_lines.append(ln)
+    before = "\n".join(before_lines)
+    after = "\n".join(after_lines)
+    return (before if before.strip() else ""), (after if after.strip() else "")
+
+
 def weave_prompt(path: str, lang: str, taken: list, bases: list,
-                 failing: list) -> str:
+                 failing: list, *, original: str = "",
+                 flip_error: str = "") -> str:
     """The merge ask for the side-taken units: both arms, the region's base
-    when known, and the suite's failing tests as the evidence."""
+    when known, bounded surrounding lines, the suite's failing tests, and
+    any compiler diagnostic from the verbatim flip."""
     lang = lang or ""
     parts = [
         f"You are re-merging {len(taken)} git conflict region(s) in "
@@ -100,22 +134,40 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         "suite failed. For EACH region below, merge CURRENT and REPLAYED "
         "into one correct region that preserves BOTH sides' changes and "
         "makes the failing tests pass. Output ONE fenced code block per "
-        "region, in order, nothing else."]
+        "region (replacing ONLY the conflict region, NOT the surrounding "
+        "context), in order, nothing else."]
     if failing:
         parts.append("\nThe suite's failing tests (the evidence that the "
                      "verbatim take lost work):")
         parts += [f"- {name}" for name in failing]
+    if flip_error and flip_error.strip():
+        parts.append(
+            "\nTaking the other side verbatim failed verification/build:\n"
+            f"```\n{flip_error.strip()}\n```\n"
+            "Adapt any identifier, variable, or call from the other side that "
+            "no longer compiles in the current file.")
     for i, ((unit, side), base) in enumerate(zip(taken, bases), 1):
         cur_a = side_text(unit, "current")
         rep_a = side_text(unit, "replayed")
+        before, after = _surrounding_context(
+            original, getattr(unit, "marker_span", None))
+        before_sec = (
+            "SURROUNDING CONTEXT BEFORE (read-only — do not repeat in output):\n"
+            f"```{lang}\n{before}\n```\n"
+            if before else "")
         base_sec = (
             f"BASE (the region's common ancestor):\n```{lang}\n{base}\n```\n"
             if base else "")
+        after_sec = (
+            "\nSURROUNDING CONTEXT AFTER (read-only — do not repeat in output):\n"
+            f"```{lang}\n{after}\n```"
+            if after else "")
         parts.append(
             f"\n--- REGION {i} ({unit.unit_id}) --- first taken verbatim "
-            f"from {side.upper()}\n{base_sec}"
+            f"from {side.upper()}\n{before_sec}{base_sec}"
             f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
-            f"REPLAYED (the commit being applied):\n```{lang}\n{rep_a}\n```")
+            f"REPLAYED (the commit being applied):\n```{lang}\n{rep_a}\n```"
+            f"{after_sec}")
     return "\n".join(parts) + (
         f"\n\nOutput exactly {len(taken)} fenced ```{lang} block(s), "
         "region 1 first.")
@@ -216,11 +268,13 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
         snapshot: bytes | None = target.read_bytes()
     except OSError:
         snapshot = None
+    sides: dict = {}
     pristine = None
     try:
         sides = orch._stall_stage_sides(path) or {}
         pristine = [t for t in sides.values() if (t or "").strip()] or None
     except Exception:  # noqa: BLE001 — the sides are advisory evidence
+        sides = {}
         pristine = None
 
     def _decline(candidate, stage, why, **extra):
@@ -255,23 +309,41 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
     spans = file_spans(accepted, flips)
     buffer = splice_all_resolutions(original, spans)
     val = _verify(spans, buffer)
+    flip_error = ""
     if val.passed:
         if _land(orch, result, path, target, buffer, here, flips,
                  "other_side", val, _decline):
             return True
     else:
+        hard = getattr(val, "hard_failures", None) or []
+        flip_error = "\n".join(
+            getattr(f, "message", None) or str(f) for f in hard[:4]
+        )[:600]
         _decline("other_side", "verify",
-                 str((getattr(val, "hard_failures", None) or [""])[0])[:160]
+                 str((hard or [""])[0])[:160]
                  or "verify failed")
     _restore()
 
     # 2. the model weave
     taken_arms = [(unit, side) for _ou, unit, _c, side in here]
+    base_file = (sides.get("base")
+                 or getattr(getattr(taken_arms[0][0], "base", None), "text", "")
+                 or "")
+    if not base_file and hasattr(orch.git, "read_blob"):
+        try:
+            raw_base = orch.git.read_blob("REBASE_HEAD^", path)
+            if raw_base:
+                base_file = raw_base.decode("utf-8", "surrogateescape")
+        except Exception:  # noqa: BLE001 — base blob is advisory
+            base_file = ""
     try:
-        bases = region_base_texts([u for u, _s in taken_arms], "", None)
+        bases = region_base_texts(
+            [u for u, _s in taken_arms], base_file, sides or None)
     except Exception:  # noqa: BLE001 — the base is optional in the prompt
         bases = [None] * len(taken_arms)
-    prompt = weave_prompt(path, language, taken_arms, bases, failing)
+    prompt = weave_prompt(
+        path, language, taken_arms, bases, failing,
+        original=original, flip_error=flip_error)
     arms_tok = sum(
         estimate_tokens(side_text(u, "current"))
         + estimate_tokens(side_text(u, "replayed"))
@@ -282,6 +354,11 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
     window = int(getattr(cfg, "context_window", 0) or 0) or 8192
     prompt_tok = estimate_tokens(prompt)
     out_tok = max(256, arms_tok // 2 + 64)
+    if prompt_tok + out_tok > window - 256 and original:
+        prompt = weave_prompt(
+            path, language, taken_arms, bases, failing,
+            original="", flip_error=flip_error)
+        prompt_tok = estimate_tokens(prompt)
     if prompt_tok + out_tok > window - 256:
         _decline("model_weave", "prompt", "prompt_over_window",
                  prompt_tokens=prompt_tok, output_tokens=out_tok,
