@@ -19646,17 +19646,21 @@ attach_brief_advisory(
                     for _sp_side, _sp_cands in _whole_file_side_candidates(
                     [_sp_owner_unit],
                     on_decline=lambda s, u, sh: _emit_wf_side_decline(
-                        self.journal, self.step, path, s, u, sh)):
+                        self.journal, self.step, path, s, u, sh),
+                    allow_empty_span=True):
                         _sp_by_id = {u.unit_id: c for u, c in _sp_cands}
                         _sp_list = [(u, _sp_by_id.get(u.unit_id, c))
                                     for u, c in accepted]
+                        _sp_full = _resolved_buffer(original, _sp_list)
+                        if not _sp_full.strip():
+                            continue
                         _sp_spans = [
                             (u.marker_span, c.resolved_text)
                             for u, c in _sp_list]
                         _sp_val = self.verification.verify_file(
                             path, language, original, _sp_spans,
                             repo_root=str(self.git.repo),
-                            whole_text=_resolved_buffer(original, _sp_list),
+                            whole_text=_sp_full,
                             pristine_side_texts=(
                                 [t for t in (self._micro_stage_sides(path)[0]
                                  or {}).values() if t.strip()] or None),
@@ -19669,7 +19673,6 @@ attach_brief_advisory(
                             # side's block fragment (sqlite-0016 wrote a
                             # 118-byte fragment over 57KB of oracle-equal
                             # content through this exact hole).
-                            _sp_full = _resolved_buffer(original, _sp_list)
                             _sp_unit = _sp_cands[0][0].model_copy(
                                 update={"marker_span": None,
                                         "unit_kind": "whole_file"})
@@ -20026,17 +20029,21 @@ attach_brief_advisory(
                     for _sp_side, _sp_cands in _whole_file_side_candidates(
                     [_sp_owner_unit],
                     on_decline=lambda s, u, sh: _emit_wf_side_decline(
-                        self.journal, self.step, path, s, u, sh)):
+                        self.journal, self.step, path, s, u, sh),
+                    allow_empty_span=True):
                         _sp_by_id = {u.unit_id: c for u, c in _sp_cands}
                         _sp_list = [(u, _sp_by_id.get(u.unit_id, c))
                                     for u, c in accepted]
+                        _sp_full = _resolved_buffer(original, _sp_list)
+                        if not _sp_full.strip():
+                            continue
                         _sp_spans = [
                             (u.marker_span, c.resolved_text)
                             for u, c in _sp_list]
                         _sp_val = self.verification.verify_file(
                             path, language, original, _sp_spans,
                             repo_root=str(self.git.repo),
-                            whole_text=_resolved_buffer(original, _sp_list),
+                            whole_text=_sp_full,
                             pristine_side_texts=_sp_pristine,
                         )
                         self._journal_validation(
@@ -20045,7 +20052,6 @@ attach_brief_advisory(
                             # s27-66: carry the FULL verified splice (see the
                             # sibling site) — the block fragment must not ride
                             # a whole_file unit.
-                            _sp_full = _resolved_buffer(original, _sp_list)
                             _sp_unit = _sp_cands[0][0].model_copy(
                                 update={"marker_span": None,
                                         "unit_kind": "whole_file"})

@@ -46,6 +46,7 @@ def _whole_file_side_candidates(
     units: list,
     *,
     on_decline=None,
+    allow_empty_span: bool = False,
 ) -> list[tuple[str, list[tuple["ConflictUnit", "CandidateResolution"]]]]:
     """Generate whole-file all-current and all-replayed accepted lists.
 
@@ -76,7 +77,9 @@ def _whole_file_side_candidates(
             (getattr(getattr(u, side, None), "text", "") or "")
             for u in units
         ]
-        if all(not t.strip() for t in texts):
+        if all(not t.strip() for t in texts) and not (
+                allow_empty_span and units
+                and all(u.marker_span is not None for u in units)):
             # s27-72 (sixth pass), narrowed s27-73 (seventh): only a side
             # whose EVERY unit text is empty resolves the whole file empty —
             # that splice passes verify_file VACUOUSLY (no markers, parses
@@ -86,7 +89,10 @@ def _whole_file_side_candidates(
             # deletion-respect. A single empty side within a multi-unit
             # file is a WITHIN-FILE block deletion: the splice still
             # compiles, verification is real, and dropping the side would
-            # remove a legitimate rescue candidate.
+            # remove a legitimate rescue candidate. When a scoped caller
+            # passes a single marker-span owner unit (allow_empty_span=True),
+            # its empty side is likewise a within-file block deletion; the
+            # caller guards against an empty resulting full buffer.
             continue
         cands: list[tuple] = []
         for unit, text in zip(units, texts):

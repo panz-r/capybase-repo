@@ -136,3 +136,66 @@ def test_a_whole_file_unit_owns_its_failures(tmp_path):
     assert got is not None and got[0][1].resolved_text == good
     ev, = _events(orch, "side_pick_applied")
     assert ev["owner_unit"] == unit.unit_id
+
+
+def test_the_pick_allows_an_empty_side_on_a_marker_span_owner(tmp_path):
+    """php-history-0029: when the owning marker unit's current side is a
+    within-file block deletion (''), scoping side-pick to [_sp_owner_unit]
+    must still offer that empty side rather than dropping it as a whole-file
+    delete, while preserving every other unit's accepted resolution."""
+    orig = ("a\n<<<<<<< A\n=======\nint dup;\n>>>>>>> B\n"
+            "b\n<<<<<<< A\nW1-cur\n=======\nW1-rep\n>>>>>>> B\nc\n")
+    u0 = ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="c",
+        conflict_type="UU", unit_id="src/f.c:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int dup;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int dup;\n"),
+        original_worktree_text=orig, marker_span=(1, 4),
+        structural_metadata={})
+    u1 = ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="c",
+        conflict_type="UU", unit_id="src/f.c:1:1", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="W1-cur\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="W1-rep\n"),
+        original_worktree_text=orig, marker_span=(6, 10),
+        structural_metadata={})
+    broken0 = CandidateResolution(
+        candidate_id="src/f.c:1:0:structural", unit_id=u0.unit_id,
+        model_name="structural", prompt_version="structural",
+        resolved_text="int dup;\nint dup;\n", provenance="deterministic_structural")
+    accepted = [(u0, broken0), (u1, _weave(u1))]
+    # composed: a / int dup; / int dup; / b / 1-weave / c -> failure on line 2 (unit 0)
+    want = "a\nb\n1-weave\nc\n"
+    orch, seen = _orch(tmp_path, passes_when=want)
+    got = orch._whole_file_repair(
+        PATH, accepted, orig, [_failure(2)], deterministic_only=True)
+    assert got is not None
+    assert want in seen
+    ev, = _events(orch, "side_pick_applied")
+    assert ev["owner_unit"] == "src/f.c:1:0" and ev["side"] == "current"
+    assert ev["units_overwritten"] == ["src/f.c:1:0"]
+
+
+def test_the_pick_refuses_an_empty_full_file_splice(tmp_path):
+    """If a single marker block spans the entire file and its side is empty,
+    splicing it produces an empty buffer — side-pick must never offer an
+    empty file to verify_file."""
+    orig = "<<<<<<< A\n=======\nint x;\n>>>>>>> B\n"
+    u0 = ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="c",
+        conflict_type="UU", unit_id="src/f.c:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int x;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=""),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int x;\n"),
+        original_worktree_text=orig, marker_span=(0, 3),
+        structural_metadata={})
+    broken0 = CandidateResolution(
+        candidate_id="b", unit_id=u0.unit_id, model_name="m", prompt_version="v",
+        resolved_text="int x;\nint x;\n", provenance="plain_llm")
+    orch, seen = _orch(tmp_path, passes_when="")
+    orch._whole_file_repair(
+        PATH, [(u0, broken0)], orig, [_failure(1)], deterministic_only=True)
+    assert "" not in seen
+    assert _events(orch, "side_pick_applied") == []
