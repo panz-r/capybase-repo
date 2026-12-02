@@ -147,6 +147,31 @@ def test_rung5_freeform_last_resort(tmp_path):
     assert apps[0].mechanism == "typed_FREEFORM"
 
 
+def test_declined_proposals_are_journaled_bounded(tmp_path):
+    """An unparseable or out-of-vocabulary proposal leaves its head (<= 600
+    chars) and its full length on the decline event, so a stop can be read
+    after the fact without the model's raw reply on disk."""
+    g, cluster, diags, texts, targets = _shape()
+    junk = "I would edit ext/reflection/php_reflection.c but it is not allowed. " * 30
+    client = _RecordingClient([
+        junk,      # rung 3: prose, no JSON object
+        "```json\n{\"kind\": \"EDIT_FILE\", \"file\": \"lib.py\"}\n```",  # rung 4
+        json.dumps({"kind": "FREEFORM", "file": "caller.py",
+                    "code": "out = connect('h', 8080)\n",
+                    "rationale": "x"}),
+    ])
+    orch = _orch(tmp_path, client)
+    apps = orch._causal_model_repair(cluster, g, diags, texts, targets)
+    assert len(apps) == 1
+    events = [e for e in orch.journal.read_events()
+              if e.event_type == "causal_repair_model_declined"]
+    assert [e.payload["rung"] for e in events] == [3, 4]
+    assert events[0].payload["proposal_chars"] == len(junk.strip())
+    assert events[0].payload["proposal_head"] == junk.strip()[:600]
+    assert events[1].payload["proposal_head"].startswith("```json")
+    assert all(len(e.payload["proposal_head"]) <= 600 for e in events)
+
+
 def test_rung2_template_fill_beats_the_typed_rungs(tmp_path):
     """A proven fill-needing family (the non-literal added argument
     the deterministic layer must not invent) routes to rung 2: the

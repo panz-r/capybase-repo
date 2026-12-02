@@ -572,3 +572,137 @@ def test_stage_seat_accepts_the_model_merge_tag():
     i = src.index(needle)
     window = src[i:i + 120]
     assert '"flip", "model_merge"' in window, window
+
+
+def test_region_merge_uses_marker_base_over_whole_file_stage_base():
+    """Marker-block units carry the whole stage-1 file on u.base.text for
+    context; _both_rewrite_model_merge must read the region's own base
+    (marker_base_text) rather than stuffing the whole file into the prompt
+    and declining prompt_over_window."""
+    whole_file_base = "".join(f"pad_{i} = {i}\n" for i in range(4000))
+    o = _route_orch([_U1_WOVEN, _U2_WOVEN])
+    units = _wf_units()
+    for u, arms in zip(units, (_U1_ARMS, _U2_ARMS)):
+        u.base = ConflictSide(label="BASE", text=whole_file_base,
+                              blob_oid="a" * 40)
+        u.marker_base_text = arms[0]
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", whole_file_base,
+        {"current": "C", "replayed": "R"},
+        "buffer", "current", _ADJ, [(u, None) for u in units], "orig")
+    assert out is not None and out[0] == "model_merge"
+    assert len(o.resolution_engine.calls) == 1
+    assert "pad_3999" not in o.resolution_engine.calls[0]
+    assert "BASE (the region's common ancestor):" in o.resolution_engine.calls[0]
+
+
+def test_region_merge_uses_diff3_refined_base_when_marker_base_empty():
+    """When two-way markers leave marker_base_text empty, diff3_refined['base']
+    supplies the hunk-scoped base so large files still fit the window."""
+    whole_file_base = "".join(f"pad_{i} = {i}\n" for i in range(4000))
+    o = _route_orch([_U1_WOVEN, _U2_WOVEN])
+    units = _wf_units()
+    for u, arms in zip(units, (_U1_ARMS, _U2_ARMS)):
+        u.base = ConflictSide(label="BASE", text=whole_file_base,
+                              blob_oid="b" * 40)
+        u.marker_base_text = ""
+        u.structural_metadata["diff3_refined"] = {
+            "base": arms[0], "current": arms[1], "replayed": arms[2]}
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", whole_file_base,
+        {"current": "C", "replayed": "R"},
+        "buffer", "current", _ADJ, [(u, None) for u in units], "orig")
+    assert out is not None and out[0] == "model_merge"
+    assert len(o.resolution_engine.calls) == 1
+    assert "pad_3999" not in o.resolution_engine.calls[0]
+    assert arms[0].strip() in o.resolution_engine.calls[0]
+
+
+def test_region_merge_derives_hunk_base_via_diff3_on_large_two_way_file():
+    """php-history-0025 shape: a large file with two-way markers (empty
+    marker_base_text) and no diff3_refined on the unit. Lazy diff3 on the
+    stage blobs binds the hunk's own base by content, keeping the prompt
+    small and keeping base-echo rejection meaningful."""
+    prefix = "".join(f"head_{i} = {i}\n" for i in range(2500))
+    suffix = "".join(f"tail_{i} = {i}\n" for i in range(2500))
+    hunk_base = "    report(old_fmt, name)\n"
+    hunk_cur = (
+        "    if guard:\n"
+        "        report(uninit_fmt, name)\n"
+        "    else:\n"
+        "        report(old_fmt, name)\n"
+    )
+    hunk_rep = (
+        "    fmt = safe_fmt\n"
+        "    report(fmt, name)\n"
+    )
+    woven = (
+        "    if guard:\n"
+        "        report(uninit_fmt, name)\n"
+        "    else:\n"
+        "        fmt = safe_fmt\n"
+        "        report(fmt, name)\n"
+    )
+    stage_base = prefix + hunk_base + suffix
+    stage_cur = prefix + hunk_cur + suffix
+    stage_rep = prefix + hunk_rep + suffix
+    marker_orig = (
+        prefix
+        + "<<<<<<< current\n" + hunk_cur
+        + "=======\n" + hunk_rep
+        + ">>>>>>> replayed\n"
+        + suffix
+    )
+    u = ConflictUnit(
+        session_id="s", step_index=1, path="m.py", unit_id="m.py:1:0",
+        language="python",
+        base=ConflictSide(label="BASE", text=stage_base, blob_oid="c" * 40),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=hunk_cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=hunk_rep),
+        original_worktree_text=marker_orig,
+        marker_span=(2500, 2500 + len(hunk_cur.splitlines())
+                     + len(hunk_rep.splitlines()) + 2),
+        marker_base_text="",
+    )
+    o = _route_orch([woven])
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", stage_base,
+        {"current": stage_cur, "replayed": stage_rep},
+        stage_cur, "current", _ADJ, [(u, None)], marker_orig)
+    assert out is not None and out[0] == "model_merge"
+    assert len(o.resolution_engine.calls) == 1
+    prompt = o.resolution_engine.calls[0]
+    assert "head_0" not in prompt and "tail_2499" not in prompt
+    assert "report(old_fmt, name)" in prompt
+    assert "fmt = safe_fmt" in out[2] and "if guard:" in out[2]
+
+    # Base-echo check uses the derived hunk base (not the whole stage file).
+    o_echo = _route_orch([hunk_base])
+    out_echo = o_echo._both_rewrite_model_merge(
+        "m.py", "python", stage_base,
+        {"current": stage_cur, "replayed": stage_rep},
+        stage_cur, "current", _ADJ, [(u, None)], marker_orig)
+    assert out_echo is None
+    assert o_echo.journal.events[0][1]["reason"] == "not_a_weave"
+
+
+def test_region_merge_omits_base_when_hunk_base_unavailable():
+    """If no hunk base can be derived (whole-file blob, no marker base, no
+    diff3_refined, and no stage sides), omit the BASE section instead of
+    feeding the whole file."""
+    whole_file_base = "".join(f"pad_{i} = {i}\n" for i in range(4000))
+    o = _route_orch([_U1_WOVEN, _U2_WOVEN])
+    units = _wf_units()
+    for u in units:
+        u.base = ConflictSide(label="BASE", text=whole_file_base,
+                              blob_oid="d" * 40)
+        u.marker_base_text = ""
+    out = o._both_rewrite_model_merge(
+        "m.py", "python", "", {},
+        "buffer", "current", _ADJ, [(u, None) for u in units], "orig")
+    assert out is not None and out[0] == "model_merge"
+    assert len(o.resolution_engine.calls) == 1
+    prompt = o.resolution_engine.calls[0]
+    assert "pad_3999" not in prompt
+    assert "BASE (the region's common ancestor):" not in prompt
+

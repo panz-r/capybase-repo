@@ -28999,18 +28999,24 @@ attach_brief_advisory(prompt, _brief, _window)
             "into one correct region that preserves BOTH sides' "
             "changes. Output ONE fenced code block per region, in "
             "order, nothing else."]
+        from capybase.composition_guard import region_base_texts
+
+        unit_bases = region_base_texts(units, base_text, sides)
         arms_tok = 0
-        for i, u in enumerate(units, 1):
-            base_a = u.base.text or ""
+        for i, (u, base_a) in enumerate(zip(units, unit_bases), 1):
             cur_a = u.current.text or ""
             rep_a = u.replayed.text or ""
-            arms_tok += (estimate_tokens(base_a)
-                         + estimate_tokens(cur_a)
-                         + estimate_tokens(rep_a))
-            parts.append(
-                f"\n--- REGION {i} ({u.unit_id}) ---\n"
+            arms_tok += (
+                (estimate_tokens(base_a) if base_a is not None else 0)
+                + estimate_tokens(cur_a)
+                + estimate_tokens(rep_a))
+            base_sec = (
                 f"BASE (the region's common ancestor):\n"
                 f"```{lang}\n{base_a}\n```\n"
+                if base_a is not None else "")
+            parts.append(
+                f"\n--- REGION {i} ({u.unit_id}) ---\n"
+                f"{base_sec}"
                 f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
                 f"REPLAYED (the commit being applied):\n"
                 f"```{lang}\n{rep_a}\n```")
@@ -29121,7 +29127,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     if ln.strip()}
 
         spans_texts = []
-        for u, blk in zip(units, fences):
+        for u, base_a, blk in zip(units, unit_bases, fences):
             region = blk.strip("\n")
             # RR57-01: an embedded ``` inside a NAIVELY-paired region
             # means the split landed mid-region (truncated head / orphan
@@ -29137,9 +29143,10 @@ attach_brief_advisory(prompt, _brief, _window)
             # neither MEANS); a region unchanged from base loses both
             # sides' work while shipping under a taken-weave
             # provenance.
+            _base_set = _lset(base_a) if base_a is not None else set()
             if (not _m or _m == _lset(u.current.text or "")
                     or _m == _lset(u.replayed.text or "")
-                    or _m == _lset(u.base.text or "")):
+                    or (_base_set and _m == _base_set)):
                 _decline("not_a_weave", {"unit_id": u.unit_id})
                 return None
             # RR57-01 + RR57-12: the taken region must carry at least
@@ -32315,15 +32322,20 @@ attach_brief_advisory(prompt, _brief, _window)
                      "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return None
-            ops = parse_transform_plan(
-                getattr(resp, "text", "") or "", allowed_kinds=kinds)
+            _proposal = (getattr(resp, "text", "") or "").strip()
+            ops = parse_transform_plan(_proposal, allowed_kinds=kinds)
             if not ops:
                 self.journal.emit(
                     "causal_repair_model_declined",
                     {"rung": rung, "reason": "unparseable or "
                                              "out-of-vocabulary "
                                              "proposal",
-                     "prompt_chars": len(prompt)},
+                     "prompt_chars": len(prompt),
+                     # the declined proposal itself, bounded: two stops
+                     # left no trace of what the model offered, so the
+                     # decline could not be read after the fact
+                     "proposal_head": _proposal[:600],
+                     "proposal_chars": len(_proposal)},
                     step_index=self.step)
                 return None
             # P69: ATOMIC APPLICATION — every operation must pass its

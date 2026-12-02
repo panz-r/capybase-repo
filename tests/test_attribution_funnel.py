@@ -494,6 +494,9 @@ def test_result_pattern_events_all_in_funnel_vocabulary():
         # no_era_vote / era_vote_not_decisive) — admission telemetry
         # like its decomposed_resolve_declined sibling; the take
         # surfaces through the rescue accept and the case row
+        "deletion_respect_swap_declined",  # the pre-stage swap's NAMED
+        # decline (buffer_beyond_upstream): the buffer goes to the gate
+        # unchanged — admission telemetry, never a funnel stage
     }
     result_pat = re.compile(
         r"(_applied|_declined|_rescued|_engaged|_injected|_retargeted"
