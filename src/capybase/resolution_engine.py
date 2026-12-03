@@ -4884,15 +4884,24 @@ def build_verifier_reassessment_prompt(
     if not verdict.get("preserves_replayed", True):
         dropped_sides.append("REPLAYED_COMMIT_SIDE")
     sides_label = " and ".join(dropped_sides) or "a side"
+    structural_participated = bool(
+        dp is not None and getattr(dp, "structural_participated", True)
+    )
     ratios = ""
-    if dp is not None:
+    if structural_participated:
         ratios = (
             f"Deterministic preservation ratios: current={dp.cur_ratio:.2f}, "
             f"replayed={dp.rep_ratio:.2f}.\n"
         )
+    disproof_clause = (
+        "with the deterministic evidence below. Your earlier call may have\n"
+        "hallucinated a drop that the AST mathematically disproves."
+        if structural_participated
+        else "against the sides below. Check carefully whether a real drop\n"
+        "occurred or whether the flagged content is actually present."
+    )
     return f"""You previously judged this merge as dropping the {sides_label}. Re-examine
-that verdict with the deterministic evidence below. Your earlier call may have
-hallucinated a drop that the AST mathematically disproves.
+that verdict {disproof_clause}
 
 {ratios}CURRENT_UPSTREAM_SIDE:
 {cur_lines}

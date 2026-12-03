@@ -1705,6 +1705,7 @@ class VerifierModelValidator:
             # right and a reassessment call would waste budget.
             elif (
                 getattr(cfg, "enable_verifier_reflection", True)
+                and getattr(dp, "structural_participated", True)
                 and dp.min_ratio >= getattr(cfg, "verifier_reflection_coverage_floor", 0.9)
             ):
                 rev_ok = self._reassess(

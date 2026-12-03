@@ -43,3 +43,62 @@ def test_window_budget_respects_explicit_zero_completion_reserve():
     assert SharedBuilderCore.window_budget(
         SimpleNamespace(context_window=0, completion_reserve=0)
     ) == 0
+
+
+def test_verifier_reassessment_skips_ast_disproof_when_structural_did_not_participate(
+    verifier_critic_enabled,
+):
+    """For non-structural languages (e.g. C), DeterministicPreservation pins
+    ratios to 1.0 with structural_participated=False. The reassessment prompt
+    must not claim AST mathematical disproof, and VerifierModelValidator must
+    not trigger Phase-2 reflection from those placeholder ratios."""
+    from capybase.config import ValidationConfig
+    from capybase.resolution_engine import (
+        _deterministic_preservation,
+        build_verifier_reassessment_prompt,
+    )
+    from capybase.verification import VerificationContext, VerifierModelValidator
+
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/f.c", language="c",
+        conflict_type="UU", unit_id="src/f.c:1:0",
+        base=ConflictSide(label="BASE", text="int a = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int a = 1;\nint b = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int a = 1;\nint c = 3;\n"),
+        original_worktree_text="", marker_span=(0, 4),
+    )
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=unit.unit_id, model_name="m",
+        resolved_text="int a = 1;\nint b = 2;\n",
+        prompt_version="v", provenance="plain_llm",
+    )
+    dp = _deterministic_preservation(
+        unit, cand, unit.current.text, unit.replayed.text, unit.base.text,
+    )
+    assert dp is not None and dp.structural_participated is False
+    prompt = build_verifier_reassessment_prompt(
+        unit, cand, {"preserves_current": True, "preserves_replayed": False}, dp,
+    )
+    assert "AST mathematically disproves" not in prompt
+    assert "Deterministic preservation ratios" not in prompt
+
+    # VerifierModelValidator must not invoke _reassess on placeholder 1.0 ratios.
+    reassess_calls: list[int] = []
+    _resp = SimpleNamespace(
+        text='{"preserves_current": true, "preserves_replayed": false, "confidence": 0.9, "reason": "dropped c"}',
+    )
+    client = SimpleNamespace(
+        complete=lambda *a, **k: _resp,
+        complete_json=lambda *a, **k: _resp,
+        model="m",
+    )
+    val = VerifierModelValidator(client=client)
+    val._reassess = lambda *a, **k: reassess_calls.append(1) or True
+    cfg = ValidationConfig(
+        llm_critic=True,
+        enable_verifier_guardrail=True,
+        enable_verifier_reflection=True,
+    )
+    res = val.verify(VerificationContext(unit=unit, candidate=cand, config=cfg))
+    assert not res.passed
+    assert reassess_calls == []
