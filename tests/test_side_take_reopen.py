@@ -769,6 +769,60 @@ def test_flip_and_retry_prompts_include_all_real_errors(tmp_path):
     assert "weave_err_2" in engine.asks[1][0]
 
 
+def test_land_preserves_preexisting_micro_patched_paths_on_accept_and_decline(tmp_path):
+    """_land must append to orch._micro_patched_paths and restore the prior
+    roster on decline rather than clobbering earlier writers' entries."""
+    u = _unit()
+    orch = _FakeOrch(tmp_path, verify=[True], gate=[True])
+    orch._micro_patched_paths = ["earlier.py"]
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    assert orch._micro_patched_paths == ["earlier.py", PATH]
+
+    # On gate decline, restore ["earlier.py"] rather than wiping to [].
+    orch2 = _FakeOrch(tmp_path, verify=[True, False], gate=[False])
+    orch2._micro_patched_paths = ["earlier.py"]
+    assert try_reopen_side_taken(orch2, _result(_take(u, CUR, "current"))) is False
+    assert orch2._micro_patched_paths == ["earlier.py"]
+
+
+def test_takeover_reopen_unsupersedes_equal_armed_sibling_marker_unit(tmp_path):
+    """When reopening a whole-file takeover on a two-unit file where unit B
+    has equal arms, superseding the whole-file outcome must also unsupersede
+    unit B so its span keeps an active outcome."""
+    orig2 = (
+        "x = 0\n"
+        "<<<<<<< A\n" + CUR + "=======\n" + REP + ">>>>>>> B\n"
+        "mid = 0\n"
+        "<<<<<<< A\nSAME = 1\n=======\nSAME = 1\n>>>>>>> B\n"
+        "y = 0\n"
+    )
+    u_a = _unit(unit_id="lib.py:1:0", span=(1, 7), original=orig2)
+    u_b = _unit(unit_id="lib.py:2:0", cur="SAME = 1\n", rep="SAME = 1\n",
+                span=(9, 13), original=orig2)
+    wf_u = u_a.model_copy(update={
+        "unit_id": "lib.py:f1_tier1:current", "unit_kind": "whole_file",
+        "marker_span": None})
+    cur_whole = "x = 0\n" + CUR + "mid = 0\nSAME = 1\ny = 0\n"
+    rep_whole = "x = 0\n" + REP + "mid = 0\nSAME = 1\ny = 0\n"
+    sup_a = UnitOutcome(unit=u_a, accepted=None, superseded=True)
+    sup_b = UnitOutcome(unit=u_b, accepted=None, superseded=True)
+    wf_take = UnitOutcome(
+        unit=wf_u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:f1_tier1:current", unit_id=wf_u.unit_id,
+            model_name="deterministic", prompt_version="f1_tier1",
+            resolved_text=cur_whole,
+            provenance="deterministic_source_current_only_stage"),
+        superseded=False)
+    orch = _FakeOrch(tmp_path, verify=[True], gate=[True], on_disk=cur_whole)
+    orch._stall_stage_sides = lambda _p: {"current": cur_whole, "replayed": rep_whole}
+    assert try_reopen_side_taken(orch, _result(sup_a, sup_b, wf_take)) is True
+    assert wf_take.superseded is True
+    assert sup_a.superseded is False
+    assert sup_b.superseded is False
+    assert sup_b.accepted is not None and sup_b.accepted.resolved_text == "SAME = 1\n"
+
+
 def _show(repo: Path, spec: str) -> str:
     from tests.conftest import git
     return git(repo, "show", spec).stdout
