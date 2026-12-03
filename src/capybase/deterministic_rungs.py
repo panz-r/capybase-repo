@@ -2213,10 +2213,10 @@ def _try_side_consensus_repair(
     structural prior from the merge itself — not a guess.
 
     Repair hypotheses (each validated by ``_braces_balanced``):
-    - Both sides have ``brace_delta = -1`` (one more ``}``), candidate has
-      ``0`` → candidate dropped a closing brace. Append ``}``.
-    - Both sides have ``brace_delta = +1``, candidate has ``0`` → candidate
-      dropped an opening brace (rare).
+    - Both sides have ``brace_delta = 0``, candidate has ``+1`` (one fewer
+      ``}`` than ``{``) → candidate dropped a closing brace. Append ``}``.
+    - Both sides have ``brace_delta = 0``, candidate has ``-1`` (one extra
+      ``}``) → candidate has a stray closing brace. Remove ``}`` from end.
     - Both sides have N trailing semicolons, candidate has N-1 → the candidate
       dropped a ``;`` on a line where both sides have one.
     - Both sides have N trailing backslashes, candidate has N-1 → the candidate
@@ -2263,8 +2263,11 @@ def _try_side_consensus_repair(
     reason = ""
 
     # Brace consensus: both sides agree on brace_delta, candidate disagrees.
+    # brace_delta = opens - closes, so (cand - cur) > 0 means candidate has
+    # fewer closing braces than the sides (append '}'); < 0 means extra '}'
+    # (remove from the end).
     if cur_sig.brace_delta == rep_sig.brace_delta and cand_sig.brace_delta != cur_sig.brace_delta:
-        delta_diff = cur_sig.brace_delta - cand_sig.brace_delta
+        delta_diff = cand_sig.brace_delta - cur_sig.brace_delta
         if delta_diff > 0:
             # Candidate has fewer closing braces than both sides → append }
             repaired = spliced.rstrip("\n") + "\n" + "}" * delta_diff

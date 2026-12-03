@@ -55,3 +55,23 @@ def test_gcc_fixit_second_write_roundtrips_surrogateescape_carriers():
     assert out is not None
     assert "return foo;" in out[0][1].resolved_text
     assert "\udce9" in out[0][1].resolved_text
+
+
+def test_side_consensus_brace_arms_append_missing_and_remove_extra():
+    """brace_delta is opens - closes: a candidate missing its closing '}' has
+    delta +1 (> sides' 0) and must append '}'; one with an extra '}' has
+    delta -1 (< sides' 0) and must strip the trailing '}'."""
+    balanced = "int f(void) {\n    return 1;\n}\n"
+    missing_close = "int f(void) {\n    return 1;\n"
+    extra_close = "int f(void) {\n    return 1;\n}\n}\n"
+    u = _wf_unit("src/b.c", "c", balanced, balanced)
+
+    out_missing = _try_side_consensus_repair(
+        [], missing_close, [(u, _cand(u, missing_close))], 0)
+    assert out_missing is not None
+    assert out_missing[0][1].resolved_text.count("{") == out_missing[0][1].resolved_text.count("}")
+
+    out_extra = _try_side_consensus_repair(
+        [], extra_close, [(u, _cand(u, extra_close))], 0)
+    assert out_extra is not None
+    assert out_extra[0][1].resolved_text.count("{") == out_extra[0][1].resolved_text.count("}")
