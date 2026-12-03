@@ -884,6 +884,29 @@ def test_build_gate_reads_werror_compile_line_from_stdout(tmp_path):
     assert res.features["syntax_passed"] is True
 
 
+def test_ccs_undeclared_is_deferred_regardless_of_utf8_locale(monkeypatch):
+    """Both ASCII and UTF-8 curly-quote undeclared diagnostics defer, and
+    _ccs_syntax_compile pins LC_ALL=C so GCC output does not vary by host
+    locale."""
+    from capybase.verification import _is_ccs_resolution_error
+
+    assert _is_ccs_resolution_error(
+        "f.c:2:5: error: 'no_such_thing' undeclared (first use in this function)"
+    )
+    assert _is_ccs_resolution_error(
+        "f.c:2:5: error: \u2018no_such_thing\u2019 undeclared (first use in this function)"
+    )
+    if GCC:
+        monkeypatch.setenv("LC_ALL", "en_US.UTF-8")
+        ok, msg = _compile_ccs(
+            "int f(void) { return no_such_thing; }\n",
+            cc_path=GCC, std="c11", suffix=".c",
+        )
+        assert not ok
+        assert "'no_such_thing' undeclared" in msg
+        assert _is_ccs_resolution_error(msg)
+
+
 # ---------------------------------------------------------------------------
 # _compile_ccs include_paths: header files can resolve sibling includes
 # ---------------------------------------------------------------------------

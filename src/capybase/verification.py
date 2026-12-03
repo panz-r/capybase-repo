@@ -2267,7 +2267,8 @@ def _is_rust_resolution_error(msg: str) -> bool:
 # catching real defects over suppressing noise.
 _CCS_SEMANTIC_PATTERNS = (
     "undeclared identifier",          # gcc/clang C++: use of undeclared identifier
-    "' undeclared",                   # gcc C-mode: 'varname' undeclared (first use)
+    "' undeclared",                   # gcc C-mode (LC_ALL=C): 'varname' undeclared
+    "\u2019 undeclared",              # gcc C-mode (UTF-8 locale): ‘varname’ undeclared
     "implicit declaration of function",  # gcc C-mode: undeclared function (C-specific)
     "was not declared in this scope",  # g++ scope resolution
     "has not been declared",          # g++ forward-decl-only
@@ -7613,6 +7614,7 @@ def _ccs_syntax_compile(
             text=True,
             timeout=timeout,
             stdin=subprocess.DEVNULL,  # RR40-18
+            env={**os.environ, "LC_ALL": "C"},
             # RR43-37 (RF-881): gcc echoes include paths RAW — a
             # non-UTF-8 byte in one raised UnicodeDecodeError out of
             # subprocess.run, violating the contract below ("any
