@@ -133,6 +133,48 @@ def _run_merge_file(
         return None
 
 
+def merge_file_union(
+    base_text: str,
+    ours_text: str,
+    theirs_text: str,
+    *,
+    timeout: int = 10,
+) -> str | None:
+    """Run ``git merge-file -p --union`` through the carrier-safe runner.
+
+    Uses ``scratch_dir()``, ``surrogateescape`` both ways, ``stdin=DEVNULL``,
+    and ``plumbing_env()`` so non-UTF-8 carrier bytes round-trip and no temp
+    files leak on error. Returns merged text on rc 0 or 1, else None."""
+    try:
+        from capybase.process_hygiene import scratch_dir
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as td:
+            tdp = Path(td)
+            base_p = tdp / "base"
+            ours_p = tdp / "ours"
+            theirs_p = tdp / "theirs"
+            base_p.write_text(base_text, encoding="utf-8",
+                              errors="surrogateescape")
+            ours_p.write_text(ours_text, encoding="utf-8",
+                              errors="surrogateescape")
+            theirs_p.write_text(theirs_text, encoding="utf-8",
+                                errors="surrogateescape")
+            proc = subprocess.run(
+                [
+                    "git", "merge-file", "-p", "--union",
+                    str(ours_p), str(base_p), str(theirs_p),
+                ],
+                capture_output=True, stdin=subprocess.DEVNULL,
+                timeout=timeout, env=plumbing_env(),
+            )
+            if proc.returncode not in (0, 1):
+                return None
+            out = proc.stdout.decode("utf-8", "surrogateescape")
+            return out if out else None
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
+            UnicodeError):
+        return None
+
+
 def merge_file_diff3(
     base_text: str,
     ours_text: str,

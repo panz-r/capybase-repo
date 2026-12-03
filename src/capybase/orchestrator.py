@@ -2816,28 +2816,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # directive_union rule and the deduplicate_imports repair step.
         base = unit.base.text or ""
         try:
-            import tempfile as _tf_union
-            import subprocess as _sp_union
-            with _tf_union.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as _bf:
-                _bf.write(base); _base_path = _bf.name
-            with _tf_union.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as _cf:
-                _cf.write(cur); _cur_path = _cf.name
-            with _tf_union.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as _rf:
-                _rf.write(rep); _rep_path = _rf.name
-            try:
-                _proc = _sp_union.run(
-                    ["git", "merge-file", "-p", "--union",
-                     _cur_path, _base_path, _rep_path],
-                    capture_output=True, text=True, timeout=10,
+            from capybase.adapters.git_diff3 import merge_file_union
+            _union_out = merge_file_union(base, cur, rep)
+            if _union_out:
+                candidates_to_try.append(
+                    ("git_union", _union_out, "deterministic_source_union")
                 )
-                if _proc.returncode in (0, 1) and _proc.stdout:
-                    candidates_to_try.append(
-                        ("git_union", _proc.stdout, "deterministic_source_union")
-                    )
-            finally:
-                from pathlib import Path as _Pf
-                for _p in (_base_path, _cur_path, _rep_path):
-                    _Pf(_p).unlink(missing_ok=True)
         except Exception:  # noqa: BLE001 — union candidate is advisory
             pass
 
