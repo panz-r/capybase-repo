@@ -2074,8 +2074,8 @@ def _try_side_consistency_repair(
     # Enhanced with LCS-based context matching: for each missing common line,
     # find the optimal re-insertion point by matching 2 lines of surrounding
     # context from the base, rather than blindly inserting at the error line.
-    missing_common = [l for l in common_lines
-                      if l.strip() and l not in spliced_set]
+    missing_common = sorted(l for l in common_lines
+                            if l.strip() and l not in spliced_set)
     if missing_common:
         # RR40-35 (review): the restored line joins the SPLICE's own
         # convention — the side sets are \r-blind, so the line arrives

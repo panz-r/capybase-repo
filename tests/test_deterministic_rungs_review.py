@@ -75,3 +75,37 @@ def test_side_consensus_brace_arms_append_missing_and_remove_extra():
         [], extra_close, [(u, _cand(u, extra_close))], 0)
     assert out_extra is not None
     assert out_extra[0][1].resolved_text.count("{") == out_extra[0][1].resolved_text.count("}")
+
+
+def test_side_consistency_restore_order_is_deterministic_across_hash_seeds():
+    """missing_common must be sorted before slicing [:3] so the restored line
+    does not vary with PYTHONHASHSEED."""
+    import subprocess
+    import sys
+
+    probe = (
+        "from types import SimpleNamespace;"
+        "from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit;"
+        "from capybase.deterministic_rungs import _try_side_consistency_repair;"
+        "common = ''.join(f'int k{i} = {i};\\n' for i in range(8));"
+        "buf = 'int head = 0;\\nint tail = 9;\\n';"
+        "u = ConflictUnit(session_id='s', step_index=1, path='src/c.c', language='c',"
+        " conflict_type='UU', unit_id='c:wf', unit_kind='whole_file',"
+        " base=ConflictSide(label='BASE', text=buf + common),"
+        " current=ConflictSide(label='CURRENT_UPSTREAM_SIDE', text=buf + common),"
+        " replayed=ConflictSide(label='REPLAYED_COMMIT_SIDE', text=buf + common),"
+        " original_worktree_text=buf, marker_span=None);"
+        "c = CandidateResolution(candidate_id='c:llm', unit_id='c:wf', model_name='m',"
+        " resolved_text=buf, prompt_version='v', provenance='plain_llm');"
+        "out = _try_side_consistency_repair([SimpleNamespace(message='src/c.c:1:1: error: x')], buf, [(u, c)], 0);"
+        "print(repr(out[0][1].resolved_text))"
+    )
+    results = set()
+    for seed in ("1", "2", "3", "42"):
+        p = subprocess.run(
+            [sys.executable, "-c", probe],
+            capture_output=True, text=True, check=True,
+            env={"PYTHONHASHSEED": seed, "PATH": ""},
+        )
+        results.add(p.stdout.strip())
+    assert len(results) == 1
