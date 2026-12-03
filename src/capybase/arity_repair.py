@@ -339,6 +339,8 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
             _decline("prompt", "prompt_over_window",
                      prompt_tokens=prompt_tok, window=window)
             return None
+        model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
+        ask = max(256, min(window - prompt_tok, max(out_tok, model_max)))
         # The local endpoint bills hidden reasoning against the completion
         # budget: the same prompt returns a full reply on one draw and
         # nothing (finish_reason=length, zero content) on the next. One
@@ -346,7 +348,7 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
         replacement, finish, raw, asks = None, "", "", 0
         for _attempt in (1, 2):
             resp = engine.raw_complete(prompt, json_mode=True,
-                                       max_tokens=out_tok)
+                                       max_tokens=ask)
             asks += 1
             finish = str(getattr(resp, "finish_reason", "") or "").lower()
             raw = resp.text if hasattr(resp, "text") else str(resp)
@@ -385,6 +387,8 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                     resolved_text=None)
 
         retried = False
+        retry_finish = ""
+        retry_head = ""
         try:
             check = _verify_buf(merged)
             if not check.passed:
@@ -398,19 +402,23 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                     f"Fix the error and return ONLY the JSON object with the "
                     f"corrected `replacement` string."
                 )
-                if estimate_tokens(retry_prompt) + out_tok <= window - 256:
+                retry_tok = estimate_tokens(retry_prompt)
+                if retry_tok + out_tok <= window - 256:
+                    retry_ask = max(
+                        256, min(window - retry_tok, max(out_tok, model_max)))
                     try:
                         resp2 = engine.raw_complete(
-                            retry_prompt, json_mode=True, max_tokens=out_tok)
+                            retry_prompt, json_mode=True, max_tokens=retry_ask)
                         asks += 1
-                        finish2 = str(
+                        retry_finish = str(
                             getattr(resp2, "finish_reason", "") or "").lower()
                         raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
+                        retry_head = raw2[:200]
                     except Exception:  # noqa: BLE001 — fall through to attempt 1
-                        finish2, raw2 = "", ""
+                        retry_finish, raw2 = "", ""
                     replacement2 = (
                         parse_replacement(raw2)
-                        if raw2 and finish2 not in _TRUNCATED else None
+                        if raw2 and retry_finish not in _TRUNCATED else None
                     )
                     if replacement2 is not None:
                         new_lines2 = _repair_lines(call, replacement2, lines)
@@ -424,12 +432,17 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                             check, new_lines, merged = (
                                 check2, new_lines2, merged2)
             if not check.passed:
+                extra = {"asks": asks, "retried": retried}
+                if retry_finish:
+                    extra["retry_finish"] = retry_finish
+                if not retried and retry_head:
+                    extra["retry_head"] = retry_head
                 _decline(
                     "verify",
                     str((getattr(check, "hard_failures", None) or [""])[0]
                         or "verify failed")[:160],
                     replacement="\n".join(new_lines)[:400],
-                    asks=asks, retried=retried)
+                    **extra)
                 return None
         finally:
             if snapshot is not None:

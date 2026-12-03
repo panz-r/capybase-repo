@@ -352,3 +352,31 @@ def test_verify_retry_declines_cleanly_when_second_attempt_also_fails(tmp_path):
     assert len(engine.asks) == 2
     ev, = _events(orch, DECLINED)
     assert ev["stage"] == "verify" and ev["retried"] is True and "bad2" in ev["replacement"]
+
+
+def test_arity_repair_uses_model_max_tokens_and_logs_retry_finish(tmp_path):
+    """Both attempt 1 and the compiler-feedback retry pass the configured
+    model max_tokens (clamped by window - prompt_tok) rather than a
+    hardcoded 1024 cap, and a truncated retry records retry_finish."""
+    attempt1 = _reply(
+        "const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tbad1, Z_OBJ_P(object));")
+    seen_max: list[int | None] = []
+    engine = _Engine([attempt1, ""], finishes=["stop", "length"], window=8192)
+    engine.config.max_tokens = 4096
+    orig_complete = engine.raw_complete
+
+    def _recording_complete(prompt, *, json_mode=False, max_tokens=None):
+        seen_max.append(max_tokens)
+        return orig_complete(prompt, json_mode=json_mode, max_tokens=max_tokens)
+
+    engine.raw_complete = _recording_complete
+    orch = _orch(tmp_path, engine)
+    orch.verification = NS(verify_file=lambda *a, **k: NS(
+        passed=False, resolved_text=None,
+        hard_failures=[NS(message="ext/f.c:31: error: still bad")]))
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None
+    assert seen_max == [4096, 4096]
+    ev, = _events(orch, DECLINED)
+    assert ev["retried"] is False and ev["retry_finish"] == "length"
