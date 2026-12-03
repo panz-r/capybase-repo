@@ -20269,13 +20269,13 @@ attach_brief_advisory(
             # based cc repair below — gcc covers more error types with surgical
             # precision. Runs first; falls through to the regex beam if gcc
             # doesn't suggest any fix-its.
-            det = _try_gcc_fixit_repair(
+            det = _rung("det_gcc_fixit", lambda: _try_gcc_fixit_repair(
                 failures, original, accepted, fault_idx,
                 journal=lambda _name, _pay: self.journal.emit(
                     _name, _pay, step_index=self.step, path=path,
                     unit_id=accepted[fault_idx][0].unit_id
                     if 0 <= fault_idx < len(accepted) else None),
-            )
+            ))
             if det is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, det, "det_gcc_fixit",

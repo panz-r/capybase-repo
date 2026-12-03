@@ -830,30 +830,35 @@ def _try_gcc_fixit_repair(
 
     std = "c++17" if _cpp_lang else "c11"
     suffix = ".cpp" if _cpp_lang else ".c"
-    import tempfile
+    import os as _os_fixit
     import subprocess as _sp_fixit
+    import tempfile
+    from pathlib import Path as _P
     from capybase.process_hygiene import scratch_dir
-    with tempfile.NamedTemporaryFile(
-        mode="w", suffix=suffix, delete=False, encoding="utf-8",
-        errors="surrogateescape", dir=scratch_dir(),
-    ) as tf:
-        tf.write(spliced)
-        tmp_path = tf.name
+
+    def _write_cc_source(text: str) -> str:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=suffix, delete=False, encoding="utf-8",
+            errors="surrogateescape", dir=scratch_dir(),
+        ) as tf:
+            tf.write(text)
+            return tf.name
+
+    _cc_env = {**_os_fixit.environ, "LC_ALL": "C"}
+    tmp_path = _write_cc_source(spliced)
     try:
         proc = _sp_fixit.run(
             [cc, "-fsyntax-only", f"-std={std}",
              "-fdiagnostics-parseable-fixits", tmp_path],
             capture_output=True, text=True, stdin=_sp_fixit.DEVNULL,
-            timeout=30,
+            env=_cc_env, errors="replace", timeout=30,
         )
     except Exception:  # noqa: BLE001 — fix-it is advisory
-        from pathlib import Path as _P
-        _P(tmp_path).unlink(missing_ok=True)
         return None
+    finally:
+        _P(tmp_path).unlink(missing_ok=True)
 
     stderr = proc.stderr or ""
-    from pathlib import Path as _P
-    _P(tmp_path).unlink(missing_ok=True)
 
     if proc.returncode == 0:
         return None  # already compiles — no fix needed
@@ -915,23 +920,17 @@ def _try_gcc_fixit_repair(
     # cannot judge (S28-280) — and the corrupted buffer still became the
     # accepted best attempt.
     _orig_errs = _count_gcc_errors(stderr)
-    import tempfile as _tfd_mono
-    import subprocess as _sp_mono
-    with _tfd_mono.NamedTemporaryFile(
-            mode="w", suffix=suffix, delete=False, encoding="utf-8") as _tfm:
-        _tfm.write(repaired)
-        _mono_path = _tfm.name
+    _mono_path = _write_cc_source(repaired)
     try:
-        _mono = _sp_mono.run(
+        _mono = _sp_fixit.run(
             [cc, "-fsyntax-only", f"-std={std}", _mono_path],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, stdin=_sp_fixit.DEVNULL,
+            env=_cc_env, errors="replace", timeout=30,
         )
     except Exception:  # noqa: BLE001 — the guard is advisory
-        from pathlib import Path as _Pm
-        _Pm(_mono_path).unlink(missing_ok=True)
         return None
-    from pathlib import Path as _Pm
-    _Pm(_mono_path).unlink(missing_ok=True)
+    finally:
+        _P(_mono_path).unlink(missing_ok=True)
     _new_errs = _count_gcc_errors(_mono.stderr or "")
     if _new_errs >= _orig_errs and _new_errs > 0:
         if journal is not None:
