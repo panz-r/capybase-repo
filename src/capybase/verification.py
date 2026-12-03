@@ -5803,6 +5803,7 @@ class _StandaloneSyntaxValidator:
                 features={fk: False},
             )
         skip = self._skip_before_compile(ctx)
+        self._last_candidate_range = None
         if skip is not None:
             return skip
         if not ctx.candidate.resolved_text:

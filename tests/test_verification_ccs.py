@@ -907,6 +907,35 @@ def test_ccs_undeclared_is_deferred_regardless_of_utf8_locale(monkeypatch):
         assert _is_ccs_resolution_error(msg)
 
 
+def test_ccs_validator_resets_last_candidate_range_for_whole_file_units():
+    """_StandaloneSyntaxValidator is reused across units in a session; a
+    whole-file unit (marker_span=None) must clear _last_candidate_range set
+    by an earlier marker unit so own-file errors are not treated as
+    out_of_region."""
+    from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
+    from capybase.verification import CcsSyntaxValidator, VerificationContext
+
+    v = CcsSyntaxValidator()
+    v._last_candidate_range = (1, 2)
+    wf_unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/a.c", language="c",
+        unit_id="src/a.c:wf", unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text="int a = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int a = 1;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int a = 2;\n"),
+        original_worktree_text="int a = 1;\n",
+        marker_span=None,
+    )
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=wf_unit.unit_id, model_name="m",
+        resolved_text="int a = 1;\n", prompt_version="v", provenance="plain_llm",
+    )
+    v.verify(VerificationContext(
+        unit=wf_unit, candidate=cand, config=ValidationConfig(),
+    ))
+    assert v._last_candidate_range is None
+
+
 # ---------------------------------------------------------------------------
 # _compile_ccs include_paths: header files can resolve sibling includes
 # ---------------------------------------------------------------------------
