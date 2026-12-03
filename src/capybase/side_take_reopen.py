@@ -296,7 +296,8 @@ def _line_set(text: str) -> set:
 def try_reopen_side_taken(orch, result) -> bool:
     """The run loop's rung. True only when the same gate passed on a
     reopened candidate; the take then no longer stands."""
-    reason = getattr(orch, "_last_gate_reason", None) or ""
+    reason = (getattr(orch, "_seam_entry_reason", None)
+              or getattr(orch, "_last_gate_reason", None) or "")
     if not reason.startswith(SUITE_FAILED):
         return False
     latch = getattr(orch, "_side_take_reopen_latch", None)

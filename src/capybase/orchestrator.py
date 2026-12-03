@@ -10943,12 +10943,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     and self._try_micro_cegis(result))
                 if _micro_repaired:
                     test_ok = True  # re-gate clean — proceed, don't escalate
-                elif self._try_reopen_side_taken(result):
-                    # The suite failed on a build that passed, and a
-                    # unit's accepted text is one side verbatim: the other
-                    # side, then one model weave with the failing tests
-                    # named; the same gate judges (side_take_reopen.py).
-                    test_ok = True
                 elif (hasattr(self, "_causal_enabled")
                       and self._causal_enabled()
                       and self._try_causal_repair(result)):
@@ -10958,6 +10952,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     # under REQUIRED gates too: it returns True only
                     # when the same gate genuinely passes, so it can
                     # never weaken the required policy.
+                    test_ok = True
+                elif self._try_reopen_side_taken(result):
+                    # The suite failed on a build that passed, causal
+                    # repair could not fix a stale caller (e.g. failure
+                    # points at a test file), and a unit or whole-file
+                    # takeover is one side verbatim: the other side,
+                    # then one model weave with the failing tests named;
+                    # the same gate judges (side_take_reopen.py).
                     test_ok = True
                 elif self._try_context_fault_round(result):
                     # S31-DESIGN5 (α2b): the context-owned-fault round
