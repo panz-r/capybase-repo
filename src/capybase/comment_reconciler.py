@@ -605,6 +605,19 @@ def _python_delete_pass_guard(
     indent = before[: len(before) - len(before.lstrip(" \t"))]
     if not indent:
         return None        # RR4-22: top level — no suite to empty
+    # Look backward first: if a preceding non-blank line inside this suite
+    # (indent >= comment indent) already supplies a statement (not a comment),
+    # the suite is not empty and needs no `pass`.
+    for raw in reversed(resolved_text[:line_start].split("\n")[:-1]):
+        s = raw.strip()
+        if not s:
+            continue
+        prev = raw[: len(raw) - len(raw.lstrip(" \t"))]
+        if len(prev) >= len(indent):
+            if not s.startswith("#"):
+                return None
+            continue
+        break
     tail = resolved_text[entry.end:]
     for raw in tail.split("\n"):
         if not raw.strip():

@@ -15,3 +15,21 @@ def test_glob_import_leaves_roundtrip_for_single_and_multi_segment_modules():
         assert rendered == src
         reparsed = parse_use_leaves(rendered)
         assert reparsed == leaves
+
+
+def test_python_delete_pass_guard_does_not_inject_pass_in_nonempty_suite():
+    """Deleting a trailing comment in a Python suite that already has a
+    preceding statement must return None, while deleting a sole comment in
+    an otherwise empty suite still returns 'pass'."""
+    from types import SimpleNamespace
+    from capybase.comment_reconciler import _python_delete_pass_guard
+
+    non_empty = "def f():\n    x = 1\n    # stale\ny = 2\n"
+    start = non_empty.index("# stale")
+    entry = SimpleNamespace(start=start, end=start + len("# stale"))
+    assert _python_delete_pass_guard(non_empty, entry) is None
+
+    sole = "def f():\n    # sole\ny = 2\n"
+    start2 = sole.index("# sole")
+    entry2 = SimpleNamespace(start=start2, end=start2 + len("# sole"))
+    assert _python_delete_pass_guard(sole, entry2) == "pass"
