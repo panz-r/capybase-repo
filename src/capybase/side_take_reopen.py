@@ -423,9 +423,7 @@ def _reopen_path(orch, result, path, taken, failing,
             return True
     else:
         hard = getattr(val, "hard_failures", None) or []
-        flip_error = "\n".join(
-            getattr(f, "message", None) or str(f) for f in hard[:4]
-        )[:600]
+        flip_error = _failure_summary(val)
         _decline("other_side", "verify",
                  str((hard or [""])[0])[:160]
                  or "verify failed")
@@ -506,10 +504,7 @@ def _reopen_path(orch, result, path, taken, failing,
     # but failed whole-file verification (e.g. an undeclared identifier carried
     # over from the other arm).
     retried = False
-    hard1 = getattr(val, "hard_failures", None) or []
-    err1 = "\n".join(
-        getattr(f, "message", None) or str(f) for f in hard1[:4]
-    )[:600]
+    err1 = _failure_summary(val)
     retry_prompt = (
         f"{prompt}\n\n"
         f"Your previous merged output:\n{raw.strip()}\n\n"
@@ -556,12 +551,37 @@ def _reopen_path(orch, result, path, taken, failing,
     return False
 
 
+def _failure_summary(val, *, limit: int = 600) -> str:
+    """Format up to 4 hard failures, expanding detail['all_real_errors'] so
+    retry/flip prompts see every conflict-file compiler diagnostic."""
+    hard = getattr(val, "hard_failures", None) or []
+    lines: list[str] = []
+    for f in hard[:4]:
+        detail = getattr(f, "detail", None)
+        all_errs = detail.get("all_real_errors") if isinstance(detail, dict) else None
+        if all_errs:
+            for e in all_errs:
+                s = str(e)
+                if s and s not in lines:
+                    lines.append(s)
+        else:
+            msg = getattr(f, "message", None) or str(f)
+            if msg and msg not in lines:
+                lines.append(msg)
+    return "\n".join(lines)[:limit]
+
+
 def _land(orch, result, path, target: Path, buffer: str, here: list,
           new_texts: dict, candidate: str, val, _decline,
           *, takeover_ou=None) -> bool:
     """Write the reopened buffer, re-point the units' accepted candidates,
     and let the same gate judge. On a failed gate the take stands again."""
-    target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
+    # R1: when verify_file repaired the candidate (e.g. brace coherence
+    # repair), the buffer that actually compiled is val.resolved_text —
+    # write that validated text, not the unrepaired splice.
+    validated = getattr(val, "resolved_text", None)
+    write_buf = validated if isinstance(validated, str) and validated else buffer
+    target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
     saved = []
     saved_takeover_sup = (
         getattr(takeover_ou, "superseded", False)

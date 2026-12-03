@@ -699,6 +699,76 @@ def test_weave_prompt_states_nonzero_agreed_arm_brace_depth():
     assert "net brace depth" not in weave_prompt("ext/f.c", "c", [(ud, "current")], [None], [])
 
 
+def test_land_writes_verify_resolved_text_when_repaired(tmp_path):
+    """R1: if verify_file applied coherence repair and passed, _land must write
+    val.resolved_text (what actually compiled), not the unrepaired splice."""
+    u = _unit()
+    weave = "def a():\n    return 3\n"
+    repaired = "x = 0\ndef a():\n    return 3  # repaired\ny = 0\n"
+    engine = _Engine(reply=f"```python\n{weave}```")
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[True], engine=engine)
+    seen_at_gate: list[str] = []
+
+    def _verify_returning_repaired(*_a, **_kw):
+        v = orch._verify.pop(0) if orch._verify else True
+        if v:
+            return NS(passed=True, hard_failures=[], resolved_text=repaired)
+        return NS(passed=False, hard_failures=[NS(message="flip err")],
+                  resolved_text=None)
+
+    def _gate_recording(_res):
+        seen_at_gate.append((tmp_path / PATH).read_text())
+        return True
+
+    orch.verification = NS(verify_file=_verify_returning_repaired)
+    orch._micro_re_gate = _gate_recording
+
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    assert seen_at_gate == [repaired]
+    assert (tmp_path / PATH).read_text() == repaired
+
+
+def test_flip_and_retry_prompts_include_all_real_errors(tmp_path):
+    """Both flip_error and retry err1 expand detail['all_real_errors'] so
+    secondary conflict-file compiler diagnostics reach the model."""
+    u = _unit()
+    replies = iter([
+        "```python\ndef a():\n    return 3\n```",
+        "```python\ndef a():\n    return 4\n```",
+    ])
+    engine = _Engine()
+    engine.raw_complete = lambda prompt, **kw: (
+        engine.asks.append((prompt, kw.get("max_tokens")))
+        or LLMResponse(text=next(replies), finish_reason="stop")
+    )
+    orch = _FakeOrch(tmp_path, gate=[True], engine=engine)
+    vf_calls = iter([
+        NS(passed=False, resolved_text=None, hard_failures=[
+            NS(message="lib.py:2: error: flip_err_1",
+               detail={"all_real_errors": [
+                   "lib.py:2: error: flip_err_1",
+                   "lib.py:5: error: flip_err_2",
+               ]})
+        ]),
+        NS(passed=False, resolved_text=None, hard_failures=[
+            NS(message="lib.py:2: error: weave_err_1",
+               detail={"all_real_errors": [
+                   "lib.py:2: error: weave_err_1",
+                   "lib.py:6: error: weave_err_2",
+               ]})
+        ]),
+        NS(passed=True, resolved_text=None, hard_failures=[]),
+    ])
+    orch.verification = NS(verify_file=lambda *_a, **_kw: next(vf_calls))
+
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    assert len(engine.asks) == 2
+    assert "flip_err_1" in engine.asks[0][0]
+    assert "flip_err_2" in engine.asks[0][0]
+    assert "weave_err_1" in engine.asks[1][0]
+    assert "weave_err_2" in engine.asks[1][0]
+
+
 def _show(repo: Path, spec: str) -> str:
     from tests.conftest import git
     return git(repo, "show", spec).stdout
