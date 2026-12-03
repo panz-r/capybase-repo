@@ -117,3 +117,25 @@ def test_check_blocks_on_in_progress_operation(repo: Path):
     assert rc != 0
     assert "cherry-pick" in text
     git(repo, "cherry-pick", "--abort", check=False)
+
+
+def test_evidence_replay_refuses_missing_path(tmp_path, capsys):
+    from capybase.cli import main
+
+    missing = tmp_path / "does-not-exist.jsonl"
+    rc = main(["evidence", "replay", str(missing)])
+    assert rc == 2
+    assert "no journal" in capsys.readouterr().err
+
+
+def test_provider_list_respects_config_dir(tmp_path, capsys):
+    from capybase.cli import main
+
+    pdir = tmp_path / "providers"
+    pdir.mkdir()
+    (pdir / "demo-prov.json").write_text(
+        '{"profile": "p", "llm": {"base_url": "http://127.0.0.1:9999/v1", "model": "m"}}\n'
+    )
+    rc = main(["--config", str(tmp_path), "provider", "list"])
+    assert rc == 0
+    assert "demo-prov" in capsys.readouterr().out

@@ -1143,19 +1143,14 @@ def _run_check(
     # Config source (informational).
     src = getattr(config, "source_path", None) or "<built-in defaults>"
     lines.append(f"config source : {src}")
-    lines.append(f"model         : {config.model.model!r} @ {config.model.base_url}")
 
     # Calibration presence (warn, not block) — through the RUN's own
-    # resolution chain (RR33-02): the old line read
-    # config.calibration.model_profile_path (set only by the flag
-    # RR33-01 found dead, never by the provider mechanism the run
-    # actually loads), so a valid provider install printed "(absent —
-    # resolution still works with built-in defaults)" — both halves
-    # false: the run loads the provider's profile and REFUSES without
-    # one (exit 2). RR30-21's Path("") fix is subsumed: the resolved
-    # chain names the file or names the refusal.
+    # resolution chain (RR33-02): when a provider resolves, apply it to
+    # config so the printed model line and LLM reachability ping test the
+    # resolved provider endpoint rather than the template default.
+    _profile_line = ""
     try:
-        from capybase.provider_config import resolve_provider
+        from capybase.provider_config import apply_to_config, resolve_provider
         _rp = resolve_provider(
             provider=provider, profile=profile,
             # R35FU/RR35-34: --config DIR honored at the check's own
@@ -1164,13 +1159,19 @@ def _run_check(
             # into the never-blocks blanket; RR33-02's pin caught it)
             config_dir=config_dir)
     except Exception as _pexc:  # noqa: BLE001 — check never blocks here
-        lines.append(
+        _profile_line = (
             f"profile       : (no calibration resolves — `run` will "
             f"refuse: {_pexc})")
     else:
-        lines.append(
+        try:
+            apply_to_config(config, _rp)
+        except Exception:  # noqa: BLE001 — advisory in check
+            pass
+        _profile_line = (
             f"profile       : {_rp.profile_path} (present — loaded by "
             f"`run` via provider {_rp.provider.name or '<env>'})")
+    lines.append(f"model         : {config.model.model!r} @ {config.model.base_url}")
+    lines.append(_profile_line)
 
     # Tools (informational; a missing optional tool never blocks).
     tools = []
@@ -1476,7 +1477,7 @@ def _run_provider(args) -> int:
     from capybase.provider_config import ProviderError, providers_dir, resolve_provider
 
     if args.provider_cmd == "list":
-        d = providers_dir()
+        d = providers_dir(config_dir=getattr(args, "config", None))
         found = sorted(d.glob("*.json")) if d.is_dir() else []
         if not found:
             print(f"no provider configs in {d}")
@@ -2022,6 +2023,9 @@ def main(argv: list[str] | None = None) -> int:
                       f"{found[0]}", file=sys.stderr)
                 return 2
             journal = found[0]
+        elif not journal.is_file():
+            print(f"capybase: no journal at {journal}", file=sys.stderr)
+            return 2
         report = replay_decisions(journal)
         if args.json_output:
             print(_json.dumps(report, indent=2, sort_keys=True))
