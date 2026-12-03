@@ -6253,7 +6253,10 @@ class ResolutionEngine:
                 failure_kind="empty",
             )
         needs_human = _reply_bool(data.get("needs_human", False))
-        resolved_text = _rt_str
+        from capybase.adapters.parsers import normalize_model_nbsp
+        resolved_text = normalize_model_nbsp(
+            _rt_str, unit.original_worktree_text or "",
+        )
         if "#f" in (prompt_version or ""):
             # S28-136: the factored protocol — re-expand the @An
             # references verbatim. A protocol violation (out-of-order,

@@ -489,7 +489,8 @@ def _reopen_path(orch, result, path, taken, failing,
     if blocks is None:
         _decline("model_weave", "prompt", why, reply_head=raw[:300])
         return False
-    weaves = {unit.unit_id: body + "\n"        # the unit-text convention
+    from capybase.adapters.parsers import normalize_model_nbsp
+    weaves = {unit.unit_id: normalize_model_nbsp(body, original) + "\n"
               for (_ou, unit, _c, _s), body in zip(here, blocks)}
     spans = file_spans(accepted, weaves)
     buffer = splice_all_resolutions(original, spans)
@@ -528,7 +529,7 @@ def _reopen_path(orch, result, path, taken, failing,
             blocks2, _why2 = parse_weave(raw2, taken_arms)
             if blocks2 is not None and blocks2 != blocks:
                 retried = True
-                weaves2 = {unit.unit_id: body + "\n"
+                weaves2 = {unit.unit_id: normalize_model_nbsp(body, original) + "\n"
                            for (_ou, unit, _c, _s), body in zip(here, blocks2)}
                 spans2 = file_spans(accepted, weaves2)
                 buffer2 = splice_all_resolutions(original, spans2)

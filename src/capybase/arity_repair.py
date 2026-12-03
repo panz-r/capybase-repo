@@ -391,6 +391,8 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                      finish_reason=finish or None, reply_head=raw[:300],
                      asks=asks)
             return None
+        from capybase.adapters.parsers import normalize_model_nbsp
+        replacement = normalize_model_nbsp(replacement, buffer or "")
         new_lines = _repair_lines(call, replacement, lines)
         merged_lines = (lines[:call["first"]] + new_lines + lines[call["last"] + 1:])
         merged = "\n".join(merged_lines)
@@ -450,6 +452,7 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                         if raw2 and retry_finish not in _TRUNCATED else None
                     )
                     if replacement2 is not None:
+                        replacement2 = normalize_model_nbsp(replacement2, buffer or "")
                         new_lines2 = _repair_lines(call, replacement2, lines)
                         merged2 = "\n".join(
                             lines[:call["first"]] + new_lines2

@@ -668,7 +668,10 @@ Respond with ONLY a JSON object:
         stay in-band AND the terminator law holds (empty text deletes
         the region, a trailing ``\\n`` joins invisibly — byte parity
         with the old behavior on LF-only buffers)."""
-        from capybase.adapters.parsers import _resolved_splice_lines
+        from capybase.adapters.parsers import (
+            _resolved_splice_lines,
+            normalize_model_nbsp,
+        )
         buf_lines = (composed_buffer or "").split("\n")
         # the trailing-"" split element is the join model's TERMINATOR,
         # not a line — RR7-37's re-supply below is the single authority
@@ -681,7 +684,10 @@ Respond with ONLY a JSON object:
         for i, (s, e) in enumerate(regions, start=1):
             out_lines.extend(buf_lines[pos:s])
             if i in by_id:
-                rep = _resolved_splice_lines(by_id[i], followed=True)
+                rep = _resolved_splice_lines(
+                    normalize_model_nbsp(by_id[i], composed_buffer),
+                    followed=True,
+                )
                 orig_region = buf_lines[s:e + 1]
                 # php-history-0028: reject a model replacement that introduces
                 # a standalone '...' elision placeholder not present in the

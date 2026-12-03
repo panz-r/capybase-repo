@@ -20901,6 +20901,8 @@ attach_brief_advisory(
             new_buffer = "\n".join(
                 lines[:win_start] + ans_lines + lines[win_end:])
             shape = "region_splice"
+        from capybase.adapters.parsers import normalize_model_nbsp
+        new_buffer = normalize_model_nbsp(new_buffer, original)
         if "<<<<<<<" in new_buffer or ">>>>>>>" in new_buffer:
             return None
         unit, _old_cand = accepted[fault_idx]

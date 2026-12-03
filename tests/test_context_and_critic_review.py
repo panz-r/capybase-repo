@@ -127,3 +127,42 @@ def test_json_null_resolved_text_is_treated_as_empty_not_literal_none():
     cand = eng._candidate_from_response(unit, "v1", resp)
     assert cand.failure_kind == "empty"
     assert cand.resolved_text == ""
+
+
+def test_normalize_model_nbsp_folds_artifacts_and_preserves_original_nbsp():
+    """Model-emitted U+00A0 is folded to ASCII space when the reference
+    buffer has no U+00A0 (in _candidate_from_response and apply_replacements),
+    while files that legitimately contain U+00A0 stay untouched."""
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.adapters.parsers import normalize_model_nbsp
+    from capybase.config import ModelConfig
+    from capybase.context_builder import MergeContextBuilder
+    from capybase.resolution_engine import ResolutionEngine
+
+    assert normalize_model_nbsp("\u00a0\u00a0return 1;", "int f() {\n}") == "  return 1;"
+    assert normalize_model_nbsp(
+        'const char *s = "\u00a0";', 'const char *s = "\u00a0";'
+    ) == 'const char *s = "\u00a0";'
+
+    # apply_replacements folds U+00A0 when composed_buffer has none.
+    spliced = MergeContextBuilder.apply_replacements(
+        "int f() {\n    return 0;\n}\n", [(1, 1)], {1: "\u00a0\u00a0return 1;"},
+    )
+    assert spliced is not None and "\u00a0" not in spliced and "  return 1;" in spliced
+
+    # _candidate_from_response folds U+00A0 when original_worktree_text has none.
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/f.c", language="c",
+        conflict_type="UU", unit_id="src/f.c:1:0",
+        base=ConflictSide(label="BASE", text="int a = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int a = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int a = 3;\n"),
+        original_worktree_text="int a = 1;\n", marker_span=(0, 0),
+    )
+    eng = ResolutionEngine(ModelConfig(model="fake"), client=SimpleNamespace())
+    resp = LLMResponse(
+        text='{"resolved_text": "\\u00a0\\u00a0int a = 4;\\n", "needs_human": false}',
+        finish_reason="stop",
+    )
+    cand = eng._candidate_from_response(unit, "v1", resp)
+    assert cand.resolved_text == "  int a = 4;\n"

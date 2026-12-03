@@ -617,6 +617,17 @@ def _try_repair(text: str) -> tuple[object, bool]:
 # The pre-processor (_escape_code_quotes) escapes bare " inside these fields'
 # string values so the outer JSON envelope stays intact. Mirrors the confirmed
 # small-model failure where a code snippet's embedded " breaks the parse.
+def normalize_model_nbsp(text: str, reference: str) -> str:
+    """Fold model-emitted U+00A0 non-breaking spaces to ASCII spaces when the
+    original/reference source carries no U+00A0. Prevents LLM tokenization
+    artifacts (GCC 'stray \\302 in program') from entering buffers or
+    surviving a rolled-back deterministic repair while leaving files whose
+    own fixtures/literals legitimately contain U+00A0 untouched."""
+    if text and "\u00a0" in text and "\u00a0" not in (reference or ""):
+        return text.replace("\u00a0", " ")
+    return text
+
+
 _CODE_FIELD_NAMES = (
     "resolved_text", "search", "replace", "explanation", "reason",
     "contents", "changes", "code", "diff",
