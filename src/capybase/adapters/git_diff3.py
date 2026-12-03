@@ -64,9 +64,15 @@ class Diff3Block:
 
 
 def _run_merge_file(
-    base_text: str, ours_text: str, theirs_text: str, algorithm: str,
+    base_text: str,
+    ours_text: str,
+    theirs_text: str,
+    algorithm: str | None = None,
+    *,
+    union: bool = False,
+    timeout: int = 30,
 ) -> tuple[int, str, tuple[str, str, str]] | None:
-    """RR37-02: ONE runner for both merge-file twins — the temp files,
+    """RR37-02: ONE runner for every merge-file caller — the temp files,
     RR17-46's surrogateescape both ways, RR22-33's plumbing_env, and the
     exit-code validation in a single seat (the skeleton twin had missed
     the env law and the clean-merge verdict). ``(rc, stdout_text,
@@ -103,15 +109,23 @@ def _run_merge_file(
             # alignment. Note ``-c`` and its value are separate argv
             # elements (no shell) — combining them into one arg makes git
             # reject it as an "unknown option".
-            proc = subprocess.run(
-                [
-                    "git",
-                    "-c", f"diff.algorithm={algorithm}",
+            args: list[str] = []
+            if algorithm:
+                args.extend(["-c", f"diff.algorithm={algorithm}"])
+            if union:
+                args.extend([
+                    "merge-file", "-p", "--union",
+                    str(ours_p), str(base_p), str(theirs_p),
+                ])
+            else:
+                args.extend([
                     "merge-file", "--diff3", "-p", "-q",
                     "-L", labels[0], "-L", labels[1], "-L", labels[2],
                     str(ours_p), str(base_p), str(theirs_p),
-                ],
-                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+                ])
+            proc = subprocess.run(
+                ["git", *args],
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout,
                 # RR22-33: the house law — every git invocation in this
                 # codebase runs under plumbing_env() (GIT_DIR and friends
                 # scrubbed). CALIBRATED: merge-file is repo-independent —
@@ -140,39 +154,16 @@ def merge_file_union(
     *,
     timeout: int = 10,
 ) -> str | None:
-    """Run ``git merge-file -p --union`` through the carrier-safe runner.
+    """Run ``git merge-file -p --union`` through the single shared runner.
 
-    Uses ``scratch_dir()``, ``surrogateescape`` both ways, ``stdin=DEVNULL``,
-    and ``plumbing_env()`` so non-UTF-8 carrier bytes round-trip and no temp
-    files leak on error. Returns merged text on rc 0 or 1, else None."""
-    try:
-        from capybase.process_hygiene import scratch_dir
-        with tempfile.TemporaryDirectory(dir=scratch_dir()) as td:
-            tdp = Path(td)
-            base_p = tdp / "base"
-            ours_p = tdp / "ours"
-            theirs_p = tdp / "theirs"
-            base_p.write_text(base_text, encoding="utf-8",
-                              errors="surrogateescape")
-            ours_p.write_text(ours_text, encoding="utf-8",
-                              errors="surrogateescape")
-            theirs_p.write_text(theirs_text, encoding="utf-8",
-                                errors="surrogateescape")
-            proc = subprocess.run(
-                [
-                    "git", "merge-file", "-p", "--union",
-                    str(ours_p), str(base_p), str(theirs_p),
-                ],
-                capture_output=True, stdin=subprocess.DEVNULL,
-                timeout=timeout, env=plumbing_env(),
-            )
-            if proc.returncode not in (0, 1):
-                return None
-            out = proc.stdout.decode("utf-8", "surrogateescape")
-            return out if out else None
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError,
-            UnicodeError):
+    Returns merged text on rc 0 or 1, else None."""
+    res = _run_merge_file(
+        base_text, ours_text, theirs_text, None, union=True, timeout=timeout,
+    )
+    if res is None:
         return None
+    rc, out, _labels = res
+    return out if rc in (0, 1) and out else None
 
 
 def merge_file_diff3(
