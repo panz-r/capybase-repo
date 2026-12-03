@@ -690,8 +690,8 @@ def _leaf_full_tail(leaf: ImportLeaf) -> str:
     if leaf.alias:
         tail += f" as {leaf.alias}"
     elif leaf.kind == "glob":
-        # path's last segment is the glob's module; render the star form.
-        tail = "::".join(leaf.path[:-1]) + "::*" if len(leaf.path) > 1 else "*"
+        # leaf.path holds the glob's module segments (without '*'); append '::*'.
+        tail = "::".join(leaf.path) + "::*" if leaf.path else "*"
     return tail
 
 
