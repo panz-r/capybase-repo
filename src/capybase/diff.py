@@ -247,6 +247,14 @@ class HistogramMatcher:
 
     # -- core ----------------------------------------------------------------
 
+    #: Maximum total cross-product candidate pairs (sum count_a * count_b)
+    #: handed to the LIS matcher in one pass. Pathological generated files
+    #: with thousands of identical lines (e.g. ``}``) can generate 100M+
+    #: pairs well below a 30k-line count guard and blow the 7 GB memory cap.
+    #: When exceeded, the heaviest repeated elements are excluded first until
+    #: the pair sum fits, preserving exact matching on unique/rare anchors.
+    _MAX_CANDIDATE_PAIRS: int = 5_000_000
+
     def _matching_pairs(self) -> list[tuple[int, int]]:
         """The memoized LCS as a sorted list of ``(a_index, b_index)`` pairs.
 
@@ -255,14 +263,49 @@ class HistogramMatcher:
         matching — the C path is the hot default.
         """
         if self._matches is None:
-            if _HAS_C:
-                raw = _c.histogram_match(self._a, self._b)
-                # The C path mirrors this same anchoring (its internal
-                # gap refinement is the same no-op — RR57-68); sort
-                # for stability.
-                self._matches = sorted(raw) if raw else []
+            a, b = self._a, self._b
+            if not a or not b:
+                self._matches = []
+                return self._matches
+            from collections import Counter
+            ca = Counter(a)
+            cb = Counter(b)
+            shared = [
+                (cnt * cb[k], k) for k, cnt in ca.items() if k in cb
+            ]
+            pair_sum = sum(w for w, _ in shared)
+            if pair_sum <= self._MAX_CANDIDATE_PAIRS:
+                if _HAS_C:
+                    raw = _c.histogram_match(a, b)
+                    # The C path mirrors this same anchoring (its internal
+                    # gap refinement is the same no-op — RR57-68); sort
+                    # for stability.
+                    self._matches = sorted(raw) if raw else []
+                else:
+                    self._matches = _histogram_diff(a, b)
             else:
-                self._matches = _histogram_diff(self._a, self._b)
+                shared.sort(key=lambda item: item[0], reverse=True)
+                excluded: set = set()
+                rem = pair_sum
+                for w, k in shared:
+                    if rem <= self._MAX_CANDIDATE_PAIRS:
+                        break
+                    excluded.add(k)
+                    rem -= w
+                idx_a = [i for i, x in enumerate(a) if x not in excluded]
+                idx_b = [j for j, y in enumerate(b) if y not in excluded]
+                if not idx_a or not idx_b:
+                    self._matches = []
+                else:
+                    sub_a = [a[i] for i in idx_a]
+                    sub_b = [b[j] for j in idx_b]
+                    raw_sub = (
+                        sorted(_c.histogram_match(sub_a, sub_b) or [])
+                        if _HAS_C else _histogram_diff(sub_a, sub_b)
+                    )
+                    self._matches = [
+                        (idx_a[i], idx_b[j]) for i, j in raw_sub
+                    ]
         return self._matches
 
 

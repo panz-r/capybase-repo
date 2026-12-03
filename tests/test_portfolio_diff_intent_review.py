@@ -17,3 +17,23 @@ def test_merge_file_union_roundtrips_surrogateescape_carriers():
     assert out is not None
     assert "caf\udce9_ours" in out
     assert "caf\udcff_theirs" in out
+
+
+def test_histogram_matcher_guards_pair_sum_on_pathological_repeated_lines():
+    """20,000 lines with 10,000 identical '}' lines has 100M cross-product
+    pairs and used to OOM at 7 GB despite being under the 30k-line guard.
+    The pair-sum guard must drop the pathological repeated element in
+    milliseconds while still aligning all unique lines."""
+    import time
+
+    a = ["}" if i % 2 == 0 else f"unique_line_{i}" for i in range(20_000)]
+    b = [x for x in a if x != "unique_line_9999"]
+    t0 = time.monotonic()
+    m = line_matcher(a, b)
+    blocks = m.get_matching_blocks()
+    elapsed = time.monotonic() - t0
+    assert elapsed < 5.0
+    assert len(blocks) >= 2
+    # Every unique line except the deleted one stays matched.
+    matched = sum(bl.size for bl in blocks)
+    assert matched >= 9_999
