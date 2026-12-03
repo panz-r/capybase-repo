@@ -12379,6 +12379,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     accepted_by_path[path] = accepted
                     originals[path] = original
                     self._write_worktree_only(path, buffer, accepted=accepted)
+                    _p1_active_by_path[path] = max(
+                        0.0, self._wall_active_now() - _p1_file_start)
                     continue
                 try:
                     _fp = self._try_true_side_portfolio(
@@ -12397,6 +12399,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     accepted_by_path[path] = accepted
                     originals[path] = original
                     self._write_worktree_only(path, buffer, accepted=accepted)
+                    _p1_active_by_path[path] = max(
+                        0.0, self._wall_active_now() - _p1_file_start)
                     continue
             else:
                 # S28-155: the pre-cascade whole-file path (generated take
