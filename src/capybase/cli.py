@@ -1647,6 +1647,8 @@ def _dispatch_rebase(args, config, orch, calibration_report=None):
         from capybase.dryrun import rehearse_rebase
         report = rehearse_rebase(
             config, repo=args.repo, target=args.target, autostash=args.autostash,
+            abort_on_escalation=getattr(args, "abort_on_escalation", True),
+            interactive=getattr(args, "interactive", True),
             calibration_report=calibration_report,   # RR35-24
         )
         # History-aware report (#9 step 10) when a plan was active; else the

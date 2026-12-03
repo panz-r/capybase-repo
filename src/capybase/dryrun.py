@@ -334,6 +334,8 @@ def rehearse_rebase(
     target: str,
     *,
     autostash: bool = False,
+    abort_on_escalation: bool = True,
+    interactive: bool = True,
     resolution_engine=None,
     calibration_report: "dict | None" = None,
 ) -> RehearsalReport:
@@ -425,7 +427,12 @@ def rehearse_rebase(
         # 5. Drive the real rebase path against the scratch worktree. Refs
         #    do not cross the alternates boundary — rebase onto the
         #    resolved OID (the report keeps the human-readable target).
-        result = orch.rebase(target_oid, autostash=autostash, abort_on_escalation=True)
+        result = orch.rebase(
+            target_oid,
+            autostash=autostash,
+            abort_on_escalation=abort_on_escalation,
+            interactive=interactive,
+        )
         report.would_succeed = not result.escalated
 
         # 6. Fold the worktree journal into the report (steps, files, llm_calls).
