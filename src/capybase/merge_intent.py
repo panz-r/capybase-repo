@@ -445,15 +445,20 @@ def beyond_upstream(
     ``(0, 0)`` is the pure-resurrection shape, the only one the swap may
     act on. Pure function; no git, no I/O.
     """
-    detected: set[str] = set()
+    from collections import Counter
+
+    detected: Counter[str] = Counter()
     for finding in findings:
         detected.update(
             _norm_key(ln) for ln in finding.text.splitlines() if ln.strip())
-    buffer_set = {_norm_key(ln) for ln in buffer.splitlines() if ln.strip()}
-    upstream_set = {
-        _norm_key(ln) for ln in upstream.splitlines() if ln.strip()}
-    return (len(buffer_set - upstream_set - detected),
-            len(upstream_set - buffer_set))
+    buffer_counts = Counter(
+        _norm_key(ln) for ln in buffer.splitlines() if ln.strip())
+    upstream_counts = Counter(
+        _norm_key(ln) for ln in upstream.splitlines() if ln.strip())
+    return (
+        sum((buffer_counts - upstream_counts - detected).values()),
+        sum((upstream_counts - buffer_counts).values()),
+    )
 
 
 def _norm_key(ln: str) -> str:

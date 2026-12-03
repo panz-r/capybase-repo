@@ -37,3 +37,18 @@ def test_histogram_matcher_guards_pair_sum_on_pathological_repeated_lines():
     # Every unique line except the deleted one stays matched.
     matched = sum(bl.size for bl in blocks)
     assert matched >= 9_999
+
+
+def test_beyond_upstream_uses_multiset_counts_for_duplicate_lines():
+    """Deleting one copy of a duplicated upstream line (return SUCCESS; twice
+    in upstream, once in buffer) must report missing=1 rather than (0, 0)."""
+    upstream = "int f() {\n    return SUCCESS;\n    return SUCCESS;\n}\n"
+    buf_deleted_copy = "int f() {\n    return SUCCESS;\n}\n"
+    assert beyond_upstream(buf_deleted_copy, upstream, []) == (0, 1)
+
+    buf_extra_copy = (
+        "int f() {\n    return SUCCESS;\n    return SUCCESS;\n"
+        "    return SUCCESS;\n}\n"
+    )
+    assert beyond_upstream(buf_extra_copy, upstream, []) == (1, 0)
+    assert beyond_upstream(upstream, upstream, []) == (0, 0)
