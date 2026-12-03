@@ -598,6 +598,107 @@ def test_model_weave_verify_decline_journals_reply_head_and_evidence_flags(tmp_p
     assert "return bad2" in ev["reply_head"]
 
 
+def test_whole_file_side_takeover_reopens_superseded_marker_units_and_lands(tmp_path):
+    """php-history-0037 shape: f1_tier1_takeover replaced the marker unit
+    with a marker_span=None whole_file outcome holding current's whole file
+    verbatim and marked the marker outcome superseded. On suite failure,
+    side_take_reopen recovers the superseded marker unit, weaves it,
+    unsupersedes it, and supersedes the whole_file takeover."""
+    u = _unit()
+    wf_u = u.model_copy(update={
+        "unit_id": "lib.py:f1_tier1:current", "unit_kind": "whole_file",
+        "marker_span": None})
+    cur_whole = "x = 0\n" + CUR + "y = 0\n"
+    sup_marker = UnitOutcome(
+        unit=u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:1:0:llm", unit_id=u.unit_id,
+            model_name="m", prompt_version="p",
+            resolved_text="def a():\n    return 99\n", provenance="plain_llm"),
+        superseded=True)
+    wf_take = UnitOutcome(
+        unit=wf_u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:f1_tier1:current", unit_id=wf_u.unit_id,
+            model_name="deterministic", prompt_version="f1_tier1",
+            resolved_text=cur_whole,
+            provenance="deterministic_source_current_only_stage"),
+        superseded=False)
+    weave = "def a():\n    return 3\n"
+    engine = _Engine(reply=f"```python\n{weave}```")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                     engine=engine, on_disk=cur_whole)
+    res = _result(sup_marker, wf_take)
+    assert try_reopen_side_taken(orch, res) is True
+    assert sup_marker.superseded is False
+    assert sup_marker.accepted.resolved_text == weave
+    assert sup_marker.accepted.provenance == "model_side_take_reopen"
+    assert wf_take.superseded is True
+    assert (tmp_path / PATH).read_text() == _spliced(weave)
+
+
+def test_whole_file_side_takeover_decline_restores_superseded_flags_and_bytes(tmp_path):
+    u = _unit()
+    wf_u = u.model_copy(update={
+        "unit_id": "lib.py:f1_tier1:current", "unit_kind": "whole_file",
+        "marker_span": None})
+    cur_whole = "x = 0\n" + CUR + "y = 0\n"
+    orig_cand = CandidateResolution(
+        candidate_id="lib.py:1:0:llm", unit_id=u.unit_id,
+        model_name="m", prompt_version="p",
+        resolved_text="def a():\n    return 99\n", provenance="plain_llm")
+    sup_marker = UnitOutcome(unit=u, accepted=orig_cand, superseded=True)
+    wf_take = UnitOutcome(
+        unit=wf_u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:f1_tier1:current", unit_id=wf_u.unit_id,
+            model_name="deterministic", prompt_version="f1_tier1",
+            resolved_text=cur_whole,
+            provenance="deterministic_source_current_only_stage"),
+        superseded=False)
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     engine=engine, on_disk=cur_whole)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_take)) is False
+    assert sup_marker.superseded is True and sup_marker.accepted is orig_cand
+    assert wf_take.superseded is False
+    assert (tmp_path / PATH).read_text() == cur_whole
+
+
+def test_whole_file_weave_is_not_treated_as_a_side_takeover(tmp_path):
+    u = _unit()
+    wf_u = u.model_copy(update={
+        "unit_id": "lib.py:context_merge", "unit_kind": "whole_file",
+        "marker_span": None})
+    sup_marker = UnitOutcome(unit=u, accepted=None, superseded=True)
+    wf_weave = UnitOutcome(
+        unit=wf_u,
+        accepted=CandidateResolution(
+            candidate_id="lib.py:context_merge", unit_id=wf_u.unit_id,
+            model_name="context_merge", prompt_version="v2",
+            resolved_text="x = 0\ndef a():\n    return 3\ny = 0\n",
+            provenance="model_context_merge"),
+        superseded=False)
+    orch = _FakeOrch(tmp_path)
+    assert try_reopen_side_taken(orch, _result(sup_marker, wf_weave)) is False
+    ev, = _events(orch, DECLINED)
+    assert ev["reason"] == "no_side_taken_unit"
+
+
+def test_weave_prompt_states_nonzero_agreed_arm_brace_depth():
+    cur_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 1;\n"
+    rep_c = "\tif (a) {\n\t\tif (b) {\n\t\t\tx = 2;\n"
+    u = _unit(cur=cur_c, rep=rep_c)
+    p = weave_prompt("ext/f.c", "c", [(u, "current")], [None], [])
+    assert "net brace depth +2" in p
+    # depth 0: no note
+    u0 = _unit(cur="int a = 1;\n", rep="int a = 2;\n")
+    assert "net brace depth" not in weave_prompt("ext/f.c", "c", [(u0, "current")], [None], [])
+    # arms disagree: no note
+    ud = _unit(cur=cur_c, rep="\tif (a) {\n\t\tx = 2;\n\t}\n")
+    assert "net brace depth" not in weave_prompt("ext/f.c", "c", [(ud, "current")], [None], [])
+
+
 def _show(repo: Path, spec: str) -> str:
     from tests.conftest import git
     return git(repo, "show", spec).stdout

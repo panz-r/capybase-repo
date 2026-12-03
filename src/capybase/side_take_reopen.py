@@ -66,10 +66,12 @@ def side_text(unit, side: str) -> str:
 
 
 def side_taken_units(outcomes) -> list[tuple]:
-    """``(outcome, unit, candidate, side)`` for every accepted marker unit
-    whose text is one of its sides verbatim."""
+    """``(outcome, unit, candidate, side)`` for every active accepted marker
+    unit whose text is one of its sides verbatim."""
     out = []
     for ou in outcomes or ():
+        if getattr(ou, "superseded", False):
+            continue
         unit = getattr(ou, "unit", None)
         cand = getattr(ou, "accepted", None)
         if unit is None or cand is None or unit.marker_span is None:
@@ -78,6 +80,74 @@ def side_taken_units(outcomes) -> list[tuple]:
         if side is not None:
             out.append((ou, unit, cand, side))
     return out
+
+
+def _whole_file_taken_side(text: str, sides: dict | None) -> str | None:
+    """Which pristine whole-file stage side ``text`` IS, verbatim: ``"current"``,
+    ``"replayed"``, or None. Both stage sides must be non-blank and differ."""
+    cur = ((sides or {}).get("current") or "").strip()
+    rep = ((sides or {}).get("replayed") or "").strip()
+    got = (text or "").strip()
+    if not cur or not rep or cur == rep or not got:
+        return None
+    if got == cur:
+        return "current"
+    if got == rep:
+        return "replayed"
+    return None
+
+
+def takeover_side_taken_units(
+    orch, outcomes, already_paths: set[str],
+) -> tuple[list[tuple], dict]:
+    """Recover superseded marker units behind an active whole-file side
+    takeover (e.g. ``f1_tier1`` / ``true_side_portfolio``) whose accepted text
+    IS one stage side verbatim.
+
+    Returns ``(entries, takeover_by_path)`` where ``entries`` has the same
+    ``(outcome, unit, base_cand, side)`` shape as ``side_taken_units`` and
+    ``takeover_by_path[path] = (wf_outcome, wf_side)``.
+    """
+    entries: list[tuple] = []
+    takeover_by_path: dict = {}
+    wf_by_path: dict[str, tuple] = {}
+    superseded_markers: dict[str, list] = {}
+    for ou in outcomes or ():
+        unit = getattr(ou, "unit", None)
+        if unit is None or unit.path in already_paths:
+            continue
+        if getattr(ou, "superseded", False):
+            if unit.marker_span is not None:
+                superseded_markers.setdefault(unit.path, []).append(ou)
+        elif unit.marker_span is None and getattr(ou, "accepted", None) is not None:
+            wf_by_path[unit.path] = (ou, ou.accepted)
+    for path, (wf_ou, wf_cand) in wf_by_path.items():
+        markers = superseded_markers.get(path) or []
+        if not markers:
+            continue
+        try:
+            sides = orch._stall_stage_sides(path) or {}
+        except Exception:  # noqa: BLE001 — unreadable stages decline
+            sides = {}
+        wf_side = _whole_file_taken_side(wf_cand.resolved_text, sides)
+        if wf_side is None:
+            continue
+        path_entries = []
+        for mou in markers:
+            u = mou.unit
+            cur_arm = side_text(u, "current").strip()
+            rep_arm = side_text(u, "replayed").strip()
+            if not cur_arm or not rep_arm or cur_arm == rep_arm:
+                continue
+            base_cand = mou.accepted or wf_cand.model_copy(update={
+                "unit_id": u.unit_id,
+                "resolved_text": side_text(u, wf_side),
+            })
+            path_entries.append((mou, u, base_cand, wf_side))
+        if path_entries:
+            entries.extend(path_entries)
+            takeover_by_path[path] = (wf_ou, wf_side)
+    return entries, takeover_by_path
 
 
 def file_spans(accepted: list, new_texts: dict) -> list:
@@ -162,12 +232,25 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
             "\nSURROUNDING CONTEXT AFTER (read-only — do not repeat in output):\n"
             f"```{lang}\n{after}\n```"
             if after else "")
+        depth_note = ""
+        try:
+            from capybase.brace_depth import net_brace_depth
+            d_cur = net_brace_depth(cur_a, lang)
+            d_rep = net_brace_depth(rep_a, lang)
+            if d_cur == d_rep and d_cur != 0:
+                depth_note = (
+                    f"\nNote: both CURRENT and REPLAYED leave this region at "
+                    f"net brace depth {d_cur:+d} (the surrounding lines close "
+                    f"or balance what this region opens) — preserve net brace "
+                    f"depth {d_cur:+d}.")
+        except Exception:  # noqa: BLE001 — depth note is advisory
+            depth_note = ""
         parts.append(
             f"\n--- REGION {i} ({unit.unit_id}) --- first taken verbatim "
             f"from {side.upper()}\n{before_sec}{base_sec}"
             f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
             f"REPLAYED (the commit being applied):\n```{lang}\n{rep_a}\n```"
-            f"{after_sec}")
+            f"{after_sec}{depth_note}")
     return "\n".join(parts) + (
         f"\n\nOutput exactly {len(taken)} fenced ```{lang} block(s), "
         "region 1 first.")
@@ -222,7 +305,12 @@ def try_reopen_side_taken(orch, result) -> bool:
     if orch.step in latch:
         return False
     latch.add(orch.step)
-    taken = side_taken_units(getattr(result, "outcomes", None))
+    outcomes = getattr(result, "outcomes", None)
+    taken = side_taken_units(outcomes)
+    already_paths = {unit.path for _ou, unit, _c, _s in taken}
+    takeover_entries, takeover_by_path = takeover_side_taken_units(
+        orch, outcomes, already_paths)
+    taken = taken + takeover_entries
     if not taken:
         _emit(orch, DECLINED, path=None, candidate=None, stage="entry",
               reason="no_side_taken_unit")
@@ -234,7 +322,8 @@ def try_reopen_side_taken(orch, result) -> bool:
         if unit.path not in paths:
             paths.append(unit.path)
     for path in paths:
-        if _reopen_path(orch, result, path, taken, failing):
+        if _reopen_path(orch, result, path, taken, failing,
+                        takeover_info=takeover_by_path.get(path)):
             return True
     return False
 
@@ -251,10 +340,27 @@ def _emit(orch, event: str, *, path, candidate, stage: str, reason=None,
         pass
 
 
-def _reopen_path(orch, result, path, taken, failing) -> bool:
-    accepted = [(ou.unit, ou.accepted) for ou in (result.outcomes or [])
-                if ou.accepted is not None and ou.unit.path == path
-                and ou.unit.marker_span is not None]
+def _reopen_path(orch, result, path, taken, failing,
+                 takeover_info=None) -> bool:
+    takeover_ou = takeover_info[0] if takeover_info else None
+    takeover_side = takeover_info[1] if takeover_info else None
+    if takeover_ou is not None:
+        wf_cand = takeover_ou.accepted
+        accepted = [
+            (ou.unit, wf_cand.model_copy(update={
+                "unit_id": ou.unit.unit_id,
+                "resolved_text": side_text(ou.unit, takeover_side),
+            }))
+            for ou in (result.outcomes or [])
+            if getattr(ou, "superseded", False)
+            and ou.unit.path == path
+            and ou.unit.marker_span is not None
+        ]
+    else:
+        accepted = [(ou.unit, ou.accepted) for ou in (result.outcomes or [])
+                    if not getattr(ou, "superseded", False)
+                    and ou.accepted is not None and ou.unit.path == path
+                    and ou.unit.marker_span is not None]
     if not accepted:
         return False
     original = accepted[0][0].original_worktree_text or ""
@@ -312,7 +418,7 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
     flip_error = ""
     if val.passed:
         if _land(orch, result, path, target, buffer, here, flips,
-                 "other_side", val, _decline):
+                 "other_side", val, _decline, takeover_ou=takeover_ou):
             return True
     else:
         hard = getattr(val, "hard_failures", None) or []
@@ -390,7 +496,7 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
     val = _verify(spans, buffer)
     if val.passed:
         if _land(orch, result, path, target, buffer, here, weaves,
-                 "model_weave", val, _decline):
+                 "model_weave", val, _decline, takeover_ou=takeover_ou):
             return True
         _restore()
         return False
@@ -431,7 +537,8 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
                 val2 = _verify(spans2, buffer2)
                 if val2.passed:
                     if _land(orch, result, path, target, buffer2, here, weaves2,
-                             "model_weave", val2, _decline):
+                             "model_weave", val2, _decline,
+                             takeover_ou=takeover_ou):
                         return True
                     _restore()
                     return False
@@ -449,13 +556,20 @@ def _reopen_path(orch, result, path, taken, failing) -> bool:
 
 
 def _land(orch, result, path, target: Path, buffer: str, here: list,
-          new_texts: dict, candidate: str, val, _decline) -> bool:
+          new_texts: dict, candidate: str, val, _decline,
+          *, takeover_ou=None) -> bool:
     """Write the reopened buffer, re-point the units' accepted candidates,
     and let the same gate judge. On a failed gate the take stands again."""
     target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
     saved = []
+    saved_takeover_sup = (
+        getattr(takeover_ou, "superseded", False)
+        if takeover_ou is not None else None)
+    if takeover_ou is not None:
+        takeover_ou.superseded = True
     for ou, unit, cand, side in here:
-        saved.append((ou, cand))
+        saved.append((ou, ou.accepted, getattr(ou, "superseded", False)))
+        ou.superseded = False
         ou.accepted = cand.model_copy(update={
             "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
             "resolved_text": new_texts[unit.unit_id],
@@ -477,11 +591,14 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
         _emit(orch, REOPENED, path=path, candidate=candidate, stage="gate",
               reason=None, units=[u.unit_id for _o, u, _c, _s in here][:8])
         return True
-    for ou, cand in saved:
-        ou.accepted = cand
+    for ou, prev_acc, prev_sup in saved:
+        ou.accepted = prev_acc
+        ou.superseded = prev_sup
         orch._record_resolution_attempt(
             ou, mechanism=MECHANISM, candidate=None, decision="skip",
             reason=f"{candidate}: the gate still fails")
+    if takeover_ou is not None:
+        takeover_ou.superseded = saved_takeover_sup
     orch._micro_patched_paths = []
     _decline(candidate, "gate", "the gate still fails")
     return False
