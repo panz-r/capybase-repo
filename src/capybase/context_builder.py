@@ -1370,13 +1370,14 @@ def canonicalize_context(text: str, language: str | None = None) -> str:
     """
     if not text:
         return text
-    # Blank string-literal contents (length-preserving) so a ``#``-led line that
-    # is actually inside a multi-line string (docstring) is NOT mistaken for a
-    # comment. The blanked version is used ONLY to decide keep/drop; the
-    # ORIGINAL line content is preserved in the output.
-    from capybase.adapters.structural import _blank_text_strings
+    # Blank string-literal contents while preserving newlines so a ``#``-led
+    # line inside a multi-line string (docstring) is NOT mistaken for a
+    # comment and physical line indices stay aligned with text.split("\n").
+    # The blanked version is used ONLY to decide keep/drop; the ORIGINAL
+    # line content is preserved in the output.
+    from capybase.adapters.string_lexer import blank_strings
     from capybase.adapters.parsers import is_marker_line
-    blanked = _blank_text_strings(text)
+    blanked = blank_strings(text)
     blanked_lines = blanked.split("\n")
     lines: list[str] = []
     for idx, line in enumerate(text.split("\n")):
