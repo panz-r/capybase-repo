@@ -13559,7 +13559,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     _merge_lines, _env_ct = (
                                         _classify_build_error_lines(
                                             _error_lines, path, _build_output,
-                                            repo_root=self.git.repo)
+                                            repo_root=getattr(
+                                                getattr(self, "git", None),
+                                                "repo", None))
                                     )
                                     if _error_lines and not _merge_lines and _env_ct > 0:
                                         self.journal.emit(
@@ -29412,7 +29414,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             ][:5]
                             _fb_merge, _fb_env = _classify_build_error_lines(
                                 _fb_errors, path, _fb_out,
-                                repo_root=self.git.repo)
+                                repo_root=getattr(
+                                    getattr(self, "git", None), "repo", None))
                             if _fb_merge:
                                 self.journal.emit(
                                     "phase1_fast_path_declined",
@@ -32461,7 +32464,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 attributed_paths.append(_merged_by_stem[stem])
                 continue
             _hdr_path = _attribute_to_merged_header(
-                ln, _merged_paths, self.git.repo, build_output)
+                ln, _merged_paths,
+                getattr(getattr(self, "git", None), "repo", None),
+                build_output)
             if _hdr_path is not None:
                 attributed.append(ln)
                 attributed_paths.append(_hdr_path)
