@@ -48,10 +48,10 @@ class SharedBuilderCore:
     @staticmethod
     def window_budget(model_config) -> int:
         """The prompt budget for a site: context_window − completion_reserve
-        (the merge ladder's and the advisory guard's common arithmetic)."""
-        cw = int(getattr(model_config, "context_window", 0) or 0)
-        res = int(getattr(model_config, "completion_reserve", 0) or 1024)
-        return max(0, cw - res)
+        (delegated to TokenBudget.from_config so an explicit 0 reserve is
+        preserved and both homes share one arithmetic)."""
+        from capybase.conflict_model import TokenBudget
+        return TokenBudget.from_config(model_config).available
 
     @staticmethod
     def fits(prompt: str, budget: int) -> bool:
