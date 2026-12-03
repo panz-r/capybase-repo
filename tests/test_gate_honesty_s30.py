@@ -517,6 +517,33 @@ def _load_harness():
     return mod
 
 
+def test_harness_promotion_rule_is_verifications():
+    """The live-eval harness asked "is this a -Werror promotion?" with its
+    own copy of verification's rule. The two drifted: verification stopped
+    excusing a plain ``[-W…]`` tag without a promoting compile line, the
+    harness kept a private list — and when that list was renamed the
+    harness failed to import at the era probe, and the trial's first case
+    died as SETUP_FAILED (php-history-0028, similarity 0.0). The rule is
+    delegated now; this pins the harness to verification's answer on the
+    shape that separated them."""
+    from capybase.verification import _is_cc_werror_warning
+    mod = _load_harness()
+    hard = ("ext/standard/user_filters.c:191:51: error: passing argument 3 "
+            "of 'userfilter_assign_stream' from incompatible pointer type "
+            "[-Wincompatible-pointer-types]")
+    build = "cc -DZEND_SIGNALS -c ext/standard/user_filters.c\n" + hard
+    strict = "cc -Werror -c ext/standard/user_filters.c\n" + hard
+    for ln, out in ((hard, build), (hard, strict), (hard, None),
+                    ("f.c:1:1: error: x [-Werror=unused-value]", None),
+                    ("a.cc:4:1: error: expected } [-Wtemplate-body]", strict)):
+        assert mod._is_promotion_tag(ln, out) == _is_cc_werror_warning(ln, out), (ln, out)
+    # the 0037 shape itself: a hard error, not a promotion
+    assert mod._is_promotion_tag(hard, build) is False
+    assert mod._cc_error_keys(build) == [
+        "user_filters.c|error: passing argument 3 of 'userfilter_assign_stream' "
+        "from incompatible pointer type [-Wincompatible-pointer-types]"]
+
+
 def test_lift_session_build_records():
     mod = _load_harness()
     ev = SimpleNamespace  # journal events duck-type to these attrs

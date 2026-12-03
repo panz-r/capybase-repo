@@ -3487,7 +3487,7 @@ def _c_builds(repo: Path, case: Case,
             # build while the orchestrator's gate correctly accepted the
             # merge: eval-stricter-than-session would misgrade a passing
             # resolution as not-compiling.
-            if _is_promotion_tag(ln):
+            if _is_promotion_tag(ln, stderr):
                 continue
             m = _file_re.search(ln)
             if m:
@@ -3517,32 +3517,31 @@ _CC_ERROR_LINE_RE = re.compile(r"^\S+?:\d+:\d+:\s*(error:.*)$")
 
 #: Era-probe honesty (redis-0038/0048): the tag gcc appends to promoted
 #: warnings. Two renderings exist: `[-Werror=cat]` (explicit -Werror= flag)
-#: and `[-Wcat]` (observed under plain -Werror in gcc 15 — redis-0048's
-#: recorded sig carries `[-Wincompatible-pointer-types]`). A -W tag names
-#: a WARNING option; gcc puts it only on warning diagnostics, so an
-#: ``error:`` line ending in ANY -W tag is a promotion. The verdict build
-#: excuses promotions and sibling-file errors as infrastructure; the era
-#: probe must excuse the SAME classes before comparing signatures —
-#: otherwise a case whose only failures are infra-class can PASS the
-#: eval's localized build check yet never stop being era-dead (0038: the
-#: va_arg sed homogenized the last heterogeneous signature member).
+#: and `[-Wcat]`. A plain `[-Wcat]` tag is NOT a promotion on its own:
+#: gcc 14+ tags its hard errors by default in that shape, with or without
+#: any -Werror on the compile line (php-history-0037 — a wrong pointer type
+#: in the merged file was excused here AND in the session, and a tree that
+#: could not build was committed). The rule is verification's, read from
+#: the build's own compile line; the verdict build excuses promotions and
+#: sibling-file errors as infrastructure, and the era probe must excuse
+#: the SAME classes before comparing signatures — otherwise a case whose
+#: only failures are infra-class can PASS the eval's localized build check
+#: yet never stop being era-dead (0038: the va_arg sed homogenized the last
+#: heterogeneous signature member). This delegates: one rule, no drift.
 _CC_WERROR_TAG_RE = re.compile(r"\[-W(error[=+])?([^\]]+)\]\s*$")
 
 
-def _is_promotion_tag(ln: str) -> bool:
-    """Aligned with verification's curated rule (s27 day-12): explicit
-    -Werror= forms are promotions by construction; plain -W tags only in
-    the KNOWN warning categories. Structural tags (-Wtemplate-body — real
-    syntax errors) must stay IN the era signature: excluding them here
-    weakened era detection (a false era-negative lets an un-passable case
+def _is_promotion_tag(ln: str, build_output: str | None = None) -> bool:
+    """Is this ``error:`` line a -Werror warning promotion? Verification's
+    rule, with the build's own output as the evidence: an explicit
+    ``[-Werror=…]`` tag is a promotion by construction; a plain ``[-W…]``
+    tag is one only when the compile line turns that category into an
+    error; structural tags (-Wtemplate-body — real syntax errors) are
+    never promotions and stay IN the era signature (excluding them here
+    weakened era detection: a false era-negative lets an un-passable case
     burn its full budget)."""
-    m = _CC_WERROR_TAG_RE.search(ln)
-    if m is None:
-        return False
-    if m.group(1):
-        return True
-    from capybase.verification import _PROMOTION_W_CATEGORIES
-    return m.group(2) in _PROMOTION_W_CATEGORIES
+    from capybase.verification import _is_cc_werror_warning
+    return _is_cc_werror_warning(ln, build_output)
 
 # Environmental failure signatures (sprint-20 E2, post-reboot find): a
 # dependency-fetch/network failure is identical across all three probe
@@ -3620,7 +3619,7 @@ def _compile_error_signature(
                 # across sides BY CONSTRUCTION; letting them into the
                 # signature makes era-dead the default for any era tree
                 # built with strict flags, regardless of content.
-                if _is_promotion_tag(ln):
+                if _is_promotion_tag(ln, output):
                     continue
                 if conflict_path:
                     _loc = re.match(r"^(\S+?):\d+:\d+:", ln)
@@ -5861,11 +5860,11 @@ def _cc_error_keys(output: str) -> list[str]:
     """Every C/C++ compile error as ``basename|message`` (line and column
     dropped — an unmodified sibling's errors sit at the same lines, but
     the key must not depend on it). -Werror promotions excluded (the
-    signature's own law)."""
+    signature's own law), read from the compile line in ``output``."""
     keys = set()
     for ln in (output or "").splitlines():
         m = _CC_ERROR_KEY_RE.match(ln)
-        if m and not _is_promotion_tag(ln):
+        if m and not _is_promotion_tag(ln, output):
             keys.add(f"{Path(m.group(1)).name}|{m.group(2)}")
     return sorted(keys)
 
