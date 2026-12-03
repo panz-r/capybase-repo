@@ -299,3 +299,56 @@ def test_a_prompt_that_cannot_fit_declines_before_any_call(tmp_path):
     assert out is None and engine.asks == []
     ev, = _events(orch, DECLINED)
     assert ev["stage"] == "prompt" and ev["reason"] == "prompt_over_window"
+
+
+def test_verify_failure_retries_once_with_compiler_feedback_and_lands(tmp_path):
+    """When attempt 1 gets 3/4 args right and fails verify_file (e.g.
+    php-history-0028 passing intern instead of intern->ce), arity_repair
+    gives the model one bounded compiler-feedback turn and lands if it
+    passes."""
+    attempt1 = _reply(
+        "const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tintern, Z_OBJ_P(object));")
+    attempt2 = _reply(
+        "const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tintern->ce, Z_OBJ_P(object));")
+    engine = _Engine([attempt1, attempt2])
+    orch = _orch(tmp_path, engine)
+    checks = iter([
+        NS(passed=False, resolved_text=None, hard_failures=[
+            NS(message="ext/f.c:31: error: arg 3 incompatible type",
+               detail={"all_real_errors": [
+                   "ext/f.c:31: error: arg 3 incompatible type",
+                   "ext/f.c:31: error: expected int, got ptr",
+               ]})
+        ]),
+        NS(passed=True, resolved_text=None, hard_failures=[]),
+    ])
+    orch.verification = NS(verify_file=lambda *a, **k: next(checks))
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is not None
+    (_units, merged) = out
+    assert "intern->ce" in merged
+    assert len(engine.asks) == 2
+    assert "arg 3 incompatible type" in engine.asks[1]
+    assert "expected int, got ptr" in engine.asks[1]
+    ev, = _events(orch, APPLIED)
+    assert ev["asks"] == 2 and ev["retried"] is True
+
+
+def test_verify_retry_declines_cleanly_when_second_attempt_also_fails(tmp_path):
+    attempt1 = _reply(
+        "const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tbad1, Z_OBJ_P(object));")
+    attempt2 = _reply(
+        "const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tbad2, Z_OBJ_P(object));")
+    engine = _Engine([attempt1, attempt2])
+    orch = _orch(tmp_path, engine)
+    orch.verification = NS(verify_file=lambda *a, **k: NS(
+        passed=False, resolved_text=None,
+        hard_failures=[NS(message="ext/f.c:31: error: still bad")]))
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None
+    assert (tmp_path / PATH).read_text() == BUFFER
+    assert len(engine.asks) == 2
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "verify" and ev["retried"] is True and "bad2" in ev["replacement"]

@@ -371,42 +371,113 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
             snapshot: bytes | None = target.read_bytes()
         except OSError:
             snapshot = None
-        try:
-            target.write_bytes(merged.encode("utf-8", "surrogateescape"))
+
+        def _verify_buf(buf: str):
+            target.write_bytes(buf.encode("utf-8", "surrogateescape"))
             try:
-                check = orch.verification.verify_file(
+                return orch.verification.verify_file(
                     path, language, original or "", [],
-                    repo_root=str(orch.git.repo), whole_text=merged)
+                    repo_root=str(orch.git.repo), whole_text=buf)
             except Exception as exc:  # noqa: BLE001 — a failed gate declines
-                check = SimpleNamespace(passed=False, hard_failures=[f"{type(exc).__name__}: {exc}"])
+                return SimpleNamespace(
+                    passed=False,
+                    hard_failures=[f"{type(exc).__name__}: {exc}"],
+                    resolved_text=None)
+
+        retried = False
+        try:
+            check = _verify_buf(merged)
+            if not check.passed:
+                err1 = _failure_summary(check)
+                retry_prompt = (
+                    f"{prompt}\n\n"
+                    f"Your previous replacement:\n"
+                    f"```{language or ''}\n" + "\n".join(new_lines) + "\n```\n\n"
+                    f"Failed verification/build with:\n"
+                    f"```\n{err1 or 'verify failed'}\n```\n"
+                    f"Fix the error and return ONLY the JSON object with the "
+                    f"corrected `replacement` string."
+                )
+                if estimate_tokens(retry_prompt) + out_tok <= window - 256:
+                    try:
+                        resp2 = engine.raw_complete(
+                            retry_prompt, json_mode=True, max_tokens=out_tok)
+                        asks += 1
+                        finish2 = str(
+                            getattr(resp2, "finish_reason", "") or "").lower()
+                        raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
+                    except Exception:  # noqa: BLE001 — fall through to attempt 1
+                        finish2, raw2 = "", ""
+                    replacement2 = (
+                        parse_replacement(raw2)
+                        if raw2 and finish2 not in _TRUNCATED else None
+                    )
+                    if replacement2 is not None:
+                        new_lines2 = _repair_lines(call, replacement2, lines)
+                        merged2 = "\n".join(
+                            lines[:call["first"]] + new_lines2
+                            + lines[call["last"] + 1:])
+                        if (merged2.strip() != merged.strip()
+                                and merged2.strip() != (buffer or "").strip()):
+                            retried = True
+                            check2 = _verify_buf(merged2)
+                            check, new_lines, merged = (
+                                check2, new_lines2, merged2)
             if not check.passed:
                 _decline(
-                    "verify", str(getattr(check, "hard_failures", [""])[0] or "verify failed")[:160],
-                    replacement="\n".join(new_lines)[:400])
+                    "verify",
+                    str((getattr(check, "hard_failures", None) or [""])[0]
+                        or "verify failed")[:160],
+                    replacement="\n".join(new_lines)[:400],
+                    asks=asks, retried=retried)
                 return None
         finally:
             if snapshot is not None:
                 target.write_bytes(snapshot)
+        validated = getattr(check, "resolved_text", None)
+        final_merged = (
+            validated if isinstance(validated, str) and validated else merged
+        )
         unit = units[0].model_copy(update={
             "unit_id": f"{path}:arity_repair",
             "unit_kind": "whole_file",
             "marker_span": None,
         })
-        cand = _candidate(unit, path, merged, new_lines)
+        cand = _candidate(unit, path, final_merged, new_lines)
         try:
             orch.journal.emit(
                 APPLIED,
                 {"path": path, "function": name, "expected": expected,
                  "supplied": supplied, "line": call["first"] + 1,
                  "replacement": "\n".join(new_lines)[:400],
-                 "bytes": len(merged), "asks": asks},
+                 "bytes": len(final_merged), "asks": asks, "retried": retried},
                 step_index=orch.step, path=path)
         except Exception:  # noqa: BLE001
             pass
-        return [(unit, cand)], merged
+        return [(unit, cand)], final_merged
     except Exception as exc:  # noqa: BLE001 — the rung never breaks escalation
         _decline("error", f"{type(exc).__name__}: {exc}"[:160])
         return None
+
+
+def _failure_summary(check, *, limit: int = 600) -> str:
+    """Format up to 4 hard failures, expanding detail['all_real_errors'] so
+    the retry prompt receives every conflict-file compiler diagnostic."""
+    hard = getattr(check, "hard_failures", None) or []
+    out: list[str] = []
+    for f in hard[:4]:
+        detail = getattr(f, "detail", None)
+        all_errs = detail.get("all_real_errors") if isinstance(detail, dict) else None
+        if all_errs:
+            for e in all_errs:
+                s = str(e)
+                if s and s not in out:
+                    out.append(s)
+        else:
+            msg = getattr(f, "message", None) or str(f)
+            if msg and msg not in out:
+                out.append(msg)
+    return "\n".join(out)[:limit]
 
 
 def _candidate(unit, path: str, merged: str, new_lines: list[str]):
