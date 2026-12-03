@@ -864,6 +864,26 @@ def test_build_gate_sibling_error_with_make_driver_line_passes(tmp_path):
     assert res.passed
 
 
+def test_build_gate_reads_werror_compile_line_from_stdout(tmp_path):
+    """make/cmake/ninja echo the compile command on stdout while GCC writes
+    diagnostics to stderr; verify_file must pass stdout+stderr to
+    _is_cc_werror_warning so real -Werror promotions are still excused."""
+    span = _span_of_markers(_C_FILE_CONFLICT)
+    cfg = ValidationConfig()
+    cfg.cc_build_command = (
+        'echo "gcc -Wall -Werror -c src/foo.c -o src/foo.o"; '
+        'echo "src/foo.c:12:5: error: unused variable \'x\' [-Wunused-variable]" >&2; '
+        'false'
+    )
+    eng = VerificationEngine.default(cfg)
+    res = eng.verify_file(
+        "src/foo.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_CORRECT)],
+        repo_root=str(tmp_path),
+    )
+    assert res.passed
+    assert res.features["syntax_passed"] is True
+
+
 # ---------------------------------------------------------------------------
 # _compile_ccs include_paths: header files can resolve sibling includes
 # ---------------------------------------------------------------------------

@@ -11110,7 +11110,11 @@ class VerificationEngine:
                                     # shouldn't be attributed to the conflict file.
                                     # The actual gcc error line(s) appear separately
                                     # and ARE classified below.
-                                    _joined_err = "\n".join(err_lines)
+                                    _joined_err = (
+                                        (proc.stderr or "")
+                                        + "\n"
+                                        + (proc.stdout or "")
+                                    )
                                     for ln in err_lines:
                                         if "error" not in ln.lower():
                                             continue
