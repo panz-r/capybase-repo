@@ -102,3 +102,28 @@ def test_verifier_reassessment_skips_ast_disproof_when_structural_did_not_partic
     res = val.verify(VerificationContext(unit=unit, candidate=cand, config=cfg))
     assert not res.passed
     assert reassess_calls == []
+
+
+def test_json_null_resolved_text_is_treated_as_empty_not_literal_none():
+    """A JSON reply with {"needs_human": true, "resolved_text": null} must
+    trip the parsed-empty guard rather than shipping the 4-char string 'None'."""
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.config import ModelConfig
+    from capybase.resolution_engine import ResolutionEngine
+
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/f.c", language="c",
+        conflict_type="UU", unit_id="src/f.c:1:0",
+        base=ConflictSide(label="BASE", text="int a = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int a = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int a = 3;\n"),
+        original_worktree_text="", marker_span=(0, 4),
+    )
+    eng = ResolutionEngine(ModelConfig(model="fake"), client=SimpleNamespace())
+    resp = LLMResponse(
+        text='{"needs_human": true, "resolved_text": null, "explanation": "unsure"}',
+        finish_reason="stop",
+    )
+    cand = eng._candidate_from_response(unit, "v1", resp)
+    assert cand.failure_kind == "empty"
+    assert cand.resolved_text == ""

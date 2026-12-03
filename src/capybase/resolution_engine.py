@@ -6241,8 +6241,10 @@ class ResolutionEngine:
         # so the fallback chain engages. Override needs_human: a model that
         # produced zero tokens of merge content cannot have "considered"
         # anything (flask-0006, redis-0052, tokio-0108, zenodo-0079).
+        _raw_rt = data.get("resolved_text") if isinstance(data, dict) else ""
+        _rt_str = "" if _raw_rt is None else str(_raw_rt)
         if (isinstance(data, dict) and not has_edits
-                and not str(data.get("resolved_text", "")).strip()):
+                and not _rt_str.strip()):
             return _failed_candidate(
                 unit, self.config.model, prompt_version,
                 "model returned empty merge content (parsed-empty)",
@@ -6251,7 +6253,7 @@ class ResolutionEngine:
                 failure_kind="empty",
             )
         needs_human = _reply_bool(data.get("needs_human", False))
-        resolved_text = str(data.get("resolved_text", ""))
+        resolved_text = _rt_str
         if "#f" in (prompt_version or ""):
             # S28-136: the factored protocol — re-expand the @An
             # references verbatim. A protocol violation (out-of-order,
