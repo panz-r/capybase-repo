@@ -52,9 +52,25 @@ _ARITY_DIAG_RE = re.compile(
 
 def arity_diagnostic(failures: list) -> tuple[str, int, int, str] | None:
     """``(function, expected, supplied, message)`` for the first failure that
-    names a call's argument count against a function's; None when none does."""
+    names a call's argument count against a function's; None when none does.
+
+    Inspects both ``f.message`` and any companion conflict-file errors stored
+    in ``f.detail["all_real_errors"]``: gcc often reports an incompatible-
+    pointer-type error before the ``too few arguments`` error on the same
+    call line, and ``verify_file`` puts only the first line in ``message``.
+    """
+    candidates: list[str] = []
     for f in failures or ():
         msg = str(getattr(f, "message", f) or "")
+        if msg:
+            candidates.append(msg)
+        detail = getattr(f, "detail", None)
+        if isinstance(detail, dict):
+            for extra in detail.get("all_real_errors") or ():
+                s = str(extra or "")
+                if s and s != msg:
+                    candidates.append(s)
+    for msg in candidates:
         m = _ARITY_DIAG_RE.search(msg)
         if not m:
             continue

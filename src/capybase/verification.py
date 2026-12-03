@@ -10512,6 +10512,7 @@ class VerificationEngine:
                 target_path = Path(repo_root) / path
                 saved = target_path.read_bytes() if target_path.exists() else None
                 msg = ""
+                _all_real_errors: list[str] = []
                 _build_env = _ccache_env()
 
                 def _syntax_only_fallback(reason: str) -> tuple[bool, str]:
@@ -10960,6 +10961,8 @@ class VerificationEngine:
                                     if real_errors:
                                         # Genuine error in the conflict file → hard fail.
                                         msg = real_errors[0]
+                                        _all_real_errors = list(
+                                            dict.fromkeys(real_errors))[:5]
                                     elif sibling_errors or werror_lines:
                                         # All errors are in sibling files or -Werror
                                         # promotions → the merge compiled fine; the
@@ -11234,7 +11237,9 @@ class VerificationEngine:
                                 # repair attribution carve-out) without
                                 # string-matching the message.
                                 detail={"source": "whole_file_build",
-                                        "build_cmd": build_cmd},
+                                        "build_cmd": build_cmd,
+                                        **({"all_real_errors": _all_real_errors}
+                                           if _all_real_errors else {})},
                                 message=msg or "build failed",
                             )
                         )

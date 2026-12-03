@@ -125,6 +125,16 @@ def test_the_diagnostic_names_function_and_both_counts_in_each_wording():
     assert arity_diagnostic([NS(message="f.c:1:1: error: 'x' undeclared")]) is None
     assert arity_diagnostic([NS(message=MSG.replace("have 3", "have 4"))]) is None
     assert arity_diagnostic([]) is None
+    # php-history-0028 after c3300c158: gcc emits incompatible-pointer-types
+    # as real_errors[0] and 'too few arguments' as real_errors[1] inside
+    # detail["all_real_errors"] — arity_diagnostic finds it there.
+    first_err = ("ext/f.c:30:55: error: passing argument 1 of 'resolve_prop' "
+                 "from incompatible pointer type [-Wincompatible-pointer-types]")
+    got = arity_diagnostic([NS(
+        message=first_err,
+        detail={"source": "whole_file_build",
+                "all_real_errors": [first_err, MSG]})])
+    assert got[:3] == ("resolve_prop", 4, 3) and got[3] == MSG
 
 
 def test_the_broken_call_is_the_one_with_the_diagnostic_count():
