@@ -3464,14 +3464,10 @@ def _c_builds(repo: Path, case: Case,
             _C_BUILD_EXCUSE[case.id] = "link_only"
             return True
         # Sibling-file error → the error is in a file the merge didn't touch.
-        # Mirrors the verification engine's error-localization logic: parse the
-        # gcc file:line:col: prefix and compare against the conflict file stem.
-        # A whole-tree build (make) compiles many TUs; a pre-existing error in
-        # tool/lemon.c or deps/hiredis.c is NOT a merge defect.
-        from pathlib import Path as _P
-        import re as _re
-        conflict_stem = _P(case.path).stem
-        _file_re = _re.compile(r"([^\s:][^\s:]*?)\.([chp]+)(?:\+\+)?:\d+:\d+:\s*(?:error|warning):", _re.IGNORECASE)
+        # Delegate to verification's _cc_attribution so the harness shares
+        # one rule with the in-session gate, including C/C++ header-includer
+        # attribution (php-history-0055: session.c including php_session.h).
+        from capybase.verification import _cc_attribution
         has_conflict_file_error = False
         for ln in err_lines:
             if "error" not in ln.lower():
@@ -3489,12 +3485,11 @@ def _c_builds(repo: Path, case: Case,
             # resolution as not-compiling.
             if _is_promotion_tag(ln, stderr):
                 continue
-            m = _file_re.search(ln)
-            if m:
-                stem = _P(m.group(1) + "." + m.group(2)).stem
-                if stem == conflict_stem:
-                    has_conflict_file_error = True
-                    break
+            if _cc_attribution(
+                ln, case.path, repo_root=repo, build_output=stderr
+            ) == "conflict":
+                has_conflict_file_error = True
+                break
         if not has_conflict_file_error:
             # All errors are in sibling files, -Werror, or build-driver lines →
             # the merge compiled fine; build failure is pre-existing infrastructure.

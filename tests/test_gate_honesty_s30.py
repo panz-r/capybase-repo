@@ -590,6 +590,91 @@ def _autotools_prepare() -> str:
     return prepare
 
 
+def test_header_includer_error_is_attributed_not_sibling(tmp_path):
+    """When a C/C++ conflict is in a header (e.g. ext/session/php_session.h)
+    and a differently-stemmed TU (ext/session/session.c) fails to compile
+    because it #includes that header, _cc_attribution and
+    _classify_build_error_lines must treat the error as conflict-relevant
+    rather than excusing it as sibling_only (php-history-0055)."""
+    from capybase.orchestrator import _classify_build_error_lines
+    from capybase.verification import (
+        _attribute_to_merged_header,
+        _cc_attribution,
+        _phase2_error_lines,
+    )
+
+    ext_sess = tmp_path / "ext" / "session"
+    ext_sess.mkdir(parents=True)
+    (ext_sess / "php_session.h").write_text("typedef struct { int ok; } ps_g;\n")
+    (ext_sess / "session.c").write_text(
+        '#include "php_session.h"\nvoid f(ps_g *g) { g->missing = 1; }\n'
+    )
+    (ext_sess / "helper.h").write_text('#include "php_session.h"\n')
+    (ext_sess / "indirect.c").write_text('#include "helper.h"\n')
+    other = tmp_path / "ext" / "other"
+    other.mkdir(parents=True)
+    (other / "unrelated.c").write_text("int x;\n")
+    # Local shadowing header: deps/foo/config.h shadows include/config.h.
+    inc = tmp_path / "include"
+    inc.mkdir()
+    (inc / "config.h").write_text("#define A 1\n")
+    deps = tmp_path / "deps" / "foo"
+    deps.mkdir(parents=True)
+    (deps / "config.h").write_text("#define B 1\n")
+    (deps / "net.c").write_text('#include "config.h"\n')
+
+    sess_err = (
+        f"{ext_sess / 'session.c'}:2:18: error: 'ps_g' has no member named 'missing'"
+    )
+    assert _cc_attribution(
+        sess_err, "ext/session/php_session.h", repo_root=tmp_path
+    ) == "conflict"
+    merge, env = _classify_build_error_lines(
+        [sess_err], "ext/session/php_session.h", sess_err, repo_root=tmp_path
+    )
+    assert merge == [sess_err] and env == 0
+    assert _attribute_to_merged_header(
+        sess_err, ["ext/session/php_session.h"], repo_root=tmp_path
+    ) == "ext/session/php_session.h"
+
+    # 1-hop local quoted header include also attributes.
+    ind_err = "ext/session/indirect.c:5:1: error: undeclared 'missing'"
+    assert _cc_attribution(
+        ind_err, "ext/session/php_session.h", repo_root=tmp_path
+    ) == "conflict"
+
+    # Unrelated TU that does not include the header stays sibling.
+    unrel_err = "ext/other/unrelated.c:1:5: error: syntax error"
+    assert _cc_attribution(
+        unrel_err, "ext/session/php_session.h", repo_root=tmp_path
+    ) == "sibling"
+    merge_u, env_u = _classify_build_error_lines(
+        [unrel_err], "ext/session/php_session.h", unrel_err, repo_root=tmp_path
+    )
+    assert merge_u == [] and env_u == 1
+
+    # Shadowed local header does not falsely attribute to include/config.h.
+    shadow_err = "deps/foo/net.c:2:1: error: bad"
+    assert _cc_attribution(
+        shadow_err, "include/config.h", repo_root=tmp_path
+    ) == "sibling"
+
+    # Compiler include-chain alone (even without files on disk) attributes.
+    chain_err = "ext/other/other_hdr.h:10:1: error: unknown type name 'ps_g'"
+    chain_out = (
+        "In file included from ext/session/php_session.h:40,\n"
+        "                 from ext/session/session.c:25:\n"
+        + chain_err + "\n"
+    )
+    assert _cc_attribution(
+        chain_err, "ext/session/php_session.h", build_output=chain_out
+    ) == "conflict"
+
+    # Header-file error lines themselves pass _phase2_error_lines.
+    hdr_err = "ext/session/php_session.h:12:5: error: expected ';'"
+    assert _phase2_error_lines(hdr_err + "\n", "ext/session/php_session.h") == [hdr_err]
+
+
 def _stub_toolchain(repo: Path, autoreconf_rc: int, configure_rc: int):
     """PATH-stubbed autoreconf + an in-repo ./configure, both exiting
     the given rcs — the real string's arithmetic runs unmolested."""

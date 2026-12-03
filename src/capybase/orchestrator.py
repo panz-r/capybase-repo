@@ -13558,7 +13558,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         _build_output, path)
                                     _merge_lines, _env_ct = (
                                         _classify_build_error_lines(
-                                            _error_lines, path, _build_output)
+                                            _error_lines, path, _build_output,
+                                            repo_root=self.git.repo)
                                     )
                                     if _error_lines and not _merge_lines and _env_ct > 0:
                                         self.journal.emit(
@@ -29410,7 +29411,8 @@ attach_brief_advisory(prompt, _brief, _window)
                                 if "error" in ln.lower()
                             ][:5]
                             _fb_merge, _fb_env = _classify_build_error_lines(
-                                _fb_errors, path, _fb_out)
+                                _fb_errors, path, _fb_out,
+                                repo_root=self.git.repo)
                             if _fb_merge:
                                 self.journal.emit(
                                     "phase1_fast_path_declined",
@@ -32380,6 +32382,7 @@ attach_brief_advisory(prompt, _brief, _window)
         amalgamation line numbers do not map 1:1 to the source).
         """
         from capybase.verification import (
+            _attribute_to_merged_header,
             _is_cc_werror_warning,
             _parse_cc_error_location,
         )
@@ -32456,6 +32459,12 @@ attach_brief_advisory(prompt, _brief, _window)
             if stem is not None and stem in _merged_stems:
                 attributed.append(ln)
                 attributed_paths.append(_merged_by_stem[stem])
+                continue
+            _hdr_path = _attribute_to_merged_header(
+                ln, _merged_paths, self.git.repo, build_output)
+            if _hdr_path is not None:
+                attributed.append(ln)
+                attributed_paths.append(_hdr_path)
                 continue
             # FU-PH15-1b: SEE THROUGH THE GENERATED AMALGAMATION.
             # sqlite-0117: the gate command regenerates sqlite3.c from

@@ -9115,7 +9115,9 @@ def _phase2_error_lines(build_output: str, path: str) -> list[str]:
         low = ln.lower()
         if "error" not in low:
             continue
-        if ".c" in low or _is_build_infra_error_line(ln, path):
+        if (".c" in low or ".h:" in low or ".hh:" in low
+                or ".hpp:" in low or ".hxx:" in low
+                or _is_build_infra_error_line(ln, path)):
             primary.append(ln)
             if len(primary) >= 5:
                 break
@@ -9496,7 +9498,188 @@ def blame_screen_verdict(diag_lines, merged_paths, authored_texts,
     return out
 
 
-def _cc_attribution(msg: str, conflict_path: str) -> str | None:
+_CC_HEADER_SUFFIXES = frozenset({".h", ".hh", ".hpp", ".hxx", ".inl", ".tcc"})
+_CC_INCLUDE_RE = re.compile(r'^\s*#\s*include\s*([<"])([^">]+)[">]', re.MULTILINE)
+_CC_INCLUDED_FROM_RE = re.compile(
+    r"(?:In file included from|\bfrom)\s+([^\s:,]+):\d+",
+)
+_CC_INCLUDE_SCAN_MAX_BYTES = 2 * 1024 * 1024
+
+
+def _resolve_cc_error_file(fp: str, repo_root: str | Path | None) -> Path | None:
+    """Resolve a compiler diagnostic's file path to an existing file on disk."""
+    p = Path(fp)
+    if p.is_absolute():
+        return p if p.is_file() else None
+    if repo_root is None:
+        return None
+    rr = Path(repo_root)
+    cand = rr / p
+    if cand.is_file():
+        return cand
+    parts = list(p.parts)
+    while parts and parts[0] in (".", ".."):
+        parts.pop(0)
+    if parts:
+        cand = rr.joinpath(*parts)
+        if cand.is_file():
+            return cand
+    return None
+
+
+def _include_path_matches_header(
+    inc: str,
+    conflict_path: str,
+    *,
+    includer_dir: Path | None = None,
+    repo_root: Path | None = None,
+    quoted: bool = True,
+) -> bool:
+    """True when ``#include`` target ``inc`` resolves to ``conflict_path``."""
+    inc_norm = inc.replace("\\", "/").strip()
+    if not inc_norm:
+        return False
+    inc_p = Path(inc_norm)
+    hdr_p = Path(conflict_path)
+    if inc_p.name.lower() != hdr_p.name.lower():
+        return False
+    if quoted and includer_dir is not None and repo_root is not None:
+        local = includer_dir / inc_norm
+        if local.is_file():
+            try:
+                return local.resolve() == (repo_root / hdr_p).resolve()
+            except OSError:
+                return False
+    inc_parts = tuple(
+        part.lower() for part in inc_p.parent.parts
+        if part not in ("", ".", "..")
+    )
+    hdr_parts = tuple(
+        part.lower() for part in hdr_p.parent.parts
+        if part not in ("", ".", "..")
+    )
+    if inc_parts:
+        return (len(hdr_parts) >= len(inc_parts)
+                and hdr_parts[-len(inc_parts):] == inc_parts)
+    return True
+
+
+def _include_chain_names_header(
+    msg: str, conflict_path: str, build_output: str | None,
+) -> bool:
+    """True when ``build_output`` has a contiguous ``In file included from``
+    chain immediately preceding ``msg`` that names ``conflict_path``."""
+    if not build_output:
+        return False
+    lines = build_output.splitlines()
+    target = msg.strip()
+    hdr = Path(conflict_path)
+    hdr_name = hdr.name.lower()
+    for idx, line in enumerate(lines):
+        if line.strip() != target:
+            continue
+        j = idx - 1
+        while j >= 0:
+            prev = lines[j].strip()
+            if not prev:
+                j -= 1
+                continue
+            m = _CC_INCLUDED_FROM_RE.search(lines[j])
+            if not m:
+                break
+            inc_fp = Path(m.group(1))
+            if inc_fp.name.lower() == hdr_name:
+                if (str(inc_fp.parent) in ("", ".")
+                        or str(hdr.parent) in ("", ".")
+                        or _cc_same_directory(inc_fp, hdr)):
+                    return True
+            j -= 1
+    return False
+
+
+def _file_includes_header(
+    src_file: Path,
+    conflict_path: str,
+    repo_root: Path | None,
+    *,
+    depth: int = 1,
+) -> bool:
+    """True when ``src_file`` (or a same-directory quoted header it includes,
+    up to ``depth`` hops) includes ``conflict_path``."""
+    try:
+        if src_file.stat().st_size > _CC_INCLUDE_SCAN_MAX_BYTES:
+            return False
+        text = src_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    local_headers: list[Path] = []
+    for m in _CC_INCLUDE_RE.finditer(text):
+        delim, inc = m.group(1), m.group(2)
+        quoted = delim == '"'
+        if _include_path_matches_header(
+            inc, conflict_path,
+            includer_dir=src_file.parent, repo_root=repo_root, quoted=quoted,
+        ):
+            return True
+        if depth > 0 and quoted and len(local_headers) < 24:
+            hop = src_file.parent / inc.replace("\\", "/").strip()
+            if hop.is_file() and hop != src_file:
+                local_headers.append(hop)
+    for hop in local_headers:
+        if _file_includes_header(hop, conflict_path, repo_root, depth=depth - 1):
+            return True
+    return False
+
+
+def _cc_error_includes_header(
+    msg: str,
+    fp: str,
+    conflict_path: str,
+    *,
+    repo_root: str | Path | None = None,
+    build_output: str | None = None,
+) -> bool:
+    """True when a diagnostic in ``fp`` belongs to a conflicted C/C++ header
+    ``conflict_path`` because ``fp`` includes it (or GCC's include chain names
+    it). Closes the header-conflict blind spot where ``ext/session/session.c``
+    failing on a dropped field in ``ext/session/php_session.h`` was excused as
+    ``sibling_only`` because their stems differ (php-history-0055)."""
+    if Path(conflict_path).suffix.lower() not in _CC_HEADER_SUFFIXES:
+        return False
+    if _include_chain_names_header(msg, conflict_path, build_output):
+        return True
+    rr = Path(repo_root) if repo_root is not None else None
+    src = _resolve_cc_error_file(fp, rr)
+    if src is None:
+        return False
+    return _file_includes_header(src, conflict_path, rr, depth=1)
+
+
+def _attribute_to_merged_header(
+    msg: str,
+    merged_paths: list[str] | set[str] | tuple[str, ...],
+    repo_root: str | Path | None = None,
+    build_output: str | None = None,
+) -> str | None:
+    """Return the unique merged C/C++ header that ``msg``'s failing file
+    includes, or None if zero or multiple merged headers match."""
+    matches = [
+        mp for mp in merged_paths
+        if Path(mp).suffix.lower() in _CC_HEADER_SUFFIXES
+        and _cc_attribution(
+            msg, mp, repo_root=repo_root, build_output=build_output
+        ) == "conflict"
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _cc_attribution(
+    msg: str,
+    conflict_path: str,
+    *,
+    repo_root: str | Path | None = None,
+    build_output: str | None = None,
+) -> str | None:
     """RR29-19: 'conflict' | 'sibling' | None (unparseable) —
     DIRECTORY-AWARE. The old stem-only comparison classified a
     pre-existing error in a same-stem different-directory sibling
@@ -9507,7 +9690,9 @@ def _cc_attribution(msg: str, conflict_path: str) -> str | None:
     some toolchain printings). RR30-44: the directory comparison is
     SPELLING-NORMALIZED (see _cc_same_directory) — absolute and
     ../-relative printings of the conflict file itself no longer
-    excuse its own errors."""
+    excuse its own errors. When ``conflict_path`` is a C/C++ header and
+    the failing TU includes it (or GCC's include chain names it), the
+    error is attributed to ``conflict`` rather than excused as ``sibling``."""
     fp, _line = _parse_cc_error_path(msg)
     if fp is None:
         return None
@@ -9520,8 +9705,13 @@ def _cc_attribution(msg: str, conflict_path: str) -> str | None:
     # the lesser evil.
     _stem_eq = a.stem.lower() == b.stem.lower()
     if str(a.parent) in ("", ".") or str(b.parent) in ("", "."):
-        return "conflict" if _stem_eq else "sibling"
-    if _cc_same_directory(a, b) and _stem_eq:
+        if _stem_eq:
+            return "conflict"
+    elif _cc_same_directory(a, b) and _stem_eq:
+        return "conflict"
+    if _cc_error_includes_header(
+        msg, fp, conflict_path, repo_root=repo_root, build_output=build_output
+    ):
         return "conflict"
     return "sibling"
 
@@ -10920,6 +11110,7 @@ class VerificationEngine:
                                     # shouldn't be attributed to the conflict file.
                                     # The actual gcc error line(s) appear separately
                                     # and ARE classified below.
+                                    _joined_err = "\n".join(err_lines)
                                     for ln in err_lines:
                                         if "error" not in ln.lower():
                                             continue
@@ -10935,10 +11126,13 @@ class VerificationEngine:
                                         # tag alone is a hard error on
                                         # gcc 14+ (php-history-0037).
                                         if _is_cc_werror_warning(
-                                                ln, "\n".join(err_lines)):
+                                                ln, _joined_err):
                                             werror_lines.append(ln)
                                             continue
-                                        _attr = _cc_attribution(ln, path)
+                                        _attr = _cc_attribution(
+                                            ln, path,
+                                            repo_root=repo_root,
+                                            build_output=_joined_err)
                                         if _attr == "sibling":
                                             sibling_errors.append(ln)
                                         elif _attr == "conflict":

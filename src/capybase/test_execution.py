@@ -909,7 +909,10 @@ class TestExecutionMixin:
 
 
 def _classify_build_error_lines(
-    error_lines: list[str], path: str, build_output: str | None = None,
+    error_lines: list[str],
+    path: str,
+    build_output: str | None = None,
+    repo_root: str | Path | None = None,
 ) -> tuple[list[str], int]:
     """Split build error lines into (merge-relevant, environmental count).
 
@@ -922,16 +925,17 @@ def _classify_build_error_lines(
     ``build_output`` (the raw build output, its compile lines included) is
     the evidence a plain ``[-W…]`` tag is a ``-Werror`` promotion: gcc 14+
     tags hard errors by default in that shape, so the tag alone never
-    excuses a conflict-file error.
+    excuses a conflict-file error. ``repo_root`` lets header-conflict
+    attribution check whether a differently-stemmed failing TU ``#include``s
+    the conflicted header.
     """
     from capybase.verification import (
+        _cc_attribution,
         _is_build_driver_noise_line,
         _is_build_infra_error_line,
         _is_cc_werror_warning,
-        _parse_cc_error_location,
     )
 
-    conflict_stem = Path(path).stem
     merge_lines: list[str] = []
     env_ct = 0
     for ln in error_lines:
@@ -950,8 +954,9 @@ def _classify_build_error_lines(
         if _is_cc_werror_warning(ln, build_output):
             env_ct += 1
             continue
-        stem, _ = _parse_cc_error_location(ln)
-        if stem is not None and stem != conflict_stem:
+        if _cc_attribution(
+            ln, path, repo_root=repo_root, build_output=build_output
+        ) == "sibling":
             env_ct += 1
             continue
         merge_lines.append(ln)  # conflict-file error, or unparseable
