@@ -380,3 +380,43 @@ def test_arity_repair_uses_model_max_tokens_and_logs_retry_finish(tmp_path):
     assert seen_max == [4096, 4096]
     ev, = _events(orch, DECLINED)
     assert ev["retried"] is False and ev["retry_finish"] == "length"
+
+
+def test_definition_block_ignores_bare_calls_and_handles_multiline_head():
+    from capybase.arity_repair import _definition_block, _sibling_call
+
+    only_calls = [
+        "void f(void) {",
+        "    helper(1, 2);",
+        "    helper(1, 2, 3);",
+        "}",
+    ]
+    assert _definition_block(only_calls, "helper") is None
+    sib = _sibling_call(only_calls, "helper", 3, (1, 1))
+    assert sib is not None and "helper(1, 2, 3)" in sib[0]
+
+    multiline_def = [
+        "static int",
+        "helper(int a, int b, int c) {",
+        "    return a + b + c;",
+        "}",
+    ]
+    got = _definition_block(multiline_def, "helper")
+    assert got is not None and got[1] == 1 and "static int" in got[0]
+
+
+def test_statement_extent_stops_at_block_open_and_preserves_non_semicolon_end():
+    from capybase.arity_repair import _repair_lines, _statement_extent
+
+    lines = [
+        "void f(void) {",
+        "    if (foo(1) == 2) {",
+        "        bar();",
+        "    }",
+        "}",
+    ]
+    assert _statement_extent(lines, 1) == (1, 1)
+    call = {"first": 1, "last": 1}
+    assert _repair_lines(call, "if (foo(1, 0) == 2) {", lines) == [
+        "    if (foo(1, 0) == 2) {"
+    ]

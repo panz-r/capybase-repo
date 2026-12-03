@@ -95,10 +95,8 @@ def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int
     statement (the line, or the one after the previous ``;``/``}`` when the
     call spans lines) through the line that closes the call's parentheses
     and ends the statement."""
-    from capybase.cross_unit import _top_level_list_count
     # locate the call's opening paren on `start`
     line = lines[start]
-    depth_paren = 0
     open_pos = None
     for i, ch in enumerate(line):
         if ch == "(":
@@ -116,9 +114,11 @@ def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int
             last = j
             break
         last = j
-    # the statement may continue past the closing paren (a cast, `);`, `);`)
-    # walk to the first line that ends the statement
-    while last + 1 < min(len(lines), start + limit) and ";" not in lines[last]:
+    # the statement may continue past the closing paren (a cast, `);`), but
+    # must never cross a block-opening `{` into the next statement
+    while (last + 1 < min(len(lines), start + limit)
+           and ";" not in lines[last]
+           and not lines[last].rstrip().endswith("{")):
         last += 1
     return start, last
 
@@ -154,16 +154,44 @@ def broken_call(buffer: str, name: str, expected: int, supplied: int,
     }
 
 
+_DEF_NON_TYPE_FIRST = frozenset({
+    "return", "if", "else", "while", "for", "switch", "case", "goto",
+    "sizeof", "typeof", "assert", "match", "yield", "await",
+})
+
+
 def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
     """The function's definition head in ``lines`` (the line through the
-    closing of its parameter list), with its 0-based first line."""
-    pat = re.compile(rf"^[ \t]*(?:static\s+|inline\s+|extern\s+|const\s+)*"
-                     rf"(?:[A-Za-z_][\w \t*]*?[\s*])?{re.escape(name)}[ \t]*\(")
+    closing of its parameter list), with its 0-based first line.
+
+    Requires a declaration/return-type prefix before ``name(`` (or a type
+    line immediately above a column-0 ``name(``) so a plain call site in a
+    buffer with no definition is never mislabelled as the definition."""
+    same_line_pat = re.compile(
+        rf"^[ \t]*([A-Za-z_][\w \t*:<>]*?[\s*]+){re.escape(name)}[ \t]*\("
+    )
+    col0_pat = re.compile(rf"^{re.escape(name)}[ \t]*\(")
     for i, ln in enumerate(lines):
-        m = pat.match(ln)
-        if not m:
-            continue
-        if "=" in ln[:m.start()]:
+        head_start = i
+        m = same_line_pat.match(ln)
+        if m:
+            prefix = m.group(1).strip()
+            if not prefix or any(ch in prefix for ch in "=(,?+-/!|&"):
+                continue
+            first_tok = prefix.split()[0].lstrip("*")
+            if first_tok in _DEF_NON_TYPE_FIRST:
+                continue
+        elif col0_pat.match(ln) and i > 0:
+            prev = lines[i - 1].strip()
+            if (not prev or prev.endswith((";", "{", "}", ",", ")"))
+                    or prev.startswith(("#", "//", "/*", "*"))
+                    or any(ch in prev for ch in "=(,")):
+                continue
+            first_tok = prev.split()[0].lstrip("*")
+            if first_tok in _DEF_NON_TYPE_FIRST:
+                continue
+            head_start = i - 1
+        else:
             continue
         end = i
         depth = 0
@@ -172,7 +200,7 @@ def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
             depth += lines[j].count("(") - lines[j].count(")")
             if depth <= 0:
                 break
-        return "\n".join(lines[i:end + 1]), i
+        return "\n".join(lines[head_start:end + 1]), i
     return None
 
 
@@ -279,7 +307,8 @@ def _repair_lines(call: dict, replacement: str, lines: list[str]) -> list[str]:
     if rep_lines and not rep_lines[0][:1].isspace():
         rep_lines[0] = base + rep_lines[0]
     out = [ln.rstrip() for ln in rep_lines]
-    if not out[-1].rstrip().endswith(";"):
+    if (lines[call["last"]].rstrip().endswith(";")
+            and not out[-1].rstrip().endswith(";")):
         out[-1] = out[-1].rstrip() + ";"
     return out
 
