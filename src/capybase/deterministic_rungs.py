@@ -3322,6 +3322,23 @@ def _try_decldef_mismatch_repair(
     return [(wf_unit, wf_cand)]
 
 
+def _is_nbsp_diagnostic(msg: str) -> bool:
+    """True when a compiler diagnostic reports a stray U+00A0 non-breaking
+    space — either C++'s ``extended character \\u00a0 is not valid in an
+    identifier`` or GCC C-mode's octal UTF-8 bytes ``stray '\\302' in
+    program`` / ``stray '\\240' in program`` (php-history-0028, 0076)."""
+    if not msg:
+        return False
+    if "not valid in an identifier" in msg and (
+        "\u00a0" in msg or "extended character" in msg
+    ):
+        return True
+    return (
+        "stray '\\302' in program" in msg
+        or "stray '\\240' in program" in msg
+    )
+
+
 def _try_deterministic_unicode_ws_fold(
     failures: list,
     original: str,
@@ -3332,29 +3349,32 @@ def _try_deterministic_unicode_ws_fold(
 
     The live case: the model's accepted merge carried U+00A0 inside an
     identifier context (``extended character \\u00a0 is not valid in an
-    identifier``) — the character appeared in NO input text (base/
-    current/replayed all clean), the classic LLM tokenization artifact
-    of emitting a non-breaking space where a plain space belonged. The
-    whole-file gate caught it correctly; every repair rung declined
-    (``not_the_mismatch_class`` — the diagnostics name a character
-    class no rung targets) and the case fell to the F1 takeover.
+    identifier``) — or in C mode as indentation (``stray '\\302' in
+    program`` / ``stray '\\240' in program``) — while the character
+    appeared in NO input text (base/current/replayed all clean), the
+    classic LLM tokenization artifact of emitting a non-breaking space
+    where a plain space belonged. The whole-file gate caught it
+    correctly; every repair rung declined (``not_the_mismatch_class`` —
+    the diagnostics name a character class no rung targets) and the case
+    fell to the F1 takeover.
 
-    THE FOLD: when the failure shape names the extended-character-in-
-    identifier class AND the spliced buffer actually carries U+00A0,
-    replace U+00A0 with a plain space and hand the repaired buffer
-    back for the ladder's own re-gate (``_accept_wf_deterministic_
-    repair`` re-runs the build probe — a wrong fold declines there,
-    the rung is safe by the ladder's contract, not by its own wit).
+    THE FOLD: when the failure shape names the NBSP class, U+00A0 was
+    absent from the original conflicted buffer, AND the spliced buffer
+    actually carries U+00A0, replace U+00A0 with a plain space and hand
+    the repaired buffer back for the ladder's own re-gate (``_accept_wf_
+    deterministic_repair`` re-runs the build probe — a wrong fold
+    declines there, the rung is safe by the ladder's contract, not by
+    its own wit).
     """
     if fault_idx < 0 or fault_idx >= len(accepted):
         return None
     _shape = any(
-        "not valid in an identifier" in (getattr(f, "message", "") or "")
-        and ("\u00a0" in (getattr(f, "message", "") or "")
-             or "extended character" in (getattr(f, "message", "") or ""))
+        _is_nbsp_diagnostic(getattr(f, "message", "") or "")
         for f in failures
     )
     if not _shape:
+        return None
+    if "\u00a0" in (original or ""):
         return None
     try:
         spliced = _resolved_buffer(original, accepted)

@@ -144,3 +144,43 @@ def test_the_fold_declines_on_other_failure_shapes():
         prompt_version="v", provenance="plain_llm")
     assert _try_deterministic_unicode_ws_fold(
         failures, unit.original_worktree_text, [(unit, cand)], 0) is None
+
+
+def test_the_fold_repairs_c_mode_stray_302_nbsp_and_skips_original_nbsp():
+    from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
+    from capybase.deterministic_rungs import _try_deterministic_unicode_ws_fold
+
+    B, C, R = "BASE", "CURRENT_UPSTREAM_SIDE", "REPLAYED_COMMIT_SIDE"
+    unit = ConflictUnit(
+        session_id="pin", step_index=1, path="ext/f.c", language="c",
+        unit_id="ext/f.c:1:1",
+        base=ConflictSide(label=B, text="int old;\n"),
+        current=ConflictSide(label=C, text="int cur;\n"),
+        replayed=ConflictSide(label=R, text="int rep;\n"),
+        original_worktree_text=(
+            "<<<<<<< A\nint cur;\n=======\nint rep;\n>>>>>>> B\n"),
+        marker_span=(0, 4))
+    cand = CandidateResolution(
+        candidate_id="ext/f.c:1:1:x", unit_id="ext/f.c:1:1",
+        model_name="m", resolved_text="\u00a0\u00a0int x = 1;\n",
+        prompt_version="v", provenance="plain_llm")
+    for diag in (
+        "ext/f.c:1:1: error: stray '\\302' in program",
+        "ext/f.c:1:2: error: stray '\\240' in program",
+    ):
+        out = _try_deterministic_unicode_ws_fold(
+            [NS(message=diag)], unit.original_worktree_text, [(unit, cand)], 0)
+        assert out is not None
+        assert out[0][1].resolved_text == "  int x = 1;\n"
+
+    # If the original buffer already carried U+00A0 (e.g. a fixture string),
+    # do not blindly rewrite it.
+    orig_with_nbsp = (
+        'const char *s = "\u00a0";\n'
+        "<<<<<<< A\nint cur;\n=======\nint rep;\n>>>>>>> B\n"
+    )
+    unit2 = unit.model_copy(
+        update={"original_worktree_text": orig_with_nbsp, "marker_span": (1, 5)})
+    assert _try_deterministic_unicode_ws_fold(
+        [NS(message="ext/f.c:2:1: error: stray '\\302' in program")],
+        orig_with_nbsp, [(unit2, cand)], 0) is None
