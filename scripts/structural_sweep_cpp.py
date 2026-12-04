@@ -25,6 +25,7 @@ from collections import Counter
 # Ensure src/ is on the path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from capybase.process_hygiene import scratch_dir
 from capybase.adapters.parsers import parse_marker_blocks
 from capybase.conflict_model import ConflictUnit, ConflictSide
 from capybase.structural_resolver import resolve_structurally
@@ -65,17 +66,17 @@ def _diff3_refine(base_text, cur_text, rep_text):
     _tmp_paths = []   # RR46-80: ONE try/finally owns the whole chain
     try:              # — a mid-chain raise used to leak the earlier
         # temps (and the old finally could NameError on unbound paths)
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+        with tempfile.NamedTemporaryFile(dir=scratch_dir(), mode="w", suffix=".txt",
                                          delete=False,
                                          errors="replace") as bf:
             bf.write(base_text); base_path = bf.name
         _tmp_paths.append(base_path)
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+        with tempfile.NamedTemporaryFile(dir=scratch_dir(), mode="w", suffix=".txt",
                                          delete=False,
                                          errors="replace") as cf:
             cf.write(cur_text); cur_path = cf.name
         _tmp_paths.append(cur_path)
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt",
+        with tempfile.NamedTemporaryFile(dir=scratch_dir(), mode="w", suffix=".txt",
                                          delete=False,
                                          errors="replace") as rf:
             rf.write(rep_text); rep_path = rf.name

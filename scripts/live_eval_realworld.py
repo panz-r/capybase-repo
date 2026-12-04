@@ -80,6 +80,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from capybase.process_hygiene import scratch_dir  # noqa: E402
 from capybase.adapters.llm_openai import OpenAICompatibleClient  # noqa: E402
 from capybase.config import Config  # noqa: E402
 from capybase.numeric import finite_float  # noqa: E402
@@ -704,7 +705,7 @@ def _ensure_dataset_includes() -> None:
     try:
         import subprocess as _sp
         import tempfile
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as td:
             _sp.run(
                 ["apt-get", "download", "tcl8.6-dev"],
                 cwd=td, check=True, capture_output=True, timeout=120)
@@ -3377,7 +3378,7 @@ def _brace_balanced(text: str, lang: str) -> bool:
 def _py_compiles(text: str) -> bool:
     import py_compile, tempfile
     try:
-        with tempfile.NamedTemporaryFile(suffix=".py", delete=False, mode="w") as tf:
+        with tempfile.NamedTemporaryFile(dir=scratch_dir(), suffix=".py", delete=False, mode="w") as tf:
             tf.write(text); tmpf = tf.name
         py_compile.compile(tmpf, doraise=True)
         return True

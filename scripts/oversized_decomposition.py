@@ -27,6 +27,7 @@ from pathlib import Path
 _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "src"))
 
+from capybase.process_hygiene import scratch_dir  # noqa: E402
 from capybase.adapters import structural  # noqa: E402
 from capybase.conflict_extractor import ConflictExtractor  # noqa: E402
 
@@ -60,7 +61,7 @@ def _case_units(cid: str, _cache={}):
     d = json.loads((_TD / f"{cid}.json").read_text())
     cp = d.get("conflict_path") or "x.cpp"
     import shutil
-    repo = Path(tempfile.mkdtemp(prefix=f"decomp-{cid}-"))
+    repo = Path(tempfile.mkdtemp(dir=scratch_dir(), prefix=f"decomp-{cid}-"))
     try:  # RR46-78: the rmtree rides a finally — any git/extractor
         # raise used to leak the decomp-* worktree (the comment cited
         # the hygiene law from OUTSIDE the try)

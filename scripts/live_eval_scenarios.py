@@ -277,7 +277,8 @@ def run_scenario(sc: dict, client, *, flights_dir: Path | None = None) -> dict:
     row = {"id": sc["id"], "dataset": sc["dataset"],
            "steps": len(sc.get("conflict_steps", [])),
            "files": len({s["path"] for s in sc.get("conflict_steps", [])})}
-    wt = Path(tempfile.mkdtemp(prefix="capy-scen-"))
+    from capybase.process_hygiene import scratch_dir
+    wt = Path(tempfile.mkdtemp(dir=scratch_dir(), prefix="capy-scen-"))
     branch = f"capy-scen-{uuid.uuid4().hex[:8]}"
     # Observability line (s27-61): the live journal lives INSIDE this
     # worktree (<wt>/.rebase-agent/sessions/<id>/journal.jsonl) and is only

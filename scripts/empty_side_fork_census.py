@@ -32,7 +32,8 @@ TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "real
 
 def _merge_file_diff3(cur: str, base: str, rep: str) -> str | None:
     """The mechanism's own re-derivation: git merge-file --diff3."""
-    with tempfile.TemporaryDirectory(prefix="census-") as td:
+    from capybase.process_hygiene import scratch_dir
+    with tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="census-") as td:
         d = Path(td)
         for name, text in (("c", cur), ("b", base), ("r", rep)):
             (d / name).write_text(text, encoding="utf-8")

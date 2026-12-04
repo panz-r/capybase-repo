@@ -252,7 +252,8 @@ def _replay_orch():
     import tempfile
     from capybase.config import Config
     from capybase.orchestrator import Orchestrator
-    td = tempfile.mkdtemp(prefix="m12-2-replay-")
+    from capybase.process_hygiene import scratch_dir
+    td = tempfile.mkdtemp(dir=scratch_dir(), prefix="m12-2-replay-")
     repo = Path(td) / "r"
     repo.mkdir()
     import subprocess as _sp

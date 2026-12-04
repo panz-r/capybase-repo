@@ -285,7 +285,8 @@ def _build_markers(base: str, current: str, replayed: str) -> str | None:
     the conflict count); any other exit raises (the per-merge barrier names
     it), never an empty "conflict" step.
     """
-    with tempfile.TemporaryDirectory() as td:
+    from capybase.process_hygiene import scratch_dir
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as td:
         d = Path(td)
         (d / "O").write_text(base)
         (d / "A").write_text(current)   # "ours" = target side
@@ -429,7 +430,8 @@ def _mine_one_merge(
     wt_path: Path | None = None
     replay_branch = f"capybase-mine-{uuid.uuid4().hex[:8]}"
     try:
-        wt_path = Path(tempfile.mkdtemp(prefix="capybase-mine-"))
+        from capybase.process_hygiene import scratch_dir
+        wt_path = Path(tempfile.mkdtemp(dir=scratch_dir(), prefix="capybase-mine-"))
         res = gb.add_worktree(wt_path, detach=True)
         if not res.ok:
             return None

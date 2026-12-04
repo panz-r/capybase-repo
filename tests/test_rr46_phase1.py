@@ -612,13 +612,20 @@ def test_rr46_58_the_safe_skip_mint_carries_the_twin_shape(
     monkeypatch.setattr(
         m, "_git", lambda repo, *a, check=True: NS(returncode=0))
     # the worktree mkdtemp lands inside tmp_path (auto-cleaned) — the
-    # monkeypatched worktree-remove never touches the real tree
-    monkeypatch.setattr(m.tempfile, "mkdtemp",
-                        lambda prefix="": str(tmp_path / "wt"))
+    # monkeypatched worktree-remove never touches the real tree. The seat
+    # names its directory, the disk-backed scratch root, never tempfile's
+    # default: the fake takes it and the test reads it.
+    from capybase.process_hygiene import scratch_dir
+    seen_dir: list = []
+    monkeypatch.setattr(
+        m.tempfile, "mkdtemp",
+        lambda prefix="", dir=None: (seen_dir.append(dir),
+                                     str(tmp_path / "wt"))[1])
     sc = {"id": "s1", "dataset": "serde-history",
           "conflict_steps": [], "target_tip_oid": "t",
           "merge_base_oid": "m", "source_tip_oid": "s"}
     row = m.run_scenario(sc, None)
+    assert seen_dir == [scratch_dir()]
     assert row["verdict"] == "SAFE_SKIP"
     assert row["terminal_reason"] == "SAFE_SKIP", row   # the twin
     assert row["reason"] == "rebase completed cleanly (no conflict)"

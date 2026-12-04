@@ -881,7 +881,8 @@ def build_markers(base: str, current: str, replayed: str) -> str | None:
     the conflict branch as empty stdout, which admit_case mislabeled
     ``empty_markers``: an infra error counted as a corpus-quality stat).
     """
-    with tempfile.TemporaryDirectory() as td:
+    from capybase.process_hygiene import scratch_dir
+    with tempfile.TemporaryDirectory(dir=scratch_dir()) as td:
         d = Path(td)
         subprocess.run(["git", "init", "-q"], cwd=d, check=True, capture_output=True)
         (d / "O").write_text(base)
@@ -990,7 +991,8 @@ def materializes_as_conflict(
     divergence between merge-file and the attributed rebase — everything
     that makes a mined conflict un-presentable by the harness.
     """
-    with tempfile.TemporaryDirectory(prefix="matconf-") as td:
+    from capybase.process_hygiene import scratch_dir
+    with tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="matconf-") as td:
         repo = Path(td) / "r"
         repo.mkdir()
         _git(repo, "init", "-q", "-b", "main")
