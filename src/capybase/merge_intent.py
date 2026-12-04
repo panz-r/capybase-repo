@@ -433,12 +433,15 @@ def beyond_upstream(
     inside any ratio's slack, and was discarded (php-history-0017: a
     five-line fix on a seven-thousand-line file, whose "resurrection" was
     upstream's own in-place refactor read as a deletion). So this states
-    the warrant exactly, over whitespace-normalized non-blank line sets:
+    the warrant exactly, over whitespace-normalized non-blank line
+    multisets (a line counts as often as it occurs: read as sets, a
+    buffer holding a line twice and upstream holding it once would look
+    equal):
 
-    - ``foreign``: buffer lines that are neither upstream's nor a line of
-      a detected block — content the replayed side added or rewrote, which
-      a swap would silently drop;
-    - ``missing``: upstream lines the buffer lacks — a deletion the
+    - ``foreign``: buffer occurrences beyond what upstream and the
+      detected blocks hold — content the replayed side added or rewrote,
+      which a swap would silently drop;
+    - ``missing``: upstream occurrences the buffer lacks — a deletion the
       replayed side made, which a swap would silently undo.
 
     ``(0, 0)`` is the pure-resurrection shape, the only one the swap may
