@@ -493,9 +493,10 @@ def test_rr31_27_annotated_aggregates_visible_to_the_raw_scan():
 def test_rr31_28_preexisting_root_warning_does_not_defeat_the_arm():
     """RR31-28 (fails pre-fix): the outcome-aware arm required NO root
     fingerprints AT ALL — a PRE-EXISTING warning the baseline also
-    carried (gcc/rustc heads mint warnings ROLE_ROOT) defeated it,
-    and a broken candidate passed as NO_NEW_REGRESSION: evidence
-    quantity inverting the outcome-first conclusion."""
+    carried (a head mints a warning ROLE_ROOT when the parser is asked
+    for warnings) defeated it, and a broken candidate passed as
+    NO_NEW_REGRESSION: evidence quantity inverting the outcome-first
+    conclusion."""
     from capybase.causal_validation import (
         ValidationConclusion, ValidatorOutcome, classify_delta,
         parse_build_output)
@@ -508,9 +509,11 @@ def test_rr31_28_preexisting_root_warning_does_not_defeat_the_arm():
             toolchain="rustc-1.8")
 
     ROOTS = ("/repo",)
+    # the premise needs the warning: the delta's own parse drops it now
     warn = parse_build_output(
         "warning: unused variable: x\n --> src/a.rs:1:1\n",
-        driver_tool="cargo", roots=ROOTS)
+        driver_tool="cargo", roots=ROOTS, include_warnings=True)
+    assert len(warn) == 1 and warn[0].severity == "warning"
     demoted = parse_build_output(
         "error: could not compile `x` due to 2 previous errors\n",
         driver_tool="cargo", roots=ROOTS)

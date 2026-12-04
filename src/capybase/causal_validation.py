@@ -345,10 +345,32 @@ def _first_symbol(msg: str) -> str | None:
     return m.group(1) if m else None
 
 
-def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diagnostic]:
+def _rustc_head_counts(m: "re.Match | None", *,
+                       include_warnings: bool = False) -> bool:
+    """Does this rustc/cargo head line become a Diagnostic under
+    :func:`parse_rustc_diagnostics`? The rustc family's mirror of
+    ``_gcc_head_counts``: THE ONE PREDICATE for the parser's admission
+    and ``parse_build_output``'s length-parity. A WARNING head counts
+    only when the caller asks."""
+    if not m:
+        return False
+    return m.group("sev") != "warning" or include_warnings
+
+
+def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = (),
+                            *,
+                            include_warnings: bool = False) -> list[Diagnostic]:
     """rustc: ``error[E0432]: header`` + the following ``--> path:line:col``
     primary span — which arrives AFTER the header, so it retro-attaches
-    to the last span-less diagnostic. Notes/labels attach to nothing."""
+    to the last span-less diagnostic. Notes/labels attach to nothing.
+    cargo's own heads share the shape, its patch note among them.
+
+    ``include_warnings`` (default False — TRIAL-R102-c): a WARNING head
+    is not a diagnostic for the DELTA. A warning never fails a build,
+    yet minted ROLE_ROOT it counted toward ``new``/``root_new`` and
+    became a repair objective — the gcc law, which this family was left
+    out of. A skipped head is pending no more: its span attaches to
+    nothing, least of all the error printed before it."""
     out: list[Diagnostic] = []
     pending: Diagnostic | None = None
     for ln in text.splitlines():
@@ -375,6 +397,10 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diag
             continue
         hm = _RUSTC_HEAD_RE.match(s)
         if hm:
+            if not _rustc_head_counts(hm,
+                                      include_warnings=include_warnings):
+                pending = None
+                continue
             msg = normalize_message(hm.group("msg"))
             # RR29-03: rustc/cargo's TRAILING SUMMARIES are derivatives
             # of the real diagnostics above them (the S29-234 doctrine:
@@ -1077,13 +1103,13 @@ def parse_build_output(text: str, driver_tool: str = "generic",
     claimed by exactly one parser family and diagnostics are sorted by
     their source-line index.
 
-    ``include_warnings`` (default False — TRIAL-R102-c): gcc WARNING
-    heads are not diagnostics for the DELTA — a warning never fails a
-    build and must not become a repair objective or mint a
-    CANDIDATE_REGRESSION. The outcome-level consumer (the gate's
-    dominance test) passes True: a located warning is still evidence
-    the gate reached source. -Werror promotions print as ``error:`` and
-    are unaffected either way."""
+    ``include_warnings`` (default False — TRIAL-R102-c): WARNING heads
+    are not diagnostics for the DELTA, from gcc, rustc or cargo (cargo's
+    patch note is one) — a warning never fails a build and must not
+    become a repair objective or mint a CANDIDATE_REGRESSION. The
+    outcome-level consumer (the gate's dominance test) passes True: a
+    located warning is still evidence the gate reached source. -Werror
+    promotions print as ``error:`` and are unaffected either way."""
     scanned: list[tuple[int, str, str]] = []   # (index, bucket, line)
     last_file: tuple[str, int] | None = None
     # RR-F-13: the traceback position captured PER-exc AT SCAN TIME —
@@ -1142,11 +1168,15 @@ def parse_build_output(text: str, driver_tool: str = "generic",
                          for j, d in enumerate(ds))
     rustc = _bucket("rustc")
     if rustc:
-        # diagnostics correspond 1:1 to HEADER lines (spans retro-attach)
+        # diagnostics correspond 1:1 to the HEADER lines the parser
+        # admits (spans retro-attach). TRIAL-R102-c: a WARNING head is
+        # left out here as it is there, by the parser's own predicate —
+        # the length-parity law holds for this family too.
         heads = [(i, ln) for i, ln in rustc
-                 if _RUSTC_HEAD_RE.match(ln.strip())]
+                 if _rustc_head_counts(_RUSTC_HEAD_RE.match(ln.strip()),
+                                       include_warnings=include_warnings)]
         ds = parse_rustc_diagnostics("\n".join(ln for _, ln in rustc),
-                                     roots)
+                                     roots, include_warnings=include_warnings)
         if len(ds) == len(heads):
             for (li, _ln), d in zip(heads, ds):
                 diags.append((li, d))

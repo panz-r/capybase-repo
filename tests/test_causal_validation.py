@@ -18,6 +18,7 @@ from capybase.causal_validation import (
     classify_delta,
     normalize_message,
     normalize_path,
+    parse_build_output,
     parse_diagnostics,
     parse_gcc_diagnostics,
     parse_linker_diagnostics,
@@ -1099,3 +1100,106 @@ def test_r102c_only_the_delta_consumer_drops_warnings():
     assert src.count("include_warnings=True") == 1
     i = src.index("include_warnings=True")
     assert "_causal_outcome" in src[max(0, i - 2200):i]
+
+
+# ---------------------------------------------------------------------------
+# The same law for the rustc family. cargo and rustc WARNING heads were
+# still minted ROLE_ROOT while the switch above filtered gcc heads only
+# (sea-orm-history-0021: cargo's patch note and the unused-import warnings
+# the tree already carried were five of the repair ladder's 23 roots —
+# half its wall went to asks the cluster boundary was bound to refuse,
+# and one accepted "repair" of a warning broke an unrelated file).
+# ---------------------------------------------------------------------------
+
+def _cargo_patch_note():
+    """cargo's own note for a [patch] entry no dependency resolved to."""
+    return ("warning: patch `demo v0.1.0 (/opt/demo)` was not used in the "
+            "crate graph\n")
+
+
+def _rustc_warning(path="src/demo/mod.rs", line=5, col=9, name="demo::Flag"):
+    return (f"warning: unused import: `{name}`\n"
+            f" --> {path}:{line}:{col}\n"
+            f"  |\n{line} | pub use {name};\n")
+
+
+def _rustc_error(path="src/demo/prelude.rs", line=11, col=71,
+                 name="DemoName"):
+    return (f"error[E0252]: the name `{name}` is defined multiple times\n"
+            f"  --> {path}:{line}:{col}\n")
+
+
+def test_rustc_family_warning_heads_are_not_diagnostics():
+    """THE 0021 SHAPE: cargo's patch note, real duplicate-name errors and
+    the tree's own unused-import warnings in one output — only the
+    errors parse, through the build parser and the rustc one."""
+    from capybase.causal_validation import ROLE_ROOT
+    text = (_cargo_patch_note() + _rustc_error() + _rustc_warning()
+            + "error: could not compile `demo` (lib) due to 1 previous "
+              "error; 1 warning emitted\n")
+    for out in (parse_build_output(text, driver_tool="cargo", roots=ROOTS),
+                parse_rustc_diagnostics(text, ROOTS)):
+        assert [d.message for d in out if d.role == ROLE_ROOT] == [
+            "the name `DemoName` is defined multiple times"], out
+        assert not any("crate graph" in d.message
+                       or "unused import" in d.message for d in out), out
+
+
+def test_a_skipped_warning_s_span_attaches_to_no_earlier_error():
+    """A pathless error head before a warning: the warning's location is
+    the warning's own. Were the skipped head left pending, its span would
+    have moved onto the error — a link failure reported at an import."""
+    text = ("error: linking with `cc` failed: exit status: 1\n"
+            "  = note: \"cc\" \"-m64\" failed\n"
+            + _rustc_warning())
+    out = parse_rustc_diagnostics(text, ROOTS)
+    assert len(out) == 1
+    assert out[0].path is None and out[0].line is None
+    assert "linking with" in out[0].message
+
+
+def test_rustc_warning_filter_keeps_length_parity_with_warnings_interleaved():
+    """RR-F-13's law at the rustc filter too: the heads the parser skips
+    must be skipped in the index pairing as well, or every error after a
+    warning takes the position of another. Both modes, text order."""
+    text = ("error[E0432]: unresolved import `a`\n --> src/one.rs:1:1\n"
+            + _rustc_warning("src/two.rs", 2)
+            + "error[E0433]: failed to resolve: `b`\n --> src/three.rs:3:1\n"
+            + _rustc_warning("src/four.rs", 4)
+            + "error[E0433]: failed to resolve: use of `c`\n"
+              " --> src/five.rs:5:1\n")
+    assert [(d.path, d.line) for d in parse_build_output(text)] == [
+        ("src/one.rs", 1), ("src/three.rs", 3), ("src/five.rs", 5)]
+    assert [(d.path, d.line, d.severity) for d in
+            parse_build_output(text, include_warnings=True)] == [
+        ("src/one.rs", 1, "error"), ("src/two.rs", 2, "warning"),
+        ("src/three.rs", 3, "error"), ("src/four.rs", 4, "warning"),
+        ("src/five.rs", 5, "error")]
+
+
+def test_the_outcome_consumer_can_still_see_rustc_warnings():
+    """The dominance test asks whether the gate reached source; a rustc
+    warning with a span answers yes. That consumer opts in and gets them
+    flagged, the pathless note included."""
+    out = parse_build_output(_cargo_patch_note() + _rustc_warning(),
+                             include_warnings=True)
+    assert [d.severity for d in out] == ["warning", "warning"]
+    assert out[0].path is None and out[1].path == "src/demo/mod.rs"
+
+
+def test_only_the_errors_reach_the_repair_feed():
+    """The harm, pinned: the suite stage classifies its failure against a
+    passing baseline, so every root diagnostic is new. With the warnings
+    gone, the ladder is handed the errors alone."""
+    cand_diags = tuple(parse_build_output(
+        _cargo_patch_note() + _rustc_error() + _rustc_warning(),
+        driver_tool="cargo", roots=ROOTS))
+    base = ValidationEvidence(
+        validator="suite", command="cargo test", outcome=VO.PASS)
+    cand = ValidationEvidence(
+        validator="suite", command="cargo test", outcome=VO.FAIL,
+        diagnostics=cand_diags, toolchain="rustc-1.8")
+    r = classify_delta(base, cand, ROOTS)
+    assert r.conclusion is VC.CANDIDATE_REGRESSION
+    assert [d.message for d in r.root_new_diagnostics] == [
+        "the name `DemoName` is defined multiple times"]

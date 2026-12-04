@@ -145,6 +145,39 @@ def test_a_runner_s_summary_head_is_not_a_diagnostic(tmp_path):
     assert orch._last_attributed_merge_errors == ["test failed: a failing test"]
 
 
+def test_cargo_s_warnings_do_not_crowd_the_errors_out_of_the_feed(tmp_path):
+    """sea-orm-history-0021: cargo prints its patch note and the warnings
+    the tree already carried beside the errors that fail the suite. Each
+    was a root diagnostic, so they led the gate's list — capped at twelve
+    — and each became a repair objective; past a dozen warnings the real
+    failure left the list altogether. Only what fails the suite is a
+    diagnostic: the errors, and nothing of the warnings."""
+    repo = _counting_repo(tmp_path)
+    out = ["warning: patch `demo v0.1.0 (/opt/demo)` was not used in the "
+           "crate graph"]
+    for n in range(1, 14):
+        out.append(f"warning: unused import: `demo::Flag{n}`\n"
+                   f" --> src/demo/mod{n}.rs:{n}:9")
+    for n, name in enumerate(("DemoName", "DemoFlag")):
+        out.append(f"error[E0252]: the name `{name}` is defined multiple "
+                   f"times\n --> src/demo/prelude.rs:{11 + n}:71")
+    out.append("error: could not compile `demo` (lib) due to 2 previous "
+               "errors; 13 warnings emitted")
+    script = tmp_path / "suite.sh"
+    script.write_text("cat <<'EOF'\n" + "\n".join(out) + "\nEOF\nexit 101\n")
+    orch, result, ok, events = _gate(
+        repo, suite=f"bash {script}", suite_ok=OK_LINE)
+    assert ok is False
+    failing = [f"src/demo/prelude.rs:{11 + n}:71: the name `{name}` is "
+               "defined multiple times"
+               for n, name in enumerate(("DemoName", "DemoFlag"))]
+    assert events[0]["failing"] == failing
+    assert [d.symbol for d in orch._last_causal_delta.root_new_diagnostics] == [
+        "DemoName", "DemoFlag"]
+    assert orch._last_attributed_merge_errors == failing
+    assert orch._last_gate_reason == "suite gate failed: " + "; ".join(failing)
+
+
 def test_a_zero_exit_without_the_success_line_is_undecided(tmp_path):
     repo = _counting_repo(tmp_path)
     orch, result, ok, events = _gate(
