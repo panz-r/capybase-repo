@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Callable
 
@@ -1712,6 +1713,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"capybase: error: invalid capybase config: {exc}",
               file=sys.stderr)
         return 2
+    except tomllib.TOMLDecodeError as exc:
+        # The same contract for a toml that does not parse (an
+        # unterminated table header, a bare value): it escaped as a raw
+        # traceback on every command, since every command loads the
+        # config.
+        print(f"capybase: error: invalid capybase config: {exc}",
+              file=sys.stderr)
+        return 2
 
     # Comment jury CLI override (mutually exclusive group). --no-jury is the
     # one-action opt-out; --jury-mode sets an explicit mode. Both override the
@@ -2187,6 +2196,7 @@ def main(argv: list[str] | None = None) -> int:
         except RuntimeError as exc:
             print(f"capybase: error: {exc}", file=sys.stderr)
             return 2
+        from capybase.git_backend import GitError
         try:
             if args.command == "manual":
                 result = orch.manual()
@@ -2196,6 +2206,15 @@ def main(argv: list[str] | None = None) -> int:
                 return 1 if result.escalated else 0
             return _dispatch_rebase(args, config, orch,
                                    calibration_report=_report)
+        except GitError as exc:
+            # The run's blocking git failures surface here: a dirty
+            # worktree without --autostash, a refused preflight. The
+            # orchestrator's rebase docstring promises this report. The
+            # block had only the finally, so the error left main as a
+            # traceback and the process exited 1, which is also the
+            # escalation code.
+            print(f"capybase: error: {exc}", file=sys.stderr)
+            return 2
         finally:
             _lock_ctx.__exit__(None, None, None)
     parser.error(f"unknown command: {args.command}")
