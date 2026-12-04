@@ -744,6 +744,14 @@ def test_the_run_loop_weaves_when_neither_side_passes(tmp_path):
     declined = [(e["payload"]["candidate"], e["payload"]["reason"])
                 for e in events if e["event_type"] == DECLINED]
     assert ("other_side", "the gate still fails") in declined
+    # the weave's round is on record through the real journal: what the
+    # model was asked and what it answered, under the taken unit
+    session = Path(report.state_path).parent / "session"
+    asked = [p.read_text() for p in sorted((session / "prompts").glob("lib.py*"))]
+    assert any("re-merging" in t and "return 1" in t for t in asked), asked
+    answered = [p.read_text()
+                for p in sorted((session / "responses").glob("lib.py*"))]
+    assert any("```" in t and "return 3" in t for t in answered), answered
     from capybase.candidate_ref import promote_candidate
     assert promote_candidate(repo, approve=True).promoted
     assert "return 3" in _show(repo, "feat:lib.py")
@@ -864,6 +872,89 @@ def test_model_weave_verify_failure_retries_once_with_compiler_error_and_lands(t
     assert "return old_flag + 3" in retry_prompt
     assert "'old_flag' undeclared" in retry_prompt
     assert (tmp_path / PATH).read_text() == _spliced(good_weave)
+
+
+class _KeepingJournal(_Journal):
+    """A journal whose round store is on: each stored round is recorded."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rounds: list[tuple] = []
+
+    def store_prompt(self, unit_id, attempt, text):
+        self.rounds.append(("prompt", unit_id, attempt, text))
+
+    def store_response(self, unit_id, attempt, text):
+        self.rounds.append(("reply", unit_id, attempt, text))
+
+
+def _keeping(orch) -> None:
+    orch.journal = _KeepingJournal()
+    orch.config = NS(journal=NS(enabled=True, store_prompts=True))
+
+
+def test_the_weave_keeps_its_prompt_and_reply_under_each_taken_unit(tmp_path):
+    """The first ask and the retry, for every taken unit of the file. The
+    seat kept neither: a weave it declined left nothing to read of what
+    the model was shown and answered."""
+    a = _unit("lib.py:1:0", cur=CALL_CUR, rep=CALL_REP, span=SPAN_CALL,
+              original=TWO_ONE_LINE)
+    b = _unit("lib.py:1:1", cur=DEF_CUR, rep=DEF_REP, span=SPAN_DEF,
+              original=TWO_ONE_LINE)
+    take_a, take_b = _take(a, CALL_CUR, "current"), _take(b, DEF_CUR, "current")
+    on_disk = TWO_ONE_LINE.replace(_CALL_BLOCK, CALL_CUR).replace(_DEF_BLOCK, DEF_CUR)
+    first = "```python\n    run(key, build(query), db).await\n```\n" \
+            f"```python\n{DEF_WEAVE}```"
+    second = f"```python\n{CALL_WEAVE}```\n```python\n{DEF_WEAVE}```"
+    replies = [first, second]
+
+    class _SeqEngine(_Engine):
+        def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+            self.asks.append((prompt, max_tokens))
+            return LLMResponse(text=replies.pop(0), finish_reason="stop")
+
+    engine = _SeqEngine()
+    orch = _FakeOrch(tmp_path, verify=[False, False, True], gate=[True],
+                     on_disk=on_disk, engine=engine)
+    _keeping(orch)
+    assert try_reopen_side_taken(orch, _result(take_a, take_b)) is True
+
+    rounds = [(k, u, n) for k, u, n, _t in orch.journal.rounds]
+    # each ask's prompt for every unit before the call, its reply after
+    assert rounds == [("prompt", "lib.py:1:0", 0), ("prompt", "lib.py:1:1", 0),
+                      ("reply", "lib.py:1:0", 0), ("reply", "lib.py:1:1", 0),
+                      ("prompt", "lib.py:1:0", 1), ("prompt", "lib.py:1:1", 1),
+                      ("reply", "lib.py:1:0", 1), ("reply", "lib.py:1:1", 1)]
+    text = {(k, u, n): t for k, u, n, t in orch.journal.rounds}
+    assert text[("prompt", "lib.py:1:0", 0)] == engine.asks[0][0]
+    assert text[("reply", "lib.py:1:0", 0)] == first
+    assert text[("prompt", "lib.py:1:1", 1)] == engine.asks[1][0]    # the retry
+    assert text[("reply", "lib.py:1:1", 1)] == second
+
+
+def test_nothing_is_kept_when_the_journal_stores_no_prompts(tmp_path):
+    u = _unit()
+    weave = "def a():\n    return 3\n"
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                     engine=_Engine(reply=f"```python\n{weave}```"))
+    _keeping(orch)
+    orch.config.journal.store_prompts = False
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is True
+    assert orch.journal.rounds == []
+
+
+def test_a_failed_weave_call_still_leaves_what_was_asked(tmp_path):
+    u = _unit()
+    engine = _Engine(reply=RuntimeError("endpoint down"))
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False], engine=engine)
+    _keeping(orch)
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is False
+    stored = [(k, unit, n, t) for k, unit, n, t in orch.journal.rounds]
+    # the flip failed its gate, so the weave was asked once; the call
+    # raised, and the prompt is on record without a reply
+    (kind, unit, attempt, text), = stored
+    assert (kind, unit, attempt) == ("prompt", "lib.py:1:0", 0)
+    assert CUR in text and REP in text
 
 
 def test_model_weave_verify_decline_journals_reply_head_and_evidence_flags(tmp_path):

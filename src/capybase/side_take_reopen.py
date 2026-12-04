@@ -550,6 +550,30 @@ def _reopen_path(orch, result, path, taken, failing,
 
     # 2. the model weave
     taken_arms = [(unit, side) for _ou, unit, _c, side in here]
+
+    def _keep_round(attempt: int, *, asked: str | None = None,
+                    reply: str | None = None) -> None:
+        """The weave's prompt and reply under each taken unit's rounds, as
+        every seat that asks the model keeps them. This seat kept neither: a
+        weave declined at the parse left the record with its first 300
+        characters and nothing of what the model was shown
+        (sea-orm-history-0019). The journal gives a later round in the same
+        slot an ``.rN`` sibling, so the unit's own rounds stand."""
+        jcfg = getattr(getattr(orch, "config", None), "journal", None)
+        store_p = getattr(orch.journal, "store_prompt", None)
+        store_r = getattr(orch.journal, "store_response", None)
+        if (jcfg is None or not getattr(jcfg, "enabled", False)
+                or not getattr(jcfg, "store_prompts", False)
+                or store_p is None or store_r is None):
+            return
+        for unit, _side in taken_arms:
+            try:
+                if asked is not None:
+                    store_p(unit.unit_id, attempt, asked)
+                if reply is not None:
+                    store_r(unit.unit_id, attempt, reply)
+            except Exception:  # noqa: BLE001 — the record never breaks the rung
+                pass
     base_file = (sides.get("base")
                  or getattr(getattr(taken_arms[0][0], "base", None), "text", "")
                  or "")
@@ -590,6 +614,7 @@ def _reopen_path(orch, result, path, taken, failing,
         return False
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
     ask = min(window - prompt_tok, max(out_tok, model_max))
+    _keep_round(0, asked=prompt)
     try:
         resp = engine.raw_complete(prompt, json_mode=False,
                                    max_tokens=max(256, ask))
@@ -599,6 +624,7 @@ def _reopen_path(orch, result, path, taken, failing,
         _decline("model_weave", "prompt", "model_call_failed",
                  error=f"{type(exc).__name__}: {exc}"[:120])
         return False
+    _keep_round(0, reply=raw)
     if finish in _TRUNCATED:
         _decline("model_weave", "prompt", "truncated_reply",
                  finish_reason=finish)
@@ -634,6 +660,7 @@ def _reopen_path(orch, result, path, taken, failing,
         f"```{language or ''} block(s).")
     retry_tok = estimate_tokens(retry_prompt)
     if retry_tok + out_tok <= window - 256:
+        _keep_round(1, asked=retry_prompt)
         try:
             resp2 = engine.raw_complete(
                 retry_prompt, json_mode=False,
@@ -642,6 +669,8 @@ def _reopen_path(orch, result, path, taken, failing,
             raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
         except Exception:  # noqa: BLE001 — fall through to decline with attempt 1
             finish2, raw2 = "", ""
+        if raw2:
+            _keep_round(1, reply=raw2)
         if raw2 and finish2 not in _TRUNCATED:
             blocks2, _why2 = parse_weave(raw2, taken_arms, reference=original)
             if blocks2 is not None and blocks2 != blocks:
