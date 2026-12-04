@@ -130,6 +130,49 @@ def test_sibling_error_respects_advisory():
     assert orch._last_tests_compiler_indictment is False  # ...no override
 
 
+def test_a_gate_that_attributes_nothing_leaves_no_stale_attributed_list():
+    """The attributed-error list and the gate command are written only
+    inside the indictment and causal arms. A gate that fails WITHOUT either
+    firing - a sibling-only failure - wrote neither, so the previous gate's
+    list and command stood. The seam capture stored that list as the
+    composition that stalled, and the stall path, the context-fault round
+    and micro-CEGIS picked their paths and windows from another step's
+    diagnostics.
+
+    Two gates on one orchestrator: the first attributes a real in-file
+    error; the second fails on a sibling file only. After the second, the
+    gate may not still be carrying the first gate's errors."""
+    indicting = _run(
+        "src/text_format.cc:2553:41: error: 'kUtf8DebugString' was not "
+        "declared in this scope\n"
+        "make[1]: *** [Makefile:1234: src/text_format.o] Error 1\n"
+    )
+    orch = _attach(_StubOrch(tests_required=False), indicting)
+    orch._run_tests("pre_continue", _result())
+    assert orch._last_tests_compiler_indictment is True
+    assert orch._last_attributed_merge_errors            # populated by gate 1
+    assert orch._last_gate_cmd
+
+    sibling_only = _run(
+        "tool/lemon.c:88:12: error: use of undeclared thing\n"
+        "make: *** [Makefile:1: all] Error 2\n"
+    )
+    _attach(orch, sibling_only)
+    orch._run_tests("pre_continue", _result())
+    assert orch._last_tests_compiler_indictment is False
+    assert orch._last_attributed_merge_errors == [], (
+        "the previous gate's attributed errors survived a gate that "
+        "attributed nothing")
+    assert orch._last_gate_cmd is None
+
+    # and a third gate that attributes again records ITS OWN errors
+    _attach(orch, indicting)
+    orch._run_tests("pre_continue", _result())
+    assert orch._last_attributed_merge_errors
+    assert any("kUtf8DebugString" in str(e)
+               for e in orch._last_attributed_merge_errors)
+
+
 def test_unparseable_lines_never_trigger_override():
     run = _run("something went error wrong\n")
     orch = _attach(_StubOrch(tests_required=False), run)

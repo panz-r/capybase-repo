@@ -382,6 +382,15 @@ class TestExecutionMixin:
         self._last_tests_compiler_indictment = False
         self._last_tests_no_new_regression = False
         self._last_gate_new_diagnostics = None
+        # The attributed-error list and the gate command are written only
+        # inside the indictment and causal arms. When a gate fails without
+        # either firing (a sibling-only failure), neither writer runs, and
+        # the PREVIOUS gate's list stood: the seam capture stored it as the
+        # composition that stalled, and the stall path, the context-fault
+        # round and micro-CEGIS picked their paths and windows from another
+        # step's diagnostics. Each gate starts with nothing attributed.
+        self._last_attributed_merge_errors = []
+        self._last_gate_cmd = None
         # TRIAL-R95-a: the gate's RAW error lines, stashed for the
         # blame screen (M+D's input). The seam capture runs
         # new-diagnostics-or-attributed — and the new-diagnostics
