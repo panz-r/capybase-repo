@@ -396,8 +396,7 @@ def find_block_run(result: str, block: str) -> tuple[int, int] | None:
     resurrected block is pruned precisely, by position; anything less is
     left to the honest escalations.
     """
-    def _norm(ln: str) -> str:
-        return "".join(ln.split())
+    _norm = _norm_key
 
     block_norm = [_norm(l) for l in block.splitlines() if _norm(l)]
     if not block_norm:
@@ -462,7 +461,12 @@ def beyond_upstream(
 
 
 def _norm_key(ln: str) -> str:
-    return "".join(ln.split())
+    # The line key of every counter, alignment and anchor in this module:
+    # _ws_norm's token-preserving form. The swap's warrant and the prune
+    # arm trust exact identity under whitespace normalization, and the
+    # fused join this was equated `return x` with `returnx`, and a
+    # function-like macro with the object-like one of the same name.
+    return _ws_norm(ln)
 
 
 _GROUPING_HEADER = re.compile(
@@ -1332,8 +1336,7 @@ def minimal_change_score(
     beat obligation-correctness (S30-42's adjudication owns the side
     question; this owns nothing at runtime)."""
     def _lset(x: str) -> set:
-        return {"".join(ln.split()) for ln in (x or "").splitlines()
-                if ln.strip()}
+        return {_norm_key(ln) for ln in (x or "").splitlines() if ln.strip()}
     cand, cur, rep = _lset(candidate_text), _lset(current_text), \
         _lset(replayed_text)
     both = cur | rep

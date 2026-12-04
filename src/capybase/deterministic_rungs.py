@@ -1281,7 +1281,7 @@ def _detect_side_collapse(
     overlap the shape (79 corpus cases with oracle ~= winner at ratio < 0.90;
     their losers churn far less), so churn mass is the discriminator.
     """
-    from capybase.merge_intent import full_file_context
+    from capybase.merge_intent import _ws_norm, full_file_context
 
     ctx = full_file_context(base_text, current_text, replayed_text)
     if ctx["churn_ratio"] >= 0.90:
@@ -1295,8 +1295,11 @@ def _detect_side_collapse(
     if ctx["current_churn"] < floor or ctx["replayed_churn"] < floor:
         return None
 
+    # The house line key (token-preserving), not a fused join: these four
+    # sets measure whether a line IS one side's line, and a fused join
+    # counted a line that differs at a token boundary as kept.
     def _lset(t: str) -> set[str]:
-        return {"".join(ln.split()) for ln in t.splitlines() if ln.strip()}
+        return {_ws_norm(ln) for ln in t.splitlines() if ln.strip()}
 
     buf, cs, rs, bs = (_lset(buffer), _lset(current_text),
                        _lset(replayed_text), _lset(base_text))
