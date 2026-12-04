@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from capybase.config import Config
-from capybase.git_backend import GitBackend, GitError
+from capybase.git_backend import GitBackend, GitError, session_git_env
 from capybase.orchestrator import Orchestrator
 from capybase.preflight import run_rebase_preflight
 from capybase.session import new_session_id
@@ -302,7 +302,9 @@ def _create_session_odb(
                    / session_id / "repo")
         scratch.parent.mkdir(parents=True, exist_ok=True)
         r = subprocess.run(["git", "init", "-q", "-b", "main", str(scratch)],
-                           capture_output=True, text=True, timeout=60)
+                           capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL,
+                           env=session_git_env())
         if r.returncode != 0:
             raise GitError(f"scratch repo init failed: {r.stderr.strip()}")
         r = git._run(["rev-parse", "--git-path", "objects"],

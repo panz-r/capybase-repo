@@ -55,7 +55,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from capybase.git_backend import GitBackend
+from capybase.git_backend import GitBackend, session_git_env
 from capybase.runlock import live_lock
 
 #: The on-disk state root (gitignored: audit bundles, sessions, journals).
@@ -105,7 +105,7 @@ def _git_common_dir(repo: Path) -> Path | None:
         r = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--git-common-dir"],
             capture_output=True, timeout=30,
-            stdin=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, env=session_git_env())
     except (OSError, subprocess.TimeoutExpired):
         return None
     # RR44-10 (RF-881's round-trip form): path-valued git output is
@@ -378,7 +378,8 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     for name in ("rebase-merge", "rebase-apply"):
         r = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--git-path", name],
-            capture_output=True, timeout=30)
+            capture_output=True, timeout=30, stdin=subprocess.DEVNULL,
+            env=session_git_env())
         # RR45-10 (RF-881's round-trip form — the family's THIRD seat;
         # RR44-10 fixed the two with teeth): path-valued output is
         # fsdecoded on BYTES, never replace-mangled — the mangled rel
@@ -407,7 +408,7 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     r = subprocess.run(
         ["git", "-C", str(repo), "rebase", "--abort"],
         capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
-        errors="replace")  # RR43-36 (RF-881)
+        errors="replace", env=session_git_env())  # RR43-36 (RF-881)
     if r.returncode != 0 or git.operation_in_progress():
         return ""
     return session_id
@@ -455,7 +456,8 @@ def clean_capybase_state(
         try:
             wt_list = subprocess.run(
                 ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
-                capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+                env=session_git_env())
             if wt_list.returncode == 0:
                 for line in os.fsdecode(wt_list.stdout).splitlines():
                     if line.startswith("worktree "):
@@ -494,7 +496,8 @@ def clean_capybase_state(
                 r = subprocess.run(
                     ["git", "-C", str(repo), *cmd],
                     capture_output=True, text=True, timeout=120,
-                    errors="replace")  # RR43-36 (RF-881)
+                    errors="replace",  # RR43-36 (RF-881)
+                    stdin=subprocess.DEVNULL, env=session_git_env())
                 if r.returncode == 0 and not git.operation_in_progress():
                     report.aborted_session = (
                         report.aborted_session or f"--abort-in-progress ({op})")

@@ -45,7 +45,7 @@ from capybase.context_builder import (
 )
 from capybase.carrier import carrier_bytes, carrier_key
 from capybase.escalation import write_review_bundle
-from capybase.git_backend import GitBackend, GitError
+from capybase.git_backend import GitBackend, GitError, session_git_env
 # TRIAL-R88 size re-triage: relocated verbatim to git_backend; the
 # re-export keeps every import site (and pin) alive.
 from capybase.git_backend import _rebase_continue_empty  # noqa: F401
@@ -5798,7 +5798,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             scratch = Path(base) / "odb"
             scratch.mkdir(parents=True)
             subprocess.run(["git", "init", "-q", str(scratch)],
-                           capture_output=True, timeout=30)
+                           capture_output=True, timeout=30,
+                           stdin=subprocess.DEVNULL,
+                           env=session_git_env())
             info_dir = scratch / ".git" / "objects" / "info"
             info_dir.mkdir(parents=True, exist_ok=True)
             (info_dir / "alternates").write_text(
@@ -5833,14 +5835,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _objects, index = self._semantic_git_dirs()
         if index is None:
             return None
-        import os
         import subprocess
 
-        env = dict(os.environ)
+        env = session_git_env()
         env["GIT_INDEX_FILE"] = str(index)
         proc = subprocess.run(
             ["git", "-C", str(scratch_git.repo), "write-tree"],
-            capture_output=True, text=True, timeout=30, env=env)
+            capture_output=True, text=True, timeout=30, env=env,
+            stdin=subprocess.DEVNULL)
         if proc.returncode != 0:
             # the stderr rides (the _semantic_scratch_error
             # precedent): a decline that cannot say WHY is a
@@ -5940,7 +5942,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _objects, index = self._semantic_git_dirs()
         if index is None:
             return None
-        env = dict(os.environ)
+        env = session_git_env()
         env["GIT_INDEX_FILE"] = str(index)
         try:
             ls = subprocess.run(
@@ -5968,7 +5970,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         tmp.close()
         try:
             _sh.copyfile(index, tmp.name)
-            env2 = dict(os.environ)
+            env2 = session_git_env()
             env2["GIT_INDEX_FILE"] = tmp.name
             for path, mode in sorted(unmerged.items()):
                 f = repo / path
@@ -5977,7 +5979,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         ho = subprocess.run(
                             ["git", "-C", str(scratch_git.repo),
                              "hash-object", "-w", "--", str(f)],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30,
+                            stdin=subprocess.DEVNULL,
+                            env=session_git_env())
                     except Exception:  # noqa: BLE001 — fail-open
                         return None
                     if ho.returncode != 0 or not ho.stdout.strip():
@@ -5987,7 +5991,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     ui = subprocess.run(
                         ["git", "-C", str(scratch_git.repo)] + argv,
                         capture_output=True, text=True, timeout=30,
-                        env=env2)
+                        stdin=subprocess.DEVNULL, env=env2)
                     if ui.returncode != 0:
                         return None
                     argv = ["update-index", "--add", "--cacheinfo",
@@ -5998,7 +6002,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 ui = subprocess.run(
                     ["git", "-C", str(scratch_git.repo)] + argv,
                     capture_output=True, text=True, timeout=30,
-                    env=env2)
+                    stdin=subprocess.DEVNULL, env=env2)
                 if ui.returncode != 0:
                     return None
             try:
@@ -6006,7 +6010,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     ["git", "-C", str(scratch_git.repo),
                      "write-tree"],
                     capture_output=True, text=True, timeout=30,
-                    env=env2)
+                    stdin=subprocess.DEVNULL, env=env2)
             except Exception:  # noqa: BLE001 — fail-open
                 return None
             if wt.returncode != 0 or not wt.stdout.strip():
@@ -26831,7 +26835,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 from capybase.git_backend import parse_porcelain_z
                 out = _sp.run(
                     ["git", "-C", str(repo), "status", "--porcelain", "-z"],
-                    capture_output=True, stdin=_sp.DEVNULL, timeout=30)
+                    capture_output=True, stdin=_sp.DEVNULL, timeout=30,
+                    env=session_git_env())
                 if out.returncode != 0:
                     return set()
                 return {p for _xy, p in parse_porcelain_z(out.stdout or b"")}
@@ -30556,7 +30561,8 @@ attach_brief_advisory(prompt, _brief, _window)
         try:
             proc = subprocess.run(
                 ["git", "-C", str(self.git.repo), "ls-files", "-z"],
-                capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
+                env=session_git_env())
             if proc.returncode == 0:
                 files = {
                     ln.replace("\\", "/")
@@ -30687,7 +30693,8 @@ attach_brief_advisory(prompt, _brief, _window)
         tree_commit = self.git.head_oid() or ""
         proc = subprocess.run(
             ["git", "-C", str(self.git.repo), "rev-parse", "HEAD^{tree}"],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL, env=session_git_env())
         if proc.returncode != 0 or not proc.stdout.strip():
             return None, False
         tree_oid = proc.stdout.strip()
@@ -30717,7 +30724,8 @@ attach_brief_advisory(prompt, _brief, _window)
         added = subprocess.run(
             ["git", "-C", str(self.git.repo), "worktree", "add", "--detach",
              wt, tree_commit], capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=120)
+            stdin=subprocess.DEVNULL, timeout=120,
+            env=session_git_env())
         if added.returncode != 0:
             shutil.rmtree(wt, ignore_errors=True)
             return None, False
@@ -30748,7 +30756,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 subprocess.run(
                     ["git", "-C", str(self.git.repo), "worktree", "remove",
                      "--force", wt], capture_output=True,
-                    stdin=subprocess.DEVNULL, timeout=60)
+                    stdin=subprocess.DEVNULL, timeout=60,
+                    env=session_git_env())
             except (subprocess.TimeoutExpired, OSError):
                 pass
             finally:
@@ -30884,7 +30893,8 @@ attach_brief_advisory(prompt, _brief, _window)
         tree = None
         proc = subprocess.run(
             ["git", "-C", str(self.git.repo), "write-tree"],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True, timeout=30,
+            stdin=subprocess.DEVNULL, env=session_git_env())
         if proc.returncode == 0:
             tree = proc.stdout.strip()
         files: dict[str, bytes] = {}
@@ -30907,14 +30917,16 @@ attach_brief_advisory(prompt, _brief, _window)
         if tree:
             subprocess.run(
                 ["git", "-C", str(self.git.repo), "read-tree", tree],
-                capture_output=True, text=True, timeout=30)
+                capture_output=True, text=True, timeout=30,
+                stdin=subprocess.DEVNULL, env=session_git_env())
             tracked = [f for f in touched if snapshot["files"].get(f)
                        is not None]
             if tracked:
                 subprocess.run(
                     ["git", "-C", str(self.git.repo), "checkout-index",
                      "-f", "--"] + tracked,
-                    capture_output=True, text=True, timeout=60)
+                    capture_output=True, text=True, timeout=60,
+                    stdin=subprocess.DEVNULL, env=session_git_env())
         for f in touched:
             data = snapshot["files"].get(f)
             try:
@@ -31049,7 +31061,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 proc = subprocess.run(
                     ["git", "-C", str(self.git.repo), "rev-parse",
                      "HEAD^{tree}"], capture_output=True, text=True,
-                    stdin=subprocess.DEVNULL, timeout=30)
+                    stdin=subprocess.DEVNULL, timeout=30,
+                    env=session_git_env())
                 tree_oid = proc.stdout.strip() if proc.returncode == 0 \
                     else None
                 cand_texts = {}
@@ -32338,10 +32351,12 @@ attach_brief_advisory(prompt, _brief, _window)
             # passing runner build) could not separate them.
             _hd = _sp.run(
                 ["git", "-C", str(self.git.repo), "rev-parse", "HEAD"],
-                capture_output=True, text=True, timeout=15)
+                capture_output=True, text=True, timeout=15,
+                stdin=_sp.DEVNULL, env=session_git_env())
             _ws = _sp.run(
                 ["git", "-C", str(self.git.repo), "diff", "--no-color"],
-                capture_output=True, text=True, timeout=15)
+                capture_output=True, text=True, timeout=15,
+                stdin=_sp.DEVNULL, env=session_git_env())
             if _ws.returncode == 0:
                 _matter = (_hd.stdout.strip() if _hd.returncode == 0
                            else "") + "\0" + _ws.stdout

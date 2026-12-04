@@ -1694,9 +1694,11 @@ def main(argv: list[str] | None = None) -> int:
     # .rebase-agent/ landed in the subdir where `status` never finds it.
     if getattr(args, "repo", None):
         try:
+            from capybase.git_backend import session_git_env
             top = subprocess.run(
                 ["git", "-C", str(args.repo), "rev-parse", "--show-toplevel"],
                 capture_output=True, text=True, timeout=10,
+                stdin=subprocess.DEVNULL, env=session_git_env(),
             )
             if top.returncode == 0 and top.stdout.strip():
                 args.repo = top.stdout.strip()

@@ -1495,7 +1495,7 @@ class GitBackend:
             pid = subprocess.run(
                 ["git", "patch-id", "--stable"],
                 input=res.stdout, capture_output=True, text=True,
-                cwd=str(self.repo),
+                cwd=str(self.repo), env=session_git_env(),
                 timeout=self.timeout_seconds or None,
             )
             if pid.returncode == 0 and pid.stdout.strip():

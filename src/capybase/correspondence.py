@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from capybase.adapters.structural import _abstract_parse
+from capybase.git_backend import session_git_env
 
 _DOCS_EXTS = (".md", ".rst", ".txt", ".lock", ".json", ".yml", ".yaml", ".toml")
 
@@ -59,7 +60,8 @@ class Correspondence:
 def _changed_files(clone: Path, a: str, b: str) -> list[str]:
     r = subprocess.run(["git", "-C", str(clone), "diff", "--name-only",
                          "--no-renames", a, b],
-                       capture_output=True, timeout=120)
+                       capture_output=True, timeout=120,
+                       stdin=subprocess.DEVNULL, env=session_git_env())
     if r.returncode != 0:
         return []
     return [l for l in r.stdout.decode("utf-8", "replace").splitlines()
@@ -89,7 +91,8 @@ def _entities(clone: Path, oid: str, path: str, lang: str) -> dict[str, list]:
 
 def show_text(clone: Path, oid: str, path: str) -> str | None:
     r = subprocess.run(["git", "-C", str(clone), "show", f"{oid}:{path}"],
-                       capture_output=True, timeout=30)
+                       capture_output=True, timeout=30,
+                       stdin=subprocess.DEVNULL, env=session_git_env())
     if r.returncode != 0:
         return None
     return r.stdout.decode("utf-8", "replace")
