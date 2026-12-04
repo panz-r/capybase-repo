@@ -66,6 +66,19 @@ def test_r33rp_2_applied_imports_ride_the_files_own_eol():
     assert "A;use util::C;" not in r3.text
 
 
+def test_an_unterminated_file_stays_unterminated_after_the_insert():
+    """The codec's insert leg re-derives the text of the helper it calls
+    and discards the helper's own. On a destination that is the file's
+    last line without a terminator, the leg added the file's ending
+    twice, before the new line and after it: the second one ended the
+    file. Both legs now give the same bytes, LF and CRLF."""
+    for eol in ("\n", "\r\n"):
+        r = propose_import_union(f"mod m;{eol}use util::A;",
+                                 [_ob("use util::C;")])
+        assert r.status == "APPLIED", r.status
+        assert r.text == f"mod m;{eol}use util::A;{eol}use util::C;"
+
+
 def test_r33rp_3_eof_separators_ride_the_files_own_eol():
     """R33RP-3 (fails pre-fix): the RR33-19/RR33-22 guards prepend a
     hardcoded "\\n" — inside a CRLF file whose final line lacks its

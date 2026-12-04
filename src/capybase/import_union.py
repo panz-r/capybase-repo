@@ -924,9 +924,14 @@ def _import_codec():
                     # a;use c;" glued mid-line pre-fix).
                     _end = ln[len(ln.rstrip("\r\n")):]
                     if not _end:
+                        # The destination is the file's last line and
+                        # carries no terminator: the separator leads the
+                        # added line and nothing follows it, as in the
+                        # helper whose text this leg re-derives. A
+                        # second ending here invented a trailing newline
+                        # and ended the file.
                         _end = file_eol(text)
-                        line_text = (_end + added[0] + _end
-                                     if added else "")
+                        line_text = (_end + added[0] if added else "")
                     else:
                         line_text = (added[0] + _end
                                      if added else "")
