@@ -7752,6 +7752,31 @@ def _known_env_names() -> "set[str]":
                r'export[ "]+(CAPYBASE_[A-Z0-9_]+)[="]', src)})
 
 
+def _write_record(path: Path, payload, *, indent: int) -> None:
+    """Write one of the trial's record files whole, and never torn.
+
+    The JSON lands through atomic_io: a pid-tagged temporary in the same
+    directory and one replace, so a kill mid-write leaves the previous
+    file standing under its name. That file is also kept, as the one
+    ``.bak`` beside it. A torn results file is what a relaunch refuses,
+    and the refusal blocked ``--preserve-flights`` under a new ``--out``
+    too: every completed row of a multi-hour trial behind a hand repair.
+
+    The serialization stays Python's own ``json.dumps`` default, non-finite
+    numbers included. The file has always been read back with
+    ``json.loads``, and one such number in one row must not stop the
+    trial at the write, after the case had run.
+    """
+    from capybase.atomic_io import atomic_write_json
+    p = Path(path)
+    if p.exists():
+        try:
+            shutil.copy2(p, p.with_name(p.name + ".bak"))
+        except OSError:
+            pass   # the backup is the second defence; the write still runs
+    atomic_write_json(p, payload, indent=indent, allow_nan=True)
+
+
 def main():
     # Kill stale compiler/ccache processes from previous runs before starting.
     _kill_stale_build_processes()
@@ -8024,7 +8049,7 @@ def main():
                        "error": f"{type(exc).__name__}: {str(exc)[:120]}"}
             rows.append(rec)
             print(f" {rec['class']} ({rec.get('probe_s', 0)}s)")
-            Path(out_path).write_text(json.dumps(rows, indent=1))
+            _write_record(Path(out_path), rows, indent=1)
         from collections import Counter as _C2
         print("\nCLASSIFICATION SUMMARY")
         for _k, _v in _C2(r["class"] for r in rows).most_common():
@@ -8182,7 +8207,7 @@ def main():
             if not r.stability:
                 r.stability = "single-run"
             results.append(r)
-            out.write_text(json.dumps([r.__dict__ for r in results], indent=2))
+            _write_record(out, [r.__dict__ for r in results], indent=2)
             if flights_dir is not None:
                 manifest_path = flights_dir / "manifest.json"
                 manifest: list = []
@@ -8201,7 +8226,7 @@ def main():
                     "escalated": r.escalated,
                     "reason": r.reason[:200],
                 })
-                manifest_path.write_text(json.dumps(manifest, indent=1))
+                _write_record(manifest_path, manifest, indent=1)
             continue
         # Run with a per-case wall-clock cap so one hard case (endless CEGIS
         # retries) can't stall the whole run. Implemented via a watchdog thread
@@ -8458,7 +8483,7 @@ def main():
             verdict = r.verdict  # INFRA_LOST: excluded + queued, not ESCALATE
         results.append(r)
         # Incremental write: a kill won't lose progress.
-        out.write_text(json.dumps([r.__dict__ for r in results], indent=2))
+        _write_record(out, [r.__dict__ for r in results], indent=2)
         # FR2a/FR2b: incremental flight manifest write. Maps case_id →
         # session_id → verdict → artifacts, so the shadow jury can replay
         # cases without rerunning code resolution. The manifest is the
@@ -8479,7 +8504,7 @@ def main():
                 "matches_oracle": round(r.matches_oracle, 3),
                 "escalated": r.escalated, "reason": r.reason[:200],
             })
-            manifest_path.write_text(json.dumps(manifest, indent=2))
+            _write_record(manifest_path, manifest, indent=2)
 
     # Clean up deferred temp dirs from timed-out cases. By now all daemon
     # threads have either finished or been killed on process exit, so it's
@@ -8779,7 +8804,7 @@ def _emit_run_summary(results: list, args, dropped) -> None:
             print(f"    {reason:25s} {count}")
 
     out = Path(args.out); out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps([r.__dict__ for r in results], indent=2))
+    _write_record(out, [r.__dict__ for r in results], indent=2)
     # S28-170(2): the repeat-flip queue — rows whose best repeat beat the
     # kept verdict (by outcome rank, or sim within the rank). The corpus's
     # cheapest re-score population: a repeat already proved the better
