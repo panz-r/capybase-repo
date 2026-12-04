@@ -595,3 +595,34 @@ def test_harness_prepare_retries_once_the_submodules_land(world, monkeypatch):
     lev._materialize_case(case, sup, crate_source=None)
     assert "pin-submod" not in lev._SUBMODULE_DIAG
     assert "pin-submod" not in lev._ARCHIVE_ANCHOR
+
+
+def test_a_gitlink_path_that_is_not_utf8_keeps_its_bytes(tmp_path):
+    """The path listings decoded with errors="replace", so a path that is
+    not UTF-8 came back with U+FFFD where each raw byte had been: a key
+    that matched nothing in the index, and the extraction wrote under a
+    directory of that other name. The path seats decode so that every
+    byte survives, and the exclude file takes the path as its bytes. Only
+    index entries and one file's content are involved: no file of that
+    name is created, so this holds on a UTF-8-only filesystem too."""
+    sup = tmp_path / "super"
+    sup.mkdir()
+    _git(sup, "init", "-q")
+    (sup / "top.txt").write_text("top\n")
+    _git(sup, "add", "top.txt")
+    _git(sup, "commit", "-qm", "base")
+    sha = _git(sup, "rev-parse", "HEAD").stdout.strip()
+    raw = b"ext/caf\xe9"                    # 0xE9 is latin-1, not UTF-8
+    path = raw.decode("utf-8", "surrogateescape")
+    _git(sup, "update-index", "--add", "--cacheinfo", f"160000,{sha},{path}")
+    _git(sup, "commit", "-qm", "link")
+    assert sc._index_gitlinks(sup) == [(path, sha)]
+    assert sc._tree_gitlinks(sup, "HEAD") == [(path, sha)]
+    assert [os.fsencode(lk.path) for lk in sc.read_gitlinks(sup)] == [raw]
+    # the archived shape: no gitlink in the index, the path hidden as bytes
+    _git(sup, "rm", "-q", "--cached", path)
+    assert sc._index_gitlinks(sup) == []
+    gitdir = sc._git_dir(sup)
+    sc._hide(sup, gitdir, path)
+    exclude = (gitdir / "info" / "exclude").read_bytes()
+    assert b"/" + raw + b"/" in exclude.splitlines()

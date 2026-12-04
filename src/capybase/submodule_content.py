@@ -153,7 +153,17 @@ def _run_network(cmd, *, timeout, env):
 
 
 def _text(raw) -> str:
+    """A command's MESSAGE text: undecodable bytes become U+FFFD."""
     return (raw or b"").decode("utf-8", "replace")
+
+
+def _path_text(raw) -> str:
+    """A ``-z`` listing of PATHS, decoded so that every raw byte survives:
+    a path that is not UTF-8 rides as lone surrogates and goes back to
+    its byte through the filesystem encoding. The message decode above
+    minted U+FFFD into a path key, and the extraction then wrote under a
+    directory that matched nothing in the index."""
+    return (raw or b"").decode("utf-8", "surrogateescape")
 
 
 def _tail(raw, n=160) -> str:
@@ -178,7 +188,7 @@ def _free_bytes(path) -> int:
 def _index_gitlinks(repo) -> list[tuple[str, str]]:
     r = _local(repo, "ls-files", "-s", "-z")
     out = []
-    for rec in _text(r.stdout).split("\0"):
+    for rec in _path_text(r.stdout).split("\0"):
         meta, _, path = rec.partition("\t")
         bits = meta.split()
         if len(bits) == 3 and bits[0] == "160000" and bits[2] == "0":
@@ -191,7 +201,7 @@ def _tree_gitlinks(repo, treeish: str) -> list[tuple[str, str]]:
     if r.returncode != 0:
         return []
     out = []
-    for rec in _text(r.stdout).split("\0"):
+    for rec in _path_text(r.stdout).split("\0"):
         meta, _, path = rec.partition("\t")
         bits = meta.split()
         if len(bits) == 3 and bits[0] == "160000" and bits[1] == "commit":
@@ -207,7 +217,7 @@ def _gitmodules_urls(repo, source_args: list[str]) -> dict[str, str]:
     if r.returncode != 0:
         return {}
     by_name: dict[str, dict[str, str]] = {}
-    for rec in _text(r.stdout).split("\0"):
+    for rec in _path_text(r.stdout).split("\0"):
         key, _, value = rec.partition("\n")
         if not key.startswith("submodule.") or "." not in key[10:]:
             continue
@@ -355,7 +365,7 @@ def _target_refusal(repo: Path, rel: str) -> str:
         if any(t.iterdir()):
             return "not empty — never overwritten"
     r = _local(repo, "ls-files", "-z", "--", rel)
-    if any(p and p != rel for p in _text(r.stdout).split("\0")):
+    if any(p and p != rel for p in _path_text(r.stdout).split("\0")):
         return "tracked content under the path — left as found"
     return ""
 
@@ -406,8 +416,8 @@ def _checkout_mark(t: Path) -> tuple:
     every file that status lists — an already-modified file rewritten
     again keeps its ` M`, so the status alone cannot see it."""
     head = _text(_local(t, "rev-parse", "-q", "--verify", "HEAD").stdout)
-    raw = _text(_local(t, "status", "--porcelain=v1", "-z",
-                       "--untracked-files=all").stdout)
+    raw = _path_text(_local(t, "status", "--porcelain=v1", "-z",
+                            "--untracked-files=all").stdout)
     dirty = sorted(_status_map(raw))
     full = len(dirty) <= _FINGERPRINT_MAX_FILES
     return (head.strip(), raw,
@@ -446,7 +456,7 @@ def _snapshot(repo: Path, links) -> dict:
             checkouts[lk.path] = _checkout_mark(t)
         elif any(t.iterdir()):
             checkouts[lk.path] = _dir_mark(t, lk.path)
-    return {"status": _status_map(_text(st.stdout)),
+    return {"status": _status_map(_path_text(st.stdout)),
             "head": _text(head.stdout).strip(), "checkouts": checkouts}
 
 
@@ -682,7 +692,8 @@ def _gitignore_escape(rel: str) -> str:
 
 def _git_dir(repo: Path) -> Path | None:
     r = _local(repo, "rev-parse", "--absolute-git-dir")
-    return Path(_text(r.stdout).strip()) if r.returncode == 0 else None
+    return (Path(_path_text(r.stdout).strip()) if r.returncode == 0
+            else None)
 
 
 def _hide(repo: Path, gitdir: Path, rel: str) -> None:
@@ -690,19 +701,21 @@ def _hide(repo: Path, gitdir: Path, rel: str) -> None:
     excluded BEFORE anything is written."""
     r = _local(repo, "ls-files", "-s", "-z", "--", rel)
     if any(rec.startswith("160000 ") and rec.endswith("\t" + rel)
-           for rec in _text(r.stdout).split("\0")):
+           for rec in _path_text(r.stdout).split("\0")):
         return
     info = gitdir / "info"
     info.mkdir(parents=True, exist_ok=True)
     exclude = info / "exclude"
-    line = "/" + _gitignore_escape(rel) + "/"
-    existing = (exclude.read_text(encoding="utf-8", errors="replace")
-                if exclude.exists() else "")
+    # Written as bytes: a path that is not UTF-8 rides as lone surrogates
+    # and has to reach the file as its own.
+    line = ("/" + _gitignore_escape(rel) + "/").encode(
+        "utf-8", "surrogateescape")
+    existing = exclude.read_bytes() if exclude.exists() else b""
     if line not in existing.splitlines():
-        with open(exclude, "a", encoding="utf-8") as fh:
-            if existing and not existing.endswith("\n"):
-                fh.write("\n")
-            fh.write(line + "\n")
+        with open(exclude, "ab") as fh:
+            if existing and not existing.endswith(b"\n"):
+                fh.write(b"\n")
+            fh.write(line + b"\n")
 
 
 def _record(gitdir: Path, rel: str, sha: str) -> None:
