@@ -31032,6 +31032,16 @@ attach_brief_advisory(prompt, _brief, _window)
             set(self._step_merged_paths(result))
             | {d.path for d in roots if d.path})
         _initial_snapshot = self._snapshot_candidate_state(_initial_paths)
+        # What the gate said about the tree the ladder was entered on.
+        # The invocation restore puts that tree back, and the gate's own
+        # stashes go back with it: restored alone, they still described
+        # the undone round, and the seat entered next — the side-take
+        # reopen — showed the model a failure from a tree that was gone.
+        _gate_stash_entry = {k: getattr(self, k, None) for k in (
+            "_last_gate_error_lines", "_last_gate_reason",
+            "_last_attributed_merge_errors", "_last_causal_delta",
+            "_last_test_verdict", "_last_tests_compiler_indictment",
+            "_last_gate_cmd")}
         _causal_applied_files: set[str] = set()
         # R50-IC1: the unowned files that already used their ONE chance
         _causal_unowned_tried: set[str] = set()
@@ -31048,6 +31058,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 _initial_snapshot,
                 sorted(set(_initial_paths) | _causal_applied_files))
             self._last_causal_snapshot = None
+            for _k, _v in _gate_stash_entry.items():
+                setattr(self, _k, _v)
         try:
             # P67: the range runs one BEYOND the default cap — the
             # third round executes only when post_repair_verdict

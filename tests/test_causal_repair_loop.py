@@ -1281,6 +1281,124 @@ def test_rr_f28_banked_mutation_restored_on_later_decline(
     assert git(repo, "status", "--porcelain").stdout == before_status
 
 
+def test_a_rollback_puts_the_gate_s_stashes_back_with_the_tree(
+        tmp_path, monkeypatch):
+    """sea-orm-history-0021, twice: a repair round was applied, its gate
+    failed worse, and the invocation restore put the pre-seam tree back.
+    The gate's own stashes still held the undone round's failing lines,
+    and the side-take reopen, entered next, showed the model an error
+    from a tree that no longer existed. The tree comes back together
+    with what the last gate had said about it."""
+    import capybase.cluster_repair as cr_mod
+    import capybase.coalesce as co_mod
+    import capybase.orchestrator as orch_mod
+    import capybase.repair_graph as rg_mod
+    import capybase.repair_loop as rl_mod
+    from types import SimpleNamespace as NS
+    from capybase.test_execution import _SuiteRun
+
+    repo = _golden_repo(tmp_path, "rollback-stashes")
+    cfg = _config(repo, "true")
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=None)
+
+    _diag = NS(path="f.py", symbol="s", severity="error", message="e")
+    _cluster = NS(file_paths={"f.py"}, edits=[1], symbols=[])
+    monkeypatch.setattr(
+        co_mod, "coalesce_roots",
+        lambda keys, diagnostics, clusters: [
+            NS(keys=(k,), evidence=(), diagnostics=[d], cluster=_cluster)
+            for k, d in zip(keys, diagnostics)])
+    monkeypatch.setattr(
+        rg_mod, "build_repair_graph",
+        lambda *_a, **_k: NS(
+            nodes={}, edges=[], expanded_tier=99,
+            ensure_include_tier=lambda: None))
+    monkeypatch.setattr(rg_mod, "extract_repair_cluster",
+                        lambda *a, **k: _cluster)
+    monkeypatch.setattr(rg_mod, "edits_from_diffs",
+                        lambda *a, **k: [])
+    _app = NS(
+        file="manager.py",
+        new_text=("class DatabaseManager:\n"
+                  "    def Repaired(self):\n"
+                  "        return 'repaired'\n"),
+        mechanism="stub", evidence=("e",), changed_lines=(1,),
+        rewrites=(("HasDefaultDatabase", "Repaired"),))
+    _plan = NS(plan_id="p1", origin="model", operations=[_app],
+               expected_effect="eliminate D0", scope=("manager.py",))
+    monkeypatch.setattr(
+        cr_mod, "attempt_cluster_repairs", lambda *a, **k: [])
+    monkeypatch.setattr(
+        cr_mod, "build_repair_plan", lambda *a, **k: _plan)
+    monkeypatch.setattr(cr_mod, "verify_plan", lambda *a, **k: [])
+    monkeypatch.setattr(cr_mod, "repair_erases_edits",
+                        lambda a, e: [])
+
+    class _State:
+        def __init__(self):
+            self.rounds = 0
+            self.max_rounds = 2
+
+        def verdict(self, fp, n):
+            return "proceed"
+
+        def record(self, fp, key):
+            self.rounds += 1
+
+        def post_repair_verdict(self, *a, **k):
+            return STALL
+    monkeypatch.setattr(rl_mod, "LoopState", _State)
+    monkeypatch.setattr(rl_mod, "candidate_fingerprint",
+                        lambda d: "fp")
+    monkeypatch.setattr(rl_mod, "delta_progress_key",
+                        lambda *a, **k: (0, 0))
+    monkeypatch.setattr(rl_mod, "lineage_progress_key",
+                        lambda *a, **k: (0, 0))
+    monkeypatch.setattr(orch_mod, "_run_shadows",
+                        lambda *a, **k: None)
+
+    def _gate_said(line):
+        """One failing line, left where the gates leave theirs: the
+        suite stage's own writer."""
+        record = _SuiteRun(outcome="fail", passed=False, returncode=1,
+                           duration_s=0.0, sha=None, failing=[line], tail="",
+                           delta=None, errors=[line],
+                           reason="suite gate failed: " + line,
+                           verdict_text=line)
+        orch._suite_stage_apply(StepResult(step_index=1), "true", record)
+
+    _gate_said("manager.py:1:1: error: the tree's own failure")
+    orch._last_causal_delta = NS(root_new_diagnostics=[_diag])
+    orch._last_gate_cmd = "true"
+    _entry_delta = orch._last_causal_delta
+    gates = {"n": 0}
+
+    def _run_tests(label, result, causal_decides=False):
+        gates["n"] += 1
+        _gate_said("manager.py:9:9: error: the undone round's failure")
+        return False
+    orch._run_tests = _run_tests
+    orch._causal_model_repair = lambda *a, **k: [_app]
+    orch._portfolio_chooser = lambda: None
+    orch._repair_registry = lambda: None
+
+    out = orch._try_causal_repair(StepResult(step_index=1))
+    assert out is False
+    kinds = [e["event_type"] for e in _spin_journal_events(orch)]
+    assert "causal_repair_round" in kinds
+    assert "causal_repair_rolled_back" in kinds
+    assert "causal_repair_stalled" in kinds
+    assert gates["n"] >= 1            # the round's gate ran, and said its piece
+    assert orch._last_gate_error_lines == [
+        "manager.py:1:1: error: the tree's own failure"]
+    assert orch._last_gate_reason == (
+        "suite gate failed: manager.py:1:1: error: the tree's own failure")
+    assert orch._last_attributed_merge_errors == [
+        "manager.py:1:1: error: the tree's own failure"]
+    assert orch._last_causal_delta is _entry_delta
+    assert orch._last_gate_cmd == "true"
+
+
 def test_rr5_25_unmeasured_failed_gate_never_earns_progress():
     """RR5-25 (wiring half; fails pre-fix): when the re-gate FAILS and
     causal validation produced no delta (fail-open, disabled, or
