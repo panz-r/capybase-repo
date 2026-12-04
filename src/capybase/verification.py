@@ -8862,7 +8862,7 @@ def _tool_version(tool_path: str) -> str:
     return v
 
 
-_CC_WERROR_TAG_RE = re.compile(r"\[-W(error[=+])?([^\]]+)\]")
+_CC_WERROR_TAG_RE = re.compile(r"\[-W(error[=+,])?([^\]]+)\]")
 
 #: Every warning-to-error switch on a compile line:
 #: ``-Werror`` (bare: all), ``-Werror=CAT`` / ``-Werror+CAT`` (one),
@@ -8871,8 +8871,53 @@ _CC_WERROR_SWITCH_RE = re.compile(
     r"(?:^|\s)-W(no-)?error(?:[=+]([^\s]+))?")
 
 
+#: A compile command as a build echoes it: the compiler (or a driver ending
+#: in its name) invoked on arguments.
+_CC_COMPILE_LINE_RE = re.compile(
+    r"(?:^|[\s&|;])(?:\./)?(?:[\w.+-]*(?:g?cc|clang[\w.+-]*|icc|icx)"
+    r"|cc|c\+\+|cxx)(?:-[0-9.]+)?\s"
+)
+
+
+def _cc_diag_file(msg: str) -> str:
+    """The source file a compiler diagnostic names, as the diagnostic
+    spells it (``src/foo.c`` of ``src/foo.c:12:5: error: ...``). Empty when
+    it names none."""
+    fp, _line = _parse_cc_error_path(msg)
+    return fp or ""
+
+
+def _file_compile_output(build_output: str | None, diag_file: str) -> str | None:
+    """The compile lines in ``build_output`` that name ``diag_file``.
+
+    A verbose build echoes many compile commands, and each line's switches
+    are its own target's: a ``-Werror`` on another target's line, on a
+    configure probe or on a libtool wrapper must not promote a category for
+    a file compiled without one. That is the php-history-0037 wrong-accept,
+    open again for every build with per-target flags. So the rule reads the
+    diagnostic's own compile line. None when the output holds no compile
+    line for the file: the caller then has no evidence, and assumes none."""
+    if not build_output or not diag_file:
+        return None
+    base = Path(diag_file).name
+    if not base:
+        return None
+    kept: list[str] = []
+    for ln in build_output.splitlines():
+        if not _CC_COMPILE_LINE_RE.search(ln):
+            continue
+        # the line must name THIS file: as the diagnostic spells it, or by
+        # basename when the two spell it differently (a libtool line prints
+        # a path relative to the tree, the driver an absolute one)
+        toks = ln.replace("'", " ").replace('"', " ").split()
+        if any(t == diag_file or Path(t).name == base for t in toks):
+            kept.append(ln)
+    return "\n".join(kept) if kept else None
+
+
 def _cmd_promotes_warnings(build_output: str | None,
-                           category: str = "") -> bool:
+                           category: str = "",
+                           diag_file: str = "") -> bool:
     """Does the build's own compile line turn ``category`` into an error?
 
     gcc 14 made several warnings hard errors by DEFAULT and tags them with
@@ -8890,9 +8935,17 @@ def _cmd_promotes_warnings(build_output: str | None,
     ONE category — which must not excuse an unrelated
     ``-Wincompatible-pointer-types`` error. No ``-Werror`` anywhere:
     nothing is promoted.
+
+    ``diag_file`` narrows the scan to the compile lines naming that file
+    (:func:`_file_compile_output`). Without it the whole output is scanned,
+    which is right only for a caller that holds one target's output.
     """
     if not build_output:
         return False
+    if diag_file:
+        build_output = _file_compile_output(build_output, diag_file)
+        if not build_output:
+            return False
     promoted = False
     for m in _CC_WERROR_SWITCH_RE.finditer(build_output):
         off = m.group(1) is not None
@@ -8934,11 +8987,15 @@ def _is_cc_werror_warning(msg: str, build_output: str | None = None) -> bool:
     m = _CC_WERROR_TAG_RE.search(msg)
     if m is None:
         return False
-    if m.group(1):  # -Werror= / -Werror+ form — a promotion by construction
+    # -Werror= / -Werror+ form, or clang's combined [-Werror,-Wcat]: a
+    # promotion by construction. clang lists the flag's components comma-
+    # separated, and "error" among them says the same thing gcc's
+    # -Werror=cat says.
+    if m.group(1):
         return True
     if m.group(2) in _NON_PROMOTABLE_W_CATEGORIES:
         return False
-    return _cmd_promotes_warnings(build_output, m.group(2))
+    return _cmd_promotes_warnings(build_output, m.group(2), _cc_diag_file(msg))
 
 
 def _parse_cc_error_line(msg: str) -> int | None:

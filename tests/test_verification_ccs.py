@@ -728,6 +728,12 @@ def test_is_cc_werror_warning_plain_tag_is_a_hard_error_without_werror():
     assert not _is_cc_werror_warning(
         hard, compile_line + " -Werror=implicit-fallthrough=1")
     assert _is_cc_werror_warning(
+        "user_filters.c:9:3: error: this statement may fall through "
+        "[-Wimplicit-fallthrough]",
+        compile_line + " -Werror=implicit-fallthrough")
+    # the compile line must be the DIAGNOSTIC'S OWN FILE's: another file's
+    # -Werror=implicit-fallthrough promotes nothing for this one
+    assert not _is_cc_werror_warning(
         "f.c:9:3: error: this statement may fall through "
         "[-Wimplicit-fallthrough]",
         compile_line + " -Werror=implicit-fallthrough")

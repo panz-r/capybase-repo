@@ -544,6 +544,67 @@ def test_harness_promotion_rule_is_verifications():
         "from incompatible pointer type [-Wincompatible-pointer-types]"]
 
 
+def test_werror_promotion_reads_only_the_failing_files_own_compile_line():
+    """A verbose build echoes every target's compile command, and each
+    line's switches are that target's. A -Werror on ANOTHER target's line
+    must not promote a category for a file compiled without one (the
+    php-history-0037 wrong-accept, open again for every build with
+    per-target flags); and a -Wno-error on another target's line must not
+    hide a genuine promotion."""
+    from capybase.verification import _is_cc_werror_warning as is_promo
+    hard = ("ext/standard/user_filters.c:191:51: error: passing argument 3 "
+            "of 'userfilter_assign_stream' from incompatible pointer type "
+            "[-Wincompatible-pointer-types]")
+    own = ("cc -DZEND_SIGNALS -c ext/standard/user_filters.c -o "
+           "ext/standard/user_filters.lo")
+    # the file's own line carries no -Werror: a real error, alone...
+    assert is_promo(hard, own) is False
+    # ...and still a real error when another target is built with -Werror
+    other = ("gcc -O2 -Werror -c tests/helper.c -o tests/helper.o\n" + own)
+    assert is_promo(hard, other) is False
+    # a configure probe's line promotes nothing either
+    probe = ("configure:1234: checking whether cc accepts -Werror\n"
+             "cc -Werror -c conftest.c -o conftest.o\n" + own)
+    assert is_promo(hard, probe) is False
+    # the mirror: a genuine explicit promotion is not hidden by another
+    # target's -Wno-error=CAT
+    real = "ext/standard/user_filters.c:191:5: error: unused variable 'x' [-Werror=unused-variable]"
+    strict_own = ("cc -Werror=unused-variable -c ext/standard/user_filters.c "
+                  "-o ext/standard/user_filters.lo")
+    quiet_other = ("cc -Wno-error=unused-variable -c tests/helper.c\n" + strict_own)
+    assert is_promo(real, quiet_other) is True
+    # a plain tag IS promoted when the file's own line says so
+    plain = "ext/standard/user_filters.c:191:5: error: unused variable 'x' [-Wunused-variable]"
+    assert is_promo(plain, strict_own) is True
+    assert is_promo(plain, other) is False
+    # the file is matched across spellings: a libtool line prints a path
+    # relative to the tree where the diagnostic prints an absolute one
+    lt = ("/bin/bash ./libtool --tag=CC --mode=compile cc -Werror=unused-variable "
+          "-c ext/standard/user_filters.c")
+    absdiag = ("/w/tree/ext/standard/user_filters.c:191:5: error: unused "
+               "variable 'x' [-Wunused-variable]")
+    assert is_promo(absdiag, lt) is True
+    # no compile line for the file at all: no evidence, nothing promoted
+    assert is_promo(plain, "gcc -O2 -Werror -c tests/helper.c") is False
+    # a caller holding one target's output and naming no file: unchanged
+    assert is_promo(plain, strict_own.replace("ext/standard/user_filters.c", "x.c")) is False
+    assert is_promo(plain, strict_own) is True
+
+
+def test_clangs_combined_werror_tag_is_a_promotion_by_construction():
+    """clang lists the flag's components comma-separated: a real promotion
+    must not be charged to the merge for lacking gcc's -Werror=cat form."""
+    from capybase.verification import _is_cc_werror_warning as is_promo
+    clang = "a.cpp:5:9: error: unused variable 'x' [-Werror,-Wunused-variable]"
+    assert is_promo(clang, "clang++ -Werror=unused-variable -c a.cpp") is True
+    # ...and it is one even with no build output at hand, like gcc's form
+    assert is_promo(clang, None) is True
+    # a plain clang tag is still NOT evidence on its own
+    plain = "a.cpp:5:9: error: unused variable 'x' [-Wunused-variable]"
+    assert is_promo(plain, None) is False
+    assert is_promo(plain, "clang++ -c a.cpp") is False
+
+
 def test_lift_session_build_records():
     mod = _load_harness()
     ev = SimpleNamespace  # journal events duck-type to these attrs
