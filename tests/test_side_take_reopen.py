@@ -21,7 +21,9 @@ from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictU
 from capybase.config import Config
 from capybase.side_take_reopen import (
     DECLINED,
+    EMPTY_SIDE_PROVENANCE,
     REOPENED,
+    empty_side_taken_units,
     file_spans,
     other_side,
     parse_weave,
@@ -443,6 +445,125 @@ def test_the_run_loop_flips_the_take_the_suite_failed_on(tmp_path):
     assert "return 2" in _show(repo, "feat:lib.py")
 
 
+#: the guard as CURRENT has it in the empty-side shape below: present, but
+#: its comparison is still wrong (it rejects the positive input)
+CUR_GUARD = '    if n > 0:\n        raise ValueError("neg")\n'
+#: the one region the suite accepts: the guard kept, its comparison fixed
+FIXED_GUARD = "    if n < 0:\n        raise ValueError\n"
+
+
+def _repo_empty_side(tmp_path: Path) -> Path:
+    """php-history-0120's shape, in synthetic code: the replayed commit
+    DELETES a function's guard, while the current side EDITS that same
+    guard (overlapping the deletion, so git leaves replayed's arm blank).
+    The empty-side rule resolves the unit by keeping current's block — and
+    the suite, which needs the guard's comparison FIXED, fails on that take.
+
+    A blank arm arises only when a deletion overlaps a change, so the
+    region is current's block and nothing else. Here that block is still
+    wrong, so neither deterministic option passes: the deletion lets a
+    negative through, and current's guard rejects a positive. Only a weave
+    that keeps the guard and fixes its comparison does.
+    """
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    # BASE: a guard with the wrong comparison, then the input returned as is
+    (repo / "lib.py").write_text(
+        "def a(n):\n"
+        "    if n > 0:\n"
+        "        raise ValueError\n"
+        "    return n\n")
+    # the suite: a negative must raise, and a positive must come back as itself
+    (repo / "check.py").write_text(
+        "import lib\n"
+        "try:\n"
+        "    lib.a(-1)\n"
+        "    ok = False\n"
+        "except ValueError:\n"
+        "    ok = lib.a(3) == 3\n"
+        "print('ok 1 - guard' if ok else 'not ok 1 - guard')\n"
+        "raise SystemExit(0 if ok else 1)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feat")
+    # feat (replayed) deletes the guard outright
+    (repo / "lib.py").write_text("def a(n):\n    return n\n")
+    git(repo, "commit", "-qam", "feat: drop the guard")
+    git(repo, "checkout", "-q", "main")
+    # main (current) edits the same guard, and leaves it still wrong
+    (repo / "lib.py").write_text("def a(n):\n" + CUR_GUARD + "    return n\n")
+    git(repo, "commit", "-qam", "main: touch the guard")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_the_run_loop_reopens_an_empty_side_take_the_suite_failed_on(tmp_path):
+    """Through the real run loop. The empty-side rule judges the deletion
+    the coherent intent and TAKES IT; the suite fails; and the reopen —
+    which used to decline with ``no_side_taken_unit`` — offers first
+    current's block verbatim, then the weave. The verbatim block still has
+    the wrong comparison, so the suite refuses it too; the weave keeps the
+    guard and fixes its comparison, and lands through the same gate."""
+    from capybase.candidate_ref import run_candidate_rebase, promote_candidate
+    from capybase.resolution_engine import ResolutionEngine
+
+    cfg = _cfg()
+    repo = _repo_empty_side(tmp_path)
+    client = _WeaveClient(cur=CUR_GUARD, weave=FIXED_GUARD)
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(
+            cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    # the rule took the DELETION: the side whose content stands is replayed's
+    resolved = [e["payload"] for e in events if e["event_type"] == "empty_side_resolved"]
+    assert resolved and resolved[0]["winner"] == "empty"
+    # the reopen was no longer blind to that take: the flip (current's block)
+    # was judged by the suite and refused, by name
+    declines = [(e["payload"]["candidate"], e["payload"]["stage"])
+                for e in events if e["event_type"] == DECLINED]
+    assert declines == [("other_side", "gate")], declines
+    reopened = [e["payload"]["candidate"] for e in events
+                if e["event_type"] == REOPENED]
+    assert reopened == ["model_weave"]
+    # three suite runs on three different contents: the deletion, current's
+    # block, the weave — each judged, only the last passing
+    gates = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
+    assert [g["outcome"] for g in gates] == ["fail", "fail", "pass"]
+    assert [g["failing"] for g in gates] == [["test failed: guard"]] * 2 + [[]]
+    assert len({g["content_sha"] for g in gates}) == 3
+    assert client.weave_asks == 1
+    assert promote_candidate(repo, approve=True).promoted
+    shipped = _show(repo, "feat:lib.py")
+    assert "if n < 0:" in shipped and "if n > 0:" not in shipped
+
+
+def test_an_empty_side_take_survives_when_the_weave_cannot_pass_the_gate(tmp_path):
+    """The control for the shape above: when the model's weave is current's
+    block again (an echo — a take, not a merge), the reopen refuses it by
+    name, nothing lands, and the step escalates on the suite exactly as it
+    did before this rung existed. Nothing is promoted."""
+    from capybase.candidate_ref import run_candidate_rebase, promote_candidate
+    from capybase.resolution_engine import ResolutionEngine
+
+    cfg = _cfg()
+    repo = _repo_empty_side(tmp_path)
+    client = _WeaveClient(cur=CUR_GUARD, weave=CUR_GUARD)
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(
+            cfg.model, client=client))
+    assert not report.would_succeed
+    events = _report_events(report)
+    assert not [e for e in events if e["event_type"] == REOPENED]
+    declines = [(e["payload"]["candidate"], e["payload"]["stage"], e["payload"]["reason"])
+                for e in events if e["event_type"] == DECLINED]
+    assert declines == [("other_side", "gate", "the gate still fails"),
+                        ("model_weave", "prompt", "arm_echo")], declines
+    assert not promote_candidate(repo, approve=True).promoted
+
+
 def test_the_run_loop_weaves_when_neither_side_passes(tmp_path):
     from capybase.candidate_ref import run_candidate_rebase
     from capybase.resolution_engine import ResolutionEngine
@@ -821,6 +942,172 @@ def test_takeover_reopen_unsupersedes_equal_armed_sibling_marker_unit(tmp_path):
     assert sup_a.superseded is False
     assert sup_b.superseded is False
     assert sup_b.accepted is not None and sup_b.accepted.resolved_text == "SAME = 1\n"
+
+
+# ---------------------------------------------------------------------------
+# the empty-side rule's units: a side was taken, one arm is blank
+# (php-history-0120: the replayed side deleted a block the current side had
+# fixed; the suite failed on the fix, and the reopen saw no side-taken unit)
+# ---------------------------------------------------------------------------
+
+#: the current side's block, which the replayed side deleted
+FIX = "def a():\n    if b:\n        return None\n    return 1\n"
+#: the conflict still runs from its ``<<<<<<<`` to its ``>>>>>>>``; the
+#: blank arm simply contributes no lines between the markers
+ORIG_DELETED = "x = 0\n<<<<<<< A\n" + FIX + "=======\n>>>>>>> B\ny = 0\n"
+SPAN_DELETED = (1, 7)
+
+
+def _empty_side_unit(*, cur: str = FIX, rep: str = "", winner: str,
+                     original: str = ORIG_DELETED, span=SPAN_DELETED,
+                     provenance: str = EMPTY_SIDE_PROVENANCE) -> ConflictUnit:
+    u = _unit(cur=cur, rep=rep, span=span, original=original)
+    return u, UnitOutcome(unit=u, accepted=CandidateResolution(
+        candidate_id=f"{u.unit_id}:empty_side", unit_id=u.unit_id,
+        model_name="empty_side", prompt_version="empty_side.v1",
+        resolved_text=winner, provenance=provenance))
+
+
+def test_an_empty_side_winner_is_a_take_even_though_one_arm_is_blank():
+    """The rule keeps one arm, so a side was taken. ``side`` is the side
+    whose content stands: the survivor's, or — when the deletion won — the
+    blank arm's (nothing of the other arm survives)."""
+    # the survivor kept: the blank (replayed) side's deletion is what was lost
+    _u, ou = _empty_side_unit(winner=FIX)
+    assert taken_side(_u, FIX) is None            # the ordinary predicate is blind to it
+    (got,) = empty_side_taken_units([ou])
+    assert got[0] is ou and got[3] == "current"
+
+    # the deletion kept: the other arm's content is what was lost
+    _u2, ou2 = _empty_side_unit(winner="")
+    (got2,) = empty_side_taken_units([ou2])
+    assert got2[3] == "replayed"
+
+    # mirrored: current is the blank arm
+    _u3, ou3 = _empty_side_unit(cur="", rep=REP, winner=REP,
+                                original="x = 0\n<<<<<<< A\n=======\n" + REP + ">>>>>>> B\ny = 0\n")
+    (got3,) = empty_side_taken_units([ou3])
+    assert got3[3] == "replayed"
+
+
+def test_only_the_empty_side_rules_own_units_are_offered():
+    """Keyed on the recorded provenance, never on the text's shape: a unit
+    that resolved to empty by any other route, or whose text is neither
+    arm, is not a take this rung may reopen."""
+    # an LLM candidate that happens to equal the survivor: not the rule's
+    _u, ou = _empty_side_unit(winner=FIX, provenance="plain_llm")
+    assert empty_side_taken_units([ou]) == []
+    # the rule's provenance but the text is a weave, not an arm: not a take
+    _u2, ou2 = _empty_side_unit(winner="def a():\n    return 7\n")
+    assert empty_side_taken_units([ou2]) == []
+    # the rule's provenance but both arms non-blank: outside the rule's
+    # precondition, and the ordinary predicate already owns it
+    _u3, ou3 = _empty_side_unit(rep=REP, winner=FIX,
+                                original="x = 0\n<<<<<<< A\n" + FIX + "=======\n" + REP + ">>>>>>> B\ny = 0\n")
+    assert empty_side_taken_units([ou3]) == []
+    # superseded units are never offered
+    _u4, ou4 = _empty_side_unit(winner=FIX)
+    ou4.superseded = True
+    assert empty_side_taken_units([ou4]) == []
+
+
+def test_a_suite_failure_on_an_empty_side_winner_offers_the_weave_and_lands(tmp_path):
+    """php-history-0120's shape. The flip (the deletion, verbatim) fails the
+    build; the weave keeps the deletion's intent AND the fix, and lands
+    through the same gate."""
+    u, ou = _empty_side_unit(winner=FIX)
+    weave = "def a():\n    return 1\n"
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[True],
+                     on_disk=_spliced(FIX),
+                     engine=_Engine(reply=f"```python\n{weave}```"))
+    orch._stall_stage_sides = lambda _p: {
+        "current": "x = 0\n" + FIX + "y = 0\n", "replayed": "x = 0\ny = 0\n"}
+
+    assert try_reopen_side_taken(orch, _result(ou)) is True
+    assert ou.accepted.provenance == "model_side_take_reopen"
+    assert ou.accepted.resolved_text.rstrip("\n") == weave.rstrip("\n")
+    assert (tmp_path / PATH).read_text() == _spliced(weave)
+    ev, = _events(orch, REOPENED)
+    assert ev["candidate"] == "model_weave"
+    # the flip was offered first, and its failure reached the weave prompt
+    flips = [e for e in _events(orch, DECLINED) if e["candidate"] == "other_side"]
+    assert flips and flips[0]["stage"] == "verify"
+    # the weave was told which arm deleted the region
+    assert "REPLAYED is EMPTY" in orch.resolution_engine.asks[0][0]
+
+
+def test_an_empty_side_weave_decline_restores_the_bytes_and_the_take(tmp_path):
+    """The same contract as every other decline: the pre-rung bytes and the
+    unit's accepted candidate come back."""
+    u, ou = _empty_side_unit(winner=FIX)
+    before = ou.accepted
+    on_disk = _spliced(FIX)
+    orch = _FakeOrch(tmp_path, verify=[False, False], gate=[True], on_disk=on_disk)
+    orch._stall_stage_sides = lambda _p: {
+        "current": "x = 0\n" + FIX + "y = 0\n", "replayed": "x = 0\ny = 0\n"}
+    # the retry echoes the survivor verbatim — a take again, refused
+    orch.resolution_engine = _Engine(reply=f"```python\n{FIX}```")
+
+    assert try_reopen_side_taken(orch, _result(ou)) is False
+    assert ou.accepted is before and ou.superseded is False
+    assert (tmp_path / PATH).read_text() == on_disk
+
+
+def test_the_empty_side_prompt_says_which_arm_deleted_the_region():
+    u, _ou = _empty_side_unit(winner=FIX)
+    p = weave_prompt("lib.py", "python", [(u, "current")], [None], [])
+    assert "REPLAYED is EMPTY" in p and "that side deleted this region" in p
+    # the ordinary prompt carries no such note
+    assert "is EMPTY" not in weave_prompt("lib.py", "python", [(_unit(), "current")], [None], [])
+
+
+def test_parse_weave_judges_only_the_non_blank_arms():
+    """A blank arm can share no line with any fence; asking would refuse
+    every sound weave. The blank arm is judged by the empty-fence and
+    arm-echo refusals instead."""
+    ue, _a = _empty_side_unit(winner=FIX)
+    # one empty-side region alone: a weave sharing no line with the blank arm
+    # is sound (and this one shares no whole line with the survivor's content
+    # either — the gate judges that, as for any one-region weave)
+    assert parse_weave("```python\ndef a():\n    return 1\n```", [(ue, "current")])[0] is not None
+    # an empty fence for the empty-side region is still refused, and so is
+    # an echo of the survivor
+    assert parse_weave("```python\n```", [(ue, "current")]) == (None, "empty_region")
+    assert parse_weave(f"```python\n{FIX}```", [(ue, "current")]) == (None, "arm_echo")
+
+
+def test_an_empty_side_region_never_decides_a_multi_region_reply():
+    """With an ordinary region beside it, the reply's fate is the ordinary
+    region's alone: whatever an ordinary pair does with the same second
+    fence, the empty-side + ordinary pair does too. The blank arm adds no
+    refusal and removes none."""
+    ue, _a = _empty_side_unit(winner=FIX)
+    uo = _unit()
+    u2 = _unit(unit_id="lib.py:1:1")
+    first = "def a():\n    return 5\n"
+    for second in ("def a():\n    return 1\n    z = 9\n",      # a line of CUR only
+                   "def a():\n    return 1\n    return 2\n",  # a line of each arm
+                   "def a():\n    q = 3\n",                   # neither arm's content
+                   REP,                                          # an echo
+                   ""):                                          # empty
+        reply = f"```python\n{first}```\n```python\n{second}```"
+        ordinary = parse_weave(reply, [(uo, "current"), (u2, "current")])
+        mixed = parse_weave(reply, [(ue, "current"), (uo, "current")])
+        assert mixed == ordinary, (second, ordinary, mixed)
+
+
+def test_ordinary_units_are_unaffected_by_the_blank_arm_rule():
+    """The control, pinned on its own: with both arms non-blank the
+    multi-region check refuses a fence that keeps neither arm's distinct
+    content, and passes one that keeps a line of each."""
+    u1, u2 = _unit(), _unit(unit_id="lib.py:1:1")
+    first = "def a():\n    return 5\n"
+    def _pair(second):
+        return parse_weave(f"```python\n{first}```\n```python\n{second}```",
+                           [(u1, "current"), (u2, "current")])
+    assert _pair(REP) == (None, "arm_echo")
+    assert _pair("") == (None, "empty_region")
+    assert _pair("def a():\n    return 1\n    return 2\n")[0] is not None
 
 
 def _show(repo: Path, spec: str) -> str:

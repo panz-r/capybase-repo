@@ -23,6 +23,17 @@ the pre-rung worktree bytes and the units' accepted candidates, and
 journals ``side_take_reopen_declined`` with its reason. Latched once per
 step. Nothing here vets its own candidate beyond the splice checks every
 resolution passes through the whole-file gauntlet; the gate decides.
+
+The empty-side rule's units are side-taken too. When exactly one arm of a
+block is blank, that rule keeps one option of ``{"", the other arm}``, so a
+side was taken either way — the blank arm's deletion, or the survivor's
+content — and a suite failure on that take had nowhere to go here (php-
+history-0120: the replayed side deleted a block the current side had
+fixed; the causal plans only edited test files and were refused). Those
+units are recognised by the provenance the rule records
+(:data:`EMPTY_SIDE_PROVENANCE`), never by the text's shape, and they take
+both candidates like any others: the flip is the rule's OTHER option, and
+the weave is told which arm is the deletion.
 """
 from __future__ import annotations
 
@@ -59,6 +70,56 @@ def taken_side(unit, text) -> str | None:
 
 def other_side(side: str) -> str:
     return "replayed" if side == "current" else "current"
+
+
+#: The provenance the empty-side rule mints when it takes a side
+#: (``empty_side._accept_empty_side_winner``): the session's own record
+#: that a side was taken, as against a shape read off the text.
+EMPTY_SIDE_PROVENANCE = "deterministic_empty_side"
+
+
+def empty_side_taken_units(outcomes) -> list[tuple]:
+    """``(outcome, unit, candidate, side)`` for every active marker unit the
+    empty-side rule resolved by keeping one arm.
+
+    The rule's own precondition is that exactly one arm is blank, and its
+    winner is either the surviving arm verbatim or the empty string. Either
+    way ONE SIDE WAS TAKEN: the blank arm's deletion, or the survivor's
+    content. ``taken_side`` cannot see this — it requires both arms
+    non-blank, rightly, so that no unit which merely resolved to empty is
+    read as a take — so these units never reached the reopen, and a suite
+    failure on one had nowhere to go (php-history-0120: the replayed side
+    deleted a block the current side had fixed).
+
+    Keyed on the candidate's recorded provenance, never on the text's
+    shape: a unit that resolved to empty by any other route is not offered.
+    ``side`` is the side whose content stands: the surviving arm's side
+    when the winner is that arm, the blank arm's side when the winner is
+    empty (nothing of the other arm survives, so the deletion is the take).
+    """
+    out = []
+    for ou in outcomes or ():
+        if getattr(ou, "superseded", False):
+            continue
+        unit = getattr(ou, "unit", None)
+        cand = getattr(ou, "accepted", None)
+        if unit is None or cand is None or unit.marker_span is None:
+            continue
+        if getattr(cand, "provenance", None) != EMPTY_SIDE_PROVENANCE:
+            continue
+        cur_arm = side_text(unit, "current").strip()
+        rep_arm = side_text(unit, "replayed").strip()
+        if bool(cur_arm) == bool(rep_arm):
+            continue  # the rule's precondition: exactly one arm blank
+        got = (cand.resolved_text or "").strip()
+        if not got:
+            # the deletion won: the blank arm is the side that was taken
+            out.append((ou, unit, cand, "current" if not cur_arm else "replayed"))
+        elif got == cur_arm:
+            out.append((ou, unit, cand, "current"))
+        elif got == rep_arm:
+            out.append((ou, unit, cand, "replayed"))
+    return out
 
 
 def side_text(unit, side: str) -> str:
@@ -245,9 +306,27 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
                     f"depth {d_cur:+d}.")
         except Exception:  # noqa: BLE001 — depth note is advisory
             depth_note = ""
+        # An empty-side unit's blank arm is not "content that happened to be
+        # empty": that side DELETED the region. Rendered as a bare fence it
+        # reads as a formatting slip, and the first merge's mistake was
+        # exactly to take the deletion (or the survivor) as the whole
+        # answer. Say what the arm is, so the weave knows what it is
+        # weighing. Ordinary units, both arms non-blank, are unchanged.
+        cur_blank = not cur_a.strip()
+        rep_blank = not rep_a.strip()
+        empty_note = ""
+        if cur_blank or rep_blank:
+            which = "CURRENT (upstream)" if cur_blank else "REPLAYED"
+            kept = "REPLAYED" if cur_blank else "CURRENT (upstream)"
+            empty_note = (
+                f"\nNote for this region: {which} is EMPTY — that side "
+                f"deleted this region — and the first merge kept {kept}. "
+                "Weigh the deletion against the other side's content: keep "
+                "the other side's lines only if they are work the deletion "
+                "did not mean to remove, and keep the deletion otherwise.")
         parts.append(
             f"\n--- REGION {i} ({unit.unit_id}) --- first taken verbatim "
-            f"from {side.upper()}\n{before_sec}{base_sec}"
+            f"from {side.upper()}\n{empty_note}{before_sec}{base_sec}"
             f"CURRENT (upstream):\n```{lang}\n{cur_a}\n```\n"
             f"REPLAYED (the commit being applied):\n```{lang}\n{rep_a}\n```"
             f"{after_sec}{depth_note}")
@@ -280,10 +359,19 @@ def parse_weave(raw: str, taken: list) -> tuple[list | None, str | None]:
         # nothing to be swapped with, and a sound weave of a one-line
         # block (``return 3`` of ``return 1`` / ``return 2``) shares no
         # whole line with either arm — the gate judges that one.
+        #
+        # An empty-side unit has one BLANK arm: no fence can share a line
+        # with it, so asking would reject every sound weave (the deletion
+        # is honored by what the fence leaves OUT, not by a line it keeps).
+        # The blank arm is already judged above — an empty fence and an
+        # echo of the survivor are both refused — so only the non-blank
+        # arms are asked.
         if len(taken) > 1:
             lines = _line_set(text)
-            if not (lines & _line_set(side_text(unit, "current"))
-                    and lines & _line_set(side_text(unit, "replayed"))):
+            arms = [_line_set(side_text(unit, s))
+                    for s in ("current", "replayed")]
+            arms = [a for a in arms if a]
+            if not arms or not all(lines & a for a in arms):
                 return None, "region_mismatch"
         out.append(text)
     return out, None
@@ -308,6 +396,7 @@ def try_reopen_side_taken(orch, result) -> bool:
     latch.add(orch.step)
     outcomes = getattr(result, "outcomes", None)
     taken = side_taken_units(outcomes)
+    taken += empty_side_taken_units(outcomes)
     already_paths = {unit.path for _ou, unit, _c, _s in taken}
     takeover_entries, takeover_by_path = takeover_side_taken_units(
         orch, outcomes, already_paths)
