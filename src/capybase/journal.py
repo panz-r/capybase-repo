@@ -179,13 +179,27 @@ class Journal:
         # writes. The tmp is cleaned in finally (ENOSPC must not litter
         # a rival's next write).
         try:
+            if isinstance(data, bytes):
+                payload = data
+            else:
+                try:
+                    # RR58-22: str data encodes surrogateescape — the
+                    # RR57-29 carriers reach the forensic artifacts and a
+                    # strict encode loses the artifact (the contained
+                    # sibling the report named).
+                    payload = data.encode("utf-8", "surrogateescape")
+                except UnicodeEncodeError:
+                    # A lone surrogate outside the carrier class is no byte
+                    # of any file: a broken \ud83d escape in a model reply,
+                    # minted by json. surrogateescape has no byte for it
+                    # and raised, and the artifact was lost on the very
+                    # failure it exists to record, while the hash seats
+                    # beside this write take the same text. It becomes its
+                    # escape, as in every event: the artifact stays valid
+                    # UTF-8.
+                    payload = _demote_carriers(data).encode("utf-8")
             with open(tmp, "wb") as fh:
-                # RR58-22: str data encodes surrogateescape — the
-                # RR57-29 carriers reach the forensic artifacts and a
-                # strict encode loses the artifact (the contained
-                # sibling the report named).
-                fh.write(data if isinstance(data, bytes)
-                         else data.encode("utf-8", "surrogateescape"))
+                fh.write(payload)
                 fh.flush()
                 _os.fsync(fh.fileno())
             _os.replace(tmp, target)

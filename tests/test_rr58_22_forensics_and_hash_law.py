@@ -51,3 +51,30 @@ def test_rr58_22_surrogatepass_hash_law_deterministic_and_injective():
         mojibake.encode("utf-8", "surrogatepass")).hexdigest()[:16]
     assert h1 == h2          # deterministic
     assert h1 != h3          # never the mojibake twin
+
+
+def test_an_artifact_takes_a_lone_surrogate_outside_the_carrier_class(tmp_path):
+    """A broken \\ud83d escape in a model reply comes back from json as a
+    lone surrogate that no file byte stands behind. The hash seats took
+    it; the write encoded surrogateescape, which has a byte only for the
+    carrier class, and raised: the artifact was lost on the very failure
+    it exists to record. It is written now, as valid UTF-8, with the
+    surrogate in its visible escape."""
+    j = _journal(tmp_path)
+    j.paths = NS(snapshots=tmp_path / "snapshots",
+                 comment_artifacts=tmp_path / "comment_artifacts",
+                 prompts=tmp_path / "prompts")
+    key, art = j.store_comment_artifact("frozen_code", "bad \ud83d text")
+    assert len(key) == 16
+    assert art.read_bytes() == b"bad \\ud83d text"
+    prompt = j.store_prompt("unit", 0, "reply \ud83d here")
+    assert prompt.read_bytes() == b"reply \\ud83d here"
+
+
+def test_an_artifact_keeps_the_carrier_bytes_round_trip(tmp_path):
+    """The escape is the exception's fallback only: a carrier, a byte of
+    a real file, is still written as that byte."""
+    j = _journal(tmp_path)
+    carrier = b"caf\xe9 tail\n".decode("utf-8", "surrogateescape")
+    art = j.write_artifact(tmp_path, "c.txt", carrier)
+    assert art.read_bytes() == b"caf\xe9 tail\n"
