@@ -6813,6 +6813,10 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess | None:
                 text=True,
                 stdin=subprocess.DEVNULL,
                 timeout=_CARGO_HARD_CEILING_S,
+                # a path or a source line python echoes raw need not be
+                # UTF-8: a strict decode raised out of the probe, past
+                # the one outcome it maps to undecidable
+                errors="replace",
             )
         except subprocess.TimeoutExpired:
             return None
@@ -7526,6 +7530,10 @@ def _rustc_metadata_compile(
             # RR40-18: stdin isolated
             stdin=subprocess.DEVNULL,
             timeout=_CARGO_HARD_CEILING_S,
+            # rustc echoes a source line raw: the same law as the gcc
+            # probe's — a byte that is not UTF-8 must not raise out of
+            # the probe and take the compiler's answer with it
+            errors="replace",
         )
         err_lines = (proc.stderr or "").strip().splitlines()
         return (proc.returncode == 0, err_lines)
