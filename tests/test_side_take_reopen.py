@@ -408,7 +408,10 @@ def test_the_flips_verify_failure_alone_leaves_the_take(tmp_path):
     assert (tmp_path / PATH).read_text() == _spliced(REP)
     reasons = [(e["candidate"], e["stage"], e["reason"])
                for e in _events(orch, DECLINED)]
+    # the engine repeats itself, so the retry repeats the first weave: that
+    # end of the retry has its own line
     assert reasons == [("other_side", "verify", "build failed"),
+                       ("model_weave_retry", "parse", "same_reply"),
                        ("model_weave", "verify", "build failed")]
 
 
@@ -955,6 +958,66 @@ def test_a_failed_weave_call_still_leaves_what_was_asked(tmp_path):
     (kind, unit, attempt, text), = stored
     assert (kind, unit, attempt) == ("prompt", "lib.py:1:0", 0)
     assert CUR in text and REP in text
+
+
+def test_a_retry_that_comes_to_nothing_is_journaled_at_its_end(tmp_path):
+    """The final decline says only that the weave was not retried. Each way
+    the retry can end without a candidate gets a line of its own: on
+    sea-orm-history-0019 a 24-second ask left none, and nothing told whether
+    the call raised, or the reply was empty or cut off."""
+    first = "```python\ndef a():\n    return 3\n```"
+    cur_arm = f"```python\n{CUR}```"
+
+    class _Seq(_Engine):
+        def __init__(self, replies, raise_at=None):
+            super().__init__()
+            self.replies, self.raise_at = list(replies), raise_at
+
+        def raw_complete(self, prompt, *, json_mode=False, max_tokens=None):
+            self.asks.append((prompt, max_tokens))
+            if len(self.asks) == self.raise_at:
+                raise RuntimeError("endpoint down")
+            text, finish = self.replies.pop(0)
+            return LLMResponse(text=text, finish_reason=finish)
+
+    def run(engine):
+        # the flip passes verification and fails the gate; the first weave
+        # parses and fails verification; then the retry
+        orch = _FakeOrch(tmp_path, verify=[True, False, False], gate=[False, True],
+                         engine=engine)
+        res = _result(_take(_unit(), CUR, "current"))
+        assert try_reopen_side_taken(orch, res) is False
+        return _events(orch, DECLINED)
+
+    def ends(events):
+        return [(e["candidate"], e["stage"], e["reason"]) for e in events]
+
+    flip = ("other_side", "gate", "the gate still fails")
+    end = ("model_weave", "verify", "build failed")
+    cut = "```python\ndef a():\n    return 3"
+    for second, finish, expected in (
+            ("", "length", ("model_weave_retry", "reply", "empty_reply")),
+            (cut, "length", ("model_weave_retry", "reply", "truncated_reply")),
+            (cur_arm, "stop", ("model_weave_retry", "parse", "arm_echo")),
+            (first, "stop", ("model_weave_retry", "parse", "same_reply"))):
+        events = run(_Seq([(first, "stop"), (second, finish)]))
+        assert ends(events) == [flip, expected, end], (second, ends(events))
+    events = run(_Seq([(first, "stop")], raise_at=2))
+    assert ends(events) == [
+        flip, ("model_weave_retry", "call", "model_call_failed"), end]
+    failed = [e for e in events if e["candidate"] == "model_weave_retry"]
+    assert "RuntimeError" in failed[0]["error"]
+    # a first weave so long that the retry's prompt does not fit the window
+    padded = "```python\ndef a():\n    return 3\n# " + "x" * 60000 + "\n```"
+    events = run(_Seq([(padded, "stop"), (first, "stop")]))
+    assert ends(events) == [
+        flip, ("model_weave_retry", "prompt", "prompt_over_window"), end]
+    # the reply's own end is in its line
+    events = run(_Seq([(first, "stop"), ("", "length")]))
+    spent = [e for e in events if e["candidate"] == "model_weave_retry"]
+    assert spent[0]["finish_reason"] == "length"
+    final = [e for e in events if e["candidate"] == "model_weave"]
+    assert final[0]["retried"] is False
 
 
 def test_model_weave_verify_decline_journals_reply_head_and_evidence_flags(tmp_path):

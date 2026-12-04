@@ -659,18 +659,27 @@ def _reopen_path(orch, result, path, taken, failing,
         f"identifier) and output ONLY the corrected {len(taken_arms)} fenced "
         f"```{language or ''} block(s).")
     retry_tok = estimate_tokens(retry_prompt)
-    if retry_tok + out_tok <= window - 256:
+    if retry_tok + out_tok > window - 256:
+        _decline("model_weave_retry", "prompt", "prompt_over_window",
+                 prompt_tokens=retry_tok, window=window)
+    else:
         _keep_round(1, asked=retry_prompt)
+        call_failed = ""
         try:
             resp2 = engine.raw_complete(
                 retry_prompt, json_mode=False,
                 max_tokens=max(256, min(window - retry_tok, max(out_tok, model_max))))
             finish2 = str(getattr(resp2, "finish_reason", "") or "").lower()
             raw2 = resp2.text if hasattr(resp2, "text") else str(resp2)
-        except Exception:  # noqa: BLE001 — fall through to decline with attempt 1
+        # a failed call falls through to the decline with attempt 1
+        except Exception as exc:  # noqa: BLE001
             finish2, raw2 = "", ""
+            call_failed = f"{type(exc).__name__}: {exc}"[:120]
+            _decline("model_weave_retry", "call", "model_call_failed",
+                     error=call_failed)
         if raw2:
             _keep_round(1, reply=raw2)
+        blocks2 = None
         if raw2 and finish2 not in _TRUNCATED:
             blocks2, _why2 = parse_weave(raw2, taken_arms, reference=original)
             if blocks2 is not None and blocks2 != blocks:
@@ -690,6 +699,21 @@ def _reopen_path(orch, result, path, taken, failing,
                     _restore()
                     return False
                 val, raw = val2, raw2
+        # A retry that came to nothing is journaled at its own end. The final
+        # decline below says only that the weave was not retried; on
+        # sea-orm-history-0019 a 24-second ask left no line saying whether the
+        # call raised, or the reply was empty or cut off.
+        if not call_failed and not retried:
+            if not raw2.strip():
+                _decline("model_weave_retry", "reply", "empty_reply",
+                         finish_reason=finish2)
+            elif finish2 in _TRUNCATED:
+                _decline("model_weave_retry", "reply", "truncated_reply",
+                         finish_reason=finish2)
+            elif blocks2 is None:
+                _decline("model_weave_retry", "parse", _why2)
+            else:
+                _decline("model_weave_retry", "parse", "same_reply")
 
     _decline("model_weave", "verify",
              str((getattr(val, "hard_failures", None) or [""])[0])[:160]
