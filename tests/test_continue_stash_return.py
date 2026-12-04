@@ -363,3 +363,63 @@ def test_an_unstaged_deletion_is_reapplied_and_stash_dropped(tmp_path):
     assert ev["skipped"] == 0
     assert ev["stash_dropped"] is True
     assert _git(repo, "stash", "list").stdout == ""
+
+
+def test_the_stash_entry_is_named_once_it_exists(tmp_path):
+    """The stash event goes out before the push moves the stash's tip, so
+    it cannot name the entry. A session that dies between the stash and
+    its return leaves the user's unstaged work in exactly that entry. The
+    entry is journaled as soon as it exists: the stash's tip, and how
+    many files went into it."""
+    repo = _stopped_on_a_conflict(tmp_path)
+    orch = _orchestrator(repo)
+    _stage_resolution(orch)
+    (repo / "include" / "gen.h").write_text("int a;\n#include <stddef.h>\n")
+    aside = orch._stash_dirty_for_continue(
+        ["include/gen.h"], orch._shadow_emit, "continue_stash")
+    (event,) = _events(orch, "continue_stash_entry")
+    tip = _git(repo, "rev-parse", "refs/stash").stdout.strip()
+    assert event == {"entry": aside.entry, "of": 1}
+    assert event["entry"] == tip
+
+
+def test_no_entry_no_entry_event(tmp_path):
+    """A push with nothing to save makes no entry, so none is named."""
+    repo = _stopped_on_a_conflict(tmp_path)
+    orch = _orchestrator(repo)
+    _stage_resolution(orch)
+    aside = orch._stash_dirty_for_continue(
+        ["include/gen.h"], orch._shadow_emit, "continue_stash")
+    assert aside is None
+    assert _events(orch, "continue_stash_entry") == []
+
+
+def test_both_stash_sites_give_the_stash_back_on_an_error_too():
+    """WIRING: at each site the continue sits inside a try whose finally
+    returns the stash. Before, the return came only on the clean path: a
+    raising probe, a continue that raised or an interrupt inside it left
+    the user's unstaged work inside a stash entry, unmentioned."""
+    import ast
+    import textwrap
+    for name in ("_run_inner", "_plan_rescue_attempt"):
+        src = textwrap.dedent(inspect.getsource(getattr(Orchestrator, name)))
+        tree = ast.parse(src)
+
+        def calls(attr):
+            return [n for n in ast.walk(tree)
+                    if isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == attr]
+
+        (stash,) = calls("_stash_dirty_for_continue")
+        (cont,) = calls("continue_rebase_seeded")
+        holders = [t for t in ast.walk(tree) if isinstance(t, ast.Try)
+                   and t.lineno <= cont.lineno <= t.end_lineno]
+        assert holders, f"{name}: the continue is not inside a try"
+        guard = max(holders, key=lambda t: t.lineno)      # the innermost
+        assert guard.finalbody, f"{name}: no finally returns the stash"
+        returns = ast.unparse(
+            ast.Module(body=guard.finalbody, type_ignores=[]))
+        assert "self._return_after_continue(_aside" in returns, name
+        # the stash is this try's: taken before the try opens
+        assert stash.lineno < guard.lineno, name

@@ -81,6 +81,11 @@ def stash_dirty_for_continue(
     after = git.newest_stash()
     if not after or after == before:
         return None
+    # The entry, named once it exists: the event above went out before
+    # the stash's tip moved. A session that dies between this stash and
+    # its return leaves the work in exactly this entry, and a reader has
+    # to be able to find it.
+    emit(f"{event}_entry", {"entry": after, "of": len(dirty)}, step)
     return ContinueStash(files=tuple(dirty), kept=kept,
                          left={rel: held(root / rel) for rel in kept},
                          entry=after)

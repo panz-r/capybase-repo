@@ -6578,10 +6578,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _aside = self._stash_dirty_for_continue(
                 _dirty, self._shadow_emit, "plan_rescue_stash",
                 {"commit": stopped})
-        cont, _ = self.git.continue_rebase_seeded(
-            "capybase: rebase continuation (seeded)")
-        self._return_after_continue(_aside, self._shadow_emit,
-                                    "plan_rescue_unstash")
+        # Bracketed as the run loop brackets its own: a continue that
+        # raises, or an interrupt inside it, still gives the stash back.
+        try:
+            cont, _ = self.git.continue_rebase_seeded(
+                "capybase: rebase continuation (seeded)")
+        finally:
+            self._return_after_continue(_aside, self._shadow_emit,
+                                        "plan_rescue_unstash")
         state_counts: dict[str, int] = {}
         for s in plan.obligation_states.values():
             state_counts[s.value] = state_counts.get(s.value, 0) + 1
@@ -11040,32 +11044,38 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             if _dirty:
                 _aside = self._stash_dirty_for_continue(
                     _dirty, self._shadow_emit, "continue_stash")
-            # s27-51 forensics: bracket the staging→continue interval with
-            # the index's unmerged state — if staging was effective this is
-            # empty; its reappearance AFTER the continue identifies a merge
-            # re-run overwriting the staged resolution (the cython-0020
-            # continue-loop class).
+            # What the stash took away goes back whatever happens next: a
+            # raising probe, a continue that raises, an interrupt during a
+            # slow one. Between the stash and that return the user's
+            # unstaged work exists only inside a stash entry, and an error
+            # there used to leave it in one, unmentioned.
             try:
-                _pre_cont_unmerged = self.git.unmerged_paths()
-            except Exception:  # noqa: BLE001 — diagnostic only
-                _pre_cont_unmerged = []
-            if _pre_cont_unmerged:
-                self.journal.emit(
-                    "continue_pre_unmerged",
-                    {"paths": _pre_cont_unmerged[:10]},
-                    step_index=self.step,
-                )
-            # TRIAL-R88 (prusaslicer-0389): continue_rebase_seeded —
-            # on the empty-MESSAGE failure (staged resolution + absent
-            # message file) the git layer seeds a synthetic message
-            # and retries; --skip is never taken (the staged changes
-            # ARE the resolution).
-            cont, _msg_seeded = self.git.continue_rebase_seeded(
-                "capybase: rebase continuation (seeded)")
-            # what the stash took away is back before anything else reads
-            # the tree
-            self._return_after_continue(_aside, self._shadow_emit,
-                                        "continue_unstash")
+                # s27-51 forensics: bracket the staging→continue interval
+                # with the index's unmerged state — if staging was effective
+                # this is empty; its reappearance AFTER the continue
+                # identifies a merge re-run overwriting the staged
+                # resolution (the cython-0020 continue-loop class).
+                try:
+                    _pre_cont_unmerged = self.git.unmerged_paths()
+                except Exception:  # noqa: BLE001 — diagnostic only
+                    _pre_cont_unmerged = []
+                if _pre_cont_unmerged:
+                    self.journal.emit(
+                        "continue_pre_unmerged",
+                        {"paths": _pre_cont_unmerged[:10]},
+                        step_index=self.step,
+                    )
+                # TRIAL-R88 (prusaslicer-0389): continue_rebase_seeded —
+                # on the empty-MESSAGE failure (staged resolution + absent
+                # message file) the git layer seeds a synthetic message
+                # and retries; --skip is never taken (the staged changes
+                # ARE the resolution).
+                cont, _msg_seeded = self.git.continue_rebase_seeded(
+                    "capybase: rebase continuation (seeded)")
+            finally:
+                # back before anything else reads the tree
+                self._return_after_continue(_aside, self._shadow_emit,
+                                            "continue_unstash")
             if _msg_seeded:
                 self.journal.emit(
                     "rebase_message_seeded",
