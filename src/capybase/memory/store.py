@@ -250,8 +250,24 @@ class ExperienceStore:
         tmp = self.path.with_name(
             f"{self.path.name}.{os.getpid()}.{_t.monotonic_ns()}.tmp"
         )
-        tmp.write_bytes(b"".join(out_lines))
-        os.replace(tmp, self.path)
+        try:
+            # atomic_io's law: the content fsync rides the replace. A
+            # namespace-atomic replace without it can graduate an
+            # unflushed page-cache state — a power loss lands an empty
+            # or garbage store under the real name.
+            with open(tmp, "wb") as fh:
+                fh.write(b"".join(out_lines))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.path)
+        finally:
+            # a failed write (ENOSPC) must not leave its partial tmp
+            # for the next run to trip on
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
         return patched
 
     def _rows(self) -> "Iterator[Experience | None]":
