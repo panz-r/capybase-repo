@@ -605,6 +605,43 @@ def test_clangs_combined_werror_tag_is_a_promotion_by_construction():
     assert is_promo(plain, "clang++ -c a.cpp") is False
 
 
+def test_a_linker_line_reaches_the_gate_as_merge_relevant():
+    """A linker line carries neither the word `error` nor a file:line:col
+    location: `/usr/bin/ld: main.o: in function 'main': undefined
+    reference to 'helper'`. Phase 2's admission dropped it, the build
+    read as a summary-only infrastructure failure and the file was
+    ACCEPTED - so a merge that removed a definition while the other side
+    kept its call shipped. Admitted, the line is unparseable by location
+    and so falls to the merge-relevant bucket: the repair loop runs, and
+    the whole-file gate, which holds the pristine sides, decides whether
+    a side defines the symbol (merge-attributable) or the tree never had
+    it (infrastructure)."""
+    from capybase.causal_validation import linker_undefined_symbols
+    from capybase.orchestrator import _classify_build_error_lines
+    from capybase.verification import _phase2_error_lines
+
+    link = ("/usr/bin/ld: main.o: in function 'main': "
+            "undefined reference to 'helper'")
+    out = link + "\ncollect2: error: ld returned 1 exit status\nmake[1]: *** [Makefile:42: prog] Error 1\n"
+    lines = _phase2_error_lines(out, "src/main.c")
+    assert link in lines
+    merge, env = _classify_build_error_lines(lines, "src/main.c", out)
+    assert merge and any("helper" in m for m in merge)
+
+    # the one wording, across the shapes a linker prints
+    assert linker_undefined_symbols("undefined reference to `helper'") == ["helper"]
+    assert linker_undefined_symbols("undefined reference to \u2018ns::Foo::bar\u2019") == ["ns::Foo::bar"]
+    assert linker_undefined_symbols("/usr/bin/ld: a.o: duplicate symbol 'x_init") == ["x_init"]
+    assert linker_undefined_symbols("unresolved symbol: zlib_version") == ["zlib_version"]
+    # not a linker diagnostic
+    assert linker_undefined_symbols("cc -c main.c") == []
+    assert linker_undefined_symbols("main.c:3:1: error: expected ';'") == []
+
+    # a pure link failure is not a summary-only failure any more: the
+    # driver line is no longer the only thing admitted
+    assert not all(ln.startswith("make") for ln in lines)
+
+
 def test_lift_session_build_records():
     mod = _load_harness()
     ev = SimpleNamespace  # journal events duck-type to these attrs

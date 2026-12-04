@@ -29,6 +29,7 @@ from capybase.adapters.parsers import (
     splice_all_resolutions,
     splice_resolution,
 )
+from capybase.causal_validation import linker_undefined_symbols
 from capybase.conflict_model import (
     CandidateResolution,
     ConflictUnit,
@@ -9165,15 +9166,24 @@ def _phase2_error_lines(build_output: str, path: str) -> list[str]:
 
     An ``error`` line rides through when it names a C-family source
     (the ``.c`` substring) OR carries a build-infra signature
-    (:func:`_is_build_infra_error_line`). When none of those appear,
-    build-driver summary and OOM-kill lines (:func:`_is_build_driver_noise_line`)
-    are admitted so the downstream classifier marks summary-only failures
-    environmental instead of falling through to a bare ``build failed``.
+    (:func:`_is_build_infra_error_line`). A LINKER line rides through too:
+    it carries neither the word nor a source (``/usr/bin/ld: main.o: in
+    function 'main': undefined reference to 'helper'``), and a merge that
+    removed a definition while the other side kept its call fails only
+    there. When none of those appear, build-driver summary and OOM-kill
+    lines (:func:`_is_build_driver_noise_line`) are admitted so the
+    downstream classifier marks summary-only failures environmental instead
+    of falling through to a bare ``build failed``.
     """
     primary: list[str] = []
     driver: list[str] = []
     for ln in (build_output or "").splitlines():
         low = ln.lower()
+        if linker_undefined_symbols(ln):
+            primary.append(ln)
+            if len(primary) >= 5:
+                break
+            continue
         if "error" not in low:
             continue
         if (".c" in low or ".h:" in low or ".hh:" in low

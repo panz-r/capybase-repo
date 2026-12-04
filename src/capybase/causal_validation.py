@@ -286,6 +286,27 @@ _LINKER_DUP_RE = re.compile(
     r"\bduplicate\s+symbol\b[:\s]+"
     r"[`'\"\u2018]?(?P<sym>[^`'\"\u2018\u2019\s]+)[`'\"\u2019]?",
     re.IGNORECASE)
+
+
+def linker_undefined_symbols(line: str) -> list[str]:
+    """The symbols a linker diagnostic reports undefined or duplicate.
+
+    THE ONE WORDING for the linker's lines, read by every seat that
+    classifies build output. A linker line carries neither the word
+    ``error`` nor a ``file:line:col`` location::
+
+        /usr/bin/ld: main.o: in function 'main': undefined reference to 'helper'
+
+    so a filter keyed on either dropped it, and a merge that removed a
+    definition while the other side kept its call failed only at link
+    time and read as infrastructure. Returns the symbols (empty when the
+    line is not a linker diagnostic), so a caller can tell a missing
+    DEFINITION the merge dropped from a dependency the tree never had."""
+    if not line:
+        return []
+    out = [m.group("sym") for m in _LINKER_UNDEF_RE.finditer(line)]
+    out += [m.group("sym") for m in _LINKER_DUP_RE.finditer(line)]
+    return out
 _PYTEST_RES_RE = re.compile(
     # RR21-18: the node may carry SPACES — pytest embeds
     # parameterized ids verbatim (test_x[case 1 - basic]), and the
