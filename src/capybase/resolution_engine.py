@@ -6254,8 +6254,11 @@ class ResolutionEngine:
             )
         needs_human = _reply_bool(data.get("needs_human", False))
         from capybase.adapters.parsers import normalize_model_nbsp
+        # getattr: every candidate passes through here, and a stand-in unit
+        # (tests build them as SimpleNamespace) carries only the fields the
+        # test names. With no reference text the fold leaves the reply alone.
         resolved_text = normalize_model_nbsp(
-            _rt_str, unit.original_worktree_text or "",
+            _rt_str, getattr(unit, "original_worktree_text", "") or "",
         )
         if "#f" in (prompt_version or ""):
             # S28-136: the factored protocol — re-expand the @An
