@@ -280,6 +280,41 @@ def test_a_failed_gate_restores_the_bytes_and_declines_with_the_replacement(tmp_
     assert _events(orch, APPLIED) == []
 
 
+def test_a_decline_removes_the_candidate_when_the_file_was_absent(tmp_path):
+    """An absent worktree file is one snapshot case: the gate's candidate
+    is written for the gate and leaves with the decline. It used to stay
+    on disk against the rung's own restore."""
+    fixed = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tce, bogus);")
+    orch = _orch(tmp_path, _Engine([fixed]), verify=[False])
+    orch.verification = NS(verify_file=lambda *a, **k: NS(
+        passed=False, hard_failures=["f.c:30: error: 'bogus' undeclared"]))
+    (tmp_path / PATH).unlink()
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None
+    assert not (tmp_path / PATH).exists()
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "verify"
+
+
+def test_an_unreadable_file_declines_the_rung_before_any_candidate(tmp_path):
+    """Only an absent file is a case the rung can restore from. Any other
+    read error declines it: a candidate would go through the gate on a
+    file nothing could put back."""
+    fixed = _reply("const struct prop *p = resolve_prop(ref->prop, ref->name,\n\t\t\tce, bogus);")
+    engine = _Engine([fixed])
+    orch = _orch(tmp_path, engine)
+    (tmp_path / PATH).unlink()
+    (tmp_path / PATH).mkdir()                    # a directory cannot be read
+    out = try_arity_repair(orch, PATH, "c", "int x;\n", [_unit()], [],
+                           BUFFER, NS(hard_failures=FAILURES), [])
+    assert out is None
+    ev, = _events(orch, DECLINED)
+    assert ev["stage"] == "error"
+    assert ev["reason"].startswith("IsADirectoryError")
+    assert (tmp_path / PATH).is_dir()
+
+
 def test_a_no_op_reply_is_never_a_landing(tmp_path):
     same = _reply("const struct prop *p = resolve_prop(ref,\n\t\t\tce, object);")
     orch = _orch(tmp_path, _Engine([same]))

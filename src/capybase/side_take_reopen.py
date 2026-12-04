@@ -473,10 +473,23 @@ def _reopen_path(orch, result, path, taken, failing,
     here = [(ou, unit, cand, side) for ou, unit, cand, side in taken
             if unit.path == path]
     target = Path(str(orch.git.repo)) / path
+
+    def _decline(candidate, stage, why, **extra):
+        _emit(orch, DECLINED, path=path, candidate=candidate, stage=stage,
+              reason=why, units=[u.unit_id for _o, u, _c, _s in here][:8],
+              **extra)
+
+    # The pre-rung bytes every decline puts back. An absent file is one
+    # case: nothing is snapshotted, and a candidate the gate wrote is
+    # removed again. Any other read error declines the rung here, since a
+    # candidate would go through the gate on a file nothing could restore.
     try:
         snapshot: bytes | None = target.read_bytes()
-    except OSError:
+    except FileNotFoundError:
         snapshot = None
+    except OSError as exc:
+        _decline(None, "snapshot", f"{type(exc).__name__}: {exc}"[:160])
+        return False
     sides: dict = {}
     pristine = None
     try:
@@ -486,14 +499,12 @@ def _reopen_path(orch, result, path, taken, failing,
         sides = {}
         pristine = None
 
-    def _decline(candidate, stage, why, **extra):
-        _emit(orch, DECLINED, path=path, candidate=candidate, stage=stage,
-              reason=why, units=[u.unit_id for _o, u, _c, _s in here][:8],
-              **extra)
-
     def _restore():
         if snapshot is not None:
             target.write_bytes(snapshot)
+        else:
+            # absent before the rung: the gate's candidate leaves with it
+            target.unlink(missing_ok=True)
 
     def _verify(spans, buffer):
         # the gauntlet builds from disk: the candidate goes on the worktree

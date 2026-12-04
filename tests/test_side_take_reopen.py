@@ -306,6 +306,39 @@ def test_a_failed_weave_restores_the_bytes_and_the_take(tmp_path):
                        ("model_weave", "gate", "the gate still fails")]
 
 
+def test_a_decline_removes_the_candidate_when_the_file_was_absent(tmp_path):
+    """An absent worktree file is one snapshot case: the gate's candidate
+    is written for the gate and leaves with the decline. It used to stay
+    on disk, with the outcomes rolled back, against the promise that
+    every decline restores the pre-rung bytes."""
+    u = _unit()
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    orch = _FakeOrch(tmp_path, verify=[False, False], engine=engine)
+    (tmp_path / PATH).unlink()
+    res = _result(_take(u, CUR, "current"))
+    assert try_reopen_side_taken(orch, res) is False
+    assert not (tmp_path / PATH).exists()
+    assert res.outcomes[0].accepted is not None   # the take stands
+
+
+def test_an_unreadable_file_declines_the_rung_before_any_candidate(tmp_path):
+    """Only an absent file is a case the rung can restore from. Any other
+    read error declines it at once: a candidate would go through the
+    gate on a file nothing could put back."""
+    u = _unit()
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[True])
+    (tmp_path / PATH).unlink()
+    (tmp_path / PATH).mkdir()                    # a directory cannot be read
+    assert try_reopen_side_taken(
+        orch, _result(_take(u, CUR, "current"))) is False
+    reasons = [(e["candidate"], e["stage"], e["reason"])
+               for e in _events(orch, DECLINED)]
+    assert len(reasons) == 1
+    assert reasons[0][:2] == (None, "snapshot")
+    assert reasons[0][2].startswith("IsADirectoryError")
+    assert (tmp_path / PATH).is_dir()
+
+
 def test_the_flips_verify_failure_alone_leaves_the_take(tmp_path):
     u = _unit()
     engine = _Engine(reply="```python\ndef a():\n    return 3\n```")

@@ -400,9 +400,14 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
             _decline("splice", "no_op_replacement")
             return None
         target = Path(str(orch.git.repo)) / path
+        # The pre-rung bytes the finally below puts back. An absent file is
+        # one case: nothing is snapshotted and the gate's candidate is
+        # removed again. Any other read error raises, to the rung's own
+        # decline: nothing could be restored after a candidate went
+        # through the gate.
         try:
             snapshot: bytes | None = target.read_bytes()
-        except OSError:
+        except FileNotFoundError:
             snapshot = None
 
         def _verify_buf(buf: str):
@@ -479,6 +484,9 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
         finally:
             if snapshot is not None:
                 target.write_bytes(snapshot)
+            else:
+                # absent before the rung: the gate's candidate leaves with it
+                target.unlink(missing_ok=True)
         validated = getattr(check, "resolved_text", None)
         final_merged = (
             validated if isinstance(validated, str) and validated else merged
