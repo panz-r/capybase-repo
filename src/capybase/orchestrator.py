@@ -32498,7 +32498,15 @@ attach_brief_advisory(prompt, _brief, _window)
         Paths missing either stage (delete/delete, rename classes) are
         skipped — the invariant needs both sides present. Returns None
         when nothing is capturable (fail-open; the check is advisory).
+
+        The conflict-path channel is cleared FIRST. It is the one value
+        here every later reader of "this step's paths" consults, and a
+        failed ``unmerged_paths()`` (it raises through the raw runner on
+        a timeout) used to leave the previous step's list in place: the
+        step then ran on another step's paths. A failed capture now
+        reads as no paths, which is what was captured.
         """
+        self._step_conflict_paths = []
         try:
             paths = self.git.unmerged_paths()
         except Exception:  # noqa: BLE001 — advisory capture

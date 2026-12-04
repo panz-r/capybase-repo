@@ -676,3 +676,48 @@ def test_rr5_28_single_sided_conflicts_reach_the_path_channel():
     assert list(cap) == ["src/both.c"]          # blobs: both-sides only
     assert orch._step_conflict_paths == [
         "src/both.c", "src/deleted.c"]          # paths: every unmerged
+
+
+def test_a_failed_step_start_capture_leaves_no_prior_step_paths():
+    """A failed capture is NO paths, not the previous step's. The
+    capture is advisory and swallows the unmerged listing's failure
+    (it raises through the raw runner on a failure or a timeout); it
+    used to return None with the last successful capture still in
+    place, and the step then ran its attribution, its gate's
+    owned-path set and the stash filter on another step's paths."""
+    from types import SimpleNamespace as NS
+    from capybase.git_backend import GitError
+    from capybase.orchestrator import Orchestrator
+
+    def _raise():
+        raise GitError("git ls-files timed out (>30s)")
+
+    orch = NS(git=NS(unmerged_paths=_raise),
+              _step_conflict_paths=("src/prev.c",))
+    assert Orchestrator._capture_both_sides_for_step(orch) is None
+    assert list(orch._step_conflict_paths) == []
+
+
+def test_a_failed_capture_does_not_step_scope_the_stash_filter(tmp_path):
+    """The stash filter keeps the un-step-scoped union after a failed
+    capture. A step a rescue or transport arm resolved carries no
+    units in its result, and the union's step-scoped read drops the
+    unit-loop accumulation — so on a transport-shaped step with the
+    capture empty that read names nothing and the step's own
+    resolution is stashed away (RR4-17's defect). The union still
+    spares it; the filter is step-scoped only once the capture can be
+    relied on."""
+    from capybase.git_backend import GitError
+    from capybase.orchestrator import Orchestrator
+
+    def _raise():
+        raise GitError("git ls-files timed out (>30s)")
+
+    orch = _union_stub(tmp_path, units_state={"src/resolved.c": []},
+                       conflict_paths=("src/prev.c",))
+    orch.git.unmerged_paths = _raise
+    assert Orchestrator._capture_both_sides_for_step(orch) is None
+    result = _result(())                       # the transport shape
+    assert orch._step_merged_paths(result, step_scoped=True) == []
+    dirty = ["src/resolved.c", "config.h.in"]  # resolution + build artifact
+    assert orch._continue_stash_files(result, dirty) == ["config.h.in"]
