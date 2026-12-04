@@ -232,10 +232,17 @@ def _surrounding_context(
     radius: int = 12,
 ) -> tuple[str, str]:
     """Bounded read-only lines immediately before and after ``marker_span``
-    in ``original``, stopping at any neighboring conflict marker."""
+    in ``original``, stopping at any neighboring conflict marker.
+
+    The lines are the newline-separated ones, the axis ``marker_span``
+    indexes and the splice works on. ``str.splitlines`` splits on more
+    than newlines, and a form feed or a line separator above the region
+    shifted every index after it: the context read the region itself."""
     if not original or marker_span is None or radius <= 0:
         return "", ""
-    lines = original.splitlines()
+    lines = original.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()   # a text ending in a newline: the tail is no line
     start, end = marker_span
     if start < 0 or end >= len(lines) or start > end:
         return "", ""

@@ -755,6 +755,18 @@ def test_surrounding_context_stops_at_neighboring_conflict_markers():
     assert "a()" not in prompt
 
 
+def test_surrounding_context_is_read_on_the_splice_line_axis():
+    """``marker_span`` indexes the newline-separated lines the splice
+    works on. str.splitlines splits on more than newlines, so a form
+    feed above the region shifted every index after it, and the context
+    after the region began with the region itself."""
+    from capybase.side_take_reopen import _surrounding_context
+
+    text = "l0\nl1\nl2\x0cl3\nREGION\nl5\nl6\n"
+    assert _surrounding_context(text, (3, 3)) == ("l0\nl1\nl2\x0cl3",
+                                                  "l5\nl6")
+
+
 def test_flip_error_omitted_when_flip_compiled_cleanly_and_failed_only_at_gate(tmp_path):
     u = _unit()
     weave = "def a():\n    return 3\n"
