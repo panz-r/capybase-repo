@@ -162,6 +162,14 @@ def test_r75_ic1_second_landing_side_takeover_rescue_flips(monkeypatch):
     monkeypatch.setattr(
         orch_mod, "_takeover_resurrection_blocks",
         lambda self, base, cur_t, take_t: None)
+    # The rescue's own check resolves through orchestrator's globals; the
+    # landing's check runs inside takeover, through takeover's. Patched
+    # on the orchestrator alone, the second check ran the real function
+    # and the take landed on what it said, not on this patch.
+    import capybase.takeover as takeover_mod
+    monkeypatch.setattr(
+        takeover_mod, "_takeover_resurrection_blocks",
+        lambda orch, base, ours, take: None)
 
     units = [NS(session_id="s", step_index=1, path="p.cpp",
                 language="cpp", unit_id="p.cpp:1:0",
@@ -325,14 +333,20 @@ def test_r102b_the_rescue_keeps_the_nearest_side_on_a_sibling_failure():
         current=__import__("capybase.conflict_model", fromlist=["x"]).ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=sides["current"]),
         replayed=__import__("capybase.conflict_model", fromlist=["x"]).ConflictSide(label="REPLAYED_COMMIT_SIDE", text=sides["replayed"]),
         original_worktree_text="b", marker_span=None)
-    orig_true, orig_res = orch_mod._true_stage_sides, orch_mod._takeover_resurrection_blocks
+    import capybase.takeover as takeover_mod
+    orig_true = orch_mod._true_stage_sides
+    orig_res = orch_mod._takeover_resurrection_blocks
+    orig_land = takeover_mod._takeover_resurrection_blocks   # the landing's binding
     orch_mod._true_stage_sides = lambda git, path: (sides, "base")
     orch_mod._takeover_resurrection_blocks = lambda *a, **k: None
+    takeover_mod._takeover_resurrection_blocks = lambda *a, **k: None
     try:
         out = orch._try_side_takeover_rescue(
             "p.cpp", "cpp", sides["replayed"], [unit], sides["replayed"])
     finally:
-        orch_mod._true_stage_sides, orch_mod._takeover_resurrection_blocks = orig_true, orig_res
+        orch_mod._true_stage_sides, orch_mod._takeover_resurrection_blocks = (
+            orig_true, orig_res)
+        takeover_mod._takeover_resurrection_blocks = orig_land
     # the drifted buffer IS replayed -> nearest side = replayed; the record
     # says replayed failed a (sibling) tree build -> OLD code flipped to
     # current; the guard keeps replayed.

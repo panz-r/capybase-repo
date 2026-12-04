@@ -9,6 +9,8 @@ call sites), and the headroom tripwire.
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -163,57 +165,218 @@ def test_monkeypatch_seam_still_intercepts_orchestrator_callsites(
     assert O._resolved_buffer("orig", None) == "x = 1\n" and calls
 
 
-def test_seam_name_module_side_callsites_are_the_recorded_map():
-    """The split review's F3 guard: moved names with an established
-    monkeypatch seam have module-side call sites (outside
-    orchestrator.py) that a patch on capybase.orchestrator.<name>
-    cannot intercept. The CURRENT map is recorded here; a new
-    module-side call site appearing (a future extraction or edit)
-    fails this pin and forces the co-moved-caller audit: either
-    dual-patch the driving test or route the site through
-    orchestrator's globals (the era_votes/reporting seam-note form).
-    """
-    import re
-    from pathlib import Path
-    root = Path(__file__).resolve().parent.parent / "src" / "capybase"
-    #: seam name -> modules (besides orchestrator.py) with call sites,
-    #: each with its disposition at the time of the split review.
-    recorded = {
-        # dual-patched by test_block_dedup_s28 (rung side) + the
-        # orchestrator surface (class side); cross_unit/jury_pipeline/
-        # whole_file_sides/interactive sites are driver-free today.
-        "_resolved_buffer": {"deterministic_rungs", "cross_unit",
-                             "whole_file_sides", "interactive",
-                             "jury_pipeline", "marker_sides"},
-        # dual-patched by test_full_file_context (portfolio internal).
-        "_whole_file_side_candidates": {"whole_file_sides"},
-        # the era seam routes through orchestrator globals (F1 fix) —
-        # era_votes itself holds the routed call, no bare call site.
-        "_true_stage_sides": set(),
-        # reporting's site routes through orchestrator globals (F2).
-        "_run_shadows": set(),
-    }
-    for name, mods in recorded.items():
-        found = set()
-        for f in root.glob("*.py"):
-            if f.name == "orchestrator.py":
+#: The seam's module-side call sites. Every private name the orchestrator
+#: module imports from ``capybase.*`` at module scope is a patch surface,
+#: and since the split a moved function's calls to moved siblings resolve
+#: through the new home's globals. A bare call of such a name outside
+#: orchestrator.py is therefore a site a patch on
+#: ``capybase.orchestrator.<name>`` cannot intercept. This map records
+#: where those sites are, for EVERY name that has one. The guard iterates
+#: over the names the module imports, not over a hand-listed few, so a
+#: site appearing on a name nobody listed fails it as surely as one on a
+#: listed name.
+#:
+#: Dispositions. ``_resolved_buffer`` and ``_whole_file_side_candidates``
+#: are patched on both bindings by the tests that drive a module-side
+#: site (test_block_dedup_s28, test_full_file_context,
+#: test_trial_r41_fixes). ``_takeover_resurrection_blocks``: the rescue's
+#: check resolves through orchestrator, the landing's through takeover,
+#: and test_r75_ic1_churn_evidence_flip patches both. The era seam
+#: (``_true_stage_sides``) and reporting's ``_run_shadows`` route through
+#: orchestrator's globals and have no bare site, so they are not in the
+#: map. Every other name here: no test patches its orchestrator binding,
+#: so none of its sites is a test's false pass today.
+SEAM_MODULE_SIDE_SITES = {
+    "_boundary_windowed_overlap_len": {"edit_patterns"},
+    "_boundary_windowed_suffix_overlap_len": {"edit_patterns"},
+    "_brace_delta": {"takeover"},
+    "_braces_balanced": {
+        "deterministic_rungs", "merge_intent", "verification",
+        "whole_file_sides",
+    },
+    "_category_seq_to_tokens": {"edit_patterns"},
+    "_clip_side_diff": {"adjudication_prompts"},
+    "_count_gcc_errors": {"deterministic_rungs"},
+    "_critic_cosine": {"critic_dedup"},
+    "_critic_warning_text": {"critic_dedup"},
+    "_delta_evidence_block": {"adjudication_prompts"},
+    "_detect_cross_unit_coordination": {"cross_unit"},
+    "_dup_def_side_recommendation": {"dup_definition_evidence"},
+    "_dup_eradication_regions": {"deterministic_rungs"},
+    "_emit_wf_side_decline": {"whole_file_sides"},
+    "_era_vote_conflicts": {"whole_file_sides"},
+    "_era_vote_decisive": {"whole_file_sides"},
+    "_error_class": {"diagnostic_text"},
+    "_find_def_context": {"dup_definition_evidence"},
+    "_fixit_slice_bounds": {"deterministic_rungs"},
+    "_fragment_share": {"whole_file_outcomes", "whole_file_sides"},
+    "_has_python_project": {"test_execution"},
+    "_is_statement_line": {"deterministic_rungs"},
+    "_json_decision_footer": {"adjudication_prompts"},
+    "_loser_absent_lines": {"adjudication_prompts"},
+    "_lost_both_sides_lines": {"whole_file_sides"},
+    "_marker_side_text": {"jury_pipeline"},
+    "_micro_extract_brace_block": {"micro_ops"},
+    "_overlap_is_actionable": {"edit_patterns"},
+    "_parse_failure_line": {"cross_unit", "diagnostic_text"},
+    "_phase2_fallback_build_cmd": {"test_execution"},
+    "_py_dup_eradication_regions": {"deterministic_rungs"},
+    "_py_name_def_count": {"deterministic_rungs"},
+    "_python_seam_delimiter_variants": {"deterministic_rungs"},
+    "_reconstruct_sides_from_markers": {"whole_file_sides"},
+    "_repo_has_cargo": {"test_execution"},
+    "_resolved_buffer": {
+        "cross_unit", "deterministic_rungs", "interactive",
+        "jury_pipeline", "whole_file_sides",
+    },
+    "_rest_definition_evidence": {"dup_definition_evidence"},
+    "_retain_series_choice_point": {"whole_file_sides"},
+    "_safe_conf": {"consensus"},
+    "_same_statement_head": {"deterministic_rungs"},
+    "_scan_fn_definitions": {"cross_unit"},
+    "_scan_free_calls": {"arity_repair", "cross_unit"},
+    "_side_failure_block": {"adjudication_prompts"},
+    "_strip_boundary_echo": {"edit_patterns"},
+    "_takeover_resurrection_blocks": {"takeover"},
+    "_tokenize_for_pattern": {"edit_patterns"},
+    "_unescape_fixit_text": {"deterministic_rungs"},
+    "_whole_file_side_candidates": {"whole_file_sides"},
+    "_whole_side_churn": {"adjudication_prompts", "whole_file_sides"},
+}
+
+#: Names from the map that test files patch on the orchestrator alone.
+#: Each of these drives an orchestrator-side consumer, where the patch
+#: holds. A new name here is a test patching a name whose module-side
+#: sites it may be driving: look at the path it drives, dual-patch it or
+#: route the site, then record what was found.
+SEAM_PATCHED_ON_ORCHESTRATOR_ALONE = {
+    "_resolved_buffer": {
+        "test_declaration_mode_s28.py", "test_orchestrator_split.py",
+        "test_repair_guard_s28.py", "test_terminal_arms_s28.py"},
+}
+
+_SRC = REPO / "src" / "capybase"
+
+
+def _seam_reexports() -> set[str]:
+    """Private names the orchestrator module imports from capybase.* at
+    module scope."""
+    tree = ast.parse((_SRC / "orchestrator.py").read_text())
+    names: set[str] = set()
+    for node in tree.body:
+        if (isinstance(node, ast.ImportFrom) and node.module
+                and node.module.startswith("capybase")):
+            names |= {(a.asname or a.name) for a in node.names}
+    return {n for n in names if n.startswith("_")}
+
+
+def _bare_call_modules(name: str) -> set[str]:
+    """Modules beside the orchestrator that call ``name`` bare. An
+    attribute-routed call (``_orch_mod.<name>``) resolves through
+    orchestrator's globals by construction: the sanctioned form, not a
+    bypass."""
+    found = set()
+    for f in _SRC.glob("*.py"):
+        if f.name == "orchestrator.py":
+            continue
+        text = f.read_text()
+        calls = len(re.findall(r"(?<![.\w])" + re.escape(name) + r"\(", text))
+        defs = len(re.findall(r"def " + re.escape(name) + r"\(", text))
+        if calls - defs > 0:
+            found.add(f.stem)
+    return found
+
+
+_SETATTR = re.compile(
+    r"\.setattr\(\s*(\"[^\"]+\"|'[^']+'|[\w\.]+)\s*,\s*(\"[^\"]+\"|'[^']+')")
+
+
+def _module_aliases(text: str) -> dict[str, set[str]]:
+    """The local names a test file binds to a capybase module. A file that
+    binds a module some other way and patches through that name is
+    simply not seen."""
+    out: dict[str, set[str]] = {
+        "orchestrator": {"orchestrator", "orch_mod", "O"}}
+    for m in re.finditer(r"import capybase\.(\w+) as (\w+)", text):
+        out.setdefault(m.group(1), set()).add(m.group(2))
+    for m in re.finditer(r"from capybase import (\w+) as (\w+)", text):
+        out.setdefault(m.group(1), set()).add(m.group(2))
+    for m in re.finditer(r"from capybase import (\w+)\b(?! as)", text):
+        out.setdefault(m.group(1), set()).add(m.group(1))
+    for block in re.findall(r"from capybase import \(([^)]*)\)", text):
+        for name in re.findall(r"^(\w+)\s*,?\s*$", block, re.M):
+            out.setdefault(name, set()).add(name)
+    for m in re.finditer(
+            r"(\w+)\s*=\s*importlib\.import_module\(\s*[\"']capybase\.(\w+)[\"']",
+            text):
+        out.setdefault(m.group(2), set()).add(m.group(1))
+    return out
+
+
+def _patched_on_orchestrator_alone(sites: dict) -> dict[str, set[str]]:
+    """Test files that patch a mapped name on the orchestrator without
+    patching one of its module-side bindings in the same file."""
+    alone: dict[str, set[str]] = {}
+    for f in sorted((REPO / "tests").glob("*.py")):
+        text = f.read_text()
+        aliases = _module_aliases(text)
+        on_orch: set[str] = set()
+        on_side: set[str] = set()
+        for m in _SETATTR.finditer(text):
+            target, name = m.group(1), m.group(2)[1:-1]
+            if name not in sites:
                 continue
-            text = f.read_text()
-            # bare-Name calls only: an attribute-routed call
-            # (_orch_mod.<name>) resolves through orchestrator's
-            # globals by construction — the sanctioned seam form, not
-            # a bypass.
-            calls = len(re.findall(
-                r"(?<![.\w])" + re.escape(name) + r"\(", text))
-            defs = len(re.findall(r"def " + re.escape(name) + r"\(", text))
-            if calls - defs > 0:
-                found.add(f.stem)
-        unexpected = found - mods
-        assert not unexpected, (
-            f"{name} gained module-side call sites beyond the recorded "
-            f"map ({sorted(unexpected)}); run the co-moved-caller "
-            f"audit — dual-patch the driving test or route through "
-            f"orchestrator globals, then update this map")
+            if target[0] in "\"'":
+                path = target[1:-1].split(".")
+                if path[:2] == ["capybase", "orchestrator"]:
+                    on_orch.add(name)
+                elif len(path) > 1 and path[1] in sites[name]:
+                    on_side.add(name)
+            else:
+                holder = target.split(".")[-1]
+                module = next((mod for mod, bound in aliases.items()
+                               if holder in bound or target in bound), None)
+                if module == "orchestrator":
+                    on_orch.add(name)
+                elif module in sites[name]:
+                    on_side.add(name)
+        for name in on_orch - on_side:
+            alone.setdefault(name, set()).add(f.name)
+    return alone
+
+
+def _describe(got: dict, want: dict) -> str:
+    new = {k: sorted(v) for k, v in got.items() if k not in want}
+    gone = sorted(k for k in want if k not in got)
+    changed = {k: (sorted(want[k]), sorted(got[k]))
+               for k in want.keys() & got.keys() if want[k] != got[k]}
+    return (f"new: {new}; gone: {gone}; "
+            f"changed, recorded then now: {changed}")
+
+
+def test_seam_module_side_callsites_are_the_recorded_map():
+    """The split review's F3 guard, open over the seam: the module-side
+    call sites of every re-exported private name are the recorded ones.
+    A site appearing on any of them fails this pin and forces the
+    co-moved-caller audit: dual-patch the driving test or route the site
+    through orchestrator's globals (the era_votes/reporting seam-note
+    form), then update the map."""
+    sites = {name: mods for name in sorted(_seam_reexports())
+             if (mods := _bare_call_modules(name))}
+    assert sites == SEAM_MODULE_SIDE_SITES, _describe(
+        sites, SEAM_MODULE_SIDE_SITES)
+
+
+def test_a_seam_name_is_not_patched_on_the_orchestrator_alone_unrecorded():
+    """The hazard the map exists for: a test patches a name on the
+    orchestrator and drives a path that reaches one of its module-side
+    sites, where the patch does not hold, so the test passes or fails for
+    a reason other than the one it states. The tests that patch a mapped
+    name on the orchestrator alone are recorded. A new one is not a fault
+    in the product; it is the question the record makes be asked."""
+    alone = _patched_on_orchestrator_alone(SEAM_MODULE_SIDE_SITES)
+    assert alone == SEAM_PATCHED_ON_ORCHESTRATOR_ALONE, _describe(
+        alone, SEAM_PATCHED_ON_ORCHESTRATOR_ALONE)
 
 
 def test_every_split_module_far_under_the_cap():
