@@ -10831,14 +10831,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _last_known_pos: "tuple[int, int] | None" = None
         while True:
             self.step += 1
-            self._step_plan_rescues = []
-            self._step_residual_clusters = None
-            # RR-F-11: the seam-entry diagnostics are STEP-scoped — a
-            # stale capture from an earlier step must never ride into
-            # this step's context-fault round (the per-file seeding in
-            # _resolve_step overwrites per file; this reset bounds the
-            # cross-STEP leak for steps whose seam never re-arms).
-            self._seam_entry_diagnostics = []
+            self._reset_step_state()
             head_before = self.git.head_oid()
             self.journal.emit(
                 "step_started",
@@ -32491,6 +32484,39 @@ attach_brief_advisory(prompt, _brief, _window)
                     attributed_paths.append(_merged_path)
                     localized[stem] = _merged_path
         return attributed[:5], attributed_paths[:5], localized, declines
+
+    def _reset_step_state(self) -> None:
+        """Clear every stash that belongs to ONE step, as the step opens.
+
+        Most of the orchestrator's stashes are created on first use and
+        read through getattr with a default: safe against a missing
+        attribute, unsafe against a stale one. A step that never writes
+        a step-scoped stash would otherwise run on the previous step's.
+        This is the one seat that names them.
+
+        - ``_step_plan_rescues`` and ``_step_residual_clusters``: the
+          plan rescue's per-step findings.
+        - ``_seam_entry_diagnostics``: the seam-entry capture (RR-F-11).
+          A stale capture from an earlier step must never ride into
+          this step's context-fault round; the per-file seeding in
+          _resolve_step overwrites per file, and this reset bounds the
+          cross-STEP leak for steps whose seam never re-arms.
+        - ``_step_conflict_paths``: the step's conflict paths, which
+          _capture_both_sides_for_step writes right after this runs. It
+          clears the channel again first, so it is also right when the
+          listing fails.
+
+        Not here, because they are not the step's. The gate's own
+        stashes (``_last_gate_cmd``, ``_last_attributed_merge_errors``
+        and the rest of that family) are reset per gate, in _run_tests.
+        The two model-round latches, ``_post_stop_round_used`` and
+        ``_zero_resolution_round_used``, hold for the whole session
+        today.
+        """
+        self._step_plan_rescues = []
+        self._step_residual_clusters = None
+        self._seam_entry_diagnostics = []
+        self._step_conflict_paths = []
 
     def _capture_both_sides_for_step(self):
         """FU-PH15-1a: stage-2/stage-3 blobs for this step's unmerged
