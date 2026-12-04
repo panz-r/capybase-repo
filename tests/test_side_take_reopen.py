@@ -339,6 +339,55 @@ def test_an_unreadable_file_declines_the_rung_before_any_candidate(tmp_path):
     assert (tmp_path / PATH).is_dir()
 
 
+def test_a_gate_that_raises_unlands_the_candidate_and_declines_the_rung(tmp_path):
+    """The landing writes the file and re-points the outcomes before the
+    same gate judges. A gate that raises left both behind, the other
+    side's bytes on disk and the take replaced, and the error reached the
+    run loop with nothing journaled. The landing now puts both back and
+    the rung declines by name."""
+    u = _unit()
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    orch = _FakeOrch(tmp_path, verify=[True], engine=engine)
+
+    def _explodes(result):
+        raise RuntimeError("gate exploded")
+
+    orch._micro_re_gate = _explodes
+    take = _take(u, CUR, "current")
+    res = _result(take)
+    assert try_reopen_side_taken(orch, res) is False
+    assert (tmp_path / PATH).read_text() == _spliced(CUR)   # the take's bytes
+    assert res.outcomes[0].accepted is take.accepted        # the take stands
+    assert orch._micro_patched_paths == []
+    reasons = [(e["candidate"], e["stage"], e["reason"])
+               for e in _events(orch, DECLINED)]
+    assert len(reasons) == 1
+    assert reasons[0][:2] == (None, "error")
+    assert reasons[0][2].startswith("RuntimeError: gate exploded")
+    assert _events(orch, REOPENED) == []
+
+
+def test_a_splice_that_cannot_place_a_span_declines_the_rung(tmp_path, monkeypatch):
+    """The splice raises on a span it cannot place. The error reached the
+    run loop; it declines the rung by name now, with nothing written."""
+    import capybase.side_take_reopen as mod
+
+    def _bad_splice(original, spans):
+        raise ValueError("span out of range")
+
+    monkeypatch.setattr(mod, "splice_all_resolutions", _bad_splice)
+    u = _unit()
+    orch = _FakeOrch(tmp_path, verify=[True], gate=[True])
+    assert try_reopen_side_taken(
+        orch, _result(_take(u, CUR, "current"))) is False
+    assert (tmp_path / PATH).read_text() == _spliced(CUR)
+    assert orch.records == []
+    (decline,) = _events(orch, DECLINED)
+    assert (decline["candidate"], decline["stage"]) == (None, "error")
+    assert decline["reason"] == "ValueError: span out of range"
+    assert decline["units"] == [u.unit_id]
+
+
 def test_the_flips_verify_failure_alone_leaves_the_take(tmp_path):
     u = _unit()
     engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
