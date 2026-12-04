@@ -668,3 +668,39 @@ def test_rr18_35_attributed_rebase_aborts_in_linked_worktree(tmp_path):
     got = _try_abort_capybase_rebase(GitBackend(wt), wt)
     assert got == "sess-wt1", repr(got)
     assert GitBackend(wt).operation_in_progress() is None
+
+
+def test_a_run_that_starts_while_clean_works_blocks_the_removal(tmp_path,
+                                                                monkeypatch):
+    """Liveness is scanned first; up to two 120 s aborts and an inventory
+    follow, and then the worktrees are force-removed and the state
+    directory deleted. A run that started in between (a keeper relaunching
+    after a kill is one way) had both happen under it. The scan is taken
+    again right before anything is removed."""
+    import capybase.cleanup as cleanup_mod
+    repo = _repo(tmp_path)
+    _seed_state(repo)
+    wt = tmp_path / "wt"
+    subprocess.run(
+        ["git", "worktree", "add", str(wt),
+         "capybase/candidate/main@20260905-1"],
+        cwd=repo, check=True)
+    # nothing is live for the first scan; a run has started by the time
+    # the inventory is taken (the first _dir_size comes right after it)
+    started = {"v": False}
+    real_size, real_lock = cleanup_mod._dir_size, cleanup_mod.live_lock
+
+    def _size(path):
+        started["v"] = True
+        return real_size(path)
+
+    def _lock(root):
+        return {"pid": 4242} if started["v"] else real_lock(root)
+
+    monkeypatch.setattr(cleanup_mod, "_dir_size", _size)
+    monkeypatch.setattr(cleanup_mod, "live_lock", _lock)
+    report = clean_capybase_state(repo)
+    assert report.refused and "pid 4242" in report.refused, report.refused
+    assert wt.exists()                                  # the run's worktree
+    assert (repo / ".rebase-agent" / "sessions" / "s1").exists()   # its state
+    assert _ref_exists(repo, "capybase/candidate/main@20260905-1")

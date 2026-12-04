@@ -443,29 +443,39 @@ def clean_capybase_state(
     git = GitBackend(repo, check_git=True)
     report = CleanReport(dry_run=dry_run)
 
-    # Liveness first: check THIS repo AND every linked worktree sharing the
-    # common git dir — clean deletes shared refs/branches/worktrees, so an
-    # active run in any sibling worktree must block cleaning.
-    lock_roots: list[Path] = [repo]
-    try:
-        wt_list = subprocess.run(
-            ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
-            capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
-        if wt_list.returncode == 0:
-            for line in os.fsdecode(wt_list.stdout).splitlines():
-                if line.startswith("worktree "):
-                    wt_p = Path(line[len("worktree "):].strip()).resolve()
-                    if wt_p not in lock_roots:
-                        lock_roots.append(wt_p)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    for check_root in lock_roots:
-        live = live_lock(check_root)
-        if live:
-            report.refused = (
-                f"an active capybase run (pid {live['pid']}) holds "
-                f"{check_root} — stop it before cleaning")
-            return report
+    def _live_run_reason() -> "str | None":
+        """Why a live capybase run blocks cleaning, or None.
+
+        THIS repo and every linked worktree sharing the common git dir
+        are checked: clean deletes shared refs, branches and worktrees,
+        so an active run in any sibling worktree must block it. The
+        worktree list is taken afresh on every call - a worktree created
+        since the last call is checked too."""
+        roots: list[Path] = [repo]
+        try:
+            wt_list = subprocess.run(
+                ["git", "-C", str(repo), "worktree", "list", "--porcelain"],
+                capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+            if wt_list.returncode == 0:
+                for line in os.fsdecode(wt_list.stdout).splitlines():
+                    if line.startswith("worktree "):
+                        wt_p = Path(line[len("worktree "):].strip()).resolve()
+                        if wt_p not in roots:
+                            roots.append(wt_p)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        for check_root in roots:
+            live = live_lock(check_root)
+            if live:
+                return (f"an active capybase run (pid {live['pid']}) holds "
+                        f"{check_root} — stop it before cleaning")
+        return None
+
+    # Liveness first.
+    reason = _live_run_reason()
+    if reason:
+        report.refused = reason
+        return report
 
     op = git.operation_in_progress()
     if op:
@@ -540,6 +550,16 @@ def clean_capybase_state(
     report.state_dir_bytes = _dir_size(state_dir) if state_dir.exists() else 0
 
     if dry_run:
+        return report
+
+    # Liveness again, right before anything is removed. The scan above is
+    # up to two 120 s aborts and an inventory behind us now; a run that
+    # started in between (a keeper relaunching after a kill is one way)
+    # had its worktree force-removed and its state directory deleted
+    # under it.
+    reason = _live_run_reason()
+    if reason:
+        report.refused = reason
         return report
 
     # Worktrees first (git refuses -D on a branch checked out live).
