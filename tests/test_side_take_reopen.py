@@ -182,12 +182,22 @@ def test_the_weave_reply_must_be_one_new_region_per_unit():
     # one region: a sound weave of a one-line block shares no whole line
     # with either arm; the gate judges it, not the text shape
     assert parse_weave("```python\n    return 3\n```", taken)[1] is None
-    # several regions: one that shares no line with its own unit's arms
-    # came back swapped or truncated
-    a, b = _unit("lib.py:1:0", cur=CUR), _unit("lib.py:1:1", "def c():\n    x\n")
-    swapped = "```python\ndef c():\n    y\n```\n```python\n" + REP + "```"
+    # several regions: the same. Nothing is asked about what a fence keeps:
+    # a sound weave of two one-line arms carries both changes on a line of
+    # its own and shares a whole line with neither, so requiring a shared
+    # line with each arm refused exactly the sound weaves
+    a, b = _unit("lib.py:1:0", cur=CUR), _unit("lib.py:1:1", cur="def c():\n    x\n")
+    woven = "```python\n    return 3\n```\n```python\ndef c():\n    return x + 1\n```"
+    assert parse_weave(woven, [(a, "current"), (b, "current")]) == (
+        ["    return 3", "def c():\n    return x + 1"], None)
+    # a reply that came back swapped, each fence another unit's arm, goes
+    # to the gate as well: nothing in its shape is a verdict
+    swapped = f"```python\ndef c():\n    x\n```\n```python\n{CUR}```"
     assert parse_weave(swapped, [(a, "current"), (b, "current")]) == (
-        None, "region_mismatch")
+        ["def c():\n    x", "def a():\n    return 1"], None)
+    # what is still refused is the take again and the empty fence
+    assert parse_weave(f"```python\n{REP}```\n```python\ndef c():\n    x\n```",
+                       [(a, "current"), (b, "current")]) == (None, "arm_echo")
 
 
 def test_the_weave_reply_is_folded_before_it_is_compared_with_the_arms():
@@ -455,6 +465,52 @@ def test_only_the_side_taken_units_of_the_file_change(tmp_path):
     assert (tmp_path / PATH).read_text() == on_disk.replace(CUR, REP)
     (ev,), = [_events(orch, REOPENED)]
     assert ev["units"] == ["lib.py:1:0"]
+
+
+#: sea-orm-history-0019's shape, in synthetic code: two taken units whose
+#: arms are one line each, where the sound weave carries each side's
+#: change on a line of its own.
+CALL_CUR, CALL_REP = "    run(build(query), db).wait\n", "    run(key, build(query), db)\n"
+DEF_CUR, DEF_REP = "    return step(item, db)\n", "    return step(key, item)\n"
+CALL_WEAVE = "    run(key, build(query), db).wait\n"
+DEF_WEAVE = "    return step(key, item, db)\n"
+_CALL_BLOCK = "<<<<<<< A\n" + CALL_CUR + "=======\n" + CALL_REP + ">>>>>>> B\n"
+_DEF_BLOCK = "<<<<<<< A\n" + DEF_CUR + "=======\n" + DEF_REP + ">>>>>>> B\n"
+TWO_ONE_LINE = "def call():\n" + _CALL_BLOCK + "\ndef work(item, db):\n" + _DEF_BLOCK
+SPAN_CALL, SPAN_DEF = (1, 5), (8, 12)
+
+
+def test_a_weave_of_two_one_line_arms_reaches_the_gate_and_lands(tmp_path):
+    """Neither side compiles alone, so the flip fails; each fence of the
+    model's weave keeps one change from each arm on a line of its own,
+    which is a whole line of neither arm. The gate judges it and it lands."""
+    a = _unit("lib.py:1:0", cur=CALL_CUR, rep=CALL_REP, span=SPAN_CALL,
+              original=TWO_ONE_LINE)
+    b = _unit("lib.py:1:1", cur=DEF_CUR, rep=DEF_REP, span=SPAN_DEF,
+              original=TWO_ONE_LINE)
+    take_a, take_b = _take(a, CALL_CUR, "current"), _take(b, DEF_CUR, "current")
+    on_disk = TWO_ONE_LINE.replace(_CALL_BLOCK, CALL_CUR).replace(_DEF_BLOCK, DEF_CUR)
+    reply = f"```python\n{CALL_WEAVE}```\n```python\n{DEF_WEAVE}```"
+    orch = _FakeOrch(tmp_path, verify=[False, True], gate=[True], on_disk=on_disk,
+                     engine=_Engine(reply=reply))
+
+    assert try_reopen_side_taken(orch, _result(take_a, take_b)) is True
+    assert take_a.accepted.resolved_text.rstrip("\n") == CALL_WEAVE.rstrip("\n")
+    assert take_b.accepted.resolved_text.rstrip("\n") == DEF_WEAVE.rstrip("\n")
+    woven = "model_side_take_reopen"
+    assert (take_a.accepted.provenance, take_b.accepted.provenance) == (woven, woven)
+    assert (tmp_path / PATH).read_text() == (
+        on_disk.replace(CALL_CUR, CALL_WEAVE).replace(DEF_CUR, DEF_WEAVE))
+    (ev,), = [_events(orch, REOPENED)]
+    assert ev["candidate"] == "model_weave"
+    assert ev["units"] == ["lib.py:1:0", "lib.py:1:1"]
+    # the flip failed the gate; nothing was refused by shape, and the
+    # weave was asked once
+    declines = [(e["candidate"], e["stage"]) for e in _events(orch, DECLINED)]
+    assert declines == [("other_side", "verify")]
+    (prompt, _ask), = orch.resolution_engine.asks
+    assert CALL_CUR in prompt and CALL_REP in prompt
+    assert DEF_CUR in prompt and DEF_REP in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -1175,14 +1231,14 @@ def test_the_empty_side_prompt_says_which_arm_deleted_the_region():
     assert "is EMPTY" not in weave_prompt("lib.py", "python", [(_unit(), "current")], [None], [])
 
 
-def test_parse_weave_judges_only_the_non_blank_arms():
-    """A blank arm can share no line with any fence; asking would refuse
-    every sound weave. The blank arm is judged by the empty-fence and
-    arm-echo refusals instead."""
+def test_an_empty_side_fence_is_judged_by_the_echo_and_empty_refusals():
+    """A blank arm has no line a fence could keep, and a fence that keeps
+    none of the survivor's lines can still honor the deletion. So a weave
+    is never asked what it keeps; the empty fence and the echo of the
+    survivor are what is refused."""
     ue, _a = _empty_side_unit(winner=FIX)
-    # one empty-side region alone: a weave sharing no line with the blank arm
-    # is sound (and this one shares no whole line with the survivor's content
-    # either — the gate judges that, as for any one-region weave)
+    # a weave sharing no line with the survivor's content is sound: the
+    # gate judges it
     assert parse_weave("```python\ndef a():\n    return 1\n```", [(ue, "current")])[0] is not None
     # an empty fence for the empty-side region is still refused, and so is
     # an echo of the survivor
@@ -1210,10 +1266,11 @@ def test_an_empty_side_region_never_decides_a_multi_region_reply():
         assert mixed == ordinary, (second, ordinary, mixed)
 
 
-def test_ordinary_units_are_unaffected_by_the_blank_arm_rule():
-    """The control, pinned on its own: with both arms non-blank the
-    multi-region check refuses a fence that keeps neither arm's distinct
-    content, and passes one that keeps a line of each."""
+def test_an_ordinary_pair_refuses_only_an_echo_or_an_empty_fence():
+    """The control, pinned on its own: an ordinary pair takes a fence that
+    is neither of its unit's arms nor empty, whether it keeps a line of
+    each arm, of one, or of neither; an echo and an empty fence are
+    refused. What a fence keeps is the gate's to judge."""
     u1, u2 = _unit(), _unit(unit_id="lib.py:1:1")
     first = "def a():\n    return 5\n"
     def _pair(second):
@@ -1221,7 +1278,12 @@ def test_ordinary_units_are_unaffected_by_the_blank_arm_rule():
                            [(u1, "current"), (u2, "current")])
     assert _pair(REP) == (None, "arm_echo")
     assert _pair("") == (None, "empty_region")
-    assert _pair("def a():\n    return 1\n    return 2\n")[0] is not None
+    for second in ("def a():\n    return 1\n    return 2\n",   # a line of each
+                   "def a():\n    return 1\n    z = 9\n",      # a line of one
+                   "def a():\n    q = 3\n"):                   # of neither
+        blocks, why = _pair(second)
+        assert (blocks, why) == (
+            [first.rstrip("\n"), second.rstrip("\n")], None), second
 
 
 def _show(repo: Path, spec: str) -> str:

@@ -352,6 +352,16 @@ def parse_weave(raw: str, taken: list, reference: str = ""
     when the reply is not one closed non-JSON fence per unit or a fence is
     an arm verbatim (that is a take again, and the flip already offered it).
 
+    Nothing is asked about what a fence keeps. A fence that shares no whole
+    line with its unit's arms is not thereby swapped: a sound weave of two
+    one-line arms carries both changes on a line of its own and so shares
+    one with neither, and a weave that reformats a one-line arm shares none
+    with that arm. Asked only of replies with several regions, that question
+    refused exactly those weaves (sea-orm-history-0019 lost its call site
+    and its signature that way). A reply that did come back swapped is
+    spliced and judged like any other: the gate fails it, and the rung's
+    one retry with the compiler's words follows.
+
     The reply's model-space fold happens here, once, before any comparison:
     a fence that is an arm with its spaces turned non-breaking is that arm,
     and must decline as an echo instead of becoming the arm at a later fold
@@ -374,31 +384,8 @@ def parse_weave(raw: str, taken: list, reference: str = ""
         if text.strip() in (side_text(unit, "current").strip(),
                             side_text(unit, "replayed").strip()):
             return None, "arm_echo"
-        # with several regions a reply can come back SWAPPED: each region
-        # must share a line with its own unit's arms. One region has
-        # nothing to be swapped with, and a sound weave of a one-line
-        # block (``return 3`` of ``return 1`` / ``return 2``) shares no
-        # whole line with either arm — the gate judges that one.
-        #
-        # An empty-side unit has one BLANK arm: no fence can share a line
-        # with it, so asking would reject every sound weave (the deletion
-        # is honored by what the fence leaves OUT, not by a line it keeps).
-        # The blank arm is already judged above — an empty fence and an
-        # echo of the survivor are both refused — so only the non-blank
-        # arms are asked.
-        if len(taken) > 1:
-            lines = _line_set(text)
-            arms = [_line_set(side_text(unit, s))
-                    for s in ("current", "replayed")]
-            arms = [a for a in arms if a]
-            if not arms or not all(lines & a for a in arms):
-                return None, "region_mismatch"
         out.append(text)
     return out, None
-
-
-def _line_set(text: str) -> set:
-    return {"".join(ln.split()) for ln in text.splitlines() if ln.strip()}
 
 
 def try_reopen_side_taken(orch, result) -> bool:
