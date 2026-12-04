@@ -1,4 +1,4 @@
-"""Model/prompt profile application and repair shadows (RF-811): capability flags, calibration reconstruction, failure-mode categorization inputs, _run_shadows, registry paths.
+"""Model/prompt profile application and repair shadows (RF-811): calibration reconstruction, failure-mode categorization inputs, _run_shadows, registry paths.
 
 Moved VERBATIM from orchestrator.py (byte-identical
 bodies; the 2,000,000-byte tracked-file cap forced the split).
@@ -6,6 +6,8 @@ Extraction only — no behavior, contract, or journaling change.
 The names stay re-importable from capybase.orchestrator (the
 compatibility surface for the test suite's imports and the
 monkeypatch seams that resolve through orchestrator's globals).
+A profile's capability flags and safety section are applied on the
+provider path (provider_config.apply_to_config), not here.
 """
 
 from __future__ import annotations
@@ -21,60 +23,6 @@ def _apply_model_profile(config: Config, repo_root: Path, journal: Journal) -> C
     profile, never applies one, and never warns. Remove at the next
     interface cleanup.
     """
-    return config
-
-def _apply_safety_profile(config: Config, profile: "object") -> Config:
-    """Overlay the profile's safety section onto PolicyConfig.
-
-    When the calibrated SafetyProfile is non-default, its retry budgets +
-    escalation threshold override the config's [policy] values. This makes
-    retry/escalation policy profile-calibrated (per-model) rather than
-    config-only. A default section (or a missing one) is a no-op.
-    """
-    safety = getattr(profile, "safety", None)
-    if safety is None or getattr(safety, "is_default", True):
-        return config
-    updates = {}
-    if safety.max_retries_per_unit != 2:
-        updates["max_retries_per_unit"] = safety.max_retries_per_unit
-    if safety.max_critic_retries_per_unit != 0:
-        updates["max_critic_retries_per_unit"] = safety.max_critic_retries_per_unit
-    if safety.max_recovery_retries_per_unit != 1:
-        updates["max_recovery_retries_per_unit"] = safety.max_recovery_retries_per_unit
-    if safety.critic_confidence_escalate_threshold != 0.8:
-        updates["critic_confidence_escalate_threshold"] = safety.critic_confidence_escalate_threshold
-    if updates:
-        config = config.model_copy(update={"policy": config.policy.model_copy(update=updates)})
-    return config
-
-def _apply_profile_capability_flags(config: Config, profile: "object") -> Config:
-    """Apply profile capability flags that don't live on ModelConfig.
-
-    Currently: ``enable_embedding_rag`` flips ``config.memory.retriever`` to
-    ``"embedding"`` (the orchestrator then builds an EmbeddingRetriever). Only
-    honors the flag when the user has the rag feature enabled at all; never
-    forces it on.
-
-    The calibrated ``embedding_min_similarity`` (from ``calibrate-embeddings``)
-    overrides the config default so the EmbeddingRetriever uses a model-specific
-    floor rather than the 0.35 guess. The full ``embedding_calibration`` envelope
-    rides along so the retriever can apply the isotonic score transform.
-    ``fusion_method`` is threaded for the HybridRetriever.
-    """
-    if getattr(profile, "enable_embedding_rag", False):
-        # graduated (zero-flags purge): rag is unguarded — the profile
-        # upgrade applies directly.
-        if config.memory.retriever == "lexical":
-            config.memory.retriever = "embedding"
-    emb_sim = getattr(profile, "embedding_min_similarity", None)
-    if emb_sim is not None:
-        config.memory.embedding_min_similarity = float(emb_sim)
-    emb_cal = getattr(profile, "embedding_calibration", None)
-    if emb_cal:  # a non-empty envelope
-        config.memory.embedding_calibration = dict(emb_cal)
-    fusion = getattr(profile, "fusion_method", None)
-    if fusion:
-        config.memory.fusion_method = str(fusion)
     return config
 
 def _reconstruct_calibration(config: Config) -> "object | None":
