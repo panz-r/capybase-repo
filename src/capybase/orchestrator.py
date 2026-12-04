@@ -26136,6 +26136,13 @@ attach_brief_advisory(prompt, _brief, _window)
                             _np_f1_side = None
                             _np_sides = None
                             try:
+                                # the pipeline builds the four mechanism
+                                # attributes; on a session's first
+                                # no-progress unit nothing else has yet, and
+                                # the read below raised AttributeError into
+                                # the bare except - the rescue silently
+                                # declined. Build it first.
+                                _np_pipe = self._pipeline()
                                 _np_sides, _np_base = self._micro_stage_sides(unit.path)
                                 if _np_sides:
                                     _np_compiling = {}
@@ -26166,7 +26173,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                             f"no_progress: signature repeated "
                                             f"{max_repeat}/{len(recent)}"),
                                     )
-                                    _np_result = self._pipeline().execute(
+                                    _np_result = _np_pipe.execute(
                                         _Stg.PRE_ESCALATE, _np_ctx)
                                     if (_np_result is not None
                                             and _np_result.action == "takeover"

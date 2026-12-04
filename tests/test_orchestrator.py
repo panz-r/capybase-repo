@@ -554,6 +554,59 @@ def test_no_progress_guard_escalates_on_identical_failure_signature(repo):
     )
 
 
+def test_f1_noprogress_rescue_reaches_pre_escalate_on_a_fresh_orchestrator(repo):
+    """The per-unit F1 rescue read self._f1_compile_clean_mech before the
+    lazy _pipeline() built it. On a session's FIRST no-progress unit that
+    raised AttributeError into a bare except, so the rescue declined with
+    no event and no decline: the unit escalated, and the rescue worked only
+    from the second relevant step on. The source looked right, so the
+    source pins could not see it; this drives a fresh orchestrator to the
+    guard and asserts the pipeline was asked to execute PRE_ESCALATE."""
+    base = "def f():\n    return 'hello'\n"
+    (repo / "app.py").write_text(base)
+    git(repo, "add", "app.py"); git(repo, "commit", "-q", "-m", "base")
+    git(repo, "branch", "feat"); git(repo, "checkout", "-q", "feat")
+    (repo / "app.py").write_text("def f():\n    return 'howdy'\n")
+    git(repo, "add", "app.py"); git(repo, "commit", "-q", "-m", "replayed")
+    git(repo, "checkout", "-q", "main")
+    (repo / "app.py").write_text("def f():\n    return 'hi'\n")
+    git(repo, "add", "app.py"); git(repo, "commit", "-q", "-m", "upstream")
+    git(repo, "checkout", "-q", "feat")
+    git(repo, "rebase", "main", check=False)
+
+    cfg = _config(repo)
+    cfg.policy.cegis_convergence_threshold = 2
+    cfg.policy.max_retries_per_unit = 50
+    engine = ResolutionEngine(
+        cfg.model, client=CyclingClient([_make_resolved_payload("    return 1\n<<<<<<< leaked\n")]))
+    orch = Orchestrator(cfg, repo=str(repo), resolution_engine=engine,
+                        out=lambda *_a, **_k: None)
+    assert getattr(orch, "_pipeline_instance", None) is None      # fresh
+    assert not hasattr(orch, "_f1_compile_clean_mech")
+
+    from capybase.pipeline import Stage
+    executed = []
+    _real_pipeline = orch._pipeline
+
+    def _recording_pipeline():
+        pipe = _real_pipeline()
+        _real_execute = pipe.execute
+        if not getattr(pipe, "_spy_installed", False):
+            def _execute(stage, ctx, *a, **k):
+                executed.append(stage)
+                return _real_execute(stage, ctx, *a, **k)
+            pipe.execute = _execute
+            pipe._spy_installed = True
+        return pipe
+
+    orch._pipeline = _recording_pipeline
+    result = orch.run()
+    assert result.escalated
+    assert Stage.PRE_ESCALATE in executed, (
+        "the F1 no-progress rescue never reached PRE_ESCALATE; stages seen: "
+        f"{[getattr(s, 'name', s) for s in executed]}")
+
+
 def test_hard_failure_signature_normalizes_line_numbers():
     """Fix C-v2 (reviewer feedback): the (validator, message) signature was too
     coarse — the SAME error at a shifted line number (the model moved the bug
