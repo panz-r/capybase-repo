@@ -50,6 +50,15 @@ def _demote_carriers(value: Any) -> Any:
     return value
 
 
+def exc_text(exc: BaseException, limit: int = 200) -> str:
+    """An exception as one journalable line: its type, then its message,
+    cut to ``limit``.
+
+    A bare message lets an AttributeError from a refactor read as a
+    plausible decline. The type is what tells a crash from a decision."""
+    return f"{type(exc).__name__}: {exc}"[:limit]
+
+
 def _model_json(model: Any, *, indent: int | None = None) -> str:
     """A model's JSON, with carrier-bearing text in it. The model's own
     serializer goes first: its bytes stay as they were for every model
@@ -140,6 +149,24 @@ class Journal:
         if unit_id is not None:
             kw["unit_id"] = unit_id
         return self.emit(event_type, payload, **kw)
+
+    def emit_swallowed(self, exc: BaseException, *, seat: str,
+                       path: str | None = None, **fields: Any) -> None:
+        """Record an exception a seat caught in order to decline on.
+
+        The seat's contract stands: it declines and the run goes on. The
+        decline now has a reason to read, the exception's type and
+        message, under one event type with the seat named. Eight seats
+        of the orchestrator caught everything and wrote nothing, so an
+        AttributeError inside a fast path read as the fast path's plain
+        decline and the session silently took the slow path. Never
+        raises: the note is not allowed to break the seat that swallowed.
+        """
+        try:
+            self.emit_advisory("swallowed_exception", exc_text(exc),
+                               path=path, seat=seat, **fields)
+        except Exception:  # noqa: BLE001 — the note is itself best-effort
+            pass
 
     def _append(self, event: JournalEvent) -> None:
         self.paths.journal.parent.mkdir(parents=True, exist_ok=True)

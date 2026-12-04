@@ -11267,6 +11267,18 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             )
         return last  # type: ignore[return-value]
 
+    def _note_swallowed(self, seat: str, exc: BaseException,
+                        path: "str | None" = None) -> None:
+        """A seat declined because something raised, not because it judged
+        the candidate. The swallow's contract stands; this only records
+        the exception's type and message, so the decline has a reason to
+        read. Never raises: a stand-in journal or a full disk must not
+        turn a swallowed error into a crash."""
+        try:
+            self.journal.emit_swallowed(exc, seat=seat, path=path)
+        except Exception:  # noqa: BLE001 — the note is not the seat's contract
+            pass
+
     def _recent_advisories(self) -> list[str]:
         """Human-readable advisory reasons for the escalation review bundle.
 
@@ -11936,9 +11948,10 @@ attach_brief_advisory(prompt, _brief, _budget)
             outcome = self._whole_file_repair(
                 path, accepted, original, _ps_failures,
                 deterministic_only=False)
-        except Exception:  # noqa: BLE001 — the round must never break the
-            # honest escalation
+        except Exception as exc:  # noqa: BLE001 — the round must never break
+            # the honest escalation; the note says why it declined
             outcome = None
+            self._note_swallowed("post_stop_whole_file_repair", exc, path)
         if outcome is None:
             self.journal.emit(
                 "post_stop_model_round_declined",
@@ -11981,9 +11994,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                 (file_validation.hard_failures
                  if file_validation is not None else []),
                 deterministic_only=False, wall_deadline=wall_deadline)
-        except Exception:  # noqa: BLE001 — the round must never break the
-            # honest escalation
+        except Exception as exc:  # noqa: BLE001 — the round must never break
+            # the honest escalation; the note says why it declined
             outcome = None
+            self._note_swallowed("zero_resolution_whole_file_repair", exc,
+                                 path)
         if outcome is None:
             self.journal.emit(
                 "zero_resolution_file_round_declined", {"path": path},
@@ -12360,8 +12375,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                         path, units[0].language,
                         units[0].original_worktree_text, units,
                     )
-                except Exception:
+                except Exception as exc:
                     _gf = None
+                    self._note_swallowed("phase1_generated_file_take", exc,
+                                         path)
                 if _gf is not None:
                     accepted = _gf[0]
                     original = accepted[0][0].original_worktree_text
@@ -12380,8 +12397,10 @@ attach_brief_advisory(prompt, _brief, _budget)
                         wall_deadline=_file_wall_deadline,
                         phase1_fast_path=True,
                     )
-                except Exception:
+                except Exception as exc:
                     _fp = None
+                    self._note_swallowed("phase1_true_side_portfolio", exc,
+                                         path)
                 if _fp is not None:
                     accepted = _fp[0]
                     original = accepted[0][0].original_worktree_text
@@ -12686,10 +12705,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                     _deferred_acc = self._defer_escalated_units_to_ladder(
                         path, accepted, escalated_units,
                         wall_deadline=_file_wall_deadline)
-                except Exception:  # noqa: BLE001 — S28-372: the defer is
-                    # best-effort; the escalation must stand no matter
-                    # what the rescue plumbing does
+                except Exception as exc:  # noqa: BLE001 — S28-372: the defer
+                    # is best-effort; the escalation must stand no matter
+                    # what the rescue plumbing does. The note says what it did.
                     _deferred_acc = None
+                    self._note_swallowed("defer_escalated_units", exc, path)
                 if _deferred_acc is not None:
                     accepted = _deferred_acc
                     accepted_by_path[path] = accepted
@@ -14653,10 +14673,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         path, language, original, units,
                                         buffer,
                                         wall_deadline=_file_wall_deadline)
-                                except Exception:  # noqa: BLE001 — rescue
-                                    # is a recovery mechanism; never break
-                                    # the exhaustion path.
+                                except Exception as exc:  # noqa: BLE001 — the
+                                    # rescue is a recovery mechanism; never
+                                    # break the exhaustion path. The note
+                                    # says why it gave up.
                                     _str_res = None
+                                    self._note_swallowed(
+                                        "side_takeover_rescue", exc, path)
                                 if _str_res is not None:
                                     accepted, buffer, file_validation = (
                                         _str_res)
@@ -15015,16 +15038,21 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     buffer, file_validation,
                                     _composed_ranges_for(
                                         original, accepted))
-                            except Exception:  # noqa: BLE001 — never breaks
+                            except Exception as exc:  # noqa: BLE001 — never
+                                # breaks; the note says why the door declined
                                 _cm = None
+                                self._note_swallowed("arity_repair", exc, path)
                         if _cm is None:
                             try:
                                 _cm = self._try_context_merge(
                                     path, language, original, units, accepted,
                                     buffer, file_validation,
                                     wall_deadline=_file_wall_deadline)
-                            except Exception:  # noqa: BLE001 — last door, never breaks
+                            except Exception as exc:  # noqa: BLE001 — last
+                                # door, never breaks; the note says why
                                 _cm = None
+                                self._note_swallowed("context_merge", exc,
+                                                     path)
                         if _cm is not None:
                             _cm_accepted, _cm_buffer = _cm
                             accepted = _cm_accepted
@@ -27399,8 +27427,11 @@ attach_brief_advisory(prompt, _brief, _window)
                             getattr(accepted[0][0], "language", None),
                             (accepted[0][0].original_worktree_text or ""),
                             [accepted[0][0]], accepted, buffer, None)
-                    except Exception:  # noqa: BLE001 — never break the floor
+                    except Exception as exc:  # noqa: BLE001 — never break
+                        # the floor; the note says why the shot declined
                         _cm = None
+                        self._note_swallowed(
+                            "floored_takeover_context_merge", exc, path)
                     if _cm is not None:
                         _cm_accepted, _cm_buffer = _cm
                         # RR-N-03: the leg served this floored take —
