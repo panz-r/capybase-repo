@@ -721,3 +721,37 @@ def test_a_failed_capture_does_not_step_scope_the_stash_filter(tmp_path):
     assert orch._step_merged_paths(result, step_scoped=True) == []
     dirty = ["src/resolved.c", "config.h.in"]  # resolution + build artifact
     assert orch._continue_stash_files(result, dirty) == ["config.h.in"]
+
+
+def test_a_failed_restore_in_the_waiver_names_the_file(tmp_path, monkeypatch):
+    """The waiver puts each pristine side's text into the merged files and
+    writes the merged texts back afterwards. A restore that failed (a full
+    disk) declined the waiver correctly and said nothing, while the merged
+    file now held a pristine side's text. The path and the error are
+    journaled; the waiver is still declined, so today's indictment stands."""
+    import pathlib
+    orch = _ci_stub(tmp_path)
+    run = _run("make[1]: Entering directory\n" f"{_ERA_ERR}\n")
+    side_cur = "src/vdbe.c:640:2: error: 'iMeta' undeclared here (not in a function)\n"
+    side_rep = "src/vdbe.c:801:9: error: 'iMeta' undeclared here (not in a function)\n"
+    merged = b"int vdbe_merged;\n"
+    orch, _calls = _ci_attach(
+        orch, run, [side_cur, side_rep],
+        {"current": "int vdbe_old;\n", "replayed": "int vdbe_new;\n"},
+        merged, "src/vdbe.c")
+    real = pathlib.Path.write_bytes
+
+    def _no_room(self, data):
+        if data == merged:                 # the write-back of the merged text
+            raise OSError(28, "No space left on device")
+        return real(self, data)
+
+    monkeypatch.setattr(pathlib.Path, "write_bytes", _no_room)
+    ok = orch._run_tests("pre_continue", _result(("src/vdbe.c",)))
+    assert ok is False
+    assert orch._last_tests_compiler_indictment is True   # fail closed
+    events = [p for e, p in orch.journal.events
+              if e == "indictment_waiver_restore_failed"]
+    assert events, "the failed restore is not journaled"
+    assert events[0]["path"] == "src/vdbe.c"
+    assert events[0]["error"] == "OSError: [Errno 28] No space left on device"

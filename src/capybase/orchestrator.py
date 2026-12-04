@@ -16062,10 +16062,13 @@ attach_brief_advisory(prompt, _brief, _budget)
         command, no merged paths, a missing/unreadable side text, a side
         leg that cannot run (any exception — a fresh timeout included),
         or ANY side-specific error keeps today's indictment. TOTAL sharing
-        only. Cost-bounded: two extra builds, only ever on the indictment
-        path (the session is about to escalate anyway), each leg inside
-        ``_run_raw_test``'s 120s timeout; the merged worktree texts are
-        restored byte-exact after every run.
+        only. Cost: two extra builds, only ever on the indictment path
+        (the session is about to escalate anyway), each unbounded like
+        every build since the timeout state machine went (the case-level
+        budget is the backstop); the merged worktree texts are restored
+        byte-exact after every run, and a restore that fails is journaled
+        under ``indictment_waiver_restore_failed`` with its path: the
+        file then holds a pristine side's text, or is absent.
         """
         try:
             import re as _re_ci
@@ -16126,6 +16129,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                         else:
                             f.write_bytes(blob)
                     except OSError as exc:
+                        # Said here, with the path: the outer handler only
+                        # declines the waiver, and the file now holds a
+                        # pristine side's text, or is absent.
+                        self.journal.emit(
+                            "indictment_waiver_restore_failed",
+                            {"path": p, "error": exc_text(exc)},
+                            step_index=self.step, path=p)
                         if _restore_err is None:
                             _restore_err = exc
                 if _restore_err is not None:
