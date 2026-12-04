@@ -68,6 +68,17 @@ def test_a_registered_suite_is_the_gates_second_stage(config_for):
     assert cfg.tests.required is False
 
 
+def test_the_takeover_switch_still_builds_a_config(config_for, monkeypatch):
+    """CAPYBASE_DISABLE_TAKEOVER=1 turned three mechanisms off. Two of them
+    graduated and lost their flags, and the switch's assignments to the
+    gone fields raised while the case's config was built: every case
+    failed with the switch set. It now turns off the one mechanism that
+    still has a flag, the wholesale-winner floor."""
+    monkeypatch.setenv("CAPYBASE_DISABLE_TAKEOVER", "1")
+    cfg = config_for(_case())
+    assert cfg.future.enable_wholesale_winner_floor is False
+
+
 def test_the_suite_command_is_the_one_scoring_runs(config_for):
     """Clamped the same way, so the session and the scoring stage judge
     by one command."""

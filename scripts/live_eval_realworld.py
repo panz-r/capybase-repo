@@ -3059,14 +3059,14 @@ def _config_for(case: Case, *, has_crate: bool = False) -> Config:
     # draws. Same builder, same fact.
     globals()["_CAL_REPORT"] = _cal_report
     cfg.model.temperature = 0.2
-    # A/B kill switch for the whole-file takeover mechanisms (regression
-    # attribution): setting CAPYBASE_DISABLE_TAKEOVER=1 runs the pre-af41b2e
-    # resolution flow (no Phase-1 fast path, no asymmetry takeover, no
-    # mid-band subsumption) so a failing case can be rerun to decide whether
-    # the takeover or the underlying cascade is at fault.
+    # A/B attribution switch for the wholesale-winner floor (regression
+    # attribution): setting CAPYBASE_DISABLE_TAKEOVER=1 turns that floor
+    # off, so a failing case can be rerun to decide whether the floor or
+    # the underlying cascade is at fault. The switch once also turned off
+    # the asymmetry takeover and the mid-band subsumption; both graduated
+    # and lost their flags, and the assignments to the gone fields raised
+    # on every case: the switch failed every case it was set for.
     if os.environ.get("CAPYBASE_DISABLE_TAKEOVER", "") == "1":
-        cfg.future.enable_true_side_asymmetry_takeover = False
-        cfg.future.enable_midband_subsumption_takeover = False
         cfg.future.enable_wholesale_winner_floor = False
     # S28-180 pilot gate: the side-consistent repair feedback is default
     # OFF; the screening rerun opts in via env (feedback-only — the

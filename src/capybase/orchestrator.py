@@ -29021,10 +29021,9 @@ attach_brief_advisory(prompt, _brief, _window)
         2. Asymmetry takeover — one side rewrote the file wholesale
            (full-file churn gates, see ``merge_intent.asymmetry_takeover_gates``)
            and the per-unit merge resurrected a large fraction of that side's
-           deletions. Acting since daf8be05 (large-file efficiency):
-           ``future.enable_true_side_asymmetry_takeover`` default True;
-           the gate values are journaled either way as
-           ``asymmetry_takeover_gate`` events.
+           deletions. Acting since daf8be05 (large-file efficiency), with
+           no flag since the mechanism graduated; the gate values are
+           journaled either way as ``asymmetry_takeover_gate`` events.
 
         The index stages (2 = current, 3 = replayed) hold the pristine side
         files; each becomes a whole-file candidate via a synthetic whole_file

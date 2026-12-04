@@ -264,7 +264,8 @@ def _subsumption_adjudication_prompt(
     files: the question is about the loser's edit set, and diff-shaped
     prompts fit the fragment budget the model handles best. Validated
     offline against the 45 active-corpus mid-band cases before wiring
-    (see enable_midband_subsumption_takeover in config.py).
+    (the in-band test is ``merge_intent.midband_subsumption_gates``; the
+    mechanism carries no flag).
 
     ``tree``: the winner's related files (subsumption_evidence.
     gather_winner_tree) — evidence for code the rewrite MOVED.
