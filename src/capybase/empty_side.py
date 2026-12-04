@@ -149,21 +149,19 @@ class EmptySideMixin:
         # Before the jaccard gate; s27-66: the RAW original (the blanked
         # baseline keeps comment ghosts); s27-71: sibling units' unresolved
         # blocks excluded too.
-        _span = unit.marker_span
         _orig_lines = (unit.original_worktree_text or "").split("\n")
-        _excl = {_span}
+        # the unit's own span is always one of them: a unit without a
+        # span returned at the top of this method
+        _excl = {unit.marker_span}
         for _sib in (unit.structural_metadata.get("sibling_units")
                      or ()):  # noqa: SIM118
             _ss = _sib.get("marker_span")
             if (isinstance(_ss, (list, tuple)) and len(_ss) == 2
                     and all(isinstance(x, int) for x in _ss)):
                 _excl.add((_ss[0], _ss[1]))
-        if _span is not None or len(_excl) > 1:
-            _keep = [ln for i, ln in enumerate(_orig_lines)
-                     if not any(a <= i <= b for a, b in _excl)]
-            _outside = "\n".join(_keep)
-        else:
-            _outside = unit.original_worktree_text or ""
+        _keep = [ln for i, ln in enumerate(_orig_lines)
+                 if not any(a <= i <= b for a, b in _excl)]
+        _outside = "\n".join(_keep)
         _other_stripped = (other_block or "").strip()
         # s27-67 (D4): a >=2-line block, whitespace-normalized; s27-71:
         # LINE-ANCHORED — a CONTIGUOUS run of the outside's lines (the
