@@ -123,3 +123,29 @@ def test_build_key_distinguishes_content_and_command():
     b = t.build_key("cmake --build build", "int y;\n")
     c = t.build_key("make -j4", "int x;\n")
     assert a != b and a != c
+
+
+def test_build_key_keeps_raw_bytes_apart():
+    """A file decoded with surrogateescape carries each raw non-UTF-8
+    byte as a lone surrogate. The key's ``replace`` encode mapped every
+    one of them to U+FFFD, so two candidates differing in one raw byte
+    shared a key and the second adopted the first's build outcome: a
+    verdict for bytes it never contained. Here the two bytes are 0xE9
+    and 0xE8."""
+    t = BuildStateTracker()
+    a = t.build_key("make", "int caf\udce9;\n")
+    b = t.build_key("make", "int caf\udce8;\n")
+    assert a is not None and a != b
+    assert t.flap_key("make", "int caf\udce9;\n") != t.flap_key(
+        "make", "int caf\udce8;\n")
+
+
+def test_build_key_is_unchanged_for_clean_text():
+    """The carrier encoding is the plain UTF-8 bytes for clean text:
+    the key an ordinary build shared under the old encode is the key it
+    shares now."""
+    import hashlib
+    t = BuildStateTracker()
+    cmd, content = "cmake --build build", "int main(){}\n"
+    assert t.build_key(cmd, content) == hashlib.sha1(
+        f"{cmd}\x00{content}".encode("utf-8")).hexdigest()[:16]

@@ -30,6 +30,7 @@ from capybase.adapters.parsers import (
     splice_resolution,
 )
 from capybase.causal_validation import linker_undefined_symbols
+from capybase.carrier import carrier_key
 from capybase.conflict_model import (
     CandidateResolution,
     ConflictUnit,
@@ -7807,22 +7808,34 @@ class BuildStateTracker:
     def build_key(self, cmd: str, content: str | None) -> str | None:
         """Share key: build command + hash of the target content (the
         tree state a validation build observes is dominated by the file
-        text under validation). None when sharing is off."""
+        text under validation). None when sharing is off.
+
+        Both parts hash through ``carrier_key``. A file decoded with
+        surrogateescape carries each raw non-UTF-8 byte as a lone
+        surrogate, and the ``replace`` encode mapped every one of them
+        to U+FFFD: two candidates differing in one such byte then
+        shared a key, and the second adopted the build outcome of bytes
+        it never contained. Carrier keys are the same bytes for clean
+        text, so the key of an ordinary build does not move."""
         if not self.single_flight or not cmd:
             return None
         import hashlib as _hl
         return _hl.sha1(
-            f"{cmd}\x00{content or ''}".encode("utf-8", "replace")).hexdigest()[:16]
+            carrier_key(cmd) + b"\x00" + carrier_key(content or "")
+        ).hexdigest()[:16]
 
     def flap_key(self, cmd: str, content: "str | None") -> "str | None":
         """TRIAL-R85: the flap ledger's key — cmd + content hash,
         UNCONDITIONAL (single_flight off must not silence flap
-        detection the way build_key's None return would)."""
+        detection the way build_key's None return would). Same injective
+        encoding as build_key: two contents folded onto one key would
+        read as a verdict flip of one content."""
         if not cmd:
             return None
         import hashlib as _hl
         return _hl.sha1(
-            f"{cmd}\x00{content or ''}".encode("utf-8", "replace")).hexdigest()[:16]
+            carrier_key(cmd) + b"\x00" + carrier_key(content or "")
+        ).hexdigest()[:16]
 
     def note_build_outcome(self, key: "str | None", ok: bool) -> bool:
         """TRIAL-R85 (duckdb-0483): record a verdict in the flap ledger.
