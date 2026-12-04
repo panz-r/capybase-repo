@@ -338,6 +338,8 @@ def rehearse_rebase(
     interactive: bool = True,
     resolution_engine=None,
     calibration_report: "dict | None" = None,
+    color: bool = False,
+    log_prompts_dir: "str | None" = None,
 ) -> RehearsalReport:
     """Rehearse a full rebase in an isolated session-ODB scratch; return a report.
 
@@ -408,8 +410,11 @@ def rehearse_rebase(
         #    untouched. candidate_mode: the in-run backup branches are
         #    scratch-internal — the orchestrator's backup hints would hand
         #    the user a command that fails against the main repo.
+        # --color and --log-prompts reach this constructor as they reach the
+        # in-place one: the session built here is the one that runs.
         kwargs = {"repo": str(worktree_path), "session_id": pre_sid,
-                  "candidate_mode": True}
+                  "candidate_mode": True, "color": color,
+                  "log_prompts_dir": log_prompts_dir}
         if resolution_engine is not None:
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)

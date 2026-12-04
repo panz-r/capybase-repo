@@ -1610,9 +1610,24 @@ def _run_metrics(config: Config, repo: str, *, out=sys.stdout) -> int:
     return 0
 
 
+def _resolved_color(args) -> bool:
+    """What --color means for this invocation: forced on or off by the
+    flag, else auto-detected from the stream."""
+    from capybase.color import color_enabled
+
+    color = getattr(args, "color", None)
+    if color is None:
+        color = color_enabled(sys.stdout)
+    return color
+
+
 def _dispatch_rebase(args, config, orch, calibration_report=None):
     """The rebase command's mode dispatch (candidate default,
-    --dry-run rehearsal, --in-place legacy)."""
+    --dry-run rehearsal, --in-place legacy).
+
+    --color and --log-prompts are passed to each mode's own orchestrator:
+    the candidate mode and the rehearsal build theirs inside, and the
+    flags used to stop at the in-place constructor."""
     # P2 default flip: the candidate mode is the default (the design's
     # "never mutate the source branch"); --in-place opts back into the
     # legacy mutate-and-abort path; --dry-run stays the throwaway
@@ -1639,6 +1654,8 @@ def _dispatch_rebase(args, config, orch, calibration_report=None):
             # RR35-24: the candidate session's journal carries the
             # calibration fact (the report a harvest reads).
             calibration_report=calibration_report,
+            color=_resolved_color(args),
+            log_prompts_dir=getattr(args, "log_prompts", None),
         )
         print(report.summary())
         return 0 if report.would_succeed else 1
@@ -1652,6 +1669,8 @@ def _dispatch_rebase(args, config, orch, calibration_report=None):
             abort_on_escalation=getattr(args, "abort_on_escalation", True),
             interactive=getattr(args, "interactive", True),
             calibration_report=calibration_report,   # RR35-24
+            color=_resolved_color(args),
+            log_prompts_dir=getattr(args, "log_prompts", None),
         )
         # History-aware report (#9 step 10) when a plan was active; else the
         # terse summary (summary_history falls back to summary itself).
@@ -2152,12 +2171,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         session = getattr(args, "session", None) or getattr(args, "resume", None)
         # Color: --color forces on, --no-color forces off, default auto-detects
-        # via color_enabled(stdout) honoring NO_COLOR/FORCE_COLOR/isatty.
-        from capybase.color import color_enabled
-
-        color = getattr(args, "color", None)
-        if color is None:
-            color = color_enabled(sys.stdout)
+        # via color_enabled(stdout) honoring NO_COLOR/FORCE_COLOR/isatty - the
+        # same resolution every rebase mode's orchestrator gets.
+        color = _resolved_color(args)
         orch = Orchestrator(
             config, repo=args.repo, session_id=session, color=color,
             log_prompts_dir=getattr(args, "log_prompts", None),

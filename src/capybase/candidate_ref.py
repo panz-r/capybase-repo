@@ -442,6 +442,8 @@ def run_candidate_rebase(
     abort_on_escalation: bool = True,
     interactive: bool = True,
     calibration_report: "dict | None" = None,
+    color: bool = False,
+    log_prompts_dir: "str | None" = None,
 ) -> CandidateReport:
     """Run the entire rebase on a candidate branch; never touch the source.
 
@@ -606,8 +608,11 @@ def run_candidate_rebase(
         orch_target = report.target_oid
 
         # 4. The orchestrator's existing loop runs inside, unchanged.
+        # --color and --log-prompts reach this constructor as they reach the
+        # in-place one: the session built here is the one that runs.
         kwargs = {"repo": str(worktree_path), "session_id": pre_sid,
-                  "candidate_mode": True}
+                  "candidate_mode": True, "color": color,
+                  "log_prompts_dir": log_prompts_dir}
         if resolution_engine is not None:
             kwargs["resolution_engine"] = resolution_engine
         orch = Orchestrator(config, **kwargs)
