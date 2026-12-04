@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from capybase.deterministic_rungs import _phase2_fallback_build_cmd
+from capybase.journal import exc_text
 from capybase.unit_outcomes import StepResult
 from pathlib import Path
 
@@ -694,7 +695,7 @@ class TestExecutionMixin:
             except Exception as exc:  # noqa: BLE001 — fail-open, always
                 self.journal.emit(
                     "causal_validation_error",
-                    {"error": str(exc)[:200]}, step_index=self.step)
+                    {"error": exc_text(exc, 200)}, step_index=self.step)
             # P31 (S29-235): stability handling. A first-comparison
             # CANDIDATE_REGRESSION on a POTENTIALLY_NONDETERMINISTIC
             # validator gets ONE confirmation run of the same gate
@@ -731,7 +732,7 @@ class TestExecutionMixin:
                     try:
                         self.journal.emit(
                             "causal_confirmation_error",
-                            {"label": label, "error": str(exc)[:200]},
+                            {"label": label, "error": exc_text(exc, 200)},
                             step_index=self.step)
                     except Exception:  # noqa: BLE001 — state stands
                         pass

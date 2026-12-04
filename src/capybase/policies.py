@@ -29,6 +29,7 @@ policy DSL — four small classes, each answering one domain question.
 
 from __future__ import annotations
 
+from capybase.journal import exc_text
 from capybase.evidence_fabric import (
     POLARITY_SUPPORT,
     Decision,
@@ -427,7 +428,7 @@ def run_policy_shadows(fabric, keys, active: Decision,
         except Exception as exc:  # noqa: BLE001 — the shadow never
             if emit:              # gates anything, including itself
                 emit("policy_shadow_error",
-                     {"policy": name, "error": str(exc)[:160]})
+                     {"policy": name, "error": exc_text(exc, 160)})
             continue
         if (shadow.result != active.result
                 or shadow.rule_path != active.rule_path):

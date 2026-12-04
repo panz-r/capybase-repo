@@ -11,6 +11,7 @@ jury_pipeline pattern, 25f3186e).
 from __future__ import annotations
 
 from capybase.conflict_model import ConflictUnit
+from capybase.journal import exc_text
 from capybase.unit_outcomes import StepResult
 
 class ReportingMixin:
@@ -171,7 +172,7 @@ class ReportingMixin:
                 self.journal.emit(    # OBSERVABLE
                     "acceptance_fabric_error",
                     {"stage": "fabric_adapter",
-                     "error": str(exc)[:200]},
+                     "error": exc_text(exc, 200)},
                     step_index=result.step_index)
             report = self.paths.final / "accept-report.md"
             header = f"## step {result.step_index}\n\n"
@@ -201,7 +202,7 @@ class ReportingMixin:
                 self.journal.emit(
                     "acceptance_report_degraded",
                     {"reason": f"{type(exc).__name__}: "
-                               f"{str(exc)[:160]}"},
+                               f"{exc_text(exc, 160)}"},
                     step_index=self.step)
             except Exception:  # noqa: BLE001 — never block the rebase
                 pass

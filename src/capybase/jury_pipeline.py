@@ -14,6 +14,7 @@ composition is transparent to every caller.
 from __future__ import annotations
 
 from capybase.escalation import write_review_bundle
+from capybase.journal import exc_text
 from capybase.langs import any_of as _lang_any_of
 
 
@@ -301,7 +302,7 @@ class JuryPipelineMixin:
                             "jury_enforce_action_failed",
                             {"path": path,
                              "error": f"{type(exc).__name__}: "
-                                      f"{str(exc)[:120]}"},
+                                      f"{exc_text(exc, 120)}"},
                             step_index=self.step, path=path)
                     except Exception:  # noqa: BLE001 — latch stands
                         pass

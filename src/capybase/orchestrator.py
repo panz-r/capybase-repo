@@ -61,7 +61,7 @@ from capybase.repair_loop import (
     CAUSAL_REPAIR_WALL_CEILING_S as _CAUSAL_REPAIR_WALL_CEILING_S,
     PROBLEM_BANK_MULTIPLIER as _PROBLEM_BANK_MULTIPLIER,
 )
-from capybase.journal import Journal
+from capybase.journal import Journal, exc_text
 from capybase.policy import Policy
 from capybase.policy_strictness import StrictnessPolicy
 from capybase.resolution_engine import ResolutionEngine
@@ -3997,7 +3997,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         except Exception as exc:  # noqa: BLE001 - request failed → fall through
             self.journal.emit(
                 "splice_selection_request_failed",
-                {"error": str(exc)[:200]},
+                {"error": exc_text(exc, 200)},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
             )
             return None
@@ -4248,7 +4248,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         except Exception as exc:  # noqa: BLE001 - request failed → fall through
             self.journal.emit(
                 "block_capture_request_failed",
-                {"error": str(exc)[:200]},
+                {"error": exc_text(exc, 200)},
                 step_index=self.step,
                 path=unit.path,
                 unit_id=unit.unit_id,
@@ -6218,7 +6218,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             self.journal.emit(
                 "semantic_assurance_error",
                 {"step": self.step,
-                 "error": str(exc)[:200]},
+                 "error": exc_text(exc, 200)},
                 step_index=self.step)
         finally:
             shutil.rmtree(scratch_git.repo.parent,
@@ -8712,7 +8712,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 self.journal.emit(
                     "terminal_beam_error",
                     {"path": path, "round": _round,
-                     "error": f"{type(exc).__name__}: {str(exc)[:120]}"},
+                     "error": f"{type(exc).__name__}: {exc_text(exc, 120)}"},
                     step_index=self.step, path=path)
                 return None
             if beam is None:
@@ -9735,7 +9735,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 "series_recovery_error",
                 {"error": f"adoption raised: "
                           f"{type(exc).__name__}: "
-                          f"{str(exc)[:140]}"},
+                          f"{exc_text(exc, 140)}"},
                 step_index=self.step)
             return
         if result.outcome == "adopted":
@@ -9962,7 +9962,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     "series_recovery_error",
                     {"error": f"on-demand generation: "
                               f"{type(exc).__name__}: "
-                              f"{str(exc)[:140]}"},
+                              f"{exc_text(exc, 140)}"},
                     step_index=self.step)
             except Exception:  # noqa: BLE001
                 pass
@@ -10233,7 +10233,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     "series_recovery_error",
                     {"error": f"sibling evidence: "
                               f"{type(exc).__name__}: "
-                              f"{str(exc)[:140]}"},
+                              f"{exc_text(exc, 140)}"},
                     step_index=self.step)
             except Exception:  # noqa: BLE001
                 pass
@@ -10331,7 +10331,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 self.journal.emit(
                     "series_recovery_error",
                     {"error": f"prefetch: {type(exc).__name__}: "
-                              f"{str(exc)[:140]}"},
+                              f"{exc_text(exc, 140)}"},
                     step_index=self.step)
             except Exception:  # noqa: BLE001
                 pass
@@ -10472,7 +10472,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 self.journal.emit(
                     "series_recovery_error",
                     {"error": f"{type(exc).__name__}: "
-                              f"{str(exc)[:160]}"},
+                              f"{exc_text(exc, 160)}"},
                     step_index=self.step)
             except Exception:  # noqa: BLE001
                 pass
@@ -10615,7 +10615,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     self.journal.emit(
                         "series_recovery_error",
                         {"error": f"forecast: {type(exc).__name__}: "
-                                  f"{str(exc)[:140]}"},
+                                  f"{exc_text(exc, 140)}"},
                         step_index=self.step)
                 except Exception:  # noqa: BLE001
                     pass
@@ -10668,7 +10668,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         "series_recovery_error",
                         {"error": f"scheduler advisory: "
                                   f"{type(exc).__name__}: "
-                                  f"{str(exc)[:140]}"},
+                                  f"{exc_text(exc, 140)}"},
                         step_index=self.step)
                 except Exception:  # noqa: BLE001
                     pass
@@ -10761,7 +10761,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 self.journal.emit(
                     "series_recovery_error",
                     {"error": f"{type(exc).__name__}: "
-                              f"{str(exc)[:160]}"},
+                              f"{exc_text(exc, 160)}"},
                     step_index=self.step)
             except Exception:  # noqa: BLE001
                 pass
@@ -17060,7 +17060,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception as exc:  # noqa: BLE001 — repair is best-effort
             self.journal.emit(
                 "micro_cegis_stage_failed",
-                {"stage": "duplicates", "error": str(exc)[:120]},
+                {"stage": "duplicates", "error": exc_text(exc, 120)},
                 step_index=self.step)
             _dirty = True
         if repaired and self._micro_re_gate(result):
@@ -17082,7 +17082,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception as exc:  # noqa: BLE001 — repair is best-effort
             self.journal.emit(
                 "micro_cegis_stage_failed",
-                {"stage": "symbol_inject", "error": str(exc)[:120]},
+                {"stage": "symbol_inject", "error": exc_text(exc, 120)},
                 step_index=self.step)
             _dirty = True
         if injected and self._micro_re_gate(result):
@@ -17098,7 +17098,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         except Exception as exc:  # noqa: BLE001 — repair is best-effort
             self.journal.emit(
                 "micro_cegis_stage_failed",
-                {"stage": "missing_symbol", "error": str(exc)[:120]},
+                {"stage": "missing_symbol", "error": exc_text(exc, 120)},
                 step_index=self.step)
             _dirty = True
         if patched and self._micro_re_gate(result):
@@ -17267,7 +17267,7 @@ attach_brief_advisory(
             except Exception as exc:  # noqa: BLE001 — empty/unparseable model output
                 self.journal.emit(
                     "micro_cegis_patch_failed",
-                    {"symbol": symbol, "error": str(exc)[:120]},
+                    {"symbol": symbol, "error": exc_text(exc, 120)},
                     step_index=self.step, path=path)
                 continue
             new_text, warnings = apply_search_replace(buffer, edits)
@@ -30852,7 +30852,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 self.journal.emit(    # OBSERVABLE
                     "causal_validation_error",
                     {"stage": "fabric_adapter",
-                     "error": str(exc)[:200]}, step_index=self.step)
+                     "error": exc_text(exc, 200)}, step_index=self.step)
         return conclusion, delta
 
     def _snapshot_candidate_state(self, touched: list[str]) -> dict:
@@ -31333,7 +31333,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     self.journal.emit(
                         "causal_repair_error",
                         {"stage": "fabric_adapter",
-                         "error": str(exc)[:200]},
+                         "error": exc_text(exc, 200)},
                         step_index=self.step)
                 if plan_reasons:
                     self.journal.emit(
@@ -31614,7 +31614,7 @@ attach_brief_advisory(prompt, _brief, _window)
                         # failures (the success itself stands)
                         self.journal.emit(
                             "causal_repair_experience_failed",
-                            {"error": str(exc)[:160]},
+                            {"error": exc_text(exc, 160)},
                             step_index=self.step)
                     # the repaired files are staged; the continue commits
                     # them (the micro-CEGIS staging doctrine)
@@ -31679,7 +31679,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 pass
             self.journal.emit(
                 "causal_repair_error",
-                {"error": str(exc)[:200]}, step_index=self.step)
+                {"error": exc_text(exc, 200)}, step_index=self.step)
             return False
 
     def _repair_calibration(self):
@@ -31802,7 +31802,7 @@ attach_brief_advisory(prompt, _brief, _window)
         except Exception as exc:  # noqa: BLE001 — fail-open, but
             self.journal.emit(    # OBSERVABLE
                 "repair_rules_promoted",
-                {"error": str(exc)[:160]},
+                {"error": exc_text(exc, 160)},
                 step_index=self.step)
 
     def _portfolio_chooser(self):
@@ -31933,7 +31933,7 @@ attach_brief_advisory(prompt, _brief, _window)
             except Exception as exc:  # noqa: BLE001 — best-effort
                 self.journal.emit(
                     "causal_repair_model_error",
-                    {"rung": rung, "error": str(exc)[:120],
+                    {"rung": rung, "error": exc_text(exc, 120),
                      "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return None
@@ -32041,7 +32041,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 self.journal.emit(    # OBSERVABLE
                     "causal_repair_model_error",
                     {"rung": rung, "stage": "fabric_adapter",
-                     "error": str(exc)[:120]}, step_index=self.step)
+                     "error": exc_text(exc, 120)}, step_index=self.step)
             return apps
 
         # P71: the profile routes the ladder — a rung whose
@@ -32155,7 +32155,7 @@ attach_brief_advisory(prompt, _brief, _window)
             self.journal.emit(
                 "causal_repair_fillin",
                 {"rung": rung, "mode": "declined",
-                 "options": len(options), "error": str(exc)[:80]},
+                 "options": len(options), "error": exc_text(exc, 80)},
                 step_index=self.step)
             return None, "declined"
         text = (getattr(resp, "text", "") or "").strip()
@@ -32240,7 +32240,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 # 'prompt chars max: 0' (the misdiagnosis it exists for)
                 self.journal.emit(
                     "causal_repair_model_error",
-                    {"rung": 2, "error": str(exc)[:120],
+                    {"rung": 2, "error": exc_text(exc, 120),
                      "prompt_chars": len(prompt)},
                     step_index=self.step)
                 return []
