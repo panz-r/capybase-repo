@@ -6984,7 +6984,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _stash_keys = (
             "_last_causal_delta", "_last_tests_compiler_indictment",
             "_last_attributed_merge_errors", "_last_gate_cmd",
-            "_last_tests_no_new_regression", "_last_test_verdict")
+            "_last_test_verdict")
         _stash = {k: getattr(self, k, None) for k in _stash_keys}
         try:
             ok = self._run_tests("pre_continue", synth)
@@ -9782,19 +9782,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # advisory's second acting consumer): the scheduler's
             # optional-budget reservation, consumed at the one
             # seat that STARTS a future (adopting the speculative
-            # trajectory) — the label on the event (metadata: the
-            # current resolution's budget is never reduced), the
-            # structured marker stashed for the harness's budget
-            # pool
+            # trajectory) — as metadata on the event (the current
+            # resolution's budget is never reduced). Both figures,
+            # the reservation and what remained at the adoption, are
+            # the event's: nothing reads them off the orchestrator.
             adv = getattr(self, "_scheduler_advisory", None)
             from capybase.scheduler_advisory import RESERVE_NONE
             reservation = adv.budget_reservation \
                 if adv is not None else RESERVE_NONE
             remaining_at_adoption = adv.remaining \
                 if adv is not None else 0
-            self._series_budget_reserve = {
-                "reservation": reservation,
-                "remaining": remaining_at_adoption}
             self.journal.emit(
                 "series_adoption",
                 {"outcome": result.outcome,
@@ -9804,6 +9801,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  "store_reset": store_reset,
                  "resumed": resumed,
                  "budget_reservation": reservation,
+                 "budget_remaining": remaining_at_adoption,
                  "admission": admission.decision
                  if admission is not None else
                  "no_counterexample"},

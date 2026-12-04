@@ -380,7 +380,6 @@ class TestExecutionMixin:
         # invisible at the gate). Extract the error-carrying lines so they
         # surface in the journal and feed the attribution below.
         self._last_tests_compiler_indictment = False
-        self._last_tests_no_new_regression = False
         self._last_gate_new_diagnostics = None
         # The attributed-error list and the gate command are written only
         # inside the indictment and causal arms. When a gate fails without
@@ -783,7 +782,6 @@ class TestExecutionMixin:
                 # the gate continues, recorded as exactly that (never a
                 # pass): the candidate introduced nothing the pristine
                 # target lacked, wherever the diagnostic points.
-                self._last_tests_no_new_regression = True
                 self._last_test_verdict = (
                     (self._last_test_verdict or "tests failed")
                     + " — no new regression vs the pristine target "

@@ -977,9 +977,10 @@ def test_the_discipline_off_shape_is_silent(tmp_path):
 def test_the_reserve_rides_the_adoption(tmp_path):
     """S30-105: the advisory's second acting consumer — the
     optional-budget reservation rides the ADOPTION event (the one
-    seat that STARTS a future) as a LABEL, with the structured
-    marker stashed for the harness's budget pool; the sweep
-    fixture adopts with nothing remaining — the none label."""
+    seat that STARTS a future) as metadata, with what remained at the
+    adoption beside it on the event; the sweep fixture adopts with
+    nothing remaining — the none label. Nothing is stashed on the
+    orchestrator for a harness consumer: the event is the record."""
     from capybase.scheduler_advisory import RESERVE_NONE
     repo, t1 = _sweep_repo(tmp_path)
     orch = _orch(repo)
@@ -1018,8 +1019,8 @@ def test_the_reserve_rides_the_adoption(tmp_path):
     ad = _events(orch, "series_adoption")
     assert ad and ad[0]["outcome"] == "adopted"
     assert ad[0]["budget_reservation"] == RESERVE_NONE
-    assert orch._series_budget_reserve == {
-        "reservation": RESERVE_NONE, "remaining": 0}
+    assert ad[0]["budget_remaining"] == 0
+    assert not hasattr(orch, "_series_budget_reserve")
 
 
 def test_the_alternates_resolution_both_layouts(tmp_path):
