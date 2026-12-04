@@ -7731,15 +7731,18 @@ def _known_env_names() -> "set[str]":
     `f"export CAPYBASE_PROFILE_PATH=..."` and the DOCUMENTED
     shell-resolution flow bricked every live run at this gate for the
     repo's own exported names); (2) the quoted-literal scan over the
-    harness + the package (the original IC5 form — env names ARE
-    string literals at their read sites); (3) the EXPORT-FORM scan
-    (`export CAPYBASE_X=`) so future emitters' export lines are known
-    even when the constant drifts."""
+    harness, the package and the corpus build library the harness runs
+    (the original IC5 form — env names ARE string literals at their
+    read sites; the build commands read their job count and their era
+    include prefix from the environment, and both were refused here);
+    (3) the EXPORT-FORM scan (`export CAPYBASE_X=`) so future emitters'
+    export lines are known even when the constant drifts."""
     from capybase.provider_config import SHELL_EXPORT_ENV_NAMES
+    _root = Path(__file__).resolve().parent.parent
     _env_srcs = [Path(__file__).read_text(encoding="utf-8")] + [
         p.read_text(encoding="utf-8")
-        for p in (Path(__file__).resolve().parent.parent / "src"
-                  / "capybase").rglob("*.py")]
+        for p in (list((_root / "src" / "capybase").rglob("*.py"))
+                  + list((_root / "corpus").glob("*.py")))]
     return (
         {"CAPYBASE_WORKTREE_DIR"}
         | set(SHELL_EXPORT_ENV_NAMES)
@@ -7897,9 +7900,10 @@ def main():
     # runR42/runR42F carried CAPYBASE_INTENT_CONTRADICTION_CONSUST and
     # the consult ran OFF through both trials (0 banners vs R41's 16).
     # Refuse before any work: every set CAPYBASE_* name must be one the
-    # HARNESS or the capybase package reads (the env names are string
-    # literals throughout; CAPYBASE_WORKTREE_DIR is read by the runner
-    # library the harness spawns).
+    # HARNESS, the capybase package or the corpus build library it runs
+    # reads (the env names are string literals throughout;
+    # CAPYBASE_WORKTREE_DIR is read by the runner library the harness
+    # spawns).
     _unknown = sorted(
         n for n in os.environ
         if n.startswith("CAPYBASE_") and n not in _known_env_names())

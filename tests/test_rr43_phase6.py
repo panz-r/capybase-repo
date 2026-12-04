@@ -40,6 +40,24 @@ def test_rr43_07_shell_exported_run_starts():
     assert not [n for n in known if n.endswith("CONSUST")]
 
 
+def test_the_build_librarys_variables_are_known_to_the_gate():
+    """The gate's scan covered the harness and the package only. The
+    corpus build library, which the harness runs, reads its build-job
+    count and its era include prefix from the environment; both were
+    refused at the misspelling gate, so neither knob could be set for a
+    live run. Every name the library quotes is known now."""
+    m = _load_harness()
+    known = m._known_env_names()
+    for name in ("CAPYBASE_BUILD_JOBS", "CAPYBASE_ERA_INCLUDE_PREFIX",
+                 "CAPYBASE_TCL_CONFIG_SH"):
+        assert name in known, name
+    quoted = set()
+    for p in (REPO / "corpus").glob("*.py"):
+        quoted |= set(re.findall(r'"(CAPYBASE_[A-Z0-9_]+)"', p.read_text()))
+    assert quoted, "the scan must find the library's readers"
+    assert not (quoted - known), quoted - known
+
+
 def test_rr43_07_the_constant_covers_every_emitted_export():
     """The shared-constant law: every `export CAPYBASE_X=` name cli.py's
     emitter can produce is in SHELL_EXPORT_ENV_NAMES (the emitter
