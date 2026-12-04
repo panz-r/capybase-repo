@@ -17,19 +17,33 @@ from capybase.git_backend import run_git_bytes
 from tests.conftest import git
 
 
+#: The states of a process that has exited: a zombie awaiting its reap,
+#: and the dead state between its exit and its release. Neither can run.
+_EXITED = "ZX"
+
+
 def _state(pid: int) -> str:
-    """``gone`` without a proc entry, ``dead`` for a zombie awaiting its
-    reap, else the live state letter."""
+    """``gone`` without a proc entry, ``dead`` for a process that has
+    exited, else the live state letter.
+
+    Gone has two shapes: a pid with no entry refuses the open (ENOENT),
+    and a process its reaper takes between the open and the read refuses
+    the read (ESRCH). A sleeper the wall has just killed is reaped
+    within the helper's own open-to-read gap. Dead is read at the exit,
+    not at the reap: a zombie lingers for as long as its parent withholds
+    the reap, and is as dead the whole time."""
     try:
         with open(f"/proc/{pid}/stat") as fh:
             stat = fh.read()
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         return "gone"
-    return stat[stat.rindex(")") + 2]
+    letter = stat[stat.rindex(")") + 2]
+    return "dead" if letter in _EXITED else letter
 
 
 def _in_session(sid: int) -> list[tuple[int, str]]:
-    """Live (pid, state) pairs of the processes in session ``sid``."""
+    """Live (pid, state) pairs of the processes in session ``sid``: one
+    that has exited is not live."""
     out = []
     for name in os.listdir("/proc"):
         if not name.isdigit():
@@ -40,7 +54,8 @@ def _in_session(sid: int) -> list[tuple[int, str]]:
         except (OSError, ValueError):
             continue
         # after the comm: state ppid pgrp session ...
-        if len(fields) > 3 and int(fields[3]) == sid and fields[0] != "Z":
+        if (len(fields) > 3 and int(fields[3]) == sid
+                and fields[0] not in _EXITED):
             out.append((int(name), fields[0]))
     return sorted(out)
 
