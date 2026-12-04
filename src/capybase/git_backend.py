@@ -96,7 +96,13 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
     (a path must never pass a text decoder): the same legs — stdin
     DEVNULL, the CAPYBASE_GIT_WALL wall (a timeout reads ``returncode
     -1``), the session env with ``env`` applied last — and stdout and
-    stderr passed through undecoded."""
+    stderr passed through undecoded.
+
+    The child leads its own session and the wall kills the whole group,
+    the way ``GitBackend._run`` does. A bare ``subprocess.run`` kills the
+    direct child only: a git command that left a grandchild behind (a
+    hook's helper, a credential askpass) outlived the wall. As in _run,
+    a substituted ``subprocess.run`` keeps the plain call."""
     full_env = session_git_env()
     if env:
         full_env.update(env)
@@ -104,6 +110,14 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
     wall = timeout if timeout is not None else (
         GitBackend(cwd, check_git=False).timeout_seconds or 300
     )
+    if subprocess.run is _REAL_SUBPROCESS_RUN:
+        from capybase.adapters.lsp import _run_bounded
+        proc, expired = _run_bounded(
+            cmd, timeout=wall, cwd=None, env=full_env, text=False)
+        if expired:
+            return subprocess.CompletedProcess(
+                cmd, -1, stdout=b"", stderr=b"git command timed out")
+        return proc
     try:
         return subprocess.run(
             cmd, capture_output=True, stdin=subprocess.DEVNULL,
