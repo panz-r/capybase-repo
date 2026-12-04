@@ -7780,6 +7780,18 @@ def _write_record(path: Path, payload, *, indent: int) -> None:
     atomic_write_json(p, payload, indent=indent, allow_nan=True)
 
 
+def _named_cases_missing(named: "list[str] | None", cases: list) -> list[str]:
+    """The ``--case`` ids that are not among the loaded ``cases``, sorted.
+
+    A named case that is not loaded never runs, and an exit 0 with
+    nothing done reads as a complete run: the subset-run hazard the
+    loader's own register refusal names. Nothing when no case was named
+    or every named one loaded."""
+    if not named:
+        return []
+    return sorted(set(named) - {c.id for c in cases})
+
+
 def main():
     # Kill stale compiler/ccache processes from previous runs before starting.
     _kill_stale_build_processes()
@@ -8008,6 +8020,21 @@ def main():
         print("!! (Incident 2026-08-23: shard-4 first launch ran 80/167 this way,"
               " exit=0, looked complete)")
         print("!" * 72, flush=True)
+    # A named case that is not loaded never runs, and an exit 0 with
+    # nothing done reads as a complete run (the subset-run hazard the
+    # notices above name). The loader already refuses a named id on the
+    # UNBUILDABLE register; every other way a named id drops out is
+    # refused here.
+    _missing_named = _named_cases_missing(args.case, cases)
+    if _missing_named:
+        print(
+            f"REFUSED: {len(_missing_named)} named case(s) not loaded: "
+            + ", ".join(_missing_named)
+            + ". No such id, or --lang, the 1M size guard or an empty "
+              "oracle excluded it (the notices above say which). "
+              "Nothing was run.",
+            file=sys.stderr)
+        return 2
     print(f"loaded {len(cases)} cases (lang={args.lang or 'all'})")
     if not cases:
         print("no cases; exiting"); return
