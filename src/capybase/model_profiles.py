@@ -47,36 +47,6 @@ def _apply_safety_profile(config: Config, profile: "object") -> Config:
         config = config.model_copy(update={"policy": config.policy.model_copy(update=updates)})
     return config
 
-def _apply_prompt_profile(profile: "object") -> None:
-    """Apply the profile's prompt-rendering section as the active profile.
-
-    Sets the process-wide active prompt profile from the calibrated section, so
-    the engine + parser render and parse under the layout/framing/position the
-    A/B selected for this model. **Precedence**: an explicit env override
-    (``CAPYBASE_PROMPT_LAYOUT`` / ``_HISTORY`` / ``_POSITION`` / ``_OUTLINE``,
-    driven by ``live_eval``) wins — when any of those is set we leave the active
-    profile alone so the A/B selector stays authoritative. The calibrated
-    section applies only in normal (non-eval) runs.
-    """
-    import os
-
-    # Env override wins: if any prompt-rendering env var is set, the caller
-    # (live_eval) owns the active profile and we don't clobber it.
-    env_vars = (
-        "CAPYBASE_PROMPT_LAYOUT", "CAPYBASE_PROMPT_HISTORY",
-        "CAPYBASE_PROMPT_POSITION", "CAPYBASE_PROMPT_OUTLINE",
-        "CAPYBASE_PROMPT_EXAMPLES", "CAPYBASE_PROMPT_VARIANT",
-    )
-    if any(os.environ.get(v, "").strip() for v in env_vars):
-        return
-    try:
-        from capybase.prompt_profile import set_active_profile
-        section = getattr(profile, "prompt", None)
-        if section is not None and getattr(section, "profile", None) is not None:
-            set_active_profile(section.profile)
-    except Exception:  # noqa: BLE001 - prompt profile is advisory; never break resolution
-        pass
-
 def _apply_profile_capability_flags(config: Config, profile: "object") -> Config:
     """Apply profile capability flags that don't live on ModelConfig.
 

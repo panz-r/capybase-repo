@@ -295,6 +295,46 @@ def test_profile_from_env_legacy_variant_alias(monkeypatch):
     assert prof.outline is pp.OutlineMode.V3
 
 
+def test_every_axis_the_env_reader_consults_is_an_arm_of_its_own(monkeypatch):
+    """The environment-driven arm is decided by PROMPT_ENV_AXES, the
+    reader's own list. The provider path's gate once carried a copy of it
+    with six of the reader's eleven names: a run that set only one of the
+    other five was an arm for the reader and none for the gate, which then
+    installed the calibrated section over the environment's profile. Every
+    name the reader consults is in the tuple, and each alone is an arm
+    that moves the profile."""
+    import inspect
+    import re
+
+    read = set(re.findall(r"CAPYBASE_PROMPT_[A-Z_]+",
+                          inspect.getsource(pp.profile_from_env)))
+    assert read == set(pp.PROMPT_ENV_AXES), (
+        read ^ set(pp.PROMPT_ENV_AXES))
+    arm = {
+        "CAPYBASE_PROMPT_LAYOUT": ("markdown_code", "output_layout"),
+        "CAPYBASE_PROMPT_HISTORY": ("neutral", "history_framing"),
+        "CAPYBASE_PROMPT_POSITION": ("top_heavy", "instruction_position"),
+        "CAPYBASE_PROMPT_OUTLINE": ("v1", "outline"),
+        "CAPYBASE_PROMPT_VARIANT": ("3", "outline"),
+        "CAPYBASE_PROMPT_EXAMPLES": ("5", "example_limit"),
+        "CAPYBASE_PROMPT_RULE_EMPHASIS": ("formatted", "rule_emphasis"),
+        "CAPYBASE_PROMPT_CONFLICT_SUMMARY": ("intent_only",
+                                             "conflict_summary_mode"),
+        "CAPYBASE_PROMPT_SIDE_ORDERING": ("base_first", "side_ordering"),
+        "CAPYBASE_PROMPT_PARSE_REPAIR": ("strict", "parse_repair_mode"),
+        "CAPYBASE_PROMPT_RETRY_SCHEDULE": ("light", "retry_schedule"),
+    }
+    assert set(arm) == set(pp.PROMPT_ENV_AXES)
+    for axis, (value, field) in arm.items():
+        for v in pp.PROMPT_ENV_AXES:
+            monkeypatch.delenv(v, raising=False)
+        assert pp.env_prompt_arm_active() is False
+        monkeypatch.setenv(axis, value)
+        assert pp.env_prompt_arm_active() is True, axis
+        assert (getattr(pp.profile_from_env(), field)
+                != getattr(pp.PromptProfile(), field)), axis
+
+
 # ---------------------------------------------------------------------------
 # Output layout × json_mode: the markdown-code layout must disable json_mode
 # ---------------------------------------------------------------------------

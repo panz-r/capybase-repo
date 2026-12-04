@@ -486,14 +486,11 @@ def apply_to_config(
     # The provider-named profile is the COMPLETE calibration: its prompt
     # section becomes the process-wide active PromptProfile (the eval/live
     # prompt layout follows the calibration; no repo-local ambient path).
-    # Explicit env overrides still win (the calibrate A/B axes).
-    _env_axes = (
-        "CAPYBASE_PROMPT_LAYOUT", "CAPYBASE_PROMPT_HISTORY",
-        "CAPYBASE_PROMPT_POSITION", "CAPYBASE_PROMPT_OUTLINE",
-        "CAPYBASE_PROMPT_EXAMPLES", "CAPYBASE_PROMPT_VARIANT",
-    )
-    if not any(os.environ.get(_v, "").strip() for _v in _env_axes):
-        from capybase.prompt_profile import set_active_profile
+    # Explicit env overrides still win (the calibrate A/B axes): the
+    # environment's own list of axes decides whether an arm is set, so this
+    # seat cannot lag the reader.
+    from capybase.prompt_profile import env_prompt_arm_active, set_active_profile
+    if not env_prompt_arm_active():
         # STRICT: an invalid prompt section raises (surfaced by callers as
         # a fatal ProviderError with the concrete axis/value message).
         set_active_profile(resolved.profile.prompt.profile)

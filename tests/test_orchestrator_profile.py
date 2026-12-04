@@ -182,9 +182,8 @@ def test_matching_profile_applies_prompt_section(repo: Path, monkeypatch):
     _write_profile(repo, _markdown_profile)
     cfg = _applied_cfg(repo, _markdown_profile)
     # Clear any prompt env vars so the orchestrator applies the section.
-    for v in ("CAPYBASE_PROMPT_LAYOUT", "CAPYBASE_PROMPT_HISTORY",
-              "CAPYBASE_PROMPT_POSITION", "CAPYBASE_PROMPT_OUTLINE",
-              "CAPYBASE_PROMPT_EXAMPLES", "CAPYBASE_PROMPT_VARIANT"):
+    from capybase.prompt_profile import PROMPT_ENV_AXES
+    for v in PROMPT_ENV_AXES:   # every axis: each one set is an env arm
         monkeypatch.delenv(v, raising=False)
 
     Orchestrator(cfg, repo=str(repo))
@@ -241,9 +240,8 @@ def test_safety_profile_overrides_retry_budget(repo: Path, monkeypatch):
     """A non-default SafetyProfile overrides PolicyConfig retry budgets at init."""
     from capybase.calibration_profile import SafetyProfile
 
-    for v in ("CAPYBASE_PROMPT_LAYOUT", "CAPYBASE_PROMPT_HISTORY",
-              "CAPYBASE_PROMPT_POSITION", "CAPYBASE_PROMPT_OUTLINE",
-              "CAPYBASE_PROMPT_EXAMPLES", "CAPYBASE_PROMPT_VARIANT"):
+    from capybase.prompt_profile import PROMPT_ENV_AXES
+    for v in PROMPT_ENV_AXES:   # every axis: each one set is an env arm
         monkeypatch.delenv(v, raising=False)
 
     _write_profile(repo, _profile(safety=SafetyProfile(max_retries_per_unit=7)))

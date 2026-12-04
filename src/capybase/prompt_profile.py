@@ -475,6 +475,34 @@ def get_outline_variant() -> int | None:
 # Env-driven profile (live eval A/B)
 # ---------------------------------------------------------------------------
 
+#: Every environment variable ``profile_from_env`` reads. A run that sets
+#: any of them is an environment-driven prompt arm, and the provider path
+#: leaves the active profile alone for it (:func:`env_prompt_arm_active`).
+#: The reader and that gate must name the same axes: the gate once carried
+#: its own copy of this list, six names against the reader's eleven, so a
+#: run that set only one of the other five had the calibrated section
+#: installed over its environment profile while its banner named the
+#: environment arm.
+PROMPT_ENV_AXES: tuple[str, ...] = (
+    "CAPYBASE_PROMPT_LAYOUT",
+    "CAPYBASE_PROMPT_HISTORY",
+    "CAPYBASE_PROMPT_POSITION",
+    "CAPYBASE_PROMPT_OUTLINE",
+    "CAPYBASE_PROMPT_VARIANT",
+    "CAPYBASE_PROMPT_EXAMPLES",
+    "CAPYBASE_PROMPT_RULE_EMPHASIS",
+    "CAPYBASE_PROMPT_CONFLICT_SUMMARY",
+    "CAPYBASE_PROMPT_SIDE_ORDERING",
+    "CAPYBASE_PROMPT_PARSE_REPAIR",
+    "CAPYBASE_PROMPT_RETRY_SCHEDULE",
+)
+
+
+def env_prompt_arm_active() -> bool:
+    """Whether the environment sets a prompt axis. Then the active profile
+    is the environment's and no calibrated section may replace it."""
+    return any(os.environ.get(v, "").strip() for v in PROMPT_ENV_AXES)
+
 
 def _env_enum(EnumCls, env_var: str, default) -> "Enum":
     raw = os.environ.get(env_var, "").strip().lower()

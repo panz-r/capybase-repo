@@ -265,6 +265,44 @@ def test_rr17_05_embeddings_provenance_names_its_own_source(
     assert "(cli)" in cfg2.value_sources["model.base_url"]
 
 
+def test_an_arm_set_on_any_axis_keeps_the_environment_profile(
+        tmp_path, monkeypatch, real_profile_loader):
+    """The calibrated prompt section becomes the active profile only when
+    the environment sets no prompt axis. The gate once listed six of the
+    reader's eleven axes: a run that set only a later one had the section
+    installed over the environment's profile while its banner named the
+    environment arm."""
+    import capybase.prompt_profile as pp
+
+    provdir = tmp_path / "providers"
+    provdir.mkdir()
+    (provdir / "t.json").write_text(json.dumps({
+        "name": "t", "base_url": "http://server-a.example:8086/v1",
+        "model": "chat", "api_key": "k", "profile": "test",
+    }))
+    (tmp_path / "model_profile.test.json").write_text(json.dumps(
+        {"model": "chat", "max_tokens": 100,
+         "prompt": {"output_layout": "markdown_code"}}))
+    for v in pp.PROMPT_ENV_AXES:
+        monkeypatch.delenv(v, raising=False)
+    pp.set_active_profile(None)
+    try:
+        r = resolve_provider(provider="t", environ=_no_env(),
+                             config_dir=tmp_path)
+        apply_to_config(Config(), r)
+        assert (pp.active_profile().output_layout
+                is pp.OutputLayout.MARKDOWN_CODE)
+
+        monkeypatch.setenv("CAPYBASE_PROMPT_RETRY_SCHEDULE", "light")
+        pp.set_active_profile(pp.profile_from_env())
+        apply_to_config(Config(), r)
+        active = pp.active_profile()
+        assert active.retry_schedule is pp.RetrySchedule.LIGHT
+        assert active.output_layout is not pp.OutputLayout.MARKDOWN_CODE
+    finally:
+        pp.set_active_profile(None)
+
+
 def test_rr21_23_systemone_credential_provenance_recorded(
         tmp_path, real_profile_loader) -> None:
     """RR21-23 (fails pre-fix): apply_to_config copied
