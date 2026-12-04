@@ -29,6 +29,7 @@ from capybase.adapters.llm_openai import (
     OpenAICompatibleClient,
     coerce_candidate_dict,
 )
+from capybase.adapters.parsers import normalize_model_nbsp
 #: Regex to strip characters that are unsafe in filenames across OSes.
 _UNSAFE_FNAME_CHARS = re.compile(r'[<>:"/\\|?*\s\[\](){}#]+')
 
@@ -4260,6 +4261,13 @@ def apply_search_replace(
     the caller falls back to the model's full ``resolved_text`` (full-repair
     mode) — so a bad edit payload degrades to today's behavior, never to
     empty/garbage. Empty/missing ``search`` or ``replace`` keys are skipped.
+
+    This is the one intake of every model-authored SEARCH/REPLACE edit (the
+    repair candidate, the context-fault round, the micro patch), so the
+    model-space fold lives here: a non-breaking space in either half is
+    folded to a space unless ``prev_text`` itself carries one. It used to
+    enter the result verbatim through ``replace``, while a ``search``
+    carrying one still applied through the whitespace-normalized match.
     """
     warnings: list[str] = []
     text = prev_text
@@ -4271,8 +4279,9 @@ def apply_search_replace(
         if not isinstance(edit, dict):
             warnings.append(f"edit {i}: not an object ({type(edit).__name__}); skipped")
             continue
-        search = str(edit.get("search", "")).rstrip("\n")
-        replace = str(edit.get("replace", ""))
+        search = normalize_model_nbsp(
+            str(edit.get("search", "")), prev_text).rstrip("\n")
+        replace = normalize_model_nbsp(str(edit.get("replace", "")), prev_text)
         if not search:
             warnings.append(f"edit {i}: empty search block; skipped")
             continue
@@ -6253,10 +6262,10 @@ class ResolutionEngine:
                 failure_kind="empty",
             )
         needs_human = _reply_bool(data.get("needs_human", False))
-        from capybase.adapters.parsers import normalize_model_nbsp
         # getattr: every candidate passes through here, and a stand-in unit
         # (tests build them as SimpleNamespace) carries only the fields the
-        # test names. With no reference text the fold leaves the reply alone.
+        # test names. With no reference text every non-breaking space in the
+        # reply folds, since nothing of the file's is known to own one.
         resolved_text = normalize_model_nbsp(
             _rt_str, getattr(unit, "original_worktree_text", "") or "",
         )

@@ -242,6 +242,28 @@ def test_apply_search_replace_string_edit_skipped():
     assert "not an object" in warns[0]
 
 
+def test_apply_search_replace_folds_non_breaking_spaces_from_the_model():
+    """The applier is the one intake of every model-authored edit, so the
+    model-space fold is its: a non-breaking space in either half folds to
+    a space unless the text being edited carries one of its own. It used
+    to enter the result verbatim through ``replace``, while a ``search``
+    carrying one still applied through the whitespace-normalized match."""
+    prev = "int a = 1;\nint b = 2;\n"
+    out, warns = apply_search_replace(
+        prev, [{"search": "int b = 2;", "replace": "int\u00a0b = 3;"}])
+    assert (out, warns) == ("int a = 1;\nint b = 3;\n", [])
+    out, warns = apply_search_replace(
+        prev, [{"search": "int\u00a0b = 2;", "replace": "int b = 3;"}])
+    assert (out, warns) == ("int a = 1;\nint b = 3;\n", [])
+
+
+def test_apply_search_replace_leaves_a_files_own_non_breaking_space_alone():
+    own = "s = 'a\u00a0b'\n"
+    out, warns = apply_search_replace(
+        own, [{"search": "s = 'a\u00a0b'", "replace": "t = 'a\u00a0b'"}])
+    assert (out, warns) == ("t = 'a\u00a0b'\n", [])
+
+
 def test_repair_prompt_forces_full_mode():
     """The repair prompt forces FULL mode (complete replacement text) — no
     EDIT/search-replace mode. Small models are unreliable at exact substring

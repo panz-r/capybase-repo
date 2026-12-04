@@ -190,6 +190,24 @@ def test_the_weave_reply_must_be_one_new_region_per_unit():
         None, "region_mismatch")
 
 
+def test_the_weave_reply_is_folded_before_it_is_compared_with_the_arms():
+    """The model-space fold is the parser's, before any comparison. An
+    arm returned with its spaces turned non-breaking used to pass the
+    echo check and turn into the arm at a later fold, and the rung then
+    re-spliced the take the gate had already failed."""
+    taken = [(_unit(), "current")]
+    echoed = f"```python\n{CUR.replace(' ', '\u00a0')}```"
+    assert parse_weave(echoed, taken, reference=ORIGINAL) == (None, "arm_echo")
+    wove = "```python\ndef\u00a0a():\n    return\u00a03\n```"
+    assert parse_weave(wove, taken, reference=ORIGINAL) == (
+        ["def a():\n    return 3"], None)
+    # a file that owns a non-breaking space: the reply is judged as written
+    owned = ORIGINAL.replace("x = 0", "x\u00a0= 0")
+    assert parse_weave(wove, [(_unit(original=owned), "current")],
+                       reference=owned) == (["def\u00a0a():\n    return\u00a03"],
+                                            None)
+
+
 def test_the_weave_prompt_names_the_failing_tests_and_both_arms():
     u = _unit()
     prompt = weave_prompt(PATH, "python", [(u, "current")], [None],
@@ -305,6 +323,8 @@ def test_the_flips_verify_failure_alone_leaves_the_take(tmp_path):
 @pytest.mark.parametrize("engine, reason", [
     (_Engine(reply=f"```python\n{CUR}```"), "arm_echo"),
     (_Engine(reply=f"```python\n{REP}```"), "arm_echo"),
+    (_Engine(reply=f"```python\n{CUR.replace(' ', '\u00a0')}```"), "arm_echo"),
+    (_Engine(reply=f"```python\n{REP.replace(' ', '\u00a0')}```"), "arm_echo"),
     (_Engine(reply="```python\ndef a():\n    return 3", finish="length"),
      "truncated_reply"),
     (_Engine(reply="```\ndef a():\n    return 3\n```\n```\nx\n```"),

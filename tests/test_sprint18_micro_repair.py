@@ -362,6 +362,55 @@ def test_micro_patch_declines_on_empty_model_response(tmp_path):
         "a.cc", original, [(unit, _cand(unit, original))], failures) is None
 
 
+def test_micro_patch_folds_non_breaking_spaces_from_the_model(tmp_path):
+    """The corrected excerpt is whole text, so the SEARCH/REPLACE
+    applier's fold does not reach it: the micro patch folds at its own
+    intake. The model returns the corrected window with every comment's
+    first gap turned non-breaking; the result is the clean splice."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from capybase.orchestrator import _resolved_buffer
+    from tests.conftest import git
+
+    repo = Path(tempfile.mkdtemp())
+    git(repo, "init", "-q", "-b", "main")
+    filler_top = "\n".join(f"// filler line {i}" for i in range(1, 9))
+    filler_bottom = "\n".join(f"// tail {i}" for i in range(1, 9))
+    original = f"{filler_top}\nvoid keepme() {{}}\n{filler_bottom}\n"
+    dup_block = (
+        "int helper(int x) {\n    return x + 1;\n}\n"
+        "int helper(int x) {\n    return x + 1;\n}\n"
+    )
+    spliced = f"{filler_top}\n{dup_block}void keepme() {{}}\n{filler_bottom}\n"
+    err_line = 12
+    unit = _cpp_unit(
+        original, "void keepme() {}", dup_block, marker_span=(8, 8))
+    cand = _cand(unit, dup_block + "void keepme() {}")
+    assert _resolved_buffer(original, [(unit, cand)]) == spliced  # splice sanity
+    failures = [VerificationFailure(
+        validator="build_test", severity="error",
+        message=f"a.cc:{err_line}:5: error: redefinition of 'int helper(int)'",
+    )]
+    win_start, win_end = err_line - 11, err_line + 10
+    spliced_lines = spliced.split("\n")
+    window_lines = spliced_lines[win_start:win_end]
+    corrected = [
+        ln for i, ln in enumerate(window_lines)
+        if not (err_line - 1 <= win_start + i <= err_line + 1)]
+    sent_back = "\n".join(
+        ln.replace("// ", "//\u00a0", 1) if ln.startswith("// ") else ln
+        for ln in corrected)
+    expected = "\n".join(
+        spliced_lines[:win_start] + corrected + spliced_lines[win_end:])
+    orch, _client = _orch_with_client(
+        repo, [json.dumps({"resolved_text": sent_back})])
+    out = orch._micro_patch_repair(
+        "a.cc", original, [(unit, cand)], failures)
+    assert out is not None
+    assert out[0][1].resolved_text == expected
+
+
 # ---------------------------------------------------------------------------
 # Provenance registration (Refinement 4: mechanisms are auditable)
 # ---------------------------------------------------------------------------

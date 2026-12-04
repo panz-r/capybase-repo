@@ -21094,6 +21094,10 @@ attach_brief_advisory(prompt, _brief, _window)
                 return None
         if not patched_excerpt:
             return None
+        # The model-space intake fold, at this intake: the excerpt is whole
+        # text, so the SEARCH/REPLACE applier's fold does not reach it.
+        from capybase.adapters.parsers import normalize_model_nbsp
+        patched_excerpt = normalize_model_nbsp(patched_excerpt, original)
         patched_lines = patched_excerpt.split("\n")
         # The model was told to return the excerpt WITHOUT line-number
         # prefixes; strip any it added anyway — but ONLY the EXPECTED

@@ -40,7 +40,11 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from capybase.adapters.parsers import _iter_fenced_blocks, splice_all_resolutions
+from capybase.adapters.parsers import (
+    _iter_fenced_blocks,
+    normalize_model_nbsp,
+    splice_all_resolutions,
+)
 from capybase.composition_guard import region_base_texts
 from capybase.conflict_model import estimate_tokens
 
@@ -335,10 +339,19 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         "region 1 first.")
 
 
-def parse_weave(raw: str, taken: list) -> tuple[list | None, str | None]:
+def parse_weave(raw: str, taken: list, reference: str = ""
+                ) -> tuple[list | None, str | None]:
     """The weave text per side-taken unit, in order; ``(None, reason)``
     when the reply is not one closed non-JSON fence per unit or a fence is
-    an arm verbatim (that is a take again, and the flip already offered it)."""
+    an arm verbatim (that is a take again, and the flip already offered it).
+
+    The reply's model-space fold happens here, once, before any comparison:
+    a fence that is an arm with its spaces turned non-breaking is that arm,
+    and must decline as an echo instead of becoming the arm at a later fold
+    and re-splicing the take the gate already failed. The fold applies
+    unless ``reference``, the file's original text, carries a non-breaking
+    space of its own."""
+    raw = normalize_model_nbsp(raw, reference)
     fences = [body for _lang, body, is_code in _iter_fenced_blocks(raw)
               if is_code]
     torn = sum(1 for ln in raw.splitlines()
@@ -574,12 +587,11 @@ def _reopen_path(orch, result, path, taken, failing,
         _decline("model_weave", "prompt", "truncated_reply",
                  finish_reason=finish)
         return False
-    blocks, why = parse_weave(raw, taken_arms)
+    blocks, why = parse_weave(raw, taken_arms, reference=original)
     if blocks is None:
         _decline("model_weave", "prompt", why, reply_head=raw[:300])
         return False
-    from capybase.adapters.parsers import normalize_model_nbsp
-    weaves = {unit.unit_id: normalize_model_nbsp(body, original) + "\n"
+    weaves = {unit.unit_id: body + "\n"
               for (_ou, unit, _c, _s), body in zip(here, blocks)}
     spans = file_spans(accepted, weaves)
     buffer = splice_all_resolutions(original, spans)
@@ -615,10 +627,10 @@ def _reopen_path(orch, result, path, taken, failing,
         except Exception:  # noqa: BLE001 — fall through to decline with attempt 1
             finish2, raw2 = "", ""
         if raw2 and finish2 not in _TRUNCATED:
-            blocks2, _why2 = parse_weave(raw2, taken_arms)
+            blocks2, _why2 = parse_weave(raw2, taken_arms, reference=original)
             if blocks2 is not None and blocks2 != blocks:
                 retried = True
-                weaves2 = {unit.unit_id: normalize_model_nbsp(body, original) + "\n"
+                weaves2 = {unit.unit_id: body + "\n"
                            for (_ou, unit, _c, _s), body in zip(here, blocks2)}
                 spans2 = file_spans(accepted, weaves2)
                 buffer2 = splice_all_resolutions(original, spans2)
