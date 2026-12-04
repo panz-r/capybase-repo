@@ -39,6 +39,11 @@ class EmptySideMixin:
         if memo is None:
             memo = self._stage_sides_memo = {}
         key = (self.step, path)
+        # One step's entries. A reader looks up (this step, path) only, and
+        # each entry holds three whole-file texts and the region blocks;
+        # another step's entries were kept for the whole session.
+        if memo and any(k[0] != self.step for k in memo):
+            memo = self._stage_sides_memo = {}
         if key not in memo:
             memo[key] = None
             try:
