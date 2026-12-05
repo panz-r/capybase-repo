@@ -55,19 +55,29 @@ def _suite_text(stream) -> str:
 
 def _suite_record_tail(stdout: str, stderr: str) -> str:
     """The last words of each stream, the tests' own first — and the
-    first line of the errors' stream when that stream outruns its share.
+    error of a driver that aborts, when the stream outruns its share.
 
     The streams were concatenated and the last 600 characters kept: for a
     suite whose compiler notes close stderr, that is always their end,
     however long the tests' own output — a suite killed at its budget
     with its tests looping read as one still compiling. Each stream now
-    keeps its own end. A driver that aborts names its error once, at the
-    head of stderr, above its stack and its own summary: that line is
-    kept too when the end alone would cut it (sqlite-history-0053: the
-    stack and the driver's line survived and the error did not). Never
-    longer than 600 characters: the row lifts this tail's last 600."""
+    keeps its own end. A driver that aborts names its error once, above
+    its stack and its own summary line, and a suite command that builds
+    before it runs prints the compiler's notes first: the error is the
+    first line after the stream's last blank line, and it is kept when
+    the end alone would cut it (sqlite-history-0053: once the stack and
+    the summary survived and the error did not, once the head was a note
+    in test_fs.c). Never longer than 600 characters: the row lifts this
+    tail's last 600."""
     err_part = stderr[-190:]
-    head = stderr.split("\n", 1)[0][:200]
+    # rstrip: a stream ends with its newline, and that empty last line
+    # would be the "last blank line" of them all
+    lines = stderr.rstrip().split("\n")
+    start = 0
+    for k, ln in enumerate(lines):
+        if not ln.strip():
+            start = k + 1
+    head = next((ln for ln in lines[start:] if ln.strip()), "")[:200]
     if head.strip() and head not in err_part:
         err_part = head + "\n[...]\n" + stderr[-150:]
     if not err_part.strip():

@@ -308,6 +308,34 @@ def test_an_aborted_suite_keeps_the_errors_first_line(tmp_path):
     assert len(event["tail"]) <= 600
 
 
+def test_an_aborted_suite_keeps_the_error_below_the_build_s_notes(tmp_path):
+    # A suite command that builds before it runs prints the compiler's
+    # notes first and its abort below them. The head of the stream is a
+    # note; the error is the first line of the stream's last block
+    # (sqlite-history-0053, the third run: the record kept a note in
+    # test_fs.c and cut the Tcl error).
+    repo = _counting_repo(tmp_path)
+    times = "".join(f"Time: t{i:03d}.test {i} ms\n" for i in range(30))
+    notes = "".join(f"src/test_{i}.c:10:5: warning: unused variable q{i}\n"
+                    for i in range(8))
+    err = (notes + "\n"
+           "snapshot.test: no such option: SNAPSHOT\n"
+           "    while executing\n"
+           "\"run_test_suite extraquick\"\n"
+           "    (file \"./a/long/path/to/the/test/extraquick.test\" line 14)\n"
+           "make: *** [Makefile:1087: quicktest] Error 1\n")
+    orch, result, ok, events = _gate(
+        repo,
+        suite=f"printf '{times}'; printf '{err}' >&2; exit 2",
+        suite_ok=OK_LINE)
+    (event,) = events
+    assert event["outcome"] == "fail"
+    assert "snapshot.test: no such option: SNAPSHOT" in event["tail"]
+    assert "warning: unused variable" not in event["tail"]
+    assert event["tail"].rstrip().endswith("Error 1")
+    assert len(event["tail"]) <= 600
+
+
 def test_the_suite_runs_once_per_content(tmp_path):
     repo = _counting_repo(tmp_path)
     orch = _orch(repo, suite=f"echo run >> runs.log; echo {OK_LINE}",
