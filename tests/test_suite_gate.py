@@ -145,6 +145,31 @@ def test_a_runner_s_summary_head_is_not_a_diagnostic(tmp_path):
     assert orch._last_attributed_merge_errors == ["test failed: a failing test"]
 
 
+def test_a_tcl_harness_s_summary_line_names_the_tests_that_failed(tmp_path):
+    """tester.tcl ends a failing run with one line: its mark, the heading
+    "Failures on these tests:" and then each failed test's name. The
+    reader looked for the heading without the mark and found nothing, so
+    the gate failed with no feed while the output named every failure
+    (sqlite-history-0021: three gates, five tests named in each, an
+    empty failing list). The lines after the summary — a warning, the
+    memory accounting — are not names."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo,
+        suite="printf '3 errors out of 120 tests on x86_64 Linux 64-bit\\n'"
+              "'!Failures on these tests: alter-9.2 select-4.1 select-4.2\\n'"
+              "'Warning: a warning printed after the list\\n'"
+              "'All memory allocations freed - no leaks\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False
+    assert events[0]["failing"] == [
+        "test failed: alter-9.2", "test failed: select-4.1",
+        "test failed: select-4.2"]
+    assert [d.symbol for d in orch._last_causal_delta.root_new_diagnostics] == [
+        "alter-9.2", "select-4.1", "select-4.2"]
+    assert orch._last_gate_error_lines == events[0]["failing"]
+
+
 def test_cargo_s_warnings_do_not_crowd_the_errors_out_of_the_feed(tmp_path):
     """sea-orm-history-0021: cargo prints its patch note and the warnings
     the tree already carried beside the errors that fail the suite. Each

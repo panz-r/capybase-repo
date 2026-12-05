@@ -86,9 +86,16 @@ def test_run_tests_php_lists_a_failed_test_with_its_file():
     assert diag.path == "ext/standard/tests/bug7.phpt"
 
 
-def test_tester_tcl_names_what_failed_after_its_heading():
-    text = ("Failures on these tests: alter-9.2\n"
-            "   select-4.1 select-4.2\n\n0 errors out of 10 tests\n")
+def test_tester_tcl_names_what_failed_on_its_summary_line():
+    """The harness ends a failing run with one line: its own mark, the
+    heading, and then each failed test's name. What follows the line is
+    not names — a warning the harness prints after the list, and its
+    memory accounting."""
+    text = ("3 errors out of 10 tests on x86_64 Linux 64-bit little-endian\n"
+            "!Failures on these tests: alter-9.2 select-4.1 select-4.2\n"
+            "Warning: a warning printed after the list\n"
+            "All memory allocations freed - no leaks\n"
+            "Number of malloc()  : -1 calls\n")
     assert [d.symbol for d in parse_suite_output(text)] == [
         "alter-9.2", "select-4.1", "select-4.2"]
 

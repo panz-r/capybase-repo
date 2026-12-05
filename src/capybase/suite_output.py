@@ -90,8 +90,11 @@ _CTEST_ENTRY = re.compile(
     r"(?:\s+\S.*)?$")
 _CTEST_NOT_RUN = "not run"
 
-#: tester.tcl names what failed after this heading, names set off by blanks.
-_FAILURES_HEADING = "Failures on these tests:"
+#: tester.tcl ends a failing run with ONE line: its own mark, this heading,
+#: and then each failed test's name, set off by blanks. The lines after it
+#: are not names — a warning the harness prints after the list, its memory
+#: accounting — so nothing is read beyond the line.
+_FAILURES_HEADING = "!Failures on these tests:"
 
 #: A line that says an assertion failed, in the wording of the C assert
 #: ("prog: file.c:42: func: Assertion `x' failed.") and of the runners
@@ -202,29 +205,24 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
         seen.add(name)
         found.append((name, excerpt, path, failed))
 
-    in_failures = in_ctest_summary = False
+    in_ctest_summary = False
     last_result = -10 ** 6
     for i, ln in enumerate(lines):
         if ln.startswith(_FAILURES_HEADING):
-            in_failures, in_ctest_summary = True, False
             for name in ln[len(_FAILURES_HEADING):].split():
                 _add(name, "", None)
             continue
         if _CTEST_SUMMARY.match(ln):
-            in_failures, in_ctest_summary = False, True
+            in_ctest_summary = True
             continue
-        if in_failures or in_ctest_summary:
+        if in_ctest_summary:
             if not ln.strip():
-                in_failures = in_ctest_summary = False
+                in_ctest_summary = False
                 continue
-            if in_failures:
-                for name in ln.split():
-                    _add(name, "", None)
-            else:
-                m = _CTEST_ENTRY.match(ln)
-                if m:
-                    _add(m.group("name"), "", None,
-                         failed=_CTEST_NOT_RUN not in m.group("state").lower())
+            m = _CTEST_ENTRY.match(ln)
+            if m:
+                _add(m.group("name"), "", None,
+                     failed=_CTEST_NOT_RUN not in m.group("state").lower())
             continue
         for fmt in _FORMATS:
             m = fmt.line.match(ln)
