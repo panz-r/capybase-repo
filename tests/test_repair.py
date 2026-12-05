@@ -742,6 +742,164 @@ def test_the_repair_query_shows_the_file_s_other_unresolved_block():
     assert "suspected_validator_error" in prompt
 
 
+def _three_block_worktree() -> str:
+    """A file of three conflict blocks with shared lines between them:
+    a / block 0 / b / block 1 / c / block 2 / d."""
+    def _blk(n: int) -> str:
+        return f"<<<<<<< A\nW{n}-cur\n=======\nW{n}-rep\n>>>>>>> B\n"
+
+    return f"a\n{_blk(0)}b\n{_blk(1)}c\n{_blk(2)}d\n"
+
+
+def _middle_unit(worktree: str) -> ConflictUnit:
+    """The unit under repair: the MIDDLE block (0-based lines 7-11)."""
+    return ConflictUnit(
+        session_id="s", step_index=1, path="src/f.c", language="c",
+        conflict_type="UU", unit_id="src/f.c:1:1",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="W1-cur\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="W1-rep\n"),
+        original_worktree_text=worktree, marker_span=(7, 11),
+    )
+
+
+_SECTION_HEAD = "### unresolved conflict regions in this file"
+_SECTION_TAIL = "say the failure belongs to the unresolved region."
+
+
+def _unresolved_section(prompt: str) -> str:
+    """The text of the unresolved-regions section alone (the sides and the
+    structural inventory name the other blocks too, outside it)."""
+    assert _SECTION_HEAD in prompt, "the prompt carries no unresolved-regions section"
+    body = prompt.split(_SECTION_HEAD, 1)[1]
+    return body[:body.index(_SECTION_TAIL) + len(_SECTION_TAIL)]
+
+
+def _middle_repair(unit: ConflictUnit) -> str:
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=unit.unit_id, model_name="m",
+        prompt_version="resolve_text_block.v6", resolved_text="1-weave\n",
+    )
+    failures = [VerificationFailure(
+        validator="syntax", severity="error",
+        message="src/f.c:4:1: error: boom", detail={})]
+    return build_repair_prompt(
+        unit, ResolveContextBuilder().build(unit), cand, failures, attempt=0)
+
+
+def test_the_repair_prompt_names_only_the_blocks_still_in_the_judged_file():
+    """A whole-file repair's prompt speaks of the file the gate judged. The
+    orchestrator puts that composed buffer on the unit: the blocks it still
+    carries are the unresolved ones, at their composed lines, and the
+    blocks already spliced in are not named. sqlite-history-0009: seventeen
+    units resolved, and the repair was told of four regions still open."""
+    unit = _middle_unit(_three_block_worktree())
+    # blocks 0 and 1 are spliced in; block 2 was never resolved and now
+    # sits at 0-based lines 5-9 of the composed file
+    unit._composed_worktree_text = (
+        "a\n0-weave\nb\n1-weave\nc\n"
+        "<<<<<<< A\nW2-cur\n=======\nW2-rep\n>>>>>>> B\nd\n")
+    section = _unresolved_section(_middle_repair(unit))
+    assert section.count("unresolved conflict block") == 1
+    assert "lines 6-10: unresolved conflict block" in section
+    assert "CURRENT side line 1: W2-cur" in section
+    assert "REPLAYED side line 1: W2-rep" in section
+    assert "W0-cur" not in section and "W0-rep" not in section
+
+
+def test_a_judged_file_with_no_block_left_carries_no_unresolved_section():
+    """Every block resolved: the prompt has nothing to say about other
+    regions, and the exit it offered from them is not offered. Without the
+    judged file the original is read, as before (a first resolution's
+    repair, where the worktree file still carries the other blocks)."""
+    unit = _middle_unit(_three_block_worktree())
+    unit._composed_worktree_text = "a\n0-weave\nb\n1-weave\nc\n2-weave\nd\n"
+    assert "unresolved conflict regions" not in _middle_repair(unit)
+    unit._composed_worktree_text = None
+    fallback = _unresolved_section(_middle_repair(unit))
+    assert "lines 2-6: unresolved conflict block" in fallback
+    assert "lines 14-18: unresolved conflict block" in fallback
+
+
+def test_the_engine_s_repair_prompt_reads_the_judged_file_on_the_unit():
+    """Through the engine's own repair path, the prompt the model receives
+    is the one built from the judged file."""
+    client = FakeClient([
+        '{"plan": "p", "resolved_text": "1-fixed\\n", "explanation": "e"}'])
+    engine = ResolutionEngine(ModelConfig(samples=1), client=client)
+    unit = _middle_unit(_three_block_worktree())
+    unit._composed_worktree_text = "a\n0-weave\nb\n1-weave\nc\n2-weave\nd\n"
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=unit.unit_id, model_name="m",
+        prompt_version="resolve_text_block.v6", resolved_text="1-weave\n")
+    engine.propose(unit, ResolveContextBuilder().build(unit),
+                   failures=_failures(), prev_candidate=cand)
+    repairs = [m["content"] for c in client.calls for m in c["messages"]
+               if "YOUR PREVIOUS ATTEMPT" in m["content"]]
+    assert len(repairs) == 1
+    assert "unresolved conflict regions" not in repairs[0]
+
+
+def test_the_whole_file_repair_hands_the_prompt_the_file_the_gate_judged(tmp_path):
+    """The orchestrator's side of it: the whole-file repair puts the
+    composed buffer on the unit it seeds, for that one call. libuv-0013:
+    both units resolved, the repair told the model a block was still open,
+    and the model answered `suspected_validator_error: true` to an error
+    inside its own snippet."""
+    from types import SimpleNamespace
+
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from capybase.unit_outcomes import UnitOutcome
+
+    worktree = _three_block_worktree()
+    units = []
+    for n, span in enumerate(((1, 5), (7, 11), (13, 17))):
+        units.append(_middle_unit(worktree).model_copy(
+            update={"unit_id": f"src/f.c:1:{n}", "marker_span": span}))
+    weaves = [CandidateResolution(
+        candidate_id=f"src/f.c:1:{n}:structural", unit_id=u.unit_id,
+        model_name="structural", prompt_version="structural",
+        resolved_text=f"{n}-weave\n", provenance="deterministic_structural")
+        for n, u in enumerate(units)]
+    accepted = list(zip(units, weaves))
+    composed = "a\n0-weave\nb\n1-weave\nc\n2-weave\nd\n"
+    repo = tmp_path / "r"
+    repo.mkdir()
+    from tests.conftest import git
+    git(repo, "init", "-q", "-b", "main")
+    orch = Orchestrator(Config(), repo=str(repo), resolution_engine=None)
+    orch.verification = SimpleNamespace(verify_file=lambda *a, **k: SimpleNamespace(
+        passed=False, hard_failures=[
+            VerificationFailure(validator="syntax", severity="error",
+                                message="still broken", detail={})]))
+    handed: list = []
+
+    def fake_resolve(unit, seed_failures=None, seed_candidate=None, **kw):
+        handed.append((unit.unit_id, getattr(unit, "_composed_worktree_text", None)))
+        # the prompt the model would receive, built as the engine builds it
+        handed.append(build_repair_prompt(
+            unit, ResolveContextBuilder().build(unit), seed_candidate,
+            [f for f in (seed_failures or []) if f.validator != "splice_coherence"],
+            attempt=0))
+        return UnitOutcome(unit=unit, accepted=None)
+
+    orch._resolve_unit = fake_resolve
+    failure = VerificationFailure(
+        validator="syntax", severity="error",
+        message="src/f.c:4:1: error: boom", detail={})
+    orch._whole_file_repair(
+        "src/f.c", accepted, worktree, [failure], deterministic_only=False)
+    assert len(handed) == 2, "the model leg was not reached"
+    seeded_unit, judged, prompt = handed[0][0], handed[0][1], handed[1]
+    assert seeded_unit == "src/f.c:1:1"        # the failure sits on unit 1's line
+    assert judged == composed
+    assert "unresolved conflict regions" not in prompt
+    # dropped after the call, on the seeded unit and on no other
+    assert all(getattr(u, "_composed_worktree_text", None) is None for u in units)
+
+
 def test_rr3_09_fuzzy_replace_own_indent_takes_over():
     """RR3-09 (HIGH, fails pre-fix): a fuzzy SEARCH/REPLACE whose search
     begins at a line's first non-whitespace token and whose replacement

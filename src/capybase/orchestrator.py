@@ -20601,11 +20601,31 @@ attach_brief_advisory(
         seed_cand = _old_cand if (
             _old_cand is not None and getattr(_old_cand, "resolved_text", "")
         ) else None
-        outcome = self._resolve_unit(
-            unit, seed_failures=enriched_failures, seed_candidate=seed_cand,
-            wall_deadline=wall_deadline,
-            max_retries=getattr(self, "_file_max_retries", None),
-        )
+        # The repair prompt's unresolved-regions block (S30-248) speaks of
+        # the file the gate judged. Handed the composed buffer, it names the
+        # blocks still in it; reading the original instead, it named every
+        # other block of the file — resolved or not — and offered the model
+        # an exit from an error inside its own snippet (libuv-history-0013).
+        # The buffer rides the unit for this one call and is dropped after.
+        _judged_on_unit = False
+        try:
+            unit._composed_worktree_text = _resolved_buffer(original, accepted)
+            _judged_on_unit = True
+        except Exception as exc:  # noqa: BLE001 — the prompt reads the original
+            self.journal.emit(
+                "judged_file_buffer_unavailable",
+                {"path": path, "unit": unit.unit_id,
+                 "error": exc_text(exc, 200)},
+                step_index=self.step, path=path)
+        try:
+            outcome = self._resolve_unit(
+                unit, seed_failures=enriched_failures, seed_candidate=seed_cand,
+                wall_deadline=wall_deadline,
+                max_retries=getattr(self, "_file_max_retries", None),
+            )
+        finally:
+            if _judged_on_unit:
+                unit._composed_worktree_text = None
         _persist_unit_hashes(self, outcome)  # D1: per-step convergence
         self.journal.emit(
             "candidate_validated",

@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 # ---------------------------------------------------------------------------
 # Conflict domain
@@ -119,6 +119,13 @@ class ConflictUnit(BaseModel):
     # ``base`` is the shared WHOLE stage-1 blob. Empty for merge-style
     # markers (extraction then declines to region-scoped obligations).
     marker_base_text: str = ""
+
+    # The composed file as the whole-file gate last judged it: the original
+    # with every accepted unit spliced in. The orchestrator's whole-file
+    # repair puts it on the unit it seeds, for that one call alone, and a
+    # prompt that speaks of the file's OTHER conflict blocks reads it while
+    # it is there. Private: never dumped, never compared.
+    _composed_worktree_text: str | None = PrivateAttr(default=None)
 
     @property
     def refined_sides(self) -> tuple[str, str, str] | None:

@@ -3971,16 +3971,33 @@ def build_repair_prompt(
     # and the error line's relation to them — and names the honest exit:
     # a snippet that is valid on its own says so instead of inventing
     # edits.
+    #
+    # The list is read from the file the gate judged when the caller has put
+    # it on the unit (``_composed_worktree_text``: the orchestrator's
+    # whole-file repair, where every accepted unit is spliced in already).
+    # The original alone cannot tell an open block from a resolved one: at a
+    # whole-file repair the other blocks are resolved as a rule, and the
+    # prompt called them open all the same — sqlite-history-0009 was told
+    # of four, and libuv-history-0013's model took the offered exit from an
+    # error inside its own snippet. Without the judged file the original is
+    # read as before (a first resolution's repair, where the worktree still
+    # carries the other blocks).
     unresolved_block = ""
     _others: list = []
     try:
         from capybase.adapters.parsers import parse_marker_blocks
-        _own = unit.marker_span
-        for _mb in parse_marker_blocks(unit.original_worktree_text or ""):
-            if (_own is not None and not (_mb.span[1] < _own[0]
-                                          or _mb.span[0] > _own[1])):
-                continue  # this unit's own block — not another region
-            _others.append(_mb)
+        _judged = getattr(unit, "_composed_worktree_text", None)
+        if _judged is None:
+            _own = unit.marker_span
+            for _mb in parse_marker_blocks(unit.original_worktree_text or ""):
+                if (_own is not None and not (_mb.span[1] < _own[0]
+                                              or _mb.span[0] > _own[1])):
+                    continue  # this unit's own block — not another region
+                _others.append(_mb)
+        else:
+            # this unit's resolution is spliced in: every block left in the
+            # judged file belongs to another region
+            _others = list(parse_marker_blocks(_judged))
     except Exception:  # noqa: BLE001 — the block is advisory evidence
         _others = []
     if _others:
