@@ -695,3 +695,33 @@ def test_rr38_93_rung2_emits_carry_prompt_chars(tmp_path):
     assert errors
     pc2 = errors[0].get("prompt_chars")
     assert isinstance(pc2, int) and pc2 > 300
+
+
+def test_a_cluster_that_holds_no_file_is_never_posed_to_the_model(tmp_path):
+    """A failed test that names no file builds a cluster with no file in
+    it. The cluster is the boundary — an operation naming any other file
+    is rejected outright — so every ask on such a cluster is refused
+    before it is applied. sqlite-history-0021: five roots, three rungs
+    each, fifteen asks and fifteen refusals ("file 'N/A' is outside the
+    repair cluster"). The seat declines before the first ask and says
+    why."""
+    from capybase.suite_output import parse_suite_output
+
+    texts = {"lib.py": C_LIB}
+    (diag,) = parse_suite_output("!Failures on these tests: alter-9.2\n")
+    g = build_repair_graph(candidate_texts=texts, target_texts=texts,
+                           edits=[], new_diagnostics=[diag])
+    cluster = extract_repair_cluster(g, "D0:?:alter-9.2",
+                                     candidate_texts=texts)
+    assert cluster is not None and cluster.file_paths == ()
+    # an answer the boundary refuses, offered at every rung
+    client = _RecordingClient([json.dumps({
+        "kind": "FREEFORM", "file": "N/A", "code": "x",
+        "rationale": "x"})] * 3)
+    orch = _orch(tmp_path, client)
+    assert orch._causal_model_repair(cluster, g, [diag], texts, texts) == []
+    assert client.prompts == []
+    (skipped,) = [e.payload for e in orch.journal.read_events()
+                  if e.event_type == "causal_repair_model_skipped"]
+    assert skipped["diagnostic"] == "D0:?:alter-9.2"
+    assert "no file" in skipped["reason"]

@@ -31957,6 +31957,21 @@ attach_brief_advisory(prompt, _brief, _window)
         if diag is None:
             return []
 
+        # A cluster that holds no file offers the model nothing it may
+        # edit: apply_typed_transform refuses every operation as outside
+        # the cluster, so each ask is refused before it is applied. A
+        # failed test that names no file builds such a cluster
+        # (sqlite-history-0021: five roots, three rungs each, fifteen
+        # asks and fifteen refusals). The seat declines here, once.
+        if not cluster.file_paths:
+            self.journal.emit(
+                "causal_repair_model_skipped",
+                {"reason": "the cluster holds no file: every operation "
+                           "would be outside it",
+                 "diagnostic": cluster.diagnostic},
+                step_index=self.step)
+            return []
+
         # P70: HYPOTHESES, not a repository dump — the bounded
         # sections (likely evolution, the relevant declaration,
         # target-side examples, the callsites) assembled once and
