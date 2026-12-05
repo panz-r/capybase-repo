@@ -184,6 +184,87 @@ def test_splice_level_pp_form():
         splice_resolution(original, marker_span, out2[0])) is None
 
 
+def test_splice_level_pp_declines_when_the_region_borrows_the_frames_closer():
+    """sqlite-history-0053: the region is the union of two halves, each an
+    `#ifdef / ... / #else / ...` that relies on the #endif AFTER the
+    region. The region opens two directives and the file is short by
+    one. The region-end insertion closed the first half around the
+    second — a balanced file with the second option dead inside the
+    first's other arm — and the suite failed on it. The region does not
+    account for the deficit by itself, and where its closer belongs is
+    not in the count: the rung declines."""
+    from capybase.verification import splice_level_delimiter_repair
+
+    # A short prefix and a long tail: the region is remapped through a
+    # line diff, and an inserted line identical to its neighbour stays
+    # inside the region only when the matching tail outruns the matching
+    # run before it — as in the 750-line file this shape came from.
+    original = (
+        "int before(void);\n"
+        "<<<<<<< H\n"
+        "#ifdef FEATURE_A\n"
+        "int a_on(void);\n"
+        "#else\n"
+        "int a_off(void);\n"
+        "=======\n"
+        "#ifdef FEATURE_B\n"
+        "int b_on(void);\n"
+        "#else\n"
+        "int b_off(void);\n"
+        ">>>>>>> b\n"
+        "#endif\n"
+        "\n"
+        + "".join(f"int tail_{k}(void);\n" for k in range(24))
+    )
+    marker_span = (1, 11)  # 0-based inclusive
+    union = ("#ifdef FEATURE_A\nint a_on(void);\n#else\nint a_off(void);\n"
+             "#ifdef FEATURE_B\nint b_on(void);\n#else\nint b_off(void);\n")
+    messages = ["splice coherence: unbalanced preprocessor directives "
+                "at line 37 (missing #endif or extra #endif)"]
+    out = splice_level_delimiter_repair(
+        original, marker_span, union, messages, "c")
+    assert out is None, out
+
+
+def test_splice_level_pp_still_closes_a_region_that_dropped_its_own_closer():
+    """The S28-106 shape with a closer after the region that is not the
+    region's: the file's own wrapper closes at the end, and the region's
+    block dropped its closer. The region accounts for the deficit by
+    itself (its own net is the file's deficit), so the close still goes
+    to the region end."""
+    from capybase.adapters.parsers import splice_resolution
+    from capybase.verification import (
+        _preprocessor_imbalance_line, splice_level_delimiter_repair)
+
+    original = (
+        "#ifndef WRAP_ALL\n"
+        "int before(void);\n"
+        "<<<<<<< H\n"
+        "#ifdef FEATURE_A\n"
+        "int a_on(void);\n"
+        "#endif\n"
+        "=======\n"
+        "int nothing(void);\n"
+        ">>>>>>> b\n"
+        "int after(void);\n"
+        "#endif\n"
+    )
+    marker_span = (2, 8)  # 0-based inclusive
+    fragment = "#ifdef FEATURE_A\nint a_on(void);\n"   # dropped its closer
+    out = splice_level_delimiter_repair(
+        original, marker_span, fragment,
+        ["splice coherence: unbalanced preprocessor directives "
+         "at line 10 (missing #endif or extra #endif)"], "c")
+    assert out is not None
+    region, form = out
+    assert form == "pp"
+    final = splice_resolution(original, marker_span, region)
+    assert _preprocessor_imbalance_line(final) is None
+    lines = final.split("\n")
+    assert lines[4].strip() == "#endif"      # the region's block, closed
+    assert lines[-2].strip() == "#endif"     # the wrapper's own closer
+
+
 def test_rr21_56_comments_and_escaped_closers_do_not_phantom_open():
     """RR21-56 (victim legs fail pre-fix): the old substring-parity
     scan saw triple delimiters inside # comments (a phantom opener on

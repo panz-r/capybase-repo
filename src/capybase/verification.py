@@ -4487,12 +4487,8 @@ def splice_level_delimiter_repair(
         # existing balancer's directive-only path.
         from capybase.verification import _mask_strings_and_comments
         _masked = _mask_strings_and_comments(spliced, "c")
-        _def = 0
-        for _ln in _masked.split("\n"):
-            if _PP_OPEN_RE.match(_ln):
-                _def += 1
-            elif _PP_CLOSE_RE.match(_ln):
-                _def -= 1
+        _masked_lines = _masked.split("\n")
+        _def = _directive_depth(_masked_lines)
         if _def > 0:
             _sp = spliced.split("\n")
             # RR39-02: the closer's insertion index counts the
@@ -4506,7 +4502,22 @@ def splice_level_delimiter_repair(
                 resolved_text,
                 followed=(marker_span[1] + 1) < len(
                     original_worktree_text.split("\n"))))
-            if _at <= len(_sp):
+            # The close at the region end is taken only when the region
+            # accounts for the whole deficit by itself. When the text
+            # after the region closes a directive the region opened, the
+            # region opens more than the file is short of, and where its
+            # closer belongs — inside the region or at its end — is not
+            # in the count (sqlite-history-0053: the union of two halves
+            # that each rely on the #endif shared after the conflict; the
+            # close at the region end left the first half wrapped around
+            # the second). Read on the masked lines only where they share
+            # the spliced text's line grid.
+            _region_net = _def
+            if len(_masked_lines) == len(_sp):
+                _region_net = (
+                    _directive_depth(_masked_lines[:_at])
+                    - _directive_depth(_masked_lines[:marker_span[0]]))
+            if _at <= len(_sp) and _region_net == _def:
                 _cand = _sp[:_at] + ["#endif"] * _def + _sp[_at:]
                 _cand_txt = "\n".join(_cand) + ("\n" if spliced.endswith("\n") else "")
                 if _cand_txt != spliced and _preprocessor_imbalance_line(
@@ -5546,6 +5557,17 @@ def _try_balance_preprocessor(text: str, decline: list | None = None) -> str | N
     if decline is not None:
         decline.append("composition_fixpoint_unreached")
     return None
+
+
+def _directive_depth(physical: list[str]) -> int:
+    """Net count of ``#if`` directives left open over masked lines."""
+    depth = 0
+    for line in physical:
+        if _PP_OPEN_RE.match(line):
+            depth += 1
+        elif _PP_CLOSE_RE.match(line):
+            depth -= 1
+    return depth
 
 
 def _eof_close_is_the_only_reading(physical: list[str]) -> bool:
