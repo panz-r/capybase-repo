@@ -241,6 +241,28 @@ def test_a_timed_out_suite_fails_without_a_feed(tmp_path):
     assert "timed out" in orch._last_gate_reason
 
 
+def test_a_timed_out_suite_keeps_the_tests_own_last_words(tmp_path):
+    # The record says where the suite stood when its budget ran out. The
+    # two streams were concatenated and the end kept: compiler notes on
+    # stderr outlasted the tests' output, and a suite whose tests had
+    # been running read as one still compiling.
+    repo = _counting_repo(tmp_path)
+    notes = "".join(f"src/test_{i}.c:10:1: note: declared here\n"
+                    for i in range(40))
+    orch, result, ok, events = _gate(
+        repo,
+        suite="printf 'running a_test ... ok\\nrunning b_test ... '; "
+              f"printf '{notes}' >&2; sleep 20",
+        suite_ok=OK_LINE, timeout=1)
+    (event,) = events
+    assert event["outcome"] == "timeout"
+    assert event["tail"].startswith(
+        "running a_test ... ok\nrunning b_test ... ")
+    assert event["tail"].rstrip().endswith("note: declared here")
+    # the row lifts this tail's last 600 characters: both ends fit
+    assert len(event["tail"]) <= 600
+
+
 def test_the_suite_runs_once_per_content(tmp_path):
     repo = _counting_repo(tmp_path)
     orch = _orch(repo, suite=f"echo run >> runs.log; echo {OK_LINE}",

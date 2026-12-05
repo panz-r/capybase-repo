@@ -53,6 +53,23 @@ def _suite_text(stream) -> str:
         stream, bytes) else (stream or "")
 
 
+def _suite_record_tail(stdout: str, stderr: str) -> str:
+    """The last words of each stream, the tests' own first.
+
+    The streams were concatenated and the last 600 characters kept: for a
+    suite whose compiler notes close stderr, that is always their end,
+    however long the tests' own output — a suite killed at its budget
+    with its tests looping read as one still compiling. Each stream now
+    keeps its own end. Never longer than 600 characters: the row lifts
+    this tail's last 600."""
+    out_end, err_end = stdout[-400:], stderr[-190:]
+    if not err_end.strip():
+        return stdout[-600:]
+    if not out_end.strip():
+        return stderr[-600:]
+    return out_end + "\n[stderr]\n" + err_end
+
+
 class TestExecutionMixin:
     # ------------------------------------------------------------------
     # TRIAL-R97-a: the file wall's ACTIVE clock (duckdb-0370's law).
@@ -194,16 +211,20 @@ class TestExecutionMixin:
         _t0 = _ss_time.monotonic()
         outcome, passed, returncode, output, note = (
             "undecided", None, None, "", "")
+        out_text = err_text = ""
         try:
             proc = _run_shell_tree(cmd, cwd=repo, timeout=budget,
                                    lift_as_limit=True)
             returncode = proc.returncode
-            output = _suite_text(proc.stdout) + _suite_text(proc.stderr)
+            out_text, err_text = (_suite_text(proc.stdout),
+                                  _suite_text(proc.stderr))
         except subprocess.TimeoutExpired as exc:
             outcome = "timeout"
-            output = _suite_text(exc.stdout) + _suite_text(exc.stderr)
+            out_text, err_text = (_suite_text(exc.stdout),
+                                  _suite_text(exc.stderr))
         except Exception as exc:  # noqa: BLE001 — a suite that could not run
             note = f"{type(exc).__name__}: {str(exc)[:160]}"
+        output = out_text + err_text
         elapsed_s = _ss_time.monotonic() - _t0
         duration = round(elapsed_s, 1)
         _ledger = getattr(self, "cost_ledger", None)
@@ -300,7 +321,8 @@ class TestExecutionMixin:
         record = _SuiteRun(
             outcome=outcome, passed=passed, returncode=returncode,
             duration_s=duration, sha=sha, failing=failing,
-            tail=output[-600:], delta=delta, errors=errors, reason=reason,
+            tail=_suite_record_tail(out_text, err_text), delta=delta,
+            errors=errors, reason=reason,
             verdict_text=verdict_text)
         if sha:
             memo[sha] = record
