@@ -68,7 +68,8 @@ class _FakeOrch:
 for _name in ("_localize_through_amalgamation",
               "_attribute_gate_errors",
               "_capture_both_sides_for_step",
-              "_both_sides_line_check"):
+              "_both_sides_line_check",
+              "_line_repair_gate"):
     setattr(_FakeOrch, _name, Orchestrator.__dict__[_name])
 
 

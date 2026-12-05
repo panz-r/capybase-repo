@@ -312,6 +312,77 @@ def test_line_loss_write_failure_keeps_the_ship():
     assert kinds == ["both_sides_line_loss"]
 
 
+class _GateSpy:
+    """A file gate that judges a text by a mark of its own: a text that
+    carries ``broken`` fails, any other passes. Every text it judged is
+    recorded, in order."""
+
+    def __init__(self, broken: str):
+        self.broken = broken
+        self.judged: list = []
+
+    def verify_file(self, path, language, original, resolutions, *,
+                    repo_root=".", whole_text=None, **kw):
+        self.judged.append((path, whole_text))
+        return type("R", (), {"passed": self.broken not in (whole_text or ""),
+                              "hard_failures": []})()
+
+
+def _stray_repair(cur, rep, buf, **kw):
+    """A repair that puts a stray closing brace into a sound buffer."""
+    fixed = buf.replace(b"    )\n", b"    )\n}\n", 1)
+    return fixed, [{"line": "  }", "prev": ")", "next": "#ifdef FEATURE",
+                    "via": "replayed"}]
+
+
+def test_line_loss_check_refuses_a_repair_that_breaks_a_building_buffer(
+        monkeypatch):
+    """sqlite-history-0025: the resolution was the human's to the byte,
+    and the count test still called four closing braces lost — a
+    resolution may hold fewer of a common line than either parent. The
+    repair was written without a gate, and the tree did not build. The
+    repair is a candidate: a repaired buffer that fails the file gate the
+    buffer passed is not written. The lines stay lost, the loss event
+    says so, nothing is staged, and the buffer is left as it was."""
+    import capybase.whole_file_sides as wfs
+    monkeypatch.setattr(wfs, "_repair_lost_both_sides_lines", _stray_repair)
+    o = _loss_orch({"conflict.py": _BUF.encode()})
+    gate = _GateSpy(broken=")\n}\n")
+    o.verification = type("V", (), {"verify_file": gate.verify_file})()
+    o._both_sides_line_check(
+        {"conflict.py": (_CUR.encode(), _REP.encode())})
+    assert o.git.writes == [] and o.git.staged == []
+    (refused,) = [p for et, p in o.journal.events
+                  if et == "both_sides_line_repair_refused"]
+    assert refused["path"] == "conflict.py"
+    assert refused["repaired_count"] == 1
+    (loss,) = [p for et, p in o.journal.events if et == "both_sides_line_loss"]
+    assert loss["lost_count"] == 1          # the kwarg is still absent
+    # the repaired text was judged first; the buffer only once the repair
+    # had failed (the original verdict is what makes the refusal a fact)
+    assert [t == _BUF for _p, t in gate.judged] == [False, True]
+
+
+def test_line_loss_check_writes_a_repair_the_file_gate_passes():
+    """The other verdicts write as before, and the repair event carries
+    the gate's word: a repaired buffer that passes is written and staged
+    on that one verdict; the buffer itself is not judged again, and no
+    line stays lost."""
+    o = _loss_orch({"conflict.py": _BUF.encode()})
+    gate = _GateSpy(broken="never in any text")
+    o.verification = type("V", (), {"verify_file": gate.verify_file})()
+    o._both_sides_line_check(
+        {"conflict.py": (_CUR.encode(), _REP.encode())})
+    assert len(o.git.writes) == 1 and o.git.staged == ["conflict.py"]
+    assert 'username="defaultuser",' in o.git.writes[0][1].decode()
+    (rec,) = [p for et, p in o.journal.events
+              if et == "both_sides_line_repair"]
+    assert rec["gate"] == "pass"
+    assert len(gate.judged) == 1
+    assert 'username="defaultuser",' in gate.judged[0][1]
+    assert [et for et, _p in o.journal.events] == ["both_sides_line_repair"]
+
+
 def test_repair_helper_shapes():
     """RR57-08(b) truth-pass: the blank-between neighbors leg and the
     recovery of the exact RAW line with its indentation from the

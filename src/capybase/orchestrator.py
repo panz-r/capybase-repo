@@ -32676,6 +32676,26 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_conflict_paths = list(paths or [])
         return out or None
 
+    def _line_repair_gate(self, path: str, buffer: bytes) -> "bool | None":
+        """The unit loop's whole-file gate on a finished buffer: True or
+        False for its verdict, None when it cannot be run (no verifier, a
+        failed call). Unknown is never a refusal. The gate puts the
+        worktree file back after its build, so the tree is as it was."""
+        verify = getattr(getattr(self, "verification", None),
+                         "verify_file", None)
+        if not callable(verify):
+            return None
+        try:
+            from capybase.conflict_extractor import detect_language
+            text = buffer.decode("utf-8", "surrogateescape")
+            result = verify(
+                path, detect_language(path), text, [],
+                repo_root=str(getattr(self.git, "repo", "") or "."),
+                whole_text=text)
+            return bool(getattr(result, "passed", False))
+        except Exception:  # noqa: BLE001 — an unrunnable gate is no verdict
+            return None
+
     def _both_sides_line_check(self, capture) -> None:
         """FU-PH15-1a + TRIAL-R55 IC-LINE-LOSS-GATE: both-sides lines
         the shipping buffer lost are REPAIRED at their unique
@@ -32703,7 +32723,28 @@ attach_brief_advisory(prompt, _brief, _window)
                     cur_b, rep_b, buf)
             except Exception:  # noqa: BLE001 — fail-open: stays lost
                 fixed, records = buf, []
+            # The repair is a candidate, and the file gate judges it before
+            # it is written. The buffer has just passed that gate in the
+            # unit loop, and the count test cannot tell a line the transport
+            # dropped from one a resolution legitimately holds fewer of:
+            # sqlite-history-0025's resolution was the human's to the byte,
+            # and four closing braces put back beside a neighbouring pair
+            # left the tree not building. A repaired buffer that fails
+            # where the buffer passed is not written — the lines stay lost
+            # and the loss event says so. Any other verdict writes as before.
+            _refused = False
             if records:
+                _gate = self._line_repair_gate(path, fixed)
+                _refused = (_gate is False
+                            and self._line_repair_gate(path, buf) is True)
+                if _refused:
+                    self.journal.emit(
+                        "both_sides_line_repair_refused",
+                        {"path": path, "repaired_count": len(records),
+                         "reason": "the repaired buffer fails the file gate "
+                                   "the buffer passed"},
+                        step_index=self.step, path=path)
+            if records and not _refused:
                 try:
                     self.git.write_worktree_file(path, fixed)
                 except Exception:  # noqa: BLE001 — the ship stands
@@ -32732,6 +32773,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             "repaired_count": len(records),
                             "inserts": records,
                             "staged": _staged_repair,
+                            "gate": {True: "pass", False: "fail"}.get(
+                                _gate, "unknown"),
                         },
                         step_index=self.step,
                         path=path,
