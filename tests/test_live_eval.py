@@ -699,6 +699,51 @@ def test_c_builds_keeps_the_full_command_without_a_template(tmp_path):
         h._DETECTED_BUILD_CMD.pop("duckdb-history-9999", None)
 
 
+def test_c_builds_falls_back_to_the_build_when_the_target_has_no_rule(tmp_path):
+    from types import SimpleNamespace
+    """sqlite-history-0005, 0006 and 0007, and nine redis-history cases:
+    the conflict sat in a file the build never compiles as its own
+    object (an extension compiled through a generated unit, a header).
+    `make <stem>.lo` answered "No rule to make target", which read as a
+    build whose errors all lay in sibling files: an excused pass for
+    the shipped tree, the same for the pristine baseline, and
+    ERA_DEAD "pristine_tree_does_not_build" for cases whose suite had
+    passed. The session's own per-file probe reads that reply as not
+    applicable; the gate the resolver faced is then the build the
+    prepare step detected. No rule: that build is the gate."""
+    h = _load_harness()
+    repo = tmp_path / "r"
+    (repo / "ext").mkdir(parents=True)
+    (repo / "Makefile").write_text("all:\n\tcc -c -o part.o ext/part.c\n")
+    (repo / "ext" / "part.c").write_text("int part(void) { return 0; }\n")
+    h._DETECTED_BUILD_CMD["sqlite-history-9999"] = "make -j1"
+    h._C_BUILD_TIMED_OUT.discard("sqlite-history-9999")
+    case = SimpleNamespace(id="sqlite-history-9999", dataset="sqlite-history",
+                           path="ext/part.c", language="c")
+    cmds = []
+    real = h._run_shell_tree
+    h._run_shell_tree = lambda cmd, **kw: (cmds.append(cmd), real(cmd, **kw))[1]
+    try:
+        # the tree builds: the object target had no rule, the build judged
+        assert h._c_builds(repo, case) is True
+        assert cmds == ["make part.lo", "make -j1"]
+        assert "sqlite-history-9999" not in h._C_BUILD_EXCUSE
+        # the gate the pristine baseline goes through says the same
+        assert h._text_gate(repo, case, "", None) == (True, "")
+        # the conflict file does not compile: False on the build's
+        # evidence, not an excused pass (drop the stale .o first)
+        (repo / "part.o").unlink(missing_ok=True)
+        (repo / "ext" / "part.c").write_text(
+            "int part(void) { return oops; }\n")
+        del cmds[:]
+        assert h._c_builds(repo, case) is False
+        assert cmds == ["make part.lo", "make -j1"]
+    finally:
+        h._run_shell_tree = real
+        h._DETECTED_BUILD_CMD.pop("sqlite-history-9999", None)
+        h._C_BUILD_EXCUSE.pop("sqlite-history-9999", None)
+
+
 def test_oracle_probe_decisive_gate_is_the_targeted_build(tmp_path):
     from types import SimpleNamespace
     """The probe's decisive gate is now _c_builds itself (narrowed); the

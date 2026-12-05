@@ -3425,7 +3425,8 @@ def _c_builds(repo: Path, case: Case,
     # that compiled clean on the gate the resolver actually faced
     # (redis-0032: the oracle's TU passes the targeted gate, rc=0, while
     # the full build failed — the GU rescue misfed). Datasets without a
-    # target template keep the full command.
+    # target template keep the full command; so does a target the tree
+    # has no rule for (below).
     _target_template = _C_BUILD_TARGETS.get(case.dataset, "")
     if _target_template:
         from pathlib import PurePosixPath as _PP_t
@@ -3443,6 +3444,28 @@ def _c_builds(repo: Path, case: Case,
         if proc.returncode == 0:
             return True
         stderr = (proc.stderr or "") + (proc.stdout or "")
+        if _target_template and "No rule to make target" in stderr:
+            # The per-file target has no rule in this tree: sqlite names
+            # its objects explicitly, so a file compiled through a
+            # generated unit, or a header, has none. The targeted gate
+            # did not run. The session's own per-file probe reads this
+            # reply as not applicable (_run_raw_test), so the gate the
+            # resolver faced is the build the prepare step detected —
+            # the gate here too, then, as for a dataset without a
+            # template. Read as a build failed in sibling files only, it
+            # excused the shipped tree and the pristine baseline alike,
+            # and cases whose suite had passed were ERA_DEAD,
+            # "pristine_tree_does_not_build" (sqlite-history-0005..0007,
+            # nine redis-history cases).
+            _full = clamp_build_jobs(
+                _DETECTED_BUILD_CMD.get(case.id)
+                or C_BUILD_COMMANDS.get(case.dataset, ""))
+            if not _full or _full == cmd:
+                return None
+            proc = _run_shell_tree(_full, cwd=str(repo), timeout=timeout_s)
+            if proc.returncode == 0:
+                return True
+            stderr = (proc.stderr or "") + (proc.stdout or "")
         # S28-250.3 (queue item 9, S28-242.1's harvest note): noisy
         # builds bury the diagnostic — redis's `#warning` storm from the
         # system include chain filled the 400-char head before the
