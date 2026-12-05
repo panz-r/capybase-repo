@@ -90,11 +90,15 @@ _CTEST_ENTRY = re.compile(
     r"(?:\s+\S.*)?$")
 _CTEST_NOT_RUN = "not run"
 
-#: tester.tcl ends a failing run with ONE line: its own mark, this heading,
-#: and then each failed test's name, set off by blanks. The lines after it
-#: are not names — a warning the harness prints after the list, its memory
-#: accounting — so nothing is read beyond the line.
-_FAILURES_HEADING = "!Failures on these tests:"
+#: tester.tcl ends a failing run with ONE line: this heading — behind the
+#: harness's mark in some eras of SQLite and bare in others — and then each
+#: failed test's name, set off by blanks. The lines after it are not names
+#: — a warning the harness prints after the list, its memory accounting —
+#: so nothing is read beyond the line. A reader pinned on the marked form
+#: alone named nothing from a bare one (sqlite-history-0056: twenty-odd
+#: tests named in the summary, an empty feed to the gate).
+_FAILURES_HEADING = "Failures on these tests:"
+_FAILURES_MARK = "!"
 
 #: A line that says an assertion failed, in the wording of the C assert
 #: ("prog: file.c:42: func: Assertion `x' failed.") and of the runners
@@ -208,6 +212,8 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
     in_ctest_summary = False
     last_result = -10 ** 6
     for i, ln in enumerate(lines):
+        if ln.startswith(_FAILURES_MARK + _FAILURES_HEADING):
+            ln = ln[len(_FAILURES_MARK):]
         if ln.startswith(_FAILURES_HEADING):
             for name in ln[len(_FAILURES_HEADING):].split():
                 _add(name, "", None)

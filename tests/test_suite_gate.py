@@ -170,6 +170,26 @@ def test_a_tcl_harness_s_summary_line_names_the_tests_that_failed(tmp_path):
     assert orch._last_gate_error_lines == events[0]["failing"]
 
 
+def test_a_tcl_harness_s_summary_line_names_the_tests_without_its_mark(tmp_path):
+    """The same line without the mark — how another era of SQLite's
+    harness prints it (sqlite-history-0056: some twenty-five tests named
+    in the suite's summary, an empty feed to the gate, no repair
+    attempted, and the reopen's weave asked without them)."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo,
+        suite="printf '4 errors out of 136945 tests\\n'"
+              "'Failures on these tests: hook-7.1.4 hook-7.1.5 hook-7.3.4 hook-7.3.5\\n'"
+              "'All memory allocations freed - no leaks\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False
+    assert events[0]["failing"] == [
+        "test failed: hook-7.1.4", "test failed: hook-7.1.5",
+        "test failed: hook-7.3.4", "test failed: hook-7.3.5"]
+    assert [d.symbol for d in orch._last_causal_delta.root_new_diagnostics] == [
+        "hook-7.1.4", "hook-7.1.5", "hook-7.3.4", "hook-7.3.5"]
+
+
 def test_cargo_s_warnings_do_not_crowd_the_errors_out_of_the_feed(tmp_path):
     """sea-orm-history-0021: cargo prints its patch note and the warnings
     the tree already carried beside the errors that fail the suite. Each

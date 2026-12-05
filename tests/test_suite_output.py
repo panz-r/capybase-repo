@@ -100,6 +100,21 @@ def test_tester_tcl_names_what_failed_on_its_summary_line():
         "alter-9.2", "select-4.1", "select-4.2"]
 
 
+def test_tester_tcl_names_what_failed_without_its_mark_too():
+    """The harness prints that line with its mark in some eras of SQLite
+    and without it in others. sqlite-history-0056's suite printed it bare
+    — "4 errors out of 136945 tests", the heading, four names — and a
+    reader pinned on the marked form alone named nothing: the gate failed
+    with an empty feed, and the repair chain never started. What follows
+    the line is not names in either form."""
+    text = ("4 errors out of 136945 tests\n"
+            "Failures on these tests: hook-7.1.4 hook-7.1.5 hook-7.3.4 hook-7.3.5\n"
+            "All memory allocations freed - no leaks\n"
+            "Maximum memory usage: 207200 bytes\n")
+    assert [d.symbol for d in parse_suite_output(text)] == [
+        "hook-7.1.4", "hook-7.1.5", "hook-7.3.4", "hook-7.3.5"]
+
+
 def test_redis_titles_are_read_without_their_colour_codes():
     diag = _one("\x1b[0;31m[err]\x1b[0m: a test title\n")
     assert diag.symbol == "a test title"
