@@ -263,6 +263,31 @@ def test_a_timed_out_suite_keeps_the_tests_own_last_words(tmp_path):
     assert len(event["tail"]) <= 600
 
 
+def test_an_aborted_suite_keeps_the_errors_first_line(tmp_path):
+    # A driver that aborts names its error once, at the head of stderr,
+    # above its stack and its own summary. The record kept the stream's
+    # end: the stack and the summary survived and the error did not
+    # (sqlite-history-0053: the row could not say what failed).
+    repo = _counting_repo(tmp_path)
+    times = "".join(f"Time: t{i:03d}.test {i} ms\n" for i in range(30))
+    err = ("snapshot.test: no such option: SNAPSHOT\n"
+           "    while executing\n"
+           "\"run_test_suite extraquick\"\n"
+           "    (file \"./a/long/path/to/the/test/extraquick.test\" line 14)\n"
+           "make: *** [Makefile:1087: quicktest] Error 1\n")
+    assert len(err) > 190
+    orch, result, ok, events = _gate(
+        repo,
+        suite=f"printf '{times}'; printf '{err}' >&2; exit 2",
+        suite_ok=OK_LINE)
+    (event,) = events
+    assert event["outcome"] == "fail"
+    assert "snapshot.test: no such option: SNAPSHOT" in event["tail"]
+    assert event["tail"].rstrip().endswith("Error 1")
+    # still inside what the row lifts
+    assert len(event["tail"]) <= 600
+
+
 def test_the_suite_runs_once_per_content(tmp_path):
     repo = _counting_repo(tmp_path)
     orch = _orch(repo, suite=f"echo run >> runs.log; echo {OK_LINE}",

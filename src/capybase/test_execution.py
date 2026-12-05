@@ -54,20 +54,29 @@ def _suite_text(stream) -> str:
 
 
 def _suite_record_tail(stdout: str, stderr: str) -> str:
-    """The last words of each stream, the tests' own first.
+    """The last words of each stream, the tests' own first — and the
+    first line of the errors' stream when that stream outruns its share.
 
     The streams were concatenated and the last 600 characters kept: for a
     suite whose compiler notes close stderr, that is always their end,
     however long the tests' own output — a suite killed at its budget
     with its tests looping read as one still compiling. Each stream now
-    keeps its own end. Never longer than 600 characters: the row lifts
-    this tail's last 600."""
-    out_end, err_end = stdout[-400:], stderr[-190:]
-    if not err_end.strip():
+    keeps its own end. A driver that aborts names its error once, at the
+    head of stderr, above its stack and its own summary: that line is
+    kept too when the end alone would cut it (sqlite-history-0053: the
+    stack and the driver's line survived and the error did not). Never
+    longer than 600 characters: the row lifts this tail's last 600."""
+    err_part = stderr[-190:]
+    head = stderr.split("\n", 1)[0][:200]
+    if head.strip() and head not in err_part:
+        err_part = head + "\n[...]\n" + stderr[-150:]
+    if not err_part.strip():
         return stdout[-600:]
-    if not out_end.strip():
-        return stderr[-600:]
-    return out_end + "\n[stderr]\n" + err_end
+    room = 590 - len(err_part)
+    out_part = stdout[-room:] if room > 0 else ""
+    if not out_part.strip():
+        return err_part[-600:]
+    return out_part + "\n[stderr]\n" + err_part
 
 
 class TestExecutionMixin:
