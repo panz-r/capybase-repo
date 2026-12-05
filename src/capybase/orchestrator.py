@@ -2803,27 +2803,46 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             (_second_id, _second_text,
              "deterministic_source_replayed_only" if _first == "current"
              else "deterministic_source_current_only"),
-            ("current_then_replayed", cur.rstrip() + "\n" + rep, "deterministic_source_cur_rep"),
-            ("replayed_then_current", rep.rstrip() + "\n" + cur, "deterministic_source_rep_cur"),
         ]
-        if shared and (cur_only or rep_only):
-            composed = "\n".join(shared + cur_only + rep_only)
-            candidates_to_try.append(("shared_plus_distinct", composed, "deterministic_source_shared"))
+        # Two halves that the lines after the conflict complete: every
+        # composition below would put the second half inside the first
+        # one's open construct. The framed union owns that shape (it runs
+        # before this seat); here the two side-takes stand. The shape's
+        # being unread is no reason to drop a candidate.
+        from capybase.framed_union import shape_or_none
+        _framed = shape_or_none(unit)
+        if _framed is not None:
+            self.journal.emit(
+                "source_portfolio_unions_skipped",
+                {"unit_id": unit.unit_id, "closers": len(_framed.closers),
+                 "open": dict(_framed.open),
+                 "reason": "each side is completed by the lines after "
+                           "the conflict"},
+                step_index=self.step, path=unit.path, unit_id=unit.unit_id)
+        if _framed is None:
+            candidates_to_try.extend([
+                ("current_then_replayed", cur.rstrip() + "\n" + rep, "deterministic_source_cur_rep"),
+                ("replayed_then_current", rep.rstrip() + "\n" + cur, "deterministic_source_rep_cur"),
+            ])
+            if shared and (cur_only or rep_only):
+                composed = "\n".join(shared + cur_only + rep_only)
+                candidates_to_try.append(("shared_plus_distinct", composed, "deterministic_source_shared"))
 
         # git merge-file --union: git's own union merge of the three sides.
         # Handles disjoint append conflicts that our concatenation heuristics
         # might miss. Duplicates it produces are cleaned up by the
         # directive_union rule and the deduplicate_imports repair step.
         base = unit.base.text or ""
-        try:
-            from capybase.adapters.git_diff3 import merge_file_union
-            _union_out = merge_file_union(base, cur, rep)
-            if _union_out:
-                candidates_to_try.append(
-                    ("git_union", _union_out, "deterministic_source_union")
-                )
-        except Exception:  # noqa: BLE001 — union candidate is advisory
-            pass
+        if _framed is None:
+            try:
+                from capybase.adapters.git_diff3 import merge_file_union
+                _union_out = merge_file_union(base, cur, rep)
+                if _union_out:
+                    candidates_to_try.append(
+                        ("git_union", _union_out, "deterministic_source_union")
+                    )
+            except Exception:  # noqa: BLE001 — union candidate is advisory
+                pass
 
         # Build per-candidate provenance dict with literal values so the
         # provenance static scanner sees them.
@@ -3577,6 +3596,15 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
         return outcome
+
+    def _try_framed_union(self, unit: ConflictUnit) -> UnitOutcome | None:
+        """The framed union: two halves that the lines after the conflict
+        complete (capybase.framed_union). The candidate meets the full
+        validation pipeline. The seat's body is in that module — this file
+        sits under a size tripwire — reached through the orchestrator it
+        is handed."""
+        from capybase.framed_union import try_framed_union
+        return try_framed_union(self, unit)
 
     def _try_combination_search(self, unit: ConflictUnit) -> UnitOutcome | None:
         """Attempt a search-based combination resolution; accept only if it
@@ -23352,6 +23380,9 @@ attach_brief_advisory(prompt, _brief, _window)
             "list_union": (
                 getattr(futs, "enable_list_union", True),
                 self._try_list_union),
+            "framed_union": (
+                getattr(futs, "enable_framed_union", True),
+                self._try_framed_union),
             "combination_search": (
                 getattr(feats, "combination_search", False),
                 self._try_combination_search),
@@ -23884,6 +23915,18 @@ attach_brief_advisory(prompt, _brief, _window)
                 "list_union", self._try_list_union, unit)
             if early is not None:
                 return early  # accepted via the list-union rule
+
+        # Framed union: two halves that the lines after the conflict
+        # complete resolve to the union with the closing lines carried
+        # between them (capybase.framed_union). Before the combination
+        # search: the union it would make of the same halves nests one
+        # inside the other's open construct. Only on a FRESH resolve.
+        if self._phase_gate("framed_union", failures) and getattr(
+                self.config.future, "enable_framed_union", True):
+            early = self._cascade_mechanism(
+                "framed_union", self._try_framed_union, unit)
+            if early is not None:
+                return early  # accepted via the framed union
 
         # Search-based combination resolution (SBCR): AFTER the
         # structural resolver declines and BEFORE the LLM. Searches order-

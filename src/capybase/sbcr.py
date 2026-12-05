@@ -213,6 +213,34 @@ def _fill_skeleton(skeleton: str, fills: list[str],
     return "\n".join(out)
 
 
+def _skeleton_frames(skeleton: str, labels: tuple[str, str, str]) -> list[list[str]]:
+    """For each conflict region of a merge skeleton, the lines that follow
+    it — up to the next region, or the end. Only git's OWN labeled lines
+    open and close a region here, for the reason ``_fill_skeleton`` gives:
+    the run's labels are nonces, so a marker-shaped content line is
+    content."""
+    own_open = f"<<<<<<< {labels[0]}"
+    own_close = f">>>>>>> {labels[2]}"
+    lines = skeleton.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()  # the file terminator's phantom cell
+    frames: list[list[str]] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].rstrip("\r") == own_open:
+            j = i + 1
+            while j < len(lines) and lines[j].rstrip("\r") != own_close:
+                j += 1
+            k = j + 1
+            while k < len(lines) and lines[k].rstrip("\r") != own_open:
+                k += 1
+            frames.append([ln.rstrip("\r") for ln in lines[j + 1:k]])
+            i = k
+        else:
+            i += 1
+    return frames
+
+
 @dataclass(frozen=True)
 class CombinationResolution:
     """Result of a combination-search attempt.
@@ -367,9 +395,10 @@ def _refined_block_search(
         # The sides merge cleanly at git's own alignment — the union IS
         # the clean merge (the markers over-included a pseudo-conflict).
         return skeleton, 1.0
+    frames = _skeleton_frames(skeleton, labels)
     fills: list[str] = []
     worst = 1.0
-    for b in blocks:
+    for k, b in enumerate(blocks):
         if b.base.strip():
             # Modification conflict (shared base lines the sides changed) —
             # the same scope guard as the raw path, applied per block: the
@@ -382,6 +411,20 @@ def _refined_block_search(
         # context to separate versions), so this is the exact seat where
         # the old-version/new-version pair reads add/add.
         if _replace_shaped(b.ours, b.theirs):
+            return None
+        # Two halves that the lines after the block complete: each side
+        # leaves the same thing open and the skeleton's next lines close
+        # it. The block's union would nest the second half inside the
+        # first one's open construct. The unit-level guard in
+        # resolve_by_combination_search reads the marker sides; a marker
+        # block that over-includes shared context keeps this shape inside
+        # itself, where only the blocks see it. Decline the refined
+        # attempt; the raw path keeps its own behavior for the unit.
+        from capybase.framed_union import frame_completes_both
+        if frame_completes_both(
+                b.ours, b.theirs, frames[k] if k < len(frames) else [],
+                path=getattr(unit, "path", "") or "",
+                language=getattr(unit, "language", None)) is not None:
             return None
         # RR38-62: the PHYSICAL axis — splitlines tore at U+2028 and
         # the "\n".join below rewrote the separator into a literal
@@ -486,6 +529,22 @@ def resolve_by_combination_search(
     if not ours_raw or not theirs_raw:
         return CombinationResolution(
             text=None, fitness=0.0, skip_reason="one side empty",
+        )
+
+    # Two halves that the lines after the conflict complete: each side
+    # leaves the same thing open and the frame's leading lines close it.
+    # The union — in either mode below — puts the second half inside the
+    # first one's open construct: one closer for two open constructs. The
+    # framed union derives that shape and runs before this seat; it owns
+    # the shape whether or not it is enabled, so the search declines it
+    # here unconditionally. Fitness 0.0 keeps the ordered-splice band
+    # cold, as the replace-shape guard below does.
+    from capybase.framed_union import framed_shape
+    if framed_shape(unit)[0] is not None:
+        return CombinationResolution(
+            text=None, fitness=0.0,
+            skip_reason=("frame-completed sides (each side is completed by "
+                         "the lines after the conflict)"),
         )
 
     # Refined-block search (S27, the 0017 specimen): when the marker sides

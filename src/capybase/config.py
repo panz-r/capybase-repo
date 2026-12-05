@@ -702,6 +702,12 @@ class FutureConfig(BaseModel):
     # replayed additions, target dedups respected. See
     # capybase.list_union.
     enable_list_union: bool = True
+    # The framed union: two halves that the lines after the conflict
+    # complete resolve to the union with the closing lines carried between
+    # them, before the combination search (which declines the shape). See
+    # capybase.framed_union. Off, the shape is the model's — the search and
+    # the portfolio still stand their unions down on it.
+    enable_framed_union: bool = True
     # RR29-69: the defer-ladder's model round — the code called it
     # "flag-gated" (S28-365 D1) while no flag existed anywhere in
     # production; the ladder's own budget law promises "deterministic-

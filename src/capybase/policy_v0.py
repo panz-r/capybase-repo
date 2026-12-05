@@ -22,6 +22,9 @@ first matching evidence wins; every rule names its reason):
   union in order);
 - a one-entry-per-line name list -> list_union (the
   corpus-measured union policy);
+- two halves that the lines after the conflict
+  complete -> framed_union (the union carries the closing
+  lines between the halves);
 - an addition-only conflict (empty base) -> combination_search
   (order-preserving interleaving);
 - otherwise -> the deterministic fallback tier
@@ -65,6 +68,18 @@ def _is_list_path(path: str) -> bool:
     return is_list_file_path(path)
 
 
+def _frame_completed(unit) -> bool:
+    """Whether the lines after the conflict complete each of its two
+    sides (capybase.framed_union reads the shape once per unit). A shape
+    that cannot be read is absent: the rule then does not fire, and
+    nothing else in the features changes."""
+    try:
+        from capybase.framed_union import framed_shape
+        return framed_shape(unit)[0] is not None
+    except Exception:  # noqa: BLE001 — an unreadable feature is absent
+        return False
+
+
 def routing_features(unit, *, causal_regressions=(),
                      semantic_counterexamples=(),
                      evolution_relations=()) -> dict:
@@ -96,6 +111,7 @@ def routing_features(unit, *, causal_regressions=(),
         "empty_side": (cur.strip() == "") != (rep.strip() == ""),
         "changelog_path": _is_changelog_path(path),
         "list_path": _is_list_path(path),
+        "frame_completed": _frame_completed(unit),
         "addition_only": base.strip() == ""
                           and cur.strip() != "" and rep.strip() != "",
         "sides_digest": sides_digest(unit),
@@ -136,6 +152,11 @@ def policy_v0_choose(features: dict) -> "tuple[str, str]":
         return ("list_union",
                 "a one-entry-per-line name list — the "
                 "corpus-measured union policy")
+    if features.get("frame_completed"):
+        return ("framed_union",
+                "each side of the conflict is completed by the lines "
+                "after it — the union carries those lines between the "
+                "halves")
     if features.get("addition_only"):
         return ("combination_search",
                 "an addition-only conflict — order-preserving "

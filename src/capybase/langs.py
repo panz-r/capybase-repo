@@ -154,6 +154,9 @@ _PROVENANCE_SAFETY: dict[str, SafetyClass] = {
     "deterministic_near_one_sided": SafetyClass.POLICY,
     "deterministic_docs_union": SafetyClass.POLICY,
     "deterministic_list_union": SafetyClass.POLICY,
+    # Two halves one closing run completes: a fixed policy orders valid
+    # options (the current half leads), as its union siblings do.
+    "deterministic_framed_union": SafetyClass.POLICY,
     "deterministic_empty_side": SafetyClass.POLICY,
     "deterministic_deletion_respect_prune": SafetyClass.POLICY,
     "deterministic_source_current_only": SafetyClass.POLICY,

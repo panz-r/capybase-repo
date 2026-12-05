@@ -268,6 +268,18 @@ available, else `unit.base.text`. This is safe-by-scope: on a modification
 conflict, the combination space would contain semantically-wrong last-wins
 concatenations, so it refuses to propose.
 
+**A second scope gate — two halves that the lines after the conflict
+complete.** When both sides add a construct at one place and the constructs
+end with the same lines, a merge takes those lines as common ground and moves
+them after the conflict. The sides are left as halves: each opens a directive
+or a brace and leaves it open, and the shared closer stands outside the
+conflict. The union of the halves puts the second inside the first one's open
+construct, so the search declines the shape in both its modes. The **framed
+union** (`framed_union.py`) derives the resolution the halves name — the
+current side, the closing lines the frame lends it, the replayed side — and
+runs before this layer; the source portfolio stands its compositions down on
+the same shape.
+
 **The former search space.** The order-preserving interleavings of the two
 sides' line lists (C(m+n, m) of them) — deleted with the search: the fitness
 is CONSTANT over it (the Fitness function paragraph below), so the union
@@ -460,6 +472,7 @@ RR47-45 (RF-939): the old table hand-copied ~20 of the code's 66 values (`proven
 | `deterministic_empty_side` | (younger deterministic family member — see provenance.py) |
 | `deterministic_docs_union` | (younger deterministic family member — see provenance.py) |
 | `deterministic_list_union` | List-shaped union merge (a DISTINCT member — rule 8's prose folds it under structural; the code does not) |
+| `deterministic_framed_union` | Two conflict halves that the lines after the conflict complete: the union with the closing lines carried between them (`framed_union.py`, Layer 3's second scope gate) |
 | `deterministic_deletion_respect_prune` | (younger deterministic family member — see provenance.py) |
 | `deterministic_dead_code_repair` | (younger deterministic family member — see provenance.py) |
 | `deterministic_brace_repair` | Whole-file post-splice brace repair |

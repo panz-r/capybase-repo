@@ -43,6 +43,7 @@ def test_provenance_values_match_spec():
         "deterministic_empty_side",
         "deterministic_docs_union",
         "deterministic_list_union",
+        "deterministic_framed_union",
         "deterministic_deletion_respect_prune",
         "deterministic_dead_code_repair",
         "deterministic_brace_repair",
