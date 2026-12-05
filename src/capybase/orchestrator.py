@@ -13168,6 +13168,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                             else None))),
                             "syntax_tool": _ff.get("syntax_tool"),
                             "syntax_duration_ms": _ff.get("syntax_duration_ms"),
+                            "syntax_build_ran_nothing": bool(
+                                _ff.get("syntax_build_ran_nothing")),
                             "wf_retry": wf_retries,
                             # Sprint-21 coherence rung: auditable firing.
                             "coherence_repair_applied": bool(

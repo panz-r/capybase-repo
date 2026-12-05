@@ -9218,6 +9218,29 @@ def _is_build_driver_noise_line(line: str) -> bool:
     )
 
 
+_MAKE_IDLE_NOTICE_RE = re.compile(
+    r"^make(?:\[\d+\])?: (?:Nothing to be done for ['`].+['`]"
+    r"|['`].+['`] is up to date)\.$")
+_MAKE_DIRECTORY_NOTICE_RE = re.compile(
+    r"^make(?:\[\d+\])?: (?:Entering|Leaving) directory '.+'$")
+
+
+def _build_ran_no_recipe(stdout: str, stderr: str) -> bool:
+    """Whether a passing build's whole output is make's own notice that
+    there was nothing to do. No recipe ran — one that ran prints its own
+    line beside the notice — so the exit 0 is no word on any source file.
+    sqlite-history-0053: no rule builds the resolved file, the gate's
+    fallback was the project's default target, up to date, and the idle
+    pass was recorded as the file's syntax pass. A build that prints
+    nothing at all is not marked: the gate cannot know what it did."""
+    lines = [ln.strip()
+             for ln in ((stdout or "").splitlines()
+                        + (stderr or "").splitlines())]
+    lines = [ln for ln in lines
+             if ln and not _MAKE_DIRECTORY_NOTICE_RE.match(ln)]
+    return bool(lines) and all(_MAKE_IDLE_NOTICE_RE.match(ln) for ln in lines)
+
+
 def _phase2_error_lines(build_output: str, path: str) -> list[str]:
     """Phase-2's error-line pre-filter: the (capped) lines that reach
     the build-error classifier.
@@ -11071,6 +11094,15 @@ class VerificationEngine:
                             # compiler flagged UNKNOWN; this oracle ran)
                             _cc_syntax_unknown = False
                             syntax_ok = proc.returncode == 0
+                            # A passing build whose whole output is make's
+                            # idle notice read no file: its pass is the
+                            # tree's, not the resolved file's word. Marked
+                            # for the record; which seats may trust it is
+                            # not decided here.
+                            if (proc.returncode == 0
+                                    and _build_ran_no_recipe(
+                                        proc.stdout, proc.stderr)):
+                                features["syntax_build_ran_nothing"] = True
                             if not syntax_ok:
                                 stderr = (proc.stderr or "").strip()
                                 err_lines = stderr.splitlines()

@@ -411,3 +411,66 @@ def test_repair_damage_revert_never_reverses_a_project_build_failure(tmp_path):
     # the honest failure stands: not passed, no syntax-pass stamp
     assert res.features.get("syntax_passed") is not True, res.features
     assert not res.passed, [f.message for f in res.hard_failures]
+
+
+# ---------------------------------------------------------------------------
+# 3. The build's own word: an idle make is marked, not taken for a compile.
+# ---------------------------------------------------------------------------
+
+_C_PP_ORIG = (
+    "#define A 1\n"
+    "<<<<<<< H\n"
+    "#ifdef FEATURE_X\n"
+    "int x(void);\n"
+    "#endif\n"
+    "=======\n"
+    "int y(void);\n"
+    ">>>>>>> b\n"
+)
+_C_PP_BALANCED = "#ifdef FEATURE_X\nint x(void);\n#endif\n"
+
+
+def _verify_c_build(tmp_path, cmd: str):
+    eng = VerificationEngine.default(ValidationConfig(cc_build_command=cmd))
+    return eng.verify_file(
+        "src/f.c", "c", _C_PP_ORIG, [(_span(_C_PP_ORIG), _C_PP_BALANCED)],
+        repo_root=str(tmp_path),
+    )
+
+
+def test_a_build_that_ran_no_recipe_is_marked(tmp_path):
+    """sqlite-history-0053: no make rule builds the resolved file, so the
+    gate's build was the project's default target, up to date — make
+    printed "Nothing to be done", exited 0 — and that idle pass went down
+    as the file's syntax pass, with nothing in the record to tell it from
+    a compile. It is still taken as one (record only); the record now
+    says the build ran no recipe. A build that prints nothing at all is
+    not marked: the gate cannot know what it did."""
+    idle = _verify_c_build(
+        tmp_path, "echo \"make: Nothing to be done for 'all'.\"")
+    assert idle.passed, [f.message for f in idle.hard_failures]
+    assert idle.features.get("syntax_build_ran_nothing") is True, idle.features
+    quiet = _verify_c_build(tmp_path, "true")
+    assert quiet.passed, [f.message for f in quiet.hard_failures]
+    assert "syntax_build_ran_nothing" not in quiet.features
+
+
+def test_only_an_idle_whole_output_marks_the_build(tmp_path):
+    """A recipe that ran prints its own line beside the notice: that build
+    read the tree. make's directory notices are not recipes, so an idle
+    build that changes directory on the way is marked all the same."""
+    busy = _verify_c_build(
+        tmp_path,
+        "echo \"make: Entering directory '/x'\"; "
+        "echo \"make: Nothing to be done for 'docs'.\"; echo 'CC f.lo'",
+    )
+    assert busy.passed, [f.message for f in busy.hard_failures]
+    assert "syntax_build_ran_nothing" not in busy.features
+    dirs = _verify_c_build(
+        tmp_path,
+        "echo \"make: Entering directory '/x'\"; "
+        "echo \"make: Nothing to be done for 'all'.\"; "
+        "echo \"make: Leaving directory '/x'\"",
+    )
+    assert dirs.passed, [f.message for f in dirs.hard_failures]
+    assert dirs.features.get("syntax_build_ran_nothing") is True, dirs.features
