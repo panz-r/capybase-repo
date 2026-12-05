@@ -826,6 +826,9 @@ _LAST_C_BUILD_DIAG: dict[str, str] = {}
 # side fallback's DELETED definitions, and 0130/0127's builds died in the
 # parser unity before the conflict TU, the sibling errors excused.
 _C_BUILD_EXCUSE: dict[str, str] = {}
+# The per-file target that had no rule in this tree, per case, when the
+# build stood in as the gate (_c_builds): the row names it.
+_C_BUILD_FALLBACK: dict[str, str] = {}
 
 # S28-239.2/240.1 (queue item 2) + S28-367 graduation: KEEP-THE-BEST
 # promotion. At the scoring tail, a kept row
@@ -3389,6 +3392,16 @@ def _py_compiles(text: str) -> bool:
         except Exception: pass
 
 
+def _note_build_diag(record: dict, case_id: str) -> None:
+    """The last failing build's output head rides this gate's record
+    (S28-225) — an EXCUSED build's too: the sibling-only excuse names no
+    file, and without the lines two different causes read as one
+    (redis-history-0033: a compile failing in a sibling file;
+    sqlite-history-0005..0007: a target with no rule)."""
+    if case_id in _LAST_C_BUILD_DIAG:
+        record["diag"] = _LAST_C_BUILD_DIAG[case_id]
+
+
 def _c_builds(repo: Path, case: Case,
               timeout_s: float | None = None) -> bool | None:
     """Run the C build command against the materialized temp repo tree.
@@ -3440,6 +3453,7 @@ def _c_builds(repo: Path, case: Case,
         return None
     try:
         _C_BUILD_EXCUSE.pop(case.id, None)
+        _C_BUILD_FALLBACK.pop(case.id, None)
         proc = _run_shell_tree(cmd, cwd=str(repo), timeout=timeout_s)
         if proc.returncode == 0:
             return True
@@ -3456,7 +3470,8 @@ def _c_builds(repo: Path, case: Case,
             # excused the shipped tree and the pristine baseline alike,
             # and cases whose suite had passed were ERA_DEAD,
             # "pristine_tree_does_not_build" (sqlite-history-0005..0007,
-            # nine redis-history cases).
+            # four redis-history cases).
+            _C_BUILD_FALLBACK[case.id] = cmd
             _full = clamp_build_jobs(
                 _DETECTED_BUILD_CMD.get(case.id)
                 or C_BUILD_COMMANDS.get(case.dataset, ""))
@@ -7010,10 +7025,15 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 else _harness_builds[-1].get("outcome", "na"))
             # S30-163b: record WHICH gate ran — the harvest compares the
             # targeted per-file gate (the resolver's) against the old
-            # full-tree measure.
+            # full-tree measure. A target the tree has no rule for did
+            # not run: the build judged, and the record names the target.
+            _no_rule_target = _C_BUILD_FALLBACK.get(case.id)
             _harness_builds[-1]["gate"] = (
-                "targeted" if _C_BUILD_TARGETS.get(case.dataset)
+                "full" if _no_rule_target
+                else "targeted" if _C_BUILD_TARGETS.get(case.dataset)
                 else "full")
+            if _no_rule_target:
+                _harness_builds[-1]["target_without_rule"] = _no_rule_target
             # FU-RR45R-d: the same worktree fingerprint the pre-continue
             # gates carry — a fail-then-pass divergence then arbitrates
             # ITSELF from the row (content-changed vs a stale .o).
@@ -7034,8 +7054,9 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                             "utf-8", "replace")).hexdigest()[:16])
             except Exception:  # noqa: BLE001 — fingerprint is advisory
                 pass
+            if c_builds_result is False or res.compiles_excused:
+                _note_build_diag(_harness_builds[-1], case.id)
             if c_builds_result is False and case.id in _LAST_C_BUILD_DIAG:
-                _harness_builds[-1]["diag"] = _LAST_C_BUILD_DIAG[case.id]
                 # TRIAL-R41 fix 13: the conflict file's errors the ORACLE
                 # does not have (its full error list rides the toolchain
                 # probe since fix 3) — sqlite-0080's 'sC' undeclared
@@ -7151,6 +7172,10 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                 and (res.build_state == "fail"
                      or (res.build_state in ("pass", "none")
                          and output_tests_result is not True))):
+            # S28-225: the baseline's record carries its own gate's lines.
+            # The stash is cleared first: an earlier build's would read as
+            # the baseline's.
+            _LAST_C_BUILD_DIAG.pop(case.id, None)
             try:
                 _baseline = _timed_harness_build(
                     "pristine_baseline", _pristine_baseline,
@@ -7164,6 +7189,8 @@ def run_case(case: Case, client: OpenAICompatibleClient, *,
                             and res.baseline_tests is True) else "not_green")
             _harness_builds[-1]["build"] = res.baseline_build
             _harness_builds[-1]["tests"] = res.baseline_tests
+            if res.baseline_build is False:
+                _note_build_diag(_harness_builds[-1], case.id)
     finally:
         # Sprint-27: restore the pre-case env (offline/lints were scoped).
         for _k, _v in (("CARGO_NET_OFFLINE", _prev_net),

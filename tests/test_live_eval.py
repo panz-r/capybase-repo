@@ -665,6 +665,7 @@ def test_c_builds_targets_the_conflict_tu_for_template_datasets(tmp_path):
     try:
         assert h._c_builds(repo, case) is True
         assert cmds == ["make config.o"]  # targeted, not the full command
+        assert "redis-history-9999" not in h._C_BUILD_FALLBACK  # a rule existed
         # a TU the compiler rejects: False on the same targeted gate
         # (drop the stale .o first — same-millisecond writes can read as
         # up-to-date to make on coarse-granularity filesystems)
@@ -674,6 +675,7 @@ def test_c_builds_targets_the_conflict_tu_for_template_datasets(tmp_path):
     finally:
         h._run_shell_tree = real
         h._DETECTED_BUILD_CMD.pop("redis-history-9999", None)
+        h._C_BUILD_FALLBACK.pop("redis-history-9999", None)
 
 
 def test_c_builds_keeps_the_full_command_without_a_template(tmp_path):
@@ -727,6 +729,7 @@ def test_c_builds_falls_back_to_the_build_when_the_target_has_no_rule(tmp_path):
         # the tree builds: the object target had no rule, the build judged
         assert h._c_builds(repo, case) is True
         assert cmds == ["make part.lo", "make -j1"]
+        assert h._C_BUILD_FALLBACK.get(case.id) == "make part.lo"
         assert "sqlite-history-9999" not in h._C_BUILD_EXCUSE
         # the gate the pristine baseline goes through says the same
         assert h._text_gate(repo, case, "", None) == (True, "")
@@ -742,6 +745,64 @@ def test_c_builds_falls_back_to_the_build_when_the_target_has_no_rule(tmp_path):
         h._run_shell_tree = real
         h._DETECTED_BUILD_CMD.pop("sqlite-history-9999", None)
         h._C_BUILD_EXCUSE.pop("sqlite-history-9999", None)
+        h._C_BUILD_FALLBACK.pop("sqlite-history-9999", None)
+
+
+def test_an_excused_build_s_lines_ride_its_record(tmp_path):
+    from types import SimpleNamespace
+    """redis-history-0033 beside sqlite-history-0005..0007: both rows
+    carried `excused sibling_only`, a null target probe and a gate
+    record of about a second or less, and not one error line — one was
+    a compile failing in a sibling file, the other a target with no
+    rule. The last failing build's lines ride an excused build's record
+    too."""
+    h = _load_harness()
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "Makefile").write_text(
+        "all:\n\tcc -c -o part.o part.c\n\tcc -c -o other.o other.c\n")
+    (repo / "part.c").write_text("int part(void) { return 0; }\n")
+    (repo / "other.c").write_text("int other(void) { return oops; }\n")
+    h._DETECTED_BUILD_CMD["duckdb-history-9998"] = "make -j1"
+    h._C_BUILD_TIMED_OUT.discard("duckdb-history-9998")
+    case = SimpleNamespace(id="duckdb-history-9998", dataset="duckdb-history",
+                           path="part.c", language="c")
+    try:
+        assert h._c_builds(repo, case) is True
+        assert h._C_BUILD_EXCUSE.get(case.id) == "sibling_only"
+        record = {"site": "runner_c_build"}
+        h._note_build_diag(record, case.id)
+        assert "other.c" in record["diag"] and "oops" in record["diag"]
+        # the stash is the last failing build's, kept across a passing
+        # one; cleared, nothing is carried (the baseline site clears it)
+        (repo / "other.c").write_text("int other(void) { return 0; }\n")
+        assert h._c_builds(repo, case) is True
+        h._LAST_C_BUILD_DIAG.pop(case.id, None)
+        clean = {"site": "runner_c_build"}
+        h._note_build_diag(clean, case.id)
+        assert "diag" not in clean
+    finally:
+        h._DETECTED_BUILD_CMD.pop("duckdb-history-9998", None)
+        h._C_BUILD_EXCUSE.pop("duckdb-history-9998", None)
+        h._LAST_C_BUILD_DIAG.pop("duckdb-history-9998", None)
+
+
+def test_the_scoring_sites_attach_the_lines_of_an_excused_build():
+    """A wiring pin. The runner's record takes the last failing build's
+    lines when the build failed or was excused. The baseline's record
+    takes its own gate's, the stash being cleared first so an earlier
+    build's lines cannot stand in for them. A record judged by the build
+    a target without a rule fell back to says so, and names the target."""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "scripts"
+           / "live_eval_realworld.py").read_text(encoding="utf-8")
+    i = src.index("if c_builds_result is False or res.compiles_excused:")
+    assert "_note_build_diag(_harness_builds[-1], case.id)" in src[i:i + 160]
+    j = src.index('"pristine_baseline", _pristine_baseline')
+    assert "_LAST_C_BUILD_DIAG.pop(case.id, None)" in src[j - 400:j]
+    k = src.index("if res.baseline_build is False:", j)
+    assert "_note_build_diag(_harness_builds[-1], case.id)" in src[k:k + 160]
+    assert src.count('"target_without_rule"') == 1
 
 
 def test_oracle_probe_decisive_gate_is_the_targeted_build(tmp_path):
