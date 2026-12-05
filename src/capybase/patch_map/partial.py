@@ -266,6 +266,86 @@ def match_residual_units(evidence: list[dict],
     return {key: uid for uid, keys in by_unit.items() for key in keys}
 
 
+def _embedded_frame(
+    inner_current: tuple[str, ...], inner_replayed: tuple[str, ...],
+    outer_current: tuple[str, ...], outer_replayed: tuple[str, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """Where a narrower view of a conflict sits in a wider one: the lines
+    the wider view carries before it and after it, when the narrow block
+    lies at the same offset on both sides, between lines both sides
+    share. None when it lies nowhere — or in more than one place."""
+    hits: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
+    for k in range(len(outer_current) - len(inner_current) + 1):
+        if tuple(outer_current[k:k + len(inner_current)]) != inner_current:
+            continue
+        if tuple(outer_replayed[k:k + len(inner_replayed)]) != inner_replayed:
+            continue
+        after = len(outer_current) - k - len(inner_current)
+        if len(outer_replayed) - k - len(inner_replayed) != after:
+            continue
+        before_lines = tuple(outer_current[:k])
+        after_lines = (tuple(outer_current[len(outer_current) - after:])
+                       if after else ())
+        if (tuple(outer_replayed[:k]) != before_lines
+                or (after and tuple(outer_replayed[len(outer_replayed) - after:])
+                    != after_lines)):
+            continue
+        hits.append((before_lines, after_lines))
+    return hits[0] if len(hits) == 1 else None
+
+
+def residual_resolution_lines(unit, resolution: str, current, replayed):
+    """The resolver's resolution of one unit, placed in the frame of its
+    residual triple — or None where no exact placement exists.
+
+    A marker block's sides and the change the plan maps are two views of
+    one conflict, and the resolution was written over the marker block.
+    It covers the triple's span as it is only where the two views are
+    the same lines. Where the unit matched the triple through its refined
+    sides they differ, by the lines git's merge and merge-file --diff3
+    disagree about — the lines both sides added alike:
+
+    - the change is the wider view (git set those lines outside the
+      markers): the target holds them around the marker block's place
+      in the span, and the resolution goes between them. Spliced as it
+      was, a one-line resolution took a four-line span and the file lost
+      three lines the resolver had kept.
+    - the markers are the wider view (they still carry flanks the
+      refinement stripped): a resolution that still opens and closes with
+      the flanks loses them, the target holding them outside the span;
+      one written to the change's width is already in place.
+
+    No such placement — or an ambiguous one — has no business in the
+    span: None, and the caller declines to the resolver's own file.
+    """
+    raw_cur = tuple(file_lines(
+        getattr(getattr(unit, "current", None), "text", None) or ""))
+    raw_rep = tuple(file_lines(
+        getattr(getattr(unit, "replayed", None), "text", None) or ""))
+    cur, rep = tuple(current), tuple(replayed)
+    lines = tuple(file_lines(resolution or ""))
+    if raw_cur == cur and raw_rep == rep:
+        return lines
+    refined = getattr(unit, "refined_sides", None)
+    if not refined or len(refined) != 3:
+        return None
+    ref_cur = tuple(file_lines(refined[0] or ""))
+    ref_rep = tuple(file_lines(refined[2] or ""))
+    inside = _embedded_frame(raw_cur, raw_rep, ref_cur, ref_rep)
+    around = _embedded_frame(ref_cur, ref_rep, raw_cur, raw_rep)
+    if inside is not None and around is None:
+        before, after = inside
+        return before + lines + after
+    if around is not None and inside is None:
+        before, after = around
+        n = len(before) + len(after)
+        if (len(lines) >= n and lines[:len(before)] == before
+                and (not after or lines[len(lines) - len(after):] == after)):
+            return lines[len(before):len(lines) - len(after)]
+        return lines
+    return None
+
+
 # ---------------------------------------------------------------------------
 # P18: the obligation ledger + the accounting verifier. "Those two
 # properties are more important than another hundred happy-path test

@@ -259,6 +259,84 @@ def test_partial_transport_installs_end_to_end(tmp_path):
     assert text == "h1\nX = 10\nmid\ny = 42\ntail\n"
 
 
+def _shared_flank_repo(repo: Path) -> tuple[Path, str, str]:
+    """Both sides rewrote one line of a function. The replayed side's
+    rewrite opens with three lines of its own and then agrees with the
+    target's for three: git's markers hold the differing heads alone (one
+    line against three), while the change the plan maps spans the whole
+    rewrite (four lines of the target against six). The replayed commit
+    also edits a distant line the target kept."""
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "f.py").write_text(
+        "h1 = 1\ndef f():\n    op()\nmid = 3\ny = 2\ntail = 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "S")
+    git(repo, "checkout", "-q", "-b", "feat")
+    (repo / "f.py").write_text(
+        "h1 = 1\ndef f():\n    x = theirs()\n    y = 1\n    z = 2\n"
+        "    if a():\n        op()\n    return\nmid = 3\nY = 20\ntail = 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "feat rewrites f and edits y")
+    head = git(repo, "rev-parse", "HEAD").stdout.strip()
+    git(repo, "checkout", "-q", "main")
+    (repo / "f.py").write_text(
+        "h1 = 1\ndef f():\n    x = ours()\n    if a():\n        op()\n"
+        "    return\nmid = 3\ny = 2\ntail = 5\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "main rewrites f")
+    tree = git(repo, "rev-parse", "main").stdout.strip()
+    git(repo, "checkout", "-q", "feat")
+    return repo, head, tree
+
+
+def test_partial_transport_keeps_the_lines_a_marker_block_never_held(tmp_path):
+    """The resolver resolves the marker block, and the marker block can be
+    narrower than the change the plan maps: git leaves the lines both
+    sides added alike outside the conflict. The unit then matches its
+    triple through its refined sides, and a resolution written over the
+    narrow block does not cover the triple's wider span — spliced there
+    as it is, it dropped the three shared lines from a file the resolver
+    had already built clean."""
+    from capybase.adapters.llm_openai import LLMResponse
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.config import Config
+    from capybase.resolution_engine import ResolutionEngine
+    import json
+
+    class ResolvingClient:
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            return LLMResponse(text=json.dumps(
+                {"resolved_text": "    x = merged()", "explanation": "m",
+                 "self_reported_confidence": 0.9}))
+
+    repo, _head, _tree = _shared_flank_repo(tmp_path / "flank")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.tests.required = True
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.future.enable_source_portfolio = False
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(cfg.model, client=ResolvingClient()))
+    assert report.would_succeed, report.summary()
+    from pathlib import Path as P
+    journal = P(report.state_path).parent / "session" / "journal.jsonl"
+    events = [json.loads(ln) for ln in journal.read_text().splitlines()]
+    partial = [e["payload"] for e in events
+               if e.get("event_type") == "patch_map_partial"]
+    assert partial, "partial transport never fired"
+    result = promote_candidate(repo, approve=True)
+    assert result.promoted, result.summary()
+    # the constructed file: the target, the distant edit, the resolver's
+    # line where the markers were — and the three shared lines kept
+    assert git(repo, "show", "feat:f.py").stdout == (
+        "h1 = 1\ndef f():\n    x = merged()\n    if a():\n        op()\n"
+        "    return\nmid = 3\nY = 20\ntail = 5\n")
+
+
 def _mixed_repo_three_files(repo: Path) -> tuple[Path, str, str]:
     """RR-N-32: ONE commit spanning THREE ledger files — f.py the
     mixed shape (APPLY + residual), g.py a clean APPLY (main never
@@ -697,6 +775,75 @@ def test_rr14_02_refined_sides_match_residual_triples():
     assert match_residual_units(ev, [unit(
         "u1", "other\n", "OTHER\n", refined=("y = 99\n", "", "nope\n"))
     ]) is None
+
+
+def _unit(cur, rep, refined=None):
+    from types import SimpleNamespace as NS
+    u = NS(unit_id="u1", path="f.py", unit_kind="text_marker_block",
+           current=NS(text=cur), replayed=NS(text=rep))
+    if refined is not None:
+        u.refined_sides = refined
+    return u
+
+
+def _lines(*lines):
+    return "\n".join(lines) + "\n"
+
+
+def test_a_resolution_takes_its_marker_blocks_place_in_a_wider_change():
+    """The change the plan maps is wider than git's markers: both sides
+    added three lines alike after the lines they disagree on, and the
+    merge left those outside the conflict. The unit matches its triple
+    through its refined sides; the resolution was written over the narrow
+    block and goes between the lines the target already holds."""
+    from capybase.patch_map.partial import residual_resolution_lines
+    from capybase.union_text import file_lines
+    ours = "#if !defined(DEBUG)"
+    theirs = ("#ifndef DEBUG", "  /* keep the opcodes under DEBUG",
+              "  ** but not in a production build */")
+    shared = ("  if( explain==2 )", "#endif", "  {")
+    change_cur = _lines(ours, *shared)
+    change_rep = _lines(*theirs, *shared)
+    unit = _unit(ours, _lines(*theirs),
+                 refined=(change_cur, _lines("  op(){"), change_rep))
+    placed = residual_resolution_lines(
+        unit, "#if defined(NDEBUG)", file_lines(change_cur),
+        file_lines(change_rep))
+    assert placed == ("#if defined(NDEBUG)",) + shared
+
+
+def test_a_resolution_loses_the_flanks_its_markers_still_carried():
+    """The other way round: the markers are wider than the change (the
+    refinement stripped flanks the block still includes). A resolution
+    that still opens and closes with them would double lines the target
+    holds outside the span; one written to the change's width stands."""
+    from capybase.patch_map.partial import residual_resolution_lines
+    unit = _unit("ctx\ny = 99\nctx2", "ctx\nY = 20\nctx2",
+                 refined=("y = 99", "y = 2", "Y = 20"))
+    triple = (["y = 99"], ["Y = 20"])
+    assert residual_resolution_lines(unit, "ctx\ny = 42\nctx2", *triple) == (
+        "y = 42",)
+    assert residual_resolution_lines(unit, "y = 42", *triple) == ("y = 42",)
+
+
+def test_a_resolution_in_the_spans_own_frame_goes_in_as_it_is():
+    from capybase.patch_map.partial import residual_resolution_lines
+    unit = _unit("y = 99", "Y = 20", refined=("y = 99", "y = 2", "Y = 20"))
+    assert residual_resolution_lines(
+        unit, "y = 42\nz = 1", ["y = 99"], ["Y = 20"]) == ("y = 42", "z = 1")
+
+
+def test_two_frames_with_no_exact_placement_decline():
+    """The marker block does not lie at one offset of both sides of the
+    change between lines the sides share: nothing says where the
+    resolution belongs in the span."""
+    from capybase.patch_map.partial import residual_resolution_lines
+    unit = _unit("A", "B", refined=("x\nA\ny", "o", "x\nB\nz"))
+    assert residual_resolution_lines(
+        unit, "M", ["x", "A", "y"], ["x", "B", "z"]) is None
+    # no refined sides at all behind a match that was not raw
+    assert residual_resolution_lines(
+        _unit("A", "B"), "M", ["x", "A", "y"], ["x", "B", "z"]) is None
 
 
 def test_rr15_07_mapping_count_mismatch_blocks_the_commit():

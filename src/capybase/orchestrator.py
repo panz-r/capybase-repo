@@ -7251,6 +7251,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 account,
                 construct_partial,
                 match_residual_units,
+                residual_resolution_lines,
             )
             from capybase.patch_map.transport import plan_transport
 
@@ -7288,10 +7289,31 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                                    "reason": "unmatched_unit"},
                                   self.step)
                 return
-            from capybase.union_text import file_lines as _fl
-            residual_lines = {  # RR36-07 keys; RR36-04's axis
-                key: tuple(_fl(cand_by_unit[uid].resolved_text))
-                for key, uid in match.items()}
+            residual_lines = {}  # RR36-07 keys; RR36-04's axis
+            _triple_by_key = {(e.get("path"), e["change_id"]): e
+                              for e in evidence}
+            _unit_by_id = {u.unit_id: u for u in step_units}
+            for key, uid in match.items():
+                # The resolution was written over the unit's marker block;
+                # the residual span is the change's. One frame: it goes in
+                # as it is. Two: it is placed between the lines the two
+                # views disagree about — or, where no exact placement
+                # exists, the transport declines and the resolver's own
+                # file stands (sqlite-history-0034: a one-line resolution
+                # took a four-line span, and the tree lost three lines
+                # the resolver had kept).
+                _tri = _triple_by_key.get(key) or {}
+                _placed = residual_resolution_lines(
+                    _unit_by_id[uid], cand_by_unit[uid].resolved_text,
+                    _tri.get("current", ()), _tri.get("replayed", ()))
+                if _placed is None:
+                    self._shadow_emit(
+                        "patch_map_partial_declined",
+                        {"commit": stopped,
+                         "reason": "resolution_frame_mismatch"},
+                        self.step)
+                    return
+                residual_lines[key] = _placed
             results = construct_partial(
                 plan, cache["target_texts"], residual_lines)
             if results is None:
