@@ -222,6 +222,29 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
         diag = list(getattr(orch, "_last_gate_error_lines", None) or [])
     if not diag:
         return None
+    # An error the gate itself attributed to a merged path is a
+    # merged-file error whatever path it prints. A build that compiles a
+    # generated amalgamation reports the artifact's name, and the gate's
+    # attribution localizes the error to the merged source (FU-PH15-1b: the
+    # repair ladder runs). The screen read the printed path, called the
+    # error outside the merge, and the adjudication skipped a ladder that
+    # edits that source (sqlite-history-0025: errors in sqlite3.c,
+    # attributed to src/main.c). The screen declines; the ladder runs.
+    _attributed = {str(getattr(d, "message", d)) for d in
+                   (getattr(orch, "_last_attributed_merge_errors", None)
+                    or [])}
+    if _attributed and any(str(getattr(d, "message", d)) in _attributed
+                           for d in diag):
+        try:
+            orch.journal.emit("blame_screen", {
+                "outcome": "declined",
+                "why": "error_attributed_to_merged_path",
+                "files": [], "symbols": [],
+                "step_index": getattr(orch, "step", None),
+            })
+        except Exception:  # noqa: BLE001 — journaling is advisory
+            pass
+        return None
     merged = orch._step_merged_paths(result)
     authored = _authored_texts(orch, merged)
     parents = _parent_texts(both_sides)

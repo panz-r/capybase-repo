@@ -623,3 +623,33 @@ def test_r96a_driver_noise_still_names_nothing():
         "ninja: build stopped: subcommand failed.",
     ])
     assert ev == {"files": {}, "symbols": set(), "paths": set()}
+
+
+def test_an_error_the_gate_attributed_to_the_merge_never_skips_the_ladder(
+        residue_orch, monkeypatch):
+    """A build that compiles a generated amalgamation reports the
+    artifact's name. The gate's own attribution localizes the error to
+    the merged source — FU-PH15-1b: "the repair ladder runs" — and then
+    the screen read the printed path, called it outside the merge, and
+    the adjudication skipped a ladder that edits that source
+    (sqlite-history-0025: errors in sqlite3.c, attributed to src/main.c,
+    "independent of the merge"). A line the gate attributed to a merged
+    path is a merged-file error whatever path it prints: the screen
+    declines, no adjudication is asked, the ladder runs."""
+    import capybase.decisions as dec
+    client = _Client(_Answer("failure_independent_of_merge",
+                             {"failure_independent_of_merge": 0.9,
+                              "failure_may_trace_to_merge": 0.1}))
+    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    line = ("sqlite3.c:163254:7: error: label 'opendb_out' used but not "
+            "defined")
+    residue_orch._seam_entry_diagnostics = [line]
+    residue_orch._last_attributed_merge_errors = [line]
+    from capybase.blame_screen import blame_ladder_skip
+    assert blame_ladder_skip(residue_orch, _NoOracleResult(),
+                             residue_orch._both_sides) is None
+    assert client.asks == []
+    (screen,) = [p for n, p in residue_orch.journal.events
+                 if n == "blame_screen"]
+    assert screen["outcome"] == "declined"
+    assert screen["why"] == "error_attributed_to_merged_path"
