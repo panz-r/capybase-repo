@@ -313,6 +313,84 @@ def test_tie_not_ready_unavailable_zero_wire():
 
 
 # ---------------------------------------------------------------------------
+# The gate's verdict goes back with the buffer: the probes re-gate on a
+# side's whole file, and a passing gate clears the stashes the reason of
+# an escalation is composed from. A fork that takes nothing puts the
+# pre-fork buffer back — the buffer that failed the gate.
+# ---------------------------------------------------------------------------
+
+_ENTRY_LINES = ["p.c:9:1: error: expected ';' before '}' token"]
+
+
+def _clearing_gate(fake):
+    """The one effect of the real gate that matters here: a pass clears
+    the stashes an escalation's reason is read from."""
+    real_gate = fake._micro_re_gate
+
+    def gate(result, *, stage=True):
+        ok = real_gate(result, stage=stage)
+        if ok:
+            fake._last_tests_compiler_indictment = False
+            fake._last_gate_error_lines = []
+            fake._last_attributed_merge_errors = []
+        return ok
+
+    fake._micro_re_gate = gate
+
+
+def _entered_failed(fake):
+    fake._last_tests_compiler_indictment = True
+    fake._last_gate_error_lines = list(_ENTRY_LINES)
+    fake._last_attributed_merge_errors = list(_ENTRY_LINES)
+
+
+def test_a_tie_the_seat_leaves_unjudged_keeps_the_entry_verdict():
+    """Both frames probed clean and the seat declined: the buffer that
+    failed the gate is back, and the gate's verdict on it must be back
+    with it. Left cleared, an error attributed to a merged file escalated
+    as "pre-continue build failed with UNATTRIBUTED errors"."""
+    fake = _tie_fake()
+    _clearing_gate(fake)
+    _entered_failed(fake)
+    assert _fork(fake, _Client(_outcome(None, ok=False, error="not_ready"))) \
+        is False
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    assert fake._last_tests_compiler_indictment is True
+    assert fake._last_gate_error_lines == _ENTRY_LINES
+    assert fake._last_attributed_merge_errors == _ENTRY_LINES
+
+
+def test_a_failed_take_keeps_the_entry_verdict():
+    """The same for the one clean frame whose take fails its own gate."""
+    fake = _FakeOrch()
+    fake.clean_texts = {fake.cur_text}
+    real_gate = fake._micro_re_gate
+    calls = {"n": 0}
+
+    def flaky(result, *, stage=True):
+        calls["n"] += 1
+        return calls["n"] <= 2 and real_gate(result)
+
+    fake._micro_re_gate = flaky
+    _clearing_gate(fake)
+    _entered_failed(fake)
+    assert _fork(fake) is False
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    assert fake._last_tests_compiler_indictment is True
+    assert fake._last_gate_error_lines == _ENTRY_LINES
+
+
+def test_a_taken_frame_keeps_its_own_passing_gate():
+    """A frame that lands keeps what its own gate said of it."""
+    fake = _tie_fake()
+    _clearing_gate(fake)
+    _entered_failed(fake)
+    assert _fork(fake, _Client(_outcome(CUR_OPT))) is True
+    assert fake._last_tests_compiler_indictment is False
+    assert fake._last_gate_error_lines == []
+
+
+# ---------------------------------------------------------------------------
 # T4: the real-shape fixtures (jsonc-0004: oracle = current frame)
 # ---------------------------------------------------------------------------
 

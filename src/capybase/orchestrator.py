@@ -16729,6 +16729,24 @@ attach_brief_advisory(prompt, _brief, _budget)
             except OSError:
                 pass
 
+        # What the gate said about the pre-fork buffer. The probes re-gate
+        # on a side's whole file, and a passing one clears the gate's
+        # stashes; the reason of an escalation is composed from them once
+        # the fork has returned. A fork that takes nothing puts that buffer
+        # back, and the gate's verdict on it goes back with it
+        # (sqlite-history-0034: a build error attributed to a merged file
+        # escalated as "UNATTRIBUTED errors" after both frames had probed
+        # clean and the seat declined).
+        _gate_stash_entry = {k: getattr(self, k, None) for k in (
+            "_last_gate_error_lines", "_last_gate_reason",
+            "_last_attributed_merge_errors", "_last_causal_delta",
+            "_last_test_verdict", "_last_tests_compiler_indictment",
+            "_last_gate_cmd")}
+
+        def _restore_gate() -> None:
+            for _k, _v in _gate_stash_entry.items():
+                setattr(self, _k, _v)
+
         # T1: the feasibility probes — both sides, both restored; the
         # pair is journaled at EVERY armed stall (the split census).
         import time as _st_t
@@ -16797,6 +16815,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # reverted buffer.
                 if path in self._micro_patched_paths:
                     self._micro_patched_paths.remove(path)
+                _restore_gate()
                 return False
             return True
 
@@ -16832,6 +16851,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             if multi is True:
                 return True
             if multi is False:
+                _restore_gate()
                 return False           # regate-failed (journaled inside)
             if multi == "multi_tie":
                 self.journal.emit(
@@ -16839,12 +16859,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                     {"phase": "probe", "outcome": "multi_tie_deferred",
                      **probes},
                     step_index=self.step, path=path)
+                _restore_gate()
                 return False
             self.journal.emit(
                 "stall_coherence_decision",
                 {"phase": "probe", "outcome": "neither_feasible",
                  **probes},
                 step_index=self.step, path=path)
+            _restore_gate()
             return False
 
         # T3: the tie wire — BOTH frames probed clean; the build cannot
@@ -17015,6 +17037,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             {"outcome": ("abstained" if chosen else "unavailable"),
              "chosen": chosen, "wire_error": wire_error, **_common},
             step_index=self.step, path=path)
+        _restore_gate()
         return False
 
     def _try_reopen_side_taken(self, result) -> bool:
