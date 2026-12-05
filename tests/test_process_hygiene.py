@@ -129,7 +129,13 @@ def test_rr16_32_orphaned_marker_processes_still_reaped():
                 cl = open(f"/proc/{d}/cmdline", "rb").read()
             except OSError:
                 continue
-            if cl.startswith(b"make\x00"):
+            # the probe's own shape — make in argv[0], the marker last. A
+            # real make running elsewhere on the host (another session's
+            # build) is live-parented and none of this test's business: the
+            # bare argv[0] match collected it, and the adopter assertion
+            # failed on a process this test never orphaned.
+            if (cl.startswith(b"make\x00")
+                    and cl.rstrip(b"\x00").endswith(b"capy-rw-probe")):
                 targets.append(int(d))
     if not targets or q.poll() is not None:
         for t in targets:
