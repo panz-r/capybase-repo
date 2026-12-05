@@ -663,6 +663,13 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
 
     cur_l, rep_l, buf_l = _raw(cur), _raw(rep), _raw(buf)
     records: list[dict] = []
+    # Which cells are the buffer's own. A site is a pair of the buffer's
+    # adjacent lines, and a line this repair inserted is not one: the
+    # inserted line used to stand as the context that justified the next
+    # — with prev equal to the line's own text (a closing brace beside a
+    # closing brace) one site took every missing copy (sqlite-history-0025:
+    # four braces in a row).
+    own = [True] * len(buf_l)
 
     def _neighbors(side_l: "list[str]", i: int):
         prev_n = next_n = None
@@ -753,13 +760,13 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                     if _other_side_deleted_at(other_l, prev_n, next_n, {line}):
                         continue
                     for j in range(len(buf_l)):
-                        if buf_l[j].strip() != prev_n:
+                        if not own[j] or buf_l[j].strip() != prev_n:
                             continue
                         # next standing anywhere past a blank run
                         k = j + 1
                         while k < len(buf_l) and not buf_l[k].strip():
                             k += 1
-                        if (k < len(buf_l)
+                        if (k < len(buf_l) and own[k]
                                 and buf_l[k].strip() == next_n):
                             sites.setdefault(
                                 (j, k),
@@ -767,6 +774,7 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                 if len(sites) == 1:
                     prev_n, next_n, raw, at = next(iter(sites.values()))
                     buf_l.insert(at, raw)
+                    own.insert(at, False)
                     records.append({"line": raw[:160], "prev": prev_n,
                                     "next": next_n, "via": via})
                     have += 1
@@ -830,12 +838,12 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                     hits = 0
                     site = None
                     for b in range(len(buf_l)):
-                        if buf_l[b].strip() != prev_n:
+                        if not own[b] or buf_l[b].strip() != prev_n:
                             continue
                         k2 = b + 1
                         while k2 < len(buf_l) and not buf_l[k2].strip():
                             k2 += 1
-                        if (k2 < len(buf_l)
+                        if (k2 < len(buf_l) and own[k2]
                                 and buf_l[k2].strip() == next_n):
                             hits += 1
                             site = k2
@@ -847,6 +855,7 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
                 at, run_lines, prev_n, next_n = best
                 for raw in run_lines:
                     buf_l.insert(at, raw)
+                    own.insert(at, False)
                     at += 1
                 for raw in run_lines:
                     if len(records) >= max_lines:

@@ -422,6 +422,25 @@ def test_repair_helper_shapes():
     assert rec2 == [] and fixed2 == buf2.encode()
 
 
+def test_a_site_takes_one_line_and_no_more():
+    """The (prev, next) pair stands adjacent in the buffer once, so one
+    line goes back there. The old loop then took the inserted line for
+    the context that justified the next: with prev equal to the line's
+    own text — a closing brace beside a closing brace — one site took
+    every missing copy (sqlite-history-0025: four braces in a row). The
+    rest stay lost."""
+    from capybase.whole_file_sides import _repair_lost_both_sides_lines
+    # each parent carries four brace lines; the buffer holds two, and
+    # (}, #ifdef X) stands adjacent in it once. Replayed has the brace
+    # between that pair; current has a call there instead.
+    rep = b"}\n  }\n#ifdef X\n  }\nend\n}\n"
+    cur = b"}\n  }\n  tail();\n#ifdef X\n  }\nend\n}\n"
+    buf = b"}\n#ifdef X\n  }\nend\n"
+    fixed, records = _repair_lost_both_sides_lines(cur, rep, buf)
+    assert fixed == b"}\n  }\n#ifdef X\n  }\nend\n"
+    assert len(records) == 1
+
+
 # ---------------------------------------------------------------------------
 # IC-ADVISORY-ROUTE — a CONFIDENT neither on a both-rewrite take gets
 # ONE bounded model merge round (armed; fail-open; the gate judges)
