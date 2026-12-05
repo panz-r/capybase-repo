@@ -278,7 +278,9 @@ construct, so the search declines the shape in both its modes. The **framed
 union** (`framed_union.py`) derives the resolution the halves name — the
 current side, the closing lines the frame lends it, the replayed side — and
 runs before this layer; the source portfolio stands its compositions down on
-the same shape.
+the same shape. It has no flag and is always on. Both routing tiers may
+dispatch it: the rule-based router by the shape's feature, the learned tier
+as one of its eligible mechanisms, ranked by what the snapshot measured.
 
 **The former search space.** The order-preserving interleavings of the two
 sides' line lists (C(m+n, m) of them) — deleted with the search: the fitness

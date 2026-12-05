@@ -19,6 +19,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
+from capybase import orchestrator
 from capybase.adapters.parsers import splice_resolution
 from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.orchestrator import Orchestrator
@@ -636,7 +637,7 @@ def test_the_rule_sends_the_shape_to_the_framed_union_before_the_addition_rule()
         {"frame_completed": True, "list_path": True})[0] == "list_union"
 
 
-def test_the_dispatch_table_hands_out_the_seat_and_honors_the_flag():
+def test_the_dispatch_table_hands_out_the_seat_and_the_mechanism_has_no_flag():
     from capybase.config import Config
     orch = NS(config=Config())
     for seat in ("empty_side_fragment", "docs_union", "list_union",
@@ -644,15 +645,13 @@ def test_the_dispatch_table_hands_out_the_seat_and_honors_the_flag():
         setattr(orch, f"_try_{seat}", lambda unit, seat=seat: seat)
     setattr(orch, "_try_source_candidate_portfolio", lambda unit: "portfolio")
     table = Orchestrator.__dict__["_v0_cascade_fn"]
-    seat = orch._try_framed_union
-    assert table(orch, "framed_union") is seat
-    assert Config().future.enable_framed_union is True
+    assert table(orch, "framed_union") is orch._try_framed_union
+    # always on: there is nothing to switch off
+    assert not hasattr(Config().future, "enable_framed_union")
+    assert "enable_framed_union" not in inspect.getsource(orchestrator)
     # the rest of the table stands
     assert table(orch, "list_union") is orch._try_list_union
     assert table(orch, "source_portfolio") is orch._try_source_candidate_portfolio
-    orch.config.future.enable_framed_union = False
-    assert table(orch, "framed_union") is None
-    assert table(orch, "list_union") is orch._try_list_union
 
 
 def test_the_cascade_reaches_the_framed_union_before_the_combination_search():
@@ -662,6 +661,9 @@ def test_the_cascade_reaches_the_framed_union_before_the_combination_search():
         '"combination_search", self._try_combination_search, unit')
     fresh_only = source.index('"framed_union", failures)')
     assert fresh_only < seat < search
+    # the gate is the fresh-resolve one alone: no flag follows it
+    assert source[fresh_only:].startswith(
+        '"framed_union", failures):\n            early = self._cascade_mechanism(')
 
 
 # ---------------------------------------------------------------------------
@@ -738,14 +740,18 @@ class _Model:
              "self_reported_confidence": 0.9}))
 
 
-def _drive(repo: Path, *, enabled: bool = True):
+def _payloads(events: list, name: str) -> list[dict]:
+    return [e["payload"] for e in events if e.get("event_type") == name]
+
+
+def _drive(repo: Path, *, snapshot: Path | None = None):
     from capybase.candidate_ref import run_candidate_rebase
     from capybase.config import Config
     from capybase.resolution_engine import ResolutionEngine
 
     cfg = Config()
-    if hasattr(cfg.future, "enable_framed_union"):  # absent before the mechanism
-        cfg.future.enable_framed_union = enabled
+    if snapshot is not None:
+        cfg.policy_v1_snapshot = str(snapshot)
     cfg.model.model = "fake"
     cfg.tests.enable_test_continuity = False
     cfg.tests.required = True
@@ -803,9 +809,9 @@ def test_the_rebase_of_two_halves_completes_with_no_model_call(
 
 
 def test_the_guards_stand_however_the_mechanism_is_switched():
-    """The search and the portfolio do not consult the mechanism's flag:
-    the union of two halves nests one inside the other whether or not
-    anything derives the completed union."""
+    """The search and the portfolio decline the shape whether or not
+    anything derives the completed union: the union of two halves nests
+    one inside the other all the same."""
     unit = _unit()
     assert resolve_by_combination_search(unit).skip_reason == DECLINED
     orch = _Orch()
@@ -813,16 +819,20 @@ def test_the_guards_stand_however_the_mechanism_is_switched():
     assert "current_then_replayed" not in " ".join(orch.verifies)
 
 
-def test_with_the_mechanism_off_the_model_is_asked_and_the_rebase_does_not_complete(
+def test_with_the_derivation_taken_away_the_model_is_asked_and_the_rebase_does_not_complete(
         tmp_path, monkeypatch):
-    """The flag takes the derivation away, and with it the resolution: one
-    side is taken, the suite misses the other's option, and the model is
-    asked. The mechanism is what makes the rebase complete."""
+    """The derivation is what makes the rebase complete. Taken away — the
+    test stands the seat down — one side is taken, the suite misses the
+    other's option, and the model is asked; the search and the portfolio
+    still stand their unions down."""
+    from capybase.framed_union import FramedUnionResult
+    monkeypatch.setattr("capybase.framed_union.propose_framed_union",
+                        lambda unit: FramedUnionResult(None, "taken away"))
     monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
     monkeypatch.delenv("CAPYBASE_REPLAY_PLANNER", raising=False)
-    repo = tmp_path / "framed-off"
+    repo = tmp_path / "framed-away"
     _framed_repo(repo)
-    model, report, events = _drive(repo, enabled=False)
+    model, report, events = _drive(repo)
     assert model.calls > 0
     assert not report.would_succeed
     assert not [e for e in events
@@ -830,3 +840,46 @@ def test_with_the_mechanism_off_the_model_is_asked_and_the_rebase_does_not_compl
     assert not [e for e in events
                 if e.get("event_type") == "combination_resolved"
                 and e["payload"]["passed"]]
+
+
+def test_the_learned_router_dispatches_the_framed_union_when_it_ranks_first(
+        tmp_path, monkeypatch):
+    """The learned tier's eligible set carries the mechanism under its own
+    name. A snapshot that measured it ranks it by that rate, and the
+    tier's one pick resolves the unit — no cascade, no model call. Before,
+    the tier could not choose it: it dispatched a specialist, that
+    declined, and only the cascade's order reached the seat."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "0")
+    monkeypatch.delenv("CAPYBASE_REPLAY_PLANNER", raising=False)
+    repo = tmp_path / "framed-learned"
+    _framed_repo(repo)
+    snap = tmp_path / "snapshot.json"
+    snap.write_text(json.dumps({
+        "mechanisms": {
+            "empty_side_fragment": {"solve_rate": 0.1, "p90_wall_ms": 1.0,
+                                    "n": 5},
+            "docs_union": {"solve_rate": 0.2, "p90_wall_ms": 1.0, "n": 5},
+            "list_union": {"solve_rate": 0.2, "p90_wall_ms": 1.0, "n": 5},
+            "source_candidate_portfolio": {"solve_rate": 0.8,
+                                           "p90_wall_ms": 1.0, "n": 5},
+            "framed_union": {"solve_rate": 1.0, "p90_wall_ms": 0.5, "n": 4,
+                             "contexts": {"c": {"solve_rate": 1.0}}},
+        },
+        "global": {"solve_rate": 0.5, "p90_wall_ms": 1.0}}))
+    model, report, events = _drive(repo, snapshot=snap)
+    assert model.calls == 0
+    assert report.would_succeed, report.summary()
+    loaded = [e["payload"] for e in events
+              if e.get("event_type") == "policy_v1_load"]
+    assert loaded and loaded[0]["loaded"] is True, loaded
+    dispatches = [e["payload"] for e in events
+                  if e.get("event_type") == "routing_dispatch"]
+    assert [(d["tier"], d["choice"]) for d in dispatches] == [
+        ("learned", "framed_union")], dispatches
+    assert dispatches[0]["order"][0] == "framed_union"
+    assert dispatches[0]["reason"] == "solve_rate=1.000 n=4"
+    shadows = [e["payload"]["eligible"] for e in events
+               if e.get("event_type") == "routing_v1_shadow"]
+    assert shadows and all("framed_union" in s for s in shadows), shadows[:2]
+    # the seat's own record: accepted at its first attempt
+    assert _payloads(events, "framed_union_resolved")[0]["passed"]

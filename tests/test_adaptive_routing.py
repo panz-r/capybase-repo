@@ -829,13 +829,16 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
         assert v1s, label
         for p in v1s:
             # S30-139: empty_side_fragment's rollout flag removed —
-            # the mechanism is unconditionally eligible now
+            # the mechanism is unconditionally eligible now; the framed
+            # union stands beside it, with no flag either
             assert p["eligible"] == ["empty_side_fragment",
                                      "docs_union",
-                                     "list_union"], label
+                                     "list_union",
+                                     "framed_union"], label
             assert p["v1_choice"] in ("empty_side_fragment",
                                       "docs_union",
-                                      "list_union"), label
+                                      "list_union",
+                                      "framed_union"), label
 
 
 def test_the_budget_escalate_survives_an_emit_failure(tmp_path):

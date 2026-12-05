@@ -22959,6 +22959,7 @@ attach_brief_advisory(prompt, _brief, _window)
             "empty_side_fragment": "empty_side_fragment",
             "docs_union": "docs_union",
             "list_union": "list_union",
+            "framed_union": "framed_union",
             "combination_search": "combination_search",
             "source_candidate_portfolio": "source_portfolio",
         }
@@ -23218,12 +23219,13 @@ attach_brief_advisory(prompt, _brief, _window)
             "empty_side_fragment": "empty_side_fragment",
             "docs_union": "docs_union",
             "list_union": "list_union",
+            "framed_union": "framed_union",
             "combination_search": "combination_search",
             "source_portfolio": "source_candidate_portfolio",
         }
         return [alias[name] for name in (
             "empty_side_fragment", "docs_union", "list_union",
-            "combination_search", "source_portfolio",
+            "framed_union", "combination_search", "source_portfolio",
         ) if self._v0_cascade_fn(name) is not None]
 
     def _v1_shadow(self, unit, running_choice, state_key) -> None:
@@ -23380,9 +23382,7 @@ attach_brief_advisory(prompt, _brief, _window)
             "list_union": (
                 getattr(futs, "enable_list_union", True),
                 self._try_list_union),
-            "framed_union": (
-                getattr(futs, "enable_framed_union", True),
-                self._try_framed_union),
+            "framed_union": (True, self._try_framed_union),
             "combination_search": (
                 getattr(feats, "combination_search", False),
                 self._try_combination_search),
@@ -23920,9 +23920,9 @@ attach_brief_advisory(prompt, _brief, _window)
         # complete resolve to the union with the closing lines carried
         # between them (capybase.framed_union). Before the combination
         # search: the union it would make of the same halves nests one
-        # inside the other's open construct. Only on a FRESH resolve.
-        if self._phase_gate("framed_union", failures) and getattr(
-                self.config.future, "enable_framed_union", True):
+        # inside the other's open construct. Only on a FRESH resolve. No
+        # flag: the mechanism is always on, as the empty-side rule is.
+        if self._phase_gate("framed_union", failures):
             early = self._cascade_mechanism(
                 "framed_union", self._try_framed_union, unit)
             if early is not None:
