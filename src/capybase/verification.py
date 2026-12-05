@@ -5548,6 +5548,25 @@ def _try_balance_preprocessor(text: str, decline: list | None = None) -> str | N
     return None
 
 
+def _eof_close_is_the_only_reading(physical: list[str]) -> bool:
+    """Whether ``#endif`` appended at the end is the file's one reading of
+    its unclosed directives: nothing that closes by itself opens after the
+    first of them. A complete block opening after an unclosed directive is
+    textually inside it, and the same text reads as a sibling after it, so
+    the closer's place is then not in the text (sqlite-history-0053: two
+    option halves unioned under one closer — the append balanced the count
+    and put the rest of the file inside a branch the build does not take).
+    ``physical`` is the masked text, one entry per line."""
+    still_open: list[int] = []
+    last_closed_opener = -1
+    for line_no, line in enumerate(physical):
+        if _PP_OPEN_RE.match(line):
+            still_open.append(line_no)
+        elif _PP_CLOSE_RE.match(line) and still_open:
+            last_closed_opener = max(last_closed_opener, still_open.pop())
+    return not still_open or min(still_open) > last_closed_opener
+
+
 def _try_balance_preprocessor_once(
         text: str, decline: list | None = None,
         allow_eof_fallback: bool = False) -> str | None:
@@ -5569,9 +5588,13 @@ def _try_balance_preprocessor_once(
       dips below 0 carries a stray close. If that line is a *directive-only*
       line (whitespace + ``#endif``, possibly a trailing comment), drop it.
       Otherwise return None — removing code would corrupt structure.
-    * **depth ends positive** (unclosed ``#if``): append the deficit of
-      ``#endif`` at the end of the text. This closes a truncated construct
-      (the slice case where the region's ``#if`` was left open).
+    * **depth ends positive** (unclosed ``#if``): insert the deficit of
+      ``#endif`` before the next same-scope directive block, or append it
+      at the end of the text when no such boundary exists. This closes a
+      truncated construct (the slice case where the region's ``#if`` was
+      left open). The close at the end is taken only when it is the file's
+      one reading (:func:`_eof_close_is_the_only_reading`); otherwise the
+      function returns None with ``eof_scope_ambiguous``.
 
     Returns ``None`` when the imbalance is ambiguous (the error is structural,
     e.g. a directive that shares a line with code, or multiple separate
@@ -5711,6 +5734,18 @@ def _try_balance_preprocessor_once(
                             break
                     if insert_at != len(lines):
                         break
+        # No such boundary: the close goes at the end only when that is
+        # the file's one reading. A complete block opening after the first
+        # unclosed directive is textually inside it, and the same text
+        # reads as a sibling after it — the closer's place is not in the
+        # text (sqlite-history-0053: two option halves unioned under one
+        # closer; the append balanced the count and put the rest of the
+        # file inside a branch the build does not take).
+        if (insert_at == len(lines)
+                and not _eof_close_is_the_only_reading(physical)):
+            if decline is not None:
+                decline.append("eof_scope_ambiguous")
+            return None
         candidate = lines[:insert_at] + suffix_lines + lines[insert_at:]
         result = "\n".join(candidate)
         if _preprocessor_imbalance_line(result) is None:
@@ -5720,8 +5755,10 @@ def _try_balance_preprocessor_once(
         # chance — try the EOF close (the deficit opener is often the LAST
         # #if in generated-code soup, where scope semantics are weak).
         # Gated so the single-edit sqlite-0040 shape keeps its legacy
-        # sibling-only position.
-        if allow_eof_fallback:
+        # sibling-only position, and by the same reading test as the
+        # close above.
+        if (allow_eof_fallback
+                and _eof_close_is_the_only_reading(physical)):
             eof_result = "\n".join(lines + suffix_lines)
             if _preprocessor_imbalance_line(eof_result) is None:
                 return eof_result

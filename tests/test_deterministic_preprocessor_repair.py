@@ -114,6 +114,78 @@ def test_balance_appends_multiple_missing_endifs():
     assert _preprocessor_imbalance_line(result) is None
 
 
+def test_balance_declines_when_a_block_opens_after_the_unclosed_directive():
+    """Two halves unioned under one closer (the sqlite-history-0053
+    shape): each side of an addition conflict carries `#ifdef / ... /
+    #else / ...` and relies on the common `#endif` after the block, so
+    the union opens two conditionals and closes one, and every later
+    block of the file is textually inside the first. The balancer appended
+    the missing `#endif` at the end: the count balanced, and the rest of
+    the file rode inside a branch the build does not take — the candidate
+    the coherence check had rejected passed the gate. Where the closer
+    belongs is not in the text, so the balancer declines and names why."""
+    text = "\n".join([
+        "#ifdef FEATURE_A",
+        '  opt("a", "1");',
+        "#else",
+        '  opt("a", "0");',
+        "#ifdef FEATURE_B",
+        '  opt("b", "1");',
+        "#else",
+        '  opt("b", "0");',
+        "#endif",
+        "",
+        "#ifdef FEATURE_C",
+        '  opt("c", "1");',
+        "#else",
+        '  opt("c", "0");',
+        "#endif",
+    ])
+    assert _preprocessor_imbalance_line(text) is not None
+    decline: list = []
+    assert _try_balance_preprocessor(text, decline) is None
+    assert decline == ["eof_scope_ambiguous"]
+
+
+def test_balance_declines_whatever_arm_the_block_opens_in():
+    """The same doubt under the first arm: a complete block opening inside
+    an unclosed directive may be nested in it (a guard wrapping the rest
+    of the file) or a sibling after it. The text reads both ways."""
+    text = "\n".join([
+        "#ifndef FEATURE_A",
+        "int a(void);",
+        "#ifdef FEATURE_B",
+        "int b(void);",
+        "#endif",
+        "int c(void);",
+    ])
+    assert _preprocessor_imbalance_line(text) is not None
+    decline: list = []
+    assert _try_balance_preprocessor(text, decline) is None
+    assert decline == ["eof_scope_ambiguous"]
+
+
+def test_the_composed_pass_takes_no_eof_close_a_later_block_stakes_out():
+    """A complete block before the unclosed one sends the positional pass
+    to a boundary that is not the unclosed directive's own, and the
+    composition used to come round to the EOF close on a later pass. The
+    close is declined there too: the block after the directive still
+    reads as nested or as a sibling."""
+    text = "\n".join([
+        "#ifdef FEATURE_X",
+        "int x(void);",
+        "#endif",
+        "#ifdef FEATURE_A",
+        "int a(void);",
+        "#ifdef FEATURE_B",
+        "int b(void);",
+        "#endif",
+        "int c(void);",
+    ])
+    assert _preprocessor_imbalance_line(text) is not None
+    assert _try_balance_preprocessor(text) is None
+
+
 def test_balance_defers_on_directive_with_code():
     """A stray #endif sharing a line with real code is structural → defer.
 
@@ -429,15 +501,15 @@ def test_rr15_41_balanced_else_does_not_discard_the_multipass_repair():
         _try_balance_preprocessor_once,
     )
 
-    # the victim: pass 0 inserts the missing #endif; the re-entry must
-    # certify balance, not discard the repair
+    # the victim: pass 0 appends the missing #endif; the re-entry must
+    # certify balance, not discard the repair. The vehicle's unclosed
+    # directive is the file's last opener and carries an #else: a nested
+    # complete block after it is declined since (eof_scope_ambiguous, the
+    # tests above), and this test is about the re-entry.
     t = ("#if OUTER\n"
          "int a = 1;\n"
-         "#if COND\n"
-         "int b = 1;\n"
          "#else\n"
-         "int b = 0;\n"
-         "#endif\n")
+         "int a = 0;\n")
     assert _preprocessor_imbalance_line(t) is not None
     decline = []
     r = _try_balance_preprocessor(t, decline)
