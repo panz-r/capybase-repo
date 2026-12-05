@@ -100,6 +100,18 @@ _CTEST_NOT_RUN = "not run"
 _FAILURES_HEADING = "Failures on these tests:"
 _FAILURES_MARK = "!"
 
+#: tester.tcl also names each test as it runs: "name... Ok" on one line
+#: for a pass; for a failure the name alone on its line, and the diagnosis
+#: under it — "Expected:" and "Got:" when the result differed, "Error:"
+#: when the test raised. A run that reaches its end repeats the failures
+#: under the heading; one that dies on an error of its own never does, and
+#: the inline lines are the only names it prints (sqlite-history-0059: the
+#: session tests failing one after another, then "invalid command name",
+#: and an empty feed to the gate). A name alone with no diagnosis under it
+#: is not read: it says a test began, not that it failed.
+_TCL_TEST_LINE = re.compile(r"^(\S+)\.\.\.(?: Ok)?\s*$")
+_TCL_DIAGNOSIS = ("Expected:", "Error:")
+
 #: A line that says an assertion failed, in the wording of the C assert
 #: ("prog: file.c:42: func: Assertion `x' failed.") and of the runners
 #: that print their own ("Assertion failed in test/x.c on line 42: ...").
@@ -115,6 +127,7 @@ _RESULT_LINE_RE = re.compile(
     r"(?:\d+/\d+\s+)?Test\s+(?:#\d+:|\d+(-|:))|Start\s+\d+:|\d+\s+-\s+|"
     r"1\.\.\d+|# TOTAL:|"
     r"The following tests |failures:|---- .* ----\s*$|"
+    r"\S+\.\.\.(?: Ok)?\s*$|"
     r"make(?:\[\d+\])?: \*\*\*|Tests (?:passed|failed))")
 
 _MAX_DIAGNOSTICS = 40
@@ -217,6 +230,14 @@ def parse_suite_output(text: str, roots: tuple[str, ...] = ()) -> list:
         if ln.startswith(_FAILURES_HEADING):
             for name in ln[len(_FAILURES_HEADING):].split():
                 _add(name, "", None)
+            continue
+        # tester.tcl's inline form: a test's name alone on its line is a
+        # failure when the harness's diagnosis follows.
+        tcl = _TCL_TEST_LINE.match(ln)
+        if (tcl and not ln.endswith("Ok") and i + 1 < len(lines)
+                and lines[i + 1].startswith(_TCL_DIAGNOSIS)):
+            _add(tcl.group(1), _excerpt(lines, i + 1), None)
+            last_result = i
             continue
         if _CTEST_SUMMARY.match(ln):
             in_ctest_summary = True

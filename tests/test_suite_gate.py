@@ -190,6 +190,32 @@ def test_a_tcl_harness_s_summary_line_names_the_tests_without_its_mark(tmp_path)
         "hook-7.1.4", "hook-7.1.5", "hook-7.3.4", "hook-7.3.5"]
 
 
+def test_a_tcl_harness_that_dies_names_the_tests_that_failed_before(tmp_path):
+    """tester.tcl prints each failure as it happens — the name on a line
+    of its own, the diagnosis under it — and again under its summary
+    heading when the run gets that far. A harness that dies on an error of
+    its own never prints the summary (sqlite-history-0059: the session
+    tests failing, then "invalid command name"), and the gate's feed was
+    empty while the output named every one of them."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo,
+        suite="printf 'sessA-4.2...\\nExpected: [{WRITE t1 0 X. {a b c d}}]\\n"
+              "     Got: []\\nsessB-1.1...\\nError: row content differs\\n"
+              "sessB-2.1...\\nError: no such row: 7\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False
+    # the inline form carries the diagnosis under the name
+    assert events[0]["failing"] == [
+        "test failed: sessA-4.2\n"
+        "Expected: [{WRITE t1 0 X. {a b c d}}]\n"
+        "     Got: []",
+        "test failed: sessB-1.1\nError: row content differs",
+        "test failed: sessB-2.1\nError: no such row: 7"]
+    assert [d.symbol for d in orch._last_causal_delta.root_new_diagnostics] == [
+        "sessA-4.2", "sessB-1.1", "sessB-2.1"]
+
+
 def test_cargo_s_warnings_do_not_crowd_the_errors_out_of_the_feed(tmp_path):
     """sea-orm-history-0021: cargo prints its patch note and the warnings
     the tree already carried beside the errors that fail the suite. Each

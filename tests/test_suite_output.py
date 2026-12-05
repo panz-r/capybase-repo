@@ -115,6 +115,63 @@ def test_tester_tcl_names_what_failed_without_its_mark_too():
         "hook-7.1.4", "hook-7.1.5", "hook-7.3.4", "hook-7.3.5"]
 
 
+def test_tester_tcl_names_what_failed_as_it_runs():
+    """The harness prints each failing test's name on a line of its own,
+    with the diagnosis under it: "Expected:" and "Got:" when the result
+    differed, "Error:" when the test raised. A run that reaches its end
+    repeats them under its summary heading; one that dies on an error of
+    its own never does, and these lines are the only names it prints
+    (sqlite-history-0059: the session tests failing one after another,
+    then "invalid command name", and an empty feed to the gate). A passing
+    test's line ends with "Ok" and names nothing."""
+    text = ("sessA-4.0... Ok\n"
+            "sessA-4.2...\n"
+            "Expected: [{WRITE t1 0 X. {a b c d} {{} {} e f}}]\n"
+            "     Got: []\n"
+            "sessA-4.3...\n"
+            "Expected: [{REMOVE t1 0 X. {a b c value} {}}]\n"
+            "     Got: []\n"
+            "Time: sessA.test 685 ms\n"
+            "sessB-1.1...\n"
+            "Error: row content differs\n"
+            "1 2468\n"
+            "\n"
+            "sessB-1.2...\n"
+            "Error: row content differs\n"
+            "sessB-2.1...\n"
+            "Error: no such row: 7\n"
+            "\n")
+    diags = parse_suite_output(text)
+    assert [d.symbol for d in diags] == [
+        "sessA-4.2", "sessA-4.3", "sessB-1.1", "sessB-1.2", "sessB-2.1"]
+    assert diags[0].message == (
+        "test failed: sessA-4.2\n"
+        "Expected: [{WRITE t1 0 X. {a b c d} {{} {} e f}}]\n"
+        "     Got: []")
+    assert diags[2].message == ("test failed: sessB-1.1\n"
+                                "Error: row content differs\n"
+                                "1 2468")
+    assert diags[4].message == "test failed: sessB-2.1\nError: no such row: 7"
+
+
+def test_a_test_the_harness_only_started_is_not_a_failure():
+    """A name alone on its line says a test began. It is a failure only
+    with the harness's diagnosis under it; the line a dying harness leaves
+    behind is read as nothing."""
+    assert parse_suite_output("sessB-3.1...\nSegmentation fault\n") == []
+    assert parse_suite_output("running\nsessB-3.1...\n") == []
+
+
+def test_the_inline_names_and_the_summary_name_each_test_once():
+    text = ("sessB-1.1...\n"
+            "Error: row content differs\n"
+            "\n"
+            "1 errors out of 40 tests\n"
+            "Failures on these tests: sessB-1.1 sessC-2.2\n")
+    assert [d.symbol for d in parse_suite_output(text)] == [
+        "sessB-1.1", "sessC-2.2"]
+
+
 def test_redis_titles_are_read_without_their_colour_codes():
     diag = _one("\x1b[0;31m[err]\x1b[0m: a test title\n")
     assert diag.symbol == "a test title"
