@@ -77,15 +77,6 @@ COUNTEREXAMPLE_DISPOSITIONS = frozenset({
 })
 
 
-#: Origins that count as "inherited" for the unverifiable-claim preservation
-#: rule (mirrors shadow_jury._INHERITED_ORIGINS so this module doesn't reach
-#: into the chair's privates).
-_INHERITED_ORIGINS = frozenset({
-    "inherited_exact", "inherited_paraphrase", "inherited_narrowed",
-    "inherited_strengthened", "merged_from_sources",
-})
-
-
 # ---------------------------------------------------------------------------
 # Eligibility context (what the router needs to validate bindings)
 # ---------------------------------------------------------------------------
