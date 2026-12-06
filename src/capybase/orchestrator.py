@@ -16575,9 +16575,10 @@ attach_brief_advisory(prompt, _brief, _budget)
     def _try_stall_frame_fork(self, result) -> bool:
         """S31-DESIGN3 (T1-T3): the stall frame fork.
 
-        At the compiler-authority seam (micro-CEGIS and the causal
-        repair both declined), TWO pristine-side feasibility probes
-        decide: write the side's whole stage file, run the SAME gate,
+        At the compiler-authority seam, the rungs before it having
+        declined — micro-CEGIS, the causal repair, the side-take reopen
+        and the context-fault round — TWO pristine-side feasibility
+        probes decide: write the side's whole stage file, run the SAME gate,
         restore. Exactly one clean frame is taken DETERMINISTICALLY;
         BOTH clean is the semantic tie and only there does ONE
         SystemOne choice question arbitrate which frame governs (the
