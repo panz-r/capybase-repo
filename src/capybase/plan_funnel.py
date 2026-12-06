@@ -45,13 +45,6 @@ FUNNEL_STAGES = (
     "model_planned", "resolver",
 )
 
-#: the states that discharge an obligation WITHOUT the resolver
-_DISCHARGE_STATES = frozenset({
-    "already_satisfied", "direct_transport", "transformed",
-    "resolved", "obsolete_with_proof",
-})
-
-
 @dataclass
 class PlanFunnelStats:
     sessions_scanned: int = 0
