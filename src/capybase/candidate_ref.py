@@ -517,10 +517,10 @@ def run_candidate_rebase(
     # permanently, uncleanable by promote/discard/gc).
     _claimed = False
     while not _claimed:
+        claimed_dir = (Path(repo) / CANDIDATES_DIR
+                       / f"{source_slug}@{ts}{_uniq}")
         try:
-            (Path(repo) / CANDIDATES_DIR
-             / f"{source_slug}@{ts}{_uniq}").mkdir(
-                parents=True, exist_ok=False)
+            claimed_dir.mkdir(parents=True, exist_ok=False)
             _claimed = True
         except FileExistsError:
             _uniq = ("-2" if _uniq == "" else
@@ -568,6 +568,14 @@ def run_candidate_rebase(
             _log.info(
                 "candidate reuse: %s matches all fingerprints",
                 prior_path)
+            # The claim stood only to rule a same-second rival out. A run
+            # that reuses a retained candidate writes nothing into it;
+            # removed here, or one empty directory stayed behind under the
+            # candidates' root for every reused run.
+            try:
+                claimed_dir.rmdir()
+            except OSError:
+                pass            # never written into; a failure leaves it
             return report
 
     # SIGTERM-safe teardown via shared context manager (without this, a

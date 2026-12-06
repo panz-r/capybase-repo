@@ -373,6 +373,30 @@ def test_reuse_returns_retained_candidate_without_rerunning(
                "capybase/candidate/*").stdout.strip()
 
 
+def test_a_reused_run_leaves_no_empty_claimed_directory(py_repo_before_rebase):
+    """A run claims its state directory with an exclusive mkdir before it
+    knows whether a retained candidate already answers. A run that reused
+    one returned from the reuse check without writing into the directory
+    or removing it: one empty directory per reused run, under
+    .rebase-agent/candidates/."""
+    from capybase.candidate_ref import CANDIDATES_DIR
+    repo = py_repo_before_rebase["repo"]
+    merged = py_repo_before_rebase["merged_block"]
+    engine = ResolutionEngine(
+        _config().model, client=CyclingClient([_payload(merged)] * 3))
+    first = run_candidate_rebase(
+        _config(), repo, "main", resolution_engine=engine)
+    assert first.would_succeed and not first.reused
+    root = Path(repo) / CANDIDATES_DIR
+    before = sorted(p.name for p in root.iterdir())
+    assert before == [Path(first.state_path).parent.name]
+
+    second = run_candidate_rebase(
+        _config(), repo, "main", resolution_engine=engine)
+    assert second.reused
+    assert sorted(p.name for p in root.iterdir()) == before
+
+
 def test_fresh_flag_reruns_despite_matching_candidate(py_repo_before_rebase):
     repo = py_repo_before_rebase["repo"]
     merged = py_repo_before_rebase["merged_block"]
