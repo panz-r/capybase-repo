@@ -50,12 +50,13 @@ def test_one_tuple_names_the_cascade_in_v0s_order():
         assert callable(getattr(Orchestrator, method)), method
         if switch is not None:
             section, attr, default = switch
-            # the switch's home is a section of the config; where the
-            # section does not carry the attribute, the row's fallback
-            # is what reads (the combination search's switch is one
-            # the shipped config leaves undefined)
+            # the switch's home is a section of the config
             assert hasattr(Config(), section), section
-            assert getattr(getattr(Config(), section), attr, default) is default
+            # and it names a field that section defines. A switch
+            # naming a deleted flag reads its fallback for good: the
+            # combination search's flag went out as always-on, and the
+            # row's fallback was off.
+            assert attr in type(getattr(Config(), section)).model_fields, (section, attr)
 
 
 def test_v0s_table_and_v1s_eligible_set_read_the_tuple():
@@ -77,12 +78,33 @@ def test_v0s_table_and_v1s_eligible_set_read_the_tuple():
     orch.config.future.enable_docs_union = False
     assert table(orch, "docs_union") is None
     assert "docs_union" not in eligible()
-    # the combination search's switch is one the shipped config leaves
-    # undefined: a config that carries it, on, admits the search
-    orch.config = NS(future=Config().future,
-                     features=NS(combination_search=True))
+    # the combination search has no switch: its flag was deleted as
+    # graduated, and under the shipped config nothing turns it off
     assert table(orch, "combination_search") is orch._try_combination_search
     assert "combination_search" in eligible()
+
+
+def test_a_snapshot_ranking_the_combination_search_first_dispatches_it():
+    """The learned tier's dispatch, up to the cascade's bracket: over the
+    eligible set the snapshot ranks, the first name not doctrine-skipped
+    is dispatched through the mechanism's own method."""
+    from capybase.orchestrator import Orchestrator
+    orch, _table = _stand_in()
+    sent = []
+    orch._v1_eligible_mechanisms = lambda: (
+        Orchestrator.__dict__["_v1_eligible_mechanisms"](orch))
+    orch._cascade_mechanism = lambda name, fn, unit: sent.append((name, fn))
+    orch._routing_state_key = lambda unit: "state"
+    orch.journal = NS(emit=lambda *a, **k: None)
+    orch.step = 0
+    orch._v1_snapshot = {
+        "mechanisms": {"combination_search": {
+            "solve_rate": 0.9, "p90_wall_ms": 1.0, "n": 5}},
+        "global": {"solve_rate": 0.1, "p90_wall_ms": 1.0}}
+    snap = orch._v1_snapshot
+    Orchestrator.__dict__["_learned_route_first"](
+        orch, NS(path="a/b.py"), snap)
+    assert sent == [("combination_search", orch._try_combination_search)]
 
 
 def test_the_learned_dispatch_reads_the_tuple_too():

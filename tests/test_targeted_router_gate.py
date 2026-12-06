@@ -74,8 +74,13 @@ CASES = [(cls, i) for cls in (
 #: solves these fixtures in one attempt, so the witness fall-through
 #: emits resolution machinery the OFF leg never reaches). NAMED, so
 #: the event-class diff can allow exactly these and nothing else.
+#: structurally_resolved joined when the shipped baseline could rank
+#: the combination search again: an addition conflict is solved by
+#: the search in one attempt on that arm, where the witness arm's
+#: fall-through reaches the structural resolver, whose acceptance
+#: emits its class.
 _V2_INVERSION_CASCADE_CLASSES = frozenset({
-    "resolution_attempt", "exact_reuse_skipped"})
+    "resolution_attempt", "exact_reuse_skipped", "structurally_resolved"})
 ROUTING_EVENT_CLASSES = frozenset({
     "routing_shadow", "routing_v1_shadow", "mechanism_considered",
     "counterfactual_shadow", "policy_v1_load", "routing_reroute",

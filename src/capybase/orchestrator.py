@@ -1106,8 +1106,9 @@ _CASCADE = (
     ("list_union", "list_union", ("future", "enable_list_union", True),
      "_try_list_union"),
     ("framed_union", "framed_union", None, "_try_framed_union"),
-    ("combination_search", "combination_search",
-     ("features", "combination_search", False), "_try_combination_search"),
+    # no switch: the search's flag was deleted as graduated, always on
+    ("combination_search", "combination_search", None,
+     "_try_combination_search"),
     ("source_portfolio", "source_candidate_portfolio",
      ("future", "enable_source_portfolio", True),
      "_try_source_candidate_portfolio"),
@@ -23844,8 +23845,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # structural resolver declines and BEFORE the LLM. Searches order-
         # preserving interleavings for the best combination; the candidate is
         # validated before acceptance, so an invalid combination falls through to
-        # the model. Only on a FRESH resolve. Gated by [features]
-        # combination_search.
+        # the model. Only on a FRESH resolve. No flag: the mechanism is
+        # always on, as the framed union before it is.
         if self._phase_gate("combination_search", failures):
             # Difficulty-aware SBCR skip: SBCR is addition-only
             # (empty-base scope), and hard conflicts are overwhelmingly

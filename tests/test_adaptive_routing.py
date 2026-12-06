@@ -783,12 +783,12 @@ def test_v1_snapshot_absent_corrupt_and_shape_corrupt(tmp_path):
 
 
 def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
-    """THE NEVER-INELIGIBLE GUARD: a snapshot whose BEST
-    mechanisms are config-disabled (empty_side_fragment,
-    combination_search, source_portfolio all 8/8) cannot make
-    v1 propose any of them — the shadow ranks over the
-    ELIGIBLE set only (the same guard the flip enforces for
-    v0)."""
+    """THE NEVER-INELIGIBLE GUARD: a snapshot whose BEST mechanism is
+    config-disabled (source_portfolio 8/8; empty_side_fragment and
+    combination_search solve 8/8 beside it, with no flag left to
+    disable them) cannot make v1 propose the disabled one — the
+    shadow ranks over the ELIGIBLE set only (the same guard the
+    flip enforces for v0)."""
     from capybase.policy_v1 import learn, render_snapshot
     rows = []
 
@@ -814,9 +814,10 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
     snap_path.write_text(render_snapshot(learn(rows)),
                          encoding="utf-8")
 
-    # the seam REFUSES the snapshot's favorites: all three
-    # 8/8 mechanisms are config-disabled for this run — v1
-    # ranks over what is actually invocable, never the names
+    # the seam REFUSES the snapshot's config-disabled favorite (the
+    # portfolio): v1 ranks over what is actually invocable, never the
+    # names. The other two 8/8 mechanisms carry no flag any more and
+    # stand in the eligible set
     for label, mk in (("list-union", _authors_repo),
                       ("empty-side", _empty_side_repo)):
         repo = mk(tmp_path, f"{label}-inelig")
@@ -830,15 +831,21 @@ def test_v1_never_proposes_an_ineligible_mechanism(tmp_path):
         for p in v1s:
             # S30-139: empty_side_fragment's rollout flag removed —
             # the mechanism is unconditionally eligible now; the framed
-            # union stands beside it, with no flag either
+            # union stands beside it, with no flag either, and so does
+            # the combination search (its flag was deleted as graduated)
             assert p["eligible"] == ["empty_side_fragment",
                                      "docs_union",
                                      "list_union",
-                                     "framed_union"], label
+                                     "framed_union",
+                                     "combination_search"], label
             assert p["v1_choice"] in ("empty_side_fragment",
                                       "docs_union",
                                       "list_union",
-                                      "framed_union"), label
+                                      "framed_union",
+                                      "combination_search"), label
+            # the config-disabled mechanism is the one never proposed
+            assert "source_candidate_portfolio" not in p["eligible"], label
+            assert p["v1_choice"] != "source_candidate_portfolio", label
 
 
 def test_the_budget_escalate_survives_an_emit_failure(tmp_path):
