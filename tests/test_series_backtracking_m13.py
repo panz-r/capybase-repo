@@ -48,7 +48,7 @@ from capybase.speculative import (
     FLOOR_REFUSED,
     NO_DISTINCT_ALTERNATIVE,
     SPECULATIVE_ESCALATION,
-    SpeculativeBranch,
+    SpeculativeOutcome,
 )
 from capybase.explicit_replay import ReplayOutcome
 from capybase.series_plan import build_series_plan
@@ -96,7 +96,7 @@ def _rec(plan, shas, origin, esc, counterfactual=None):
 
 
 def _branch(outcome, n_steps=2):
-    return SpeculativeBranch(
+    return SpeculativeOutcome(
         outcome=outcome,
         steps=[ReplayOutcome(commit=f"c{i}",
                              realization="valid:x",

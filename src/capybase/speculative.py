@@ -42,7 +42,7 @@ ESCALATION_NOT_PASSED = "escalation_not_passed"
 
 
 @dataclass
-class SpeculativeBranch:
+class SpeculativeOutcome:
     """One speculative branch's outcome."""
 
     outcome: str = ""
@@ -65,7 +65,7 @@ class SpeculativeForwardReplay:
             alternative_tree: str, original_tree: str,
             alternative_floor: "float | None" = None,
             acceptance_floor: "float | None" = None,
-            visited_trees=None) -> SpeculativeBranch:
+            visited_trees=None) -> SpeculativeOutcome:
         visited = visited_trees if visited_trees is not None \
             else set()
         # trees are REQUIRED FACTS — empty strings would collide as
@@ -78,13 +78,13 @@ class SpeculativeForwardReplay:
                 "verdict")
         # THE NOVELTY GATE — before any replay
         if alternative_tree == original_tree:
-            return SpeculativeBranch(
+            return SpeculativeOutcome(
                 outcome=NO_DISTINCT_ALTERNATIVE,
                 note=("the alternative reproduces the original "
                       "tree — not a distinct alternative; discard "
                       "the origin, move on"))
         if alternative_tree in visited:
-            return SpeculativeBranch(
+            return SpeculativeOutcome(
                 outcome=NO_DISTINCT_ALTERNATIVE,
                 note=("two plans converged on one tree — already "
                       "visited; discard the origin, move on"))
@@ -97,7 +97,7 @@ class SpeculativeForwardReplay:
         if acceptance_floor is not None:
             if alternative_floor is None or \
                     alternative_floor < acceptance_floor:
-                return SpeculativeBranch(
+                return SpeculativeOutcome(
                     outcome=FLOOR_REFUSED,
                     # RR22-43: visited_tree stays EMPTY — the field's
                     # own contract is 'the tree that JOINED the
@@ -117,7 +117,7 @@ class SpeculativeForwardReplay:
         # THE SUFFIX REPLAY — original order, explicit mode
         outcomes = self._mode.replay_segment(
             plan, origin_position, escalation_position)
-        branch = SpeculativeBranch(
+        branch = SpeculativeOutcome(
             steps=outcomes, visited_tree=alternative_tree)
         if not outcomes:
             branch.outcome = DEAD_END

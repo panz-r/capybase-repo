@@ -9536,7 +9536,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         from capybase.adoption import SeriesAdoption
         from capybase.speculative import (
             BRANCH_PASSED,
-            SpeculativeBranch,
+            SpeculativeOutcome,
         )
         snapshot = getattr(self, "_original_escalation_snapshot",
                            None)
@@ -9552,7 +9552,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 "the adoption switch has no branch to move")
             return
         from types import SimpleNamespace
-        candidate = SpeculativeBranch(
+        candidate = SpeculativeOutcome(
             outcome=BRANCH_PASSED,
             steps=[SimpleNamespace(commit=sha, locally_valid=valid)
                    for sha, valid in out.steps])

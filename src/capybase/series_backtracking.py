@@ -122,7 +122,7 @@ def run_backtracking_session(
     alternatives_for(origin_sha) -> [(fingerprint, tree, floor)];
     generated_alternative is the ON-DEMAND realization for an
     implicit (git-clean) origin; branch_runner(origin_position,
-    fingerprint, tree) -> SpeculativeBranch."""
+    fingerprint, tree) -> SpeculativeOutcome."""
     m = BacktrackingMetrics()
     eligible, reason = backtracking_eligible(
         disposition, interaction_evidence)

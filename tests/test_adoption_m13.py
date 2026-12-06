@@ -38,7 +38,7 @@ from capybase.escalation_snapshot import (
 from capybase.speculative import (
     BRANCH_PASSED,
     NO_DISTINCT_ALTERNATIVE,
-    SpeculativeBranch,
+    SpeculativeOutcome,
 )
 from capybase.explicit_replay import ExplicitReplayMode, \
     ReplayOutcome
@@ -79,7 +79,7 @@ def _fixture(tmp_path):
     steps = [ReplayOutcome(commit=s, realization="valid:x",
                            locally_valid=True)
              for s in shas]
-    branch = SpeculativeBranch(outcome=BRANCH_PASSED, steps=steps)
+    branch = SpeculativeOutcome(outcome=BRANCH_PASSED, steps=steps)
     semantics = {s: f"todo-fp-{i}" for i, s in enumerate(shas)}
     return repo, plan, snapshot, branch, semantics, shas
 
@@ -139,7 +139,7 @@ def test_the_prefix_integrity_checks(tmp_path):
     repo, plan, snapshot, branch, semantics, shas = _fixture(
         tmp_path)
     # identities/ordering: a step on the wrong commit
-    scrambled = SpeculativeBranch(
+    scrambled = SpeculativeOutcome(
         outcome=BRANCH_PASSED,
         steps=[ReplayOutcome(commit=shas[1], realization="v",
                              locally_valid=True)] + branch.steps[1:])
@@ -151,7 +151,7 @@ def test_the_prefix_integrity_checks(tmp_path):
     miss = verify_prefix(plan, 0, 3, branch, partial, semantics)
     assert miss.ok is False and "todo-semantics" in miss.mismatch
     # a reconstructed item not accepted normally
-    wounded = SpeculativeBranch(
+    wounded = SpeculativeOutcome(
         outcome=BRANCH_PASSED,
         steps=[ReplayOutcome(commit=shas[0], realization="v",
                              locally_valid=True),
@@ -162,7 +162,7 @@ def test_the_prefix_integrity_checks(tmp_path):
     assert hurt.ok is False and "not accepted normally" \
         in hurt.mismatch
     # the failing item not accepted
-    failed = SpeculativeBranch(
+    failed = SpeculativeOutcome(
         outcome=NO_DISTINCT_ALTERNATIVE, steps=branch.steps)
     nf = verify_prefix(plan, 0, 3, failed, None, None)
     assert nf.ok is False and "not accepted" in nf.mismatch
@@ -223,7 +223,7 @@ def test_the_all_fail_report_is_exactly_the_original(tmp_path):
     assert any(e["resources"] == 3.0 for e in audit["events"])
     # a non-passing branch reads PREFIX_MISMATCH (verify_prefix
     # owns the failing-item law — there is no NOT_PASSED outcome)
-    failed_branch = SpeculativeBranch(
+    failed_branch = SpeculativeOutcome(
         outcome=NO_DISTINCT_ALTERNATIVE, steps=branch.steps)
     result = adoption.adopt(
         snapshot.head_fingerprint, plan, 0, 3, failed_branch,
