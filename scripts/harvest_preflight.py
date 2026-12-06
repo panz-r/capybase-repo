@@ -71,10 +71,17 @@ def check_tmp_inodes(
 
 
 def check_memory_available(
-        min_gb: float = MEM_MIN_AVAILABLE_GB,
+        min_gb: "float | None" = None,
         meminfo: str = "/proc/meminfo") -> dict:
     """MemAvailable now against what one case may take plus room for the
     rest of the machine. Swap is not counted: a case may use none."""
+    # CAPYBASE_MEM_MIN_AVAILABLE_GB: the hermetic-seat knob, the inode
+    # floor's — a shared host's load is other tenants' state, not the
+    # preflight's subject (the pass leg of the CLI seat pins it low;
+    # live launches never set it and keep the law's floor).
+    if min_gb is None:
+        min_gb = float(os.environ.get(
+            "CAPYBASE_MEM_MIN_AVAILABLE_GB", MEM_MIN_AVAILABLE_GB))
     try:
         with open(meminfo, encoding="utf-8") as f:
             kb = next(int(line.split()[1]) for line in f

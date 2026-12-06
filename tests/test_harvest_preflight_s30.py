@@ -25,6 +25,7 @@ _REAL_PROVIDERS = sorted(
                        / "providers").is_dir() else []
 
 from harvest_preflight import (  # noqa: E402
+    MEM_MIN_AVAILABLE_GB,
     check_corpus,
     check_memory_available,
     check_out_writable,
@@ -62,6 +63,22 @@ def test_the_memory_check_is_threshold_honest(tmp_path):
     # unreadable is a named refusal, never a silent pass
     gone = check_memory_available(meminfo=str(tmp_path / "absent"))
     assert not gone["pass"] and "meminfo unreadable" in gone["error"]
+
+
+def test_the_memory_floor_reads_its_knob_only_when_unpassed(
+        tmp_path, monkeypatch):
+    # the inode floor's hermetic seat: a shared host's load is other
+    # tenants' state, so the CLI seat's pass leg names a low floor; a
+    # live launch sets nothing and keeps the law's
+    sample = tmp_path / "meminfo"
+    sample.write_text("MemAvailable:    5000000 kB\n")
+    monkeypatch.setenv("CAPYBASE_MEM_MIN_AVAILABLE_GB", "4")
+    low = check_memory_available(meminfo=str(sample))
+    assert low["pass"] and low["min_gb"] == 4.0
+    assert not check_memory_available(min_gb=6, meminfo=str(sample))["pass"]
+    monkeypatch.delenv("CAPYBASE_MEM_MIN_AVAILABLE_GB")
+    kept = check_memory_available(meminfo=str(sample))
+    assert not kept["pass"] and kept["min_gb"] == MEM_MIN_AVAILABLE_GB
 
 
 def test_the_run_reads_every_launch_condition(tmp_path):
@@ -157,12 +174,14 @@ def test_the_cli_refusal_and_pass(tmp_path):
         real_cfg / f"model_profile.{prov['profile']}.json",
         cfg / f"model_profile.{prov['profile']}.json")
     snap = tmp_path / "snap.json"
-    # hermetic: the inode floor is a SHARED-HOST condition (other
-    # tenants' /tmp pressure), not this seat's subject — pin it low
-    # so the pass leg tests the CLI logic, not the host census
+    # hermetic: the inode floor and the memory floor are SHARED-HOST
+    # conditions (other tenants' /tmp pressure, a loaded machine), not
+    # this seat's subject — pin them low so the pass leg tests the CLI
+    # logic, not the host census
     import os as _os
     _env = dict(_os.environ,
-                CAPYBASE_TMP_MIN_FREE_INODES="0")
+                CAPYBASE_TMP_MIN_FREE_INODES="0",
+                CAPYBASE_MEM_MIN_AVAILABLE_GB="0")
     r2 = subprocess.run(
         [sys.executable, script, "--provider", prov_name,
          "--config-dir", str(cfg),
