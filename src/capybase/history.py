@@ -343,6 +343,17 @@ class HistoryContext:
         }
 
 
+def _region_name(name: str) -> str:
+    """The symbol a region's name carries: what stands before its parameter
+    list and its generic arguments, the last path segment of that, without
+    the trailing punctuation of a declaration. Two seats read a region's
+    name in a commit's text — its subject and its diff — and each wrote
+    the three steps out."""
+    name = (name or "").split("(")[0].split("<")[0].strip()
+    name = name.split()[-1] if name else ""
+    return name.rstrip(":=(<")
+
+
 class HistoryQueryService:
     """Answers narrow history questions from a :class:`RebasePlan`.
 
@@ -501,9 +512,7 @@ class HistoryQueryService:
         # out of the degrade-to-empty contract.
         if key.kind == "unknown" or not key.name:
             return False, "none"
-        name = key.name.split("(")[0].split("<")[0].strip()
-        name = name.split()[-1] if name else ""
-        name = name.rstrip(":=(<")
+        name = _region_name(key.name)
         if not name:
             return False, "none"
         haystack = f"{commit.subject} {commit.body_summary}".lower()
@@ -588,9 +597,7 @@ class HistoryQueryService:
         last path/generic segment only."""
         if self._git is None:
             return False
-        name = key.name.split("(")[0].split("<")[0].strip()
-        name = name.split()[-1] if name else ""
-        name = name.rstrip(":=(<")
+        name = _region_name(key.name)
         if not name:
             return False
         try:
