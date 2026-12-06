@@ -1069,3 +1069,30 @@ def test_rr24_44_injected_imports_speak_the_files_line_convention():
     assert apply_use_line(
         "use std::fmt;\nfn main() {}\n", "use crate::bar;") == \
         "use std::fmt;\nuse crate::bar;\nfn main() {}\n"
+
+
+def test_a_form_feed_in_a_comment_does_not_hide_the_include_below_it():
+    """cross_file_plan scanned each side's include lines with a loop of its
+    own over splitlines(). A form feed inside a comment above the include
+    ended a raw line that the masked copy did not have; the two lists slid
+    apart under the zip, the include was lost, and a header the side
+    already carried was planned as one to insert. The scan is
+    _included_paths now, on the newline alone."""
+    from capybase.member_lookup import (
+        ACTION_ALREADY,
+        ACTION_INCLUDE,
+        ROLE_DEFINITION,
+        MemberLocation,
+        MemberSite,
+        _included_paths,
+        cross_file_plan,
+    )
+    loc = MemberLocation(symbol="Widget", sites=[
+        MemberSite(path="widget.h", role=ROLE_DEFINITION,
+                   line="class Widget {")])
+    side = "/* page\x0cbreak */\n#include \"widget.h\"\nint main() {}\n"
+    assert _included_paths(side) == {"widget.h"}
+    plan = cross_file_plan(loc, side)
+    assert plan.rows[0].action == ACTION_ALREADY
+    # a header the side does not carry is still one to include
+    assert cross_file_plan(loc, "int main() {}\n").rows[0].action == ACTION_INCLUDE

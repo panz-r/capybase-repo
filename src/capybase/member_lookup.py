@@ -502,19 +502,15 @@ def cross_file_plan(location: MemberLocation,
     member-inject arm's territory, slice 4). USE sites are not
     planned (a use does not make the member available)."""
     included = set()      # normalized inner paths (S30-123)
-    # RR32-22: the membership scan reads MASKED lines (the
-    # _included_paths form) — a comment-interior '#include' matched
-    # the RAW scan and classified the genuine include
-    # ACTION_ALREADY, abstaining the deterministic cross-file repair.
+    # The membership scan is _included_paths': masked lines (RR32-22 — a
+    # comment-interior '#include' matched the raw scan and classified the
+    # genuine include ACTION_ALREADY), read on the newline alone. A loop of
+    # this function's own zipped raw splitlines() against masked ones; a
+    # form feed inside a comment ended a raw line the masked copy lacked,
+    # the two slid apart, and a header the side carried was planned as one
+    # to include.
     for text in sides:
-        _masked = _mask_strings_and_comments(text or "", "cpp")
-        for ln, mln in zip((text or "").splitlines(),
-                           _masked.splitlines()):
-            if not _INC_PREFIX_MASKED.match(mln):
-                continue   # comment/string interior never binds
-            m = _INCLUDE_LINE.match(ln)
-            if m:
-                included.add(_norm_include_path(m.group(1)))
+        included.update(_included_paths(text or ""))
     plan = CrossFilePlan()
     for site in location.definitions:
         if site.path.endswith((".py", ".rs")):
