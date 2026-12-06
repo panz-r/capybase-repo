@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from capybase.patch_map.eligibility import EligibilityReason
 from capybase.patch_map.transport import TransportPlan
+from capybase.patch_map.types import span_lines
 from capybase.union_text import file_lines
 
 #: The residual-precursor reasons: the target diverged from both the
@@ -107,20 +108,17 @@ def extract_residuals(
             if text is None:
                 continue  # unknown target text: not a triple
             lines = file_lines(text)
-            # RR25-30: the SAME guarded formula the byte gate used
-            # (eligibility/transport) — without max(0, ...) a
-            # start=0 span sliced lines[-1:hi], Python read the -1
-            # from the END, and the triple's current side went
-            # empty against the docstring's byte-for-byte promise
-            lo = max(0, ch.target_span.start - 1)
-            hi = max(lo, ch.target_span.end)
+            # RR25-30: the same slice the byte gate reads (span_lines;
+            # a start=0 span unclamped went empty against the
+            # docstring's byte-for-byte promise)
             out.append(MappedConflict(
                 change_id=ch.change_id,
                 path=fp.path,
                 operation=ch.operation.value,
                 reason=ch.eligibility.reason.value,
                 base=tuple(ch.preimage),
-                current=tuple(lines[lo:hi]),
+                current=tuple(span_lines(
+                    lines, ch.target_span.start, ch.target_span.end)),
                 replayed=tuple(ch.postimage),
                 # RR29-34 (partial.py's twin): the change's OWN source
                 # path first — a rename's fp.path lookup missed every

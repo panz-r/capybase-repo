@@ -28,6 +28,7 @@ from capybase.patch_map.eligibility import EligibilityKind
 from capybase.patch_map.residual import RESIDUAL_REASONS
 from capybase.union_text import file_lines
 from capybase.patch_map.transport import TransportPlan
+from capybase.patch_map.types import span_bounds, span_lines
 
 @dataclass(frozen=True)
 class PartialAccounting:
@@ -169,8 +170,7 @@ def construct_partial(
         for a, b, rep, _cid in edits:
             if a < pos:
                 return None  # RR-F-23 belt: the cursor never moves back
-            lo = a - 1
-            hi = max(lo, b)
+            lo, hi = span_bounds(a, b)
             out.extend(t_lines[pos - 1:lo])
             out.extend(rep)
             pos = hi + 1
@@ -198,8 +198,7 @@ def _verify(
     for a, b, rep, _cid in edits:
         if a < pos:
             return False  # RR-F-23 belt: the cursor never moves back
-        lo = a - 1
-        hi = max(lo, b)
+        lo, hi = span_bounds(a, b)
         expected.extend(t_lines[pos - 1:lo])
         expected.extend(rep)
         pos = hi + 1
@@ -492,9 +491,7 @@ def verify_accounting(
         elif b > n_t:
             return False
         if o.state == ObligationState.SATISFIED:
-            lo = a - 1
-            hi = max(lo, b)
-            if tuple(t_lines[lo:hi]) != tuple(o.replacement):
+            if tuple(span_lines(t_lines, a, b)) != tuple(o.replacement):
                 return False
     edits = [(o.target_span[0], o.target_span[1], o.replacement)
              for o in obligations]
@@ -536,8 +533,7 @@ def verify_accounting(
     for a, b, rep in sorted(edits, key=lambda e: (e[0], e[1])):
         if a < pos:
             return False  # RR-F-23 belt: the cursor never moves back
-        lo = a - 1
-        hi = max(lo, b)
+        lo, hi = span_bounds(a, b)
         expected.extend(t_lines[pos - 1:lo])
         expected.extend(rep)
         pos = hi + 1

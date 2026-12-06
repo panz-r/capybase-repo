@@ -38,6 +38,33 @@ class Span:
         return max(0, self.end - self.start + 1)
 
 
+def span_bounds(start: int, end: int) -> "tuple[int, int]":
+    """The half-open bounds ``[lo, hi)`` a 1-based inclusive ``start..end``
+    span covers, clamped at the file's first line.
+
+    An empty span (``end == start - 1``) covers nothing. A span that starts
+    at 0 — a hand-built one; the anchors build ``start >= 1`` — is clamped:
+    unclamped, ``start - 1`` is -1 and Python reads the bound from the END
+    of the file. A start-0 span so sliced ``lines[-1:hi]``, an
+    empty-preimage insertion passed the byte gate as a false APPLY
+    (RR20-14), and in the transport's forward walk the same wrap
+    duplicated the whole file (RR18-60).
+
+    Every seat that reads a change's target region reads it through this
+    or through :func:`span_lines`; the clamp is not a seat's own to
+    remember."""
+    lo = max(0, start - 1)
+    return lo, max(lo, end)
+
+
+def span_lines(lines, start: int, end: int):
+    """The lines a 1-based inclusive ``start..end`` span covers: the slice
+    of ``lines`` between :func:`span_bounds`' bounds (a list in, a list
+    out; a tuple in, a tuple out)."""
+    lo, hi = span_bounds(start, end)
+    return lines[lo:hi]
+
+
 @dataclass(frozen=True)
 class HunkChange:
     """One primitive change: a delete-run, an insert-run, or a

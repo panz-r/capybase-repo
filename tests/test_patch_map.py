@@ -106,6 +106,22 @@ def test_rr_n25_empty_range_spans_follow_the_convention(tmp_path):
     assert keep.changes[0].target_span == Span(1, 0)
 
 
+def test_a_span_is_sliced_through_one_clamped_helper():
+    """The seats that read a change's target region sliced it by hand,
+    four of them without the clamp a span that starts at 0 needs — each
+    behind an earlier guard of its own. The slice is one helper's now,
+    clamped wherever it is read."""
+    from capybase.patch_map.types import span_bounds, span_lines
+    lines = ["l1", "l2", "l3"]
+    assert span_lines(lines, 2, 3) == ["l2", "l3"]
+    assert span_lines(lines, 4, 3) == []            # an empty span
+    assert span_lines(lines, 4, 9) == []            # past the file's end
+    # unclamped, a start of 0 reads the bound from the file's END
+    assert lines[-1:2] == [] and span_lines(lines, 0, 2) == ["l1", "l2"]
+    assert span_bounds(0, -1) == (0, 0)
+    assert span_lines(("a", "b"), 1, 1) == ("a",)   # a tuple in, a tuple out
+
+
 def test_rr_n25_midfile_zero_count_header_anchors_after_line():
     """The type docstring's own example, pinned: `@@ -3,0 +4,2 @@`
     means INSERT AFTER SOURCE LINE 3 — the empty source span is

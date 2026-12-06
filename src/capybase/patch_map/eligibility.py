@@ -28,6 +28,7 @@ from capybase.patch_map.types import (
     ChangeOp,
     MappingKind,
     MappedChange,
+    span_lines,
 )
 
 
@@ -100,18 +101,14 @@ def classify_eligibility(
     non-empty, in-bounds target span — the caller has passed the SUPPORT
     gate."""
     # the empty span (end == start-1) must slice EMPTY — a naive
-    # [start-1:end] goes negative-bounds and silently reads wrong lines
-    # RR20-14: the clamp the comment always promised — a start-0 span
-    # (pipeline-unreachable: EXACT and TWO_SIDED anchors both build
-    # start >= 1, and the SUPPORT gate excludes one-sided anchors —
-    # but the span is a hand-buildable type) wrapped lo to -1 and
-    # Python's negative indexing read lines[-1:hi]; on a non-empty
-    # file that is [] and an empty-preimage INSERT sailed through as
-    # a false APPLY that materialize (which DOES clamp) then
-    # silently aborted.
-    lo = max(0, mc.target_span.start - 1)
-    hi = max(lo, mc.target_span.end)
-    region = target_lines[lo:hi]
+    # [start-1:end] goes negative-bounds and silently reads wrong lines.
+    # The clamp is span_lines': a start-0 span is pipeline-unreachable
+    # (EXACT and TWO_SIDED anchors both build start >= 1, and the SUPPORT
+    # gate excludes one-sided anchors) but the span is a hand-buildable
+    # type, and unclamped it wrapped, read lines[-1:hi], and let an
+    # empty-preimage INSERT through as a false APPLY (RR20-14).
+    region = span_lines(
+        target_lines, mc.target_span.start, mc.target_span.end)
     preimage = list(hc.deleted_lines)
     postimage = list(hc.inserted_lines)
     if region == preimage:
