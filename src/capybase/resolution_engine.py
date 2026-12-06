@@ -6727,16 +6727,28 @@ def _coordinate_names_file(message: str, at: int, unit_path: str) -> bool:
     diagnostic's line is no line of the merged file, and a window taken on
     it shows the model lines the error never touched, as "the failing
     region". So a coordinate locates the window only when the file it names
-    IS the unit's: the same path, or an absolute one that ends in it at a
-    path boundary. A name that merely ends like it (``other-uv.h`` for
-    ``uv.h``) is another file. A unit without a path has nothing to compare
-    and takes the coordinate as before."""
+    IS the unit's: the same path, or one from the tree's root (``./``) or
+    absolute that ends in it. A name that merely ends like it (``other-uv.h``
+    for ``uv.h``) is another file, and so is the same name under another
+    directory (``src/uv.h`` for a unit at ``uv.h``): what stands before the
+    unit's path must be a root, not a directory of the tree. A unit without
+    a path has nothing to compare and takes the coordinate as before."""
     if not unit_path:
         return True
     head = message[:at]
     named = (head.rsplit(None, 1)[-1] if head.strip() else "").strip("'\"")
     named = named.replace("\\", "/")
-    return named == unit_path or named.endswith("/" + unit_path)
+    if named == unit_path:
+        return True
+    if not named.endswith(unit_path):
+        return False
+    before = named[:len(named) - len(unit_path)]
+    # the root a relative path is read from, or an absolute one: a slash's
+    # or a drive's
+    return before == "./" or (
+        before.endswith("/")
+        and (before.startswith("/")
+             or re.fullmatch(r"[A-Za-z]:/", before) is not None))
 
 
 def own_file_line(message: str, unit_path: str) -> "int | None":

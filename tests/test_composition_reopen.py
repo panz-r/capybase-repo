@@ -501,6 +501,20 @@ def test_a_line_of_another_file_does_not_reorder_the_units(tmp_path):
     assert also.accepted.resolved_text == UNION
 
 
+def test_a_line_of_a_same_named_file_in_a_subdirectory_does_not_reorder_the_units(
+        tmp_path):
+    """The unit's file lies at the tree's root and a file of the same name
+    lies in a subdirectory. The suite's line named the latter; its path
+    merely ended like the unit's, and a unit was put first on the strength
+    of a line of another file."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch, posed, also = _two_composed(
+        tmp_path=tmp_path, evidence=("src/lib.py:7:1: expected ';'",))
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert posed.accepted.resolved_text == MERGED
+    assert also.accepted.resolved_text == UNION
+
+
 def test_a_line_no_unit_lies_in_keeps_the_file_order(tmp_path):
     from capybase.composition_reopen import try_reopen_composed
     orch, posed, also = _two_composed(tmp_path=tmp_path,

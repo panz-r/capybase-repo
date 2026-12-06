@@ -352,6 +352,28 @@ def test_a_name_that_only_ends_like_the_units_file_is_another_file():
     assert nums and nums[0] == 18 and nums[-1] == 34, nums   # the middle
 
 
+def test_a_same_named_file_in_a_subdirectory_is_another_file():
+    """The unit's file lies at the tree's root and a file of the same name
+    lies in a subdirectory. The coordinate named the latter; its path
+    merely ended like the unit's, and the window opened on a line of
+    another file."""
+    p = build_shattered_repair_prompt(
+        _header_unit(path="uv.h"), _fifty_lines(),
+        [_fail("src/uv.h:80:35: error: stray '\\' in program")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 18 and nums[-1] == 34, nums   # the middle
+
+
+def test_the_units_path_from_the_tree_root_or_an_absolute_one_is_its_own_file():
+    """A path the same from the tree's root, or absolute under a root — a
+    slash's or a drive's — is the unit's own file."""
+    for named in ("./uv.h", "/var/tmp/wt/r/uv.h", "C:/wt/r/uv.h"):
+        p = build_shattered_repair_prompt(
+            _header_unit(path="uv.h"), _fifty_lines(),
+            [_fail(f"{named}:80:35: error: stray")])
+        assert f"{21:5d}| l20" in p, named
+
+
 def test_a_failure_that_names_no_line_does_not_call_the_middle_the_failing_region():
     """libuv-history-0082: no line of this file was named, and the window
     — the candidate's middle — was presented to the model as "the failing
