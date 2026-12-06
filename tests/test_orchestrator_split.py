@@ -10,6 +10,7 @@ call sites), and the headroom tripwire.
 from __future__ import annotations
 
 import ast
+import inspect
 import re
 from pathlib import Path
 
@@ -390,6 +391,25 @@ def test_every_split_module_far_under_the_cap():
     for mod in SPLIT_MODULES:
         m = (REPO / f"src/capybase/{mod}.py").stat().st_size
         assert m < 200_000, (mod, m)
+
+
+def test_three_seats_live_outside_the_orchestrator():
+    """The tripwire above is a cap, and three self-contained seats had
+    crowded it to a few hundred bytes. The two line seats — the file gate
+    on a repaired buffer, and the both-sides line check — live in
+    whole_file_sides beside the function they call; the landing gate of the
+    two whole-commit landings lives in patch_map, which owns the landings
+    it judges. Each keeps a delegating method under its old name, so every
+    caller and every test seam is unchanged."""
+    import capybase.patch_map.landing_gate as landing
+    import capybase.whole_file_sides as sides
+    for module, name, method in (
+            (sides, "line_repair_gate", "_line_repair_gate"),
+            (sides, "both_sides_line_check", "_both_sides_line_check"),
+            (landing, "transport_landing_gate", "_transport_landing_gate")):
+        assert callable(getattr(module, name)), (module.__name__, name)
+        src = inspect.getsource(getattr(O.Orchestrator, method))
+        assert f"{name}(self," in src and src.count("\n") <= 8, src
 
 
 def test_new_modules_import_no_orchestrator_at_top_level():

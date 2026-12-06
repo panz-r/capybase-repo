@@ -873,3 +873,131 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
     # the phantom trailing cell ("") already carries the terminator —
     # no suffix (the old trailing-add DOUBLED it under the cells law)
     return "\n".join(buf_l).encode("utf-8", "surrogateescape"), records
+
+
+# ---------------------------------------------------------------------------
+# The two line seats, moved verbatim from orchestrator.py (its byte
+# tripwire). The orchestrator keeps a delegating method under each name.
+# ---------------------------------------------------------------------------
+
+
+def line_repair_gate(orch, path: str, buffer: bytes) -> "bool | None":
+    """The unit loop's whole-file gate on a finished buffer: True or
+    False for its verdict, None when it cannot be run (no verifier, a
+    failed call). Unknown is never a refusal. The gate puts the
+    worktree file back after its build, so the tree is as it was."""
+    verify = getattr(getattr(orch, "verification", None),
+                     "verify_file", None)
+    if not callable(verify):
+        return None
+    try:
+        from capybase.conflict_extractor import detect_language
+        text = buffer.decode("utf-8", "surrogateescape")
+        result = verify(
+            path, detect_language(path), text, [],
+            repo_root=str(getattr(orch.git, "repo", "") or "."),
+            whole_text=text)
+        return bool(getattr(result, "passed", False))
+    except Exception:  # noqa: BLE001 — an unrunnable gate is no verdict
+        return None
+
+
+def both_sides_line_check(orch, capture) -> None:
+    """FU-PH15-1a + TRIAL-R55 IC-LINE-LOSS-GATE: both-sides lines
+    the shipping buffer lost are REPAIRED at their unique
+    adjacent-context site before the pre-continue gate (which then
+    judges the product); unrepairable losses still ride the
+    ``both_sides_line_loss`` event the census sizes, and every
+    insert rides ``both_sides_line_repair``. The stage-2/3 blobs
+    are the REAL side texts — the recovery never invents content,
+    it puts a line both parents kept back where they kept it.
+    """
+    if not capture:
+        return
+    for path, (cur_b, rep_b) in capture.items():
+        try:
+            buf = orch.git.read_worktree_file(path)
+        except Exception:  # noqa: BLE001 — advisory check
+            continue
+        lost = _lost_both_sides_lines(cur_b, rep_b, buf)
+        if not lost:
+            continue
+        try:
+            from capybase.whole_file_sides import (
+                _repair_lost_both_sides_lines)
+            fixed, records = _repair_lost_both_sides_lines(
+                cur_b, rep_b, buf)
+        except Exception:  # noqa: BLE001 — fail-open: stays lost
+            fixed, records = buf, []
+        # The repair is a candidate, and the file gate judges it before
+        # it is written. The buffer has just passed that gate in the
+        # unit loop, and the count test cannot tell a line the transport
+        # dropped from one a resolution legitimately holds fewer of:
+        # sqlite-history-0025's resolution was the human's to the byte,
+        # and four closing braces put back beside a neighbouring pair
+        # left the tree not building. A repaired buffer that fails
+        # where the buffer passed is not written — the lines stay lost
+        # and the loss event says so. Any other verdict writes as before.
+        _refused = False
+        if records:
+            _gate = orch._line_repair_gate(path, fixed)
+            _refused = (_gate is False
+                        and orch._line_repair_gate(path, buf) is True)
+            if _refused:
+                orch.journal.emit(
+                    "both_sides_line_repair_refused",
+                    {"path": path, "repaired_count": len(records),
+                     "reason": "the repaired buffer fails the file gate "
+                               "the buffer passed"},
+                    step_index=orch.step, path=path)
+        if records and not _refused:
+            try:
+                orch.git.write_worktree_file(path, fixed)
+            except Exception:  # noqa: BLE001 — the ship stands
+                pass
+            else:
+                # TRIAL-R61 IC-REPAIR-STAGE (the repro-confirmed
+                # wedge): the repair runs AFTER the resolution's
+                # staging — an unstaged write leaves the case file
+                # DIRTY beyond the staged resolution, the pre-
+                # continue stash deliberately excludes the
+                # result's own files, and `git rebase --continue`
+                # then refuses on every iteration ("You must edit
+                # all merge conflicts...") until the s27-51
+                # watchdog bounds it — prusaslier-0070/0148 lost
+                # 0.99-sim content to exactly this. The repair IS
+                # part of the resolution: stage it.
+                try:
+                    orch.git.stage_paths([path])
+                    _staged_repair = True
+                except Exception:  # noqa: BLE001 — best-effort
+                    _staged_repair = False
+                orch.journal.emit(
+                    "both_sides_line_repair",
+                    {
+                        "path": path,
+                        "repaired_count": len(records),
+                        "inserts": records,
+                        "staged": _staged_repair,
+                        "gate": {True: "pass", False: "fail"}.get(
+                            _gate, "unknown"),
+                    },
+                    step_index=orch.step,
+                    path=path,
+                )
+                lost = _lost_both_sides_lines(cur_b, rep_b, fixed)
+                if not lost:
+                    continue
+        orch.journal.emit(
+            "both_sides_line_loss",
+            {
+                "path": path,
+                "lost_count": len(lost),
+                "lost_lines": [
+                    {"line": ln[:160], "expected": want,
+                     "actual": have}
+                    for ln, want, have in lost[:8]
+                ],
+            },
+            step_index=orch.step,
+        )

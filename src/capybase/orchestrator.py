@@ -6963,107 +6963,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
     def _transport_landing_gate(
         self, snap, written_paths,
     ) -> tuple[str, str]:
-        """S30-183: THE LANDING GATE — one shared gate for the two
-        whole-commit landings (the patch-map transport and the replay
-        planner), judged BEFORE `git add` + `rebase --continue` commit
-        the landing.
-
-        duckdb-0124 (S30-182): the transport landed an incoherent tree
-        (a cross-file redefinition the textual eligibility could not
-        see), the step returned continued at the rescue site, and the
-        resolution cascade NEVER RAN — the causal-repair loop spent the
-        model budget patching diagnostics of a tree no model had made.
-        The bar here is INTRODUCED REGRESSIONS ONLY (the user's scope
-        choice): `_run_tests` with its default causal delta (detached
-        HEAD baseline vs the landed worktree, by diagnostic family) is
-        the judge — a landing that changed nothing in an era-dead tree
-        still lands (the resolver could not win that either); a landing
-        that made the tree WORSE reverts to the snapshot and defers to
-        the resolver. Absence of a gate, infra signatures, timeouts and
-        unknown verdicts all abstain to LAND (fail-open, never a gate
-        on availability).
-
-        Returns (verdict, note): verdict in {pass, unavailable, revert}
-        — the SEAT emits its family-prefixed event and falls through on
-        "revert". The revert itself happens here (shared mechanics):
-        restore_unmerged(snap) plus undo of any worktree writes on
-        paths that were never conflicted."""
-        cmd = getattr(self.config.tests, "pre_continue", None)
-        if not cmd or not str(cmd).strip():
-            return "unavailable", "no pre_continue command"
-        if snap is None:
-            return "unavailable", "no unmerged snapshot"
-        # launchability pre-check: a command whose argv0 cannot even
-        # launch (not on PATH / not an executable file) is an
-        # AVAILABILITY failure, not a judgment — the between-steps gate
-        # would fail this repo identically on every step, so reverting
-        # landings against it would burn every transport for nothing
-        # (found live: a not-found command reaches _run_tests as an
-        # unknown-verdict rc=-1 run whose causal path still lands on
-        # False).
-        import shutil as _coh_shutil
-        _argv0 = str(cmd).split(None, 1)[0]
-        _launchable = (
-            (_coh_shutil.which(_argv0) is not None)
-            if "/" not in _argv0
-            else (Path(_argv0).is_file()
-                  or Path(self.git.repo, _argv0).is_file()))
-        if not _launchable:
-            return "unavailable", f"command not launchable: {_argv0}"
-        # the synthetic result is proven-safe by production precedent:
-        # the between-steps gate already runs on the (units-less)
-        # rescue StepResult — attribution simply has nothing to map.
-        synth = StepResult(step_index=self.step)
-        # the gate's CANDIDATE_REGRESSION arm stashes a whole _last_*
-        # family for the repair loop; the synthetic run must not leak
-        # any of it into the next between-steps decision
-        _stash_keys = (
-            "_last_causal_delta", "_last_tests_compiler_indictment",
-            "_last_attributed_merge_errors", "_last_gate_cmd",
-            "_last_test_verdict")
-        _stash = {k: getattr(self, k, None) for k in _stash_keys}
-        try:
-            ok = self._run_tests("pre_continue", synth)
-            # judged-regression capture, INSIDE the try (the finally
-            # restores the pre-gate stash): the CANDIDATE_REGRESSION
-            # arm — and only it — sets both the delta and the
-            # indictment. A required gate's unknown-verdict escalation
-            # (the `false` shape) is policy, not judgment: reverting on
-            # it would burn every landing in a flaky-gated repo and
-            # escalate anyway at the between-steps gate.
-            _fresh_delta = getattr(self, "_last_causal_delta", None)
-            _fresh_indict = getattr(
-                self, "_last_tests_compiler_indictment", False)
-        finally:
-            for k, v in _stash.items():
-                setattr(self, k, v)
-        if ok:
-            return "pass", ""
-        if not (_fresh_delta is not None and _fresh_indict):
-            # not a JUDGED introduced regression — the between-steps
-            # gate owns this verdict's policy
-            return "abstained", "gate not ok but no judged regression"
-        restored = self.git.restore_unmerged(snap)
-        for p in written_paths or []:
-            if p in snap:
-                continue
-            # a landing write on a path that was never conflicted:
-            # tracked -> back to HEAD; brand-new -> remove
-            try:
-                self.git._run_ok(["checkout", "HEAD", "--", p],
-                                 what=f"landing revert {p}")
-            except Exception:  # noqa: BLE001 — best-effort undo
-                try:
-                    Path(self.git.repo, p).unlink()
-                except OSError:
-                    pass
-        if not restored:
-            self._shadow_emit(
-                "patch_map_error",
-                {"stage": "landing_revert_failed",
-                 "paths": sorted(snap)}, self.step)
-            return "revert", "restore_mismatch"
-        return "revert", ""
+        """The landing gate of the two whole-commit landings (the body is
+        patch_map.landing_gate.transport_landing_gate)."""
+        from capybase.patch_map.landing_gate import transport_landing_gate
+        return transport_landing_gate(self, snap, written_paths)
 
     def _patch_map_rescue(self) -> bool:
         """P10: attempt the strict whole-commit transport for the
@@ -32817,122 +32720,13 @@ attach_brief_advisory(prompt, _brief, _window)
         return out or None
 
     def _line_repair_gate(self, path: str, buffer: bytes) -> "bool | None":
-        """The unit loop's whole-file gate on a finished buffer: True or
-        False for its verdict, None when it cannot be run (no verifier, a
-        failed call). Unknown is never a refusal. The gate puts the
-        worktree file back after its build, so the tree is as it was."""
-        verify = getattr(getattr(self, "verification", None),
-                         "verify_file", None)
-        if not callable(verify):
-            return None
-        try:
-            from capybase.conflict_extractor import detect_language
-            text = buffer.decode("utf-8", "surrogateescape")
-            result = verify(
-                path, detect_language(path), text, [],
-                repo_root=str(getattr(self.git, "repo", "") or "."),
-                whole_text=text)
-            return bool(getattr(result, "passed", False))
-        except Exception:  # noqa: BLE001 — an unrunnable gate is no verdict
-            return None
+        """The unit loop's whole-file gate on a finished buffer (the body is
+        whole_file_sides.line_repair_gate)."""
+        from capybase.whole_file_sides import line_repair_gate
+        return line_repair_gate(self, path, buffer)
 
     def _both_sides_line_check(self, capture) -> None:
-        """FU-PH15-1a + TRIAL-R55 IC-LINE-LOSS-GATE: both-sides lines
-        the shipping buffer lost are REPAIRED at their unique
-        adjacent-context site before the pre-continue gate (which then
-        judges the product); unrepairable losses still ride the
-        ``both_sides_line_loss`` event the census sizes, and every
-        insert rides ``both_sides_line_repair``. The stage-2/3 blobs
-        are the REAL side texts — the recovery never invents content,
-        it puts a line both parents kept back where they kept it.
-        """
-        if not capture:
-            return
-        for path, (cur_b, rep_b) in capture.items():
-            try:
-                buf = self.git.read_worktree_file(path)
-            except Exception:  # noqa: BLE001 — advisory check
-                continue
-            lost = _lost_both_sides_lines(cur_b, rep_b, buf)
-            if not lost:
-                continue
-            try:
-                from capybase.whole_file_sides import (
-                    _repair_lost_both_sides_lines)
-                fixed, records = _repair_lost_both_sides_lines(
-                    cur_b, rep_b, buf)
-            except Exception:  # noqa: BLE001 — fail-open: stays lost
-                fixed, records = buf, []
-            # The repair is a candidate, and the file gate judges it before
-            # it is written. The buffer has just passed that gate in the
-            # unit loop, and the count test cannot tell a line the transport
-            # dropped from one a resolution legitimately holds fewer of:
-            # sqlite-history-0025's resolution was the human's to the byte,
-            # and four closing braces put back beside a neighbouring pair
-            # left the tree not building. A repaired buffer that fails
-            # where the buffer passed is not written — the lines stay lost
-            # and the loss event says so. Any other verdict writes as before.
-            _refused = False
-            if records:
-                _gate = self._line_repair_gate(path, fixed)
-                _refused = (_gate is False
-                            and self._line_repair_gate(path, buf) is True)
-                if _refused:
-                    self.journal.emit(
-                        "both_sides_line_repair_refused",
-                        {"path": path, "repaired_count": len(records),
-                         "reason": "the repaired buffer fails the file gate "
-                                   "the buffer passed"},
-                        step_index=self.step, path=path)
-            if records and not _refused:
-                try:
-                    self.git.write_worktree_file(path, fixed)
-                except Exception:  # noqa: BLE001 — the ship stands
-                    pass
-                else:
-                    # TRIAL-R61 IC-REPAIR-STAGE (the repro-confirmed
-                    # wedge): the repair runs AFTER the resolution's
-                    # staging — an unstaged write leaves the case file
-                    # DIRTY beyond the staged resolution, the pre-
-                    # continue stash deliberately excludes the
-                    # result's own files, and `git rebase --continue`
-                    # then refuses on every iteration ("You must edit
-                    # all merge conflicts...") until the s27-51
-                    # watchdog bounds it — prusaslier-0070/0148 lost
-                    # 0.99-sim content to exactly this. The repair IS
-                    # part of the resolution: stage it.
-                    try:
-                        self.git.stage_paths([path])
-                        _staged_repair = True
-                    except Exception:  # noqa: BLE001 — best-effort
-                        _staged_repair = False
-                    self.journal.emit(
-                        "both_sides_line_repair",
-                        {
-                            "path": path,
-                            "repaired_count": len(records),
-                            "inserts": records,
-                            "staged": _staged_repair,
-                            "gate": {True: "pass", False: "fail"}.get(
-                                _gate, "unknown"),
-                        },
-                        step_index=self.step,
-                        path=path,
-                    )
-                    lost = _lost_both_sides_lines(cur_b, rep_b, fixed)
-                    if not lost:
-                        continue
-            self.journal.emit(
-                "both_sides_line_loss",
-                {
-                    "path": path,
-                    "lost_count": len(lost),
-                    "lost_lines": [
-                        {"line": ln[:160], "expected": want,
-                         "actual": have}
-                        for ln, want, have in lost[:8]
-                    ],
-                },
-                step_index=self.step,
-            )
-
+        """Both-sides lines the shipping buffer lost, repaired before the
+        pre-continue gate (the body is whole_file_sides.both_sides_line_check)."""
+        from capybase.whole_file_sides import both_sides_line_check
+        return both_sides_line_check(self, capture)
