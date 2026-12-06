@@ -16,6 +16,7 @@ from __future__ import annotations
 from capybase.escalation import write_review_bundle
 from capybase.journal import exc_text
 from capybase.langs import any_of as _lang_any_of
+from capybase.shadow_jury import juror_verdict_to_dict
 
 
 def _ledger_entity_texts(base_text, current_text, replayed_text,
@@ -102,15 +103,9 @@ def _merge_container_children(flat, recursive):
 
 
 def _juror_verdict_to_dict(v) -> dict:
-    """Serialize a JurorVerdict (or None) for the jury_shadow artifact."""
-    if v is None:
-        return {"verdict": None}
-    return {
-        "verdict": v.verdict, "subtype": v.subtype,
-        "evidence_ids": list(v.evidence_ids), "witness": v.witness,
-        "confidence_band": v.confidence_band,
-        "explanation": v.explanation[:200], "juror": v.juror,
-    }
+    """A JurorVerdict for the jury_shadow artifact: its explanation kept
+    to 200 characters, and no verdict a record of its own."""
+    return juror_verdict_to_dict(v, explanation_limit=200) or {"verdict": None}
 
 
 class JuryPipelineMixin:

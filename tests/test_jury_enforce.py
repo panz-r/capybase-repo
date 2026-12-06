@@ -807,3 +807,25 @@ def test_rr28_05_empty_ledger_blocks_accept():
     assert not isinstance(out, AcceptOutcome), \
         "an empty ledger must never read as session-bound"
     assert "ledger empty" in (out.reason or "")
+
+
+def test_one_serializer_writes_a_jurors_verdict():
+    """The shadow artifact and the enforce record each serialized a juror's
+    verdict with a function of their own, and the two disagreed on the
+    explanation: one cut it at 200 characters, the other kept it whole.
+    One serializer writes both now; each record still reads as it did."""
+    from capybase import jury_enforce, jury_pipeline, shadow_jury
+    from capybase.shadow_jury import JurorVerdict
+
+    v = JurorVerdict(claim_id="c1", verdict="supported", subtype="verbatim",
+                     evidence_ids=["e1", "e2"], witness={"precondition": "p"},
+                     confidence_band="high", explanation="x" * 250,
+                     juror="provenance")
+    whole = shadow_jury.juror_verdict_to_dict(v)
+    assert whole["explanation"] == "x" * 250
+    assert jury_enforce._juror_to_dict(v) == whole
+    assert jury_enforce._juror_to_dict(None) is None
+    cut = shadow_jury.juror_verdict_to_dict(v, explanation_limit=200)
+    assert cut["explanation"] == "x" * 200
+    assert jury_pipeline._juror_verdict_to_dict(v) == cut
+    assert jury_pipeline._juror_verdict_to_dict(None) == {"verdict": None}

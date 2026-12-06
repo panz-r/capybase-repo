@@ -45,7 +45,7 @@ from typing import Any
 from capybase.comment_claims import Claim
 from capybase.jury_evidence import EvidencePacket, validate_evidence_packet
 from capybase.shadow_jury import (
-    DeterministicChair, JurorVerdict, RoutingDecision,
+    DeterministicChair, JurorVerdict, RoutingDecision, juror_verdict_to_dict,
 )
 
 
@@ -328,14 +328,9 @@ def _decision_record(
 
 
 def _juror_to_dict(v: JurorVerdict | None) -> dict | None:
-    if v is None:
-        return None
-    return {
-        "verdict": v.verdict, "subtype": v.subtype,
-        "evidence_ids": list(v.evidence_ids),
-        "witness": v.witness, "confidence_band": v.confidence_band,
-        "explanation": v.explanation, "juror": v.juror,
-    }
+    """A JurorVerdict for the enforce record, its explanation whole; None
+    for no verdict."""
+    return juror_verdict_to_dict(v)
 
 
 def _disposition_for(origin: str, effective: str) -> str:

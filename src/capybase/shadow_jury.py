@@ -81,6 +81,28 @@ class JurorVerdict:
     juror: str = ""         # "contradiction" | "provenance" (which juror produced this)
 
 
+def juror_verdict_to_dict(v: "JurorVerdict | None", *,
+                          explanation_limit: "int | None" = None) -> "dict | None":
+    """One juror's verdict as the juries' records keep it; None for no
+    verdict. ``explanation_limit`` keeps that many characters of the
+    explanation, all of them when it is None.
+
+    Two serializers wrote this out, one in each jury's module, and
+    disagreed on the explanation: the shadow artifact's cut it at 200
+    characters and the enforce record's kept it whole. Each record still
+    reads as it did; both are this function now."""
+    if v is None:
+        return None
+    return {
+        "verdict": v.verdict, "subtype": v.subtype,
+        "evidence_ids": list(v.evidence_ids),
+        "witness": v.witness, "confidence_band": v.confidence_band,
+        "explanation": (v.explanation if explanation_limit is None
+                        else v.explanation[:explanation_limit]),
+        "juror": v.juror,
+    }
+
+
 #: RR30-14: the schema's three bands — the parse-time validation set.
 _CONFIDENCE_BANDS = frozenset({"high", "medium", "low"})
 
