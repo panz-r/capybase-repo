@@ -45,6 +45,15 @@ verified, and judged by the same build-and-suite gate. It lands only when
 the gate passes on it; every decline restores the pre-rung bytes and the
 unit's accepted candidate. Latched once per step.
 
+Before any model is asked, the mirror of a union of two additions goes
+through the same gate. sqlite-history-0060's combination search shipped the
+current side's lines and then the replayed side's, where both had only
+added lines; the human's resolution is the other order. Nothing in the
+inputs orders two such additions, so the other order is a candidate on the
+same evidence and costs no model call (``mirror_union`` derives it, at
+most ``MAX_MIRRORED`` per step). A mirror that fails leaves the union
+standing, and the model is asked as before.
+
 A line is marked only in the file the suite judged. The seam hashes each
 merged file when it takes the suite's words; a file that still hashes to
 that is the one its line numbers were spoken about, and no other is read.
@@ -124,6 +133,14 @@ COMPOSING_PROVENANCES = frozenset({
 #: Composed units one step re-poses, in file order. Each pose is one model
 #: call and, when its answer compiles, one gate.
 MAX_POSED = 3
+#: Unions one step mirrors, each at one gate when it compiles
+MAX_MIRRORED = 2
+#: The record of a landed model's ask
+_MODEL_SEAT = {
+    "candidate": "model", "provenance": WEAVE_PROVENANCE,
+    "explanation": ("the suite rejected the resolution the flow produced; "
+                    "the model's merge of both sides passes the gate"),
+    "gauntlet": "the model's merge passes the whole-file gauntlet"}
 
 
 def composed_units(outcomes) -> list[tuple]:
@@ -265,6 +282,51 @@ def _lines(text: "str | None") -> list:
     if out and out[-1] == "":
         out.pop()
     return out
+
+
+def mirror_union(unit, cand, base: "str | None") -> "tuple[str, str] | None":
+    """The other order of a union of two additions, and the provenance of
+    that order; None when the shipped text is not such a union.
+
+    Both sides added lines where the base held none, and the shipped text
+    is exactly the current side's lines and then the replayed side's — or
+    the other way around (sqlite-history-0060: the combination search
+    shipped one order and the human's resolution is the other). Nothing in
+    the inputs orders the two additions, so the other order is as much a
+    candidate as the one the suite rejected. A base region that is not
+    known, one that holds a line — a line between the additions orders
+    them — a side that added nothing, or a text that is anything else
+    derives nothing. The gate judges the mirror; nothing here does."""
+    if base is None or _lines(base):
+        return None
+    text = getattr(cand, "resolved_text", "") or ""
+    shipped = _lines(text)
+    cur = _lines(side_text(unit, "current"))
+    rep = _lines(side_text(unit, "replayed"))
+    if not cur or not rep:
+        return None
+    if shipped == cur + rep:
+        order, lines = "deterministic_source_rep_cur", rep + cur
+    elif shipped == rep + cur:
+        order, lines = "deterministic_source_cur_rep", cur + rep
+    else:
+        return None
+    mirror = "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+    return None if mirror == text else (mirror, order)
+
+
+def _mirror_of(unit, cand, sides: dict):
+    """``(text, provenance)`` of the unit's mirror when the region's own
+    base is known — from the unit, or from the stage sides through a diff3
+    — and the shipped text is a union of two additions."""
+    from capybase.composition_guard import region_base_texts
+    try:
+        base_file = ((sides or {}).get("base")
+                     or getattr(getattr(unit, "base", None), "text", "") or "")
+        (base,) = region_base_texts([unit], base_file, sides or None)
+    except Exception:  # noqa: BLE001 — an underivable base derives nothing
+        return None
+    return mirror_union(unit, cand, base)
 
 
 #: occurrences of a unit's lines examined in a file before the search for
@@ -588,6 +650,7 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
             target.unlink(missing_ok=True)
 
     pristine = None
+    sides: dict = {}
     try:
         sides = orch._stall_stage_sides(path) or {}
         pristine = [t for t in sides.values() if (t or "").strip()] or None
@@ -610,6 +673,32 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
                 resolved_text=None)
         finally:
             _restore()
+
+    # Before any model is asked: the mirror of a union of two additions. The
+    # suite rejected one order of lines the inputs do not order; the other
+    # order is a candidate on the same evidence, and costs no model call.
+    tried = 0
+    for ou, unit, cand in posed:
+        if tried >= MAX_MIRRORED:
+            break
+        mirror = _mirror_of(unit, cand, sides)
+        if mirror is None:
+            continue
+        tried += 1
+        text, order = mirror
+        spans = file_spans(accepted, {unit.unit_id: text})
+        buffer = splice_all_resolutions(original, spans)
+        val = _verify(spans, buffer)
+        if not val.passed:
+            _decline("mirror", "verify", str(
+                (getattr(val, "hard_failures", None) or [""])[0])[:160]
+                or "verify failed", unit)
+            continue
+        if _land(orch, result, path, target, buffer, ou, unit,
+                 cand.model_copy(update={"resolved_text": text}),
+                 text, val, _decline, _restore, seat=_mirror_seat(order)):
+            return True
+        _restore()
 
     from capybase.resolution_engine import build_resolve_prompt
     engine = orch.resolution_engine
@@ -720,6 +809,14 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
     return False
 
 
+def _mirror_seat(order: str) -> dict:
+    return {"candidate": "mirror", "provenance": order,
+            "explanation": ("the suite rejected one order of two additions; "
+                            "the other order passes the gate"),
+            "gauntlet": "the other order of the two additions passes the "
+                        "whole-file gauntlet"}
+
+
 def _keep_round(orch, unit, attempt: int, *, asked: str | None = None,
                 reply: str | None = None) -> None:
     """The ask and its reply under the unit, as every seat that asks the
@@ -741,14 +838,19 @@ def _keep_round(orch, unit, attempt: int, *, asked: str | None = None,
 
 
 def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
-          text: str, val, _decline, _restore) -> bool:
+          text: str, val, _decline, _restore, *, seat=None) -> bool:
     """Write the merged buffer, re-point the unit's accepted candidate, and
-    let the same gate judge. On a failed gate the composition stands again.
+    let the same gate judge. On a failed gate the previous resolution
+    stands again.
 
-    ``_restore`` puts the file's pre-rung bytes back. A landing step or the
-    gate itself can raise after the file was written and the outcome
-    re-pointed; nothing then judged the candidate, so both go back before
-    the error surfaces, and the rung's belt journals it as a decline."""
+    ``seat`` names the candidate being landed — the model's ask (the
+    default) or the mirror — with the provenance and the words its record
+    carries. ``_restore`` puts the file's pre-rung bytes back. A landing
+    step or the gate itself can raise after the file was written and the
+    outcome re-pointed; nothing then judged the candidate, so both go back
+    before the error surfaces, and the rung's belt journals it as a
+    decline."""
+    seat = seat or _MODEL_SEAT
     validated = getattr(val, "resolved_text", None)
     write_buf = validated if isinstance(validated, str) and validated else buffer
     target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
@@ -762,17 +864,15 @@ def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
     try:
         ou.superseded = False
         ou.accepted = merge.model_copy(update={
-            "candidate_id": f"{unit.unit_id}:{MECHANISM}.model",
+            "candidate_id": f"{unit.unit_id}:{MECHANISM}.{seat['candidate']}",
             "resolved_text": text,
-            "provenance": WEAVE_PROVENANCE,
-            "prompt_version": f"{MECHANISM}.model",
-            "explanation": ("the suite rejected the composition; the model's "
-                            "merge of both sides passes the gate"),
+            "provenance": seat["provenance"],
+            "prompt_version": f"{MECHANISM}.{seat['candidate']}",
+            "explanation": seat["explanation"],
         })
         orch._record_resolution_attempt(
             ou, mechanism=MECHANISM, candidate=ou.accepted,
-            decision="accept",
-            reason="the model's merge passes the whole-file gauntlet")
+            decision="accept", reason=seat["gauntlet"])
         orch._micro_patched_paths = (
             prev_patched if path in prev_patched else prev_patched + [path])
         passed = orch._micro_re_gate(result)
@@ -781,12 +881,12 @@ def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
         _restore()
         raise
     if passed:
-        _emit(orch, REOPENED, path=path, candidate="model", stage="gate",
+        _emit(orch, REOPENED, path=path, candidate=seat["candidate"], stage="gate",
               reason=None, units=[unit.unit_id])
         return True
     _unland()
     orch._record_resolution_attempt(
         ou, mechanism=MECHANISM, candidate=None, decision="skip",
-        reason="model: the gate still fails")
-    _decline("model", "gate", "the gate still fails", unit, reply_head=None)
+        reason=f"{seat['candidate']}: the gate still fails")
+    _decline(seat["candidate"], "gate", "the gate still fails", unit, reply_head=None)
     return False

@@ -58,11 +58,16 @@ REFUSAL = json.dumps({"resolved_text": "", "needs_human": True,
 
 
 def _unit(unit_id: str = "lib.py:1:0", cur: str = CUR, rep: str = REP, *,
-          span=SPAN, original: str = ORIGINAL) -> ConflictUnit:
+          span=SPAN, original: str = ORIGINAL,
+          base: "str | None" = None) -> ConflictUnit:
+    """``base``: the conflict's own base region when it is known (``""`` is
+    a conflict where both sides only added lines), None when only the whole
+    base file is at hand and the region's is not (the default)."""
     return ConflictUnit(
         session_id="s", step_index=1, path=PATH, language="python",
         conflict_type="UU", unit_id=unit_id, unit_kind="text_marker_block",
-        base=ConflictSide(label="BASE", text=""),
+        base=ConflictSide(label="BASE", text=base or "",
+                          blob_oid=None if base is not None else "0" * 40),
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
         original_worktree_text=original, marker_span=span,
@@ -703,6 +708,109 @@ def test_the_take_and_the_other_side_are_refused_as_answers(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# the mirror of a union of two additions, judged before the model is asked
+# ---------------------------------------------------------------------------
+
+ADD_CUR = "    sqlite3ResolveSelfReference(pParse, pTab, pExpr);\n    if( pParse->nErr ) goto exit;\n"
+ADD_REP = "    sqlite3StringToId(pExpr);\n"
+
+
+def test_the_other_order_of_a_union_of_two_additions_is_derived():
+    """sqlite-history-0060: both sides added lines where the base held
+    none; the combination search shipped one order and the human's
+    resolution is the other. Nothing in the inputs orders the two
+    additions, so the other order is a candidate too."""
+    from capybase.composition_reopen import mirror_union
+    unit = _unit(cur=ADD_CUR, rep=ADD_REP, base="")
+    mirror, order = mirror_union(unit, _accepted(unit, ADD_CUR + ADD_REP, "combination_search").accepted, "")
+    assert mirror == ADD_REP + ADD_CUR and order == "deterministic_source_rep_cur"
+    mirror, order = mirror_union(unit, _accepted(unit, ADD_REP + ADD_CUR, "combination_search").accepted, "")
+    assert mirror == ADD_CUR + ADD_REP and order == "deterministic_source_cur_rep"
+
+
+def test_a_text_that_is_not_such_a_union_has_no_mirror():
+    from capybase.composition_reopen import mirror_union
+    unit = _unit(base="")
+    for text in (MERGED + "    pass\n", CUR, REP, "", CUR + REP + CUR):
+        assert mirror_union(unit, _accepted(unit, text, "combination_search").accepted, "") is None
+
+
+def test_no_mirror_without_the_base_region_or_where_the_base_held_lines():
+    """A base line between the additions orders them, and an unknown base
+    may hold one: the mirror is derived from an empty base region alone."""
+    from capybase.composition_reopen import mirror_union
+    union = _accepted(_unit(base=""), UNION, "combination_search")
+    assert mirror_union(union.unit, union.accepted, None) is None
+    unit = _unit(cur="    keep = 1\n" + CUR, rep="    keep = 1\n" + REP,
+                 base="    keep = 1\n")
+    cand = _accepted(unit, CUR + REP, "combination_search").accepted
+    assert mirror_union(unit, cand, "    keep = 1\n") is None
+
+
+def test_a_union_the_suite_rejected_is_mirrored_before_any_model_is_asked(tmp_path):
+    from capybase.composition_reopen import REOPENED, try_reopen_composed
+    unit = _unit(base="")
+    orch = _FakeOrch(tmp_path, on_disk=_spliced(UNION))
+    ou = _accepted(unit, UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert orch.resolution_engine.asks == []
+    assert (tmp_path / PATH).read_text() == _spliced(MERGED)
+    assert ou.accepted.resolved_text == MERGED
+    assert ou.accepted.provenance == "deterministic_source_rep_cur"
+    assert orch.records[0] == ("attempt", "lib.py:1:0", "accept")
+    assert [p["candidate"] for p in _events(orch, REOPENED)] == ["mirror"]
+
+
+def test_a_mirror_that_fails_the_gate_gives_way_to_the_model(tmp_path):
+    from capybase.composition_reopen import REOPENED, try_reopen_composed
+    unit = _unit(base="")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                     on_disk=_spliced(UNION))
+    ou = _accepted(unit, UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert _declines(orch) == [("mirror", "gate", "the gate still fails")]
+    assert len(orch.resolution_engine.asks) == 1
+    assert [p["candidate"] for p in _events(orch, REOPENED)] == ["model"]
+    assert ou.accepted.provenance == "model_composition_reopen"
+
+
+def test_a_mirror_that_does_not_compile_is_never_gated(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    woven = MERGED + "    pass\n"
+    unit = _unit(base="")
+    orch = _FakeOrch(tmp_path, verify=[False, True], on_disk=_spliced(UNION),
+                     engine=_engine({"resolved_text": woven}))
+    ou = _accepted(unit, UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert _declines(orch) == [("mirror", "verify", "build failed")]
+    gates = [r for r in orch.records if r[:2] == ("gate", ("lib.py",))]
+    assert [g[2] for g in gates] == [_spliced(woven)]       # the model's, not the mirror's
+
+
+def test_a_mirror_that_lands_and_then_the_step_ends_leaves_the_union_out(tmp_path):
+    """The mirror passes the gate: the model is not asked, and nothing of
+    the union stands."""
+    from capybase.composition_reopen import try_reopen_composed
+    unit = _unit(base="")
+    orch = _FakeOrch(tmp_path, on_disk=_spliced(UNION),
+                     engine=_engine({"resolved_text": "    pass\n"}))
+    ou = _accepted(unit, UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert "    pass" not in (tmp_path / PATH).read_text()
+
+
+def test_without_a_known_base_region_no_mirror_is_tried(tmp_path):
+    """The unit's base is a whole file and the region's own was not
+    derived: the mirror is not derived from what is not known."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    assert not [d for d in _declines(orch) if d[0] == "mirror"]
+    assert len(orch.resolution_engine.asks) == 1
+
+
+# ---------------------------------------------------------------------------
 # what the ask shows: the resolution the suite rejected, and where it failed
 # ---------------------------------------------------------------------------
 
@@ -1093,7 +1201,10 @@ def _report_events(report):
     return _journal(report)
 
 
-def test_the_run_loop_reposes_a_composition_the_suite_rejected(tmp_path):
+def test_the_run_loop_mirrors_a_union_the_suite_rejected(tmp_path):
+    """Both sides insert lines at one spot and the suite needs the replayed
+    side's line first. The union fails the suite; its mirror is judged
+    before any model is asked, and lands."""
     from capybase.candidate_ref import promote_candidate, run_candidate_rebase
     from capybase.composition_reopen import REOPENED
     from capybase.resolution_engine import ResolutionEngine
@@ -1101,25 +1212,108 @@ def test_the_run_loop_reposes_a_composition_the_suite_rejected(tmp_path):
 
     cfg = _cfg()
     repo = _repo(tmp_path)
-    client = _Client(MERGED)
+    client = _Client(REFUSAL)          # a model with nothing to offer
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    (landed,) = [e["payload"] for e in events if e["event_type"] == REOPENED]
+    assert landed["candidate"] == "mirror" and landed["units"] == ["lib.py:1:0"]
+    assert client.reposes == 0         # the model was never asked to re-pose
+    gates = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
+    assert gates[0]["outcome"] == "fail" and gates[-1]["outcome"] == "pass"
+    assert promote_candidate(repo, approve=True).promoted
+    shipped = git(repo, "show", "feat:lib.py").stdout
+    assert shipped.index("label.strip()") < shipped.index("if not label:")
+
+
+#: a conflict neither order of the additions resolves: only the replayed
+#: line between the current side's two lets the suite pass
+A1 = '    tmp = label + "!"\n'
+A2 = '    if tmp != label + "!":\n        raise ValueError\n'
+B = "    label = label.lower()\n"
+INTERLEAVE = A1 + B + A2
+
+
+def _repo_interleaved(tmp_path: Path) -> Path:
+    """The current side adds two lines that compare the label with a copy
+    taken before; the replayed side lowers the label. The suite rejects a
+    label that had uppercase — which only the interleave does: each order
+    of the two additions compares like with like and never raises."""
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "lib.py").write_text("def make(label, raw):\n    return raw\n")
+    (repo / "check.py").write_text(
+        "import lib\n"
+        "def raises(v):\n"
+        "    try:\n"
+        "        lib.make(v, 'x')\n"
+        "        return False\n"
+        "    except ValueError:\n"
+        "        return True\n"
+        "ok = raises('Ab') and not raises('ab') and lib.make('ab', 'x') == 'x'\n"
+        "print('ok 1 - upper_is_rejected' if ok else 'not ok 1 - upper_is_rejected')\n"
+        "raise SystemExit(0 if ok else 1)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feat")
+    (repo / "lib.py").write_text("def make(label, raw):\n" + B + "    return raw\n")
+    git(repo, "commit", "-qam", "feat: lower the label")
+    git(repo, "checkout", "-q", "main")
+    (repo / "lib.py").write_text("def make(label, raw):\n" + A1 + A2 + "    return raw\n")
+    git(repo, "commit", "-qam", "main: reject a label that changed case")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def test_the_run_loop_reposes_a_composition_the_suite_rejected(tmp_path):
+    """Neither order of the additions passes, so the mirror fails like the
+    union; the model is then asked with the whole conflict, and its
+    interleave lands."""
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.composition_reopen import REOPENED
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.conftest import git
+
+    cfg = _cfg()
+    repo = _repo_interleaved(tmp_path)
+    client = _Client(INTERLEAVE)
     report = run_candidate_rebase(
         cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
     assert report.would_succeed, report.summary()
     events = _report_events(report)
     names = [e["event_type"] for e in events]
     assert names.count(REOPENED) == 1 and client.reposes == 1
+    (landed,) = [e["payload"] for e in events if e["event_type"] == REOPENED]
+    assert landed["candidate"] == "model"
+    declined = [(e["payload"]["candidate"], e["payload"]["reason"])
+                for e in events if e["event_type"] == "composition_reopen_declined"]
+    assert ("mirror", "the gate still fails") in declined
     # every rung before it ran and declined: both whole sides fail the suite
     fork = [i for i, n in enumerate(names) if n == "stall_coherence_decision"]
     assert fork and fork[0] < names.index(REOPENED)
     probes = [e["payload"] for e in events if e["event_type"] == "stall_frame_probe"]
-    assert sorted(p["side"] for p in probes) == ["current", "replayed"]
     assert not any(p["passed"] for p in probes)
     gates = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
-    assert gates[0]["failing"] == ["test failed: clean_then_check"]
     assert gates[-1]["outcome"] == "pass"
     assert promote_candidate(repo, approve=True).promoted
     shipped = git(repo, "show", "feat:lib.py").stdout
-    assert shipped.index("label.strip()") < shipped.index("if not label:")
+    assert shipped.index('tmp = label + "!"') < shipped.index("label.lower()")
+    assert shipped.index("label.lower()") < shipped.index('if tmp != label + "!"')
+    # the ask carried the rejected resolution in the file the suite judged:
+    # the seam's hash of that file survived every earlier rung's restore,
+    # and the block numbers its lines as the merged file does
+    session = Path(report.state_path).parent / "session"
+    asked = [p.read_text() for p in sorted((session / "prompts").glob("lib.py*"))]
+    (repose,) = [t for t in asked if "PREVIOUS RESOLUTION OF THIS CONFLICT" in t]
+    assert "The file the suite judged is not at hand" not in repose
+    assert "could not be found in the file as the suite judged it" not in repose
+    first = (_row("C", 2, '    tmp = label + "!"'),
+             _row("R", 2, "    label = label.lower()"))
+    assert any(row in repose for row in first), [ln for ln in repose.split("\n") if "|" in ln][
+        [i for i, ln in enumerate(repose.split("\n")) if "PREVIOUS RESOLUTION" in ln][0]:][:6]
 
 
 def test_the_run_loop_reposes_a_side_take_the_suite_rejected(tmp_path):
@@ -1166,7 +1360,7 @@ def test_nothing_lands_when_the_model_refuses_the_repose(tmp_path):
     from capybase.resolution_engine import ResolutionEngine
 
     cfg = _cfg()
-    repo = _repo(tmp_path)
+    repo = _repo_interleaved(tmp_path)
     client = _Client("")
     report = run_candidate_rebase(
         cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
