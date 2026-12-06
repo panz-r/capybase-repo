@@ -287,6 +287,71 @@ def test_rr_n09_coherence_prose_line_form_found():
     assert f"{11:5d}| l10" in p
 
 
+# ---------------------------------------------------------------------------
+# A coordinate locates the window only in the unit's own file. A change to
+# a header is read by the file that includes it, and that diagnostic's line
+# is no line of the merged file.
+# ---------------------------------------------------------------------------
+
+
+def _header_unit(path="include/uv.h"):
+    worktree = "\n".join(f"orig {i}" for i in range(200))
+    return ConflictUnit(
+        session_id="s", step_index=1, path=path, language="c",
+        conflict_type="UU", unit_id="h", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="b"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="c"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="r"),
+        original_worktree_text=worktree, marker_span=(59, 120),
+    )
+
+
+def _fifty_lines():
+    return _candidate("\n".join(f"l{i}" for i in range(50)))
+
+
+def test_a_coordinate_of_another_file_does_not_locate_the_window():
+    """The diagnostic names a line of another file. The window is then the
+    one of a failure that names no line of this file — the candidate's
+    middle — and the error text is still the model's to read."""
+    p = build_shattered_repair_prompt(
+        _header_unit(), _fifty_lines(),
+        [_fail("src/other.c:97:39: error: duplicate case value")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 18 and nums[-1] == 34, nums   # centred on l25
+    assert "src/other.c:97:39: error: duplicate case value" in p
+
+
+def test_a_later_coordinate_of_the_units_own_file_locates_the_window():
+    """The first coordinate is another file's and a later one is this
+    file's: the window and the error shown agree on the latter."""
+    p = build_shattered_repair_prompt(
+        _header_unit(), _fifty_lines(),
+        [_fail("src/other.c:97:39: error: duplicate case value"),
+         _fail("include/uv.h:80:35: error: stray '\\' in program")])
+    nums = _snippet_nums(p)
+    # file line 80, less the block's first line 59: the candidate's line 21
+    assert nums and nums[0] == 13 and nums[-1] == 29, nums
+    assert f"{21:5d}| l20" in p
+    assert "include/uv.h:80:35: error: stray" in p
+    assert "duplicate case value" not in p
+
+
+def test_an_absolute_path_to_the_units_file_is_its_own_file():
+    p = build_shattered_repair_prompt(
+        _header_unit(), _fifty_lines(),
+        [_fail("/var/tmp/wt/r/include/uv.h:80:35: error: stray")])
+    assert f"{21:5d}| l20" in p
+
+
+def test_a_name_that_only_ends_like_the_units_file_is_another_file():
+    p = build_shattered_repair_prompt(
+        _header_unit(path="uv.h"), _fifty_lines(),
+        [_fail("src/my-uv.h:12:3: error: no such member")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 18 and nums[-1] == 34, nums   # the middle
+
+
 def test_rr_n09_window_fence_anchored_past_error_fences():
     """The error text renders BEFORE the window fence and can embed its
     own ``` pair; the window parse must anchor past the marker line and

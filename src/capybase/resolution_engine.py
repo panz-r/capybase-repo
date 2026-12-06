@@ -6684,6 +6684,27 @@ def _apply_shattered_window(cand, prev_candidate, prompt: str):
     })
 
 
+def _coordinate_names_file(message: str, at: int, unit_path: str) -> bool:
+    """Whether the ``file:line:col`` coordinate whose first colon is at
+    ``at`` names the unit's own file.
+
+    A change to one file is often read by another: a header's rows by the
+    file that switches on them, a signature by its caller. That
+    diagnostic's line is no line of the merged file, and a window taken on
+    it shows the model lines the error never touched, as "the failing
+    region". So a coordinate locates the window only when the file it names
+    IS the unit's: the same path, or an absolute one that ends in it at a
+    path boundary. A name that merely ends like it (``other-uv.h`` for
+    ``uv.h``) is another file. A unit without a path has nothing to compare
+    and takes the coordinate as before."""
+    if not unit_path:
+        return True
+    head = message[:at]
+    named = (head.rsplit(None, 1)[-1] if head.strip() else "").strip("'\"")
+    named = named.replace("\\", "/")
+    return named == unit_path or named.endswith("/" + unit_path)
+
+
 def build_shattered_repair_prompt(
     unit: ConflictUnit,
     candidate: CandidateResolution,
@@ -6703,7 +6724,9 @@ def build_shattered_repair_prompt(
 
     cand_text = candidate.resolved_text or ""
     lines = cand_text.split("\n")
-    # Locate the first error line from the failures (file:line:col).
+    # Locate the first error line from the failures (file:line:col), in this
+    # file: a coordinate that names another file is passed over, and the
+    # next failure is read.
     # s27-83 (three arithmetic fixes):
     # - the parsed line is in SPLLED-FILE coordinates (compile runs on the
     #   splice); clamp it into the candidate's own line range instead of
@@ -6716,11 +6739,13 @@ def build_shattered_repair_prompt(
     #   was dead for exactly that case).
     err_line = None
     err_msg = ""
+    unit_path = (getattr(unit, "path", None) or "").replace("\\", "/")
     for f in failures:
-        m = _re.search(r":(\d+):\d+", getattr(f, "message", "") or "")
-        if m:
+        message = getattr(f, "message", "") or ""
+        m = _re.search(r":(\d+):\d+", message)
+        if m and _coordinate_names_file(message, m.start(), unit_path):
             err_line = int(m.group(1)) - 1
-            err_msg = f.message
+            err_msg = message
             break
     if err_line is None:
         # RR-N-09 pass 2: the prose line forms — python's '"...", line N'
