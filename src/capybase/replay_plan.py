@@ -27,6 +27,7 @@ plan_id over the identity fields + the accounted states.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -48,6 +49,32 @@ class ReplayObligationState(Enum):
 SUPPORTED_OPERATIONS = frozenset({
     "APPLY", "NOOP", "MODIFY", "INSERT", "DELETE",
 })
+
+def symbol_pattern(symbol: str) -> "re.Pattern":
+    """The pattern that finds ``symbol`` as one whole symbol in a line of
+    code: neither inside a longer identifier, nor the start of a longer
+    operator.
+
+    Lookaround boundaries, not ``\\b``. A C++ symbol may END in punctuation
+    (operator+, operator==, operator[]) or BEGIN with it (~MyClass), and
+    ``\\b`` demands a word character on the far side of the match — there
+    is none between ``+`` and ``(`` — so every such symbol failed to
+    match, where it was looked for as a use or rewritten. The lookarounds
+    keep the identifier isolation (``foo`` is never found inside
+    ``foobar``) and match punctuation-terminated symbols.
+
+    An operator-tailed symbol must not match inside the LONGER operators
+    sharing its prefix: ``operator+`` is not the start of ``operator+=``
+    or ``operator++``, and ``operator->`` not that of ``operator->*``.
+    When the symbol ends in punctuation, what follows must be neither a
+    word character nor one that continues an operator. A word-tailed
+    symbol keeps the plain boundary (``foo`` is found in ``foo=1`` — an
+    assignment, not a longer symbol)."""
+    symbol = symbol or ""
+    tail = (r"(?![\w=<>+|&/%!*^~-])" if symbol[-1:] and not symbol[-1].isalnum()
+            and symbol[-1] != "_" else r"(?!\w)")
+    return re.compile(rf"(?<!\w){re.escape(symbol)}{tail}")
+
 
 #: The strong-evidence bar for OBSOLETE_WITH_PROOF: the subsumption
 #: marker plus a PARSEABLE proven-evolution line (the review pass

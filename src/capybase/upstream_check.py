@@ -49,7 +49,7 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
-from capybase.replay_plan import meets_obsolete_bar
+from capybase.replay_plan import meets_obsolete_bar, symbol_pattern
 
 #: L5's required markers — a validation claim must say the run
 #: PASSED and that THE EFFECT IS PRESENT; either alone is a decline.
@@ -273,8 +273,11 @@ def _find_all_blocks(hay: list[str], block) -> "list[tuple[int, int]]":
 
 
 def _rewrite(lines, old: str, new: str) -> tuple[str, ...]:
-    """Word-boundary rewrite (the S29-273 doctrine)."""
-    pat = re.compile(rf"\b{re.escape(old)}\b")
+    """The whole-symbol rewrite (the S29-273 doctrine), under the same
+    boundary as plan adaptation's (``replay_plan.symbol_pattern``): a
+    symbol that ends in an operator's punctuation is found here as it is
+    there, so what the adaptation rewrote is what this check judges."""
+    pat = symbol_pattern(old)
     # RR22-04: a template-string replacement parses backslashes —
     # \1 raised re.error (no groups in pat) and \t/\n silently
     # corrupted the text; the callable substitutes LITERALLY.
@@ -282,10 +285,11 @@ def _rewrite(lines, old: str, new: str) -> tuple[str, ...]:
 
 
 def _uses_symbol(lines, symbol: str) -> bool:
-    """Word-boundary symbol reference (the S29-273 doctrine)."""
+    """Whether the lines use ``symbol`` as one whole symbol (the S29-273
+    doctrine), under ``replay_plan.symbol_pattern``."""
     if not symbol:
         return False
-    pat = re.compile(rf"\b{re.escape(symbol)}\b")
+    pat = symbol_pattern(symbol)
     return any(pat.search(ln) for ln in (lines or ()))
 
 

@@ -400,6 +400,34 @@ def test_forged_noop_mapped_pair_rejected():
     assert any("no-op mapping" in r for r in reasons)
 
 
+def test_level3_an_operator_tailed_old_form_is_a_use():
+    """The old form ends in an operator's punctuation, as a C++ overload
+    does. The word-boundary pattern demanded a word character after it, so
+    the postimage never "used" the old form: a rename that had satisfied
+    the obligation upstream stayed unproven at this level."""
+    o = _ob("O2", postimage=("    return a.operator+(b);",), span=(1, 1))
+    texts = {"net.py": "    return a.add(b);\n"}
+    v = check_obligation_upstream(
+        o, target_texts=texts,
+        transformations=[_t(old="operator+", new="add", oid="O2")])
+    assert v.satisfied
+    assert v.level is UpstreamEvidenceLevel.MAPPED_TRANSFORMATION
+    assert v.symbols == ("operator+", "add")
+
+
+def test_an_operator_tailed_old_form_still_stops_at_its_own_end():
+    """The longer operators sharing the prefix are not the old form: the
+    rewrite leaves them as they are, as plan adaptation's does."""
+    from capybase.upstream_check import _rewrite, _uses_symbol
+    assert _uses_symbol(["x = a.operator+(b);"], "operator+") is True
+    assert _uses_symbol(["x = a.operator+=(b);"], "operator+") is False
+    assert _uses_symbol(["x = a.operator++();"], "operator+") is False
+    assert _rewrite(["x = a.operator+(b);"], "operator+", "add") == (
+        "x = a.add(b);",)
+    assert _rewrite(["x = a.operator+=(b);"], "operator+", "add") == (
+        "x = a.operator+=(b);",)
+
+
 def test_level3_bystander_does_not_shadow_the_applicable():
     # the climb skips inapplicable transformations (the word-
     # boundary applicability guard) — an earlier bystander in the

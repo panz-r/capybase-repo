@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 
-from capybase.replay_plan import ReplayOperation
+from capybase.replay_plan import ReplayOperation, symbol_pattern
 
 
 def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
@@ -45,23 +45,12 @@ def _rewrite_symbol(text: str, old: str, new: str) -> tuple[str, int]:
     DIRECT_TRANSPORT with the stale symbol. (?<!\\w)...(?!\\w) keeps
     identifier isolation (foo never matches inside foobar) while
     matching punctuation-terminated symbols. The RR14-33 law
-    (series_lineage), now at its second site.
-
-    ROUND-16 REVIEW CATCH: an operator-tailed old symbol must not
-    match inside a LONGER operator sharing its prefix — 'operator+'
-    rewrote 'operator+=' to '<new>=' and 'operator++' to '<new>+'
-    (the lookaround's (?!) sees only word chars; the pre-fix \\b
-    accidentally refused these). When old ends in a non-word char,
-    the trailing lookaround ALSO refuses the operator-continuation
-    characters (= + < > | & / % ! * ^ ~ - — series_lineage's full
-    _op_chars; RR24-48: the first three were missing, and
-    'operator->' rewrote the pointer-to-member 'operator->*' to
-    '<new>*'); word-tailed symbols keep the
-    plain boundary ('foo' still matches in 'foo=1' — assignment,
-    not a symbol extension)."""
-    tail = (r"(?![\w=<>+|&/%!*^~-])" if old[-1:] and not old[-1].isalnum()
-            and old[-1] != "_" else r"(?!\w)")
-    pattern = re.compile(rf"(?<!\w){re.escape(old)}{tail}")
+    (series_lineage), now at its second site. The boundary itself —
+    the lookarounds, and the refusal of a longer operator after an
+    operator-tailed symbol (the ROUND-16 review catch; RR24-48's
+    ``* ^ ~``) — is ``replay_plan.symbol_pattern``, shared with the
+    upstream check that judges the adaptation."""
+    pattern = symbol_pattern(old)
     # RR21-09: a STRING replacement is a re TEMPLATE — backslashes
     # in the new symbol parse as group references (\1, \g<1>) or
     # escapes (\t, \n), and the pattern has ZERO groups, so a
