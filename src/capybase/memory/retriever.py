@@ -923,6 +923,18 @@ class QualityFilteredRetriever:
             out[k] = max(out.get(k, exp.retry_count), exp.retry_count)
         return out
 
+    def _floor_applies(self) -> bool:
+        """Whether the score floor can be read on the wrapped retriever's
+        own scale. Both of the wrapper's seats ask it: the scored path
+        skipped the floor on a rank scale, and the explained path — the one
+        the context builder prefers — applied it there and dropped every
+        example a hybrid retriever found."""
+        # RR57-88: the floor applies on the wrapped retriever's OWN
+        # scale — a rank-based fusion (RRF max ~2/60) against the
+        # cosine-default 0.55 was a vacuous always-firing guard that
+        # voided the seat; the retry-count filter still applies.
+        return getattr(self.inner, "score_scale", "similarity") != "rank"
+
     def _filtered(
         self, scored: list[tuple[float, HistoricalExample]], k: int,
     ) -> list[tuple[float, HistoricalExample]]:
@@ -930,14 +942,9 @@ class QualityFilteredRetriever:
             return []
         rc = self._retry_count_by_key() if self.max_retries >= 0 else {}
         out: list[tuple[float, HistoricalExample]] = []
-        # RR57-88: the floor applies on the wrapped retriever's OWN
-        # scale — a rank-based fusion (RRF max ~2/60) against the
-        # cosine-default 0.55 was a vacuous always-firing guard that
-        # voided the seat; the retry-count filter still applies.
-        _rank_scale = getattr(
-            self.inner, "score_scale", "similarity") == "rank"
+        floor = self._floor_applies()
         for score, ex in scored:
-            if not _rank_scale and score < self.min_score:
+            if floor and score < self.min_score:
                 continue
             if self.max_retries >= 0:
                 if rc.get(_identity_key(ex), 1 << 30) > self.max_retries:
@@ -978,8 +985,9 @@ class QualityFilteredRetriever:
             return []
         rc = self._retry_count_by_key() if self.max_retries >= 0 else {}
         out: list[tuple[RetrievalExplanation, HistoricalExample]] = []
+        floor = self._floor_applies()
         for expl, ex in got:
-            if expl.score < self.min_score:
+            if floor and expl.score < self.min_score:
                 continue
             if self.max_retries >= 0 and rc.get(
                     _identity_key(ex), 1 << 30) > self.max_retries:

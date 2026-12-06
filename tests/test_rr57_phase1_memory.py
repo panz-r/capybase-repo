@@ -66,3 +66,40 @@ def test_rr57_88_the_floor_respects_the_scale():
     sim_q = QualityFilteredRetriever(
         _Sim(), store, max_retries=-1, min_score=0.55)
     assert len(sim_q._filtered([(0.03, ex)], k=3)) == 0
+
+
+def test_the_floor_respects_the_scale_on_the_explained_path_too():
+    """The wrapper has two seats and the scale was read at one of them. The
+    context builder prefers the explained path, and there a hybrid's fused
+    score (0.033 against the 0.55 cosine floor) was dropped: under a hybrid
+    retriever every repair example was void on the path production takes."""
+    from capybase.memory.retriever import (
+        QualityFilteredRetriever, RetrievalExplanation)
+
+    ex = SimpleNamespace(summary="p:u", base="b", current="c",
+                         replayed="r", resolved="x")
+
+    def _inner(scale):
+        class _Inner:
+            def retrieve_explained(self, query, **kw):
+                return [(RetrievalExplanation(score=0.033, prior_outcome=""),
+                         ex)]
+
+            def retrieve_scored(self, query, **kw):
+                return [(0.033, ex)]
+        _Inner.score_scale = scale
+        return _Inner()
+
+    store = SimpleNamespace(accepted=lambda: [])
+    rank_q = QualityFilteredRetriever(
+        _inner("rank"), store, max_retries=-1, min_score=0.55)
+    assert len(rank_q.retrieve_explained("q", k=3)) == 1
+    sim_q = QualityFilteredRetriever(
+        _inner("similarity"), store, max_retries=-1, min_score=0.55)
+    assert len(sim_q.retrieve_explained("q", k=3)) == 0
+    # the retry-count filter still applies on the rank scale
+    tired = SimpleNamespace(accepted=lambda: [
+        SimpleNamespace(example=ex, retry_count=5)])
+    gated = QualityFilteredRetriever(
+        _inner("rank"), tired, max_retries=2, min_score=0.55)
+    assert gated.retrieve_explained("q", k=3) == []
