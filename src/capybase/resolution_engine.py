@@ -1989,6 +1989,7 @@ def _resolve_prompt_parts(
     near_miss: bool = True,
     failures: "Iterable[VerificationFailure] | None" = None,
     evidence: "Iterable[str] | None" = None,
+    previous: str | None = None,
 ):
     """Build the reusable building blocks of the resolve prompt.
 
@@ -2013,6 +2014,12 @@ def _resolve_prompt_parts(
     ``evidence`` (the suite's failing tests, when a deterministic composition
     of this conflict was rejected by them) is stated once in the intro; None
     leaves the prompt as it is.
+
+    ``previous`` is the rendered block that shows a resolution the suite
+    rejected, with the suite's words beside it. It closes the data, after the
+    surrounding file context, and is accounted with the sides — never trimmed:
+    the ask without it is the ask that was already made. The intro then only
+    says the ask carries it.
     """
     if profile is None:
         profile = active_profile()
@@ -2149,6 +2156,8 @@ def _resolve_prompt_parts(
     )
     if evidence is not None:
         intro += suite_evidence_block(list(evidence))
+    if previous:
+        intro += previous_resolution_intro()
     # Output contract + critical rules: rendered from the profile's output-layout
     # axis. The default (JSON_V6) yields byte-identical v6 strings; MARKDOWN_CODE
     # yields the fenced-code-then-JSON contract that eliminates escaping.
@@ -2268,6 +2277,7 @@ def _resolve_prompt_parts(
         f"{func_ctx}{src_block}"
         f"{struct_ctx}{side_intent}{semantic_change}{value_resolution}{era_ctx}{file_era_ctx}{header_caller_ctx}{_sides}"
         "Surrounding file context:\n\n\n"
+        f"{previous or ''}"
     )
     anchor_t, siblings_t, deps_t, few_shot_t, primary_t, history_t, obls_t, intent_t, nm_t, trims, skeleton_block = _fit_to_budget(
         budget=budget,
@@ -2296,6 +2306,7 @@ def _resolve_prompt_parts(
         f"{_sides}"
         f"{nm_t}"
         f"Surrounding file context:\n{primary_t}\n\n"
+        f"{previous or ''}"
     )
     return {"intro": intro, "data": data_block, "contract": contract, "rules": rules, "trims": trims}
 
@@ -2356,12 +2367,26 @@ def suite_evidence_block(failing: "Iterable[str]") -> str:
     return "\n".join(out) + "\n\n"
 
 
+def previous_resolution_intro() -> str:
+    """The intro's notice that the ask carries a resolution the suite
+    rejected.
+
+    The suite's words are not repeated here: they stand beside the
+    resolution they were spoken about, in the block the data ends with."""
+    return (f"{SUITE_EVIDENCE_HEADING}: a previous resolution of this conflict "
+            "passed the build,\n"
+            "and the project's test suite then failed on it. That resolution "
+            "is shown, with\n"
+            "the suite's words, after the file context.\n\n")
+
+
 def build_resolve_prompt(
     unit: ConflictUnit,
     context: ContextBundle,
     budget: TokenBudget | None = None,
     *,
     evidence: "Iterable[str] | None" = None,
+    previous: str | None = None,
 ) -> str:
     """The baseline resolve prompt.
 
@@ -2372,8 +2397,12 @@ def build_resolve_prompt(
     re-use these exact parts so the spliced-output contract is identical across
     phrasings. ``budget`` (when enabled) trims augmentation sections to fit the
     model's context window; disabled/None is a no-op (current behavior).
+
+    ``previous`` (the block that shows a resolution the suite rejected) closes
+    the data and is never trimmed; see ``_resolve_prompt_parts``.
     """
-    p = _resolve_prompt_parts(unit, context, budget=budget, evidence=evidence)
+    p = _resolve_prompt_parts(unit, context, budget=budget, evidence=evidence,
+                              previous=previous)
     return _compose_resolve_prompt(
         active_profile(),
         intro=p["intro"], data=p["data"], contract=p["contract"], rules=p["rules"],

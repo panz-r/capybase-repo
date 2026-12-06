@@ -10961,6 +10961,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # suite's words about that composition, not a probe's.
                 self._seam_entry_error_lines = list(
                     getattr(self, "_last_gate_error_lines", None) or [])
+                # ...and each merged file's bytes as that gate judged them.
+                # A line number in the suite's words is true of that file
+                # alone: the re-pose marks a line only when the file still
+                # hashes to this.
+                self._seam_entry_file_shas = self._seam_file_shas(result)
                 # TRIAL-R94 M+D: the blame screen and its adjudication
                 # seat — VERDICT-NEUTRAL ladder skip (the wall arm;
                 # bodies in blame_screen.py, RF-811). Fires BEFORE the
@@ -16241,6 +16246,28 @@ attach_brief_advisory(prompt, _brief, _budget)
                 if _p not in merged:
                     merged.append(_p)
         return merged
+
+    def _seam_file_shas(self, result) -> dict:
+        """The sha1 of each merged file's bytes, read at the seam.
+
+        The gate has just judged the tree and no repair has touched it, so
+        these are the bytes the suite's line numbers were spoken about. The
+        re-pose marks the line the suite named only in a file that still
+        hashes to this (composition_reopen.judged_text). This step's paths
+        alone (``step_scoped``), and best-effort: a path that cannot be
+        read is simply not in the map, which places nothing there."""
+        out: dict = {}
+        try:
+            paths = self._step_merged_paths(result, step_scoped=True)
+        except Exception:  # noqa: BLE001 — an unlistable step places nothing
+            return out
+        for path in paths:
+            try:
+                out[path] = hashlib.sha1(
+                    (Path(self.git.repo) / path).read_bytes()).hexdigest()
+            except OSError:
+                continue
+        return out
 
     def _stall_attributed_path(self, result):
         """The SINGLE merged file the failed gate's errors attribute to.
@@ -32718,11 +32745,13 @@ attach_brief_advisory(prompt, _brief, _window)
 
         - ``_step_plan_rescues`` and ``_step_residual_clusters``: the
           plan rescue's per-step findings.
-        - ``_seam_entry_diagnostics`` and ``_seam_entry_error_lines``: the
-          seam-entry captures. A stale capture from an earlier step must
-          never ride into this step's repair rounds; the per-file seeding
-          in _resolve_step overwrites per file, and this reset bounds the
-          cross-STEP leak for steps whose seam never re-arms.
+        - ``_seam_entry_diagnostics``, ``_seam_entry_error_lines`` and
+          ``_seam_entry_file_shas``: the seam-entry captures — the gate's
+          diagnostics, its words, and the bytes of each merged file its line
+          numbers were spoken about. A stale capture from an earlier step
+          must never ride into this step's repair rounds; the per-file
+          seeding in _resolve_step overwrites per file, and this reset
+          bounds the cross-STEP leak for steps whose seam never re-arms.
         - ``_step_conflict_paths``: the step's conflict paths, which
           _capture_both_sides_for_step writes right after this runs. It
           clears the channel again first, so it is also right when the
@@ -32739,6 +32768,7 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_residual_clusters = None
         self._seam_entry_diagnostics = []
         self._seam_entry_error_lines = []
+        self._seam_entry_file_shas = {}
         self._step_conflict_paths = []
 
     def _capture_both_sides_for_step(self):

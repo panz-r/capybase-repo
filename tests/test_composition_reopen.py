@@ -21,6 +21,7 @@ history still holds the composition's acceptance.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -367,7 +368,20 @@ def test_the_evidence_never_says_the_merge_compiled(tmp_path):
     (prompt,) = orch.resolution_engine.asks
     assert "a previous resolution of this conflict passed the build" in prompt
     assert "compiled" not in prompt
-    assert "lets the suite pass" in prompt and "makes these tests pass" not in prompt
+    assert "makes these tests pass" not in prompt
+
+
+def test_the_ask_does_not_tell_the_model_to_repair_the_line(tmp_path):
+    """The suite's failure is evidence about the previous resolution, not an
+    order to change a line of it: the ask says the model may resolve the
+    conflict differently, and never asks for a fix."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    (prompt,) = orch.resolution_engine.asks
+    assert "Resolve the conflict again from the two sides above" in prompt
+    assert "not a text to patch" in prompt and "fix the line" not in prompt.lower()
 
 
 def test_a_shared_introduction_is_in_the_ask(tmp_path):
@@ -609,6 +623,322 @@ def test_a_second_composed_unit_is_posed_when_the_first_merge_fails_the_gate(tmp
     assert len(orch.resolution_engine.asks) == 2
     assert also.accepted.resolved_text == MERGED
     assert posed.accepted.resolved_text == UNION
+
+
+# ---------------------------------------------------------------------------
+# what the ask shows: the resolution the suite rejected, and where it failed
+# ---------------------------------------------------------------------------
+
+LINE = "lib.py:3:10: error: undefined name"
+
+
+def _judged(tmp_path, on_disk: str | None = None, **kw):
+    """An orchestrator whose file is the one the suite judged: the seam
+    hashed it when it took the suite's words."""
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, **kw)
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    return orch
+
+
+def _asked(orch, n=0) -> tuple[str, str]:
+    """``(prompt, block)`` of the n-th ask."""
+    from capybase.composition_reopen import PREVIOUS_HEADING
+    prompt = orch.resolution_engine.asks[n]
+    return prompt, prompt[prompt.index(PREVIOUS_HEADING):
+                          prompt.index("Your resolved_text REPLACES")]
+
+
+def _row(tag: str, line: int, text: str, *, marked=False) -> str:
+    return f"{tag:>2} {line:>6}| {'>>> ' if marked else ''}{text}"
+
+
+def test_the_ask_shows_the_resolution_the_suite_rejected(tmp_path):
+    """The ask is still the unit's resolve prompt — sides, obligations,
+    file context, contract — and it ends with what the flow shipped for
+    the conflict. The suite's words stand beside that resolution, once."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    prompt, block = _asked(orch)
+    assert "    if not label:" in block and "    label = label.strip()" in block
+    assert "The flow resolved this conflict without a model" in block
+    assert "CURRENT_UPSTREAM_SIDE body" in prompt and "Side obligations" in prompt
+    assert "Surrounding file context" in prompt and "End with ONE ```json fenced" in prompt
+    # the block closes the data; the intro only says the ask carries it
+    assert prompt.index("Surrounding file context") < prompt.index(block[:40])
+    assert prompt.index(block[:40]) < prompt.index("Your resolved_text REPLACES")
+    assert prompt.index("That resolution is shown, with") < prompt.index(block[:40])
+    assert prompt.count(EVIDENCE[0]) == 1 and EVIDENCE[0] in block
+    assert "a_later_gates_line" not in prompt
+
+
+def test_each_line_is_tagged_with_the_side_that_holds_it(tmp_path):
+    """A resolution that is one side's lines reads as that at a glance."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _judged(tmp_path)
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert _row("C", 2, "    if not label:") in block
+    assert _row("C", 3, "        raise ValueError") in block
+    assert _row("R", 4, "    label = label.strip()") in block
+
+
+def test_a_line_neither_side_holds_is_tagged_as_such(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _judged(tmp_path, on_disk=_spliced(CUR + "    pass\n"))
+    ou = _accepted(_unit(), CUR + "    pass\n", "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert _row("-", 4, "    pass") in block
+
+
+def test_the_line_the_suite_named_is_marked(tmp_path):
+    """The suite names a line of this file and that line is one of the
+    resolution's: the ask marks it, numbers it as the merged file does, and
+    puts the suite's words beside it."""
+    from capybase.composition_reopen import MARK, try_reopen_composed
+    orch = _judged(tmp_path, evidence=(LINE,))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert _row("C", 3, "        raise ValueError", marked=True) in block
+    assert block.count(MARK) == 1
+    assert "at file line 3, inside this resolution" in block and LINE in block
+    assert "the marked line" in block
+
+
+def test_a_text_that_is_a_common_fragment_does_not_place_a_unit(tmp_path):
+    """Where the file is not a fresh composition, a unit is placed by the
+    one run of its lines in it. A line that is a fragment of many longer
+    lines is not chased through the file: the search is bounded, and the
+    unit stays unplaced rather than placed on a late guess."""
+    from capybase.composition_reopen import _RUN_HITS, placements
+    original = "x\n<<<<<<< A\nab\n=======\nc\n>>>>>>> B\ny\n"
+    unit = _unit(cur="ab\n", rep="c\n", span=(1, 5), original=original)
+    acc = [(unit, _accepted(unit, "ab\n", "deterministic_source_current_only").accepted)]
+    judged = "z ab z\n" * _RUN_HITS + "ab\n"
+    assert placements(original, acc, judged) == {}
+    assert placements(original, acc, "z ab z\n" * 3 + "ab\n") == {"lib.py:1:0": 4}
+
+
+def test_no_line_is_marked_when_the_file_is_not_the_one_the_suite_judged(tmp_path):
+    """A line number in the suite's words is true of the file it judged.
+    Without the seam's hash of that file — or when the file's bytes have
+    moved on — no line is marked and the ask says so."""
+    from capybase.composition_reopen import MARK, try_reopen_composed
+    for orch in (_FakeOrch(tmp_path, evidence=(LINE,)),
+                 _FakeOrch(tmp_path, evidence=(LINE,),
+                           on_disk=_spliced(UNION) + "x = 1\n")):
+        if (tmp_path / PATH).read_text().endswith("x = 1\n"):
+            orch._seam_entry_file_shas = {
+                PATH: hashlib.sha1(_spliced(UNION).encode()).hexdigest()}
+        ou = _accepted(_unit(), UNION, "combination_search")
+        try_reopen_composed(orch, _result(ou))
+        _, block = _asked(orch)
+        assert MARK not in block and "no line is marked" in block
+        assert _row("C", 1, "    if not label:") in block   # numbered from its first line
+        assert LINE in block
+
+
+def test_a_line_of_another_file_is_not_marked(tmp_path):
+    from capybase.composition_reopen import MARK, try_reopen_composed
+    other = "src/other.c:7:1: error: duplicate case value"
+    orch = _judged(tmp_path, evidence=(other,))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert MARK not in block and "The suite named no line of this file" in block
+    assert other in block and "any line of it" in block
+
+
+def test_a_failing_line_outside_the_resolution_is_shown_where_it_lies(tmp_path):
+    from capybase.composition_reopen import MARK, try_reopen_composed
+    orch = _judged(tmp_path, evidence=("lib.py:1:1: error: bad definition",))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert MARK not in block
+    assert ("at file line 1, outside this resolution — a line this merge "
+            "leaves as it is") in block
+    assert "error: bad definition" in block
+    assert "def make(label, raw):" in block      # the file's own line, shown
+
+
+def test_a_failing_line_inside_another_resolved_conflict_is_said_to_be(tmp_path):
+    """The line lies in the second block, so that unit is asked first; its
+    answer does not compile, and the first unit's ask then says where the
+    suite failed: not in this resolution."""
+    from capybase.composition_reopen import try_reopen_composed
+    first, second, on_disk = _two_units()
+    orch = _judged(tmp_path, on_disk=on_disk, verify=[False, True],
+                   evidence=("lib.py:6:1: error: in the second block",))
+    try_reopen_composed(orch, _result(
+        _accepted(first, UNION, "combination_search"),
+        _accepted(second, UNION, "combination_search")))
+    _, block = _asked(orch, 1)
+    assert ("at file line 6, outside this resolution — inside another "
+            "resolved conflict of this file") in block
+
+
+def test_the_suites_words_are_grouped_by_the_line_they_name(tmp_path):
+    """One line named eight times over is one entry: the merged file's line
+    keeps the room a cascade of instantiations would have taken."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _judged(tmp_path, evidence=tuple(
+        f"lib.py:3:1: error: instantiation {i}" for i in range(8)))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert "named 8 times" in block
+    assert "instantiation 0" in block and "instantiation 1" in block
+    assert "instantiation 2" not in block
+    assert block.count("error: instantiation") == 2
+
+
+def test_a_resolution_whose_lines_are_not_in_the_judged_file_is_numbered_from_its_own(tmp_path):
+    """A repair's text can differ from what the file holds line for line.
+    Nothing is marked; the resolution is still shown, from its first line."""
+    from capybase.composition_reopen import MARK, try_reopen_composed
+    orch = _judged(tmp_path, on_disk=_spliced(UNION), evidence=(LINE,))
+    ou = _accepted(_unit(), CUR + "    return raw\n", "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert MARK not in block and "numbered from its first line" in block
+    assert _row("C", 1, "    if not label:") in block
+    assert "at file line 3, outside this resolution" in block
+
+
+def test_a_suite_that_named_nothing_is_said_to_have_named_none(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _judged(tmp_path, evidence=())
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    _, block = _asked(orch)
+    assert "The suite named no test: it died before reporting one." in block
+
+
+def test_the_block_is_never_trimmed(tmp_path):
+    """The ask is accounted like the sides: a window too small for
+    everything trims the file context, never the rejected resolution."""
+    from capybase.composition_reopen import try_reopen_composed
+    from capybase.conflict_model import TokenBudget
+    eng = _engine({"resolved_text": MERGED})
+    eng.config.context_window = 1900
+    eng.token_budget = TokenBudget(total=1900, reserved_for_completion=200)
+    orch = _FakeOrch(tmp_path, engine=eng)
+    orch.context_builder = NS(build=lambda unit: ContextBundle(
+        primary_text="x = 1\n" * 400))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    prompt, block = _asked(orch)
+    assert "    if not label:" in block and "    label = label.strip()" in block
+    assert "Resolve the conflict again" in block and EVIDENCE[0] in block
+    assert prompt.count("x = 1") < 400
+
+
+#: a composition of sixty lines in a block of its own: each of its lines is
+#: one line of the file, a0..a29 then b0..b29
+_LONG_CUR = "".join(f"    a{i} = {i}\n" for i in range(30))
+_LONG_REP = "".join(f"    b{i} = {i}\n" for i in range(30))
+_LONG_ORIGINAL = ("def f():\n<<<<<<< A\n" + _LONG_CUR + "=======\n"
+                  + _LONG_REP + ">>>>>>> B\n    return 1\n")
+_LONG_LINE = "lib.py:41:5: error: no member"      # b9 = 9, the fortieth composed line
+
+
+def _long(window: int):
+    unit = _unit("lib.py:1:0", _LONG_CUR, _LONG_REP, span=(1, 63),
+                 original=_LONG_ORIGINAL)
+    on_disk = splice_all_resolutions(
+        _LONG_ORIGINAL, [((1, 63), _LONG_CUR + _LONG_REP)])
+    from capybase.conflict_model import TokenBudget
+    eng = _engine({"resolved_text": "    return 2\n"})
+    eng.config.context_window = window
+    eng.token_budget = TokenBudget(total=window, reserved_for_completion=200)
+    return unit, on_disk, eng
+
+
+def test_the_whole_resolution_is_shown_when_the_ask_fits(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    unit, on_disk, eng = _long(window=8192)
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, engine=eng,
+                     evidence=(_LONG_LINE,))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    try_reopen_composed(orch, _result(_accepted(unit, _LONG_CUR + _LONG_REP,
+                                                "combination_search")))
+    _, block = _asked(orch)
+    assert "    a0 = 0" in block and "    b29 = 29" in block
+    assert "lines not shown" not in block
+    assert _row("R", 41, "    b9 = 9", marked=True) in block
+
+
+def test_an_ask_too_long_for_the_window_shows_the_failing_lines_and_says_what_it_leaves(tmp_path):
+    """The model's window is the smaller thing here, not the design: the
+    resolution is shown whole when it fits and, when it does not, around the
+    line the suite named — with the count of what was left out."""
+    from capybase.composition_reopen import try_reopen_composed
+    unit, on_disk, eng = _long(window=2600)
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, engine=eng,
+                     evidence=(_LONG_LINE,))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    try_reopen_composed(orch, _result(_accepted(unit, _LONG_CUR + _LONG_REP,
+                                                "combination_search")))
+    _, block = _asked(orch)
+    assert _row("R", 41, "    b9 = 9", marked=True) in block
+    assert "(27 lines not shown)" in block and "(8 lines not shown)" in block
+    assert "    a0 = 0" not in block and "    b29 = 29" not in block
+
+
+def test_an_ask_that_fits_in_no_form_declines_over_the_window(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    unit, on_disk, eng = _long(window=2000)
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, engine=eng,
+                     evidence=(_LONG_LINE,))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    assert try_reopen_composed(orch, _result(_accepted(
+        unit, _LONG_CUR + _LONG_REP, "combination_search"))) is False
+    assert _declines(orch) == [("model", "prompt", "prompt_over_window")]
+
+
+def test_an_ask_is_fitted_to_the_guards_own_number(tmp_path):
+    """The engine's reserve can be the smaller holdback: sides large enough
+    leave less room than the reserve keeps. The fitter then makes room to
+    the guard's number, and a unit whose context could give way is asked
+    instead of declined over the window."""
+    from capybase.composition_reopen import try_reopen_composed
+    unit, on_disk, eng = _long(window=3400)
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, engine=eng)
+    orch.context_builder = NS(build=lambda u: ContextBundle(
+        primary_text="x = 1\n" * 400))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1((tmp_path / PATH).read_bytes()).hexdigest()}
+    try_reopen_composed(orch, _result(_accepted(unit, _LONG_CUR + _LONG_REP,
+                                                "combination_search")))
+    assert len(eng.asks) == 1 and "prompt_over_window" not in [
+        p["reason"] for p in _declines(orch)]
+    prompt = eng.asks[0]
+    assert "    b9 = 9" in prompt and 0 < prompt.count("x = 1") < 400
+
+
+def test_the_seam_hashes_each_merged_file_with_the_suites_words(tmp_path):
+    import inspect
+
+    from capybase.orchestrator import Orchestrator
+    src = inspect.getsource(Orchestrator._run_inner)
+    entry = src.index("self._seam_entry_error_lines = list(")
+    assert "self._seam_entry_file_shas = self._seam_file_shas(result)" in src[entry:entry + 600]
+    assert "self._seam_entry_file_shas = {}" in inspect.getsource(
+        Orchestrator._reset_step_state)
+    (tmp_path / "lib.py").write_bytes(b"x = 1\n")
+    stub = NS(git=NS(repo=str(tmp_path)),
+              _step_merged_paths=lambda result, **kw: ["lib.py", "absent.py"])
+    assert Orchestrator._seam_file_shas(stub, None) == {
+        "lib.py": hashlib.sha1(b"x = 1\n").hexdigest()}
 
 
 # ---------------------------------------------------------------------------

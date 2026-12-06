@@ -28,13 +28,21 @@ This rung stands last in the gate-failure ladder, before the honest
 escalation. It poses each such unit — those the suite's failing lines
 locate first, the rest in file order, at most ``MAX_POSED`` per step —
 to the model with the resolve prompt the unit would get on a fresh
-resolve (every annotation it carries) and the suite's own evidence: the
-failing lines as the gate read them when the composition first failed,
-captured once at the seam. The answer is coerced as any resolve answer
-is, spliced like any resolution, whole-file verified, and judged by the
-same build-and-suite gate. It lands only when the gate passes on it;
-every decline restores the pre-rung bytes and the unit's accepted
-candidate. Latched once per step.
+resolve (every annotation it carries) and, closing its data, the block
+that shows what the flow shipped for the conflict: the resolution's lines
+as the merged file holds them, the line the suite named marked, and the
+suite's own words beside it — the failing lines as the gate read them
+when the composition first failed, captured once at the seam. The ask is
+to resolve the conflict again: the previous resolution is material, not
+a text to patch, and the model may resolve differently. The answer is
+coerced as any resolve answer is, spliced like any resolution, whole-file
+verified, and judged by the same build-and-suite gate. It lands only when
+the gate passes on it; every decline restores the pre-rung bytes and the
+unit's accepted candidate. Latched once per step.
+
+A line is marked only in the file the suite judged. The seam hashes each
+merged file when it takes the suite's words; a file that still hashes to
+that is the one its line numbers were spoken about, and no other is read.
 
 Nothing here vets its own candidate: not whether the merge is right, not
 whether it keeps a side. The composition itself is refused as an answer
@@ -44,6 +52,7 @@ reopen's business); beyond that the gauntlet and the gate decide.
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,6 +70,33 @@ REOPENED = "composition_reopened"
 DECLINED = "composition_reopen_declined"
 ORDERED = "composition_reopen_ordered"
 WEAVE_PROVENANCE = "model_composition_reopen"
+
+#: The heading of the block that shows the resolution the suite rejected;
+#: the resolve prompt's intro names it by the same words
+PREVIOUS_HEADING = "PREVIOUS RESOLUTION OF THIS CONFLICT"
+#: what stands before a line the suite named
+MARK = ">>>"
+_AROUND_OUTSIDE = 3    # lines of the file shown around a failing line outside the resolution
+_OUTSIDE_SHOWN = 3      # such lines shown with their neighbours; the rest by number only
+_WORDS_PER_LINE = 2     # of the messages that name one line
+_MAX_WORDS = 8          # entries of the suite's words, however they are grouped
+_FULL_LINES = 30        # a resolution no longer than this is shown whole in either form
+_NEAR_MARK = 12         # lines kept on either side of a marked line in the bounded form
+_CONTEXT_CHARS = 240    # of a line shown as the file's context, never of the resolution's own
+
+_HEADER = (
+    f"{PREVIOUS_HEADING} — the suite failed on it.\n"
+    "The flow resolved this conflict without a model; the merged file built and "
+    "the\nproject's test suite then failed. Below is that resolution as the merged "
+    "file\nholds it, each line numbered as it is in the merged file. C or R: the "
+    "line is\nthe CURRENT's / the REPLAYED's, verbatim; -: neither's.\n")
+_NOT_AT_HAND = ("(The file the suite judged is not at hand: its line numbers are "
+                "not placed and no line is marked. The resolution's lines are "
+                "numbered from its first.)")
+_NOT_IN_FILE = ("(The resolution's lines could not be found in the file as the "
+                "suite judged it; they are numbered from its first line, and no "
+                "line of it is marked.)")
+_GAP = " " * 10
 
 #: The seats that compose lines of both sides without reading them. A unit
 #: whose accepted candidate carries one of these — and whose text is not a
@@ -194,6 +230,249 @@ def evidence_lines(orch) -> list[str]:
     return [str(x) for x in lines if x][:8]
 
 
+# ---------------------------------------------------------------------------
+# the block: the resolution the suite rejected, and where it failed
+# ---------------------------------------------------------------------------
+
+
+def judged_text(snapshot: "bytes | None", sha: "str | None") -> "str | None":
+    """The file as the suite judged it, when those bytes are still the
+    file's.
+
+    The seam hashed each merged file when it took the suite's words. A line
+    number in them is true of that file alone: a file that has moved on
+    since — or was never hashed — places no line and marks nothing."""
+    if snapshot is None or not sha:
+        return None
+    if hashlib.sha1(snapshot).hexdigest() != sha:
+        return None
+    return snapshot.decode("utf-8", "surrogateescape")
+
+
+def _lines(text: "str | None") -> list:
+    """The text's lines on the newline axis; a trailing newline is no line."""
+    out = (text or "").split("\n")
+    if out and out[-1] == "":
+        out.pop()
+    return out
+
+
+#: occurrences of a unit's lines examined in a file before the search for
+#: them stops and the unit is left unplaced
+_RUN_HITS = 2000
+
+
+def _run_at(text: str, lines: list) -> "int | None":
+    """The 1-based line of ``text`` at which ``lines`` stand as one
+    contiguous run of its lines, when they stand there exactly once; None
+    otherwise.
+
+    The search is bounded. A short text is a fragment of many longer lines
+    of a large file, and each occurrence is examined for being a line of
+    its own; past ``_RUN_HITS`` of them the search stops and the unit is
+    left unplaced — nothing is placed on a guess."""
+    if not text or not lines:
+        return None
+    needle = "\n".join(lines)
+    found: list = []
+    seen = 0
+    at = text.find(needle)
+    while at >= 0 and len(found) < 2:
+        seen += 1
+        if seen > _RUN_HITS:
+            return None
+        end = at + len(needle)
+        if ((at == 0 or text[at - 1] == "\n")
+                and (end == len(text) or text[end] == "\n")):
+            found.append(text.count("\n", 0, at) + 1)
+        at = text.find(needle, at + 1)
+    return found[0] if len(found) == 1 else None
+
+
+def placements(original: str, accepted: list, judged: "str | None") -> dict:
+    """``unit_id`` -> the 1-based line of the file the suite judged at
+    which the unit's text stands.
+
+    A fresh composition of the accepted texts that IS that file gives each
+    unit's range by construction. Any other file (a pass rewrote comments,
+    a transport rebuilt it) is searched for the one run of the unit's lines:
+    a unit whose lines stand there more than once, or not at all, is absent,
+    and nothing of it is placed."""
+    out: dict = {}
+    if judged is None:
+        return out
+    spans = [(u.marker_span, c.resolved_text) for u, c in accepted]
+    try:
+        composed, entries = splice_all_resolutions_with_ranges(original, spans)
+    except Exception:  # noqa: BLE001 — a buffer that cannot be spliced
+        composed, entries = None, []
+    if composed == judged:
+        for (u, _c), (_span, rng) in zip(accepted, entries):
+            if isinstance(rng, (tuple, list)) and len(rng) >= 2:
+                out[u.unit_id] = rng[0] + 1
+    else:
+        for u, c in accepted:
+            at = _run_at(judged, _lines(c.resolved_text))
+            if at is not None:
+                out[u.unit_id] = at
+    return out
+
+
+def _shown(count: int, marks: dict, bounded: bool) -> list:
+    """The indexes of the resolution's lines the block shows: all of them.
+    The bounded form, for a window that cannot hold the whole ask, keeps a
+    resolution no longer than ``_FULL_LINES`` whole and a longer one around
+    its marked lines (from its first line when none is marked)."""
+    if not bounded or count <= _FULL_LINES:
+        return list(range(count))
+    if not marks:
+        return list(range(_FULL_LINES))
+    keep: set = set()
+    for i in marks:
+        keep.update(range(max(0, i - _NEAR_MARK), min(count, i + _NEAR_MARK + 1)))
+    return sorted(keep)
+
+
+def _flat(message: str) -> str:
+    return str(message).replace("\n", " ")[:_CONTEXT_CHARS]
+
+
+def _count(n: int) -> str:
+    return "named once" if n == 1 else f"named {n} times"
+
+
+def _around(file_lines: list, n: int) -> list:
+    """The file's lines around its line ``n``, the line itself pointed out."""
+    out = []
+    for k in range(max(1, n - _AROUND_OUTSIDE), min(len(file_lines), n + _AROUND_OUTSIDE) + 1):
+        text = file_lines[k - 1]
+        cut = text[:_CONTEXT_CHARS] + ("…" if len(text) > _CONTEXT_CHARS else "")
+        out.append(f"          {k:>6}| {'>> ' if k == n else '   '}{cut}")
+    return out
+
+
+def _where_it_lies(starts: dict, accepted: list, n: int, unit) -> str:
+    """What the file's line ``n`` is, when it is not the posed unit's: a
+    resolved conflict's line when one placed there holds it; otherwise a
+    line the merge leaves as it is — said plainly only when every unit of
+    the file was placed."""
+    for other, cand in accepted:
+        if other.unit_id == unit.unit_id:
+            continue
+        at = starts.get(other.unit_id)
+        if at is not None and at <= n < at + len(_lines(cand.resolved_text)):
+            return "inside another resolved conflict of this file"
+    if all(u.unit_id in starts for u, _c in accepted):
+        return "a line this merge leaves as it is"
+    return "outside every resolved conflict of this file that could be placed in it"
+
+
+def _framing(marked: bool) -> str:
+    lead = ("Resolve the conflict again from the two sides above. The previous\n"
+            "resolution is material to judge, not a text to patch, and it is not\n"
+            "itself an answer: the suite has already failed on it. The cause may be\n")
+    return lead + (
+        "the marked line, another line of it, or the way the conflict was\n"
+        "resolved as a whole, and a different resolution may never cause the\n"
+        "failure. Keep of it what the sides support and resolve the rest your\n"
+        "own way: a side's intent can be carried by other lines than the\n"
+        "ones that side wrote.\n" if marked else
+        "any line of it, or the way the conflict was resolved as a whole,\n"
+        "and a different resolution may never cause the failure. Keep of it\n"
+        "what the sides support and resolve the rest your own way: a side's\n"
+        "intent can be carried by other lines than the ones that side wrote.\n")
+
+
+def previous_resolution_block(unit, cand, *, start=None, judged=None,
+                              evidence=(), accepted=(), starts=None,
+                              bounded=False) -> str:
+    """What the flow shipped for this conflict and what the suite said of it.
+
+    The resolution's lines, numbered as the merged file holds them when
+    ``start`` (its first line in the file the suite judged, see
+    :func:`placements`) is known and from its own first line otherwise, each
+    tagged with the side whose line it is; the line the suite named, marked,
+    when ``judged`` places it inside the resolution; the suite's words, one
+    entry per line they name, and a line they name outside the resolution
+    shown where it lies. Last, the ask: to resolve the conflict again, with
+    the previous resolution as material and not as a text to patch.
+
+    ``bounded`` is the form for a model whose window cannot hold the whole
+    ask (:func:`_shown`). Nothing here decides whether a line is at fault:
+    a mark says that the suite's words named it."""
+    from capybase.resolution_engine import own_file_line
+    path = getattr(unit, "path", None)
+    lines = _lines(getattr(cand, "resolved_text", "") or "")
+    words = [str(x) for x in (evidence or ()) if str(x).strip()]
+    named: dict = {}      # a line of this file -> the words naming it
+    rest: list = []
+    for raw in words:
+        n = own_file_line(raw, path) if judged is not None else None
+        if n is None:
+            rest.append(raw)
+        else:
+            named.setdefault(n, []).append(raw)
+    marks: dict = {}      # index of a line of the resolution -> the words naming it
+    outside: dict = {}    # a line of the file, outside the resolution -> the words
+    for n, msgs in named.items():
+        if start is not None and start <= n < start + len(lines):
+            marks[n - start] = msgs
+        else:
+            outside[n] = msgs
+
+    out = [_HEADER, ""]
+    if start is None:
+        out.append(_NOT_AT_HAND if judged is None else _NOT_IN_FILE)
+    cur = set(_lines(side_text(unit, "current")))
+    rep = set(_lines(side_text(unit, "replayed")))
+    shown = _shown(len(lines), marks, bounded)
+    if shown and shown[0] > 0:
+        out.append(f"{_GAP}… ({shown[0]} lines not shown) …")
+    last = None
+    for i in shown:
+        if last is not None and i != last + 1:
+            out.append(f"{_GAP}… ({i - last - 1} lines not shown) …")
+        tag = ("C" if lines[i] in cur else "") + ("R" if lines[i] in rep else "") or "-"
+        num = start + i if start is not None else i + 1
+        out.append(f"{tag:>2} {num:>6}| {MARK} {lines[i]}" if i in marks
+                   else f"{tag:>2} {num:>6}| {lines[i]}")
+        last = i
+    if shown and shown[-1] < len(lines) - 1:
+        out.append(f"{_GAP}… ({len(lines) - 1 - shown[-1]} lines not shown) …")
+    if not lines:
+        out.append("(the resolution is empty)")
+
+    out.append("")
+    if not words:
+        out.append("The suite named no test: it died before reporting one.")
+    else:
+        out.append("The suite's words:" if named
+                   else "The suite named no line of this file. Its words:")
+        entries = []
+        for n, msgs in outside.items():
+            entries.append((n, f"at file line {n}, outside this resolution — "
+                               f"{_where_it_lies(starts or {}, list(accepted), n, unit)} "
+                               f"({_count(len(msgs))}):", msgs, n))
+        for i, msgs in marks.items():
+            entries.append((start + i, f"at file line {start + i}, inside this "
+                                       f"resolution ({_count(len(msgs))}):", msgs, None))
+        entries.sort(key=lambda e: e[0])
+        entries += [(None, raw, [], None) for raw in rest]
+        file_lines = _lines(judged)
+        with_context = 0
+        for _n, head, msgs, ctx in entries[:_MAX_WORDS]:
+            out.append(f"  - {head}")
+            for m in list(dict.fromkeys(msgs))[:_WORDS_PER_LINE]:
+                out.append(f"      {_flat(m)}")
+            if ctx is not None and file_lines and with_context < _OUTSIDE_SHOWN:
+                out.extend(_around(file_lines, ctx))
+                with_context += 1
+
+    out.append("")
+    out.append(_framing(bool(marks)))
+    return "\n".join(out) + "\n\n"
+
+
 def try_reopen_composed(orch, result) -> bool:
     """The run loop's rung. True only when the same gate passed on the
     model's merge; the composition then no longer stands."""
@@ -324,19 +603,52 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
     window = int(getattr(cfg, "context_window", 0) or 0) or 8192
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
     budget = getattr(engine, "token_budget", None)
+    judged = judged_text(
+        snapshot, (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path))
+    try:
+        starts = placements(original, accepted, judged)
+    except Exception:  # noqa: BLE001 — nothing placed is nothing marked
+        starts = {}
+
+    def _ask(unit, cand, budget, bounded: bool) -> str:
+        context = orch.context_builder.build(unit)
+        return build_resolve_prompt(
+            unit, context, budget=budget, previous=previous_resolution_block(
+                unit, cand, start=starts.get(unit.unit_id), judged=judged,
+                evidence=evidence, accepted=accepted, starts=starts,
+                bounded=bounded))
 
     for ou, unit, cand in posed:
+        out_tok = max(256, estimate_tokens(side_text(unit, "current"))
+                      + estimate_tokens(side_text(unit, "replayed")))
+        # The fitter makes room to its own number (the window less the
+        # engine's reserve) and the guard below reads another (the window
+        # less the reply). When the reply is the larger holdback, the ask is
+        # fitted to the guard's number too: a unit whose context could give
+        # way is then asked, not declined for want of that room.
+        ask_budget = budget
+        if budget is not None and budget.enabled:
+            ask_budget = budget.model_copy(update={"reserved_for_completion": max(
+                budget.reserved_for_completion, 256 + out_tok)})
         try:
-            context = orch.context_builder.build(unit)
-            prompt = build_resolve_prompt(
-                unit, context, budget=budget, evidence=evidence)
+            prompt = _ask(unit, cand, ask_budget, bounded=False)
         except Exception as exc:  # noqa: BLE001 — the prompt is this rung's
             _decline("model", "prompt",
                      f"prompt_failed: {type(exc).__name__}: {exc}"[:120], unit)
             continue
         prompt_tok = estimate_tokens(prompt)
-        out_tok = max(256, estimate_tokens(side_text(unit, "current"))
-                      + estimate_tokens(side_text(unit, "replayed")))
+        if prompt_tok + out_tok > window - 256:
+            # The whole ask does not fit this model's window: the resolution
+            # around the lines the suite named, the count of what was left
+            # out stated. The window is the smaller thing here, not the ask.
+            try:
+                shorter = _ask(unit, cand, ask_budget, bounded=True)
+            except Exception as exc:  # noqa: BLE001 — as above
+                _decline("model", "prompt",
+                         f"prompt_failed: {type(exc).__name__}: {exc}"[:120], unit)
+                continue
+            if shorter != prompt:
+                prompt, prompt_tok = shorter, estimate_tokens(shorter)
         if prompt_tok + out_tok > window - 256:
             _decline("model", "prompt", "prompt_over_window", unit,
                      prompt_tokens=prompt_tok, output_tokens=out_tok,
