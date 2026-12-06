@@ -1110,6 +1110,33 @@ def test_an_ask_is_fitted_to_the_guards_own_number(tmp_path):
     assert "    b9 = 9" in prompt and 0 < prompt.count("x = 1") < 400
 
 
+def test_a_declined_pose_does_not_leave_its_verdict_standing(tmp_path):
+    """A mirror's gate and a model's say their piece on files the rung then
+    puts back. The verdict on the tree the rung entered on goes back with
+    them, or the reason of an escalation reads a verdict about a tree that
+    is gone."""
+    from capybase.composition_reopen import try_reopen_composed
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+
+    unit = _unit(base="")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     on_disk=_spliced(UNION),
+                     engine=_engine({"resolved_text": MERGED + "    pass\n"}))
+    gate_said(orch, "test failed: the seam gate's words")
+    entry = gate_stash(orch)
+
+    def _micro_re_gate(result):
+        gate_said(orch, "lib.py:9:9: error: a declined candidate's")
+        orch._last_tests_compiler_indictment = False
+        orch.records.append(("gate", (), ""))
+        return False
+    orch._micro_re_gate = _micro_re_gate
+    assert try_reopen_composed(orch, _result(_accepted(unit, UNION, "combination_search"))) is False
+    assert (tmp_path / PATH).read_text() == _spliced(UNION)
+    assert gate_stash(orch) == entry
+
+
 def test_the_seam_hashes_each_merged_file_with_the_suites_words(tmp_path):
     import inspect
 

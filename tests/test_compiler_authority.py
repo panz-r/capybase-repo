@@ -468,6 +468,27 @@ def test_rr3_stall_path_multi_channel_conflict_path_declines(tmp_path):
     assert orch._stall_attributed_path(_result(())) is None
 
 
+def test_rr3_stall_path_arms_on_the_seams_own_diagnostics(tmp_path):
+    """A declined reopen leaves its own attributed errors on the live
+    stashes. The fork's path attribution reads the seam's capture, as its
+    probes do: the live list describes a tree that is gone."""
+    orch = _union_stub(tmp_path, conflict_paths=("src/vdbe.c", "src/other.c"))
+    orch._seam_entry_diagnostics = [_ERA_ERR]
+    orch._last_gate_new_diagnostics = None
+    orch._last_attributed_merge_errors = ["src/other.c:9:9: error: a declined one's"]
+    assert orch._stall_attributed_path(_result(())) == "src/vdbe.c"
+
+
+def test_rr3_stall_path_falls_to_the_live_errors_without_a_seam_capture(tmp_path):
+    """No capture of the seam (a run that never made one, or one that
+    captured nothing): the live errors stand in, as before."""
+    orch = _union_stub(tmp_path, conflict_paths=("src/vdbe.c", "src/other.c"))
+    orch._seam_entry_diagnostics = []
+    orch._last_gate_new_diagnostics = None
+    orch._last_attributed_merge_errors = [_ERA_ERR]
+    assert orch._stall_attributed_path(_result(())) == "src/vdbe.c"
+
+
 def test_rr3_every_merged_paths_consumer_reads_the_union():
     """WIRING (the F-01/F-24 getsource precedent): the stall path,
     the frame fork, micro-CEGIS, the attribution, and the waiver all

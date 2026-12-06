@@ -92,6 +92,7 @@ from capybase.test_execution import TestExecutionMixin as _TestExecutionMixin
 from capybase.test_execution import (  # noqa: F401 — compat surface
     _classify_build_error_lines, _is_compile_flavored_failure,
     _repo_has_cargo, _has_python_project)
+from capybase.test_execution import gate_restore, gate_stash
 from capybase.reporting import ReportingMixin as _ReportingMixin
 from capybase.interactive import InteractiveMixin as _InteractiveMixin
 from capybase.interactive import (  # noqa: F401 — compat surface
@@ -10859,6 +10860,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # same reason: a probe's re-gate overwrites the last one.
                 self._seam_entry_reason = getattr(
                     self, "_last_gate_reason", None)
+                # ...and whether this gate indicted, for the same reason: a
+                # rung's declined re-gate can clear the live flag, and the
+                # reason of an escalation is composed after every rung has
+                # run.
+                self._seam_entry_indicted = bool(
+                    getattr(self, "_last_tests_compiler_indictment", False))
                 # ...and the failing stage's own lines with it, for the same
                 # reason: a re-pose of a rejected composition must show the
                 # suite's words about that composition, not a probe's.
@@ -10904,7 +10911,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     # repair could not fix a stale caller (e.g. failure
                     # points at a test file), and a unit or whole-file
                     # takeover is one side verbatim: the other side,
-                    # then one model weave with the failing tests named;
+                    # then one model weave with the suite's words named;
                     # the same gate judges (side_take_reopen.py).
                     test_ok = True
                 elif self._try_context_fault_round(result):
@@ -10931,8 +10938,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     result.escalated = True
                     if self.config.tests.required:
                         result.reason = "pre-continue tests failed"
-                    elif getattr(self,
-                                 "_last_tests_compiler_indictment", False):
+                    elif getattr(self, "_seam_entry_indicted", False):
                         # the suite stage names itself (test_execution)
                         result.reason = getattr(
                             self, "_seam_entry_reason", None) or (
@@ -16200,8 +16206,15 @@ attach_brief_advisory(prompt, _brief, _budget)
                 # (the specimen) attribute to no merged path at all
                 return merged_paths[0]
             from capybase.verification import _parse_cc_error_location
-            errors = (list(getattr(self, "_last_gate_new_diagnostics",
-                                   None) or [])
+            # the seam's diagnostics first, as the fork's own probes read
+            # them: the live lists are the seam's only while every rung
+            # before the fork puts its verdict back with its bytes, and a
+            # declined reopen's attributed errors described a tree that is
+            # gone
+            errors = (list(getattr(self, "_seam_entry_diagnostics", None)
+                           or [])
+                      or list(getattr(self, "_last_gate_new_diagnostics",
+                                      None) or [])
                       or list(getattr(self, "_last_attributed_merge_errors",
                                       []) or []))
             paths = set()
@@ -16530,6 +16543,12 @@ attach_brief_advisory(prompt, _brief, _budget)
             return _decline("no_applicable_edits",
                             warnings=(warnings or [])[:3])
         ok = False
+        # What the gate said about the pre-round tree. The round's re-gate
+        # judges the repaired buffer; when that fails, the buffer goes back
+        # and the verdict goes back with it: what stands after the round
+        # must describe the tree that is here, not the repaired one that
+        # left.
+        _gate_stash_entry = gate_stash(self)
         try:
             self._write_worktree_only(path, new_text, accepted=None)
             if getattr(self, "_micro_patched_paths", None) is None:
@@ -16572,6 +16591,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 if (getattr(self, "_micro_patched_paths", None)
                         and path in self._micro_patched_paths):
                     self._micro_patched_paths.remove(path)
+                gate_restore(self, _gate_stash_entry)
         if not ok:
             return _decline("regate_failed")
         self.journal.emit(
@@ -16707,15 +16727,10 @@ attach_brief_advisory(prompt, _brief, _budget)
         # (sqlite-history-0034: a build error attributed to a merged file
         # escalated as "UNATTRIBUTED errors" after both frames had probed
         # clean and the seat declined).
-        _gate_stash_entry = {k: getattr(self, k, None) for k in (
-            "_last_gate_error_lines", "_last_gate_reason",
-            "_last_attributed_merge_errors", "_last_causal_delta",
-            "_last_test_verdict", "_last_tests_compiler_indictment",
-            "_last_gate_cmd")}
+        _gate_stash_entry = gate_stash(self)
 
         def _restore_gate() -> None:
-            for _k, _v in _gate_stash_entry.items():
-                setattr(self, _k, _v)
+            gate_restore(self, _gate_stash_entry)
 
         # T1: the feasibility probes — both sides, both restored; the
         # pair is journaled at EVERY armed stall (the split census).
@@ -17022,7 +17037,7 @@ attach_brief_advisory(prompt, _brief, _budget)
     def _try_reopen_side_taken(self, result) -> bool:
         """The suite failed on a build that passed and a unit's accepted
         text is one side verbatim: offer the other side, then one model
-        weave with the failing tests named; the same gate judges. True
+        weave with the suite's words named; the same gate judges. True
         only when it passed (side_take_reopen.py carries the rung)."""
         from capybase.side_take_reopen import try_reopen_side_taken
         return try_reopen_side_taken(self, result)
@@ -17074,6 +17089,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                 ).decode("utf-8", "surrogateescape")
             except OSError:
                 _entry_snapshots[_p] = None   # absent at entry (a delete)
+        # What the gate said about that tree. Each stage's re-gate judges the
+        # stage's own edit and rewrites the verdict; the rollback that
+        # follows a failed one puts the tree back, and the verdict goes back
+        # with it. The causal ladder entered next reads the delta and the
+        # command of the gate that stalled: an inconclusive re-gate used to
+        # erase the delta there and silence the ladder for a step whose seam
+        # gate had roots.
+        _gate_stash_entry = gate_stash(self)
 
         def _rollback_unshipped() -> None:
             for _p, _text in _entry_snapshots.items():
@@ -17093,6 +17116,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 except OSError:
                     pass
             self._micro_patched_paths = []
+            gate_restore(self, _gate_stash_entry)
             self.journal.emit(
                 "micro_cegis_stage_rollback",
                 {"paths": list(_entry_snapshots)},
@@ -31096,11 +31120,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # stashes go back with it: restored alone, they still described
         # the undone round, and the seat entered next — the side-take
         # reopen — showed the model a failure from a tree that was gone.
-        _gate_stash_entry = {k: getattr(self, k, None) for k in (
-            "_last_gate_error_lines", "_last_gate_reason",
-            "_last_attributed_merge_errors", "_last_causal_delta",
-            "_last_test_verdict", "_last_tests_compiler_indictment",
-            "_last_gate_cmd")}
+        _gate_stash_entry = gate_stash(self)
         _causal_applied_files: set[str] = set()
         # R50-IC1: the unowned files that already used their ONE chance
         _causal_unowned_tried: set[str] = set()
@@ -31117,8 +31137,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 _initial_snapshot,
                 sorted(set(_initial_paths) | _causal_applied_files))
             self._last_causal_snapshot = None
-            for _k, _v in _gate_stash_entry.items():
-                setattr(self, _k, _v)
+            gate_restore(self, _gate_stash_entry)
         try:
             # P67: the range runs one BEYOND the default cap — the
             # third round executes only when post_repair_verdict
@@ -32648,10 +32667,12 @@ attach_brief_advisory(prompt, _brief, _window)
 
         - ``_step_plan_rescues`` and ``_step_residual_clusters``: the
           plan rescue's per-step findings.
-        - ``_seam_entry_diagnostics``, ``_seam_entry_error_lines`` and
-          ``_seam_entry_file_shas``: the seam-entry captures — the gate's
-          diagnostics, its words, and the bytes of each merged file its line
-          numbers were spoken about. A stale capture from an earlier step
+        - ``_seam_entry_diagnostics``, ``_seam_entry_error_lines``,
+          ``_seam_entry_file_shas``, ``_seam_entry_reason`` and
+          ``_seam_entry_indicted``: the seam-entry captures — the gate's
+          diagnostics, its words, the bytes of each merged file its line
+          numbers were spoken about, the failing stage's own reason, and
+          whether that gate indicted. A stale capture from an earlier step
           must never ride into this step's repair rounds; the per-file
           seeding in _resolve_step overwrites per file, and this reset
           bounds the cross-STEP leak for steps whose seam never re-arms.
@@ -32672,6 +32693,8 @@ attach_brief_advisory(prompt, _brief, _window)
         self._seam_entry_diagnostics = []
         self._seam_entry_error_lines = []
         self._seam_entry_file_shas = {}
+        self._seam_entry_reason = None
+        self._seam_entry_indicted = False
         self._step_conflict_paths = []
 
     def _capture_both_sides_for_step(self):

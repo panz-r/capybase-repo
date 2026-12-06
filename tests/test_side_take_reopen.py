@@ -5,8 +5,9 @@ current's text, the build passed, the suite failed on the one test that
 checks the change the take dropped, and the repair ladder had no unit to
 reopen — its cluster was the failing test's file. The rung derives two
 candidates from the step's own side-taken units (the other side; one model
-weave with the failing tests named) and lets the same gate judge; every
-decline restores the pre-rung bytes and the units' accepted candidates.
+weave with the suite's words named) and lets the same gate judge; every
+decline restores the pre-rung bytes, the units' accepted candidates and
+the gate's verdict on them.
 """
 from __future__ import annotations
 
@@ -314,6 +315,61 @@ def test_a_failed_weave_restores_the_bytes_and_the_take(tmp_path):
                for e in _events(orch, DECLINED)]
     assert reasons == [("other_side", "verify", "build failed"),
                        ("model_weave", "gate", "the gate still fails")]
+
+
+def test_a_declined_reopen_does_not_leave_its_verdict_standing(tmp_path):
+    """The flip's re-gate and the weave's say their piece on files the rung
+    then puts back. The verdict on the tree the rung entered on goes back
+    with them, or the stall fork's path attribution and the reason of an
+    escalation read a verdict about a tree that is gone."""
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+
+    u = _unit()
+    before = _spliced(CUR)
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    # both candidates pass the gauntlet and fail the gate
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     engine=engine)
+    gate_said(orch, "test failed: a_value")
+    entry = gate_stash(orch)
+
+    def _micro_re_gate(result):
+        gate_said(orch, "lib.py:9:9: error: a declined candidate's")
+        orch._last_tests_compiler_indictment = False
+        orch.records.append(("gate", (), ""))
+        return False
+    orch._micro_re_gate = _micro_re_gate
+    assert try_reopen_side_taken(orch, _result(_take(u, CUR, "current"))) is False
+    assert (tmp_path / PATH).read_text() == before
+    assert gate_stash(orch) == entry
+
+
+def test_the_weave_is_shown_the_seams_own_words_not_a_later_gates(tmp_path):
+    """What the weave is shown of the failure is the seam's: what the suite
+    said about the take. A later gate's lines (a probe's, a declined
+    candidate's) describe a tree that is gone."""
+    u = _unit()
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    # the flip passes the gauntlet and fails the gate: the weave is asked
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     engine=engine, failing=("test failed: the take's own failure",))
+    orch._seam_entry_error_lines = ["test failed: the seam's own words"]
+    orch._last_gate_error_lines = ["test failed: a later gate's words"]
+    try_reopen_side_taken(orch, _result(_take(u, CUR, "current")))
+    ask = engine.asks[0][0]
+    assert "the seam's own words" in ask and "a later gate's words" not in ask
+
+
+def test_the_weave_prompt_does_not_call_the_suites_words_tests():
+    """The suite's failure can itself be a compile failure (the build gate
+    may be vacuous and the suite builds the tests first): the lines are
+    then a compiler's, and the prompt called them the failing tests."""
+    prompt = weave_prompt(PATH, "python", [(_unit(), "current")], [None],
+                          ["src/other.c:12:3: error: duplicate case value"])
+    assert "src/other.c:12:3: error: duplicate case value" in prompt
+    assert "failing tests" not in prompt
+    assert "the build passed" in prompt and "test suite failed" in prompt
 
 
 def test_a_decline_removes_the_candidate_when_the_file_was_absent(tmp_path):

@@ -48,6 +48,35 @@ class _SuiteRun:
                 "tail": self.tail}
 
 
+# The gate's verdict is these seven loose attributes. Every gate resets
+# them as it starts and writes them as it ends, so a gate that judges a
+# candidate tree replaces the verdict on the shipped tree with its own. A
+# rung that re-gates a candidate and then puts the candidate's bytes back
+# puts the verdict back with them: taken as one thing, put back as one.
+GATE_STASH_KEYS = (
+    "_last_gate_error_lines", "_last_gate_reason",
+    "_last_attributed_merge_errors", "_last_causal_delta",
+    "_last_test_verdict", "_last_tests_compiler_indictment",
+    "_last_gate_cmd")
+
+
+def gate_stash(orch) -> dict:
+    """The verdict as it stands, one value per key of ``GATE_STASH_KEYS``.
+    An attribute the orchestrator does not carry yet is stashed as None
+    and put back as None; every reader of the family reads either the
+    same. The values are kept by identity: a round that undoes its gate
+    hands back the very delta and command it entered on."""
+    return {k: getattr(orch, k, None) for k in GATE_STASH_KEYS}
+
+
+def gate_restore(orch, stash) -> None:
+    """Put a verdict back whole. The lists are the gate's own objects and
+    no writer of the family edits one in place — each gate assigns new
+    ones — so the stashed ones are exactly what stood."""
+    for k, v in (stash or {}).items():
+        setattr(orch, k, v)
+
+
 def _suite_text(stream) -> str:
     return (stream or b"").decode("utf-8", "replace") if isinstance(
         stream, bytes) else (stream or "")

@@ -293,6 +293,58 @@ def test_decline_restores_the_entry_tree_and_resets_the_list(tmp_path):
     assert names.count("micro_cegis_stage_rollback") == 1  # at decline
 
 
+def test_a_declined_re_gate_does_not_leave_its_verdict_standing(tmp_path):
+    """The seam gate said one thing; the duplicate stage's edit lands, its
+    re-gate says another, and the stage rolls back. The tree goes back, and
+    so does the verdict on it: the causal ladder that runs next reads the
+    delta and the command of the gate that stalled. An inconclusive re-gate
+    used to erase the delta there and silence the ladder for a step whose
+    seam gate had roots."""
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+
+    orch, result, repo, dup_buf = _rollback_orch(tmp_path, gate_results=[])
+    gate_said(orch, _DUP_ERR)
+    seam_delta = SimpleNamespace(root_new_diagnostics=["the seam's own root"])
+    orch._last_causal_delta = seam_delta
+    orch._last_gate_cmd = "make"                 # the gate that stalled
+    entry = gate_stash(orch)
+
+    def _run_tests(label, result, **kw):
+        gate_said(orch, _MISSING_ERR)         # the re-gate's own words…
+        orch._last_causal_delta = None        # …and no delta of its own
+        return False
+    orch._run_tests = _run_tests
+    orch._last_attributed_merge_errors = [_DUP_ERR]
+    assert orch._try_micro_cegis(result) is False
+    assert (repo / "src/dup.cc").read_text(encoding="utf-8") == dup_buf
+    assert gate_stash(orch) == entry
+    # by identity, as the causal ladder's own restore hands them back
+    assert orch._last_causal_delta is seam_delta
+    assert orch._last_gate_cmd == "make"
+
+
+def test_a_shipped_repair_keeps_its_own_gates_verdict(tmp_path):
+    """The stage's re-gate passes and the tree ships: the verdict that
+    stands is that gate's, and nothing is put back over it."""
+    from tests.gate_verdict import gate_said
+
+    orch, result, repo, _dup_buf = _rollback_orch(tmp_path, gate_results=[])
+    gate_said(orch, _DUP_ERR)
+
+    def _run_tests(label, result, **kw):
+        orch._last_gate_reason = None
+        orch._last_tests_compiler_indictment = False
+        orch._last_gate_error_lines = []
+        orch._last_causal_delta = "the passing gate's"
+        return True
+    orch._run_tests = _run_tests
+    orch._last_attributed_merge_errors = [_DUP_ERR]
+    assert orch._try_micro_cegis(result) is True
+    assert orch._last_causal_delta == "the passing gate's"
+    assert orch._last_tests_compiler_indictment is False
+
+
 def test_stages_are_isolated_on_the_pristine_buffer(tmp_path):
     """RR-F-04 leg 1: stage 1's failed edit must not ride into stage
     1b's ship — the rollback hands the symbol-inject stage the ENTRY

@@ -42,8 +42,9 @@ to resolve the conflict again: the previous resolution is material, not
 a text to patch, and the model may resolve differently. The answer is
 coerced as any resolve answer is, spliced like any resolution, whole-file
 verified, and judged by the same build-and-suite gate. It lands only when
-the gate passes on it; every decline restores the pre-rung bytes and the
-unit's accepted candidate. Latched once per step.
+the gate passes on it; every decline restores the pre-rung bytes, the
+unit's accepted candidate and the gate's verdict on that tree. Latched once
+per step.
 
 Before any model is asked, the mirror of a union of two additions goes
 through the same gate. sqlite-history-0060's combination search shipped the
@@ -78,6 +79,7 @@ from capybase.adapters.parsers import (
 from capybase.cross_unit import _SEED_PROXIMITY_TOLERANCE
 from capybase.conflict_model import estimate_tokens
 from capybase.side_take_reopen import file_spans, side_text, taken_side
+from capybase.test_execution import gate_restore, gate_stash
 
 SUITE_FAILED = "suite gate failed"
 MECHANISM = "composition_reopen"
@@ -642,12 +644,18 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
     except OSError as exc:
         _decline(None, "snapshot", f"{type(exc).__name__}: {exc}"[:160])
         return False
+    # What the gate said about those bytes goes back with them: a candidate
+    # the gate judged and the rung then declined leaves the tree it judged
+    # gone, and the verdict that stands after the rung must describe the
+    # tree that is here.
+    _gate_stash_entry = gate_stash(orch)
 
     def _restore():
         if snapshot is not None:
             target.write_bytes(snapshot)
         else:
             target.unlink(missing_ok=True)
+        gate_restore(orch, _gate_stash_entry)
 
     pristine = None
     sides: dict = {}
@@ -845,11 +853,13 @@ def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
 
     ``seat`` names the candidate being landed — the model's ask (the
     default) or the mirror — with the provenance and the words its record
-    carries. ``_restore`` puts the file's pre-rung bytes back. A landing
-    step or the gate itself can raise after the file was written and the
-    outcome re-pointed; nothing then judged the candidate, so both go back
-    before the error surfaces, and the rung's belt journals it as a
-    decline."""
+    carries. ``_restore`` puts the file's pre-rung bytes and the gate's
+    verdict on them back. A landing step or the gate itself can raise after
+    the file was written and the outcome re-pointed; nothing then judged the
+    candidate, so all three go back before the error surfaces, and the
+    rung's belt journals it as a decline. On a failed gate the caller
+    restores: the previous resolution stands again on the tree the seam
+    judged."""
     seat = seat or _MODEL_SEAT
     validated = getattr(val, "resolved_text", None)
     write_buf = validated if isinstance(validated, str) and validated else buffer

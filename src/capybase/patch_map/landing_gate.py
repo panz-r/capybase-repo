@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from capybase.test_execution import gate_restore, gate_stash
 from capybase.unit_outcomes import StepResult
 
 
@@ -66,12 +67,11 @@ def transport_landing_gate(orch, snap, written_paths) -> tuple[str, str]:
     synth = StepResult(step_index=orch.step)
     # the gate's CANDIDATE_REGRESSION arm stashes a whole _last_*
     # family for the repair loop; the synthetic run must not leak
-    # any of it into the next between-steps decision
-    _stash_keys = (
-        "_last_causal_delta", "_last_tests_compiler_indictment",
-        "_last_attributed_merge_errors", "_last_gate_cmd",
-        "_last_test_verdict")
-    _stash = {k: getattr(orch, k, None) for k in _stash_keys}
+    # any of it into the next between-steps decision. The verdict is
+    # taken and put back whole (gate_stash): the five keys this list
+    # named predate the gate's error lines and its reason, and a
+    # landing left those two describing its own synthetic gate.
+    _stash = gate_stash(orch)
     try:
         ok = orch._run_tests("pre_continue", synth)
         # judged-regression capture, INSIDE the try (the finally
@@ -85,8 +85,7 @@ def transport_landing_gate(orch, snap, written_paths) -> tuple[str, str]:
         _fresh_indict = getattr(
             orch, "_last_tests_compiler_indictment", False)
     finally:
-        for k, v in _stash.items():
-            setattr(orch, k, v)
+        gate_restore(orch, _stash)
     if ok:
         return "pass", ""
     if not (_fresh_delta is not None and _fresh_indict):

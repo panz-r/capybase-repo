@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
@@ -624,7 +625,41 @@ def test_the_run_loop_names_the_stage_in_its_escalation_reason():
     src = inspect.getsource(Orchestrator._run_inner)
     entry = src.index("self._seam_entry_diagnostics = (")
     assert "self._seam_entry_reason = getattr(" in src[entry:entry + 600]
-    i = src.index('"_last_tests_compiler_indictment", False):')
-    tail = src[i:i + 900]
-    assert '"_seam_entry_reason", None) or (' in tail
-    assert "compiler authority: pre-continue build failed" in tail
+    # the indictment is captured beside the reason: a rung's declined
+    # re-gate rewrites the live flag, and the reason is composed after
+    # every rung has run
+    i = src.index("self._seam_entry_reason = getattr(")
+    assert "self._seam_entry_indicted = bool(" in src[i:i + 400]
+    # the advisory arm reads that capture, never the live flag
+    i = src.index('"pre-continue tests failed"')
+    arm = src[i:i + 400]
+    assert 'getattr(self, "_seam_entry_indicted", False)' in arm
+    assert '"_seam_entry_reason", None) or (' in arm
+    assert "compiler authority: pre-continue build failed" in arm
+    assert "_last_tests_compiler_indictment" not in arm
+
+
+def test_the_verdict_is_one_thing_taken_and_put_back():
+    """The gate's verdict is seven loose attributes and every gate rewrites
+    them. One tuple names them; a rung takes them as a whole and puts them
+    back as a whole."""
+    from capybase.test_execution import GATE_STASH_KEYS, gate_restore, gate_stash
+    from tests.gate_verdict import gate_said
+
+    orch = SimpleNamespace(step=1)
+    gate_said(orch, "a.c:1:1: error: the tree's own failure")
+    entry = gate_stash(orch)
+    assert set(entry) == set(GATE_STASH_KEYS) and len(GATE_STASH_KEYS) == 7
+    assert entry["_last_gate_error_lines"] == ["a.c:1:1: error: the tree's own failure"]
+    assert entry["_last_tests_compiler_indictment"] is True
+    assert entry["_last_gate_cmd"] == "true"
+    gate_said(orch, "b.c:9:9: error: a re-gate's")
+    assert gate_stash(orch) != entry
+    gate_restore(orch, entry)
+    assert gate_stash(orch) == entry
+    # an orchestrator that carries none of them yet is stashed as None and
+    # put back as None: every reader of the family reads either the same
+    bare = SimpleNamespace()
+    absent = gate_stash(bare)
+    gate_restore(bare, absent)
+    assert gate_stash(bare) == absent and set(absent.values()) == {None}

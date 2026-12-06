@@ -71,7 +71,8 @@ def test_r50_ic2_the_reason_agrees_with_the_evidence():
     block = src[i - 1200:i + 400]
     # the three arms, in order
     assert '"pre-continue tests failed"' in block          # required
-    assert "_last_tests_compiler_indictment" in block       # the arm key
+    # the arm keys on the indictment as the seam captured it
+    assert "_seam_entry_indicted" in block                  # the arm key
     assert "attributed to a merged file" in block           # attributed
     assert "UNATTRIBUTED" in block                          # the new class
     # the phrase spans the split literal ("repair " + "ladder declined)")

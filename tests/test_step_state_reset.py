@@ -20,12 +20,22 @@ def test_the_step_scoped_stashes_are_cleared_as_a_step_opens():
     orch = NS(_step_plan_rescues=[{"path": "src/old.c"}],
               _step_residual_clusters={"src/old.c": [1, 2]},
               _seam_entry_diagnostics=["old.c:9: error: stale"],
+              _seam_entry_error_lines=["old.c:9: error: stale"],
+              _seam_entry_file_shas={"old.c": "0" * 40},
+              _seam_entry_reason="suite gate failed: a stale reason",
+              _seam_entry_indicted=True,
               _step_conflict_paths=["src/old.c"])
     Orchestrator._reset_step_state(orch)
     assert orch._step_plan_rescues == []
     assert orch._step_residual_clusters is None
     assert orch._seam_entry_diagnostics == []
     assert orch._step_conflict_paths == []
+    # the seam's captures are the step's: a stale reason or indictment from
+    # an earlier step would name a verdict no gate of this step gave
+    assert orch._seam_entry_error_lines == []
+    assert orch._seam_entry_file_shas == {}
+    assert orch._seam_entry_reason is None
+    assert orch._seam_entry_indicted is False
 
 
 def test_the_run_loop_opens_every_step_with_that_reset():

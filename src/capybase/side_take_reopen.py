@@ -15,14 +15,15 @@ each judged by the same build-and-suite gate, are:
 
 1. the other side, for every side-taken unit of the file at once (a pure
    flip: no model);
-2. one bounded model weave over the side-taken units with the failing tests
-   named, spliced like any resolution and whole-file verified.
+2. one bounded model weave over the side-taken units with the suite's
+   words named, spliced like any resolution and whole-file verified.
 
 A candidate lands only when the gate passes on it. Every decline restores
-the pre-rung worktree bytes and the units' accepted candidates, and
-journals ``side_take_reopen_declined`` with its reason. Latched once per
-step. Nothing here vets its own candidate beyond the splice checks every
-resolution passes through the whole-file gauntlet; the gate decides.
+the pre-rung worktree bytes, the units' accepted candidates and the gate's
+verdict on that tree, and journals ``side_take_reopen_declined`` with its
+reason. Latched once per step. Nothing here vets its own candidate beyond
+the splice checks every resolution passes through the whole-file gauntlet;
+the gate decides.
 
 The empty-side rule's units are side-taken too. When exactly one arm of a
 block is blank, that rule keeps one option of ``{"", the other arm}``, so a
@@ -47,6 +48,7 @@ from capybase.adapters.parsers import (
 )
 from capybase.composition_guard import region_base_texts
 from capybase.conflict_model import estimate_tokens
+from capybase.test_execution import gate_restore, gate_stash
 
 SUITE_FAILED = "suite gate failed"
 MECHANISM = "side_take_reopen"
@@ -266,8 +268,13 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
                  failing: list, *, original: str = "",
                  flip_error: str = "") -> str:
     """The merge ask for the side-taken units: both arms, the region's base
-    when known, bounded surrounding lines, the suite's failing tests, and
-    any compiler diagnostic from the verbatim flip."""
+    when known, bounded surrounding lines, what the test suite said of the
+    take, and any compiler diagnostic from the verbatim flip.
+
+    The suite's words are not called "the failing tests": a suite command
+    that builds its tests first can fail in the build, and its lines are
+    then a compiler's. What is known at this rung is that the build gate
+    passed and the test suite did not."""
     lang = lang or ""
     parts = [
         f"You are re-merging {len(taken)} git conflict region(s) in "
@@ -275,12 +282,12 @@ def weave_prompt(path: str, lang: str, taken: list, bases: list,
         "took one side VERBATIM; the build passed but the project's test "
         "suite failed. For EACH region below, merge CURRENT and REPLAYED "
         "into one correct region that preserves BOTH sides' changes and "
-        "makes the failing tests pass. Output ONE fenced code block per "
+        "makes the test suite pass. Output ONE fenced code block per "
         "region (replacing ONLY the conflict region, NOT the surrounding "
         "context), in order, nothing else."]
     if failing:
-        parts.append("\nThe suite's failing tests (the evidence that the "
-                     "verbatim take lost work):")
+        parts.append("\nWhat the test suite said of the take (the evidence "
+                     "that the verbatim take lost work):")
         parts += [f"- {name}" for name in failing]
     if flip_error and flip_error.strip():
         parts.append(
@@ -412,8 +419,12 @@ def try_reopen_side_taken(orch, result) -> bool:
         _emit(orch, DECLINED, path=None, candidate=None, stage="entry",
               reason="no_side_taken_unit")
         return False
-    failing = [str(x) for x in
-               (getattr(orch, "_last_gate_error_lines", None) or []) if x][:6]
+    # The seam's own words, taken before any rung ran: they are what the
+    # suite said of the take. The live lines say the same only while every
+    # rung before this one puts its verdict back with its bytes.
+    failing = [str(x) for x in (
+        getattr(orch, "_seam_entry_error_lines", None)
+        or getattr(orch, "_last_gate_error_lines", None) or []) if x][:6]
     paths: list = []
     for _ou, unit, _c, _s in taken:
         if unit.path not in paths:
@@ -495,6 +506,11 @@ def _reopen_path(orch, result, path, taken, failing,
     except OSError as exc:
         _decline(None, "snapshot", f"{type(exc).__name__}: {exc}"[:160])
         return False
+    # What the gate said about those bytes goes back with them: a candidate
+    # the gate judged and the rung then declined leaves the tree it judged
+    # gone, and the verdict that stands after the rung must describe the
+    # tree that is here.
+    _gate_stash_entry = gate_stash(orch)
     sides: dict = {}
     pristine = None
     try:
@@ -510,6 +526,7 @@ def _reopen_path(orch, result, path, taken, failing,
         else:
             # absent before the rung: the gate's candidate leaves with it
             target.unlink(missing_ok=True)
+        gate_restore(orch, _gate_stash_entry)
 
     def _verify(spans, buffer):
         # the gauntlet builds from disk: the candidate goes on the worktree
@@ -753,10 +770,12 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
     """Write the reopened buffer, re-point the units' accepted candidates,
     and let the same gate judge. On a failed gate the take stands again.
 
-    ``_restore`` puts the file's pre-rung bytes back. A landing step or
-    the gate itself can raise after the file was written and the outcomes
-    re-pointed; nothing then judged the candidate, so both go back before
-    the error surfaces, and the rung's belt journals it as a decline."""
+    ``_restore`` puts the file's pre-rung bytes and the gate's verdict on
+    them back. A landing step or the gate itself can raise after the file
+    was written and the outcomes re-pointed; nothing then judged the
+    candidate, so all three go back before the error surfaces, and the
+    rung's belt journals it as a decline. On a failed gate the caller
+    restores: the take stands again on the tree the seam judged."""
     # R1: when verify_file repaired the candidate (e.g. brace coherence
     # repair), the buffer that actually compiled is val.resolved_text —
     # write that validated text, not the unrepaired splice.

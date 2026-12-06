@@ -506,6 +506,35 @@ def test_transport_lands_on_infra_shaped_failure(tmp_path):
     assert "patch_map_transport_reverted" not in types
 
 
+def test_the_landing_gate_puts_the_whole_verdict_back():
+    """The landing's own gate judges the landed tree. Its verdict must not
+    leak into the next between-steps decision: all seven attributes go back
+    to what the gate before the landing said — the error lines and the
+    reason with them, which the five-key list this seat carried left
+    describing the landing's own run."""
+    from types import SimpleNamespace
+
+    from capybase.patch_map.landing_gate import transport_landing_gate
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+
+    orch = SimpleNamespace(step=1, config=SimpleNamespace(
+        tests=SimpleNamespace(pre_continue="true")))
+    gate_said(orch, "f.py:1:1: error: the tree's own failure")
+    entry = gate_stash(orch)
+
+    def _run_tests(label, result, **kw):
+        gate_said(orch, "f.py:9:9: error: the landing's own")
+        for k in ("_last_gate_error_lines", "_last_gate_reason",
+                  "_last_causal_delta", "_last_gate_cmd"):
+            setattr(orch, k, None)
+        orch._last_tests_compiler_indictment = False   # a passing gate
+        return True
+    orch._run_tests = _run_tests
+    assert transport_landing_gate(orch, {"f.py": (1, 2, 3)}, ["f.py"]) == ("pass", "")
+    assert gate_stash(orch) == entry
+
+
 def test_planner_landing_reverts_too(tmp_path, monkeypatch):
     """The planner twin (the user's both-landings scope): with the
     transport env-off, the replay planner's OWN landing goes through

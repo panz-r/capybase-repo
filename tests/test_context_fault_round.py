@@ -165,6 +165,44 @@ def test_regate_failure_restores_the_buffer():
     assert evs[0]["outcome"] == "regate_failed"
 
 
+def test_a_declined_round_does_not_leave_its_verdict_standing():
+    """The round's re-gate says its piece on a repaired tree it then puts
+    back. The verdict on the tree the round entered on goes back with it,
+    or the stall fork's path attribution and the reason of an escalation
+    read a verdict about a tree that is gone."""
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    gate_said(fake, "src/f.c:1:1: error: the tree's own failure")
+    entry = gate_stash(fake)
+
+    def _micro_re_gate(result):
+        gate_said(fake, "src/f.c:9:9: error: the repaired tree's failure")
+        return False
+    fake._micro_re_gate = _micro_re_gate
+    assert _round(fake) is False
+    assert (fake.repo / fake.path).read_text() == fake.buffer
+    assert gate_stash(fake) == entry
+
+
+def test_a_landed_round_keeps_its_own_gates_verdict():
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+    fake._last_gate_reason = "the seam gate's reason"
+    fake._last_causal_delta = "the seam gate's delta"
+
+    def _micro_re_gate(result):
+        fake._last_gate_reason = None            # a passing gate clears it
+        fake._last_causal_delta = "the passing gate's"
+        return True
+    fake._micro_re_gate = _micro_re_gate
+    assert _round(fake) is True
+    assert fake._last_gate_reason is None
+    assert fake._last_causal_delta == "the passing gate's"
+
+
 def test_unparseable_declines():
     fake = _FakeOrch()
     fake.engine.error = ValueError("bad json")
