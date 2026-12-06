@@ -61,7 +61,7 @@ from capybase.repair_loop import (
     CAUSAL_REPAIR_WALL_CEILING_S as _CAUSAL_REPAIR_WALL_CEILING_S,
     PROBLEM_BANK_MULTIPLIER as _PROBLEM_BANK_MULTIPLIER,
 )
-from capybase.journal import Journal, exc_text
+from capybase.journal import Journal, exc_text, keeps_rounds
 from capybase.policy import Policy
 from capybase.policy_strictness import StrictnessPolicy
 from capybase.resolution_engine import ResolutionEngine
@@ -4018,7 +4018,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
 
         prompt = build_splice_prompt("CURRENT_UPSTREAM", "REPLAYED_COMMIT",
                                      chunks)
-        if self.config.journal.enabled and self.config.journal.store_prompts:
+        if keeps_rounds(self.config.journal):
             self.journal.store_prompt(unit.unit_id, 0, prompt)
         try:
             # Low temperature: ordering is a decision, not generation.
@@ -4263,7 +4263,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # summary of the keeper, never the full text.
         context = self.context_builder.build(unit)
         prompt = build_block_capture_prompt(unit, context)
-        if self.config.journal.enabled and self.config.journal.store_prompts:
+        if keeps_rounds(self.config.journal):
             self.journal.store_prompt(unit.unit_id, 0, prompt)
         try:
             resp = self.resolution_engine.raw_complete(
@@ -20943,8 +20943,7 @@ attach_brief_advisory(
         _wf_unit_id = getattr(
             accepted[fault_idx][0], "unit_id", "") or path
         _store = getattr(self.journal, "store_prompt", None)
-        if (_store is not None and self.config.journal.enabled
-                and self.config.journal.store_prompts):
+        if _store is not None and keeps_rounds(self.config.journal):
             _store(_wf_unit_id, 0, prompt)
         try:
             resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
@@ -20952,8 +20951,7 @@ attach_brief_advisory(
             return None
         raw = (getattr(resp, "text", "") or "").strip()
         _store_r = getattr(self.journal, "store_response", None)
-        if (_store_r is not None and self.config.journal.enabled
-                and self.config.journal.store_prompts):
+        if _store_r is not None and keeps_rounds(self.config.journal):
             _store_r(_wf_unit_id, 0, raw or "")
         if not raw:
             return None
@@ -24300,9 +24298,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # Surface the retrieval explanations onto the outcome (#9 step 5) so
             # the accept report can show why each few-shot example was chosen.
             outcome.retrieval_explanations = list(context.retrieval_explanations)
-            _store_prompts = bool(
-                self.config.journal.enabled and self.config.journal.store_prompts
-            )
+            _store_prompts = keeps_rounds(self.config.journal)
             _attempt_builder = getattr(
                 self.resolution_engine, "build_attempt_prompt", None)
             if _attempt_builder is not None:

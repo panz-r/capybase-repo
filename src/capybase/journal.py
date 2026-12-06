@@ -77,6 +77,15 @@ def _model_json(model: Any, *, indent: int | None = None) -> str:
                 ensure_ascii=True, indent=indent)
 
 
+def keeps_rounds(jcfg) -> bool:
+    """Whether the journal is asked to keep an ask and its reply: it is
+    enabled, and it stores prompts. A seat that records a round asks this;
+    a configuration without the fields, or with none at all, keeps
+    nothing."""
+    return (bool(getattr(jcfg, "enabled", False))
+            and bool(getattr(jcfg, "store_prompts", False)))
+
+
 class Journal:
     def __init__(self, paths: SessionPaths) -> None:
         self.paths = paths

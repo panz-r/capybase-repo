@@ -33,6 +33,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+from capybase.journal import keeps_rounds
 from capybase.test_execution import gate_restore, gate_stash
 
 
@@ -54,11 +55,9 @@ def keep_round(orch, units, attempt: int, *, asked: "str | None" = None,
     """The ask and its reply under each unit's round, as every seat that
     asks the model keeps them. A seat that kept neither left a declined
     pose with nothing of what the model was shown."""
-    jcfg = getattr(getattr(orch, "config", None), "journal", None)
     store_p = getattr(orch.journal, "store_prompt", None)
     store_r = getattr(orch.journal, "store_response", None)
-    if (jcfg is None or not getattr(jcfg, "enabled", False)
-            or not getattr(jcfg, "store_prompts", False)
+    if (not keeps_rounds(getattr(getattr(orch, "config", None), "journal", None))
             or store_p is None or store_r is None):
         return
     for unit in units:
