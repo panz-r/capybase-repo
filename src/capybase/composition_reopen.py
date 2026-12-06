@@ -854,8 +854,17 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
         if taken_side(unit, text) is not None:
             _decline("model", "reply", "side_echo", unit, reply_head=raw[:300])
             continue
-        spans = file_spans(accepted, {unit.unit_id: text})
-        buffer = splice_all_resolutions(original, spans)
+        # The unit's splice is the unit's own to fail, as its prompt, its
+        # call and its coercion are: one span the candidate cannot be
+        # placed in ended every remaining ask of the step.
+        try:
+            spans = file_spans(accepted, {unit.unit_id: text})
+            buffer = splice_all_resolutions(original, spans)
+        except Exception as exc:  # noqa: BLE001 — the next unit is still asked
+            _decline("model", "splice",
+                     f"{type(exc).__name__}: {exc}"[:120], unit,
+                     reply_head=raw[:300])
+            continue
         val = _verify(spans, buffer)
         if not val.passed:
             _decline("model", "verify", str(

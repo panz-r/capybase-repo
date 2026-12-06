@@ -766,6 +766,35 @@ def test_the_step_mirrors_at_most_two_unions_however_many_files_hold_them(tmp_pa
     assert len(mirrors) == MAX_MIRRORED
 
 
+def test_a_splice_that_raises_declines_its_unit_not_the_rung(tmp_path, monkeypatch):
+    """The re-pose poses units one at a time. A splice that raised — a span
+    the candidate's lines cannot be placed in — ended every remaining ask
+    of every file of the step: the rung was journaled as declined by an
+    error. The unit's own splice is its own to fail; the next unit is
+    still asked."""
+    import capybase.composition_reopen as mod
+    from capybase.composition_reopen import try_reopen_composed
+    first, second, on_disk = _two_units()
+    orch = _FakeOrch(tmp_path, verify=[True], gate=[True], on_disk=on_disk)
+    posed = _accepted(first, UNION, "combination_search")
+    also = _accepted(second, UNION, "combination_search")
+    real = mod.splice_all_resolutions
+    spliced = []
+
+    def _once_bad(original, spans):
+        spliced.append(spans)
+        if len(spliced) == 1:
+            raise ValueError("span no longer holds its marker")
+        return real(original, spans)
+    monkeypatch.setattr(mod, "splice_all_resolutions", _once_bad)
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert len(spliced) == 2
+    assert posed.accepted.resolved_text == UNION
+    assert also.accepted.resolved_text == MERGED
+    assert _declines(orch) == [
+        ("model", "splice", "ValueError: span no longer holds its marker")]
+
+
 def test_a_write_that_fails_half_way_puts_the_file_back(tmp_path, monkeypatch):
     """The gauntlet builds from disk, so a candidate is written for it. A
     write that failed half-way raised before the gauntlet's own try: the
