@@ -195,26 +195,15 @@ class JuryPipelineMixin:
             )
         if jury_mode in ("shadow", "enforce") and current_outcome.succeeded:
             try:
-                unit = units[0] if units else None
                 # RR-N-14: the jury RE-BUILDS the ledger with these texts —
                 # feed it the SAME whole-file trio the comment pass used
                 # (RR-F-27 fixed the pass's current/replayed, but this
                 # sibling kept unit-side HUNK SLICES: on member-split
                 # units the jury's provenance ran on a different, sliced
-                # ledger than the pass audited).
-                base_text = (unit.base.text or "") if unit else ""
-                try:
-                    _jb = self.git.read_stage_blob(path, 1)
-                    if _jb:
-                        base_text = _jb.decode("utf-8", errors="surrogateescape")  # RR39-36's law
-                except Exception:  # noqa: BLE001 — advisory; the unit text
-                    pass
-                # the module-level helpers stay in orchestrator (other
-                # callers); lazy import — the block's own idiom for
-                # _resolved_buffer — avoids the import cycle.
-                from capybase.orchestrator import _marker_side_text
-                current_text = _marker_side_text(original, "current") or ""
-                replayed_text = _marker_side_text(original, "replayed") or ""
+                # ledger than the pass audited). The trio is the helper's,
+                # as the comment pass's is: one derivation at both seats.
+                base_text, current_text, replayed_text = _marker_side_texts(
+                    self, path, original, units)
                 enforce_outcomes = self._run_jury(
                     path, current_outcome, units, language,
                     base_text, current_text, replayed_text, mode=jury_mode,

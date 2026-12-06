@@ -157,15 +157,19 @@ def test_rr_n14_stage_blob_unavailable_fails_open(monkeypatch):
 
 
 def test_rr_n14_jury_site_feeds_the_same_trio():
-    """Leg-2 wiring: _reconcile_comments extracts the jury's texts from
-    the SAME sources the pass uses — the stage-1 blob for base and the
-    marker-side texts for current/replayed."""
+    """Leg-2 wiring: _reconcile_comments feeds the jury the trio the
+    comment pass builds — the stage-1 blob for base and the marker-side
+    texts for current/replayed — through the one helper both seats call.
+    The seat and the helper are pinned together."""
+    from capybase import jury_pipeline
     src = inspect.getsource(Orchestrator._reconcile_comments)
     jury_pos = src.index("_run_jury(")
     head = src[:jury_pos]
-    assert "read_stage_blob(path, 1)" in head
-    assert '_marker_side_text(original, "current")' in head
-    assert '_marker_side_text(original, "replayed")' in head
+    assert "_marker_side_texts(" in head
+    helper = inspect.getsource(jury_pipeline._marker_side_texts)
+    assert "read_stage_blob(path, 1)" in helper
+    assert '_marker_side_text(original, "current")' in helper
+    assert '_marker_side_text(original, "replayed")' in helper
     # and no unit-side slice feeds the jury anymore
     tail = head[head.index("RR-N-14"):]
     assert "unit.current.text" not in tail
