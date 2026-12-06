@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import re
 
+from capybase.union_text import file_eol
+
 # Sprint-20 S20.6 — micro-CEGIS at the compiler-authority gate.
 # RF-06 (review pass): both quote eras — gcc/clang under a standard
 # UTF-8 locale emit U+2018/U+2019, and the old ASCII-only optional
@@ -143,7 +145,13 @@ def _micro_delete_base_verbatim_duplicate(
     span = _micro_extract_brace_block(lines, error_line)
     if span is None:
         return None
-    block = "\n".join(lines[span[0]:span[1] + 1])
+    # A candidate block is rebuilt from its lines to be compared with the
+    # base and the sides as the file holds them: joined on the file's own
+    # line ending. Joined on a bare newline, a multi-line block of a CRLF
+    # file matched no CRLF base, both copies failed the base-verbatim
+    # test, and the repair declined on a file whose LF twin it mended.
+    eol = file_eol(buffer)
+    block = eol.join(lines[span[0]:span[1] + 1])
     if name not in block:
         return None
     # Locate the OTHER copy: another definition-site line for ``name``
@@ -164,7 +172,7 @@ def _micro_delete_base_verbatim_duplicate(
                 break
     if other_span is None:
         return None
-    other_block = "\n".join(lines[other_span[0]:other_span[1] + 1])
+    other_block = eol.join(lines[other_span[0]:other_span[1] + 1])
 
     def _prov(text: str) -> str | None:
         if text and text in base_text:

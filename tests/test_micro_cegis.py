@@ -62,6 +62,31 @@ def test_duplicate_delete_removes_parent_deleted_copy():
     assert new_buffer.count("int helper(") == 1  # exactly one copy remains
 
 
+def test_duplicate_delete_repairs_a_crlf_file_as_it_does_an_lf_one():
+    """The same duplicate, byte for byte, in the file's own line ending.
+    A candidate block was rebuilt from its lines with a bare newline
+    between them, so on a CRLF file a multi-line block never matched the
+    CRLF base: the base-verbatim test failed on both copies and the stage
+    declined, and the step then spent the symbol-injection and the model
+    stages on a repair this rung could have made."""
+    body = ("int helper(int x) {\n    return x + 1;\n}\n\n"
+            "int ok_thing(void) {\n    return 2;\n}\n\n"
+            "int helper(int x) {\n    return x + 1;\n}\n")
+    for eol in ("\n", "\r\n"):
+        buf = body.replace("\n", eol)
+        base = ("int helper(int x) {\n    return x + 1;\n}\n\n"
+                "int ok_thing(void) {\n    return 2;\n}\n").replace("\n", eol)
+        rep = "int ok_thing(void) {\n    return 2;\n}\n".replace("\n", eol)
+        out = _micro_delete_base_verbatim_duplicate(
+            buf, "helper", 9, base, base, rep)     # replayed DELETED helper
+        assert out is not None, repr(eol)
+        new_buffer, provenance = out
+        assert "replayed_deleted_base_copy" in provenance, repr(eol)
+        assert new_buffer.count("int helper(") == 1, repr(eol)
+        # the file keeps its convention
+        assert new_buffer.count(eol) == new_buffer.count("\n"), repr(eol)
+
+
 def test_duplicate_delete_declines_when_both_parents_kept():
     # Both sides kept helper: the duplicate is splice noise, but deleting
     # a copy neither parent removed is a guess — decline.
