@@ -826,6 +826,39 @@ def test_a_resolution_loses_the_flanks_its_markers_still_carried():
     assert residual_resolution_lines(unit, "y = 42", *triple) == ("y = 42",)
 
 
+def test_a_resolution_with_one_flank_has_no_exact_placement():
+    """The markers are wider on both sides and the resolution carries one
+    flank. It was placed as it stood, and the target — which holds that
+    line outside the span — got it twice. One flank says the resolver's
+    frame is neither the block's nor the change's: where the rest belongs
+    in the span is not known, and the caller declines to the resolver's
+    own file."""
+    from capybase.patch_map.partial import residual_resolution_lines
+    unit = _unit("ctx\ny = 99\nctx2", "ctx\nY = 20\nctx2",
+                 refined=("y = 99", "y = 2", "Y = 20"))
+    triple = (["y = 99"], ["Y = 20"])
+    assert residual_resolution_lines(unit, "ctx\ny = 42", *triple) is None
+    assert residual_resolution_lines(unit, "y = 42\nctx2", *triple) is None
+
+
+def test_a_flank_on_one_side_alone_is_lost_when_carried():
+    """The markers are wider at one end only. A resolution that carries
+    that flank loses it — there is no other to leave in doubt; one written
+    to the change's width stands."""
+    from capybase.patch_map.partial import residual_resolution_lines
+    triple = (["y = 99"], ["Y = 20"])
+    top = _unit("ctx\ny = 99", "ctx\nY = 20",
+                refined=("y = 99", "y = 2", "Y = 20"))
+    assert residual_resolution_lines(top, "ctx\ny = 42", *triple) == (
+        "y = 42",)
+    assert residual_resolution_lines(top, "y = 42", *triple) == ("y = 42",)
+    bottom = _unit("y = 99\nctx2", "Y = 20\nctx2",
+                   refined=("y = 99", "y = 2", "Y = 20"))
+    assert residual_resolution_lines(bottom, "y = 42\nctx2", *triple) == (
+        "y = 42",)
+    assert residual_resolution_lines(bottom, "y = 42", *triple) == ("y = 42",)
+
+
 def test_a_resolution_in_the_spans_own_frame_goes_in_as_it_is():
     from capybase.patch_map.partial import residual_resolution_lines
     unit = _unit("y = 99", "Y = 20", refined=("y = 99", "y = 2", "Y = 20"))

@@ -313,7 +313,8 @@ def residual_resolution_lines(unit, resolution: str, current, replayed):
     - the markers are the wider view (they still carry flanks the
       refinement stripped): a resolution that still opens and closes with
       the flanks loses them, the target holding them outside the span;
-      one written to the change's width is already in place.
+      one written to the change's width is already in place; one carrying
+      a single flank is neither, and has no exact placement.
 
     No such placement — or an ambiguous one — has no business in the
     span: None, and the caller declines to the resolver's own file.
@@ -338,11 +339,18 @@ def residual_resolution_lines(unit, resolution: str, current, replayed):
         return before + lines + after
     if around is not None and inside is None:
         before, after = around
-        n = len(before) + len(after)
-        if (len(lines) >= n and lines[:len(before)] == before
-                and (not after or lines[len(lines) - len(after):] == after)):
+        # A flank counts as carried only where there is one to carry: the
+        # top of a frame with no lines before it is not a flank carried.
+        opens = bool(before) and lines[:len(before)] == before
+        closes = bool(after) and lines[len(lines) - len(after):] == after
+        if not (opens or closes):
+            return lines        # written to the change's width
+        if opens == bool(before) and closes == bool(after):
+            # every flank there is, carried and lost
             return lines[len(before):len(lines) - len(after)]
-        return lines
+        # one of two flanks: the resolver's frame is neither the block's
+        # nor the change's, and nothing says where the rest belongs
+        return None
     return None
 
 
