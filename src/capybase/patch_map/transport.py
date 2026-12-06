@@ -214,13 +214,6 @@ def plan_transport(
                          reject_reason=blocking.reason if blocking else None)
 
 
-def _plan_changes_for(plan: TransportPlan, path: str) -> list[PlannedChange]:
-    for fp in plan.files:
-        if fp.path == path:
-            return list(fp.changes)
-    return []
-
-
 def _check_collisions(
     applies: list[tuple[str, Span]],
 ) -> Eligibility | None:
