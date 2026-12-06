@@ -46,6 +46,7 @@ class _FakeOrch:
         return False
 
 
+_FakeOrch._record_decline = Orchestrator.__dict__["_record_decline"]
 _FakeOrch._try_docs_union = Orchestrator.__dict__["_try_docs_union"]
 _FakeOrch._try_list_union = Orchestrator.__dict__["_try_list_union"]
 _FakeOrch._union_hunk_base = Orchestrator.__dict__["_union_hunk_base"]

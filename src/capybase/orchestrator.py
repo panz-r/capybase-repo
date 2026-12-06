@@ -2026,11 +2026,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # RETURNED outcome (audit telemetry reads outcome.resolution_attempts).
         if self._strictness_blocks_pre_llm(unit, cand, validation,
                                            "step_shape_reuse"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="step_shape_reuse",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined",
-            )
+            self._record_decline(
+                unit, mechanism="step_shape_reuse", candidate=cand,
+                validation=validation, reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -2115,11 +2113,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # strictness gate and the attempt record on the returned outcome.
         if self._strictness_blocks_pre_llm(unit, cand, validation,
                                            "step_pattern_reuse"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="step_pattern_reuse",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined",
-            )
+            self._record_decline(
+                unit, mechanism="step_pattern_reuse", candidate=cand,
+                validation=validation, reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -2181,10 +2177,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             reason = "no exact match"
             if near:
                 reason = f"no full match ({len(near)} near-miss(es): {'; '.join(near[:3])})"
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="exact_history_reuse",
-                decision="skip", reason=reason,
-            )
+            self._record_decline(unit, mechanism="exact_history_reuse", reason=reason)
             return None
         # RR24-54: the snapshot froze BEFORE reuse ran — record
         # the MATCH on it (and re-emit) so the audit ledger's
@@ -2232,11 +2225,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  "failures": [f.message for f in validation.hard_failures]},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
             )
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="exact_history_reuse",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation",
-            )
+            self._record_decline(
+                unit, mechanism="exact_history_reuse", candidate=cand,
+                validation=validation, reason="failed validation")
             return None
         # Future-obligations gate for reuse (#9 step 3 / #idea 7): a reuse that
         # locally passes but drops a symbol a later commit needs must fall through
@@ -2257,18 +2248,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     {"reason": "future obligation", "dropped_symbols": fo_dropped},
                     step_index=self.step, path=unit.path, unit_id=unit.unit_id,
                 )
-                self._record_resolution_attempt(
-                    UnitOutcome(unit=unit), mechanism="exact_history_reuse",
-                    candidate=cand, validation=validation,
-                    decision="skip", reason=f"future obligation: {fo_dropped}",
-                )
+                self._record_decline(
+                    unit, mechanism="exact_history_reuse", candidate=cand,
+                    validation=validation, reason=f"future obligation: {fo_dropped}")
                 return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "exact_reuse"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="exact_history_reuse",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined",
-            )
+            self._record_decline(
+                unit, mechanism="exact_history_reuse", candidate=cand,
+                validation=validation, reason="strictness declined")
             return None  # strict mode declines; fall through to structural/LLM
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -2327,10 +2314,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 unit_id=unit.unit_id)
 
         if not result.resolved or result.text is None:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="structural",
-                decision="skip", reason="no rule applied",
-            )
+            self._record_decline(unit, mechanism="structural", reason="no rule applied")
             # S28-150: rename-family engagement telemetry — when a
             # rename-shaped unit (>=3 identifier-only changed line pairs,
             # the census heuristic) skips structural, journal WHY the
@@ -2406,18 +2390,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         )
         if not validation.passed:
             self._stash_near_miss(unit, "structural", cand, validation)
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="structural",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation",
-            )
+            self._record_decline(
+                unit, mechanism="structural", candidate=cand, validation=validation,
+                reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "structural"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="structural",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined",
-            )
+            self._record_decline(
+                unit, mechanism="structural", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -2444,12 +2424,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # escalation. Reject the structural candidate; the normal
                 # per-unit flow (LLM, then escalation) decides the contested
                 # lines — a silent one-sided pick is never acceptable.
-                self._record_resolution_attempt(
-                    UnitOutcome(unit=unit), mechanism="structural",
-                    decision="skip",
+                self._record_decline(
+                    unit, mechanism="structural",
                     reason="deferred core unresolved — contested lines "
-                           "kept for the LLM, not silently defaulted",
-                )
+                           "kept for the LLM, not silently defaulted")
                 return None
         else:
             core_was_resolved = False
@@ -2881,11 +2859,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     # RF-957: the strictness decline records like every
                     # sibling arm (the bare continue was invisible to
                     # resolution-attempt consumers)
-                    self._record_resolution_attempt(
-                        UnitOutcome(unit=unit),
-                        mechanism="source_portfolio",
-                        candidate=cand, validation=validation,
-                        decision="skip", reason="strictness declined")
+                    self._record_decline(
+                        unit, mechanism="source_portfolio", candidate=cand,
+                        validation=validation, reason="strictness declined")
                     continue  # strictness declined; try next candidate
                 self.journal.emit(
                     "source_portfolio_accepted",
@@ -3260,9 +3236,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             unit.path, base_text,
             unit.current.text or "", unit.replayed.text or "")
         if result.text is None:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="docs_union",
-                decision="skip", reason=result.reason)
+            self._record_decline(unit, mechanism="docs_union", reason=result.reason)
             return None
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:docs_union",
@@ -3284,16 +3258,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
         if not validation.passed:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="docs_union",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation")
+            self._record_decline(
+                unit, mechanism="docs_union", candidate=cand, validation=validation,
+                reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "docs_union"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="docs_union",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined")
+            self._record_decline(
+                unit, mechanism="docs_union", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -3324,9 +3296,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             unit.path, base_text,
             unit.current.text or "", unit.replayed.text or "")
         if result.text is None:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="list_union",
-                decision="skip", reason=result.reason)
+            self._record_decline(unit, mechanism="list_union", reason=result.reason)
             return None
         cand = CandidateResolution(
             candidate_id=f"{unit.unit_id}:list_union",
@@ -3348,16 +3318,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
         if not validation.passed:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="list_union",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation")
+            self._record_decline(
+                unit, mechanism="list_union", candidate=cand, validation=validation,
+                reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "list_union"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="list_union",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined")
+            self._record_decline(
+                unit, mechanism="list_union", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -3572,16 +3540,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         validation = self.verification.verify(unit, cand)
         self._journal_validation(unit, cand, validation)
         if not validation.passed:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="generated_file_side",
-                candidate=cand, validation=validation,
-                decision="skip", reason="side failed validation")
+            self._record_decline(
+                unit, mechanism="generated_file_side", candidate=cand,
+                validation=validation, reason="side failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "generated_file_side"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="generated_file_side",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined")
+            self._record_decline(
+                unit, mechanism="generated_file_side", candidate=cand,
+                validation=validation, reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -3644,10 +3610,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # discriminate.
             unit.structural_metadata["_sbcr_fitness"] = result.fitness
             reason = result.skip_reason or "no candidate found"
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="sbcr",
-                decision="skip", reason=reason,
-            )
+            self._record_decline(unit, mechanism="sbcr", reason=reason)
             self.journal.emit(
                 "combination_declined",
                 {"fitness": round(result.fitness, 4), "reason": reason},
@@ -3663,11 +3626,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         threshold = self.config.routing.min_balance_for_sbcr_accept
         if self.config.routing.enabled and bal < threshold:
             unit.structural_metadata["_sbcr_fitness"] = result.fitness
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="sbcr",
-                decision="skip",
-                reason=f"balance {bal:.2f} < threshold {threshold:.2f}",
-            )
+            self._record_decline(
+                unit, mechanism="sbcr",
+                reason=f"balance {bal:.2f} < threshold {threshold:.2f}")
             self.journal.emit(
                 "combination_resolved",
                 {
@@ -3716,11 +3677,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 and not _has_bad_consecutive_terminator(_cur_text)
                 and not _has_bad_consecutive_terminator(_rep_text)
             ):
-                self._record_resolution_attempt(
-                    UnitOutcome(unit=unit), mechanism="sbcr",
-                    decision="skip",
-                    reason="consecutive terminator in interleaved text (side consensus)",
-                )
+                self._record_decline(
+                    unit, mechanism="sbcr",
+                    reason="consecutive terminator in interleaved text (side consensus)")
                 return None
         # Identifier-provenance guard: detect an identifier used in the sbcr
         # candidate but not declared in it, where the identifier appears in
@@ -3732,11 +3691,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             unit.current.text or "", unit.replayed.text or "",
         )
         if _undeclared:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="sbcr",
-                decision="skip",
-                reason=f"undeclared identifier in sbcr output: {_undeclared}",
-            )
+            self._record_decline(
+                unit, mechanism="sbcr",
+                reason=f"undeclared identifier in sbcr output: {_undeclared}")
             self.journal.emit(
                 "combination_declined",
                 {"fitness": round(result.fitness, 4),
@@ -3770,18 +3727,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             # near-miss seeding is on (this is why SBCR is safe despite a
             # heuristic fitness function).
             self._stash_near_miss(unit, "sbcr", cand, validation)
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="sbcr",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation",
-            )
+            self._record_decline(
+                unit, mechanism="sbcr", candidate=cand, validation=validation,
+                reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "sbcr"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="sbcr",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined",
-            )
+            self._record_decline(
+                unit, mechanism="sbcr", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None  # strict mode declines to auto-accept; fall through to LLM
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -3954,10 +3907,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # Exactly one side passed → the test gate discriminated. Accept it.
         side_label, side_text, cand, validation = passed_sides[0]
         if self._strictness_blocks_pre_llm(unit, cand, validation, "test_gated"):
-            self._record_resolution_attempt(  # RF-957: the skip record
-                UnitOutcome(unit=unit), mechanism="test_gated_side",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined")
+            self._record_decline(  # RF-957: the skip record
+                unit, mechanism="test_gated_side", candidate=cand, validation=validation,
+                reason="strictness declined")
             self.git.write_worktree_file(unit.path, original_bytes)
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
@@ -4073,10 +4025,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation,
                                            "ordered_splice"):
-            self._record_resolution_attempt(  # RF-957: the skip record
-                UnitOutcome(unit=unit), mechanism="ordered_splice",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined")
+            self._record_decline(  # RF-957: the skip record
+                unit, mechanism="ordered_splice", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None  # strict mode declines to auto-accept; fall through
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -4205,10 +4156,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 return None
             if self._strictness_blocks_pre_llm(
                     unit, cand, validation, "block_capture"):
-                self._record_resolution_attempt(  # RF-957: the skip record
-                    UnitOutcome(unit=unit), mechanism="block_capture",
-                    candidate=cand, validation=validation,
-                    decision="skip", reason="strictness declined")
+                self._record_decline(  # RF-957: the skip record
+                    unit, mechanism="block_capture", candidate=cand,
+                    validation=validation, reason="strictness declined")
                 return None  # strict mode declines to auto-accept
             outcome = UnitOutcome(unit=unit, validation=validation,
                                   attempts=[cand])
@@ -4338,10 +4288,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             )
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "block_capture"):
-            self._record_resolution_attempt(  # RF-957: the skip record
-                UnitOutcome(unit=unit), mechanism="block_capture",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined")
+            self._record_decline(  # RF-957: the skip record
+                unit, mechanism="block_capture", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None  # strict mode declines to auto-accept; fall through to LLM
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
@@ -8885,11 +8834,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                          "family": _tp_family},
                         step_index=self.step, path=unit.path,
                         unit_id=unit.unit_id)
-                    self._record_resolution_attempt(
-                        UnitOutcome(unit=unit), mechanism="model_typed_plan",
-                        candidate=_tp_cand, validation=_tp_val,
-                        decision="skip", reason="strictness declined",
-                    )
+                    self._record_decline(
+                        unit, mechanism="model_typed_plan", candidate=_tp_cand,
+                        validation=_tp_val, reason="strictness declined")
                     continue
                 self.journal.emit(
                     "typed_plan_applied",
@@ -23914,10 +23861,9 @@ attach_brief_advisory(prompt, _brief, _window)
             # the search cost when the band is hard AND routing is on. When
             # routing is off (band unknown), run SBCR as before.
             if self.config.routing.enabled and self._classification_band(unit) == "hard":
-                self._record_resolution_attempt(
-                    UnitOutcome(unit=unit), mechanism="sbcr",
-                    decision="skip", reason="hard conflict (skip addition-only search)",
-                )
+                self._record_decline(
+                    unit, mechanism="sbcr",
+                    reason="hard conflict (skip addition-only search)")
                 self.journal.emit(
                     "combination_declined",
                     {"fitness": 0.0, "reason": "hard conflict (skip addition-only search)"},
@@ -27132,6 +27078,24 @@ attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — shadow, best-effort
                 pass
         return attempt
+
+    def _record_decline(
+        self, unit: ConflictUnit, *, mechanism: str, reason: str = "",
+        candidate: "CandidateResolution | None" = None,
+        validation: "VerificationResult | None" = None,
+    ) -> None:
+        """Journal one mechanism's decline of a unit: a skip, with nothing
+        kept.
+
+        A seat that declines has no outcome of its own to record on — the
+        unit's outcome belongs to the seat that resolves it — and each such
+        seat built one to throw away and recorded on that. The attempt was
+        appended to the throwaway and lost with it; what stays is the
+        journal's line, which this writes through the same recorder."""
+        self._record_resolution_attempt(
+            UnitOutcome(unit=unit), mechanism=mechanism,
+            candidate=candidate, validation=validation,
+            decision="skip", reason=reason)
 
     def _any_unit_used_llm(self, result: StepResult) -> bool:
         """True if any outcome in the step was resolved via an LLM candidate.

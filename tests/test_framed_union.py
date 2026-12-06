@@ -430,6 +430,9 @@ class _Orch:
         return self.strict
 
 
+# a decline a seat journals goes through the real method, which writes
+# through this stand-in's own record
+_Orch._record_decline = Orchestrator._record_decline
 # the seat's absence is each test's own to report
 if hasattr(Orchestrator, "_try_framed_union"):
     _Orch._try_framed_union = Orchestrator._try_framed_union

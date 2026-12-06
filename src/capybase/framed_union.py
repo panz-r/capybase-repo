@@ -340,9 +340,7 @@ def try_framed_union(orch, unit):
 
     result = propose_framed_union(unit)
     if not result.resolved:
-        orch._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="framed_union",
-            decision="skip", reason=result.reason)
+        orch._record_decline(unit, mechanism="framed_union", reason=result.reason)
         return None
     cur_lines = len(file_lines(unit.current.text or ""))
     rep_lines = len(file_lines(unit.replayed.text or ""))
@@ -371,16 +369,14 @@ def try_framed_union(orch, unit):
          "passed": validation.passed},
         **where)
     if not validation.passed:
-        orch._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="framed_union",
-            candidate=cand, validation=validation,
-            decision="skip", reason="failed validation")
+        orch._record_decline(
+            unit, mechanism="framed_union", candidate=cand, validation=validation,
+            reason="failed validation")
         return None
     if orch._strictness_blocks_pre_llm(unit, cand, validation, "framed_union"):
-        orch._record_resolution_attempt(
-            UnitOutcome(unit=unit), mechanism="framed_union",
-            candidate=cand, validation=validation,
-            decision="skip", reason="strictness declined")
+        orch._record_decline(
+            unit, mechanism="framed_union", candidate=cand, validation=validation,
+            reason="strictness declined")
         return None
     outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
     outcome.accepted = cand

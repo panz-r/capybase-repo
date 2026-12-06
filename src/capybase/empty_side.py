@@ -194,12 +194,10 @@ class EmptySideMixin:
             return self._accept_empty_side_winner(
                 unit, winner, why, deleting_is_current)
         if best_j is None or best_j < 0.6:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="empty_side",
-                decision="skip",
-                reason=("region not re-derivable" if best_j is None
-                        else f"surviving side rewrote the region (jaccard {best_j:.2f})"),
-            )
+            self._record_decline(
+                unit, mechanism="empty_side",
+                reason="region not re-derivable" if best_j is None
+                       else f"surviving side rewrote the region (jaccard {best_j:.2f})")
             return None
         deleting_file = (sides.get("current", "") if deleting_is_current
                          else sides.get("replayed", "") or "")
@@ -230,13 +228,10 @@ class EmptySideMixin:
                 return _fork
             _sub = unit.structural_metadata.pop(
                 "_empty_side_fork_reason", None)
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="empty_side",
-                decision="skip",
-                reason=(f"empty side's file-level kind={kind} (ambiguous"
-                        + (f"; decision fork: {_sub}" if _sub else "")
-                        + ")"),
-            )
+            self._record_decline(
+                unit, mechanism="empty_side",
+                reason=f"empty side's file-level kind={kind} (ambiguous"
+                       + (f"; decision fork: {_sub}" if _sub else "") + ")")
             return None
         return self._accept_empty_side_winner(unit, winner, why, deleting_is_current)
 
@@ -634,18 +629,14 @@ class EmptySideMixin:
             step_index=self.step, path=unit.path, unit_id=unit.unit_id,
         )
         if not validation.passed:
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="empty_side",
-                candidate=cand, validation=validation,
-                decision="skip", reason="failed validation",
-            )
+            self._record_decline(
+                unit, mechanism="empty_side", candidate=cand, validation=validation,
+                reason="failed validation")
             return None
         if self._strictness_blocks_pre_llm(unit, cand, validation, "empty_side"):
-            self._record_resolution_attempt(
-                UnitOutcome(unit=unit), mechanism="empty_side",
-                candidate=cand, validation=validation,
-                decision="skip", reason="strictness declined",
-            )
+            self._record_decline(
+                unit, mechanism="empty_side", candidate=cand, validation=validation,
+                reason="strictness declined")
             return None
         outcome = UnitOutcome(unit=unit, validation=validation, attempts=[cand])
         outcome.accepted = cand
