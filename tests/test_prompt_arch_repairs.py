@@ -352,6 +352,41 @@ def test_a_name_that_only_ends_like_the_units_file_is_another_file():
     assert nums and nums[0] == 18 and nums[-1] == 34, nums   # the middle
 
 
+def test_a_failure_that_names_no_line_does_not_call_the_middle_the_failing_region():
+    """libuv-history-0082: no line of this file was named, and the window
+    — the candidate's middle — was presented to the model as "the failing
+    region". A window taken on nothing is said to be that."""
+    for failures in ([_fail("test failed: uv_run_cwd_invalid")],
+                     [_fail("src/other.c:97:39: error: duplicate case value")]):
+        p = build_shattered_repair_prompt(_header_unit(), _fifty_lines(), failures)
+        assert ("No line of your previous output is named by the failure; its middle is shown"
+                in p)
+        assert "The failing region" not in p
+        assert "(line numbers are from your previous output):" in p
+        nums = _snippet_nums(p)
+        assert nums and nums[0] == 18 and nums[-1] == 34, nums   # still the middle
+
+
+def test_a_located_line_is_still_called_the_failing_region():
+    p = build_shattered_repair_prompt(
+        _header_unit(), _fifty_lines(),
+        [_fail("include/uv.h:80:35: error: stray '\\' in program")])
+    assert "The failing region (line numbers are from your previous output):" in p
+    assert "names no line" not in p
+
+
+def test_the_window_is_recovered_from_either_wording():
+    """The answer splices back by the window the prompt carried; both
+    wordings name it with the same line."""
+    from capybase.resolution_engine import _shattered_window_from_prompt
+    head = ("error: rustc suggests:\n```\n123 | let x = 1;\n```\n")
+    for wording in ("The failing region ",
+                    "No line of your previous output is named by the failure; its middle is shown\n"):
+        prompt = (head + wording + "(line numbers are from your previous output):\n\n"
+                  "```\n    5| a\n    6| b\n```\n")
+        assert _shattered_window_from_prompt(prompt) == (4, 6), wording
+
+
 def test_rr_n09_window_fence_anchored_past_error_fences():
     """The error text renders BEFORE the window fence and can embed its
     own ``` pair; the window parse must anchor past the marker line and

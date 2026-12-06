@@ -6649,7 +6649,9 @@ def _shattered_window_from_prompt(prompt: str) -> "tuple[int, int] | None":
     # scoped the NUMBER scan to the fence but not the fence choice
     # itself). Without the marker, fall back to the whole-prompt scan.
     _text = prompt or ""
-    _anchor = _text.find("The failing region")
+    # both wordings of the window's heading end in this line: the one that
+    # names a located line, and the one that says none was named
+    _anchor = _text.find("(line numbers are from your previous output)")
     _scope = _text[_anchor:] if _anchor >= 0 else _text
     fence = _re.search(r"```.*?```", _scope, _re.S)
     if fence is None:
@@ -6818,6 +6820,10 @@ def build_shattered_repair_prompt(
         # file-level here — the window is advisory context; the
         # validators still judge the answer.
         err_line -= unit.marker_span[0]
+    # A failure that named no line of this file locates nothing: the window
+    # is the candidate's middle, and the prompt says so — a window taken on
+    # nothing was presented as "the failing region" (libuv-history-0082).
+    located = err_line is not None
     err_line = max(0, min(err_line if err_line is not None
                           else len(lines) // 2, len(lines) - 1))
     window = 8
@@ -6843,7 +6849,9 @@ def build_shattered_repair_prompt(
 file: {unit.path}
 error: {err_msg}
 
-The failing region (line numbers are from your previous output):
+{("The failing region "
+   if located else
+   "No line of your previous output is named by the failure; its middle is shown\n")}(line numbers are from your previous output):
 
 ```
 {snippet}
