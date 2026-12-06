@@ -1091,6 +1091,29 @@ def _composed_ranges_for(original, accepted) -> list:
     return []
 
 
+#: The cascade's mechanisms, in v0's order. A row: the name the cascade's
+#: tables know a mechanism by, the name its attempts are journaled under,
+#: the config switch that enables it — its section, its attribute and the
+#: value read when the attribute is absent — or None where there is nothing
+#: to switch off, and the method that tries it. v0's switch-and-method table,
+#: v1's eligible set and its order, and the learned dispatch's name map all
+#: read this tuple: a mechanism is registered here once.
+_CASCADE = (
+    ("empty_side_fragment", "empty_side_fragment", None,
+     "_try_empty_side_fragment"),
+    ("docs_union", "docs_union", ("future", "enable_docs_union", True),
+     "_try_docs_union"),
+    ("list_union", "list_union", ("future", "enable_list_union", True),
+     "_try_list_union"),
+    ("framed_union", "framed_union", None, "_try_framed_union"),
+    ("combination_search", "combination_search",
+     ("features", "combination_search", False), "_try_combination_search"),
+    ("source_portfolio", "source_candidate_portfolio",
+     ("future", "enable_source_portfolio", True),
+     "_try_source_candidate_portfolio"),
+)
+
+
 class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                  _ReportingMixin, _InteractiveMixin, _EmptySideMixin):
     # S31-1(b): the merge machinery's promoted home — the file-scope
@@ -22874,14 +22897,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 return None
             doctrine_skipped = choice
             choice = specialists[0]
-        _reverse = {
-            "empty_side_fragment": "empty_side_fragment",
-            "docs_union": "docs_union",
-            "list_union": "list_union",
-            "framed_union": "framed_union",
-            "combination_search": "combination_search",
-            "source_candidate_portfolio": "source_portfolio",
-        }
+        # an attempt's name -> the cascade's own name for it
+        _reverse = {attempt: name for name, attempt, _s, _m in _CASCADE}
         fn = self._v0_cascade_fn(_reverse.get(choice, choice))
         if fn is None:
             self.journal.emit(
@@ -23134,18 +23151,8 @@ attach_brief_advisory(prompt, _brief, _window)
         measured entries, and the journaled choice/eligible
         vocabulary joins the attempts, the replay, and the
         learner in one spelling."""
-        alias = {
-            "empty_side_fragment": "empty_side_fragment",
-            "docs_union": "docs_union",
-            "list_union": "list_union",
-            "framed_union": "framed_union",
-            "combination_search": "combination_search",
-            "source_portfolio": "source_candidate_portfolio",
-        }
-        return [alias[name] for name in (
-            "empty_side_fragment", "docs_union", "list_union",
-            "framed_union", "combination_search", "source_portfolio",
-        ) if self._v0_cascade_fn(name) is not None]
+        return [attempt for name, attempt, _switch, _method in _CASCADE
+                if self._v0_cascade_fn(name) is not None]
 
     def _v1_shadow(self, unit, running_choice, state_key) -> None:
         """M10-12 / M11-4: THE AUTHORITATIVE DECISION RECORD (the
@@ -23289,30 +23296,15 @@ attach_brief_advisory(prompt, _brief, _window)
         wiring arrive with M10-6) or one disabled by config
         (the site gates mirrored; a disabled mechanism is not
         eligible, the legacy order proceeds)."""
-        futs = self.config.future
-        feats = self.config.features
-        table = {
-            "empty_side_fragment": (
-                True,
-                self._try_empty_side_fragment),
-            "docs_union": (
-                getattr(futs, "enable_docs_union", True),
-                self._try_docs_union),
-            "list_union": (
-                getattr(futs, "enable_list_union", True),
-                self._try_list_union),
-            "framed_union": (True, self._try_framed_union),
-            "combination_search": (
-                getattr(feats, "combination_search", False),
-                self._try_combination_search),
-            "source_portfolio": (
-                getattr(futs, "enable_source_portfolio", True),
-                self._try_source_candidate_portfolio),
-        }
-        row = table.get(choice)
-        if row is None or not row[0]:
-            return None
-        return row[1]
+        for name, _attempt, switch, method in _CASCADE:
+            if name != choice:
+                continue
+            if switch is not None:
+                section, attr, default = switch
+                if not getattr(getattr(self.config, section), attr, default):
+                    return None
+            return getattr(self, method)
+        return None
 
     def _phase_gate(self, name: str, failures) -> bool:
         """M10-3: the CEGIS-phase eligibility — a fresh resolve
