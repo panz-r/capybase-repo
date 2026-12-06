@@ -333,7 +333,6 @@ def build_evidence_packet(
     ledger, and the candidate comment is not cited as support for itself.
     """
     packet = EvidencePacket(claim=claim, code_fingerprint=code_fingerprint, unit_id=unit_id)
-    anchor = getattr(claim, "lineage_id", "")  # not the anchor; we need the ledger's anchor
     # Find the claim's lineage in the ledger to get the anchor_symbol.
     anchor_symbol = ""
     source_variants: list[tuple[str, str]] = []  # (version, text)
