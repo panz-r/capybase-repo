@@ -1988,6 +1988,7 @@ def _resolve_prompt_parts(
     attempt: int = 0,
     near_miss: bool = True,
     failures: "Iterable[VerificationFailure] | None" = None,
+    evidence: "Iterable[str] | None" = None,
 ):
     """Build the reusable building blocks of the resolve prompt.
 
@@ -2007,7 +2008,12 @@ def _resolve_prompt_parts(
     augmentation sections (few-shot, deps, anchor, surrounding context) are
     trimmed to fit, protecting the three sides + output contract. The trims are
     returned as ``trims`` for the caller to journal. When ``budget`` is None or
-    disabled, this is a no-op (current behavior).    """
+    disabled, this is a no-op (current behavior).
+
+    ``evidence`` (the suite's failing tests, when a deterministic composition
+    of this conflict was rejected by them) is stated once in the intro; None
+    leaves the prompt as it is.
+    """
     if profile is None:
         profile = active_profile()
     # β3's display layer: the model's resolve prompt (and the journal
@@ -2141,6 +2147,8 @@ def _resolve_prompt_parts(
         f"file: {unit.path}\n"
         f"language: {unit.language or 'unknown'}\n\n"
     )
+    if evidence is not None:
+        intro += suite_evidence_block(list(evidence))
     # Output contract + critical rules: rendered from the profile's output-layout
     # axis. The default (JSON_V6) yields byte-identical v6 strings; MARKDOWN_CODE
     # yields the fenced-code-then-JSON contract that eliminates escaping.
@@ -2320,10 +2328,37 @@ def _collapse_conflict_blocks(text: str) -> str:
     return "\n".join(out)
 
 
+#: The heading every evidence block opens with — what a test or a reader can
+#: find the suite's words by in a prompt
+SUITE_EVIDENCE_HEADING = "TEST SUITE EVIDENCE"
+
+
+def suite_evidence_block(failing: "Iterable[str]") -> str:
+    """What the test suite said when it rejected a merge of this conflict.
+
+    ``failing`` are the gate's own lines (a test's name and its diagnosis).
+    A suite that named no test is said to have named none: the evidence is
+    then only that the suite failed."""
+    lines = [f for f in (str(x) for x in failing or ()) if f.strip()]
+    out = [f"{SUITE_EVIDENCE_HEADING}: a previous merge of this conflict "
+           "compiled,", "and the project's test suite then failed"]
+    if lines:
+        out[1] += " on:"
+        for ln in lines[:8]:
+            out.append("  - " + ln.replace("\n", " ")[:240])
+    else:
+        out[1] += " (it named no test: it died before reporting one)"
+    out.append("A correct resolution preserves both sides' intent and makes "
+               "these tests pass.")
+    return "\n".join(out) + "\n\n"
+
+
 def build_resolve_prompt(
     unit: ConflictUnit,
     context: ContextBundle,
     budget: TokenBudget | None = None,
+    *,
+    evidence: "Iterable[str] | None" = None,
 ) -> str:
     """The baseline resolve prompt.
 
@@ -2335,7 +2370,7 @@ def build_resolve_prompt(
     phrasings. ``budget`` (when enabled) trims augmentation sections to fit the
     model's context window; disabled/None is a no-op (current behavior).
     """
-    p = _resolve_prompt_parts(unit, context, budget=budget)
+    p = _resolve_prompt_parts(unit, context, budget=budget, evidence=evidence)
     return _compose_resolve_prompt(
         active_profile(),
         intro=p["intro"], data=p["data"], contract=p["contract"], rules=p["rules"],

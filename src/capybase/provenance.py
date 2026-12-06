@@ -99,6 +99,7 @@ ResolutionProvenance = Literal[
     "model_decomposed",
     "model_context_merge",
     "model_side_take_reopen",
+    "model_composition_reopen",
     "model_arity_repair",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
@@ -176,6 +177,7 @@ PROVENANCE_VALUES: tuple[str, ...] = (
     "model_decomposed",
     "model_context_merge",
     "model_side_take_reopen",
+    "model_composition_reopen",
     "model_arity_repair",
     "deterministic_delete_adjudicated",
     "deterministic_replay_adjudicated",
@@ -277,6 +279,10 @@ PROVENANCE_LABELS: dict[str, str] = {
         "suite-failure re-open of a side-taken unit (one bounded model weave "
         "over the units whose text was one side verbatim, the failing tests "
         "named; whole-file verified, then the gate)"),
+    "model_composition_reopen": (
+        "suite-failure re-pose of a composed unit (the resolve prompt and the "
+        "failing tests, one bounded ask per unit a deterministic seat "
+        "composed; whole-file verified, then the gate)"),
     "model_arity_repair": (
         "compiler-named argument-count repair (one bounded model ask rewriting "
         "only the broken call statement; whole-file verified)"),
@@ -318,6 +324,7 @@ LLM_PROVENANCES: frozenset[str] = frozenset({
     "plain_llm", "history_augmented_llm", "model_merge_adjudicated",
     "model_decomposed",
     "model_context_merge", "model_side_take_reopen",
+    "model_composition_reopen",
     "model_arity_repair", "micro_patch_repair",
     "llm_whole_file_region",
 })

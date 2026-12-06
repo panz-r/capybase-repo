@@ -10956,6 +10956,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # same reason: a probe's re-gate overwrites the last one.
                 self._seam_entry_reason = getattr(
                     self, "_last_gate_reason", None)
+                # ...and the failing stage's own lines with it, for the same
+                # reason: a re-pose of a rejected composition must show the
+                # suite's words about that composition, not a probe's.
+                self._seam_entry_error_lines = list(
+                    getattr(self, "_last_gate_error_lines", None) or [])
                 # TRIAL-R94 M+D: the blame screen and its adjudication
                 # seat — VERDICT-NEUTRAL ladder skip (the wall arm;
                 # bodies in blame_screen.py, RF-811). Fires BEFORE the
@@ -11008,6 +11013,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     # genuinely passes on the taken frame (the
                     # micro-CEGIS contract); every decline falls to the
                     # honest escalation below, unchanged.
+                    test_ok = True
+                elif self._try_reopen_composed(result):
+                    # Last before that escalation: the composition the
+                    # suite rejected is posed to the model with the suite's
+                    # own evidence; the same gate judges.
                     test_ok = True
                 else:
                     result.escalated = True
@@ -17069,6 +17079,15 @@ attach_brief_advisory(prompt, _brief, _budget)
             step_index=self.step, path=path)
         _restore_gate()
         return False
+
+    def _try_reopen_composed(self, result) -> bool:
+        """The suite failed on a build that passed, a unit's shipped text
+        stands where a deterministic seat's composition of both sides once
+        stood, and every rung before declined: pose that unit to the model
+        with the resolve prompt and the suite's evidence; the same gate
+        judges (the rung's body is composition_reopen.py)."""
+        from capybase.composition_reopen import try_reopen_composed
+        return try_reopen_composed(self, result)
 
     def _try_reopen_side_taken(self, result) -> bool:
         """The suite failed on a build that passed and a unit's accepted
@@ -32699,10 +32718,10 @@ attach_brief_advisory(prompt, _brief, _window)
 
         - ``_step_plan_rescues`` and ``_step_residual_clusters``: the
           plan rescue's per-step findings.
-        - ``_seam_entry_diagnostics``: the seam-entry capture (RR-F-11).
-          A stale capture from an earlier step must never ride into
-          this step's context-fault round; the per-file seeding in
-          _resolve_step overwrites per file, and this reset bounds the
+        - ``_seam_entry_diagnostics`` and ``_seam_entry_error_lines``: the
+          seam-entry captures. A stale capture from an earlier step must
+          never ride into this step's repair rounds; the per-file seeding
+          in _resolve_step overwrites per file, and this reset bounds the
           cross-STEP leak for steps whose seam never re-arms.
         - ``_step_conflict_paths``: the step's conflict paths, which
           _capture_both_sides_for_step writes right after this runs. It
@@ -32719,6 +32738,7 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_plan_rescues = []
         self._step_residual_clusters = None
         self._seam_entry_diagnostics = []
+        self._seam_entry_error_lines = []
         self._step_conflict_paths = []
 
     def _capture_both_sides_for_step(self):

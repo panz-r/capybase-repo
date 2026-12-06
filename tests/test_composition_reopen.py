@@ -1,0 +1,663 @@
+"""The suite-failure re-pose of a composed unit (composition_reopen).
+
+A deterministic seat — the combination search, a union rule, a structural
+weave — composes lines of both sides without reading them. When the
+composition compiles and the suite then fails, every rung before this one
+repairs within a window, needs a file in its cluster, re-opens only a side
+taken verbatim, or offers a whole side; none gives the model the conflict
+to merge properly. This rung stands after them: it poses each composed
+unit to the model with the resolve prompt and the suite's own evidence,
+splices the answer like any resolution, whole-file verifies it, and lets
+the same build-and-suite gate judge. A candidate lands only when the gate
+passes on it; every decline restores the pre-rung bytes and the unit's
+accepted candidate. Latched once per step. Nothing here vets its own
+candidate beyond the splice checks every resolution passes through the
+whole-file gauntlet; the gate decides.
+
+The build can reject a composition before the suite ever runs, and a
+whole-file repair round then replaces it with a compile error in view and
+no word of the tests. Such a unit is posed again too: its outcome's own
+history still holds the composition's acceptance.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+from capybase.adapters.llm_openai import LLMResponse
+from capybase.adapters.parsers import splice_all_resolutions
+from capybase.conflict_model import (
+    CandidateResolution,
+    ConflictSide,
+    ContextBundle,
+    ConflictUnit,
+)
+from capybase.config import Config
+from capybase.unit_outcomes import StepResult, UnitOutcome
+
+PATH = "lib.py"
+CUR = "    if not label:\n        raise ValueError\n"
+REP = "    label = label.strip()\n"
+UNION = CUR + REP                 # the blind union: the current lines, then the replayed one
+MERGED = REP + CUR                # a real merge: the other order
+ORIGINAL = ("def make(label, raw):\n<<<<<<< A\n" + CUR + "=======\n" + REP
+            + ">>>>>>> B\n    return raw\n")
+SPAN = (1, 7)
+EVIDENCE = ["test failed: clean_then_check"]
+SUITE_FAILED = "suite gate failed: " + EVIDENCE[0]
+
+#: what a stand-in model returns when it has nothing to offer
+REFUSAL = json.dumps({"resolved_text": "", "needs_human": True,
+                      "explanation": "nothing to offer"})
+
+
+def _unit(unit_id: str = "lib.py:1:0", cur: str = CUR, rep: str = REP, *,
+          span=SPAN, original: str = ORIGINAL) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path=PATH, language="python",
+        conflict_type="UU", unit_id=unit_id, unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=""),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+        original_worktree_text=original, marker_span=span,
+    )
+
+
+def _accepted(unit: ConflictUnit, text: str, provenance: str) -> UnitOutcome:
+    return UnitOutcome(unit=unit, accepted=CandidateResolution(
+        candidate_id=f"{unit.unit_id}:{provenance}", unit_id=unit.unit_id,
+        model_name="seat", prompt_version="p", resolved_text=text,
+        provenance=provenance))
+
+
+def _spliced(text: str) -> str:
+    return splice_all_resolutions(ORIGINAL, [(SPAN, text)])
+
+
+#: a file with two composed blocks, so a path can hold two posed units
+TWO_BLOCKS = (ORIGINAL.rstrip("\n") + "\n<<<<<<< A\n" + CUR + "=======\n"
+              + REP + ">>>>>>> B\n")
+SPAN2 = (8, 13)
+
+
+def _two_units():
+    first = _unit(original=TWO_BLOCKS)
+    second = _unit("lib.py:8:0", span=SPAN2, original=TWO_BLOCKS)
+    on_disk = splice_all_resolutions(
+        TWO_BLOCKS, [(SPAN, UNION), (SPAN2, UNION)])
+    return first, second, on_disk
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, dict]] = []
+        self.kept: list[tuple] = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, dict(payload)))
+
+    def store_prompt(self, unit_id, attempt, text):
+        self.kept.append(("asked", unit_id, text))
+
+    def store_response(self, unit_id, attempt, text):
+        self.kept.append(("answered", unit_id, text))
+
+
+def _engine(reply, finish="stop"):
+    """A real engine — the real response coercer reads the reply — with one
+    canned completion and a record of every ask."""
+    from capybase.resolution_engine import ResolutionEngine
+    cfg = Config()
+    cfg.model.model = "fake"
+    eng = ResolutionEngine(cfg.model, client=None)
+    eng.asks = []
+    text = json.dumps(reply) if isinstance(reply, dict) else reply
+
+    def _complete(prompt, *, json_mode=False, max_tokens=None, **kw):
+        eng.asks.append(prompt)
+        if isinstance(text, Exception):
+            raise text
+        return LLMResponse(text=text, finish_reason=finish)
+    eng.raw_complete = _complete
+    return eng
+
+
+class _FakeOrch:
+    """The minimum self the rung touches; every gate is scripted."""
+
+    def __init__(self, tmp: Path, *, reason: str = SUITE_FAILED,
+                 evidence=(EVIDENCE[0],), verify=(), gate=(), engine=None,
+                 on_disk: str | None = None):
+        self.step = 1
+        self.journal = _Journal()
+        self.git = NS(repo=str(tmp))
+        self.verification = NS(verify_file=self._verify)
+        self.resolution_engine = engine or _engine({"resolved_text": MERGED})
+        self.context_builder = NS(
+            build=lambda unit: ContextBundle(primary_text=unit.original_worktree_text))
+        self._seam_entry_reason = reason
+        self._last_gate_reason = reason
+        self._seam_entry_error_lines = list(evidence)
+        # a later gate (a probe's) has overwritten the gate's own lines
+        self._last_gate_error_lines = ["test failed: a_later_gates_line"]
+        self._verify = list(verify) or [True]
+        self._gate = list(gate) or [True]
+        self.records: list[tuple] = []
+        self._micro_patched_paths: list = []
+        (tmp / PATH).write_text(_spliced(UNION) if on_disk is None else on_disk)
+
+    def _verify(self, path, language, original, spans, **kw):
+        passed = self._verify.pop(0)
+        return NS(passed=passed, hard_failures=[] if passed else ["build failed"],
+                  resolved_text=None)
+
+    def _micro_re_gate(self, result):
+        ok = self._gate.pop(0)
+        on_disk = (Path(self.git.repo) / PATH).read_text()
+        self.records.append(("gate", tuple(self._micro_patched_paths), on_disk))
+        return ok
+
+    def _record_resolution_attempt(self, ou, **kw):
+        self.records.append(("attempt", ou.unit.unit_id, kw["decision"]))
+
+
+def _result(*outcomes):
+    return StepResult(step_index=1, outcomes=list(outcomes))
+
+
+def _events(orch, name):
+    return [p for n, p in orch.journal.events if n == name]
+
+
+def _declines(orch):
+    from capybase.composition_reopen import DECLINED
+    return [(p["candidate"], p["stage"], p["reason"]) for p in _events(orch, DECLINED)]
+
+
+# ---------------------------------------------------------------------------
+# which units are composed
+# ---------------------------------------------------------------------------
+
+
+def test_a_unit_a_deterministic_seat_composed_is_offered():
+    from capybase.composition_reopen import composed_units
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert [u.unit_id for _o, u, _c in composed_units(_result(ou).outcomes)] == ["lib.py:1:0"]
+
+
+def test_a_unit_the_model_resolved_is_not_offered_again():
+    from capybase.composition_reopen import composed_units
+    ou = _accepted(_unit(), MERGED, "plain_llm")
+    assert composed_units(_result(ou).outcomes) == []
+
+
+def test_a_side_taken_verbatim_belongs_to_the_side_take_reopen():
+    from capybase.composition_reopen import composed_units
+    ou = _accepted(_unit(), REP, "combination_search")
+    assert composed_units(_result(ou).outcomes) == []
+
+
+def test_a_superseded_or_unaccepted_unit_is_not_offered():
+    from capybase.composition_reopen import composed_units
+    gone = _accepted(_unit(), UNION, "combination_search")
+    gone.superseded = True
+    empty = _accepted(_unit("lib.py:1:1"), UNION, "combination_search")
+    empty.accepted = None
+    assert composed_units(_result(gone, empty).outcomes) == []
+
+
+#: what a build repair leaves behind: neither side, nor the composition
+REPAIRED = "    if label.strip():\n        raise ValueError\n"
+
+
+def _replaced(text: str = REPAIRED, provenance: str = "plain_llm") -> UnitOutcome:
+    """A unit a composing seat resolved and a whole-file repair round then
+    re-resolved. The shipped text is the repair's; the outcome's own history
+    still holds the composition's acceptance."""
+    from capybase.conflict_model import ResolutionAttempt
+    unit = _unit()
+    ou = _accepted(unit, text, provenance)
+    ou.resolution_attempts.append(ResolutionAttempt(
+        mechanism="sbcr", decision="accept", reason="combination search resolved",
+        candidate=CandidateResolution(
+            candidate_id=f"{unit.unit_id}:sbcr", unit_id=unit.unit_id,
+            model_name="seat", prompt_version="p", resolved_text=UNION,
+            provenance="combination_search")))
+    return ou
+
+
+def test_a_composition_a_later_repair_replaced_is_offered_again():
+    """The build rejects a composition first, and a repair round replaces it
+    before the suite ever runs. The repair saw a compile error and no word
+    of the tests: the unit is still a rejected composition."""
+    from capybase.composition_reopen import composed_units
+    for provenance in ("plain_llm", "deterministic_dead_code_repair"):
+        ou = _replaced(provenance=provenance)
+        assert composed_units(_result(ou).outcomes) == [(ou, ou.unit, ou.accepted)]
+
+
+def test_a_side_the_repair_left_belongs_to_the_side_take_reopen():
+    from capybase.composition_reopen import composed_units
+    assert composed_units(_result(_replaced(text=CUR)).outcomes) == []
+
+
+def test_a_composition_that_was_declined_leaves_no_claim():
+    """A composing seat that declined produced nothing the suite rejected:
+    the model's own resolution stands and is not offered again."""
+    from capybase.composition_reopen import composed_units
+    ou = _replaced()
+    ou.resolution_attempts[0].decision = "skip"
+    ou.resolution_attempts[0].candidate = None
+    assert composed_units(_result(ou).outcomes) == []
+
+
+def test_the_compositions_own_candidate_is_offered_once():
+    from capybase.composition_reopen import composed_units
+    ou = _replaced(text=UNION, provenance="combination_search")
+    assert composed_units(_result(ou).outcomes) == [(ou, ou.unit, ou.accepted)]
+
+
+def test_every_composing_seat_is_a_registered_provenance():
+    from capybase.composition_reopen import COMPOSING_PROVENANCES
+    from capybase.provenance import PROVENANCE_VALUES
+    assert set(COMPOSING_PROVENANCES) <= set(PROVENANCE_VALUES)
+    assert {"combination_search", "deterministic_framed_union"} <= set(COMPOSING_PROVENANCES)
+
+
+def test_the_reposes_own_provenance_is_registered_as_a_models():
+    from capybase.composition_reopen import WEAVE_PROVENANCE
+    from capybase.provenance import (
+        LLM_PROVENANCES,
+        PROVENANCE_LABELS,
+        PROVENANCE_VALUES,
+        is_valid,
+    )
+    assert is_valid(WEAVE_PROVENANCE)
+    assert WEAVE_PROVENANCE in PROVENANCE_VALUES
+    assert WEAVE_PROVENANCE in PROVENANCE_LABELS
+    assert WEAVE_PROVENANCE in LLM_PROVENANCES
+
+
+# ---------------------------------------------------------------------------
+# when the rung fires
+# ---------------------------------------------------------------------------
+
+
+def test_nothing_fires_unless_the_indictment_is_the_suites(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, reason="pre-continue build failed with an attributed error")
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert orch.resolution_engine.asks == [] and orch.journal.events == []
+
+
+def test_the_rung_asks_once_per_step(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, gate=[False, True])
+    ou = _accepted(_unit(), UNION, "combination_search")
+    res = _result(ou)
+    assert try_reopen_composed(orch, res) is False
+    assert try_reopen_composed(orch, res) is False
+    assert len(orch.resolution_engine.asks) == 1
+
+
+def test_a_suite_failure_with_no_composed_unit_declines_by_name(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    ou = _accepted(_unit(), MERGED, "plain_llm")
+    before = (tmp_path / PATH).read_bytes()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert _declines(orch) == [(None, "entry", "no_composed_unit")]
+    assert orch.resolution_engine.asks == []
+    assert (tmp_path / PATH).read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# the model's merge
+# ---------------------------------------------------------------------------
+
+
+def test_the_models_merge_lands_through_the_same_gate(tmp_path):
+    from capybase.composition_reopen import REOPENED, WEAVE_PROVENANCE, try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert (tmp_path / PATH).read_text() == _spliced(MERGED)
+    assert ou.accepted.provenance == WEAVE_PROVENANCE
+    assert ou.accepted.resolved_text == MERGED and ou.superseded is False
+    assert orch.records[0] == ("attempt", "lib.py:1:0", "accept")
+    assert orch.records[1][0:2] == ("gate", ("lib.py",))
+    assert [p["candidate"] for p in _events(orch, REOPENED)] == ["model"]
+
+
+def test_the_ask_is_the_resolve_prompt_with_the_suites_own_evidence(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    from capybase.resolution_engine import SUITE_EVIDENCE_HEADING
+    orch = _FakeOrch(tmp_path)
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    (prompt,) = orch.resolution_engine.asks
+    assert SUITE_EVIDENCE_HEADING in prompt
+    assert EVIDENCE[0] in prompt                 # the seam's lines, once captured
+    assert "a_later_gates_line" not in prompt    # not a probe's
+    assert "raise ValueError" in prompt and "label.strip()" in prompt
+    assert "Side obligations" in prompt          # the resolve prompt's own annotations
+    assert "End with ONE ```json fenced" in prompt
+
+
+def test_a_suite_that_named_no_test_is_said_to_have_named_none(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, evidence=())
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    (prompt,) = orch.resolution_engine.asks
+    assert "named no test" in prompt and "a_later_gates_line" not in prompt
+
+
+def test_a_shared_introduction_is_in_the_ask(tmp_path):
+    """The re-pose is the resolve prompt, so it carries what the resolve
+    prompt carries — here the token both sides introduce."""
+    from capybase.composition_reopen import try_reopen_composed
+    cur = "#define KIND_TABLE    (-20) /* a table handle */\n"
+    rep = "#define KIND_CONTEXT  (-20) /* a call context handle */\n"
+    original = ("#define KIND_INT (-7)\n<<<<<<< A\n" + cur + "=======\n" + rep
+                + ">>>>>>> B\n#define KIND_BLOB (-9)\n")
+    unit = _unit("h:1:0", cur, rep, span=(1, 5), original=original)
+    unit.language = "c"
+    on_disk = "#define KIND_INT (-7)\n" + cur + rep + "#define KIND_BLOB (-9)\n"
+    orch = _FakeOrch(tmp_path, on_disk=on_disk)
+    ou = _accepted(unit, cur + rep, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    (prompt,) = orch.resolution_engine.asks
+    assert "SHARED INTRODUCTIONS" in prompt and "-20" in prompt
+
+
+def test_only_the_posed_unit_changes(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    first, second, on_disk = _two_units()
+    orch = _FakeOrch(tmp_path, on_disk=on_disk)
+    posed = _accepted(first, UNION, "combination_search")
+    kept = _accepted(second, REP, "plain_llm")
+    assert try_reopen_composed(orch, _result(posed, kept)) is True
+    assert (tmp_path / PATH).read_text() == splice_all_resolutions(
+        TWO_BLOCKS, [(SPAN, MERGED), (SPAN2, REP)])
+    assert kept.accepted.provenance == "plain_llm"
+
+
+def test_a_replaced_composition_is_posed_with_the_suites_evidence(tmp_path):
+    """The ask is the fresh resolve's: both sides and the suite's words,
+    not the repair's compile error."""
+    from capybase.composition_reopen import (
+        REOPENED,
+        WEAVE_PROVENANCE,
+        try_reopen_composed,
+    )
+    from capybase.resolution_engine import SUITE_EVIDENCE_HEADING
+    orch = _FakeOrch(tmp_path, on_disk=_spliced(REPAIRED))
+    ou = _replaced()
+    assert try_reopen_composed(orch, _result(ou)) is True
+    (prompt,) = orch.resolution_engine.asks
+    assert SUITE_EVIDENCE_HEADING in prompt and EVIDENCE[0] in prompt
+    assert "raise ValueError" in prompt and "label.strip()" in prompt
+    assert (tmp_path / PATH).read_text() == _spliced(MERGED)
+    assert ou.accepted.provenance == WEAVE_PROVENANCE
+    assert [p["units"] for p in _events(orch, REOPENED)] == [["lib.py:1:0"]]
+
+
+def test_a_gate_that_still_fails_leaves_the_repair_standing(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, gate=[False], on_disk=_spliced(REPAIRED))
+    ou = _replaced()
+    before = (tmp_path / PATH).read_bytes()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_bytes() == before
+    assert ou.accepted.resolved_text == REPAIRED
+    assert ou.accepted.provenance == "plain_llm"
+    assert _declines(orch) == [("model", "gate", "the gate still fails")]
+
+
+def test_the_standing_repair_again_declines_as_the_same_text(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, on_disk=_spliced(REPAIRED),
+                     engine=_engine({"resolved_text": REPAIRED}))
+    ou = _replaced()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert _declines(orch) == [("model", "reply", "same_text")]
+
+
+# ---------------------------------------------------------------------------
+# the declines
+# ---------------------------------------------------------------------------
+
+
+def test_a_gate_that_still_fails_restores_the_bytes_and_the_candidates(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, gate=[False, True])
+    ou = _accepted(_unit(), UNION, "combination_search")
+    before = (tmp_path / PATH).read_bytes()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_bytes() == before
+    assert ou.accepted.resolved_text == UNION
+    assert ou.accepted.provenance == "combination_search"
+    assert _declines(orch) == [("model", "gate", "the gate still fails")]
+    assert ("attempt", "lib.py:1:0", "skip") in orch.records
+
+
+def test_a_merge_that_does_not_compile_never_reaches_the_gate(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, verify=[False])
+    ou = _accepted(_unit(), UNION, "combination_search")
+    before = (tmp_path / PATH).read_bytes()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_bytes() == before
+    assert [r for r in orch.records if r[0] == "gate"] == []
+    assert _declines(orch) == [("model", "verify", "build failed")]
+
+
+def test_an_empty_reply_declines_by_its_kind_and_the_file_is_never_written(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, engine=_engine({"resolved_text": "", "needs_human": True}))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    before = (tmp_path / PATH).read_bytes()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_bytes() == before
+    assert _declines(orch) == [("model", "reply", "empty")]
+
+
+def test_a_refusal_that_comes_with_text_declines_by_its_own_name(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, engine=_engine(
+        {"resolved_text": "    pass\n", "needs_human": True}))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    before = (tmp_path / PATH).read_bytes()
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_bytes() == before
+    assert _declines(orch) == [("model", "reply", "model_refusal")]
+
+
+def test_the_composition_again_declines_as_the_same_text(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, engine=_engine({"resolved_text": UNION}))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert _declines(orch) == [("model", "reply", "same_text")]
+
+
+def test_a_side_verbatim_declines_as_a_take(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, engine=_engine({"resolved_text": REP}))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert _declines(orch) == [("model", "reply", "side_echo")]
+
+
+def test_a_truncated_reply_declines_by_name(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, engine=_engine(
+        '{"resolved_text": "    label =', finish="length"))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert _declines(orch) == [("model", "reply", "truncated")]
+
+
+def test_a_failed_model_call_declines_and_the_rung_survives(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, engine=_engine(RuntimeError("endpoint down")))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert _declines(orch) == [("model", "prompt", "model_call_failed")]
+
+
+def test_the_ask_and_its_reply_are_kept_under_the_unit(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    orch.config = NS(journal=NS(enabled=True, store_prompts=True))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    asked = [k for k in orch.journal.kept if k[0] == "asked"]
+    answered = [k for k in orch.journal.kept if k[0] == "answered"]
+    assert len(asked) == 1 and asked[0][1] == "lib.py:1:0" and EVIDENCE[0] in asked[0][2]
+    assert len(answered) == 1 and "label.strip()" in answered[0][2]
+
+
+def test_nothing_is_kept_when_the_journal_stores_no_prompts(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path)
+    orch.config = NS(journal=NS(enabled=False, store_prompts=False))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    assert orch.journal.kept == []
+
+
+def test_a_second_composed_unit_is_posed_when_the_first_merge_fails_the_gate(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    first, second, on_disk = _two_units()
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, True],
+                     on_disk=on_disk)
+    posed = _accepted(first, UNION, "combination_search")
+    also = _accepted(second, UNION, "deterministic_framed_union")
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert len(orch.resolution_engine.asks) == 2
+    assert also.accepted.resolved_text == MERGED
+    assert posed.accepted.resolved_text == UNION
+
+
+# ---------------------------------------------------------------------------
+# through the real run loop
+# ---------------------------------------------------------------------------
+
+OK_LINE = "ALL TESTS PASSED"
+SUITE = f"python3 -B check.py && echo {OK_LINE}"   # -B: no bytecode cache
+
+
+def _repo(tmp_path: Path) -> Path:
+    """Both sides insert lines at the same spot. The current side checks
+    that a label is non-empty; the replayed side strips it first. The suite
+    needs the strip BEFORE the check: each side alone fails it, the blind
+    union (check, then strip) fails it, and the other order passes."""
+    from tests.conftest import git
+    repo = tmp_path / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "lib.py").write_text("def make(label, raw):\n    return raw\n")
+    # the suite speaks TAP, so the gate's feed names the failed test
+    (repo / "check.py").write_text(
+        "import lib\n"
+        "def raises(v):\n"
+        "    try:\n"
+        "        lib.make(v, 'x')\n"
+        "        return False\n"
+        "    except ValueError:\n"
+        "        return True\n"
+        "ok = raises('  ') and raises('') and lib.make('  y', 'x') == 'x'\n"
+        "print('ok 1 - clean_then_check' if ok else 'not ok 1 - clean_then_check')\n"
+        "raise SystemExit(0 if ok else 1)\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    git(repo, "checkout", "-qb", "feat")
+    (repo / "lib.py").write_text("def make(label, raw):\n" + REP + "    return raw\n")
+    git(repo, "commit", "-qam", "feat: strip the label")
+    git(repo, "checkout", "-q", "main")
+    (repo / "lib.py").write_text("def make(label, raw):\n" + CUR + "    return raw\n")
+    git(repo, "commit", "-qam", "main: reject an empty label")
+    git(repo, "checkout", "-q", "feat")
+    return repo
+
+
+def _cfg() -> Config:
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_snapshots = False
+    cfg.tests.required = False
+    cfg.tests.pre_continue = "true"
+    cfg.tests.final = "true"
+    cfg.tests.suite = SUITE
+    cfg.tests.suite_ok = OK_LINE
+    return cfg
+
+
+class _Client:
+    """Only the re-pose gets an answer; every other ask — a fresh resolve,
+    a repair — is refused."""
+
+    def __init__(self, answer: str) -> None:
+        self.answer, self.reposes = answer, 0
+
+    def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+        from capybase.resolution_engine import SUITE_EVIDENCE_HEADING
+        prompt = messages[-1]["content"] if messages else ""
+        if SUITE_EVIDENCE_HEADING in prompt:
+            self.reposes += 1
+            return LLMResponse(text=json.dumps({"resolved_text": self.answer}))
+        return LLMResponse(text=REFUSAL)
+
+
+def _report_events(report):
+    from tests.test_causal_repair_loop import _journal
+    return _journal(report)
+
+
+def test_the_run_loop_reposes_a_composition_the_suite_rejected(tmp_path):
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.composition_reopen import REOPENED
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.conftest import git
+
+    cfg = _cfg()
+    repo = _repo(tmp_path)
+    client = _Client(MERGED)
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    names = [e["event_type"] for e in events]
+    assert names.count(REOPENED) == 1 and client.reposes == 1
+    # every rung before it ran and declined: both whole sides fail the suite
+    fork = [i for i, n in enumerate(names) if n == "stall_coherence_decision"]
+    assert fork and fork[0] < names.index(REOPENED)
+    probes = [e["payload"] for e in events if e["event_type"] == "stall_frame_probe"]
+    assert sorted(p["side"] for p in probes) == ["current", "replayed"]
+    assert not any(p["passed"] for p in probes)
+    gates = [e["payload"] for e in events if e["event_type"] == "suite_gate"]
+    assert gates[0]["failing"] == ["test failed: clean_then_check"]
+    assert gates[-1]["outcome"] == "pass"
+    assert promote_candidate(repo, approve=True).promoted
+    shipped = git(repo, "show", "feat:lib.py").stdout
+    assert shipped.index("label.strip()") < shipped.index("if not label:")
+
+
+def test_nothing_lands_when_the_model_refuses_the_repose(tmp_path):
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.composition_reopen import REOPENED
+    from capybase.resolution_engine import ResolutionEngine
+
+    cfg = _cfg()
+    repo = _repo(tmp_path)
+    client = _Client("")
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert not report.would_succeed
+    events = _report_events(report)
+    assert not [e for e in events if e["event_type"] == REOPENED]
+    assert not promote_candidate(repo, approve=True).promoted
