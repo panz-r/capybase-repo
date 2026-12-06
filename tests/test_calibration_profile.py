@@ -771,6 +771,44 @@ def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
         ModelProfile.load(p).capability.generation_timeout_seconds)
 
 
+def test_the_overlay_reads_every_knob_from_the_profile_by_its_name():
+    """The tuple names the knobs a profile may set, and the overlay wrote
+    their eleven values out again beside it. A knob added to one and not
+    the other raised a KeyError one line later, at the overlay's first
+    read. The overlay reads each knob of the tuple from the profile now;
+    every name in the tuple is a field of the profile and of the config,
+    and each one is really overlaid."""
+    import inspect
+
+    from capybase.calibration_profile import (
+        PROFILE_KNOBS,
+        ModelProfile,
+        apply_profile,
+    )
+    from capybase.config import ModelConfig
+
+    fresh = ModelConfig()
+    distinct = {
+        "max_tokens": 4096, "json_mode": not fresh.json_mode,
+        "capture_token_entropy": not fresh.capture_token_entropy,
+        "generation_timeout_seconds": fresh.generation_timeout_seconds + 7,
+        "context_window": 9999, "samples": fresh.samples + 3,
+        "two_pass": not fresh.two_pass, "plan_search": not fresh.plan_search,
+        "prompt_variants": not fresh.prompt_variants,
+        "diverse_sampling": not fresh.diverse_sampling,
+        "enable_self_consistency": not fresh.enable_self_consistency,
+    }
+    assert set(distinct) == set(PROFILE_KNOBS)
+    # the profile is fit for the config's own model: the name-match gate
+    new, overridden = apply_profile(fresh, ModelProfile(fresh.model, **distinct))
+    assert all(getattr(new, k) == v for k, v in distinct.items())
+    assert set(overridden) == set(PROFILE_KNOBS)
+    for k in PROFILE_KNOBS:
+        assert k in ModelConfig.model_fields, k
+    # the overlay has no second copy of the list
+    assert '"max_tokens": profile.max_tokens' not in inspect.getsource(apply_profile)
+
+
 def test_the_embedding_floor_is_one_number():
     """The floor an embedding match must clear to be shown was 0.35 at seven
     seats: the retriever's own default, the calibration's baseline, the

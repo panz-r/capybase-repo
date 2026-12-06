@@ -711,19 +711,8 @@ def apply_profile(
             stacklevel=2,
         )
 
-    updates: dict[str, Any] = {
-        "max_tokens": profile.max_tokens,
-        "json_mode": profile.json_mode,
-        "capture_token_entropy": profile.capture_token_entropy,
-        "generation_timeout_seconds": profile.generation_timeout_seconds,
-        "context_window": profile.context_window,
-        "samples": profile.samples,
-        "two_pass": profile.two_pass,
-        "plan_search": profile.plan_search,
-        "prompt_variants": profile.prompt_variants,
-        "diverse_sampling": profile.diverse_sampling,
-        "enable_self_consistency": profile.enable_self_consistency,
-    }
+    # every knob the profile may set, read by the name the tuple gives it
+    updates: dict[str, Any] = {k: getattr(profile, k) for k in PROFILE_KNOBS}
     overridden = [k for k in PROFILE_KNOBS if getattr(model_cfg, k) != updates[k]]
     # ``model_config_validate`` isn't needed; pydantic re-validates on construct.
     new_cfg = model_cfg.model_copy(update=updates)
