@@ -673,13 +673,56 @@ def _side_intent_block(unit: ConflictUnit) -> str:
         parts.append(render_obligation_block(obligations).rstrip("\n"))
     except Exception:  # noqa: BLE001 - obligations are advisory, never break the prompt
         pass
+    fact = _shared_introductions_block(unit)
+    if fact:
+        parts.append(fact.rstrip("\n"))
     parts = [p for p in parts if p]
     if not parts:
         return ""
     return "\n\n".join(parts) + "\n\n"
 
 
-def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
+#: How many tokens the fact lists before it says there are more
+_MAX_SHARED_SHOWN = 12
+_NUMBER_TOKEN = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _shared_introductions(unit: ConflictUnit) -> frozenset:
+    """The unit's shared introductions; empty when they cannot be read."""
+    try:
+        from capybase.obligations import shared_introductions
+        return shared_introductions(unit)
+    except Exception:  # noqa: BLE001 — the fact is advisory
+        return frozenset()
+
+
+def _shared_introductions_block(unit: ConflictUnit) -> str:
+    """The tokens both sides' additions introduce, as a fact for the model.
+
+    Two sides that each add a line with the same new number or name have
+    something in common that neither the obligations ("must preserve" each
+    line) nor the outline says. This states it and draws no conclusion from
+    it: whether the two additions can share the token is the model's to
+    judge. Empty when they introduce nothing in common — the common case,
+    where the prompt is unchanged."""
+    shared = sorted(
+        _shared_introductions(unit),
+        key=lambda tok: (0 if _NUMBER_TOKEN.fullmatch(tok) else 1, len(tok), tok))
+    if not shared:
+        return ""
+    shown = ", ".join(shared[:_MAX_SHARED_SHOWN])
+    if len(shared) > _MAX_SHARED_SHOWN:
+        shown += f", …and {len(shared) - _MAX_SHARED_SHOWN} more"
+    return (
+        "SHARED INTRODUCTIONS: both sides add lines that introduce the same "
+        f"token(s): {shown} — in neither BASE nor the rest of this file.\n"
+        "Keep each side's intent and make the two additions consistent where "
+        "they share these tokens: kept exactly as they are, two names, numbers "
+        "or slots may collide.\n")
+
+
+def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0,
+                               shared: bool = False) -> str:
     """3-way structural context annotation for the LLM prompt (Improvement #6).
 
     Shows which structural units exist in the file, which unit the conflict
@@ -737,7 +780,8 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
                 return ""
             annotation = render_structural_context(
                 diff, conflict_span=None,
-                enclosing_symbol=unit.enclosing_symbol)
+                enclosing_symbol=unit.enclosing_symbol,
+                shared_introductions=shared)
             if not annotation:
                 return ""
             if attempt >= 1:
@@ -833,7 +877,8 @@ def _structural_context_block(unit: ConflictUnit, *, attempt: int = 0) -> str:
         # names the WRONG unit whenever anything shifted above.
         annotation = render_structural_context(
             diff, conflict_span=unit.marker_span,
-            enclosing_symbol=unit.enclosing_symbol)
+            enclosing_symbol=unit.enclosing_symbol,
+            shared_introductions=shared)
         if not annotation:
             return ""
         # Same tentative gate as the multi-hunk path: the "Required: preserve
@@ -1962,8 +2007,7 @@ def _resolve_prompt_parts(
     augmentation sections (few-shot, deps, anchor, surrounding context) are
     trimmed to fit, protecting the three sides + output contract. The trims are
     returned as ``trims`` for the caller to journal. When ``budget`` is None or
-    disabled, this is a no-op (current behavior).
-    """
+    disabled, this is a no-op (current behavior).    """
     if profile is None:
         profile = active_profile()
     # β3's display layer: the model's resolve prompt (and the journal
@@ -2132,7 +2176,9 @@ def _resolve_prompt_parts(
     # "preserve ALL units" directive strips on retries exactly as the
     # repair path does (the pass-8 finding — the directive persisted on
     # every blind-regeneration retry).
-    struct_ctx = _structural_context_block(unit, attempt=attempt)
+    struct_ctx = _structural_context_block(
+        unit, attempt=attempt,
+        shared=bool(_shared_introductions(unit)))
     # Function-local context: enclosing function signature + ±3 lines around
     # the conflict. Gives the model local scope awareness (parameter types,
     # variable declarations) that the file-level skeleton can't provide.
@@ -3875,7 +3921,9 @@ def build_repair_prompt(
     # tentative — gated on attempt == 0 inside _structural_context_block so the
     # model gets orientation on every attempt but isn't over-constrained by the
     # preserve directive on a second repair where the correct fix may restructure.
-    struct_ctx = _structural_context_block(unit, attempt=attempt)
+    struct_ctx = _structural_context_block(
+        unit, attempt=attempt,
+        shared=bool(_shared_introductions(unit)))
     # Repair few-shot anchor : top-1 quality-filtered
     # example. Rendered as a compact one-shot AFTER the feedback and BEFORE the
     # plan-first step so the model has a concrete resolution pattern in mind.

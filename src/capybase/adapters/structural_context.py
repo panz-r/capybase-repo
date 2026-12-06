@@ -71,7 +71,8 @@ assert set(_CHANGE_LABELS) == _ALL_CHANGE_KINDS, (
 )
 
 
-def _render_import_surface(diff: StructuralDiff3Way) -> str:
+def _render_import_surface(diff: StructuralDiff3Way, *,
+                           shared_introductions: bool = False) -> str:
     """Render the import-surface change block, or "" when no import changed.
 
     Surveys of structured-merge tools find import handling is the single
@@ -217,7 +218,12 @@ def _render_import_surface(diff: StructuralDiff3Way) -> str:
         "(CONFLICT" in s for s in cur_adds + rep_adds
     )
     if not cur_drops and not rep_drops and (cur_adds or rep_adds) and not has_conflict:
-        head += " — union them (imports are additive; keep every side's adds)"
+        # The additions are additive only where they introduce nothing in
+        # common. Two defines that chose the same number are not: say what
+        # to keep, and let the shared-introductions fact say the rest.
+        head += (" — keep every side's adds (they introduce a token in "
+                 "common: see SHARED INTRODUCTIONS)" if shared_introductions
+                 else " — union them (imports are additive; keep every side's adds)")
     out = [head]
     if survivors:
         out.append(f"→ merged imports must include: {', '.join(survivors)}")
@@ -229,6 +235,8 @@ def render_structural_context(
     diff: StructuralDiff3Way,
     conflict_span: tuple[int, int] | None = None,
     enclosing_symbol: str | None = None,
+    *,
+    shared_introductions: bool = False,
 ) -> str:
     """Render a structural context annotation block for the LLM prompt.
 
@@ -272,7 +280,8 @@ def render_structural_context(
     # make that instruction explicit instead of leaving the model to infer it
     # from a generic "[MODULE_STMT] json: ADDED" line. Emits only when at least
     # one import unit changed.
-    import_block = _render_import_surface(diff)
+    import_block = _render_import_surface(
+        diff, shared_introductions=shared_introductions)
     if import_block:
         lines.append(import_block)
 
@@ -309,7 +318,14 @@ def render_structural_context(
             "synthesize both changes."
         )
     elif not diff.delete_modify_conflicts:
+        # No unit is modified by both — but the outline cannot see two
+        # additions that chose the same token, and "independently" is the
+        # one word that is wrong for them.
         lines.append(
+            "Structural conflicts: NONE in the outline (modifications are in "
+            "separate units) — preserve each side's changes, consistently "
+            "where they introduce a token in common (see SHARED INTRODUCTIONS)."
+            if shared_introductions else
             "Structural conflicts: NONE (modifications are in separate units) — "
             "preserve each side's changes independently."
         )

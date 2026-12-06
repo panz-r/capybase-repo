@@ -22,6 +22,12 @@ replayed) — no git, no model, no I/O — so it's exhaustively unit-testable. T
 diff is histogram-based (:mod:`capybase.diff`, no new dependencies), matching the resolver and
 :mod:`merge_intent`.
 
+Shared introductions: a token that stands in both sides' ADDED lines and in
+neither the base nor the file outside the conflict block is something the
+two additions have in common — two names, numbers or slots they both chose.
+It is a fact about the text and nothing more (whether the additions can share
+it is not derived here): the resolve prompt states it.
+
 The replace-opcode gap: no existing helper returns BOTH the removed base lines
 AND the replacement for a ``replace``. :func:`extract_obligations` does, so a
 modification is captured as ``changed`` with both halves — the load-bearing case
@@ -30,6 +36,7 @@ the older validators structurally cannot see.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 from capybase.diff import line_matcher
@@ -79,10 +86,20 @@ class SideObligations:
 
 @dataclass(frozen=True)
 class Obligations:
-    """Both sides' obligations vs base."""
+    """Both sides' obligations vs base.
+
+    ``shared``: the tokens both sides' ``added`` lines introduce — in
+    neither the base nor the file outside the conflict block. Empty for a
+    conflict whose additions introduce nothing in common, and for an
+    :class:`Obligations` built by hand. ``language`` is the unit's: strings
+    and comments are masked in it, and the mask reads a C directive as a
+    comment under the default family.
+    """
 
     current: SideObligations
     replayed: SideObligations
+    shared: frozenset[str] = frozenset()
+    language: str | None = None
 
 
 def extract_obligations(unit: "object") -> Obligations:
@@ -149,13 +166,86 @@ def extract_obligations(unit: "object") -> Obligations:
             if marker_base:
                 base = marker_base
             elif _base_far_exceeds_sides(base, current, replayed):
+                cur = _added_only(base, current)
+                rep = _added_only(base, replayed)
                 return Obligations(
-                    current=_added_only(base, current),
-                    replayed=_added_only(base, replayed))
+                    current=cur, replayed=rep,
+                    shared=_shared_introductions(unit, base, cur.added, rep.added),
+                    language=getattr(unit, "language", None))
+    cur = _side_obligations(base, current)
+    rep = _side_obligations(base, replayed)
     return Obligations(
-        current=_side_obligations(base, current),
-        replayed=_side_obligations(base, replayed),
+        current=cur,
+        replayed=rep,
+        shared=_shared_introductions(unit, base, cur.added, rep.added),
+        language=getattr(unit, "language", None),
     )
+
+
+#: A token for the introductions: a number with its sign when it is written
+#: with one, or an identifier. Punctuation carries nothing.
+_TOKEN_RE = re.compile(r"-?\d+(?:\.\d+)?|[A-Za-z_]\w*")
+
+
+def _token_list(text: str, language: str | None) -> list[str]:
+    """The identifiers and numbers of ``text``, in order, read with strings
+    and comments masked: a number inside either is prose, not a value."""
+    from capybase.brace_utils import masked_lines
+    return _TOKEN_RE.findall("\n".join(masked_lines(text or "", language)))
+
+
+def _tokens(text: str, language: str | None) -> set[str]:
+    return set(_token_list(text, language))
+
+
+def _outside_the_block(unit) -> str:
+    """The unit's file text with its own conflict block left out. Without a
+    block to leave out, the whole text is what is known."""
+    original = getattr(unit, "original_worktree_text", "") or ""
+    span = getattr(unit, "marker_span", None)
+    if not isinstance(span, (tuple, list)) or len(span) != 2:
+        return original
+    try:
+        start, end = int(span[0]), int(span[1])
+    except (TypeError, ValueError):
+        return original
+    lines = original.split("\n")
+    if start < 0 or end >= len(lines) or start > end:
+        return original
+    return "\n".join(lines[:start] + lines[end + 1:])
+
+
+def shared_introductions(unit) -> frozenset[str]:
+    """The tokens both sides' ADDED lines introduce: in each side's
+    additions, and in neither the base nor the file outside the conflict
+    block. Pure; never raises (a unit without its sides yields nothing)."""
+    try:
+        return extract_obligations(unit).shared
+    except Exception:  # noqa: BLE001 — the fact is advisory
+        return frozenset()
+
+
+def _shared_introductions(unit, base: str, added_cur, added_rep) -> frozenset[str]:
+    """The derivation, on the obligations' own scoped base and added lines.
+    The candidates are the small sets (the added lines, masked); whether a
+    candidate is already known is asked of the base and the rest of the file
+    as they stand — a candidate that appears there only inside a comment or
+    a string reads as known, which withholds a fact and never invents one."""
+    try:
+        lang = getattr(unit, "language", None)
+        cand = (_tokens("\n".join(added_cur or ()), lang)
+                & _tokens("\n".join(added_rep or ()), lang))
+        if not cand:
+            return frozenset()
+        texts = [base or "", _text(unit, "base"), _outside_the_block(unit)]
+        shared = set()
+        for tok in cand:
+            rx = re.compile(r"(?<![\w.])" + re.escape(tok) + r"(?![\w.])")
+            if not any(rx.search(x or "") for x in texts):
+                shared.add(tok)
+        return frozenset(shared)
+    except Exception:  # noqa: BLE001 — never raises
+        return frozenset()
 
 
 def _base_far_exceeds_sides(base: str, current: str,
