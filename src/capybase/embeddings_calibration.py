@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from capybase.embeddings_corpus import probes
-from capybase.memory.retriever import _cosine
+from capybase.memory.retriever import EmbeddingRetriever, _cosine
 from capybase.stats import (
     huber_isotonic_fit,
     isotonic_fit,
@@ -43,7 +43,7 @@ from capybase.stats import (
 
 # The default floor the EmbeddingRetriever ships with — used as the fallback
 # when calibration can't run, and as the baseline the report compares against.
-DEFAULT_MIN_SIMILARITY = 0.35
+DEFAULT_MIN_SIMILARITY = EmbeddingRetriever.MIN_SIMILARITY
 
 # Multiplier for the MAD-based zone thresholds: a zone boundary
 # sits k robust-σ from the class median. k=2.5 ≈ the ~99% band under mild

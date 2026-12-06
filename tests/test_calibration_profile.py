@@ -769,3 +769,35 @@ def test_rr25_07_bool_nan_rejection_and_tmp_cleanup(tmp_path, monkeypatch):
     assert ModelProfile.load(p) is not None
     assert math.isfinite(
         ModelProfile.load(p).capability.generation_timeout_seconds)
+
+
+def test_the_embedding_floor_is_one_number():
+    """The floor an embedding match must clear to be shown was 0.35 at seven
+    seats: the retriever's own default, the calibration's baseline, the
+    config field's default, three in this profile and the calibrate
+    command's "was" line. One constant names it, the config's, and the
+    others read it: a change at one seat cannot leave the rest behind."""
+    from capybase.config import (
+        DEFAULT_EMBEDDING_MIN_SIMILARITY,
+        MemoryConfig,
+    )
+    from capybase.embeddings_calibration import DEFAULT_MIN_SIMILARITY
+    from capybase.memory.retriever import EmbeddingRetriever
+    from capybase.calibration_profile import RetrievalProfile
+    floor = DEFAULT_EMBEDDING_MIN_SIMILARITY
+    assert floor == 0.35
+    assert MemoryConfig().embedding_min_similarity == floor
+    assert EmbeddingRetriever.MIN_SIMILARITY == floor
+    assert DEFAULT_MIN_SIMILARITY == EmbeddingRetriever.MIN_SIMILARITY
+    assert RetrievalProfile().embedding_min_similarity == floor
+    assert ModelProfile("x").retrieval.embedding_min_similarity == floor
+    loaded = ModelProfile.from_dict(
+        {"model": "x", "max_tokens": 4096, "prompt": _PROMPT})
+    assert loaded.retrieval.embedding_min_similarity == floor
+    # the calibrate command's "was" line starts from the same number
+    import inspect
+
+    from capybase import cli
+    src = inspect.getsource(cli)
+    assert "prev_floor = DEFAULT_EMBEDDING_MIN_SIMILARITY" in src
+    assert "prev_floor = 0.35" not in src

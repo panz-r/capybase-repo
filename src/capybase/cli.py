@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from capybase import __version__
-from capybase.config import Config, ModelConfig
+from capybase.config import DEFAULT_EMBEDDING_MIN_SIMILARITY, Config, ModelConfig
 from capybase.orchestrator import Orchestrator
 from pydantic import ValidationError
 
@@ -998,7 +998,7 @@ def _run_calibrate_embeddings(
 
     resolved = resolve_profile_path(repo, profile_path)
     written = False
-    prev_floor = 0.35
+    prev_floor = DEFAULT_EMBEDDING_MIN_SIMILARITY
     drift = None  # advisory drift-vs-baseline report
     drift_skip = ""   # RR38-41: why the drift comparison was skipped
     # s27-82: the placeholder profile (used when no VALID profile exists —

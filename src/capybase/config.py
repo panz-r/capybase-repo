@@ -1049,6 +1049,15 @@ class StructuralConfig(BaseModel):
     project_separators: bool = True
 
 
+#: The cosine-similarity floor below which an embedding match is NOT surfaced
+#: as a few-shot example. The conservative guess every seat ships with: the
+#: retriever's own default, the calibration's baseline and the model
+#: profile's default all read it here. ``capybase calibrate-embeddings``
+#: derives a model-specific value and stores it in the profile, which
+#: overrides this at runtime ("profile wins").
+DEFAULT_EMBEDDING_MIN_SIMILARITY = 0.35
+
+
 class MemoryConfig(BaseModel):
     """RAG experience replay: retrieve past successful merges as few-shot.
 
@@ -1084,15 +1093,15 @@ class MemoryConfig(BaseModel):
     # from a near-empty corpus).
     min_examples_for_retrieval: int = 3
     # The cosine-similarity floor below which an embedding match is NOT surfaced
-    # as few-shot (embeddings retriever only). Default is the conservative guess;
-    # ``capybase calibrate-embeddings`` derives a model-specific value and stores
-    # it in the profile, which overrides this at runtime ("profile wins").
+    # as few-shot (embeddings retriever only): the conservative guess named
+    # once above (a calibrated profile overrides it at runtime, "profile
+    # wins").
     # RR55-18: the [0, 1]-finite wall — a bare float admitted NaN
     # (silent RAG death: `s >= NaN` is all-False) and -1.0 (with a
     # broken zero-vector encoder, admit-the-unrelated). The profile
     # seat (calibration_profile.problems) additionally flags 0.0 on
     # the measured-floor domain (0, 1].
-    embedding_min_similarity: float = Field(default=0.35)
+    embedding_min_similarity: float = Field(default=DEFAULT_EMBEDDING_MIN_SIMILARITY)
 
     @field_validator("embedding_min_similarity")
     @classmethod

@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from capybase.config import ModelConfig
+from capybase.config import DEFAULT_EMBEDDING_MIN_SIMILARITY, ModelConfig
 from capybase.prompt_profile import DEFAULT_PROFILE, PromptProfile
 
 
@@ -144,7 +144,7 @@ class RetrievalProfile:
     embedding floor never disturbs the LLM mechanism settings, and vice versa.
     """
 
-    embedding_min_similarity: float = 0.35
+    embedding_min_similarity: float = DEFAULT_EMBEDDING_MIN_SIMILARITY
     embedding_calibration: dict[str, Any] = field(default_factory=dict)
     fusion_method: str = ""
 
@@ -298,7 +298,7 @@ class ModelProfile:
         prompt_variants: bool = False,
         diverse_sampling: bool = False,
         enable_self_consistency: bool = False,
-        embedding_min_similarity: float = 0.35,
+        embedding_min_similarity: float = DEFAULT_EMBEDDING_MIN_SIMILARITY,
         embedding_calibration: dict[str, Any] | None = None,
         fusion_method: str = "",
     ) -> None:
@@ -515,7 +515,8 @@ class ModelProfile:
         ret = RetrievalProfile(
             embedding_min_similarity=_float_value(
                 "retrieval", "embedding_min_similarity",
-                _sec("retrieval", "embedding_min_similarity", 0.35)),
+                _sec("retrieval", "embedding_min_similarity",
+                     DEFAULT_EMBEDDING_MIN_SIMILARITY)),
             embedding_calibration=_coerce_calibration(_sec("retrieval", "embedding_calibration", {})),
             fusion_method=str(_sec("retrieval", "fusion_method", "") or ""),
         )

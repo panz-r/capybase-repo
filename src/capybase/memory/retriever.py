@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from capybase.conflict_model import HistoricalExample
+from capybase.config import DEFAULT_EMBEDDING_MIN_SIMILARITY
 from capybase.memory.store import Experience, ExperienceStore
 from capybase.stats import mad as _mad, median as _median
 
@@ -381,10 +382,11 @@ class EmbeddingRetriever:
 
     # Minimum cosine similarity to surface an example as a few-shot. Embeddings on
     # a small local model are noisier than OpenAI-scale ones; a modest floor keeps
-    # genuinely-unrelated conflicts out of the prompt. This is the DEFAULT; the
-    # applied value comes from a calibrated profile (``calibrate-embeddings``) and
-    # is injected via the ``min_similarity`` constructor parameter.
-    MIN_SIMILARITY = 0.35
+    # genuinely-unrelated conflicts out of the prompt. This is the DEFAULT, the
+    # config's own guess; the applied value comes from a calibrated profile
+    # (``calibrate-embeddings``) and is injected via the ``min_similarity``
+    # constructor parameter.
+    MIN_SIMILARITY = DEFAULT_EMBEDDING_MIN_SIMILARITY
 
     def __init__(
         self, store: ExperienceStore, client: object, *,
