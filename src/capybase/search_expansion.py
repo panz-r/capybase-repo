@@ -187,6 +187,32 @@ class SearchExpander:
                     out.append((p, lineno, line.strip(), line))
         return out
 
+    @staticmethod
+    def _is_definition_head(text: str, symbol: str, raw: str) -> bool:
+        """Whether a line that names ``symbol`` is its definition's own head
+        and not a call: the keyword forms (``def f(``, ``fn f(``), a real
+        prefix — a return type or a qualified path — before the name, or the
+        bare column-0 form on the raw line. A trailing ``;`` marks a call
+        statement, even a qualified one.
+
+        One law for both scans. The keyword and return-type forms never
+        matched a bare symbol-head pattern, so ``def compute(``, ``fn
+        compute(`` and ``void compute(`` were reported as call sites of
+        themselves (RR14-36 at the first scan, RR19-63 at the second, which
+        had copied the bare pattern); the third clause is the raw-text law
+        of column 0 (RR37-33)."""
+        _s = text.lstrip()
+        return bool((not text.rstrip().endswith(";")) and (
+            re.match(rf"(?:def\s+|fn\s+){re.escape(symbol)}\s*\(", _s)
+            or re.match(
+                rf"(?!(?:return|let|else|if|while|for|switch"
+                rf"|match)\b)"
+                rf"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)"
+                rf"{re.escape(symbol)}\s*\(", _s)
+            or re.match(
+                rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
+                raw)))   # RR37-33: column-0 on the RAW line
+
     def _hit(self, path: Path, line: int, line_text: str, kind: str,
              symbol: str = "") -> ExpansionHit:
         rel = str(path.relative_to(self.root))
@@ -291,18 +317,7 @@ class SearchExpander:
             # so `return target()` and an indented bare call stay
             # hits; the third clause is the pre-fix raw-text law
             # (column-0 bare/qualified) unchanged.
-            _s = text.lstrip()
-            if (not text.rstrip().endswith(";")) and (
-                    re.match(rf"(?:def\s+|fn\s+){re.escape(symbol)}\s*\(",
-                             _s)
-                    or re.match(
-                        rf"(?!(?:return|let|else|if|while|for|switch"
-                        rf"|match)\b)"
-                        rf"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)"
-                        rf"{re.escape(symbol)}\s*\(", _s)
-                    or re.match(
-                        rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
-                        _raw)):   # RR37-33: column-0 on the RAW line
+            if self._is_definition_head(text, symbol, _raw):
                 continue  # the definition itself, not a wrapping call
             res.hits.append(self._hit(path, line, text, "call_in_body", symbol))
         res.evidence["scan_pattern"] = call_rx
@@ -389,20 +404,8 @@ class SearchExpander:
             # compute(` and `void compute(` were reported as call
             # sites of themselves (the wrapper site's comment carries
             # the full history). Same three clauses, same semantics.
-            _s = text.lstrip()
-            if (not text.rstrip().endswith(";")) and (
-                    re.match(rf"(?:def\s+|fn\s+){re.escape(symbol)}\s*\(",
-                             _s)
-                    or re.match(
-                        rf"(?!(?:return|let|else|if|while|for|switch"
-                        rf"|match)\b)"
-                        rf"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)"
-                        rf"{re.escape(symbol)}\s*\(", _s)
-                    or re.match(
-                        rf"^(?:[\w:<>,\s]*::)?{re.escape(symbol)}\s*\(",
-                        _raw)):   # RR37-33: column-0 on the RAW line
-                continue  # definition heads are not callers (a trailing
-                          # ';' marks a call STATEMENT, even qualified)
+            if self._is_definition_head(text, symbol, _raw):
+                continue  # definition heads are not callers
             res.hits.append(self._hit(path, line, text, "call_site", symbol))
         res.evidence["scan_pattern"] = call_rx
         return res

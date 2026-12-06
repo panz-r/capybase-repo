@@ -388,3 +388,26 @@ def test_rr24_60_callable_same_arity_near_names_only(tmp_path):
                                      "parse_token")
     assert [h.anchor.symbol for h in res2.hits] == ["parse_tok"]
     assert res2.evidence["reference_arities"] is None
+
+
+def test_the_definition_head_is_one_reading_for_both_scans():
+    """Both scans — the wrapper site's and the call site's — read a line
+    that names the symbol against the same three clauses, and each wrote
+    them out. One predicate answers now, and neither scan carries a copy."""
+    import inspect
+
+    from capybase.search_expansion import SearchExpander
+    head = SearchExpander._is_definition_head
+    for text in ("def compute(self):", "    fn compute(x: i32) {",
+                 "void compute() {", "int ns::compute(int a) {",
+                 "static inline ::compute() {"):
+        assert head(text, "compute", text) is True, text
+    # column 0 on the raw line is a definition head, also unqualified
+    assert head("compute() {", "compute", "compute() {") is True
+    assert head("    compute() {", "compute", "    compute() {") is False
+    # calls: a trailing semicolon marks one, even qualified
+    for text in ("    return compute(1);", "obj.compute();", "ns::compute();",
+                 "let x = compute(2);"):
+        assert head(text, "compute", text) is False, text
+    src = inspect.getsource(SearchExpander)
+    assert src.count(r"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)") == 1
