@@ -74,16 +74,21 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from types import SimpleNamespace
-
 from capybase.adapters.parsers import (
     splice_all_resolutions,
     splice_all_resolutions_with_ranges,
 )
 from capybase.cross_unit import _SEED_PROXIMITY_TOLERANCE
 from capybase.conflict_model import estimate_tokens
-from capybase.side_take_reopen import file_spans, side_text, taken_side
-from capybase.test_execution import gate_restore, gate_stash
+from capybase.reopen_common import (
+    CandidateFile,
+    emit as _emit,
+    evidence_lines,
+    file_spans,
+    keep_round,
+    side_text,
+    taken_side,
+)
 
 SUITE_FAILED = "suite gate failed"
 MECHANISM = "composition_reopen"
@@ -141,6 +146,9 @@ COMPOSING_PROVENANCES = frozenset({
 MAX_POSED = 3
 #: Unions one step mirrors, each at one gate when it compiles
 MAX_MIRRORED = 2
+#: Lines of the suite's words the rung reads: to locate a unit among the
+#: composed ones, and to show beside the rejected resolution
+_EVIDENCE_LINES = 8
 #: The record of a landed model's ask
 _MODEL_SEAT = {
     "candidate": "model", "provenance": WEAVE_PROVENANCE,
@@ -284,16 +292,6 @@ def path_order(result, here, evidence) -> list:
             found = False
         (first if found else rest).append(path)
     return first + rest
-
-
-def evidence_lines(orch) -> list[str]:
-    """The suite's words about the composition that stalled: captured once
-    at the seam, before any repair's re-gate overwrote them. A run without
-    that capture reads the gate's last lines, as its siblings do."""
-    lines = getattr(orch, "_seam_entry_error_lines", None)
-    if lines is None:  # no capture was made: the gate's last lines stand in
-        lines = getattr(orch, "_last_gate_error_lines", None) or []
-    return [str(x) for x in lines if x][:8]
 
 
 # ---------------------------------------------------------------------------
@@ -606,7 +604,7 @@ def try_reopen_composed(orch, result) -> bool:
         _emit(orch, DECLINED, path=None, candidate=None, stage="entry",
               reason="no_composed_unit")
         return False
-    evidence = evidence_lines(orch)
+    evidence = evidence_lines(orch, _EVIDENCE_LINES)
     paths: list = []
     for _ou, unit, _c in here:
         if unit.path not in paths:
@@ -637,18 +635,6 @@ def try_reopen_composed(orch, result) -> bool:
                   units=[u.unit_id for _o, u, _c in here if u.path == path][:8])
             return False
     return False
-
-
-def _emit(orch, event: str, *, path, candidate, stage: str, reason=None,
-          **extra) -> None:
-    try:
-        orch.journal.emit(
-            event,
-            {"path": path, "candidate": candidate, "stage": stage,
-             "reason": reason, **extra},
-            step_index=orch.step, **({"path": path} if path else {}))
-    except Exception:  # noqa: BLE001 — the journal never breaks the rung
-        pass
 
 
 def _reopen_path(orch, result, path, here, evidence, left) -> bool:
@@ -683,55 +669,26 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                      else [u.unit_id for _o, u, _c in posed][:8]),
               **extra)
 
-    # The pre-rung bytes every decline puts back. An absent file is one
-    # case: nothing is snapshotted, and a candidate the gate wrote is
-    # removed again. Any other read error declines the rung here.
+    # The file as the rung entered on it: its bytes go back on every
+    # decline, and the gate's verdict on them with them. An absent file is
+    # one case; any other read error declines the rung here.
     try:
-        snapshot: bytes | None = target.read_bytes()
-    except FileNotFoundError:
-        snapshot = None
+        entered = CandidateFile(orch, target)
     except OSError as exc:
         _decline(None, "snapshot", f"{type(exc).__name__}: {exc}"[:160])
         return False
-    # What the gate said about those bytes goes back with them: a candidate
-    # the gate judged and the rung then declined leaves the tree it judged
-    # gone, and the verdict that stands after the rung must describe the
-    # tree that is here.
-    _gate_stash_entry = gate_stash(orch)
-
-    def _restore():
-        if snapshot is not None:
-            target.write_bytes(snapshot)
-        else:
-            target.unlink(missing_ok=True)
-        gate_restore(orch, _gate_stash_entry)
-
-    pristine = None
     sides: dict = {}
+    pristine = None
     try:
         sides = orch._stall_stage_sides(path) or {}
         pristine = [t for t in sides.values() if (t or "").strip()] or None
     except Exception:  # noqa: BLE001 — the sides are advisory evidence
         pristine = None
-
-    def _verify(spans, buffer):
-        # the gauntlet builds from disk: the candidate goes on the worktree
-        # first and the snapshot goes back when it fails. The write is
-        # inside the try: one that failed half-way left a truncated file
-        # standing, and nothing put the snapshot back.
-        try:
-            target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
-            return orch.verification.verify_file(
-                path, language, original, spans,
-                repo_root=str(orch.git.repo), whole_text=buffer,
-                pristine_side_texts=pristine)
-        except Exception as exc:  # noqa: BLE001 — a failed gauntlet declines
-            return SimpleNamespace(
-                passed=False,
-                hard_failures=[f"{type(exc).__name__}: {exc}"[:160]],
-                resolved_text=None)
-        finally:
-            _restore()
+    # the gauntlet builds from disk: a candidate goes on the worktree first
+    # and this file goes back when it has judged
+    _restore = entered.restore
+    _verify = entered.verify(
+        path=path, language=language, original=original, pristine=pristine)
 
     # Before any model is asked: the mirror of a union of two additions. The
     # suite rejected one order of lines the inputs do not order; the other
@@ -765,7 +722,8 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
     budget = getattr(engine, "token_budget", None)
     judged = judged_text(
-        snapshot, (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path))
+        entered.snapshot,
+        (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path))
     try:
         starts = placements(original, accepted, judged)
     except Exception:  # noqa: BLE001 — nothing placed is nothing marked
@@ -817,7 +775,7 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                      prompt_tokens=prompt_tok, output_tokens=out_tok,
                      window=window)
             continue
-        _keep_round(orch, unit, 0, asked=prompt)
+        keep_round(orch, (unit,), 0, asked=prompt)
         left["posed"] -= 1      # spent at the call, not at the candidate
         try:
             resp = engine.raw_complete(
@@ -829,7 +787,7 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
             _decline("model", "prompt", "model_call_failed", unit,
                      error=f"{type(exc).__name__}: {exc}"[:120])
             continue
-        _keep_round(orch, unit, 0, reply=raw)
+        keep_round(orch, (unit,), 0, reply=raw)
         try:
             merge = engine._candidate_from_response(
                 unit, f"{MECHANISM}.model", resp)
@@ -885,26 +843,6 @@ def _mirror_seat(order: str) -> dict:
                             "the other order passes the gate"),
             "gauntlet": "the other order of the two additions passes the "
                         "whole-file gauntlet"}
-
-
-def _keep_round(orch, unit, attempt: int, *, asked: str | None = None,
-                reply: str | None = None) -> None:
-    """The ask and its reply under the unit, as every seat that asks the
-    model keeps them."""
-    jcfg = getattr(getattr(orch, "config", None), "journal", None)
-    store_p = getattr(orch.journal, "store_prompt", None)
-    store_r = getattr(orch.journal, "store_response", None)
-    if (jcfg is None or not getattr(jcfg, "enabled", False)
-            or not getattr(jcfg, "store_prompts", False)
-            or store_p is None or store_r is None):
-        return
-    try:
-        if asked is not None:
-            store_p(unit.unit_id, attempt, asked)
-        if reply is not None:
-            store_r(unit.unit_id, attempt, reply)
-    except Exception:  # noqa: BLE001 — the record never breaks the rung
-        pass
 
 
 def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,

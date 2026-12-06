@@ -39,8 +39,6 @@ the weave is told which arm is the deletion.
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
-
 from capybase.adapters.parsers import (
     _iter_fenced_blocks,
     normalize_model_nbsp,
@@ -48,7 +46,16 @@ from capybase.adapters.parsers import (
 )
 from capybase.composition_guard import region_base_texts
 from capybase.conflict_model import estimate_tokens
-from capybase.test_execution import gate_restore, gate_stash
+from capybase.reopen_common import (
+    CandidateFile,
+    emit as _emit,
+    evidence_lines,
+    file_spans,
+    keep_round,
+    other_side,
+    side_text,
+    taken_side,
+)
 
 SUITE_FAILED = "suite gate failed"
 MECHANISM = "side_take_reopen"
@@ -56,26 +63,6 @@ REOPENED = "side_take_reopened"
 DECLINED = "side_take_reopen_declined"
 WEAVE_PROVENANCE = "model_side_take_reopen"
 _TRUNCATED = ("length", "max_tokens", "content_filter")
-
-
-def taken_side(unit, text) -> str | None:
-    """Which pristine side a resolution text IS, verbatim: ``"current"``,
-    ``"replayed"``, or None. Both arms must be non-blank and differ; a text
-    that is neither arm is a weave, not a take."""
-    cur = (getattr(getattr(unit, "current", None), "text", "") or "").strip()
-    rep = (getattr(getattr(unit, "replayed", None), "text", "") or "").strip()
-    got = (text or "").strip()
-    if not cur or not rep or cur == rep or not got:
-        return None
-    if got == cur:
-        return "current"
-    if got == rep:
-        return "replayed"
-    return None
-
-
-def other_side(side: str) -> str:
-    return "replayed" if side == "current" else "current"
 
 
 #: The provenance the empty-side rule mints when it takes a side
@@ -126,10 +113,6 @@ def empty_side_taken_units(outcomes) -> list[tuple]:
         elif got == rep_arm:
             out.append((ou, unit, cand, "replayed"))
     return out
-
-
-def side_text(unit, side: str) -> str:
-    return getattr(unit, side).text or ""
 
 
 def side_taken_units(outcomes) -> list[tuple]:
@@ -215,14 +198,6 @@ def takeover_side_taken_units(
             entries.extend(path_entries)
             takeover_by_path[path] = (wf_ou, wf_side)
     return entries, takeover_by_path
-
-
-def file_spans(accepted: list, new_texts: dict) -> list:
-    """``(marker_span, text)`` for the whole file: the units named in
-    ``new_texts`` (unit_id -> text) take the new text, every other unit
-    keeps its accepted text."""
-    return [(u.marker_span, new_texts.get(u.unit_id, c.resolved_text))
-            for u, c in accepted]
 
 
 _MARKER_PREFIXES = ("<<<<<<<", "|||||||", "=======", ">>>>>>>")
@@ -419,12 +394,9 @@ def try_reopen_side_taken(orch, result) -> bool:
         _emit(orch, DECLINED, path=None, candidate=None, stage="entry",
               reason="no_side_taken_unit")
         return False
-    # The seam's own words, taken before any rung ran: they are what the
-    # suite said of the take. The live lines say the same only while every
-    # rung before this one puts its verdict back with its bytes.
-    failing = [str(x) for x in (
-        getattr(orch, "_seam_entry_error_lines", None)
-        or getattr(orch, "_last_gate_error_lines", None) or []) if x][:6]
+    # the seam's own words, taken before any rung ran: what the suite said
+    # of the take. Six of them; the re-pose shows the block eight.
+    failing = evidence_lines(orch, 6)
     paths: list = []
     for _ou, unit, _c, _s in taken:
         if unit.path not in paths:
@@ -445,18 +417,6 @@ def try_reopen_side_taken(orch, result) -> bool:
                          if u.path == path][:8])
             return False
     return False
-
-
-def _emit(orch, event: str, *, path, candidate, stage: str, reason=None,
-          **extra) -> None:
-    try:
-        orch.journal.emit(
-            event,
-            {"path": path, "candidate": candidate, "stage": stage,
-             "reason": reason, **extra},
-            step_index=orch.step, **({"path": path} if path else {}))
-    except Exception:  # noqa: BLE001 — the journal never breaks the rung
-        pass
 
 
 def _reopen_path(orch, result, path, taken, failing,
@@ -495,22 +455,15 @@ def _reopen_path(orch, result, path, taken, failing,
               reason=why, units=[u.unit_id for _o, u, _c, _s in here][:8],
               **extra)
 
-    # The pre-rung bytes every decline puts back. An absent file is one
-    # case: nothing is snapshotted, and a candidate the gate wrote is
-    # removed again. Any other read error declines the rung here, since a
+    # The file as the rung entered on it: its bytes go back on every
+    # decline, and the gate's verdict on them with them. An absent file is
+    # one case; any other read error declines the rung here, since a
     # candidate would go through the gate on a file nothing could restore.
     try:
-        snapshot: bytes | None = target.read_bytes()
-    except FileNotFoundError:
-        snapshot = None
+        entered = CandidateFile(orch, target)
     except OSError as exc:
         _decline(None, "snapshot", f"{type(exc).__name__}: {exc}"[:160])
         return False
-    # What the gate said about those bytes goes back with them: a candidate
-    # the gate judged and the rung then declined leaves the tree it judged
-    # gone, and the verdict that stands after the rung must describe the
-    # tree that is here.
-    _gate_stash_entry = gate_stash(orch)
     sides: dict = {}
     pristine = None
     try:
@@ -519,33 +472,11 @@ def _reopen_path(orch, result, path, taken, failing,
     except Exception:  # noqa: BLE001 — the sides are advisory evidence
         sides = {}
         pristine = None
-
-    def _restore():
-        if snapshot is not None:
-            target.write_bytes(snapshot)
-        else:
-            # absent before the rung: the gate's candidate leaves with it
-            target.unlink(missing_ok=True)
-        gate_restore(orch, _gate_stash_entry)
-
-    def _verify(spans, buffer):
-        # the gauntlet builds from disk: the candidate goes on the worktree
-        # first and the snapshot goes back when it fails. The write is
-        # inside the try: one that failed half-way left a truncated file
-        # standing, and nothing put the snapshot back.
-        try:
-            target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
-            return orch.verification.verify_file(
-                path, language, original, spans,
-                repo_root=str(orch.git.repo), whole_text=buffer,
-                pristine_side_texts=pristine)
-        except Exception as exc:  # noqa: BLE001 — a failed gauntlet declines
-            return SimpleNamespace(
-                passed=False,
-                hard_failures=[f"{type(exc).__name__}: {exc}"[:160]],
-                resolved_text=None)
-        finally:
-            _restore()
+    # the gauntlet builds from disk: a candidate goes on the worktree first
+    # and this file goes back when it has judged
+    _restore = entered.restore
+    _verify = entered.verify(
+        path=path, language=language, original=original, pristine=pristine)
 
     # 1. the other side
     flips = {unit.unit_id: side_text(unit, other_side(side))
@@ -572,27 +503,11 @@ def _reopen_path(orch, result, path, taken, failing,
 
     def _keep_round(attempt: int, *, asked: str | None = None,
                     reply: str | None = None) -> None:
-        """The weave's prompt and reply under each taken unit's rounds, as
-        every seat that asks the model keeps them. This seat kept neither: a
-        weave declined at the parse left the record with its first 300
-        characters and nothing of what the model was shown
-        (sea-orm-history-0019). The journal gives a later round in the same
-        slot an ``.rN`` sibling, so the unit's own rounds stand."""
-        jcfg = getattr(getattr(orch, "config", None), "journal", None)
-        store_p = getattr(orch.journal, "store_prompt", None)
-        store_r = getattr(orch.journal, "store_response", None)
-        if (jcfg is None or not getattr(jcfg, "enabled", False)
-                or not getattr(jcfg, "store_prompts", False)
-                or store_p is None or store_r is None):
-            return
-        for unit, _side in taken_arms:
-            try:
-                if asked is not None:
-                    store_p(unit.unit_id, attempt, asked)
-                if reply is not None:
-                    store_r(unit.unit_id, attempt, reply)
-            except Exception:  # noqa: BLE001 — the record never breaks the rung
-                pass
+        """The weave's prompt and reply under each taken unit's round. The
+        journal gives a later round in the same slot an ``.rN`` sibling, so
+        the unit's own rounds stand."""
+        keep_round(orch, [unit for unit, _side in taken_arms], attempt,
+                   asked=asked, reply=reply)
     base_file = (sides.get("base")
                  or getattr(getattr(taken_arms[0][0], "base", None), "text", "")
                  or "")
