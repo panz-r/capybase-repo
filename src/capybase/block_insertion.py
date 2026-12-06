@@ -27,12 +27,13 @@ from __future__ import annotations
 
 import hashlib
 
-from capybase.brace_utils import edit_preserves_balance
+from capybase.brace_utils import edit_preserves_balance, masked_lines
 from capybase.import_union import (
     ImportUnionResult,
     STATUS_APPLIED, STATUS_NOT_APPLICABLE, STATUS_BLOCKED, STATUS_AMBIGUOUS,
     RISK_TIER_A,
 )
+from capybase.union_text import file_lines
 
 
 def _normalize(line: str) -> str:
@@ -116,11 +117,8 @@ def propose_block_insertion(
         # doc comment or string ('/// let secret = 42;') classified
         # already-present and the transplant abstained over
         # comment-interior evidence, certifying misreported presence.
-        from capybase.brace_utils import _mask_strings_and_comments
-        _masked_resolved = _mask_strings_and_comments(
-            resolved_text, language=language or None)
         resolved_norms = {_normalize(l) for l in
-                          _masked_resolved.splitlines()
+                          masked_lines(resolved_text, language or None)
                           if l.strip()}
         fresh_lines = [l for l in candidate_lines
                        if _normalize(l) not in resolved_norms]
@@ -145,8 +143,14 @@ def propose_block_insertion(
                              "after_hash": before_hash},
             )
 
-        # Find the block's position in the other side's text.
-        other_lines = other_side_text.splitlines()
+        # Find the block's position in the other side's text. The raw
+        # lines and the masked ones below are read on ONE axis, the
+        # family's (union_text.file_lines, brace_utils.masked_lines):
+        # only a newline ends a line there. A form feed or a line
+        # separator inside a comment or a string ended a raw
+        # ``splitlines()`` line and not a masked one, and the span found
+        # on the raw axis selected a masked block one line off.
+        other_lines = file_lines(other_side_text)
         fresh_norms = [_normalize(l) for l in fresh_lines]
         # Find the contiguous run of missing lines in the other side.
         block_start, block_end = _find_block_in_other(
@@ -191,11 +195,10 @@ def propose_block_insertion(
         # a block STARTING on the continuation lines of a comment
         # opened BEFORE the span lost its opener under the slice-only
         # join, and the interior braces counted as code again.
-        # splitlines on the masked text aligns 1:1 with other_lines
-        # (the masker is length-preserving and keeps every \f/\r).
-        _masked_other = _mask_strings_and_comments(
-            other_side_text, language=language or None).splitlines()
-        _masked_span = _masked_other[block_start:block_end + 1]
+        # masked_lines splits the masked text on the newline alone, the
+        # axis other_lines are read on: index for index.
+        _masked_span = masked_lines(
+            other_side_text, language or None)[block_start:block_end + 1]
         _masked_block = "\n".join(_masked_span)
         _net = _masked_block.count("{") - _masked_block.count("}")
         while (_net > 0 and block_end + 1 < len(other_lines)

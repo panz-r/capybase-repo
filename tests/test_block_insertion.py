@@ -543,3 +543,25 @@ def test_rr24_42_transplanted_block_takes_the_candidates_convention():
     assert res3.status == "APPLIED"
     assert res3.text == ("fn foo() {\n    let a = 1;\n    let b = 2;\n"
                          "    let c = 3;\n    let z = 9;\n}")
+
+
+def test_a_page_separator_inside_a_comment_does_not_shift_the_masked_block():
+    """The other side's raw text and its masked copy were split on
+    different axes: a form feed inside a comment ends a raw
+    ``splitlines()`` line and not a masked one, so the span found on the
+    raw axis selected a masked block one line off. The brace count was
+    taken over the wrong lines: a block missing its own closer read as
+    balanced, the closer was not absorbed, and the insertion was blocked
+    for an imbalance the edit never made. Both axes are split on the
+    newline alone now, as the union family's are."""
+    r = propose_block_insertion(
+        "fn main() {\n    init();\n}\n",
+        [_add_ob("    if cfg::debug() {"), _add_ob("        dump_state();")],
+        base_text="fn main() {\n    init();\n}\n",
+        other_side_text=(
+            "fn main() {\n    /* page\x0cbreak */\n    init();\n"
+            "    if cfg::debug() {\n        dump_state();\n    }\n}\n"))
+    assert r.status == "APPLIED", r.certificate
+    assert "if cfg::debug() {" in r.text
+    assert r.text.endswith("}\n}\n")     # the absorbed own closer
+    assert "page\x0cbreak" not in r.text  # the comment is the other side's
