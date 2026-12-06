@@ -766,6 +766,41 @@ def test_the_step_mirrors_at_most_two_unions_however_many_files_hold_them(tmp_pa
     assert len(mirrors) == MAX_MIRRORED
 
 
+def test_a_write_that_fails_half_way_puts_the_file_back(tmp_path, monkeypatch):
+    """The gauntlet builds from disk, so a candidate is written for it. A
+    write that failed half-way raised before the gauntlet's own try: the
+    truncated file stood and nothing put the snapshot back. The write is
+    inside that try now: the candidate declines as one that did not
+    verify, and the pre-rung bytes return with the verdict."""
+    from capybase.composition_reopen import try_reopen_composed
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+    before = _spliced(UNION)
+    woven = MERGED + "    pass\n"
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     on_disk=before, engine=_engine({"resolved_text": woven}))
+    gate_said(orch, "test failed: a_value")
+    entry = gate_stash(orch)
+    real = Path.write_bytes
+    writes = []
+
+    def _half(self, data):
+        writes.append(len(data))
+        if len(writes) == 1:             # the mirror's or the model's candidate
+            real(self, data[:len(data) // 2])
+            raise OSError("no space left on device")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", _half)
+    # the unit's union has a mirror: that candidate's write is the one
+    # that fails, and the model's ask follows it
+    ou = _accepted(_unit(base=""), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert len(writes) > 1               # the rung went on; nothing escaped it
+    assert (tmp_path / PATH).read_text() == before
+    assert gate_stash(orch) == entry
+    assert _declines(orch)[0] == ("mirror", "verify", "OSError: no space left on device")
+
+
 def test_a_unit_declined_before_its_call_spends_none_of_the_steps_asks(tmp_path):
     """The cap counts the calls: a unit whose prompt could not be built
     never reached the model, and its place goes to another."""

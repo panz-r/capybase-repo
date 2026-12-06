@@ -387,6 +387,38 @@ def test_a_decline_removes_the_candidate_when_the_file_was_absent(tmp_path):
     assert res.outcomes[0].accepted is not None   # the take stands
 
 
+def test_a_write_that_fails_half_way_puts_the_file_back(tmp_path, monkeypatch):
+    """The gauntlet builds from disk, so a candidate is written for it. A
+    write that failed half-way raised before the gauntlet's own try: the
+    truncated file stood and nothing put the snapshot back. The write is
+    inside that try now: the candidate declines as one that did not
+    verify, and the pre-rung bytes return with the verdict."""
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+    u = _unit()
+    before = _spliced(CUR)
+    engine = _Engine(reply="```python\ndef a():\n    return 3\n```")
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     engine=engine)
+    gate_said(orch, "test failed: a_value")
+    entry = gate_stash(orch)
+    real = Path.write_bytes
+    writes = []
+
+    def _half(self, data):
+        writes.append(len(data))
+        if len(writes) == 1:             # the flip's candidate
+            real(self, data[:len(data) // 2])
+            raise OSError("no space left on device")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", _half)
+    assert try_reopen_side_taken(
+        orch, _result(_take(u, CUR, "current"))) is False
+    assert len(writes) > 1               # the rung went on; nothing escaped it
+    assert (tmp_path / PATH).read_text() == before
+    assert gate_stash(orch) == entry
+
+
 def test_an_unreadable_file_declines_the_rung_before_any_candidate(tmp_path):
     """Only an absent file is a case the rung can restore from. Any other
     read error declines it at once: a candidate would go through the

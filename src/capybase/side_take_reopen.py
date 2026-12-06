@@ -530,9 +530,11 @@ def _reopen_path(orch, result, path, taken, failing,
 
     def _verify(spans, buffer):
         # the gauntlet builds from disk: the candidate goes on the worktree
-        # first and the snapshot goes back when it fails
-        target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
+        # first and the snapshot goes back when it fails. The write is
+        # inside the try: one that failed half-way left a truncated file
+        # standing, and nothing put the snapshot back.
         try:
+            target.write_bytes(buffer.encode("utf-8", "surrogateescape"))
             return orch.verification.verify_file(
                 path, language, original, spans,
                 repo_root=str(orch.git.repo), whole_text=buffer,
