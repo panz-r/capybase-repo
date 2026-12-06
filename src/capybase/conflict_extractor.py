@@ -2391,67 +2391,59 @@ def _entity_name_from_signature(signature: str | None) -> str | None:
     return declaration_name(signature)
 
 
+def _side_lines(text: str) -> list:
+    """A side's lines; the trailing newline is not one."""
+    out = (text or "").split("\n")
+    if out and out[-1] == "":
+        out = out[:-1]
+    return out
+
+
 def _match_blocks_to_units(
     blocks: list, units: list, base_text: str,
-) -> list | None:
-    """Best-effort positional matching of diff3 blocks to conflict units.
+) -> list:
+    """Each unit takes the diff3 block that is its own.
 
-    When git merge-file produces a different block count than the worktree
-    marker parser (e.g. 79 vs 78), match each unit to its corresponding block
-    by finding the block whose `.ours` text best overlaps with the unit's
-    current.text (the marker hunk).
+    A block is a line range of each whole side; a unit's side is its marker
+    block's. A block is the unit's conflict in two shapes. It fits the
+    unit: each of its sides is one contiguous run of the unit's own and it
+    can be placed in them (``_refined_placement``) — the stamp's own law,
+    so nothing is matched that the stamp refuses. Or it is the unit's
+    conflict through a wider window (``_is_the_unit_widened``): merge-file
+    folds in a line merge-ort keeps outside the block. A block that fits is
+    preferred; the tighter view is the refinement's purpose. Similarity
+    says less: neighbouring conflicts one token apart are near-identical
+    texts and different conflicts.
 
-    Returns a list of blocks aligned 1:1 with units, or None if matching
-    fails (e.g., too many blocks can't be matched).
+    Of the unused blocks that are the unit's, the one nearest the unit's
+    own place wins: repeated conflicts are homed by order. A unit with no
+    block of its own, or one whose block's base is not in the base file,
+    takes None and keeps its raw sides.
+
+    Returns a list aligned with ``units``: a block, or None, per unit.
     """
-    from difflib import SequenceMatcher
     aligned: list = []
-    used_block_indices: set[int] = set()
-    for unit in units:
-        unit_cur = (unit.current.text or "").strip()
-        best_idx = -1
-        best_ratio = 0.0
+    used: set[int] = set()
+    for ui, unit in enumerate(units):
+        best = None
         for bi, block in enumerate(blocks):
-            if bi in used_block_indices:
+            if bi in used:
                 continue
-            block_ours = (block.ours or "").strip()
-            if not block_ours and not unit_cur:
-                best_idx = bi
-                best_ratio = 1.0
-                break
-            # Substring shortcut — RR21-45: only for SUBSTANTIAL
-            # sides (>=30 chars, or both multiline). A short fragment
-            # ('return 0;', '}') is a substring of nearly every
-            # block in a C-family file: the old unconstrained check
-            # claimed the FIRST such block, broke, and silently
-            # SWAPPED alignments (the fragment's exact 1.0 match
-            # went to the big unit's fuzzy fallback). The shortcut
-            # also no longer breaks — an exact match later in the
-            # file must outrank it.
-            if block_ours and unit_cur:
-                min_len = min(len(block_ours), len(unit_cur))
-                if min_len >= 30 or ("\n" in block_ours
-                                     and "\n" in unit_cur):
-                    if (block_ours in unit_cur
-                            or unit_cur in block_ours):
-                        if 0.9 > best_ratio:
-                            best_idx = bi
-                            best_ratio = 0.9
-                            continue
-            # Fuzzy match
-            ratio = SequenceMatcher(None, block_ours[:200], unit_cur[:200]).ratio()
-            if ratio > best_ratio:
-                best_ratio = ratio
-                best_idx = bi
-        if best_idx < 0 or best_ratio < 0.3:
-            # Can't match this unit — bail
-            return None
-        used_block_indices.add(best_idx)
-        aligned.append(blocks[best_idx])
-    # Validate: each block's base appears in the full base text
-    for block in aligned:
-        if block.base and block.base not in base_text:
-            return None
+            if block.base and block.base not in base_text:
+                continue
+            if _refined_placement(block, unit) is not None:
+                rank = (0, abs(bi - ui))
+            elif _is_the_unit_widened(block, unit):
+                rank = (1, abs(bi - ui))
+            else:
+                continue
+            if best is None or rank < best[1]:
+                best = (bi, rank)
+        if best is None:
+            aligned.append(None)
+            continue
+        used.add(best[0])
+        aligned.append(blocks[best[0]])
     return aligned
 
 
@@ -2470,14 +2462,8 @@ def _refined_placement(block, unit) -> dict | None:
     """
 
     def _frame(refined: str, side: str):
-        def _lines(t: str) -> list:
-            out = t.split("\n")
-            if out and out[-1] == "":
-                out = out[:-1]  # a trailing newline is not a line
-            return out
-
-        r = _lines(refined)
-        s = _lines(side)
+        r = _side_lines(refined)
+        s = _side_lines(side)
         if r == s:
             # no stripping on this side — the empty frame (the asymmetric
             # block shape: one side's copy includes the common lines, the
@@ -2512,6 +2498,56 @@ def _refined_placement(block, unit) -> dict | None:
     else:
         return None
     return {"prefix": frame[0], "suffix": frame[1]}
+
+
+def _is_the_unit_widened(block, unit) -> bool:
+    """The block is this unit's conflict through a wider window.
+
+    Merge-file folds into a conflict lines that merge-ort keeps outside the
+    marker block: a closer both halves end with, a line one side changed
+    cleanly. Each of the unit's sides is then one run of the block's side,
+    and the lines the block holds beyond them are lines the worktree keeps
+    beside the block, right above or right below it, as the current side
+    wrote them or as the replayed side did. Nothing else is this unit's: a
+    block from elsewhere contains its sides by an accident of repeated text
+    at most, and then not beside the block.
+    """
+    text = getattr(unit, "original_worktree_text", "") or ""
+    span = getattr(unit, "marker_span", None)
+    if not text or not span:
+        return False
+    work = text.split("\n")
+    start, end = span
+    runs = []
+    for side, block_side in ((unit.current.text or "", block.ours or ""),
+                             (unit.replayed.text or "", block.theirs or "")):
+        s, b = _side_lines(side), _side_lines(block_side)
+        if not s or len(b) <= len(s):
+            return False
+        at = [j for j in range(len(b) - len(s) + 1) if b[j:j + len(s)] == s]
+        if not at:
+            return False
+        runs.append((b, at, len(s)))
+    (cur, cur_at, n_cur), (rep, rep_at, n_rep) = runs
+    for j in cur_at:
+        for k in rep_at:
+            before = (cur[:j], rep[:k])
+            after = (cur[j + n_cur:], rep[k + n_rep:])
+            n_above, n_below = len(before[0]), len(after[0])
+            if n_above != len(before[1]) or n_below != len(after[1]):
+                continue
+            if start - n_above < 0:
+                continue
+            above = work[start - n_above:start]
+            below = work[end + 1:end + 1 + n_below]
+            if len(below) != n_below:
+                continue
+            # each line beside the block is one side's or the other's
+            if all(w in (c, r) for w, c, r in zip(
+                    above + below, before[0] + after[0],
+                    before[1] + after[1])):
+                return True
+    return False
 
 
 def _refine_with_diff3(
@@ -2675,31 +2711,20 @@ def _refine_with_diff3(
             if alt_blocks and len(alt_blocks) == len(assoc_units):
                 blocks = alt_blocks
                 break
-    if not blocks or len(blocks) != len(assoc_units):
-        # diff3 block count mismatch — can't safely associate blocks to units
-        # via simple zip. Try a positional best-effort match: for each unit,
-        # find the diff3 block whose `.ours` text best matches the unit's
-        # current.text (which is already the tight marker hunk). This handles
-        # the common case where git coalesces or splits one region differently
-        # than the worktree marker parser (e.g., 79 blocks vs 78 units).
-        # Without this fallback, the ENTIRE file gets no refinement, breaking
-        # the structural resolver, pattern cache, and shape hashing.
-        if blocks and len(blocks) >= len(assoc_units) - 2 and len(blocks) <= len(assoc_units) + 2:
-            blocks = _match_blocks_to_units(blocks, assoc_units, base_text)
-            if blocks is None:
-                return
-        else:
-            return
-    # Base-substring validation: verify each diff3 block's base text actually
-    # appears in the full base file. Git can coalesce adjacent conflict regions
-    # differently than the worktree markers — when the count accidentally
-    # matches but the positional association is wrong, stamping the wrong
-    # refined sides on units corrupts downstream resolver inputs. If ANY
-    # block's base doesn't appear in the file, bail out (don't set refined).
-    for block in blocks:
-        if block.base and block.base not in base_text:
-            return
-    for unit, block in zip(assoc_units, blocks):
+    if not blocks or not (len(assoc_units) - 2
+                          <= len(blocks) <= len(assoc_units) + 2):
+        # too far from the marker parser's count to be the same conflicts
+        return
+    # Every unit is homed by the placement law, whatever the counts: the
+    # block it takes is one whose sides are runs of its own. A count that
+    # happens to match says nothing — merge-ort and merge-file can list the
+    # same number of conflicts over different lines, and stamping by
+    # position then gave a unit its neighbour's sides.
+    aligned = _match_blocks_to_units(blocks, assoc_units, base_text)
+    for unit, block in zip(assoc_units, aligned):
+        if block is None:
+            # no block of its own: the raw marker sides are the truth
+            continue
         # Only record if diff3 produced a tighter view (shorter sides).
         cur_lines = block.ours.count("\n") + 1 if block.ours else 0
         wt_lines = unit.current.text.count("\n") + 1 if unit.current.text else 0

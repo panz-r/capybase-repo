@@ -21,7 +21,8 @@ from __future__ import annotations
 
 
 def test_match_blocks_to_units_basic():
-    """When diff3 produces more blocks than units, the matcher aligns them."""
+    """When diff3 produces more blocks than units, the matcher aligns them:
+    each unit takes the block whose sides are runs of its own."""
     from capybase.conflict_extractor import _match_blocks_to_units
     from capybase.adapters.git_diff3 import Diff3Block
 
@@ -41,7 +42,7 @@ def test_match_blocks_to_units_basic():
             conflict_type="UU", unit_id="f:1:0", unit_kind="text_marker_block",
             base=ConflictSide(label="BASE", text=""),
             current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="cur0"),
-            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="rep0"),
             original_worktree_text="", marker_span=(0, 0),
             structural_metadata={},
         ),
@@ -50,7 +51,7 @@ def test_match_blocks_to_units_basic():
             conflict_type="UU", unit_id="f:1:1", unit_kind="text_marker_block",
             base=ConflictSide(label="BASE", text=""),
             current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="cur1"),
-            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=""),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="rep1"),
             original_worktree_text="", marker_span=(0, 0),
             structural_metadata={},
         ),
@@ -63,7 +64,8 @@ def test_match_blocks_to_units_basic():
 
 
 def test_match_blocks_to_units_declines_on_no_match():
-    """When no block matches a unit, returns None."""
+    """When no block is a run of a unit's sides, that unit takes None and
+    keeps its raw sides; the file's other units are not touched by it."""
     from capybase.conflict_extractor import _match_blocks_to_units
     from capybase.adapters.git_diff3 import Diff3Block
     from capybase.conflict_model import ConflictUnit, ConflictSide
@@ -79,7 +81,7 @@ def test_match_blocks_to_units_declines_on_no_match():
         structural_metadata={},
     )]
     result = _match_blocks_to_units(blocks, units, "b")
-    assert result is None  # ratio < 0.3
+    assert result == [None]
 
 
 # ---------------------------------------------------------------------------
