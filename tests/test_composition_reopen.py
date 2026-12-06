@@ -1,18 +1,22 @@
-"""The suite-failure re-pose of a composed unit (composition_reopen).
+"""The suite-failure re-pose of a resolution the flow produced without a
+model (composition_reopen): a composition, or a side taken verbatim.
 
 A deterministic seat — the combination search, a union rule, a structural
-weave — composes lines of both sides without reading them. When the
-composition compiles and the suite then fails, every rung before this one
-repairs within a window, needs a file in its cluster, re-opens only a side
-taken verbatim, or offers a whole side; none gives the model the conflict
-to merge properly. This rung stands after them: it poses each composed
-unit to the model with the resolve prompt and the suite's own evidence,
-splices the answer like any resolution, whole-file verifies it, and lets
-the same build-and-suite gate judge. A candidate lands only when the gate
-passes on it; every decline restores the pre-rung bytes and the unit's
-accepted candidate. Latched once per step. Nothing here vets its own
-candidate beyond the splice checks every resolution passes through the
-whole-file gauntlet; the gate decides.
+weave, the portfolio that takes a side — resolves without reading the
+conflict. When the build passes and the suite then fails, every rung before
+this one repairs within a window, needs a file in its cluster, offers the
+other side and one thin weave over a take, or offers a whole side; none
+gives the model the conflict with its context to merge properly. This rung
+stands after them: it poses each such unit with the resolve prompt the unit
+would get on a fresh resolve and, closing its data, the resolution the suite
+rejected — its lines numbered as the merged file holds them, the line the
+suite named marked, the suite's words beside it — and asks the model to
+resolve the conflict again. The answer is spliced like any resolution,
+whole-file verified, and judged by the same build-and-suite gate. A
+candidate lands only when the gate passes on it; every decline restores the
+pre-rung bytes and the unit's accepted candidate. Latched once per step.
+Nothing here vets its own candidate beyond the splice checks every
+resolution passes through the whole-file gauntlet; the gate decides.
 
 The build can reject a composition before the suite ever runs, and a
 whole-file repair round then replaces it with a compile error in view and
@@ -193,10 +197,32 @@ def test_a_unit_the_model_resolved_is_not_offered_again():
     assert composed_units(_result(ou).outcomes) == []
 
 
-def test_a_side_taken_verbatim_belongs_to_the_side_take_reopen():
+def test_a_unit_the_flow_took_from_one_side_is_offered():
+    """php-history-0050: the suite failed on the one region the flow had
+    taken from a side verbatim. The side-take reopen runs before this rung
+    and offers the other side and one thin weave; when it declines, the
+    unit is posed here with the whole context, like any other the flow
+    resolved without a model."""
     from capybase.composition_reopen import composed_units
-    ou = _accepted(_unit(), REP, "combination_search")
-    assert composed_units(_result(ou).outcomes) == []
+    for provenance in ("deterministic_source_current_only",
+                       "deterministic_empty_side"):
+        ou = _accepted(_unit(), REP, provenance)
+        assert composed_units(_result(ou).outcomes) == [(ou, ou.unit, ou.accepted)]
+
+
+def test_a_decorated_stamp_is_read_by_its_base():
+    from capybase.composition_reopen import composed_units
+    llm = _accepted(_unit(), MERGED, "plain_llm+shattered_splice")
+    assert composed_units(_result(llm).outcomes) == []
+    det = _accepted(_unit(), UNION, "deterministic_source_replayed_only+deletion_union")
+    assert composed_units(_result(det).outcomes) == [(det, det.unit, det.accepted)]
+
+
+def test_a_unit_outside_the_two_classes_is_not_offered():
+    from capybase.composition_reopen import composed_units
+    for provenance in ("manual", "patch_map_transport", ""):
+        ou = _accepted(_unit(), UNION, provenance)
+        assert composed_units(_result(ou).outcomes) == []
 
 
 def test_a_superseded_or_unaccepted_unit_is_not_offered():
@@ -238,9 +264,13 @@ def test_a_composition_a_later_repair_replaced_is_offered_again():
         assert composed_units(_result(ou).outcomes) == [(ou, ou.unit, ou.accepted)]
 
 
-def test_a_side_the_repair_left_belongs_to_the_side_take_reopen():
+def test_a_side_a_composition_was_replaced_with_is_offered_on_the_record():
+    """The repair left one side verbatim where a composition stood: the
+    composition's acceptance is still in the history, and the unit is
+    posed like any other."""
     from capybase.composition_reopen import composed_units
-    assert composed_units(_result(_replaced(text=CUR)).outcomes) == []
+    ou = _replaced(text=CUR)
+    assert composed_units(_result(ou).outcomes) == [(ou, ou.unit, ou.accepted)]
 
 
 def test_a_composition_that_was_declined_leaves_no_claim():
@@ -301,6 +331,14 @@ def test_the_rung_asks_once_per_step(tmp_path):
     assert try_reopen_composed(orch, res) is False
     assert try_reopen_composed(orch, res) is False
     assert len(orch.resolution_engine.asks) == 1
+
+
+def test_an_empty_take_is_not_offered(tmp_path):
+    """The empty-side rule can resolve a unit to nothing; there is no
+    previous resolution to show, and an answer could only be a side."""
+    from capybase.composition_reopen import composed_units
+    ou = _accepted(_unit(), "", "deterministic_empty_side")
+    assert composed_units(_result(ou).outcomes) == []
 
 
 def test_a_suite_failure_with_no_composed_unit_declines_by_name(tmp_path):
@@ -623,6 +661,45 @@ def test_a_second_composed_unit_is_posed_when_the_first_merge_fails_the_gate(tmp
     assert len(orch.resolution_engine.asks) == 2
     assert also.accepted.resolved_text == MERGED
     assert posed.accepted.resolved_text == UNION
+
+
+# ---------------------------------------------------------------------------
+# a unit the flow took from one side
+# ---------------------------------------------------------------------------
+
+TAKE = "deterministic_source_replayed_only"
+
+
+def test_a_taken_sides_ask_says_that_it_is_that_side(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, on_disk=_spliced(REP),
+                     engine=_engine({"resolved_text": MERGED}))
+    ou = _accepted(_unit(), REP, TAKE)
+    try_reopen_composed(orch, _result(ou))
+    prompt, block = _asked(orch)
+    assert "That resolution is the REPLAYED side, verbatim." in block
+    assert "Side obligations" in prompt and "CURRENT_UPSTREAM_SIDE body" in prompt
+
+
+def test_a_taken_units_merge_lands_through_the_same_gate(tmp_path):
+    from capybase.composition_reopen import REOPENED, WEAVE_PROVENANCE, try_reopen_composed
+    orch = _FakeOrch(tmp_path, on_disk=_spliced(REP),
+                     engine=_engine({"resolved_text": MERGED}))
+    ou = _accepted(_unit(), REP, TAKE)
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert (tmp_path / PATH).read_text() == _spliced(MERGED)
+    assert ou.accepted.provenance == WEAVE_PROVENANCE
+    assert [p["units"] for p in _events(orch, REOPENED)] == [["lib.py:1:0"]]
+
+
+def test_the_take_and_the_other_side_are_refused_as_answers(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    for answer, why in ((REP, "same_text"), (CUR, "side_echo")):
+        orch = _FakeOrch(tmp_path, on_disk=_spliced(REP),
+                         engine=_engine({"resolved_text": answer}))
+        ou = _accepted(_unit(), REP, TAKE)
+        assert try_reopen_composed(orch, _result(ou)) is False
+        assert _declines(orch) == [("model", "reply", why)]
 
 
 # ---------------------------------------------------------------------------
@@ -1043,6 +1120,44 @@ def test_the_run_loop_reposes_a_composition_the_suite_rejected(tmp_path):
     assert promote_candidate(repo, approve=True).promoted
     shipped = git(repo, "show", "feat:lib.py").stdout
     assert shipped.index("label.strip()") < shipped.index("if not label:")
+
+
+def test_the_run_loop_reposes_a_side_take_the_suite_rejected(tmp_path):
+    """A one-line conflict neither side answers: the flow takes a side, the
+    suite fails, the side-take reopen's flip and thin weave both fail, and
+    the model is then asked with the whole conflict."""
+    from capybase.candidate_ref import promote_candidate, run_candidate_rebase
+    from capybase.composition_reopen import REOPENED
+    from capybase.resolution_engine import ResolutionEngine
+    from tests.test_side_take_reopen import _repo as _take_repo, _show
+
+    class Client:
+        """Only the re-pose gets an answer; the fresh resolve, the repairs
+        and the side-take reopen's weave are all refused."""
+
+        def __init__(self) -> None:
+            self.reposes = 0
+
+        def complete(self, messages, *, model, temperature, max_tokens, json_mode):
+            from capybase.resolution_engine import SUITE_EVIDENCE_HEADING
+            prompt = messages[-1]["content"] if messages else ""
+            if SUITE_EVIDENCE_HEADING in prompt:
+                self.reposes += 1
+                return LLMResponse(text=json.dumps({"resolved_text": "    return 3\n"}))
+            return LLMResponse(text=REFUSAL)
+
+    cfg = _cfg()
+    repo = _take_repo(tmp_path, expect=3)
+    client = Client()
+    report = run_candidate_rebase(
+        cfg, repo, "main", resolution_engine=ResolutionEngine(cfg.model, client=client))
+    assert report.would_succeed, report.summary()
+    events = _report_events(report)
+    assert [e["event_type"] for e in events].count(REOPENED) == 1 and client.reposes == 1
+    take_rung = [e["payload"] for e in events if e["event_type"] == "side_take_reopen_declined"]
+    assert take_rung                                  # that rung ran first, and declined
+    assert promote_candidate(repo, approve=True).promoted
+    assert "return 3" in _show(repo, "feat:lib.py")
 
 
 def test_nothing_lands_when_the_model_refuses_the_repose(tmp_path):

@@ -1,15 +1,16 @@
-"""Re-pose a composed unit when the suite rejects the composition.
+"""Re-pose a resolution the suite rejected: one the flow composed, or took.
 
 A deterministic seat — the combination search, a union rule, a structural
-weave — composes lines of both sides without reading them. That is its
-contract: it derives a candidate, and the flow judges it. The build passes
-most such candidates. When the suite then fails one, the rungs before this
-each repair something other than the composition: micro-CEGIS and the
-causal ladder work inside a cluster (and a failed test that names no file
-gives them none), the side-take reopen is for a unit whose text is one side
-verbatim, the context-fault round repairs the context around the units, and
-the stall fork offers a whole side or abstains. None gives the model the
-conflict to merge properly.
+weave, the portfolio that takes a side — resolves without reading the
+conflict. That is its contract: it derives a candidate, and the flow
+judges it. The build passes most such candidates. When the suite then
+fails one, the rungs before this each repair something else: micro-CEGIS
+and the causal ladder work inside a cluster (and a failed test that names
+no file gives them none), the context-fault round repairs the context
+around the units, and the stall fork offers a whole side or abstains. The
+side-take reopen does ask the model over a unit taken verbatim, but over
+its two arms and a dozen lines around them. None gives the model the
+conflict with its context.
 
 So sqlite-history-0060's union kept two independent additions in one order
 where the suite wanted the other, and no model was ever shown the conflict.
@@ -25,8 +26,12 @@ composition was accepted and later replaced is posed again on that record,
 exactly as a unit still carrying it is.
 
 This rung stands last in the gate-failure ladder, before the honest
-escalation. It poses each such unit — those the suite's failing lines
-locate first, the rest in file order, at most ``MAX_POSED`` per step —
+escalation. It poses each unit the deterministic class resolved and the
+suite then rejected — a composition, or a side the flow took verbatim once
+the side-take reopen, which stands before it, has declined (php-
+history-0050: the suite failed on the taken region and nothing ever asked
+the model about it) — those the suite's failing lines locate first, the
+rest in file order, at most ``MAX_POSED`` per step. Each is posed
 to the model with the resolve prompt the unit would get on a fresh
 resolve (every annotation it carries) and, closing its data, the block
 that shows what the flow shipped for the conflict: the resolution's lines
@@ -45,9 +50,10 @@ merged file when it takes the suite's words; a file that still hashes to
 that is the one its line numbers were spoken about, and no other is read.
 
 Nothing here vets its own candidate: not whether the merge is right, not
-whether it keeps a side. The composition itself is refused as an answer
-(the suite has rejected it), and so is a side verbatim (the side-take
-reopen's business); beyond that the gauntlet and the gate decide.
+whether it keeps a side. The previous resolution itself is refused as an
+answer (the suite has rejected it), and so is a side verbatim (the other
+side was the side-take reopen's first offer); beyond that the gauntlet and
+the gate decide.
 """
 
 from __future__ import annotations
@@ -99,9 +105,9 @@ _NOT_IN_FILE = ("(The resolution's lines could not be found in the file as the "
 _GAP = " " * 10
 
 #: The seats that compose lines of both sides without reading them. A unit
-#: whose accepted candidate carries one of these — and whose text is not a
-#: side verbatim (that is the side-take reopen's unit) — is posed again;
-#: so is a unit one of them resolved and a later round replaced.
+#: whose outcome history holds one of their ACCEPTED candidates is posed
+#: again when a later round replaced it — as every unit the deterministic
+#: class resolved is (``composed_units``).
 COMPOSING_PROVENANCES = frozenset({
     "combination_search",
     "deterministic_framed_union",
@@ -122,9 +128,13 @@ MAX_POSED = 3
 
 def composed_units(outcomes) -> list[tuple]:
     """``(outcome, unit, candidate)`` for every active accepted marker unit
-    whose shipped text stands where a composing seat's answer once stood —
-    the seat's own, or a later repair's — and is neither empty nor one of
-    its sides verbatim."""
+    whose shipped text the deterministic class resolved and that is not
+    empty: a composing seat's text, a side the flow took verbatim, the
+    empty-side rule's keep. The class is the provenance registry's own
+    (a decorated stamp reads through its base); a unit the model resolved
+    is not offered again. So is a unit one of the composing seats resolved
+    and a later round replaced."""
+    from capybase.provenance import provenance_mechanism
     out = []
     for ou in outcomes or ():
         if getattr(ou, "superseded", False):
@@ -133,11 +143,11 @@ def composed_units(outcomes) -> list[tuple]:
         cand = getattr(ou, "accepted", None)
         if unit is None or cand is None or unit.marker_span is None:
             continue
-        if not (getattr(cand, "provenance", None) in COMPOSING_PROVENANCES
-                or _replaced_composition(ou, cand)):
+        kind = provenance_mechanism(getattr(cand, "provenance", None))
+        if not (kind == "deterministic" or _replaced_composition(ou, cand)):
             continue
         text = getattr(cand, "resolved_text", "") or ""
-        if not text.strip() or taken_side(unit, text) is not None:
+        if not text.strip():
             continue
         out.append((ou, unit, cand))
     return out
@@ -420,7 +430,11 @@ def previous_resolution_block(unit, cand, *, start=None, judged=None,
         else:
             outside[n] = msgs
 
-    out = [_HEADER, ""]
+    out = [_HEADER]
+    taken = taken_side(unit, "\n".join(lines))
+    if taken is not None:
+        out.append(f"That resolution is the {taken.upper()} side, verbatim.")
+    out.append("")
     if start is None:
         out.append(_NOT_AT_HAND if judged is None else _NOT_IN_FILE)
     cur = set(_lines(side_text(unit, "current")))
