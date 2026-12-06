@@ -907,11 +907,12 @@ class QualityFilteredRetriever:
         self.min_score = float(min_score)
 
     def _retry_count_by_key(self) -> dict[tuple, int]:
-        """Map ``example.summary`` → ``retry_count`` for quality filtering.
+        """Map each example's identity → its worst ``retry_count``.
 
-        ``summary`` (``{path}:{unit_id}``) is the stable per-example key used
-        across the memory layer; it disambiguates experiences when the same
-        content appears in multiple sessions.
+        The key is the example's full identity (``_identity_key``, the
+        layer's one key), not its summary: two experiences sharing a
+        ``{path}:{unit_id}`` summary are two examples, and a map keyed on
+        the summary let one pass the gate on the other's count.
         """
         # RR37-18: keyed by the full identity (the layer's one key
         # helper) — first-wins on the summary let a session-2 example
