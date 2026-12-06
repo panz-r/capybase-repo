@@ -48,6 +48,11 @@ class _SuiteRun:
                 "tail": self.tail}
 
 
+#: How the suite stage's own reason begins. The two reopen rungs fire on
+#: it (a build that passed and a suite that failed); a timeout and a
+#: build gate's failure begin otherwise.
+SUITE_FAILED = "suite gate failed"
+
 # The gate's verdict is these seven loose attributes. Every gate resets
 # them as it starts and writes them as it ends, so a gate that judges a
 # candidate tree replaces the verdict on the shipped tree with its own. A
@@ -352,9 +357,9 @@ class TestExecutionMixin:
                     if errors:
                         delta = report
             if outcome == "fail":
-                reason = ("suite gate failed: " + "; ".join(failing[:5])
+                reason = (SUITE_FAILED + ": " + "; ".join(failing[:5])
                           if failing else
-                          f"suite gate failed (exit {returncode}) with no "
+                          f"{SUITE_FAILED} (exit {returncode}) with no "
                           "readable failure")
             elif outcome == "timeout":
                 reason = f"suite gate timed out after {budget}s"

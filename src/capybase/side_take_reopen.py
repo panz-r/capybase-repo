@@ -57,8 +57,8 @@ from capybase.reopen_common import (
     side_text,
     taken_side,
 )
+from capybase.test_execution import SUITE_FAILED
 
-SUITE_FAILED = "suite gate failed"
 MECHANISM = "side_take_reopen"
 REOPENED = "side_take_reopened"
 DECLINED = "side_take_reopen_declined"

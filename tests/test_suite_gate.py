@@ -639,6 +639,21 @@ def test_the_run_loop_names_the_stage_in_its_escalation_reason():
     assert "_last_tests_compiler_indictment" not in arm
 
 
+def test_the_suite_stages_reason_is_named_once():
+    """The suite stage writes its reason behind a prefix, and the two reopen
+    rungs fire on that prefix. It is the stage's own constant and both
+    rungs read it: a wording changed at one end and not the other would
+    silence the rungs."""
+    import inspect
+
+    from capybase import composition_reopen, side_take_reopen, test_execution
+    assert test_execution.SUITE_FAILED == "suite gate failed"
+    assert composition_reopen.SUITE_FAILED is test_execution.SUITE_FAILED
+    assert side_take_reopen.SUITE_FAILED is test_execution.SUITE_FAILED
+    # the stage writes that constant; it has no second spelling of it
+    assert inspect.getsource(test_execution).count('"suite gate failed"') == 1
+
+
 def test_the_verdict_is_one_thing_taken_and_put_back():
     """The gate's verdict is seven loose attributes and every gate rewrites
     them. One tuple names them; a rung takes them as a whole and puts them
