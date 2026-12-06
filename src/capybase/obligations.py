@@ -26,7 +26,9 @@ Shared introductions: a token that stands in both sides' ADDED lines and in
 neither the base nor the file outside the conflict block is something the
 two additions have in common — two names, numbers or slots they both chose.
 It is a fact about the text and nothing more (whether the additions can share
-it is not derived here): the resolve prompt states it.
+it is not derived here): the resolve prompt states it, and the satisfied-check
+stops reading an added line that was kept with that token changed as a line
+that was dropped.
 
 The replace-opcode gap: no existing helper returns BOTH the removed base lines
 AND the replacement for a ``replace``. :func:`extract_obligations` does, so a
@@ -346,12 +348,30 @@ def obligations_satisfied(
     # (punctuation is not \w).
     _has_ident = _re_noise.compile(r"\w")
 
+    # The tokens both sides introduce. An added line kept with one of them
+    # changed is the line, not a drop of it: the same tokens in the same
+    # order, a shared one read as "some value". Two additions that chose the
+    # same number, and a resolution that re-assigned one, is the shape; a
+    # line changed anywhere else, or gone, is read exactly as before.
+    shared = frozenset(getattr(obligations, "shared", None) or ())
+    _any_shared = _sequences = None
+    if shared:
+        _any_shared = re.compile(
+            "|".join(re.escape(t) for t in sorted(shared)))
+        _lang = getattr(obligations, "language", None)
+        _sequences = [tuple(_token_list(ln, _lang)) for ln in present]
     for label, side in (("CURRENT", obligations.current), ("REPLAYED", obligations.replayed)):
         # ADDED content: a whole new line the side introduced must appear in the
         # resolution (a relocated-but-present line still satisfies it).
         for ln in side.added:
             if (ln.strip() and ln.strip() not in present
                     and _has_ident.search(ln)):
+                if (_sequences is not None and _any_shared.search(ln)
+                        and _kept_with_a_shared_token_changed(
+                            tuple((tok,) if tok in shared else tok
+                                  for tok in _token_list(ln, _lang)),
+                            _sequences)):
+                    continue
                 dropped.append(f"{label} added: {_trunc(ln)}")
         # CHANGED content: a base line the side edited must NOT still be the old
         # base line in the resolution (that would mean the edit was silently
@@ -421,6 +441,33 @@ def render_obligation_block(obligations: Obligations) -> str:
 # ---------------------------------------------------------------------------
 # helpers
 # ---------------------------------------------------------------------------
+
+
+_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _kept_with_a_shared_token_changed(wanted: tuple, sequences: list) -> bool:
+    """Whether some line of the resolution carries the added line with one of
+    the tokens both sides introduce replaced. ``wanted`` is the added line's
+    token sequence with each shared token as a one-tuple; a line of the
+    resolution matches it when every other token is the same, in the same
+    order, and a token of the SAME KIND stands where a shared one was — a
+    number for a number, a name for a name. So a line that is gone is a
+    drop, and so is one changed anywhere else."""
+    if not any(isinstance(w, tuple) for w in wanted):
+        return False  # the added line shares nothing: the exact-line law is its own
+    for seq in sequences:
+        if len(seq) != len(wanted):
+            continue
+        for w, got in zip(wanted, seq):
+            if isinstance(w, tuple):
+                if bool(_NUMBER_RE.fullmatch(w[0])) != bool(_NUMBER_RE.fullmatch(got)):
+                    break
+            elif w != got:
+                break
+        else:
+            return True
+    return False
 
 
 def _text(unit: "object", side: str) -> str:

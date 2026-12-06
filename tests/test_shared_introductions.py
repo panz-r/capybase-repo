@@ -1,10 +1,11 @@
-"""The tokens both sides introduce, as the resolve prompt states them.
+"""Tokens both sides introduce, and what the flow does with them.
 
 A conflict where each side adds a member of an enumerated family and both
 sides pick the same number: the union of the two lines compiles, and no
 check sees that two tags share a value. The resolve prompt asked for that
 union twice over ("union them", "preserve each side's changes
-independently").
+independently"), and the obligation check read a line that kept its name
+but changed the number exactly as it reads a line that was dropped.
 
 The derivation here is a fact about the text, nothing more: a token that
 stands in both sides' additions and in neither the base nor the rest of
@@ -113,6 +114,78 @@ def test_obligations_built_by_hand_have_no_shared_introductions():
     ob = Obligations(current=SideObligations(added=["x = -20"]),
                      replayed=SideObligations(added=["y = -20"]))
     assert ob.shared == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# the check: a line kept with a shared token changed is carried, not dropped
+# ---------------------------------------------------------------------------
+
+UNION = TABLE + CONTEXT
+RENUMBERED = TABLE + "#define KIND_CONTEXT  (-21) /* a call context handle */\n"
+RENUMBERED_TABLE = "#define KIND_TABLE    (-21) /* a table handle */\n" + CONTEXT
+
+
+def test_the_union_is_carried_as_before():
+    assert obligations_satisfied(extract_obligations(_unit()), UNION) == (True, [])
+
+
+def test_a_line_kept_with_the_shared_number_changed_is_carried():
+    ob = extract_obligations(_unit())
+    assert obligations_satisfied(ob, RENUMBERED) == (True, [])
+    assert obligations_satisfied(ob, RENUMBERED_TABLE) == (True, [])
+
+
+def test_a_line_that_is_gone_is_still_dropped():
+    ob = extract_obligations(_unit())
+    ok, dropped = obligations_satisfied(ob, TABLE)
+    assert ok is False
+    assert dropped == [
+        "REPLAYED added: #define KIND_CONTEXT (-20) /* a call context handle */"]
+
+
+def test_a_line_changed_in_something_else_is_still_dropped():
+    renamed = TABLE + "#define KIND_CALL     (-21) /* a call context handle */\n"
+    ob = extract_obligations(_unit())
+    ok, dropped = obligations_satisfied(ob, renamed)
+    assert ok is False and len(dropped) == 1 and dropped[0].startswith("REPLAYED added: ")
+
+
+def test_the_shared_number_must_be_in_the_line_that_changed():
+    """The relaxation is per line: the number moved to another line of the
+    resolution while the added line itself is gone reads as the drop it is."""
+    moved = TABLE + "#define KIND_CONTEXT  (KIND)\n#define KIND (-21)\n"
+    ob = extract_obligations(_unit())
+    ok, dropped = obligations_satisfied(ob, moved)
+    assert ok is False and len(dropped) == 1
+
+
+def test_without_shared_introductions_the_exact_line_law_stands():
+    ob = Obligations(current=SideObligations(added=[TABLE.strip()]),
+                     replayed=SideObligations(added=[CONTEXT.strip()]))
+    ok, dropped = obligations_satisfied(ob, RENUMBERED)
+    assert ok is False and len(dropped) == 1
+
+
+def test_the_validator_passes_the_renumbered_resolution():
+    from capybase.conflict_model import CandidateResolution
+    from capybase.verification import (
+        ObligationValidator,
+        VerificationContext,
+        ValidationConfig,
+    )
+
+    unit = _unit()
+    cand = CandidateResolution(candidate_id="t", unit_id="h", model_name="test",
+                               prompt_version="v", resolved_text=RENUMBERED)
+    res = ObligationValidator().verify(VerificationContext(
+        unit=unit, candidate=cand, config=ValidationConfig()))
+    assert res.passed and res.features["dropped_obligation"] is False
+
+    gone = CandidateResolution(candidate_id="t", unit_id="h", model_name="test",
+                               prompt_version="v", resolved_text=TABLE)
+    res = ObligationValidator().verify(VerificationContext(
+        unit=unit, candidate=gone, config=ValidationConfig()))
+    assert not res.passed and res.features["dropped_replayed_obligation"] is True
 
 
 # ---------------------------------------------------------------------------
