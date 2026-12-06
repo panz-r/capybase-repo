@@ -25,14 +25,15 @@ composition was accepted and later replaced is posed again on that record,
 exactly as a unit still carrying it is.
 
 This rung stands last in the gate-failure ladder, before the honest
-escalation. It poses each such unit — in file order, at most
-``MAX_POSED`` per step — to the model with the resolve prompt the unit
-would get on a fresh resolve (every annotation it carries) and the suite's
-own evidence: the failing tests as the gate read them when the composition
-first failed, captured once at the seam. The answer is coerced as any
-resolve answer is, spliced like any resolution, whole-file verified, and
-judged by the same build-and-suite gate. It lands only when the gate passes
-on it; every decline restores the pre-rung bytes and the unit's accepted
+escalation. It poses each such unit — those the suite's failing lines
+locate first, the rest in file order, at most ``MAX_POSED`` per step —
+to the model with the resolve prompt the unit would get on a fresh
+resolve (every annotation it carries) and the suite's own evidence: the
+failing lines as the gate read them when the composition first failed,
+captured once at the seam. The answer is coerced as any resolve answer
+is, spliced like any resolution, whole-file verified, and judged by the
+same build-and-suite gate. It lands only when the gate passes on it;
+every decline restores the pre-rung bytes and the unit's accepted
 candidate. Latched once per step.
 
 Nothing here vets its own candidate: not whether the merge is right, not
@@ -46,7 +47,11 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from capybase.adapters.parsers import splice_all_resolutions
+from capybase.adapters.parsers import (
+    splice_all_resolutions,
+    splice_all_resolutions_with_ranges,
+)
+from capybase.cross_unit import _SEED_PROXIMITY_TOLERANCE
 from capybase.conflict_model import estimate_tokens
 from capybase.side_take_reopen import file_spans, side_text, taken_side
 
@@ -54,6 +59,7 @@ SUITE_FAILED = "suite gate failed"
 MECHANISM = "composition_reopen"
 REOPENED = "composition_reopened"
 DECLINED = "composition_reopen_declined"
+ORDERED = "composition_reopen_ordered"
 WEAVE_PROVENANCE = "model_composition_reopen"
 
 #: The seats that compose lines of both sides without reading them. A unit
@@ -120,6 +126,62 @@ def _replaced_composition(ou, cand) -> bool:
                 != (getattr(cand, "resolved_text", "") or "")):
             return True
     return False
+
+
+def located_first(accepted, posed, path, evidence) -> list:
+    """``posed`` with the units the evidence locates first; the rest follow
+    in their file order.
+
+    An evidence line that names this file and a line of the composed buffer
+    locates the unit whose range holds that line, or the one nearest to it
+    within the repair seed's proximity (a compiler reports a construct's
+    error at its use); a line another unit's range holds is that unit's. Of
+    the units a line locates, the nearest goes first. A line of another
+    file, or one no unit lies near, locates nothing and the file order
+    stands. The step poses at most ``MAX_POSED`` units: in file order
+    a located unit past that number would never be asked."""
+    from capybase.resolution_engine import own_file_line
+    lines = [n for n in (own_file_line(str(x), path) for x in evidence or ())
+             if n]
+    if not lines or len(posed) < 2:
+        return posed
+    try:
+        _text, entries = splice_all_resolutions_with_ranges(
+            accepted[0][0].original_worktree_text or "",
+            [(u.marker_span, c.resolved_text) for u, c in accepted])
+    except Exception:  # noqa: BLE001 — a buffer that cannot be spliced
+        return posed      # locates nothing
+    # entries[i] is (marker_span, composed_range) for accepted[i]
+    ranges = {u.unit_id: (rng[0], rng[1])
+              for (u, _c), (_span, rng) in zip(accepted, entries)
+              if isinstance(rng, (tuple, list)) and len(rng) >= 2}
+
+    def _distance(unit):
+        """The gap between the unit's range and the nearest evidence line:
+        0 for a line inside it. None when every line is farther than the
+        proximity, or is held by another unit's range."""
+        here = ranges.get(unit.unit_id)
+        if not here:
+            return None
+        lo, hi = here
+        best = None
+        for n in lines:
+            at = n - 1
+            inside = lo <= at <= hi
+            if not inside and any(o != here and o[0] <= at <= o[1]
+                                  for o in ranges.values()):
+                continue
+            gap = 0 if inside else (lo - at if at < lo else at - hi)
+            if gap <= _SEED_PROXIMITY_TOLERANCE:
+                best = gap if best is None else min(best, gap)
+        return best
+
+    # the located units by their distance to the nearest line, then the
+    # rest; a sort on the index is stable, so each group keeps file order
+    gap = [_distance(unit) for _ou, unit, _c in posed]
+    return [posed[i] for i in sorted(
+        range(len(posed)),
+        key=lambda i: (1, 0) if gap[i] is None else (0, gap[i]))]
 
 
 def evidence_lines(orch) -> list[str]:
@@ -194,8 +256,18 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
     if not original.strip():
         return False
     language = accepted[0][0].language
-    posed = [(ou, unit, cand) for ou, unit, cand in here
-             if unit.path == path][:MAX_POSED]
+    in_file_order = [(ou, unit, cand) for ou, unit, cand in here
+                     if unit.path == path]
+    ordered = located_first(accepted, in_file_order, path, evidence)
+
+    def _ids(items):
+        return [u.unit_id for _o, u, _c in items]
+
+    if _ids(ordered) != _ids(in_file_order):
+        _emit(orch, ORDERED, path=path, candidate=None, stage="entry",
+              reason="a failing line lies in a composed unit",
+              units=_ids(ordered[:MAX_POSED]))
+    posed = ordered[:MAX_POSED]
     target = Path(str(orch.git.repo)) / path
 
     def _decline(candidate, stage, why, unit=None, **extra):

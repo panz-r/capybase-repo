@@ -400,6 +400,59 @@ def test_only_the_posed_unit_changes(tmp_path):
     assert kept.accepted.provenance == "plain_llm"
 
 
+# ---------------------------------------------------------------------------
+# which unit is asked first: the one a failing line lies in
+# ---------------------------------------------------------------------------
+
+
+def _two_composed(**kw):
+    first, second, on_disk = _two_units()
+    orch = _FakeOrch(kw.pop("tmp_path"), on_disk=on_disk, **kw)
+    return orch, _accepted(first, UNION, "combination_search"), _accepted(second, UNION, "combination_search")
+
+
+def test_the_unit_a_failing_line_lies_in_is_posed_first(tmp_path):
+    """Two composed blocks; the suite's line falls in the second. More
+    composed units than the step may pose would leave it unasked in file
+    order, so the line puts it first — and its merge lands."""
+    from capybase.composition_reopen import try_reopen_composed
+    # the second unit's text is composed lines 5-7; the line is the last
+    orch, posed, also = _two_composed(tmp_path=tmp_path,
+                                      evidence=("lib.py:7:1: expected ';'",))
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert also.accepted.resolved_text == MERGED
+    assert posed.accepted.resolved_text == UNION
+    assert (tmp_path / PATH).read_text() == splice_all_resolutions(
+        TWO_BLOCKS, [(SPAN, UNION), (SPAN2, MERGED)])
+
+
+def test_a_line_just_past_a_unit_still_locates_it(tmp_path):
+    """A compiler reports a construct's error a few lines past it."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch, posed, also = _two_composed(tmp_path=tmp_path,
+                                      evidence=("lib.py:9:1: expected ';'",))
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert also.accepted.resolved_text == MERGED
+
+
+def test_a_line_of_another_file_does_not_reorder_the_units(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch, posed, also = _two_composed(
+        tmp_path=tmp_path, evidence=("src/other.c:7:1: error: duplicate case value",))
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert posed.accepted.resolved_text == MERGED
+    assert also.accepted.resolved_text == UNION
+
+
+def test_a_line_no_unit_lies_in_keeps_the_file_order(tmp_path):
+    from capybase.composition_reopen import try_reopen_composed
+    orch, posed, also = _two_composed(tmp_path=tmp_path,
+                                      evidence=("lib.py:400:1: error: far away",))
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert posed.accepted.resolved_text == MERGED
+    assert also.accepted.resolved_text == UNION
+
+
 def test_a_replaced_composition_is_posed_with_the_suites_evidence(tmp_path):
     """The ask is the fresh resolve's: both sides and the suite's words,
     not the repair's compile error."""

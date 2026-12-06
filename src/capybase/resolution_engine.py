@@ -6708,6 +6708,20 @@ def _coordinate_names_file(message: str, at: int, unit_path: str) -> bool:
     return named == unit_path or named.endswith("/" + unit_path)
 
 
+def own_file_line(message: str, unit_path: str) -> "int | None":
+    """The line a ``file:line:col`` coordinate in ``message`` names, when
+    the file is the unit's own; None when it names another file or carries
+    no coordinate. One-based, as the diagnostic writes it."""
+    message = message or ""
+    m = re.search(r":(\d+):\d+", message)
+    if not m:
+        return None
+    if not _coordinate_names_file(message, m.start(),
+                                  (unit_path or "").replace("\\", "/")):
+        return None
+    return int(m.group(1))
+
+
 def build_shattered_repair_prompt(
     unit: ConflictUnit,
     candidate: CandidateResolution,
@@ -6742,12 +6756,11 @@ def build_shattered_repair_prompt(
     #   was dead for exactly that case).
     err_line = None
     err_msg = ""
-    unit_path = (getattr(unit, "path", None) or "").replace("\\", "/")
     for f in failures:
         message = getattr(f, "message", "") or ""
-        m = _re.search(r":(\d+):\d+", message)
-        if m and _coordinate_names_file(message, m.start(), unit_path):
-            err_line = int(m.group(1)) - 1
+        own = own_file_line(message, getattr(unit, "path", None))
+        if own is not None:
+            err_line = own - 1
             err_msg = message
             break
     if err_line is None:
