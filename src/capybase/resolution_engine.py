@@ -2336,20 +2336,23 @@ SUITE_EVIDENCE_HEADING = "TEST SUITE EVIDENCE"
 def suite_evidence_block(failing: "Iterable[str]") -> str:
     """What the test suite said when it rejected a merge of this conflict.
 
-    ``failing`` are the gate's own lines (a test's name and its diagnosis).
-    A suite that named no test is said to have named none: the evidence is
-    then only that the suite failed."""
+    ``failing`` are the gate's own lines: a test's name and its diagnosis,
+    or a compiler's — the suite's failure can itself be a compile failure
+    (the build gate may be vacuous, and the suite builds the tests first),
+    so nothing here says the merge compiled or names a test. A suite that
+    named no test is said to have named none: the evidence is then only
+    that the suite failed."""
     lines = [f for f in (str(x) for x in failing or ()) if f.strip()]
-    out = [f"{SUITE_EVIDENCE_HEADING}: a previous merge of this conflict "
-           "compiled,", "and the project's test suite then failed"]
+    out = [f"{SUITE_EVIDENCE_HEADING}: a previous resolution of this conflict "
+           "passed the build,", "and the project's test suite then failed"]
     if lines:
         out[1] += " on:"
         for ln in lines[:8]:
             out.append("  - " + ln.replace("\n", " ")[:240])
     else:
         out[1] += " (it named no test: it died before reporting one)"
-    out.append("A correct resolution preserves both sides' intent and makes "
-               "these tests pass.")
+    out.append("A correct resolution preserves both sides' intent and lets "
+               "the suite pass.")
     return "\n".join(out) + "\n\n"
 
 

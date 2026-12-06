@@ -355,6 +355,21 @@ def test_a_suite_that_named_no_test_is_said_to_have_named_none(tmp_path):
     assert "named no test" in prompt and "a_later_gates_line" not in prompt
 
 
+def test_the_evidence_never_says_the_merge_compiled(tmp_path):
+    """The suite's failure can itself be a compile failure: the build gate
+    may be vacuous and the suite builds the tests first. The prompt states
+    what the flow knows — the build passed, the suite then failed — and
+    calls the failure the suite's, not a test's."""
+    from capybase.composition_reopen import try_reopen_composed
+    orch = _FakeOrch(tmp_path, evidence=("lib.py:9:2: expected ';' after class definition",))
+    ou = _accepted(_unit(), UNION, "combination_search")
+    try_reopen_composed(orch, _result(ou))
+    (prompt,) = orch.resolution_engine.asks
+    assert "a previous resolution of this conflict passed the build" in prompt
+    assert "compiled" not in prompt
+    assert "lets the suite pass" in prompt and "makes these tests pass" not in prompt
+
+
 def test_a_shared_introduction_is_in_the_ask(tmp_path):
     """The re-pose is the resolve prompt, so it carries what the resolve
     prompt carries — here the token both sides introduce."""
