@@ -31,12 +31,15 @@ suite then rejected — a composition, or a side the flow took verbatim once
 the side-take reopen, which stands before it, has declined (php-
 history-0050: the suite failed on the taken region and nothing ever asked
 the model about it) — those the suite's failing lines locate first, the
-rest in file order, at most ``MAX_POSED`` per step. Each is posed
-to the model with the resolve prompt the unit would get on a fresh
-resolve (every annotation it carries) and, closing its data, the block
-that shows what the flow shipped for the conflict: the resolution's lines
-as the merged file holds them, the line the suite named marked, and the
-suite's own words beside it — the failing lines as the gate read them
+rest in file order, at most ``MAX_POSED`` per step. The step's asks are
+shared by its files: a file a failing line locates a unit of is served
+before the others, and a file served later gets what is left. A pose is
+spent at the model call; a unit declined before it spends nothing. Each
+unit is posed to the model with the resolve prompt the unit would get on a
+fresh resolve (every annotation it carries) and, closing its data, the
+block that shows what the flow shipped for the conflict: the resolution's
+lines as the merged file holds them, the line the suite named marked, and
+the suite's own words beside it — the failing lines as the gate read them
 when the composition first failed, captured once at the seam. The ask is
 to resolve the conflict again: the previous resolution is material, not
 a text to patch, and the model may resolve differently. The answer is
@@ -52,8 +55,9 @@ current side's lines and then the replayed side's, where both had only
 added lines; the human's resolution is the other order. Nothing in the
 inputs orders two such additions, so the other order is a candidate on the
 same evidence and costs no model call (``mirror_union`` derives it, at
-most ``MAX_MIRRORED`` per step). A mirror that fails leaves the union
-standing, and the model is asked as before.
+most ``MAX_MIRRORED`` per step, shared by the files the same way). A
+mirror that fails leaves the union standing, and the model is asked as
+before.
 
 A line is marked only in the file the suite judged. The seam hashes each
 merged file when it takes the suite's words; a file that still hashes to
@@ -193,38 +197,34 @@ def _replaced_composition(ou, cand) -> bool:
     return False
 
 
-def located_first(accepted, posed, path, evidence) -> list:
-    """``posed`` with the units the evidence locates first; the rest follow
-    in their file order.
+def _gaps(accepted, posed, path, evidence) -> "list[int | None]":
+    """For each unit of ``posed``, the gap between its range in the composed
+    buffer and the nearest evidence line that locates it; None for a unit no
+    line locates.
 
     An evidence line that names this file and a line of the composed buffer
-    locates the unit whose range holds that line, or the one nearest to it
-    within the repair seed's proximity (a compiler reports a construct's
-    error at its use); a line another unit's range holds is that unit's. Of
-    the units a line locates, the nearest goes first. A line of another
-    file, or one no unit lies near, locates nothing and the file order
-    stands. The step poses at most ``MAX_POSED`` units: in file order
-    a located unit past that number would never be asked."""
+    locates the unit whose range holds that line (gap 0), or the one
+    nearest to it within the repair seed's proximity (a compiler reports a
+    construct's error at its use); a line another unit's range holds is
+    that unit's. A line of another file, or one no unit lies near, locates
+    nothing. A buffer that cannot be spliced locates nothing."""
     from capybase.resolution_engine import own_file_line
     lines = [n for n in (own_file_line(str(x), path) for x in evidence or ())
              if n]
-    if not lines or len(posed) < 2:
-        return posed
+    if not lines or not posed:
+        return [None] * len(posed)
     try:
         _text, entries = splice_all_resolutions_with_ranges(
             accepted[0][0].original_worktree_text or "",
             [(u.marker_span, c.resolved_text) for u, c in accepted])
     except Exception:  # noqa: BLE001 — a buffer that cannot be spliced
-        return posed      # locates nothing
+        return [None] * len(posed)      # locates nothing
     # entries[i] is (marker_span, composed_range) for accepted[i]
     ranges = {u.unit_id: (rng[0], rng[1])
               for (u, _c), (_span, rng) in zip(accepted, entries)
               if isinstance(rng, (tuple, list)) and len(rng) >= 2}
 
     def _distance(unit):
-        """The gap between the unit's range and the nearest evidence line:
-        0 for a line inside it. None when every line is farther than the
-        proximity, or is held by another unit's range."""
         here = ranges.get(unit.unit_id)
         if not here:
             return None
@@ -241,12 +241,49 @@ def located_first(accepted, posed, path, evidence) -> list:
                 best = gap if best is None else min(best, gap)
         return best
 
+    return [_distance(unit) for _ou, unit, _c in posed]
+
+
+def located_first(accepted, posed, path, evidence) -> list:
+    """``posed`` with the units the evidence locates first; the rest follow
+    in their file order. Of the units a line locates, the nearest goes
+    first. The step poses at most ``MAX_POSED`` units: in file order
+    a located unit past that number would never be asked."""
+    gap = _gaps(accepted, posed, path, evidence)
     # the located units by their distance to the nearest line, then the
     # rest; a sort on the index is stable, so each group keeps file order
-    gap = [_distance(unit) for _ou, unit, _c in posed]
     return [posed[i] for i in sorted(
         range(len(posed)),
         key=lambda i: (1, 0) if gap[i] is None else (0, gap[i]))]
+
+
+def _accepted_in(result, path) -> list:
+    """``(unit, candidate)`` for the path's active accepted marker units."""
+    return [(ou.unit, ou.accepted) for ou in (result.outcomes or [])
+            if not getattr(ou, "superseded", False)
+            and ou.accepted is not None and ou.unit.path == path
+            and ou.unit.marker_span is not None]
+
+
+def path_order(result, here, evidence) -> list:
+    """The files of ``here``, each once: those an evidence line locates a
+    composed unit of first, the rest in the order they came.
+
+    The step's asks are few (``MAX_POSED``) and shared by its files, and a
+    file served later gets what is left. So the located units go first
+    here as they do within a file (``located_first``): in file order a
+    located unit in the second file would never be asked."""
+    first, rest = [], []
+    for path in dict.fromkeys(unit.path for _ou, unit, _c in here):
+        in_file = [(ou, unit, cand) for ou, unit, cand in here
+                   if unit.path == path]
+        try:
+            gap = _gaps(_accepted_in(result, path), in_file, path, evidence)
+            found = any(g is not None for g in gap)
+        except Exception:  # noqa: BLE001 — nothing located is file order
+            found = False
+        (first if found else rest).append(path)
+    return first + rest
 
 
 def evidence_lines(orch) -> list[str]:
@@ -574,9 +611,21 @@ def try_reopen_composed(orch, result) -> bool:
     for _ou, unit, _c in here:
         if unit.path not in paths:
             paths.append(unit.path)
-    for path in paths:
+    served = path_order(result, here, evidence)
+    if served != paths:
+        # the file order would have spent the step's asks elsewhere
+        _emit(orch, ORDERED, path=served[0], candidate=None, stage="entry",
+              reason="a failing line lies in a unit of this file",
+              units=[u.unit_id for _o, u, _c in here
+                     if u.path == served[0]][:MAX_POSED])
+    # The step's two budgets, shared by its files: what one file spends,
+    # the next does not have.
+    left = {"posed": MAX_POSED, "mirrored": MAX_MIRRORED}
+    for path in served:
+        if left["posed"] <= 0 and left["mirrored"] <= 0:
+            break       # nothing is left to try
         try:
-            if _reopen_path(orch, result, path, here, evidence):
+            if _reopen_path(orch, result, path, here, evidence, left):
                 return True
         except Exception as exc:  # noqa: BLE001 — the rung never breaks the ladder
             # A splice raises on a span it cannot place, and a landing can
@@ -602,11 +651,11 @@ def _emit(orch, event: str, *, path, candidate, stage: str, reason=None,
         pass
 
 
-def _reopen_path(orch, result, path, here, evidence) -> bool:
-    accepted = [(ou.unit, ou.accepted) for ou in (result.outcomes or [])
-                if not getattr(ou, "superseded", False)
-                and ou.accepted is not None and ou.unit.path == path
-                and ou.unit.marker_span is not None]
+def _reopen_path(orch, result, path, here, evidence, left) -> bool:
+    """Pose the composed units of one file. ``left`` is the step's to spend
+    — ``posed`` model calls and ``mirrored`` gates — which this path draws
+    on; a later file gets what remains."""
+    accepted = _accepted_in(result, path)
     if not accepted:
         return False
     original = accepted[0][0].original_worktree_text or ""
@@ -685,14 +734,13 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
     # Before any model is asked: the mirror of a union of two additions. The
     # suite rejected one order of lines the inputs do not order; the other
     # order is a candidate on the same evidence, and costs no model call.
-    tried = 0
     for ou, unit, cand in posed:
-        if tried >= MAX_MIRRORED:
+        if left["mirrored"] <= 0:
             break
         mirror = _mirror_of(unit, cand, sides)
         if mirror is None:
             continue
-        tried += 1
+        left["mirrored"] -= 1
         text, order = mirror
         spans = file_spans(accepted, {unit.unit_id: text})
         buffer = splice_all_resolutions(original, spans)
@@ -730,6 +778,8 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
                 bounded=bounded))
 
     for ou, unit, cand in posed:
+        if left["posed"] <= 0:
+            break
         out_tok = max(256, estimate_tokens(side_text(unit, "current"))
                       + estimate_tokens(side_text(unit, "replayed")))
         # The fitter makes room to its own number (the window less the
@@ -766,6 +816,7 @@ def _reopen_path(orch, result, path, here, evidence) -> bool:
                      window=window)
             continue
         _keep_round(orch, unit, 0, asked=prompt)
+        left["posed"] -= 1      # spent at the call, not at the candidate
         try:
             resp = engine.raw_complete(
                 prompt, json_mode=False,

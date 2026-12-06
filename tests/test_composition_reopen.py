@@ -669,6 +669,106 @@ def test_a_second_composed_unit_is_posed_when_the_first_merge_fails_the_gate(tmp
 
 
 # ---------------------------------------------------------------------------
+# a step with composed units in more than one file
+# ---------------------------------------------------------------------------
+
+OTHER = "other.py"
+
+
+def _in_file(unit: ConflictUnit, path: str, unit_id: str) -> ConflictUnit:
+    """The same conflict, in another file of the step."""
+    return unit.model_copy(update={"path": path, "unit_id": unit_id})
+
+
+def _two_files(tmp_path, **kw):
+    """A step with two composed blocks in each of two files."""
+    first, second, on_disk = _two_units()
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, **kw)
+    (tmp_path / OTHER).write_text(on_disk)
+    posed = [_accepted(u, UNION, "combination_search") for u in (
+        first, second,
+        _in_file(first, OTHER, "other.py:1:0"),
+        _in_file(second, OTHER, "other.py:8:0"))]
+    return orch, posed
+
+
+def _gated_units(orch):
+    """The units whose merge reached the gate, in the order they were
+    posed."""
+    from capybase.composition_reopen import DECLINED
+    return [p["units"][0] for p in _events(orch, DECLINED)
+            if p["candidate"] == "model" and p["stage"] == "gate"]
+
+
+def test_the_step_poses_at_most_three_units_however_many_files_hold_them(tmp_path):
+    """The cap is the step's. Two composed blocks in each of two files were
+    four asks — each one model call and, when its answer compiles, one
+    gate — where the contract says three."""
+    from capybase.composition_reopen import MAX_POSED, try_reopen_composed
+    orch, posed = _two_files(tmp_path, verify=[True] * 4, gate=[False] * 4)
+    assert try_reopen_composed(orch, _result(*posed)) is False
+    assert len(orch.resolution_engine.asks) == MAX_POSED
+    assert (tmp_path / PATH).read_text() == _two_units()[2]
+    assert (tmp_path / OTHER).read_text() == _two_units()[2]
+
+
+def test_a_file_a_failing_line_locates_is_served_before_the_others(
+        tmp_path, monkeypatch):
+    """The step's asks are shared by its files, so they go where the suite
+    pointed: a located unit in the second file, behind unlocated units of
+    the first, was never asked."""
+    import capybase.composition_reopen as mod
+    monkeypatch.setattr(mod, "MAX_POSED", 1)
+    # the second file's unit is composed lines 2-4; the line is inside it
+    from capybase.composition_reopen import ORDERED, try_reopen_composed
+    orch, posed = _two_files(tmp_path, verify=[True], gate=[False],
+                             evidence=("other.py:3:1: expected ';'",))
+    assert try_reopen_composed(orch, _result(*posed)) is False
+    assert len(orch.resolution_engine.asks) == 1
+    assert _gated_units(orch) == ["other.py:1:0"]
+    # and the journal says why the second file went first
+    served = [p for p in _events(orch, ORDERED)
+              if p["reason"] == "a failing line lies in a unit of this file"]
+    assert [p["path"] for p in served] == ["other.py"]
+
+
+def test_the_step_mirrors_at_most_two_unions_however_many_files_hold_them(tmp_path):
+    """A mirror costs no model call and one gate when it compiles. Two
+    unions in each of two files were four gates where the contract says
+    two."""
+    from capybase.composition_reopen import MAX_MIRRORED, try_reopen_composed
+    blocks = [_unit(span=SPAN, original=TWO_BLOCKS, base=""),
+              _unit("lib.py:8:0", span=SPAN2, original=TWO_BLOCKS, base="")]
+    first, second, on_disk = _two_units()
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, verify=[True] * 4,
+                     gate=[False] * 4, engine=_engine(REFUSAL))
+    (tmp_path / OTHER).write_text(on_disk)
+    posed = [_accepted(u, UNION, "combination_search") for u in (
+        *blocks, _in_file(blocks[0], OTHER, "other.py:1:0"),
+        _in_file(blocks[1], OTHER, "other.py:8:0"))]
+    assert try_reopen_composed(orch, _result(*posed)) is False
+    mirrors = [d for d in _declines(orch)
+               if d == ("mirror", "gate", "the gate still fails")]
+    assert len(mirrors) == MAX_MIRRORED
+
+
+def test_a_unit_declined_before_its_call_spends_none_of_the_steps_asks(tmp_path):
+    """The cap counts the calls: a unit whose prompt could not be built
+    never reached the model, and its place goes to another."""
+    orch, posed = _two_files(tmp_path, verify=[True] * 4, gate=[False] * 4)
+
+    from capybase.composition_reopen import try_reopen_composed
+    def _build(unit):
+        if unit is posed[0].unit:
+            raise ValueError("no context")
+        return ContextBundle(primary_text=unit.original_worktree_text)
+    orch.context_builder = NS(build=_build)
+    assert try_reopen_composed(orch, _result(*posed)) is False
+    assert _gated_units(orch) == ["lib.py:8:0", "other.py:1:0", "other.py:8:0"]
+    assert len(orch.resolution_engine.asks) == 3
+
+
+# ---------------------------------------------------------------------------
 # a unit the flow took from one side
 # ---------------------------------------------------------------------------
 
