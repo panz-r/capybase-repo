@@ -39,6 +39,7 @@ the weave is told which arm is the deletion.
 from __future__ import annotations
 
 from pathlib import Path
+from capybase.adapters.llm_openai import TRUNCATED_FINISH
 from capybase.adapters.parsers import (
     _iter_fenced_blocks,
     normalize_model_nbsp,
@@ -62,7 +63,6 @@ MECHANISM = "side_take_reopen"
 REOPENED = "side_take_reopened"
 DECLINED = "side_take_reopen_declined"
 WEAVE_PROVENANCE = "model_side_take_reopen"
-_TRUNCATED = ("length", "max_tokens", "content_filter")
 
 
 #: The provenance the empty-side rule mints when it takes a side
@@ -559,7 +559,7 @@ def _reopen_path(orch, result, path, taken, failing,
                  error=f"{type(exc).__name__}: {exc}"[:120])
         return False
     _keep_round(0, reply=raw)
-    if finish in _TRUNCATED:
+    if finish in TRUNCATED_FINISH:
         _decline("model_weave", "prompt", "truncated_reply",
                  finish_reason=finish)
         return False
@@ -614,7 +614,7 @@ def _reopen_path(orch, result, path, taken, failing,
         if raw2:
             _keep_round(1, reply=raw2)
         blocks2 = None
-        if raw2 and finish2 not in _TRUNCATED:
+        if raw2 and finish2 not in TRUNCATED_FINISH:
             blocks2, _why2 = parse_weave(raw2, taken_arms, reference=original)
             if blocks2 is not None and blocks2 != blocks:
                 retried = True
@@ -641,7 +641,7 @@ def _reopen_path(orch, result, path, taken, failing,
             if not raw2.strip():
                 _decline("model_weave_retry", "reply", "empty_reply",
                          finish_reason=finish2)
-            elif finish2 in _TRUNCATED:
+            elif finish2 in TRUNCATED_FINISH:
                 _decline("model_weave_retry", "reply", "truncated_reply",
                          finish_reason=finish2)
             elif blocks2 is None:

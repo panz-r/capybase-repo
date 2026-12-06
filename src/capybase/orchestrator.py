@@ -74,6 +74,7 @@ from capybase.verification import (
     python_fragment_parses,
     structural_gate_applies,
 )
+from capybase.adapters.llm_openai import TRUNCATED_FINISH
 from capybase.adapters.tests import TestRunner
 from capybase.test_output import parse_passing_node_ids
 from capybase.test_output import _tool_of as _tool_of_test_cmd
@@ -11699,7 +11700,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             # mid-function splices as unbalanced braces (php-history-0028:
             # ~921-token region, server stopped at ~525). By name, pre-parse.
             _cm_fr = str(getattr(resp, "finish_reason", "") or "").lower()
-            if _cm_fr in ("length", "max_tokens", "content_filter"):
+            if _cm_fr in TRUNCATED_FINISH:
                 self._cm_decline(
                     path, "reply_truncated", finish_reason=_cm_fr,
                     reply_chars=len(merged), reply_head=merged[:600])
@@ -22121,7 +22122,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # silently drop from a compiling, verify-passing, current-
         # biased file. A truncated reply is not a merge.
         _finish = str(getattr(resp, "finish_reason", "") or "").lower()
-        if _finish in ("length", "max_tokens", "content_filter"):
+        if _finish in TRUNCATED_FINISH:
             return None
         raw = resp.text if hasattr(resp, "text") else str(resp)
         # RR58-20 (RF-968's letter, adopted at this touched seat): the
@@ -28789,7 +28790,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # backstop it structurally, but the one-line check makes
             # the two seats symmetric and declines BEFORE the parse.
             _fr = str(getattr(resp, "finish_reason", "") or "").lower()
-            if _fr in ("length", "max_tokens", "content_filter"):
+            if _fr in TRUNCATED_FINISH:
                 _decline("truncated_reply",
                          {"finish_reason": _fr})
                 return None

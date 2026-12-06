@@ -220,6 +220,13 @@ class LLMResponse:
         self.latency_ms = latency_ms
 
 
+#: The finish reasons that mean a reply was cut off before its end: the
+#: token budget spent, the server's own cap, or a content filter. Such a
+#: reply is not an answer — a region cut mid-function splices as unbalanced
+#: braces — and every seat that reads a finish reason reads this set.
+TRUNCATED_FINISH = ("length", "max_tokens", "content_filter")
+
+
 class LLMClient(Protocol):
     def complete(self, messages: list[dict[str, str]], *, model: str, temperature: float,
                  max_tokens: int, json_mode: bool) -> LLMResponse: ...

@@ -30,11 +30,12 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+from capybase.adapters.llm_openai import TRUNCATED_FINISH
+
 MECHANISM = "arity_repair"
 APPLIED = "arity_repair_applied"
 DECLINED = "arity_repair_declined"
 PROVENANCE = "model_arity_repair"
-_TRUNCATED = ("length", "max_tokens", "content_filter")
 
 # gcc/clang: too few|many arguments to function 'f'; expected N, have M
 # rustc:   takes N arguments but M arguments were supplied
@@ -381,12 +382,12 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
             asks += 1
             finish = str(getattr(resp, "finish_reason", "") or "").lower()
             raw = resp.text if hasattr(resp, "text") else str(resp)
-            if finish not in _TRUNCATED:
+            if finish not in TRUNCATED_FINISH:
                 replacement = parse_replacement(raw)
                 if replacement is not None:
                     break
         if replacement is None:
-            _decline("reply", "reply_truncated" if finish in _TRUNCATED
+            _decline("reply", "reply_truncated" if finish in TRUNCATED_FINISH
                      else "unparseable_replacement",
                      finish_reason=finish or None, reply_head=raw[:300],
                      asks=asks)
@@ -454,7 +455,7 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                         retry_finish, raw2 = "", ""
                     replacement2 = (
                         parse_replacement(raw2)
-                        if raw2 and retry_finish not in _TRUNCATED else None
+                        if raw2 and retry_finish not in TRUNCATED_FINISH else None
                     )
                     if replacement2 is not None:
                         replacement2 = normalize_model_nbsp(replacement2, buffer or "")
