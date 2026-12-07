@@ -632,6 +632,96 @@ def test_failed_take_leaves_no_stale_entry():
     assert fake.path not in (fake._micro_patched_paths or [])
 
 
+def _half_way_write(monkeypatch, when) -> list:
+    """``Path.write_bytes`` fails half-way — the first half written, then
+    ``OSError`` — once ``when()`` says so; every other write is the real
+    one. Returns the list every write is counted in."""
+    real = Path.write_bytes
+    writes: list = []
+    failed: list = []
+
+    def _half(self, data):
+        writes.append(len(data))
+        if when() and not failed:
+            failed.append(1)
+            real(self, data[:len(data) // 2])
+            raise OSError("no space left on device")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", _half)
+    return writes
+
+
+def test_a_probe_write_that_fails_half_way_is_no_evidence(monkeypatch):
+    """A probe writes a side's whole file before it gates, and the write
+    sat outside every try: one that failed half-way raised out of the
+    fork with the truncated file standing, and the other side was never
+    probed. The write's failure is the probe's answer now: that side is
+    not feasible, its bytes go back with the verdict on them, and the
+    other side is probed as before."""
+    fake = _FakeOrch()
+    fake.clean_texts = {fake.rep_text}
+    writes = _half_way_write(monkeypatch, lambda: True)
+    assert _fork(fake) is True
+    assert [p["passed"] for _n, p in _probes(fake)] == [False, True]
+    assert (fake.repo / fake.path).read_text() == fake.rep_text
+    # the failed write never reached the gate: the other side's probe
+    # (read-only) and the staged take are the two calls
+    assert fake._gate_flags == [False, True]
+
+
+def test_a_take_write_that_fails_half_way_restores_and_untakes(monkeypatch):
+    """The take writes its frame before it gates. A write that failed
+    half-way raised out of the fork with the truncated file standing and
+    the path left in the patched list. The failure is the take's now:
+    the bytes go back, the entry goes, and the fork declines as a take
+    whose gate failed."""
+    fake = _FakeOrch()
+    fake.clean_texts = {fake.cur_text}
+    # the first write after both probes are journaled is the take's
+    writes = _half_way_write(
+        monkeypatch, lambda: len(_probes(fake)) == 2)
+    assert _fork(fake) is False
+    assert len(writes) == 6                 # both probes, the take, its restore
+    assert (fake.repo / fake.path).read_text() == fake.merged_text
+    assert fake.path not in (fake._micro_patched_paths or [])
+    assert _decision(fake)[-1][1]["outcome"] == "regate_failed"
+
+
+def test_a_multi_frame_take_write_that_fails_half_way_restores_every_file(
+        monkeypatch):
+    """The multi-frame take writes each implicated file and the frame
+    before it gates, and its writes sat outside that try. One that
+    failed half-way raised out of the fork: every path stayed in the
+    patched list. The failure is the take's now: every file goes back,
+    the entries go, and the fork declines as a take whose gate failed."""
+    fake = _MultiFake(
+        blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
+               ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
+        clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
+                   "pkg/other.c": {"int cur_other;"}},
+    )
+    fake._last_gate_new_diagnostics = [
+        "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
+    fake._stall_stage_sides = lambda path: {
+        "current": fake.cur_text, "replayed": fake.rep_text}
+    files = (fake.path, "pkg/other.c")
+    before = {rel: (fake.repo / rel).read_bytes() for rel in files}
+    tracked = list(getattr(fake, "_micro_patched_paths", None) or [])
+    # the first write after both multi-frame probes are journaled is
+    # the take's
+    writes = _half_way_write(
+        monkeypatch,
+        lambda: len([1 for _n, p in _probes(fake) if p.get("multi")]) == 2)
+    assert _run_multi(fake) is False
+    assert len(writes) > 13               # the probes, the take, its restore
+    assert {rel: (fake.repo / rel).read_bytes() for rel in files} == before
+    assert list(fake._micro_patched_paths or []) == tracked
+    decs = [p for n, p in fake.journal.events
+            if n == "stall_coherence_decision"]
+    assert decs[-1]["phase"] == "multi_deterministic"
+    assert decs[-1]["outcome"] == "regate_failed"
+
+
 def test_multi_probes_gate_readonly_the_take_gates_staged():
     """RR-F-04: the multi-frame probes stage=False, the multi-take
     stage=True (the single-probe wire, held at the multi level too)."""

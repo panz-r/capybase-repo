@@ -16424,8 +16424,12 @@ attach_brief_advisory(prompt, _brief, _budget)
             _added = [p for p in implicated + [path]
                       if p not in self._micro_patched_paths]
             self._micro_patched_paths.extend(_added)
-            _write_all(texts)
             try:
+                # The writes are inside the try with the gate: one that
+                # failed half-way raised out of the fork with the files
+                # written before it holding the frame and every entry
+                # left behind.
+                _write_all(texts)
                 ok = bool(self._micro_re_gate(result))
             except Exception:  # noqa: BLE001
                 ok = False
@@ -16754,8 +16758,15 @@ attach_brief_advisory(prompt, _brief, _budget)
             # carrier sides (latin-1, CRLF) strict-raise here (the
             # R66-IC1 crash posture) and a partial write escapes the
             # restore; bytes round-trip exactly.
-            file_p.write_bytes(
-                text.encode("utf-8", "surrogateescape"))
+            try:
+                file_p.write_bytes(
+                    text.encode("utf-8", "surrogateescape"))
+            except OSError:
+                # A write that failed judged nothing: the frame is not
+                # proven feasible, and the caller's restore puts the
+                # buffer back. Raised, it left a truncated file standing
+                # and ended the fork before the other side was probed.
+                return False
             try:
                 # RR-F-04: the probes pass stage=False — a passing probe
                 # is feasibility evidence ONLY and must not git-add the
