@@ -27,6 +27,7 @@ from capybase.adapters.llm_openai import (
     LLMClient,
     LLMResponse,
     OpenAICompatibleClient,
+    TRUNCATED_FINISH,
     coerce_candidate_dict,
 )
 from capybase.adapters.parsers import normalize_model_nbsp
@@ -3289,7 +3290,9 @@ def _prev_failure_bullet(prev_candidate) -> str:
     vocabulary (no_op_repair, none at all) reads neutral."""
     from capybase.verification import _ENGINE_FAILURE_WORDS
     kind = (getattr(prev_candidate, "failure_kind", "") or "")
-    if not kind and getattr(prev_candidate, "finish_reason", None) == "length":
+    if (not kind
+            and getattr(prev_candidate, "finish_reason", None)
+            in TRUNCATED_FINISH):
         kind = "truncated"
     if kind in _ENGINE_FAILURE_WORDS:
         return f"- (the previous attempt returned {_ENGINE_FAILURE_WORDS[kind]})"
@@ -5265,7 +5268,7 @@ class ResolutionEngine:
                     and _budget is not None and _budget.enabled
                     and prev_candidate is not None
                     and (getattr(prev_candidate, "finish_reason", None)
-                         == "length"
+                         in TRUNCATED_FINISH
                          or (getattr(prev_candidate, "failure_kind", "")
                              or "") == "truncated")):
                 # R65-IC1: the halving frees COMPLETION room only when
@@ -5588,7 +5591,8 @@ class ResolutionEngine:
         _prev_truncated = (
             prev_candidate is not None
             and (
-                getattr(prev_candidate, "finish_reason", None) == "length"
+                getattr(prev_candidate, "finish_reason", None)
+                in TRUNCATED_FINISH
                 or (getattr(prev_candidate, "failure_kind", "") or "") == "truncated"
             )
         )
@@ -6338,7 +6342,7 @@ class ResolutionEngine:
                 # only in meta left the empty-with-length arm dark.
                 finish_reason=(finish or None),
             )
-        if finish == "length":
+        if finish in TRUNCATED_FINISH:
             # R65-IC2 (SALVAGE-IF-COMPLETE): before the whole-reply
             # discard, look for a resolved_text value that CLOSED itself
             # (the cut landed in the metadata tail). Salvaged text rides
@@ -6348,16 +6352,18 @@ class ResolutionEngine:
             # value: the truncation retry law stands untouched.
             _salvaged = _salvage_closed_resolved_text(resp.text or "")
             if _salvaged is None:
+                # the record names the reason the server gave: a cut is
+                # any of the adapter's, and not only the length limit
                 return _failed_candidate(
                     unit, self.config.model, prompt_version,
-                    "model output truncated (finish_reason=length); "
+                    f"model output truncated (finish_reason={finish}); "
                     "increase max_tokens",
                     resp.text, failure_kind="truncated",
                     finish_reason=finish,
                 )
             data = {"resolved_text": _salvaged}
             warnings = ["salvaged a complete resolved_text from a "
-                        "finish_reason=length reply (the merge value "
+                        f"finish_reason={finish} reply (the merge value "
                         "closed; the metadata tail did not)"]
         else:
             _profile = active_profile()

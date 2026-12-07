@@ -9,7 +9,8 @@ fake client and no network (see ``tests/test_probes.py``).
 What each probe tunes, and why it's model-dependent:
 
 - **max_tokens** — reasoning models emit long ``<think>`` chains before the
-  final JSON answer. Too low → ``finish_reason == "length"`` → truncated output
+  final JSON answer. Too low → the server cuts the reply (one of the
+  adapter's cut reasons, ``TRUNCATED_FINISH``) → truncated output
   → empty resolution → escalation. :func:`probe_max_tokens` walks a candidate
   ladder from small to large and stops at the first value that finishes AND
   parses to a valid candidate dict. This reuses the truncation signal the
@@ -38,7 +39,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 import capybase
-from capybase.adapters.llm_openai import LLMResponse, coerce_candidate_dict
+from capybase.adapters.llm_openai import (
+    LLMResponse,
+    TRUNCATED_FINISH,
+    coerce_candidate_dict,
+)
 from capybase.calibration_profile import ModelProfile
 from capybase.config import ModelConfig
 
@@ -408,7 +413,8 @@ def probe_context_window(model_cfg: ModelConfig) -> tuple[ProbeResult, int]:
 def probe_max_tokens(client: Any, model_cfg: ModelConfig) -> tuple[ProbeResult, int, list[float], int]:
     """Walk the max_tokens ladder and return (result, best_max_tokens, latencies, first_success_budget).
 
-    Success at a rung = ``finish_reason != "length"`` AND the output parses to a
+    Success at a rung = a reply the server did not cut (none of the
+    adapter's ``TRUNCATED_FINISH``) AND the output parses to a
     candidate dict. Stops at the first success (smallest sufficient budget).
     Records wall-clock latency for each successful rung. If no rung succeeds,
     falls back to the built-in default and marks the probe not-ok.
@@ -446,7 +452,7 @@ def probe_max_tokens(client: Any, model_cfg: ModelConfig) -> tuple[ProbeResult, 
             continue
         elapsed_ms = (time.monotonic() - t0) * 1000.0
         finish = _finish_reason(resp)
-        if finish == "length":
+        if finish in TRUNCATED_FINISH:
             continue  # truncated: budget too small, climb the ladder
         # Parseability check: a non-truncated answer must yield a candidate dict.
         data, _warnings = coerce_candidate_dict(resp.text or "")
@@ -599,8 +605,9 @@ def probe_end_to_end(client: Any, model_cfg: ModelConfig) -> ProbeResult:
     except Exception as exc:  # noqa: BLE001 - end-to-end reports, never raises
         return ProbeResult("end_to_end", ok=False, detail=f"request failed: {exc}")
     finish = _finish_reason(resp)
-    if finish == "length":
-        return ProbeResult("end_to_end", ok=False, detail="truncated (finish_reason=length)")
+    if finish in TRUNCATED_FINISH:
+        return ProbeResult("end_to_end", ok=False,
+                           detail=f"truncated (finish_reason={finish})")
     data, _w = coerce_candidate_dict(resp.text or "")
     if not data or not data.get("resolved_text"):
         return ProbeResult("end_to_end", ok=False, detail="did not parse to resolved_text")
@@ -723,7 +730,8 @@ def probe_capabilities_detailed(
         if _has_markers(text):
             leaked_markers = True
         data, _w = coerce_candidate_dict(text)
-        if data and data.get("resolved_text") and _finish_reason(resp) != "length":
+        if (data and data.get("resolved_text")
+                and _finish_reason(resp) not in TRUNCATED_FINISH):
             successes += 1
 
     cap.json_success_rate = successes / n_samples if n_samples else 0.0

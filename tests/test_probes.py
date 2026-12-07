@@ -315,6 +315,30 @@ def test_end_to_end_truncated_is_failure():
     assert not r.ok and "truncated" in r.detail
 
 
+def test_a_cut_under_the_servers_cap_is_no_rungs_success():
+    """The probes read the bare length reason. A server that names its own
+    cap (max_tokens) cut every reply, and the ladder read each rung as a
+    success: the smallest budget was stored, and the end-to-end probe
+    passed on a cut reply."""
+    client = CalibClient(finish="max_tokens")
+    result, budget, latencies, first_success = probe_max_tokens(client, _cfg())
+    assert not result.ok and budget == _DEFAULT_MAX_TOKENS
+    assert first_success == 0 and latencies == []
+    r = probe_end_to_end(CalibClient(finish="max_tokens"), _cfg())
+    assert not r.ok and "truncated" in r.detail
+
+
+def test_a_cut_sample_is_no_json_success():
+    """The capability probe's samples read the bare length reason too: a
+    cut reply that parsed counted as a success."""
+    from capybase.probes import probe_capabilities_detailed
+
+    client = CalibClient(finish="max_tokens")
+    _result, cap = probe_capabilities_detailed(
+        client, ModelConfig(model="m"), n_samples=5)
+    assert cap.json_success_rate == 0.0
+
+
 def test_end_to_end_unparseable_is_failure():
     r = probe_end_to_end(CalibClient(text="garbage"), _cfg())
     assert not r.ok and "resolved_text" in r.detail

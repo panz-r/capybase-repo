@@ -313,6 +313,22 @@ def test_truncated_finish_length_marks_truncated():
     assert cand.needs_human is True
 
 
+def test_a_cut_under_the_servers_cap_or_a_filter_marks_truncated():
+    """The adapter passes a server's finish_reason through verbatim. A
+    reply cut with the server's own cap (max_tokens) or a content filter
+    was never classed truncated at the seat that decides: no salvage ran
+    and no retry armed for a cut reply."""
+    from capybase.adapters.llm_openai import LLMResponse
+
+    for finish in ("max_tokens", "content_filter"):
+        resp = LLMResponse(text="<think>ramble...</think>",
+                           raw={"_accumulated": {"finish_reason": finish}})
+        engine = ResolutionEngine(_cfg(), client=MetaClient([resp]))
+        cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]
+        assert cand.failure_kind == "truncated", finish
+        assert cand.needs_human is True, finish
+
+
 def test_request_error_marks_request_failed():
     engine = ResolutionEngine(_cfg(), client=MetaClient([RuntimeError("timeout")]))
     cand = engine.propose(_unit(), ResolveContextBuilder().build(_unit()))[0]

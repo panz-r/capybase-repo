@@ -1059,9 +1059,10 @@ def _recovery_strategy_for(recovery_retry_count: int, prev_candidate) -> str:
     previous draw cut off at the LENGTH limit goes straight to the
     reduced-context variant — the reframe is the same size and truncates
     again (tikv-0015: two same-size retries truncated before the third
-    draw's 10 KB prompt finished)."""
+    draw's 10 KB prompt finished). A cut is any of the adapter's cut
+    reasons (``TRUNCATED_FINISH``)."""
     truncated = prev_candidate is not None and (
-        getattr(prev_candidate, "finish_reason", None) == "length"
+        getattr(prev_candidate, "finish_reason", None) in TRUNCATED_FINISH
         or (getattr(prev_candidate, "failure_kind", "") or "") == "truncated")
     return ("reduced_context" if recovery_retry_count >= 2 or truncated
             else "reframe")
@@ -24567,7 +24568,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 _prev_truncated = (
                     prev_candidate is not None
                     and (
-                        getattr(prev_candidate, "finish_reason", None) == "length"
+                        getattr(prev_candidate, "finish_reason", None)
+                        in TRUNCATED_FINISH
                         or (getattr(prev_candidate, "failure_kind", "") or "")
                         == "truncated"
                     )
