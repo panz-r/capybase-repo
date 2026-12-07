@@ -140,6 +140,33 @@ def test_journal_maps_via_label_for_pre_llm_mechanisms(tmp_path):
     assert report.mechanism_counts.get("deterministic_structural") == 1
 
 
+def test_journal_maps_the_unions_and_the_generated_file_side(tmp_path):
+    """Three pre-LLM mechanisms journal a ``via`` label and carry no
+    provenance — the docs union, the list union and the generated-file
+    side — and the rehearsal's map had no entry for any. Its mechanism
+    table split each across two spellings: the bare label at the accept,
+    the provenance wherever a later record named it."""
+    report = _report()
+    j = tmp_path / "j.jsonl"
+    j.write_text("\n".join([
+        _journal_event("step_started", {}, 1),
+        _journal_event("candidate_accepted", {"via": "docs_union"}, 1),
+        _journal_event("candidate_accepted", {"via": "list_union"}, 1),
+        _journal_event("candidate_accepted", {"via": "generated_file_side"}, 1),
+    ]) + "\n")
+    _summarize_journal(j, report)
+    assert report.mechanism_counts == {
+        "deterministic_docs_union": 1,
+        "deterministic_list_union": 1,
+        "deterministic_generated_file_side": 1}
+    # and these are the strings the mechanisms stamp on their candidates
+    from pathlib import Path as _P
+    orch = (_P(__file__).resolve().parent.parent
+            / "src" / "capybase" / "orchestrator.py").read_text()
+    for provenance in report.mechanism_counts:
+        assert f'provenance="{provenance}"' in orch, provenance
+
+
 def test_journal_records_exact_reuse(tmp_path):
     """exact_reuse_applied counts toward the mechanism breakdown."""
     report = _report()

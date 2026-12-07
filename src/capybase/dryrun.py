@@ -315,15 +315,21 @@ def _summarize_journal(journal_path: Path, report: RehearsalReport) -> None:
 def _via_to_provenance(via: str) -> str:
     """Map a journal ``via`` label to a provenance value (#9 step 10).
 
-    The pre-LLM mechanisms (structural/sbcr/block_capture) journal a ``via``
-    label rather than a provenance string; map them so the dry-run report's
-    mechanism breakdown is consistent.
+    The pre-LLM mechanisms (structural/sbcr/block_capture, the two unions
+    and the generated-file side) journal a ``via`` label rather than a
+    provenance string; map them so the dry-run report's mechanism
+    breakdown names each mechanism once, by the provenance its
+    candidates carry. A label with no entry counts under the label
+    itself.
     """
     mapping = {
         "structural": "deterministic_structural",
         "sbcr": "combination_search",
         "block_capture": "block_capture",
         "exact_reuse": "exact_history_reuse",
+        "docs_union": "deterministic_docs_union",
+        "list_union": "deterministic_list_union",
+        "generated_file_side": "deterministic_generated_file_side",
     }
     return mapping.get(via, via)
 
