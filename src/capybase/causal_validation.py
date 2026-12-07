@@ -980,9 +980,6 @@ def classify_delta(baseline: ValidationEvidence | None,
         # and was re-branded NO_NEW_REGRESSION, upgrading the gate to a
         # pass. Tree-own requires UNREACHED proof; without it the
         # unowned NEW diagnostic stays in the conclusion's evidence.
-        _tree_owned_fps: set = set()
-    else:
-        _tree_owned_fps = set()
 
     # RR29-03: the CONCLUSION keys on ROOT fingerprints only — the
     # audit fields above (new_diagnostics, the families with their
@@ -994,7 +991,6 @@ def classify_delta(baseline: ValidationEvidence | None,
                       for d in _root_diags(candidate.diagnostics)}
     if any(dd.relation in (Relation.NEW, Relation.ESCALATED)
            and dd.fingerprint in _cand_root_fps
-           and dd.fingerprint not in _tree_owned_fps
            for dd in rep.deltas):
         rep.conclusion = ValidationConclusion.CANDIDATE_REGRESSION
     elif (cand_counts
