@@ -205,11 +205,10 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
         return None
     diag = list(getattr(orch, "_seam_entry_diagnostics", None) or [])
     if not diag:
-        # TRIAL-R95-a: the RAW-gate fallback. The seam capture runs
-        # new-diagnostics-or-attributed, and the new-diagnostics
-        # stash has NO production writer — for sibling-only failures
-        # (attributed empty) the capture is EMPTY and the screen
-        # starved (duckdb-0204: the V1_4_5 era pocket, six gate
+        # TRIAL-R95-a: the RAW-gate fallback. The seam capture reads the
+        # attributed list, and for sibling-only failures that list is
+        # empty: the capture is EMPTY and the screen starved
+        # (duckdb-0204: the V1_4_5 era pocket, six gate
         # rounds, the first live contact declined at
         # no_parseable_error_files). Baseline-era errors are the
         # STRONGEST M case — their symbols predate the merge — so the

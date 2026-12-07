@@ -623,7 +623,7 @@ def test_the_run_loop_names_the_stage_in_its_escalation_reason():
 
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator._run_inner)
-    entry = src.index("self._seam_entry_diagnostics = (")
+    entry = src.index("self._seam_entry_diagnostics = ")
     assert "self._seam_entry_reason = getattr(" in src[entry:entry + 600]
     # the indictment is captured beside the reason: a rung's declined
     # re-gate rewrites the live flag, and the reason is composed after
@@ -696,3 +696,53 @@ def test_every_command_stage_gate_sets_the_continuity_regressions():
     src = inspect.getsource(test_execution)
     assert "self._last_continuity_regressions = list(regressions)" in src
     assert "_last_continuity_regressions" in test_execution.GATE_STASH_KEYS
+
+
+def _is_a_reset(value) -> bool:
+    """An assignment that only clears: None, an empty list, ``list()``."""
+    import ast
+
+    if value is None:
+        return True
+    if isinstance(value, ast.Constant) and value.value is None:
+        return True
+    if isinstance(value, ast.List) and not value.elts:
+        return True
+    return (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
+            and value.func.id == "list" and not value.args)
+
+
+def test_no_verdict_attribute_is_read_that_nothing_writes():
+    """Five readers took a gate attribute first that no gate ever wrote —
+    only stand-in orchestrators in the tests set it — so every live read
+    fell to the next arm, and the tests exercised a path production never
+    takes. The census reads every module of the package: an attribute the
+    gate family names, read through getattr, has an assignment somewhere
+    that gives it more than a reset."""
+    import ast
+    from pathlib import Path
+
+    import capybase
+    read: dict[str, list[str]] = {}
+    written: set[str] = set()
+    for path in sorted(Path(capybase.__file__).parent.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "getattr" and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and isinstance(node.args[1].value, str)
+                    and node.args[1].value.startswith("_last_")):
+                read.setdefault(node.args[1].value, []).append(
+                    f"{path.name}:{node.lineno}")
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = (node.targets if isinstance(node, ast.Assign)
+                           else [node.target])
+                for target in targets:
+                    if isinstance(target, ast.Attribute) and not _is_a_reset(
+                            getattr(node, "value", None)):
+                        written.add(target.attr)
+    dead = {name: seats for name, seats in read.items()
+            if name not in written}
+    assert dead == {}

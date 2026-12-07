@@ -99,7 +99,7 @@ def test_rr59_04_rollback_restores_exact_pre_seam_bytes(
                         lambda *a: False)
     monkeypatch.setattr(o, "_micro_patch_missing_symbols",
                         lambda *a: False)
-    o._last_gate_new_diagnostics = [ERROR]
+    o._last_attributed_merge_errors = [ERROR]
     assert o._try_micro_cegis(result) is False
     assert (tmp_path / "p.c").read_bytes() == original
     assert any(n == "micro_cegis_stage_rollback" for n, _p in events)

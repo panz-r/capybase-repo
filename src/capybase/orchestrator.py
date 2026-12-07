@@ -10890,12 +10890,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # errors; the seam's forks must reason about the
                 # composition that STALLED, not the last repair's
                 # intermediate state.
-                self._seam_entry_diagnostics = (
-                    list(getattr(self, "_last_gate_new_diagnostics",
-                                 None) or [])
-                    or list(getattr(self,
-                                    "_last_attributed_merge_errors",
-                                    []) or []))
+                self._seam_entry_diagnostics = list(
+                    getattr(self, "_last_attributed_merge_errors", None)
+                    or [])
                 # ...and the failing stage's own words, taken here for the
                 # same reason: a probe's re-gate overwrites the last one.
                 self._seam_entry_reason = getattr(
@@ -16268,10 +16265,8 @@ attach_brief_advisory(prompt, _brief, _budget)
             # gone
             errors = (list(getattr(self, "_seam_entry_diagnostics", None)
                            or [])
-                      or list(getattr(self, "_last_gate_new_diagnostics",
-                                      None) or [])
                       or list(getattr(self, "_last_attributed_merge_errors",
-                                      []) or []))
+                                      None) or []))
             paths = set()
             for ln in errors:
                 stem, _ = _parse_cc_error_location(ln)
@@ -16523,11 +16518,8 @@ attach_brief_advisory(prompt, _brief, _budget)
         errors = list(getattr(self, "_seam_entry_diagnostics", None)
                       or [])
         if not errors:
-            errors = (list(getattr(self, "_last_gate_new_diagnostics",
-                                   None) or [])
-                      or list(getattr(self,
-                                      "_last_attributed_merge_errors",
-                                      []) or []))
+            errors = list(
+                getattr(self, "_last_attributed_merge_errors", None) or [])
         if not errors:
             return _decline("declined_no_diagnostics")
 
@@ -16748,11 +16740,8 @@ attach_brief_advisory(prompt, _brief, _budget)
         _entry_errors = list(
             getattr(self, "_seam_entry_diagnostics", None) or [])
         if not _entry_errors:
-            _entry_errors = (
-                list(getattr(self, "_last_gate_new_diagnostics",
-                             None) or [])
-                or list(getattr(self, "_last_attributed_merge_errors",
-                                []) or []))
+            _entry_errors = list(
+                getattr(self, "_last_attributed_merge_errors", None) or [])
 
         def _write_and_gate(text: str, *, stage: bool = True) -> bool:
             # RR59-04: the probe writes a SIDE's whole file — the
@@ -17129,13 +17118,11 @@ attach_brief_advisory(prompt, _brief, _budget)
         or no gate progress declines and the escalate proceeds exactly as
         before. Journaled end to end.
         """
-        # P27 (S29-224): the CEGIS feedback is the NEW candidate-caused
-        # diagnostics only — pre-existing baseline failures never pollute
-        # a retry prompt (the causal gate stashed the delta at
-        # tests_finished). Falls back to the location-based attribution
-        # when the causal layer is off or produced nothing.
-        errors = (list(getattr(self, "_last_gate_new_diagnostics", None) or [])
-                  or list(getattr(self, "_last_attributed_merge_errors", []) or []))
+        # P27 (S29-224): the CEGIS feedback is the errors the last gate
+        # attributed to the merged paths; none attributed is nothing to
+        # repair by.
+        errors = list(
+            getattr(self, "_last_attributed_merge_errors", None) or [])
         if not errors:
             return False
         self.journal.emit(

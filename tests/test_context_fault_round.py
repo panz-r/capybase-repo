@@ -76,8 +76,6 @@ class _FakeOrch:
                                            encoding="utf-8")
         self._last_context_owned_skip = (
             (1, self.path) if signal else None)
-        self._last_gate_new_diagnostics = [
-            "src/f.c:3:5: error: redefinition of 'dup_fn'"]
         # the seam snapshot (the R4 discipline: the seam captures
         # once, the forks prefer it over the mutable stash)
         self._seam_entry_diagnostics = [
@@ -229,7 +227,7 @@ def test_seam_snapshot_wins_over_the_contaminated_stash():
     fake._seam_entry_diagnostics = [
         "src/f.c:3:5: error: redefinition of 'dup_fn'"]
     # the stash contaminated by some intermediate gate run
-    fake._last_gate_new_diagnostics = [
+    fake._last_attributed_merge_errors = [
         "other.c:1:1: error: something else entirely"]
     fake.engine.response = GOOD_EDITS
     assert _round(fake) is True
@@ -334,7 +332,6 @@ def test_rr_f11_windowing_parses_non_cc_diagnostics():
         (fake.repo / fake.path).write_text(fake.buffer,
                                            encoding="utf-8")
         fake._seam_entry_diagnostics = [diag]
-        fake._last_gate_new_diagnostics = [diag]
         fake.engine.response = GOOD_EDITS   # won't apply; prompt sent
         _round(fake)
         assert fake.engine.prompts, diag

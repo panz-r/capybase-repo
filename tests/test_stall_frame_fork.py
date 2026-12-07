@@ -502,7 +502,7 @@ def test_multi_frame_deterministic_take():
         clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
                    "pkg/other.c": {"int cur_other;"}},
     )
-    fake._last_gate_new_diagnostics = [
+    fake._seam_entry_diagnostics = [
         "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
@@ -526,7 +526,7 @@ def test_multi_frame_missing_blob_declines_that_side():
         clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
                    "pkg/other.c": {"int cur_other;"}},
     )
-    fake._last_gate_new_diagnostics = [
+    fake._seam_entry_diagnostics = [
         "pkg/other.c:10:1: 'X' undeclared"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
@@ -538,7 +538,7 @@ def test_multi_frame_neither_clean_declines_and_restores():
         blobs={("HEAD", "pkg/other.c"): b"int cur_other;\n",
                ("REBASE_HEAD", "pkg/other.c"): b"int rep_other;\n"},
         gate_ok=False)
-    fake._last_gate_new_diagnostics = ["pkg/other.c:10:1: 'X' undeclared"]
+    fake._seam_entry_diagnostics = ["pkg/other.c:10:1: 'X' undeclared"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
     assert _run_multi(fake) is False
@@ -549,7 +549,7 @@ def test_multi_frame_neither_clean_declines_and_restores():
 
 def test_multi_frame_no_implicated_files_declines():
     fake = _MultiFake(blobs={}, gate_ok=True)
-    fake._last_gate_new_diagnostics = []       # nothing to implicate
+    fake._seam_entry_diagnostics = []       # nothing to implicate
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
     assert _run_multi(fake) is False
@@ -566,11 +566,11 @@ def test_multi_probe_receives_the_entry_diagnostics():
     fake.clean_texts = set()
     fake._seam_entry_diagnostics = [
         "pkg/other.c:10:1: 'X' undeclared"]        # the SEAM capture
-    fake._last_gate_new_diagnostics = [
+    fake._last_attributed_merge_errors = [
         "stale.c:1:1: 'Y' undeclared"]             # a contaminated stash
     # simulate the probes' contamination: the gate mutates the stash
     def _contaminating_gate(result, *, stage=True):
-        fake._last_gate_new_diagnostics = [
+        fake._last_attributed_merge_errors = [
             "somewhere_else.c:9:9: 'Y' undeclared"]
         return False
     fake._micro_re_gate = _contaminating_gate
@@ -700,7 +700,7 @@ def test_a_multi_frame_take_write_that_fails_half_way_restores_every_file(
         clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
                    "pkg/other.c": {"int cur_other;"}},
     )
-    fake._last_gate_new_diagnostics = [
+    fake._seam_entry_diagnostics = [
         "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
@@ -731,7 +731,7 @@ def test_multi_probes_gate_readonly_the_take_gates_staged():
         clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
                    "pkg/other.c": {"int cur_other;"}},
     )
-    fake._last_gate_new_diagnostics = [
+    fake._seam_entry_diagnostics = [
         "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
@@ -754,7 +754,7 @@ def test_multi_frame_take_no_duplicate_tracking():
         clean_map={"pkg/file.c": {"int cur() { return NEW_CUR; }"},
                    "pkg/other.c": {"int cur_other;"}},
     )
-    fake._last_gate_new_diagnostics = [
+    fake._seam_entry_diagnostics = [
         "pkg/other.c:10:1: 'X' undeclared (first use in this function)"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}
@@ -783,7 +783,7 @@ def test_multi_frame_writes_bytes_back_when_a_stem_matches_a_binary_file():
         gate_ok=False)
     (fake.repo / "doc").mkdir()
     (fake.repo / "doc" / "file.gif").write_bytes(gif)
-    fake._last_gate_new_diagnostics = [
+    fake._seam_entry_diagnostics = [
         "pkg/file.c:6803:21: error: 'x' has no member named 'get'"]
     fake._stall_stage_sides = lambda path: {
         "current": fake.cur_text, "replayed": fake.rep_text}

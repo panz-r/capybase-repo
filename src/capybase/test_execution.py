@@ -459,7 +459,6 @@ class TestExecutionMixin:
         # invisible at the gate). Extract the error-carrying lines so they
         # surface in the journal and feed the attribution below.
         self._last_tests_compiler_indictment = False
-        self._last_gate_new_diagnostics = None
         # The attributed-error list and the gate command are written only
         # inside the indictment and causal arms. When a gate fails without
         # either firing (a sibling-only failure), neither writer runs, and
@@ -470,16 +469,14 @@ class TestExecutionMixin:
         self._last_attributed_merge_errors = []
         self._last_gate_cmd = None
         # TRIAL-R95-a: the gate's RAW error lines, stashed for the
-        # blame screen (M+D's input). The seam capture runs
-        # new-diagnostics-or-attributed — and the new-diagnostics
-        # stash has NO production writer (tests alone populate it;
-        # every live read falls to the attributed list, which is
-        # EMPTY for sibling-only failures — duckdb-0204: the V1_4_5
-        # era pocket starved the screen at no_parseable_error_files).
-        # This stash is CONSUMED BY M+D ALONE; the seam's own
-        # consumers (the stall fork, the context-fault round,
-        # micro-CEGIS) keep their unchanged inputs — feeding THEM raw
-        # baseline-inclusive lines would change paths that work.
+        # blame screen (M+D's input). The seam capture reads the
+        # attributed list alone, which is EMPTY for sibling-only
+        # failures — duckdb-0204: the V1_4_5 era pocket starved the
+        # screen at no_parseable_error_files. This stash is CONSUMED BY
+        # M+D ALONE; the seam's own consumers (the stall fork, the
+        # context-fault round, micro-CEGIS) keep the attributed list —
+        # feeding THEM raw baseline-inclusive lines would change paths
+        # that work.
         self._last_gate_error_lines = None
         self._last_causal_delta = None
         _is_build_gate = bool(_phase2_fallback_build_cmd(cmd))

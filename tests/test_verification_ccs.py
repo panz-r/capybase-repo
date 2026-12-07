@@ -1476,7 +1476,7 @@ def test_rr_n72_stall_attribution_resolves_rust_multi_file():
     class _FakeOrch:
         _micro_path_for_stem = Orchestrator._micro_path_for_stem
         _step_merged_paths = Orchestrator._step_merged_paths
-        _last_gate_new_diagnostics = [
+        _seam_entry_diagnostics = [
             "src/lib.rs:42:15: error[E0425]: cannot find value `cfg`",
             "src/lib.rs:57:9: error[E0412]: cannot find type `Wrapper`",
         ]
@@ -1487,7 +1487,7 @@ def test_rr_n72_stall_attribution_resolves_rust_multi_file():
         "src/lib.rs"
     # two DIFFERENT implicated files stay unattributed (the single-path law)
     class _FakeTwo(_FakeOrch):
-        _last_gate_new_diagnostics = [
+        _seam_entry_diagnostics = [
             "src/lib.rs:42:15: error[E0425]: cannot find value `cfg`",
             "src/util.rs:7:9: error[E0412]: bad type",
         ]
