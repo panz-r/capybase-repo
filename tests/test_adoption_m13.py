@@ -36,12 +36,11 @@ from capybase.escalation_snapshot import (
     SpeculationJournal,
     capture_from_repo,
 )
-from capybase.speculative import (
-    BRANCH_PASSED,
-    NO_DISTINCT_ALTERNATIVE,
-    SpeculativeOutcome,
-)
+from capybase.speculative import BRANCH_PASSED, SpeculativeOutcome
 from capybase.series_plan import build_series_plan
+
+#: any verdict but BRANCH_PASSED — verify_prefix reads the verdict alone
+NOT_PASSED = "not_passed"
 
 
 def _git(repo, *a):
@@ -162,7 +161,7 @@ def test_the_prefix_integrity_checks(tmp_path):
         in hurt.mismatch
     # the failing item not accepted
     failed = SpeculativeOutcome(
-        outcome=NO_DISTINCT_ALTERNATIVE, steps=branch.steps)
+        outcome=NOT_PASSED, steps=branch.steps)
     nf = verify_prefix(plan, 0, 3, failed, None, None)
     assert nf.ok is False and "not accepted" in nf.mismatch
     # the clean prefix verifies
@@ -223,7 +222,7 @@ def test_the_all_fail_report_is_exactly_the_original(tmp_path):
     # a non-passing branch reads PREFIX_MISMATCH (verify_prefix
     # owns the failing-item law — there is no NOT_PASSED outcome)
     failed_branch = SpeculativeOutcome(
-        outcome=NO_DISTINCT_ALTERNATIVE, steps=branch.steps)
+        outcome=NOT_PASSED, steps=branch.steps)
     result = adoption.adopt(
         snapshot.head_fingerprint, plan, 0, 3, failed_branch,
         semantics, semantics)

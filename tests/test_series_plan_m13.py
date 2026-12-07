@@ -26,6 +26,13 @@ def _git(repo, *a, **kw):
                    capture_output=True, **kw)
 
 
+def _git_text(repo, *a):
+    """As ``_git``, returning the run so that a read (rev-parse, diff)
+    can be inspected."""
+    return subprocess.run(["git", "-C", str(repo), *a], check=True,
+                          capture_output=True, text=True)
+
+
 def _stack(tmp):
     """The synthetic five-commit stack: C1 adds foo; C2 adds bar
     calling foo (symbol-dependent); C3 touches an unrelated file;
@@ -344,3 +351,79 @@ def test_rr17_19_generic_stems_mint_no_downstream_mentions(tmp_path):
         for t in touches if t.kind == "mention")
     assert imp_mentions, \
         "a genuine import of a reserved-stem module must mint"
+
+
+def test_rr20_19_edit_then_rename_is_a_dependency(tmp_path):
+    """RR20-19 (fails pre-fix: NO_KNOWN_DEPENDENCY): C1 modifies
+    a.py; C2 renames a.py -> moved/a.py. The dependency walk checked
+    only EARLIER renames — the later commit's rename of a path the
+    earlier commit touched shared no file (new name != old name) and
+    produced no evidence, so the edit that motivated the rename read
+    as reorderable-independent."""
+    import shutil
+    from pathlib import Path
+    import tempfile
+    from capybase.series_plan import build_series_plan
+
+    repo = Path(tempfile.mkdtemp(prefix="rr20-19-", dir=str(tmp_path)))
+    try:
+        _git_text(repo, "init", "-q", "-b", "main")
+        _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "seed", "--allow-empty")
+        base = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+        (repo / "a.py").write_text("def foo():\n    return 1\n")
+        _git_text(repo, "add", "-A")
+        _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "C1 edit a.py")
+        c1 = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+        (repo / "moved").mkdir()
+        _git_text(repo, "mv", "a.py", "moved/a.py")
+        _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "C2 rename")
+        c2 = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+        plan = build_series_plan(repo, base, "HEAD")
+        edge = plan.dependencies[(c2, c1)]
+        # the honest assertion: evidence names the rename link
+        assert "rename-pre:a.py->moved/a.py" in edge.evidence
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
+
+
+def test_rr20_20_typechange_is_a_modification_not_unknown(tmp_path):
+    """RR20-20 (fails pre-fix: the commit's extraction degrades to
+    UNKNOWN and every edge touching it becomes kind=UNKNOWN): a
+    symlink -> regular file flip emits status T; it IS a content
+    modification of the path."""
+    import os
+    import shutil
+    from pathlib import Path
+    import tempfile
+    from capybase.series_plan import build_series_plan
+
+    repo = Path(tempfile.mkdtemp(prefix="rr20-20-", dir=str(tmp_path)))
+    try:
+        _git_text(repo, "init", "-q", "-b", "main")
+        _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "seed", "--allow-empty")
+        base = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+        (repo / "target.txt").write_text("body\n")
+        os.symlink("target.txt", repo / "a.py")
+        _git_text(repo, "add", "-A")
+        _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "C1 symlink")
+        c1 = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+        os.remove(repo / "a.py")          # unlink the SYMLINK
+        (repo / "a.py").write_text("def foo():\n    return 2\n")
+        _git_text(repo, "add", "-A")
+        _git_text(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "C2 flip type")
+        c2 = _git_text(repo, "rev-parse", "HEAD").stdout.strip()
+        # confirm the fixture actually produced a T row
+        ns = _git_text(repo, "diff", "--name-status", "-M", f"{c1}", c2)
+        assert ns.stdout.startswith("T\t") or "\nT\t" in ns.stdout
+        plan = build_series_plan(repo, base, "HEAD")
+        edge = plan.dependencies[(c2, c1)]
+        # pre-fix: kind == UNKNOWN for the degraded extraction
+        assert "file:a.py" in getattr(edge, "evidence", ())
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
