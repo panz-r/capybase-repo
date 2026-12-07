@@ -59,9 +59,12 @@ most ``MAX_MIRRORED`` per step, shared by the files the same way). A
 mirror that fails leaves the union standing, and the model is asked as
 before.
 
-A line is marked only in the file the suite judged. The seam hashes each
-merged file when it takes the suite's words; a file that still hashes to
-that is the one its line numbers were spoken about, and no other is read.
+A line in the suite's words is read only in the file the suite judged:
+marked there, and a unit located by it there. The seam hashes each merged
+file when it takes the suite's words; a file that still hashes to that is
+the one its line numbers were spoken about, and no other is read for
+them. Without such a file no line is marked, and the order falls back to
+the unit's range in a fresh composition of the accepted texts.
 
 Nothing here vets its own candidate: not whether the merge is right, not
 whether it keeps a side. The previous resolution itself is refused as an
@@ -205,32 +208,32 @@ def _replaced_composition(ou, cand) -> bool:
     return False
 
 
-def _gaps(accepted, posed, path, evidence) -> "list[int | None]":
-    """For each unit of ``posed``, the gap between its range in the composed
-    buffer and the nearest evidence line that locates it; None for a unit no
-    line locates.
+def _gaps(accepted, posed, path, evidence,
+          judged: "str | None" = None) -> "list[int | None]":
+    """For each unit of ``posed``, the gap between its lines and the
+    nearest evidence line that locates it; None for a unit no line locates.
 
-    An evidence line that names this file and a line of the composed buffer
-    locates the unit whose range holds that line (gap 0), or the one
-    nearest to it within the repair seed's proximity (a compiler reports a
-    construct's error at its use); a line another unit's range holds is
-    that unit's. A line of another file, or one no unit lies near, locates
-    nothing. A buffer that cannot be spliced locates nothing."""
+    A line number in the suite's words is true of the file it judged, and
+    the unit is located in that file as the marks locate it
+    (``_located``, given as ``judged``). Without that file the unit's
+    range in a fresh composition of the accepted texts stands in.
+
+    An evidence line that names this file and a line of it locates the
+    unit whose range holds that line (gap 0), or the one nearest to it
+    within the repair seed's proximity (a compiler reports a construct's
+    error at its use); a line another unit's range holds is that unit's.
+    A line of another file, or one no unit lies near, locates nothing. A
+    buffer that cannot be spliced locates nothing."""
     from capybase.resolution_engine import own_file_line
     lines = [n for n in (own_file_line(str(x), path) for x in evidence or ())
              if n]
     if not lines or not posed:
         return [None] * len(posed)
     try:
-        _text, entries = splice_all_resolutions_with_ranges(
-            accepted[0][0].original_worktree_text or "",
-            [(u.marker_span, c.resolved_text) for u, c in accepted])
+        ranges = _located(accepted[0][0].original_worktree_text or "",
+                          accepted, judged)
     except Exception:  # noqa: BLE001 — a buffer that cannot be spliced
         return [None] * len(posed)      # locates nothing
-    # entries[i] is (marker_span, composed_range) for accepted[i]
-    ranges = {u.unit_id: (rng[0], rng[1])
-              for (u, _c), (_span, rng) in zip(accepted, entries)
-              if isinstance(rng, (tuple, list)) and len(rng) >= 2}
 
     def _distance(unit):
         here = ranges.get(unit.unit_id)
@@ -252,12 +255,14 @@ def _gaps(accepted, posed, path, evidence) -> "list[int | None]":
     return [_distance(unit) for _ou, unit, _c in posed]
 
 
-def located_first(accepted, posed, path, evidence) -> list:
+def located_first(accepted, posed, path, evidence,
+                  judged: "str | None" = None) -> list:
     """``posed`` with the units the evidence locates first; the rest follow
     in their file order. Of the units a line locates, the nearest goes
     first. The step poses at most ``MAX_POSED`` units: in file order
-    a located unit past that number would never be asked."""
-    gap = _gaps(accepted, posed, path, evidence)
+    a located unit past that number would never be asked. ``judged`` is
+    the file as the suite judged it (``_gaps``)."""
+    gap = _gaps(accepted, posed, path, evidence, judged)
     # the located units by their distance to the nearest line, then the
     # rest; a sort on the index is stable, so each group keeps file order
     return [posed[i] for i in sorted(
@@ -273,25 +278,40 @@ def _accepted_in(result, path) -> list:
             and ou.unit.marker_span is not None]
 
 
-def path_order(result, here, evidence) -> list:
+def path_order(result, here, evidence, judged_of=None) -> list:
     """The files of ``here``, each once: those an evidence line locates a
     composed unit of first, the rest in the order they came.
 
     The step's asks are few (``MAX_POSED``) and shared by its files, and a
     file served later gets what is left. So the located units go first
     here as they do within a file (``located_first``): in file order a
-    located unit in the second file would never be asked."""
+    located unit in the second file would never be asked. ``judged_of``
+    gives each file as the suite judged it, or None."""
     first, rest = [], []
     for path in dict.fromkeys(unit.path for _ou, unit, _c in here):
         in_file = [(ou, unit, cand) for ou, unit, cand in here
                    if unit.path == path]
         try:
-            gap = _gaps(_accepted_in(result, path), in_file, path, evidence)
+            gap = _gaps(_accepted_in(result, path), in_file, path, evidence,
+                        judged_of(path) if judged_of is not None else None)
             found = any(g is not None for g in gap)
         except Exception:  # noqa: BLE001 — nothing located is file order
             found = False
         (first if found else rest).append(path)
     return first + rest
+
+
+def _judged_file(orch, path) -> "str | None":
+    """The file as the suite judged it, read where it stands: None when it
+    was never hashed, cannot be read, or has moved on since."""
+    sha = (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path)
+    if not sha:
+        return None
+    try:
+        raw = (Path(str(orch.git.repo)) / path).read_bytes()
+    except OSError:
+        return None
+    return judged_text(raw, sha)
 
 
 # ---------------------------------------------------------------------------
@@ -398,33 +418,44 @@ def _run_at(text: str, lines: list) -> "int | None":
     return found[0] if len(found) == 1 else None
 
 
-def placements(original: str, accepted: list, judged: "str | None") -> dict:
-    """``unit_id`` -> the 1-based line of the file the suite judged at
-    which the unit's text stands.
+def _located(original: str, accepted: list,
+             judged: "str | None") -> dict:
+    """``unit_id`` -> the unit's range of lines in the file the suite
+    judged, 0-based and inclusive.
 
     A fresh composition of the accepted texts that IS that file gives each
     unit's range by construction. Any other file (a pass rewrote comments,
     a transport rebuilt it) is searched for the one run of the unit's lines:
-    a unit whose lines stand there more than once, or not at all, is absent,
-    and nothing of it is placed."""
+    a unit whose lines stand there more than once, or not at all, is
+    absent, and nothing of it is placed. Without the judged file the
+    composition is all there is, and its ranges stand in."""
     out: dict = {}
-    if judged is None:
-        return out
     spans = [(u.marker_span, c.resolved_text) for u, c in accepted]
     try:
         composed, entries = splice_all_resolutions_with_ranges(original, spans)
     except Exception:  # noqa: BLE001 — a buffer that cannot be spliced
         composed, entries = None, []
-    if composed == judged:
+    if judged is None or composed == judged:
         for (u, _c), (_span, rng) in zip(accepted, entries):
             if isinstance(rng, (tuple, list)) and len(rng) >= 2:
-                out[u.unit_id] = rng[0] + 1
-    else:
-        for u, c in accepted:
-            at = _run_at(judged, _lines(c.resolved_text))
-            if at is not None:
-                out[u.unit_id] = at
+                out[u.unit_id] = (rng[0], rng[1])
+        return out
+    for u, c in accepted:
+        rows = _lines(c.resolved_text)
+        at = _run_at(judged, rows)
+        if at is not None:
+            out[u.unit_id] = (at - 1, at - 1 + len(rows) - 1)
     return out
+
+
+def placements(original: str, accepted: list, judged: "str | None") -> dict:
+    """``unit_id`` -> the 1-based line of the file the suite judged at
+    which the unit's text stands (``_located``); nothing when that file
+    is not at hand."""
+    if judged is None:
+        return {}
+    return {unit_id: lo + 1
+            for unit_id, (lo, _hi) in _located(original, accepted, judged).items()}
 
 
 def _shown(count: int, marks: dict, bounded: bool) -> list:
@@ -609,7 +640,8 @@ def try_reopen_composed(orch, result) -> bool:
     for _ou, unit, _c in here:
         if unit.path not in paths:
             paths.append(unit.path)
-    served = path_order(result, here, evidence)
+    served = path_order(result, here, evidence,
+                        judged_of=lambda p: _judged_file(orch, p))
     if served != paths:
         # the file order would have spent the step's asks elsewhere
         _emit(orch, ORDERED, path=served[0], candidate=None, stage="entry",
@@ -650,7 +682,24 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
     language = accepted[0][0].language
     in_file_order = [(ou, unit, cand) for ou, unit, cand in here
                      if unit.path == path]
-    ordered = located_first(accepted, in_file_order, path, evidence)
+    target = Path(str(orch.git.repo)) / path
+
+    # The file as the rung entered on it: its bytes go back on every
+    # decline, and the gate's verdict on them with them. An absent file is
+    # one case; any other read error declines the rung here.
+    try:
+        entered = CandidateFile(orch, target)
+    except OSError as exc:
+        _emit(orch, DECLINED, path=path, candidate=None, stage="snapshot",
+              reason=f"{type(exc).__name__}: {exc}"[:160],
+              units=[u.unit_id for _o, u, _c in in_file_order][:8])
+        return False
+    # A line number in the suite's words is true of the file it judged:
+    # the order locates the units there, as the marks below do.
+    judged = judged_text(entered.snapshot,
+                         (getattr(orch, "_seam_entry_file_shas", None)
+                          or {}).get(path))
+    ordered = located_first(accepted, in_file_order, path, evidence, judged)
 
     def _ids(items):
         return [u.unit_id for _o, u, _c in items]
@@ -660,7 +709,6 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
               reason="a failing line lies in a composed unit",
               units=_ids(ordered[:MAX_POSED]))
     posed = ordered[:MAX_POSED]
-    target = Path(str(orch.git.repo)) / path
 
     def _decline(candidate, stage, why, unit=None, **extra):
         _emit(orch, DECLINED, path=path, candidate=candidate, stage=stage,
@@ -669,14 +717,6 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
                      else [u.unit_id for _o, u, _c in posed][:8]),
               **extra)
 
-    # The file as the rung entered on it: its bytes go back on every
-    # decline, and the gate's verdict on them with them. An absent file is
-    # one case; any other read error declines the rung here.
-    try:
-        entered = CandidateFile(orch, target)
-    except OSError as exc:
-        _decline(None, "snapshot", f"{type(exc).__name__}: {exc}"[:160])
-        return False
     sides: dict = {}
     pristine = None
     try:
@@ -728,9 +768,6 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
     window = int(getattr(cfg, "context_window", 0) or 0) or 8192
     model_max = int(getattr(cfg, "max_tokens", 0) or 0) or 2048
     budget = getattr(engine, "token_budget", None)
-    judged = judged_text(
-        entered.snapshot,
-        (getattr(orch, "_seam_entry_file_shas", None) or {}).get(path))
     try:
         starts = placements(original, accepted, judged)
     except Exception:  # noqa: BLE001 — nothing placed is nothing marked

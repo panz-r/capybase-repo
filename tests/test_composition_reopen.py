@@ -483,6 +483,35 @@ def test_the_unit_a_failing_line_lies_in_is_posed_first(tmp_path):
         TWO_BLOCKS, [(SPAN, UNION), (SPAN2, MERGED)])
 
 
+def test_the_unit_a_failing_line_lies_in_is_located_in_the_file_the_suite_judged(
+        tmp_path):
+    """A line number in the suite's words is true of the file it judged.
+    A pass had written four lines above the two blocks, so the line the
+    suite named lies in the first unit there, and in the second one in a
+    fresh composition of the accepted texts. The marks read the judged
+    file and the order read the composition: the second unit was asked
+    first, and the first — the one the suite named — was never asked."""
+    from capybase.composition_reopen import ORDERED, try_reopen_composed
+    first, second, _on_disk = _two_units()
+    # the two units resolved to different texts: each run stands alone
+    woven = MERGED + "    pass\n"
+    judged = "# a pass wrote this\n" * 4 + splice_all_resolutions(
+        TWO_BLOCKS, [(SPAN, MERGED), (SPAN2, UNION)])
+    orch = _FakeOrch(tmp_path, on_disk=judged,
+                     evidence=("lib.py:7:1: expected ';'",),
+                     engine=_engine({"resolved_text": woven}))
+    orch._seam_entry_file_shas = {
+        PATH: hashlib.sha1(judged.encode()).hexdigest()}
+    posed = _accepted(first, MERGED, "combination_search")
+    also = _accepted(second, UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(posed, also)) is True
+    assert posed.accepted.resolved_text == woven
+    assert also.accepted.resolved_text == UNION
+    # the located unit is the first in file order: nothing was reordered
+    assert [p for p in _events(orch, ORDERED) if p["stage"] == "entry"] == []
+    assert len(orch.resolution_engine.asks) == 1
+
+
 def test_a_line_just_past_a_unit_still_locates_it(tmp_path):
     """A compiler reports a construct's error a few lines past it."""
     from capybase.composition_reopen import try_reopen_composed
@@ -741,6 +770,40 @@ def test_a_file_a_failing_line_locates_is_served_before_the_others(
     assert len(orch.resolution_engine.asks) == 1
     assert _gated_units(orch) == ["other.py:1:0"]
     # and the journal says why the second file went first
+    served = [p for p in _events(orch, ORDERED)
+              if p["reason"] == "a failing line lies in a unit of this file"]
+    assert [p["path"] for p in served] == ["other.py"]
+
+
+def test_a_file_a_failing_line_locates_only_in_the_judged_file_is_served_first(
+        tmp_path, monkeypatch):
+    """The order of the files read a fresh composition too. A pass had
+    written twenty lines above the second file's blocks: in the file the
+    suite judged, its line lies in that file's first unit; in a fresh
+    composition it is too far from every unit to locate one. The files
+    kept their order, and the step's one ask went to the first file."""
+    import capybase.composition_reopen as mod
+    monkeypatch.setattr(mod, "MAX_POSED", 1)
+    from capybase.composition_reopen import ORDERED, try_reopen_composed
+    first, second, _on_disk = _two_units()
+    # the second file's first unit resolved to another text than the
+    # rest: its run alone stands in that file
+    judged = "# a pass wrote this\n" * 20 + splice_all_resolutions(
+        TWO_BLOCKS, [(SPAN, MERGED), (SPAN2, UNION)])
+    orch = _FakeOrch(tmp_path, on_disk=judged, verify=[True], gate=[False],
+                     evidence=("other.py:23:1: expected ';'",),
+                     engine=_engine({"resolved_text": MERGED + "    pass\n"}))
+    (tmp_path / OTHER).write_text(judged)
+    orch._seam_entry_file_shas = {
+        OTHER: hashlib.sha1(judged.encode()).hexdigest()}
+    posed = [
+        _accepted(u, UNION, "combination_search") for u in
+        (first, second, _in_file(second, OTHER, "other.py:8:0"))]
+    posed.insert(2, _accepted(_in_file(first, OTHER, "other.py:1:0"),
+                              MERGED, "combination_search"))
+    assert try_reopen_composed(orch, _result(*posed)) is False
+    assert len(orch.resolution_engine.asks) == 1
+    assert _gated_units(orch) == ["other.py:1:0"]
     served = [p for p in _events(orch, ORDERED)
               if p["reason"] == "a failing line lies in a unit of this file"]
     assert [p["path"] for p in served] == ["other.py"]
