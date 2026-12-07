@@ -10,6 +10,7 @@ resolution into the file precisely.
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from capybase.adapters.parsers import MarkerBlock, parse_marker_blocks
@@ -2447,6 +2448,74 @@ def _match_blocks_to_units(
     return aligned
 
 
+def _match_views_to_units(blocks: list, units: list, base_text: str, view) -> list:
+    """Each unit takes the block that is its own view, for the prompt.
+
+    A view is never placed in the file, so it answers to the ownership half
+    of the stamp's law alone: each of the block's sides is the unit's own
+    side or one contiguous run of it, as ``view`` renders it — the
+    separator projection's line space, where a statement is split at each
+    separator and a conflict may open inside a line. The frames need not
+    nest and a wider window is no view: both are the stamp's concern, and a
+    unit without a view of its own is shown the stamp, then its raw sides.
+
+    Of the unused views that fit, the one nearest the unit's own place wins.
+    A block whose base is not in the base file, as the view renders it, fits
+    nothing.
+
+    Returns a list aligned with ``units``: a block, or None, per unit.
+    """
+    aligned: list = []
+    used: set[int] = set()
+    base_seen = None  # the base as the view renders it, when a block asks
+    for ui, unit in enumerate(units):
+        seen = _seen_through(unit, view)
+        best = None
+        for bi, block in enumerate(blocks):
+            if bi in used:
+                continue
+            if block.base:
+                if base_seen is None:
+                    base_seen = view(base_text)
+                if block.base not in base_seen:
+                    continue
+            if not (_is_a_run_of(block.ours, seen.current.text)
+                    and _is_a_run_of(block.theirs, seen.replayed.text)):
+                continue
+            if best is None or abs(bi - ui) < best[1]:
+                best = (bi, abs(bi - ui))
+        if best is None:
+            aligned.append(None)
+            continue
+        used.add(best[0])
+        aligned.append(blocks[best[0]])
+    return aligned
+
+
+def _seen_through(unit, view):
+    """The unit's sides as ``view`` renders them: what the view law reads."""
+    return SimpleNamespace(
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text=view(unit.current.text or "")),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text=view(unit.replayed.text or "")),
+    )
+
+
+def _is_a_run_of(refined: str, side: str) -> bool:
+    """A block's side is the unit's side itself, or one contiguous run of its
+    lines; an empty block side is only an empty unit side — it would fit
+    anywhere, and so says nothing."""
+    r = _side_lines(refined or "")
+    s = _side_lines(side or "")
+    if r == s:
+        return True
+    if not r:
+        return False
+    n = len(r)
+    return any(s[j:j + n] == r for j in range(len(s) - n + 1))
+
+
 def _refined_placement(block, unit) -> dict | None:
     """The common-ground frame a refined hunk sits in, per S30-161a.
 
@@ -2672,6 +2741,7 @@ def _refine_with_diff3(
     # diff3 blocks as diff3_refined for the resolver and all deterministic
     # consumers.
     projected_blocks: list | None = None
+    projected_is_raw = False
     if project_separators and language is not None:
         projected = _maybe_use_projected(
             blocks,
@@ -2691,6 +2761,8 @@ def _refine_with_diff3(
             # count matches the unit count, store it for the prompt builder.
             if len(projected) == len(assoc_units):
                 projected_blocks = projected
+                # the projection bought nothing here: these are the raw blocks
+                projected_is_raw = projected is blocks
     if not blocks or len(blocks) != len(assoc_units):
         # Multi-diff portfolio: try alternative diff algorithms before giving
         # up. Different algorithms (patience, minimal, myers) produce different
@@ -2762,8 +2834,31 @@ def _refine_with_diff3(
     # the structural resolver or any consumer whose output is spliced into the
     # file. The prompt builder (_prompt_sides) prefers these when available for
     # a tighter conflict window.
+    #
+    # The window is homed like the stamp above it: through a block that is
+    # the unit's own, never by position. Zipped by place, a file whose
+    # conflicts merge-file lists over other lines than merge-ort's showed the
+    # model a look-alike's sides (one block, one unit, the block an
+    # overload's fourteen lines below the unit's), and its answer to that
+    # conflict was spliced into this one. The blocks are the raw ones — the
+    # stamp's own association — or separator-split views, each fitted to the
+    # unit as the projection renders it. A unit with no view of its own is
+    # left unstamped: the prompt falls back to the stamp, then to the raw
+    # marker sides.
     if projected_blocks is not None:
-        for unit, pblock in zip(assoc_units, projected_blocks):
+        if projected_is_raw:
+            # the stamp's own association, when these are the blocks it homed
+            shown = (aligned if projected_blocks is blocks
+                     else _match_blocks_to_units(
+                         projected_blocks, assoc_units, base_text))
+        else:
+            from capybase.adapters.separator_projection import project_separators
+            shown = _match_views_to_units(
+                projected_blocks, assoc_units, base_text,
+                lambda text: project_separators(text, language))
+        for unit, pblock in zip(assoc_units, shown):
+            if pblock is None:
+                continue
             unit.structural_metadata["diff3_projected"] = {
                 "current": pblock.ours,
                 "base": pblock.base,

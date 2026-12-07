@@ -11,7 +11,12 @@ was stamped as long as its line count matched the unit's.
 
 A block is a unit's only if each of its sides is one contiguous run of
 the unit's own side: that is the placement law the narrowed case already
-kept (``_refined_placement``), and it holds for every stamp now."""
+kept (``_refined_placement``), and it holds for every stamp now.
+
+The window the prompt shows (``diff3_projected``) answers to the same
+law. It was zipped by position after the stamp was homed, and a file
+whose look-alike conflict sits a few lines away showed the model that
+one instead."""
 from __future__ import annotations
 
 from collections import namedtuple
@@ -208,3 +213,64 @@ def test_a_placeable_block_is_preferred_to_a_wider_one():
     whole = Block(ours=unit.current.text, theirs=unit.replayed.text, base="")
     aligned = _match_blocks_to_units([wider, whole], [unit], "")
     assert aligned[0] is whole
+
+
+def test_the_prompt_window_takes_only_the_units_own_block(monkeypatch):
+    """The window the prompt shows was zipped by position after the stamp
+    was homed. One unit and one block, merge-file's block a look-alike
+    overload's fourteen lines below the unit's: the model was shown that
+    conflict, answered it, and the answer was spliced into this one. The
+    window takes a block of the unit's own, or none."""
+    import capybase.adapters.git_diff3 as D
+    from capybase.conflict_extractor import _refine_with_diff3
+    unit = _unit("a0", "        assert(sax);\n\n"
+                       "        auto ia = detail::input_adapter(i);\n", "")
+    look_alike = Block(ours="        assert(sax);\n\n        auto ia = i.get();\n",
+                       theirs="", base="        assert(sax);\n")
+    monkeypatch.setattr(D, "merge_file_diff3", lambda *a, **k: [look_alike])
+    _refine_with_diff3([unit], "        assert(sax);\n", "cur", "rep",
+                       project_separators=True, language="cpp")
+    assert "diff3_projected" not in unit.structural_metadata
+    assert "diff3_refined" not in unit.structural_metadata
+
+
+def test_the_prompt_window_is_homed_by_content_in_the_projected_space(monkeypatch):
+    """Two units, and the projected blocks listed in the other order. By
+    position each took the other's. A projected block is the unit's when
+    each of its sides is one run of the unit's own as the projection
+    renders it — a line split at each separator."""
+    import capybase.adapters.git_diff3 as D
+    import capybase.conflict_extractor as CE
+    from capybase.adapters.separator_projection import project_separators
+    from capybase.conflict_extractor import _refine_with_diff3
+    first = _unit("a0", "    total = count(items);\n", "    total = size(items);\n")
+    second = _unit("a1", "    limit = max(rows);\n", "    limit = cap(rows);\n")
+    view = lambda text: project_separators(text, "cpp")  # noqa: E731
+    # diff3's raw blocks are the units' own; the projected pass lists them reversed
+    monkeypatch.setattr(D, "merge_file_diff3", lambda *a, **k: [
+        Block(ours=second.current.text, theirs=second.replayed.text, base=""),
+        Block(ours=first.current.text, theirs=first.replayed.text, base="")])
+    monkeypatch.setattr(CE, "_maybe_use_projected", lambda *a, **k: [
+        Block(ours=view(second.current.text), theirs=view(second.replayed.text), base=""),
+        Block(ours=view(first.current.text), theirs=view(first.replayed.text), base="")])
+    _refine_with_diff3([first, second], "", "cur", "rep",
+                       project_separators=True, language="cpp")
+    assert first.structural_metadata["diff3_projected"]["current"] == view(first.current.text)
+    assert second.structural_metadata["diff3_projected"]["current"] == view(second.current.text)
+
+
+def test_a_projected_block_fits_the_unit_as_the_projection_renders_it():
+    """In the projection's line space a statement is split at each
+    separator, and a conflict may open inside a line: the unit seen through
+    the projection is fitted by a run of its fragments, wherever the run
+    begins. A block of other lines fits nothing."""
+    from capybase.adapters.separator_projection import project_separators
+    from capybase.conflict_extractor import _match_views_to_units
+    unit = _unit("a0", "    if (ready) { run(); }\n", "")
+    view = lambda text: project_separators(text, "cpp")  # noqa: E731
+    foreign = Block(ours="    other();\n", theirs="", base="")
+    # the conflict opens at the brace: the same fragments from the third one
+    inside = Block(ours="\n".join(view(unit.current.text).split("\n")[2:]),
+                   theirs="", base="")
+    assert _match_views_to_units([foreign, inside], [unit], "", view)[0] is inside
+    assert _match_views_to_units([foreign], [unit], "", view) == [None]
