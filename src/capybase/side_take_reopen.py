@@ -59,6 +59,7 @@ from capybase.reopen_common import (
     side_text,
     taken_side,
 )
+from capybase.union_text import newline_lines
 from capybase.test_execution import SUITE_FAILED
 
 MECHANISM = "side_take_reopen"
@@ -219,9 +220,7 @@ def _surrounding_context(
     shifted every index after it: the context read the region itself."""
     if not original or marker_span is None or radius <= 0:
         return "", ""
-    lines = original.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()   # a text ending in a newline: the tail is no line
+    lines = newline_lines(original)
     start, end = marker_span
     if start < 0 or end >= len(lines) or start > end:
         return "", ""

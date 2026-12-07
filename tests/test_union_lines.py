@@ -153,3 +153,32 @@ def test_family_line_axis_gate():
         assert not detectors, (
             f"{name}: hand-rolled eol detection {detectors} — "
             "union_text.file_eol is the family's single form")
+
+
+def test_the_newline_axis_split_is_written_once():
+    """Three modules outside the union family each split a text on the
+    newline and popped the phantom final cell by hand — the re-pose, the
+    conflict extractor's homing and the side-take's context read — beside
+    the cells grid, which keeps that cell. One helper now: the cells grid
+    without its phantom cell, each cell keeping its own carriage return."""
+    import inspect
+
+    from capybase import (
+        composition_reopen,
+        conflict_extractor,
+        side_take_reopen,
+        union_text,
+    )
+
+    newline_lines = union_text.newline_lines
+    assert newline_lines("a\nb\n") == ["a", "b"]
+    assert newline_lines("a\r\nb\r\n") == ["a\r", "b\r"]    # the \r stays in its cell
+    assert newline_lines("a\n\nb") == ["a", "", "b"]        # a mid-file blank line
+    assert newline_lines("\n") == [""]
+    assert newline_lines("") == [] and newline_lines(None) == []
+    # the cells grid's count without its phantom cell
+    assert len(union_text.line_cells("a\nb\n")) == len(newline_lines("a\nb\n")) + 1
+    for mod in (composition_reopen, conflict_extractor, side_take_reopen):
+        src = inspect.getsource(mod)
+        assert '[-1] == ""' not in src, mod.__name__
+        assert "newline_lines" in src, mod.__name__

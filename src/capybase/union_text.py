@@ -83,6 +83,21 @@ def line_cells(text: str) -> list[str]:
     return text.split("\n")
 
 
+def newline_lines(text: "str | None") -> list[str]:
+    """The text's lines on the bare ``\\n`` axis: each cell keeps its own
+    ``\\r``, and a trailing newline is no line.
+
+    The cells grid (``line_cells``) without its phantom final cell — for
+    a count or a lookup by line where no rejoin follows. ``file_lines``
+    is the one to read where the ``\\r\\n`` endings are to be stripped
+    too; this one leaves a CRLF line's cell ending in ``\\r``, as the
+    splice that indexes by ``marker_span`` reads it."""
+    cells = line_cells(text or "")
+    if cells and cells[-1] == "":
+        cells.pop()
+    return cells
+
+
 def join_cells(cells: list[str]) -> str:
     """The cells grid's exact inverse."""
     return "\n".join(cells)

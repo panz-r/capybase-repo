@@ -82,6 +82,7 @@ from capybase.adapters.parsers import (
     splice_all_resolutions_with_ranges,
 )
 from capybase.cross_unit import _SEED_PROXIMITY_TOLERANCE
+from capybase.union_text import newline_lines
 from capybase.conflict_model import estimate_tokens
 from capybase.reopen_common import (
     CandidateFile,
@@ -336,14 +337,6 @@ def judged_text(snapshot: "bytes | None", sha: "str | None") -> "str | None":
     return snapshot.decode("utf-8", "surrogateescape")
 
 
-def _lines(text: "str | None") -> list:
-    """The text's lines on the newline axis; a trailing newline is no line."""
-    out = (text or "").split("\n")
-    if out and out[-1] == "":
-        out.pop()
-    return out
-
-
 def mirror_union(unit, cand, base: "str | None") -> "tuple[str, str] | None":
     """The other order of a union of two additions, and the provenance of
     that order; None when the shipped text is not such a union.
@@ -357,12 +350,12 @@ def mirror_union(unit, cand, base: "str | None") -> "tuple[str, str] | None":
     known, one that holds a line — a line between the additions orders
     them — a side that added nothing, or a text that is anything else
     derives nothing. The gate judges the mirror; nothing here does."""
-    if base is None or _lines(base):
+    if base is None or newline_lines(base):
         return None
     text = getattr(cand, "resolved_text", "") or ""
-    shipped = _lines(text)
-    cur = _lines(side_text(unit, "current"))
-    rep = _lines(side_text(unit, "replayed"))
+    shipped = newline_lines(text)
+    cur = newline_lines(side_text(unit, "current"))
+    rep = newline_lines(side_text(unit, "replayed"))
     if not cur or not rep:
         return None
     if shipped == cur + rep:
@@ -444,7 +437,7 @@ def _located(original: str, accepted: list,
                 out[u.unit_id] = (rng[0], rng[1])
         return out
     for u, c in accepted:
-        rows = _lines(c.resolved_text)
+        rows = newline_lines(c.resolved_text)
         at = _run_at(judged, rows)
         if at is not None:
             out[u.unit_id] = (at - 1, at - 1 + len(rows) - 1)
@@ -503,7 +496,7 @@ def _where_it_lies(starts: dict, accepted: list, n: int, unit) -> str:
         if other.unit_id == unit.unit_id:
             continue
         at = starts.get(other.unit_id)
-        if at is not None and at <= n < at + len(_lines(cand.resolved_text)):
+        if at is not None and at <= n < at + len(newline_lines(cand.resolved_text)):
             return "inside another resolved conflict of this file"
     if all(u.unit_id in starts for u, _c in accepted):
         return "a line this merge leaves as it is"
@@ -545,7 +538,7 @@ def previous_resolution_block(unit, cand, *, start=None, judged=None,
     a mark says that the suite's words named it."""
     from capybase.resolution_engine import own_file_line
     path = getattr(unit, "path", None)
-    lines = _lines(getattr(cand, "resolved_text", "") or "")
+    lines = newline_lines(getattr(cand, "resolved_text", "") or "")
     words = [str(x) for x in (evidence or ()) if str(x).strip()]
     named: dict = {}      # a line of this file -> the words naming it
     rest: list = []
@@ -570,8 +563,8 @@ def previous_resolution_block(unit, cand, *, start=None, judged=None,
     out.append("")
     if start is None:
         out.append(_NOT_AT_HAND if judged is None else _NOT_IN_FILE)
-    cur = set(_lines(side_text(unit, "current")))
-    rep = set(_lines(side_text(unit, "replayed")))
+    cur = set(newline_lines(side_text(unit, "current")))
+    rep = set(newline_lines(side_text(unit, "replayed")))
     shown = _shown(len(lines), marks, bounded)
     if shown and shown[0] > 0:
         out.append(f"{_GAP}… ({shown[0]} lines not shown) …")
@@ -605,7 +598,7 @@ def previous_resolution_block(unit, cand, *, start=None, judged=None,
                                        f"resolution ({_count(len(msgs))}):", msgs, None))
         entries.sort(key=lambda e: e[0])
         entries += [(None, raw, [], None) for raw in rest]
-        file_lines = _lines(judged)
+        file_lines = newline_lines(judged)
         with_context = 0
         for _n, head, msgs, ctx in entries[:_MAX_WORDS]:
             out.append(f"  - {head}")

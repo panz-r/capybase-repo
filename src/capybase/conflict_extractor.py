@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from capybase.adapters.parsers import MarkerBlock, parse_marker_blocks
 from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.merge_intent import direction
+from capybase.union_text import newline_lines
 from capybase.git_backend import (
     STAGE_BASE,
     STAGE_CURRENT,
@@ -2392,14 +2393,6 @@ def _entity_name_from_signature(signature: str | None) -> str | None:
     return declaration_name(signature)
 
 
-def _side_lines(text: str) -> list:
-    """A side's lines; the trailing newline is not one."""
-    out = (text or "").split("\n")
-    if out and out[-1] == "":
-        out = out[:-1]
-    return out
-
-
 def _match_blocks_to_units(
     blocks: list, units: list, base_text: str,
 ) -> list:
@@ -2514,8 +2507,8 @@ def _is_a_run_of(refined: str, side: str) -> bool:
     """A block's side is the unit's side itself, or one contiguous run of its
     lines; an empty block side is only an empty unit side — it would fit
     anywhere, and so says nothing."""
-    r = _side_lines(refined or "")
-    s = _side_lines(side or "")
+    r = newline_lines(refined or "")
+    s = newline_lines(side or "")
     if r == s:
         return True
     if not r:
@@ -2539,8 +2532,8 @@ def _refined_placement(block, unit) -> dict | None:
     """
 
     def _frame(refined: str, side: str):
-        r = _side_lines(refined)
-        s = _side_lines(side)
+        r = newline_lines(refined)
+        s = newline_lines(side)
         if r == s:
             # no stripping on this side — the empty frame (the asymmetric
             # block shape: one side's copy includes the common lines, the
@@ -2598,7 +2591,7 @@ def _is_the_unit_widened(block, unit) -> bool:
     runs = []
     for side, block_side in ((unit.current.text or "", block.ours or ""),
                              (unit.replayed.text or "", block.theirs or "")):
-        s, b = _side_lines(side), _side_lines(block_side)
+        s, b = newline_lines(side), newline_lines(block_side)
         if not s or len(b) <= len(s):
             return False
         at = [j for j in range(len(b) - len(s) + 1) if b[j:j + len(s)] == s]
