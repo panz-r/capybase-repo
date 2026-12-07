@@ -21,6 +21,8 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from capybase.process_hygiene import _run_bounded
 from typing import Protocol
 
 
@@ -74,43 +76,6 @@ class LspRunner(Protocol):
 #: doctrine). High enough that no honest cold compile ever touches it;
 #: finite so a degenerate candidate cannot park the engine forever.
 _CARGO_HARD_CEILING_S = 3600
-
-
-def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
-                 env=None, text=True, input=None):
-    """RR57-78: the runner-wide bounded subprocess — start_new_session
-    + killpg on expiry. subprocess.run CANNOT recover from a timeout
-    whose grandchildren hold the captured pipes (its internal
-    communicate() blocks after killing the direct child: a candidate
-    build.rs spawning a sleeper parked the engine past every ceiling,
-    defeating the stdin wall and the hard ceilings alike). The child
-    leads its own session; on expiry the WHOLE GROUP dies before the
-    pipes are read. Returns the CompletedProcess and a flag that is True
-    when the run was killed at its ceiling; a caller reads the flag and
-    refuses on it, since the killed run's output is no verdict. The
-    caller's FileNotFoundError/UnicodeError handling is unchanged."""
-    import signal
-    proc = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=text, start_new_session=True, cwd=cwd,
-        stdin=subprocess.PIPE if input is not None else stdin,
-        env=env)
-    try:
-        out, err = proc.communicate(timeout=timeout, input=input)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:  # noqa: BLE001 — the group may be gone
-            proc.kill()
-        try:
-            out, err = proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            out = "" if text else b""
-            err = "" if text else b""
-        return subprocess.CompletedProcess(
-            argv, proc.returncode, stdout=out, stderr=err), True
-    return subprocess.CompletedProcess(
-        argv, proc.returncode, stdout=out, stderr=err), False
 
 
 class PyrightRunner:

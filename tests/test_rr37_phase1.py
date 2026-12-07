@@ -881,8 +881,8 @@ def test_rr37_25_series_plan_git_consumes_stdin_and_replaces(tmp_path,
     real_popen = lsp_mod.subprocess.Popen
 
     def _rec(cmd, **kw):
-        # RR58-21: the seat routes through _run_bounded (lsp's
-        # Popen) — the stdin/env laws unchanged at the new seam.
+        # RR58-21: the seat routes through the bounded runner (process
+        # hygiene's Popen) — the stdin/env laws unchanged at that seam.
         seen["stdin"] = kw.get("stdin")
         seen["env"] = kw.get("env")
         return real_popen(cmd, **kw)

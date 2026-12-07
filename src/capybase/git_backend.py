@@ -111,7 +111,7 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
         GitBackend(cwd, check_git=False).timeout_seconds or 300
     )
     if subprocess.run is _REAL_SUBPROCESS_RUN:
-        from capybase.adapters.lsp import _run_bounded
+        from capybase.process_hygiene import _run_bounded
         proc, expired = _run_bounded(
             cmd, timeout=wall, cwd=None, env=full_env, text=False)
         if expired:

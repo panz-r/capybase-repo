@@ -310,7 +310,7 @@ def _run_one_version(scratch_git: GitBackend, scratch_repo: Path,
         # the session-kill law (start_new_session + killpg on
         # expiry), not direct-child-only subprocess.run; the
         # DEVNULL stdin wall and the env ride unchanged.
-        from capybase.adapters.lsp import _run_bounded
+        from capybase.process_hygiene import _run_bounded
         proc, _timed_out = _run_bounded(
             command, timeout=timeout, cwd=str(workdir), env=env)
         if _timed_out:

@@ -267,7 +267,8 @@ def test_the_environment_is_pinned_and_scrubbed(
         seen["env"] = kw.get("env")
         return real(*a, **kw)
 
-    # RR58-21: the runners route through _run_bounded (lsp's Popen)
+    # RR58-21: the runners route through the bounded runner (process
+    # hygiene's Popen)
     monkeypatch.setattr(lsp_mod.subprocess, "Popen", rec)
     src = Src(tmp_path)
     # plant AFTER the fixture exists: the poison must reach only the

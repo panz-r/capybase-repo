@@ -12847,7 +12847,7 @@ class VerificationEngine:
                 # holding-pipes twins — route through _run_bounded
                 # (start_new_session + killpg on expiry) like the
                 # rust twin explicitly does.
-                from capybase.adapters.lsp import _run_bounded
+                from capybase.process_hygiene import _run_bounded
                 proc, _shadow_expired = _run_bounded(
                     ["python3", "-m", "pytest", target, "-q"],
                     timeout=120, cwd=repo_root)
@@ -13124,7 +13124,7 @@ def _run_rust_shadow_test(
     """
     from shutil import which
 
-    from capybase.adapters.lsp import _run_bounded
+    from capybase.process_hygiene import _run_bounded
     cargo = which("cargo")
     if cargo is None:
         return (None, -1, target)

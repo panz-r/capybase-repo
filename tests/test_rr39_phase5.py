@@ -152,11 +152,12 @@ def test_rr39_09_all_runner_seats_carry_the_stdin_wall():
     otherwise. And the cargo seat is never literally eternal: a
     timeout=None construction still draws the hard ceiling."""
     import inspect
+    from capybase import process_hygiene
     from capybase.adapters import lsp as lsp_mod
-    src = inspect.getsource(lsp_mod)
-    # LAW-MOVED (RR57-78): the seats ride _run_bounded (Popen +
-    # start_new_session + killpg); the stdin wall lives THERE now —
-    # every subprocess spawn carries it.
+    src = inspect.getsource(process_hygiene)
+    # LAW-MOVED (RR57-78): the seats ride the bounded runner (Popen +
+    # start_new_session + killpg; process hygiene's); the stdin wall
+    # lives THERE now — every subprocess spawn carries it.
     runs = re_count(r"subprocess\.Popen\(", src)
     walls = re_count(r"stdin=subprocess\.DEVNULL", src) + re_count(
         r"stdin=stdin", src)
@@ -321,8 +322,8 @@ def test_rr39_09_verification_spawns_never_inherit_stdin():
     for seat in ("def _run_shell_tree", "def _run_rust_shadow_test"):
         i = src.index(seat)
         region = src[i:i + 3000]
-        # LAW-MOVED (RR57-78): the rust shadow spawn delegates to
-        # lsp._run_bounded (Popen + start_new_session + killpg) —
+        # LAW-MOVED (RR57-78): the rust shadow spawn delegates to the
+        # bounded runner (Popen + start_new_session + killpg) —
         # the wall lives there; the seat asserts the delegation.
         if seat.endswith("_run_rust_shadow_test"):
             assert "_run_bounded" in region, (

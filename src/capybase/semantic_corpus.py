@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from capybase.counterexample import Counterexample
-from capybase.adapters.lsp import _run_bounded  # RR58-21
+from capybase.process_hygiene import _run_bounded  # RR58-21
 
 _CASE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -353,7 +353,7 @@ class SemanticCorpus:
             # materialize from the corpus alone) — and the
             # pinned, scrubbed env keeps the run context fully
             # determined by cwd and these flags.
-            from capybase.adapters.lsp import _run_bounded
+            from capybase.process_hygiene import _run_bounded
             from capybase.lookahead import plumbing_env
             # RR58-21: the session-kill law with the check=True
             # contract preserved (an expiry raises the same
