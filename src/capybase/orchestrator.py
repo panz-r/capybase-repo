@@ -1091,6 +1091,15 @@ def _composed_ranges_for(original, accepted) -> list:
     return []
 
 
+def _first_failure(validation) -> str:
+    """A verdict's first hard failure as text, for a journal's reason;
+    empty when the verdict names none."""
+    hard = list(getattr(validation, "hard_failures", None) or [])
+    if not hard:
+        return ""
+    return (getattr(hard[0], "message", "") or str(hard[0]))[:160]
+
+
 #: The cascade's mechanisms, in v0's order. A row: the name the cascade's
 #: tables know a mechanism by, the name its attempts are journaled under,
 #: the config switch that enables it — its section, its attribute and the
@@ -5308,28 +5317,30 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         return f"history-augmented (confidence {conf.score:.2f})"
 
     def _try_intent_coverage_repair(
-        self, unit: ConflictUnit, cand: CandidateResolution
-    ) -> CandidateResolution:
-        """Post-process an accepted LLM candidate by restoring dropped
-        side-common lines.
+        self, unit: ConflictUnit, cand: CandidateResolution,
+        validation,
+    ):
+        """A line the answer dropped, put back — as a candidate that
+        passes the unit validation before it can replace the answer.
 
-        When the LLM produces a compiling merge but drops 1-2 lines that BOTH
+        When the model produces a compiling merge but drops 1-2 lines that BOTH
         sides agreed on, this deterministic step restores them at the
         best-matched position.
 
-        RR29-20 (the honest claim): Phase 1 restores side-COMMON lines;
-        Phase 2 of the helper ALSO restores ONE-SIDE additions, bounded
-        by the modification-duplicate heuristic, the structural-token
-        skip, and brace balance — the old "only restores lines common
-        to both current AND replayed" claim described Phase 1 alone.
-        The restored text is a POST-ACCEPT MUTATION: outcome.validation
-        validated the pre-repair buffer, the repaired text's gate is
-        the brace balance + the Phase-2 whole-file validation — the
-        repair is journaled (intent_coverage_repair_applied) so the
-        audit sees the mutation.
+        Phase 1 restores side-COMMON lines; Phase 2 of the helper ALSO
+        restores ONE-SIDE additions, bounded by the modification-duplicate
+        heuristic and the structural-token skip.
+
+        The restored text is a second candidate, never an edit of a
+        validated one: it goes through the same unit validation the
+        answer went through, it replaces the answer only when that
+        passes, and the validation returned beside it is its own (the
+        caller records the pair). The answer is kept aside for the step:
+        a whole-file gate that fails on the restored text puts it back
+        (``_revert_restorations``).
         """
         if str(getattr(cand, "provenance", "") or "").startswith("deterministic"):
-            return cand
+            return cand, validation
         repaired = _try_restore_common_lines(
             cand.resolved_text or "",
             unit.base.text or "",
@@ -5337,19 +5348,75 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             unit.replayed.text or "",
             unit.language,
         )
-        if repaired is not None and repaired != cand.resolved_text:
+        if repaired is None or repaired == cand.resolved_text:
+            return cand, validation
+        restored = cand.model_copy(update={
+            "resolved_text": repaired,
+            "provenance": (cand.provenance or "plain_llm") + "+intent_coverage",
+        })
+        try:
+            restored_validation = self.verification.verify(unit, restored)
+            self._journal_validation(unit, restored, restored_validation)
+        except Exception:  # noqa: BLE001 — the repair is best-effort
+            return cand, validation
+        if not restored_validation.passed:
             self.journal.emit(
-                "intent_coverage_repair",
+                "intent_coverage_repair_declined",
                 {"candidate_id": cand.candidate_id,
-                 "lines_diff": repaired.count("\n") - (cand.resolved_text or "").count("\n")},
+                 "reason": "the restored text failed the unit validation: "
+                 + _first_failure(restored_validation)},
                 step_index=self.step, path=unit.path,
                 unit_id=unit.unit_id,
             )
-            return cand.model_copy(update={
-                "resolved_text": repaired,
-                "provenance": (cand.provenance or "plain_llm") + "+intent_coverage",
-            })
-        return cand
+            return cand, validation
+        if not hasattr(self, "_restorations"):
+            self._restorations = {}
+        self._restorations[unit.unit_id] = {"candidate": cand,
+                                            "validation": validation}
+        self.journal.emit(
+            "intent_coverage_repair",
+            {"candidate_id": cand.candidate_id,
+             "lines_diff": repaired.count("\n") - (cand.resolved_text or "").count("\n")},
+            step_index=self.step, path=unit.path,
+            unit_id=unit.unit_id,
+        )
+        return restored, restored_validation
+
+    def _revert_restorations(self, accepted: list, file_validation):
+        """The model's own answers back for every unit whose accepted
+        text carries a restoration — or None when no unit does.
+
+        Called when the whole-file validation fails on the composed
+        buffer. The restored text was a candidate like any other: a gate
+        that refuses it gives the answer it replaced its turn through the
+        same gate. The caller hands the list returned here to the loop
+        head, which composes and validates it; an answer that fails there
+        too leaves the doors after the buffer they would have had without
+        the restoration.
+        """
+        stash = getattr(self, "_restorations", None)
+        if not stash:
+            return None
+        reverted, units = [], []
+        for unit, cand in accepted:
+            entry = stash.pop(unit.unit_id, None)
+            if (entry is None
+                    or not str(getattr(cand, "provenance", "") or "").endswith(
+                        "+intent_coverage")):
+                reverted.append((unit, cand))
+                continue
+            reverted.append((unit, entry["candidate"]))
+            units.append(unit.unit_id)
+        if not units:
+            return None
+        self.journal.emit(
+            "restoration_reverted",
+            {"units": units[:8],
+             "reason": "the whole-file gate failed on the restored text: "
+             + _first_failure(file_validation)},
+            step_index=self.step, path=accepted[0][0].path if accepted else None,
+        )
+        return reverted
 
     def _clear_history_caches(self) -> None:
         """Clear the per-unit history caches (called per step in _resolve_step).
@@ -12138,6 +12205,10 @@ attach_brief_advisory(prompt, _brief, _budget)
         # the post-rejection attempts' clean-pass record; consumed by the
         # _resolve_unit wrapper when the unit would otherwise escalate.
         self._step_preservation_stash: dict[str, dict] = {}
+        # Per step, keyed by unit_id: the model's own answer a restoration
+        # replaced, with its validation — the whole-file gate puts it back
+        # when the restored text fails (orchestrator._revert_restorations).
+        self._restorations: dict[str, dict] = {}
 
         # ---- Phase 1: resolve + write all files (no staging, no cargo) ----
         import time as _p1time
@@ -13050,6 +13121,17 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 path, wf_retries, buffer)
                         except Exception:  # noqa: BLE001 — provenance is best-effort
                             _gate_buf_key = None
+                    # The restored text was a candidate: a whole-file gate
+                    # that refuses it gives the answer it replaced its turn
+                    # through the same gate — the loop head composes and
+                    # validates the list returned here.
+                    if not file_validation.passed:
+                        _unrestored = self._revert_restorations(
+                            accepted, file_validation)
+                        if _unrestored is not None:
+                            accepted = _unrestored
+                            accepted_by_path[path] = accepted
+                            continue
                     _ff = file_validation.features or {}
                     # S28-260 (0126's misfire investigate): resolve the
                     # pending declaration inject against THIS validation —
@@ -25039,13 +25121,11 @@ attach_brief_advisory(prompt, _brief, _window)
                             )
                         else:
                             blocker_names = sorted({w.validator for w in blocking})
-                            # Run intent-coverage repair BEFORE accepting — the
+                            # The restoration runs BEFORE accepting — the
                             # escape hatch returns before the normal accept path
-                            # (line ~9606) where _try_intent_coverage_repair
-                            # runs. Without this, escape-hatch-accepted
-                            # candidates never get dropped lines restored,
-                            # leaving the 0.94→0.95 gap unbridged.
-                            cand = self._try_intent_coverage_repair(unit, cand)
+                            # where _try_intent_coverage_repair runs too.
+                            cand, validation = self._try_intent_coverage_repair(
+                                unit, cand, validation)
                             outcome.accepted = cand
                             outcome.validation = validation
                             outcome.reason = (
@@ -25537,7 +25617,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             validation.warnings)
                         and not self._strictness_blocks_pre_llm(
                             unit, cand, validation, "zero_budget_escape")):
-                    cand = self._try_intent_coverage_repair(unit, cand)
+                    cand, validation = self._try_intent_coverage_repair(
+                        unit, cand, validation)
                     outcome.accepted = cand
                     outcome.validation = validation
                     outcome.retry_count = retry_count
@@ -25885,14 +25966,13 @@ attach_brief_advisory(prompt, _brief, _window)
                 # and it's a named method (not an inline mutation) so the compat
                 # path is explicit and reasoned.
                 restamp_reason = self._restamp_for_history_augmentation(unit, cand)
-                # Intent-coverage post-processor: if the accepted candidate
-                # dropped lines common to BOTH sides, try to restore them
-                # deterministically. Bridges the 0.94→0.95 gap for
-                # rewrite-vs-edit conflicts where the LLM produces a compiling
-                # merge but drops 1-2 side-common lines. Production-safe: only
-                # restores lines common to both sides, never oracle-derived.
-                cand = self._try_intent_coverage_repair(unit, cand)
+                # A dropped side line put back — a second candidate, validated
+                # before it can replace the answer; the validation on the
+                # outcome is the accepted text's own.
+                cand, validation = self._try_intent_coverage_repair(
+                    unit, cand, validation)
                 outcome.accepted = cand
+                outcome.validation = validation
                 outcome.retry_count = retry_count
                 # Sprint-19 P2: a real acceptance supersedes any stashed
                 # Best-of-N baseline for this unit.

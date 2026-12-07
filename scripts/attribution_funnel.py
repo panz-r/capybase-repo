@@ -87,6 +87,11 @@ _FUNNEL_EVENTS = {
     "causal_repair_succeeded", "causal_repair_error",
     "causal_repair_model_error", "repair_rung_error",
     "gate_pass_cache_rescued", "gate_pass_cache_declined",
+    # the intent-coverage restoration as a candidate: the unit
+    # validation's refusal of a restored text, and the model's answers
+    # put back when the whole-file gate fails on one — the generic rung
+    # capture carries each with its reason
+    "intent_coverage_repair_declined", "restoration_reverted",
 }
 
 

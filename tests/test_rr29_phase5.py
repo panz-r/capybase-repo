@@ -222,10 +222,14 @@ def test_rr29_18_amalgamation_pop_matches_the_stack_top(tmp_path):
 
 
 def test_rr29_20_docstring_states_both_phases():
+    """The method's own statement of what it does: both phases of the
+    helper, and the law that the restored text is a validated candidate
+    — never an edit of a validated answer (the claim it used to make)."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     i = src.index("def _try_intent_coverage_repair")
     ds = src[i:i + 2400]
-    assert "ONE-SIDE additions" in ds and "POST-ACCEPT MUTATION" in ds
+    assert "ONE-SIDE additions" in ds
+    assert "never an edit of a" in ds and "POST-ACCEPT MUTATION" not in ds
 
 
 def test_rr29_23_via_roundtrip_splits_at_the_last_arrow():

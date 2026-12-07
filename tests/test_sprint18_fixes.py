@@ -57,11 +57,16 @@ def test_escape_hatch_runs_repair(monkeypatch):
     class _MockJournal:
         def emit(self, *a, **kw): pass
         def store_prompt(self, *a, **kw): pass
+        def store_validation(self, *a, **kw): pass
     orch.journal = _MockJournal()
     orch.step = 0
 
     # Monkey-patch _record_resolution_attempt to be a no-op
     orch._record_resolution_attempt = lambda *a, **kw: None
+    # the restored text passes the unit validation
+    from types import SimpleNamespace
+    orch.verification = SimpleNamespace(verify=lambda unit, cand: SimpleNamespace(
+        passed=True, hard_failures=[], warnings=[], features={}))
 
     # Create a fake candidate
     from capybase.conflict_model import CandidateResolution
@@ -73,11 +78,14 @@ def test_escape_hatch_runs_repair(monkeypatch):
         provenance="plain_llm",
     )
 
-    result = orch._try_intent_coverage_repair(unit, cand)
-    # The repair should have restored int z = 3
+    first = SimpleNamespace(passed=True, hard_failures=[], warnings=[], features={})
+    result, validation = orch._try_intent_coverage_repair(unit, cand, first)
+    # The repair should have restored int z = 3, and the validation that
+    # comes back is the restored text's own
     assert "int z = 3;" in result.resolved_text, (
         "intent_coverage_repair should restore the dropped line"
     )
+    assert validation is not first
 
 
 # ---------------------------------------------------------------------------
