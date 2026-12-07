@@ -925,8 +925,6 @@ def both_sides_line_check(orch, capture) -> None:
         if not lost:
             continue
         try:
-            from capybase.whole_file_sides import (
-                _repair_lost_both_sides_lines)
             fixed, records = _repair_lost_both_sides_lines(
                 cur_b, rep_b, buf)
         except Exception:  # noqa: BLE001 — fail-open: stays lost
