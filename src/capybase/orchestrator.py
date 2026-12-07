@@ -23399,16 +23399,15 @@ attach_brief_advisory(prompt, _brief, _window)
         """The unit's obligations' CONTENT digest (M10-2), computed
         unconditionally (RR38-71 retired the in-session cache the
         first cut rode — its key was the snapshot object's ADDRESS,
-        not the content fingerprint freshness_cache's law demands,
-        and the digest of a small obligations list is cheap)."""
+        not a content fingerprint, and the digest of a small
+        obligations list is cheap)."""
         # RR38-71: the cache is GONE — its key was the snapshot
-        # object's address, which is not the content-derived freshness
-        # fingerprint freshness_cache's own law demands, and the
-        # cached VALUE is the digest itself: computing it
-        # unconditionally is both the law and cheaper than the
-        # fresh-key dance (the first cut keyed by the digest and the
-        # review's find of THAT was about the expensive key — the
-        # digest of a small obligations list is cheap either way).
+        # object's address, which is not a content-derived freshness
+        # fingerprint, and the cached VALUE is the digest itself:
+        # computing it unconditionally is both the law and cheaper
+        # than the fresh-key dance (the first cut keyed by the digest
+        # and the review's find of THAT was about the expensive key —
+        # the digest of a small obligations list is cheap either way).
         from capybase.mechanism_attempt import digest_of_strings
         snapshot = self._history_snapshots.get(
             getattr(unit, "unit_id", None) or id(unit)) \

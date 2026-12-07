@@ -495,31 +495,13 @@ def test_the_final_gate_reservation_executable(tmp_path):
                for e in events)
 
 
-def test_the_freshness_cache_avoids_work():
-    """M10-8: the cache's law — the KEY is the freshness
-    fingerprint; a hit is counted avoided work; a change
-    recomputes; cached and uncached results are identical."""
-    from capybase.freshness_cache import FreshnessCache
-
-    c = FreshnessCache("test")
-    assert c.get("k") is None and c.misses == 1
-    c.put("k", "v")
-    assert c.get("k") == "v" and c.hits == 1    # avoided work
-    assert c.get("k") == "v" and c.hits == 2
-    assert c.get("k2") is None and c.misses == 2  # a change
-    assert c.stats() == {"name": "test", "hits": 2,
-                         "misses": 2, "evictions": 0,
-                         "entries": 1}
-
-
 def test_the_obligations_digest_rides_the_cache():
     """The wired consumer: the same obligations digest twice is
     IDENTICAL, and a changed obligation set recomputes (the
     freshness key). RR38-71 MOVED LAW: the id()-keyed digest cache
-    was RETIred (an object ADDRESS is not the content-derived
-    freshness fingerprint freshness_cache's own law demands) — the
-    digest is computed unconditionally and the hit/miss telemetry
-    retired with the cache."""
+    was RETIred (an object ADDRESS is not a content-derived
+    freshness fingerprint) — the digest is computed unconditionally
+    and the hit/miss telemetry retired with the cache."""
     # RR52-14: the cwd-relative sys.path shim never removed — the
     # package form (conftest provides the path)
     from types import SimpleNamespace
@@ -971,8 +953,7 @@ def test_the_session_envelope_stamps_version_and_cache_stats(
     # summary event and its emitter retired with it; nothing emits
     # cache_stats
     assert caches == []
-    # (the retired cache's counter-shape assertions left with it;
-    # the hit/miss BEHAVIOR was M10-8's own battery's proof)
+    # (the retired cache's counter-shape assertions left with it)
 
 
 def test_the_harvest_manifest_stamp(tmp_path, monkeypatch):
@@ -994,31 +975,6 @@ def test_the_harvest_manifest_stamp(tmp_path, monkeypatch):
     started2 = [e["payload"] for e in _events(r2)
                 if e["event_type"] == "session_started"]
     assert "harvest_manifest" not in started2[0]
-
-
-def test_rr17_34_the_cache_is_a_bounded_lru():
-    """RR17-34 (fails pre-fix): the class docstring promised
-    hit/miss/EVICTION counters while the store was a raw unbounded
-    dict — long-running sessions grew it monotonically and stats()
-    carried no eviction key at all. The store is now a bounded LRU:
-    past max_entries the coldest key is evicted (counted, never
-    silent) and a get/put refreshes recency."""
-    from capybase.freshness_cache import FreshnessCache
-
-    c = FreshnessCache("bounded", max_entries=3)
-    for k in ("a", "b", "c"):
-        c.put(k, k)
-    assert c.stats()["entries"] == 3 and c.stats()["evictions"] == 0
-    c.put("d", "d")                       # evicts the coldest ('a')
-    assert c.stats() == {"name": "bounded", "hits": 0, "misses": 0,
-                         "evictions": 1, "entries": 3}
-    assert c.get("a") is None             # evicted: a miss
-    assert c.get("b") == "b"              # refreshed: now hot
-    c.put("e", "e")                       # evicts 'c', NOT 'b'
-    st = c.stats()
-    assert st["evictions"] == 2 and st["entries"] == 3
-    assert c.get("b") == "b" and c.get("c") is None \
-        and c.get("e") == "e"
 
 
 def test_rr20_32_rank_uses_the_context_tier():
@@ -1058,33 +1014,3 @@ def test_rr20_32_rank_uses_the_context_tier():
         "n": 2, "solve_rate": 0.20, "backoff": "mechanism"}
     order_py2 = rank(["rust_special", "general_llm"], snap, context="py")
     assert order_py2[0] == "general_llm"     # inherited 0.20 stands
-
-
-def test_rr22_45_cached_nones_distinguish_from_misses():
-    """RR22-45 (CALIBRATED: the only production caller — the
-    obligation-digest cache — stores STRING digests, never None, so
-    the re-run-the-work harm was unreachable; adopted as container
-    hygiene): get(key) returned None for BOTH a cached None (a valid
-    negative fact) and a miss, and the audit counted a hit for the
-    cached-None read. The dict-protocol remedies: get(key, default)
-    with the caller's own sentinel, and `in` (counter-free);
-    get(key) keeps its historical None-on-miss shape."""
-    from capybase.freshness_cache import FreshnessCache
-    _MISS = object()
-    c = FreshnessCache("rr22-45")
-    c.put("clean_unit", None)          # a valid negative fact
-    assert c.get("clean_unit", _MISS) is None    # cached, not missing
-    assert c.get("absent", _MISS) is _MISS       # genuinely missing
-    assert "clean_unit" in c
-    assert "absent" not in c
-    # the audit stays honest: the two get() calls counted exactly one
-    # hit and one miss, and the `in` probes added NOTHING
-    s = c.stats()
-    assert s["hits"] == 1 and s["misses"] == 1
-    assert "clean_unit" in c and "absent" not in c
-    s2 = c.stats()
-    assert s2["hits"] == 1 and s2["misses"] == 1
-    # the historical string-valued caller shape unchanged
-    c.put("digest", "abc")
-    assert c.get("digest") == "abc"
-    assert c.get("nope") is None

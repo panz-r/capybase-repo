@@ -585,16 +585,14 @@ def test_rr38_65_pp_depth_on_masked_lines():
 
 def test_rr38_71_obligations_digest_keyed_by_content():
     """Red pre-fix (the law pin): the digest cache keyed on id(obls) —
-    an object address is not the content-derived freshness
-    fingerprint freshness_cache's own law demands; the cached value
-    IS the digest, so it is now computed unconditionally (the cache
-    and its id() key are gone)."""
+    an object address is not a content-derived freshness fingerprint;
+    the cached value IS the digest, so it is now computed
+    unconditionally (the cache and its id() key are gone)."""
     import inspect
     from capybase import orchestrator as orch_mod
     src = inspect.getsource(
         orch_mod.Orchestrator._unit_obligations_digest)
     assert "id(obls)" not in src               # pre-fix: the key
-    assert "FreshnessCache" not in src         # the cache retired
     assert "digest_of_strings" in src          # still computed
 
 
