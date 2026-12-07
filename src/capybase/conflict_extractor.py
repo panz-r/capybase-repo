@@ -2421,6 +2421,14 @@ def _match_blocks_to_units(
     block of its own, or one whose block's base is not in the base file,
     takes None and keeps its raw sides.
 
+    The walk is one greedy pass, in the units' order: each unit takes its
+    block before the next is asked. A block that is another unit's only
+    one can be this unit's too, and by standing nearer it is taken here;
+    that unit then takes None and keeps its raw sides, where an
+    assignment giving each its own exists. Nothing is claimed twice and
+    each outcome is honest; what such a step loses is a refinement, and
+    which way it goes follows the order of the blocks.
+
     Returns a list aligned with ``units``: a block, or None, per unit.
     """
     aligned: list = []
@@ -2459,9 +2467,9 @@ def _match_views_to_units(blocks: list, units: list, base_text: str, view) -> li
     nest and a wider window is no view: both are the stamp's concern, and a
     unit without a view of its own is shown the stamp, then its raw sides.
 
-    Of the unused views that fit, the one nearest the unit's own place wins.
-    A block whose base is not in the base file, as the view renders it, fits
-    nothing.
+    Of the unused views that fit, the one nearest the unit's own place wins,
+    in one greedy pass as the blocks' walk is. A block whose base is not in
+    the base file, as the view renders it, fits nothing.
 
     Returns a list aligned with ``units``: a block, or None, per unit.
     """
