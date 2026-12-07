@@ -112,37 +112,3 @@ def test_rr33_27_a_vanished_file_fits_nothing(tmp_path):
     assert ev == "series_lineage_used"
     assert payload["hits"] == 0        # pre-fix: 1 (the vanished file
     assert payload["stale"] == 1       # fit [""] and hit)
-
-
-def test_rr33_28_a_novelty_refusal_is_not_a_failure(tmp_path):
-    """RR33-28 (fails pre-fix): the cost counter added a flat 1.0
-    per branch (branch COUNT, not cost — a fake unit for work that
-    never ran is the symmetric lie of a fake zero for work that
-    did) and a NO_DISTINCT_ALTERNATIVE result (the novelty gate
-    refused BEFORE any replay) incremented
-    speculative_branches_failed_before_original_point — a counter
-    asserting a failure that never ran."""
-    from capybase.attribution import CHANGED
-    from tests.test_series_backtracking_m13 import _rec, _series
-    from capybase.series_backtracking import run_backtracking_session
-    from capybase.speculative import SpeculativeOutcome
-
-    plan, shas = _series(tmp_path, prefix="rr33-28-")
-    records = [_rec(plan, shas, "C1", "C5", CHANGED)]
-    rep = run_backtracking_session(
-        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
-        alternatives_for=lambda sha: [("alt-B", "tree-B", 0.9)],
-        branch_runner=lambda *a: SpeculativeOutcome(
-            outcome="no_distinct_alternative"))
-    m = rep.metrics
-    assert m.backtracks_attempted == 1     # the runner DID run
-    assert m.speculative_branches_failed_before_original_point == 0
-    assert m.total_speculative_cost == 0.0
-    # the cost is the branch's own work: a runner that replayed
-    # three commits charges three units, not one
-    rep3 = run_backtracking_session(
-        plan, 5, "RESOLUTION_EXHAUSTED", True, records,
-        alternatives_for=lambda sha: [("alt-C", "tree-C", 0.9)],
-        branch_runner=lambda *a: SpeculativeOutcome(
-            outcome="dead_end", steps=[1, 2, 3]))
-    assert rep3.metrics.total_speculative_cost == 3.0

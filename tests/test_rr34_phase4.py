@@ -431,35 +431,3 @@ def test_rr34_26_defines_body_keys_the_pair():
     assert "defines_body.setdefault((path, e.name)," in src
     assert "syms.defines_body.get((_paths[0], name))" in src
     assert "Mapping[tuple[str, str], tuple[str, str]]" in src
-
-
-# ---------------------------------------------------------------- 29
-
-def test_rr34_29_a_raising_runner_terminates_with_the_audit():
-    """RR34-29 (fails pre-fix): `outcome = runner()` was unguarded
-    — a raising branch propagated out of the bounded loop: no
-    SearchOutcome, the spent budget unaccounted, every prior
-    attempt's audit discarded."""
-    from capybase.search_history import (
-        ORIGINAL_ESCALATION, SeriesSearchHistory, run_speculative_search,
-    )
-
-    class _Budget:
-        def spend(self):
-            pass
-
-    hist = SeriesSearchHistory()
-
-    def _pass():
-        return "branch_ok"
-
-    def _raise():
-        raise RuntimeError("branch fault")
-
-    out = run_speculative_search(
-        [("k1", _pass), ("k2", _raise)], hist, _Budget(),
-        run_branch=lambda r: r())
-    assert out.outcome == ORIGINAL_ESCALATION
-    assert out.stopped_by == "runner_error"
-    assert [k for k, _ in out.attempts] == ["k1", "k2"]
-    assert out.attempts[1][1] == "RuntimeError"

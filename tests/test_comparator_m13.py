@@ -168,9 +168,9 @@ def test_rr18_56_known_conflict_sinks_below_unknown():
     """RR18-56 (fails pre-fix): the boolean lookahead rung sorted
     known-False (a SIMULATED conflict on the next commit — a
     guarantee) ABOVE unknown (budget-exhausted, merely unproven):
-    (0, 0) < (1, 0) put the guaranteed conflict first and
-    proactive_choice adopted it, steering the rebase into the
-    conflict it had already foreseen. Known-False now sinks below
+    (0, 0) < (1, 0) put the guaranteed conflict first, so a
+    consumer taking the leader steered the rebase into the conflict
+    it had already foreseen. Known-False now sinks below
     unknown on boolean rungs; True still leads; numeric rungs keep
     the known-beats-unknown law."""
     a = RC("A", current_verdict="VALID", next_replay_clean=None)

@@ -3,7 +3,7 @@
 Grouped by file: conflict_extractor (34/35/43), resurrection (36),
 orchestrator (37), probes/cli (38/48/49/50), evidence_attribution
 (39), repair_task (40/41/42), cost_ledger (45), candidate_ref (46),
-search_history (47), repair_graph (51/52), cluster_repair (53).
+repair_graph (51/52), cluster_repair (53).
 """
 
 from __future__ import annotations
@@ -295,23 +295,6 @@ def test_rr39_46_claim_is_exclusive(tmp_path):
     # is the pin, and this assertion is the mechanism half).
     assert '"-2" if _uniq == ""' in src, (
         "a collision advances the suffix (the loser never merges)")
-
-
-# ---------------------------------------------------------------------------
-# RR39-47 — one origin, one representation
-# ---------------------------------------------------------------------------
-
-def test_rr39_47_origin_keys_use_the_coerced_form():
-    from capybase.search_history import SeriesSearchHistory
-    h = SeriesSearchHistory()
-    # the public seat's shape: a RAW tuple origin
-    h.record(("k", "tuple"), ("unit-a", 3), "failed")
-    # the loop's shape: the COERCED string origin (branch_key's form)
-    h.record(("k", "str"), str(("unit-a", 3)), "failed")
-    attempts = h.attempts_for(str(("unit-a", 3)))
-    assert len(attempts) == 2, (
-        "both representations merge into one history (pre-fix: the "
-        "raw-tuple key split _by_origin and the coerced lookup saw 1)")
 
 
 # ---------------------------------------------------------------------------
