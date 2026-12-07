@@ -323,7 +323,8 @@ def test_calibrate_preserves_embeddings_floor_across_retune(tmp_path: Path):
 
 def test_calibrate_drops_embeddings_floor_on_model_swap(tmp_path: Path):
     """A model swap correctly discards the calibrated floor — it was fit for the
-    old model and would be wrong now. The fresh profile's default (0.35) wins."""
+    old model and would be wrong now. The fresh profile states no floor: the
+    config's own value stands where the floor is read."""
     profile_path = tmp_path / "model_profile.json"
     _seed_embeddings_profile(profile_path, model="old-model")
 
@@ -341,14 +342,14 @@ def test_calibrate_drops_embeddings_floor_on_model_swap(tmp_path: Path):
     assert len(written) == 1, written
     data = _load_json(written[0])
     assert data["model"] == "new-model"
-    assert data["embedding_min_similarity"] == 0.35  # default, not carried over
+    assert data["embedding_min_similarity"] is None  # none stated, not carried over
     assert data["embedding_calibration"] == {}
     # the seeded active profile stays untouched
     assert _load_json(profile_path)["model"] == "old-model"
 
 
 def test_calibrate_preserves_floor_first_run_has_default(tmp_path: Path):
-    """No prior profile at all: ``calibrate`` writes the default floor (nothing
+    """No prior profile at all: ``calibrate`` writes no floor (nothing
     to carry over). Confirms the carry-over is a no-op when there's no prior."""
     profile_path = tmp_path / "model_profile.json"
     rc = _run_calibrate(
@@ -362,5 +363,5 @@ def test_calibrate_preserves_floor_first_run_has_default(tmp_path: Path):
     written = sorted(tmp_path.glob("model_profile.*.json"))
     assert len(written) == 1, written
     data = _load_json(written[0])
-    assert data["embedding_min_similarity"] == 0.35
+    assert data["embedding_min_similarity"] is None
     assert data["embedding_calibration"] == {}

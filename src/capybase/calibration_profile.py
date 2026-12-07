@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from capybase.config import DEFAULT_EMBEDDING_MIN_SIMILARITY, ModelConfig
+from capybase.config import ModelConfig
 from capybase.prompt_profile import DEFAULT_PROFILE, PromptProfile
 
 
@@ -142,9 +142,13 @@ class RetrievalProfile:
     These do NOT overlay ``ModelConfig``; the orchestrator threads them into
     ``config.memory.*``. Independent from capability/quality so re-tuning the
     embedding floor never disturbs the LLM mechanism settings, and vice versa.
+
+    ``embedding_min_similarity`` is None until a calibration states one. A
+    profile that omits the floor overrides nothing: the config keeps its
+    own value, where before the profile's default was written over it.
     """
 
-    embedding_min_similarity: float = DEFAULT_EMBEDDING_MIN_SIMILARITY
+    embedding_min_similarity: float | None = None
     embedding_calibration: dict[str, Any] = field(default_factory=dict)
     fusion_method: str = ""
 
@@ -158,8 +162,10 @@ class RetrievalProfile:
         # producer path writes 0.0 anymore), so the measured-floor
         # domain is (0.0, 1.0] and the most permissive value in the
         # domain is corrupt until some producer re-earns it.
+        # None is no floor stated, and is not a problem.
         out: list[str] = []
-        if (not math.isfinite(self.embedding_min_similarity)
+        if self.embedding_min_similarity is not None and (
+                not math.isfinite(self.embedding_min_similarity)
                 or self.embedding_min_similarity <= 0.0
                 or self.embedding_min_similarity > 1.0):
             out.append(
@@ -298,7 +304,7 @@ class ModelProfile:
         prompt_variants: bool = False,
         diverse_sampling: bool = False,
         enable_self_consistency: bool = False,
-        embedding_min_similarity: float = DEFAULT_EMBEDDING_MIN_SIMILARITY,
+        embedding_min_similarity: float | None = None,
         embedding_calibration: dict[str, Any] | None = None,
         fusion_method: str = "",
     ) -> None:
@@ -406,11 +412,11 @@ class ModelProfile:
         return self.quality.enable_self_consistency
 
     @property
-    def embedding_min_similarity(self) -> float:
+    def embedding_min_similarity(self) -> float | None:
         return self.retrieval.embedding_min_similarity
 
     @embedding_min_similarity.setter
-    def embedding_min_similarity(self, v: float) -> None:
+    def embedding_min_similarity(self, v: float | None) -> None:
         self.retrieval.embedding_min_similarity = v
 
     @property
@@ -513,10 +519,13 @@ class ModelProfile:
             enable_self_consistency=_bool_value("quality", "enable_self_consistency", _sec("quality", "enable_self_consistency", False)),
         )
         ret = RetrievalProfile(
-            embedding_min_similarity=_float_value(
-                "retrieval", "embedding_min_similarity",
-                _sec("retrieval", "embedding_min_similarity",
-                     DEFAULT_EMBEDDING_MIN_SIMILARITY)),
+            # an absent key states no floor: it must not load as the
+            # config's default and so override a configured one
+            embedding_min_similarity=(
+                None if _sec("retrieval", "embedding_min_similarity", None) is None
+                else _float_value(
+                    "retrieval", "embedding_min_similarity",
+                    _sec("retrieval", "embedding_min_similarity", None))),
             embedding_calibration=_coerce_calibration(_sec("retrieval", "embedding_calibration", {})),
             fusion_method=str(_sec("retrieval", "fusion_method", "") or ""),
         )

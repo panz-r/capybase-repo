@@ -343,10 +343,12 @@ def test_profile_roundtrip_preserves_embedding_fields():
 
 
 def test_profile_embedding_min_similarity_default():
-    """Without calibration, the field is the conservative 0.35 guess."""
+    """Without calibration the profile states no floor: None, which
+    overrides nothing. The config's own default stands (the pin below)."""
     p = _profile()
-    assert p.embedding_min_similarity == 0.35
+    assert p.embedding_min_similarity is None
     assert p.embedding_calibration == {}
+    assert p.problems() == []
 
 
 def test_profile_fusion_method_roundtrip():
@@ -373,9 +375,9 @@ def test_from_dict_backward_compatible_without_fusion_method():
 
 def test_from_dict_backward_compatible_without_embedding_fields():
     """An older profile (pre-calibrate-embeddings) omits the embedding fields.
-    It must still load, defaulting the floor to 0.35 and the envelope to {}."""
+    It must still load: no floor stated (None), and the envelope {}."""
     p = ModelProfile.from_dict({"model": "vibethink", "max_tokens": 4096, "prompt": _PROMPT})
-    assert p.embedding_min_similarity == 0.35
+    assert p.embedding_min_similarity is None
     assert p.embedding_calibration == {}
 
 
@@ -814,7 +816,9 @@ def test_the_embedding_floor_is_one_number():
     seats: the retriever's own default, the calibration's baseline, the
     config field's default, three in this profile and the calibrate
     command's "was" line. One constant names it, the config's, and the
-    others read it: a change at one seat cannot leave the rest behind."""
+    others read it: a change at one seat cannot leave the rest behind. The
+    profile's three seats carry no floor now: a profile that omits it
+    leaves the config's value standing."""
     from capybase.config import (
         DEFAULT_EMBEDDING_MIN_SIMILARITY,
         MemoryConfig,
@@ -827,15 +831,18 @@ def test_the_embedding_floor_is_one_number():
     assert MemoryConfig().embedding_min_similarity == floor
     assert EmbeddingRetriever.MIN_SIMILARITY == floor
     assert DEFAULT_MIN_SIMILARITY == EmbeddingRetriever.MIN_SIMILARITY
-    assert RetrievalProfile().embedding_min_similarity == floor
-    assert ModelProfile("x").retrieval.embedding_min_similarity == floor
+    # the profile carries no copy of the default
+    assert RetrievalProfile().embedding_min_similarity is None
+    assert ModelProfile("x").retrieval.embedding_min_similarity is None
     loaded = ModelProfile.from_dict(
         {"model": "x", "max_tokens": 4096, "prompt": _PROMPT})
-    assert loaded.retrieval.embedding_min_similarity == floor
-    # the calibrate command's "was" line starts from the same number
+    assert loaded.retrieval.embedding_min_similarity is None
     import inspect
 
+    import capybase.calibration_profile as profile_module
     from capybase import cli
+    assert "DEFAULT_EMBEDDING_MIN_SIMILARITY" not in inspect.getsource(
+        profile_module)
     src = inspect.getsource(cli)
     assert "prev_floor = DEFAULT_EMBEDDING_MIN_SIMILARITY" in src
     assert "prev_floor = 0.35" not in src

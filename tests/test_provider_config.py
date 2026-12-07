@@ -540,13 +540,65 @@ def test_the_embeddings_calibration_records_what_it_sets() -> None:
         assert cfg.value_sources[key].startswith("calibration profile"), key
         assert "chat" in cfg.value_sources[key], key
 
-    # a profile that carries neither of the two optional values records
-    # neither. The floor is always set: the profile has no absent form
-    # of it to leave the config's own value standing.
+    # a profile that carries none of the three values records none: the
+    # floor has an absent form now, and it leaves the config's own value
+    # standing (the test below holds that law).
     bare, _knobs, _report = apply_to_config(Config(), _resolved())
     assert "memory.embedding_calibration" not in bare.value_sources
     assert "memory.fusion_method" not in bare.value_sources
-    assert "memory.embedding_min_similarity" in bare.value_sources
+    assert "memory.embedding_min_similarity" not in bare.value_sources
+
+
+def test_a_profile_that_omits_the_floor_overrides_nothing() -> None:
+    """A profile file that omits retrieval.embedding_min_similarity loaded
+    with the floor's default, and the provider path wrote that default
+    over a user's own memory.embedding_min_similarity on every run,
+    recording it as the profile's. An absent key states no floor now: the
+    config keeps its own value. A profile built without one states the
+    same, and a stated floor still overrides and is recorded."""
+    from capybase.calibration_profile import ModelProfile, PromptProfileSection
+    from capybase.prompt_profile import PromptProfile, RetrySchedule
+    from capybase.provider_config import ProviderConfig, ResolvedProvider
+
+    def _resolved(profile: ModelProfile) -> ResolvedProvider:
+        return ResolvedProvider(
+            provider=ProviderConfig(
+                base_url="http://s.example/v1", model="chat", profile="p"),
+            profile=profile, profile_path=Path("/tmp/model_profile.p.json"))
+
+    def _built(**kw) -> ModelProfile:
+        return ModelProfile(
+            model="chat", max_tokens=1234, json_mode=True,
+            generation_timeout_seconds=99, avg_latency_ms=100.0,
+            probed_at="2026-06-26T00:00:00+00:00",
+            capybase_version="0.1.0",
+            prompt=PromptProfileSection(
+                profile=PromptProfile(retry_schedule=RetrySchedule.STANDARD)),
+            **kw)
+
+    cfg = Config()
+    cfg.memory.embedding_min_similarity = 0.7       # the user's own
+    cfg, _knobs, _report = apply_to_config(cfg, _resolved(_built()))
+    assert cfg.memory.embedding_min_similarity == pytest.approx(0.7)
+    assert "memory.embedding_min_similarity" not in cfg.value_sources
+
+    # the loader is where the absent key used to turn into the default
+    d = _built().to_dict()
+    del d["retrieval"]["embedding_min_similarity"]
+    del d["embedding_min_similarity"]
+    loaded = ModelProfile.from_dict(d)
+    assert loaded.embedding_min_similarity is None
+    assert loaded.problems() == []
+    cfg = Config()
+    cfg.memory.embedding_min_similarity = 0.7
+    cfg, _knobs, _report = apply_to_config(cfg, _resolved(loaded))
+    assert cfg.memory.embedding_min_similarity == pytest.approx(0.7)
+    assert "memory.embedding_min_similarity" not in cfg.value_sources
+
+    cfg, _knobs, _report = apply_to_config(
+        Config(), _resolved(_built(embedding_min_similarity=0.42)))
+    assert cfg.memory.embedding_min_similarity == pytest.approx(0.42)
+    assert "memory.embedding_min_similarity" in cfg.value_sources
 
 
 def test_the_audit_report_names_what_applied() -> None:
@@ -582,8 +634,12 @@ def test_the_audit_report_names_what_applied() -> None:
     for safety in (None, SafetyProfile()):
         _cfg, _knobs, report = apply_to_config(Config(), _resolved())
         assert "safety" not in report["sections"], report["sections"]
-    # the embeddings floor is written from every profile
-    assert "embeddings" in apply_to_config(Config(), _resolved())[2]["sections"]
+    # the embeddings floor is named when a profile states one, and is
+    # not applied, so not named, from a profile that states none
+    assert "embeddings" not in apply_to_config(
+        Config(), _resolved())[2]["sections"]
+    assert "embeddings" in apply_to_config(
+        Config(), _resolved(embedding_min_similarity=0.42))[2]["sections"]
 
     # a safety section that sets a value: named, with each key it wrote
     _cfg, knobs, report = apply_to_config(Config(), _resolved(

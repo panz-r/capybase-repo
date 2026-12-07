@@ -1032,7 +1032,10 @@ def _run_calibrate_embeddings(
                     180, config.model.generation_timeout_seconds),
             )
         if profile.model == config.model.model:
-            prev_floor = profile.embedding_min_similarity
+            # a profile that states no floor leaves the line's start
+            # (the config's default) as it stands
+            if profile.embedding_min_similarity is not None:
+                prev_floor = profile.embedding_min_similarity
             # Offline drift detection: compare against the prior run's envelope
             # for the same model (advisory; never blocks the write).
             prior_env = profile.embedding_calibration or {}
