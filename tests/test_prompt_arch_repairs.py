@@ -338,9 +338,15 @@ def test_a_later_coordinate_of_the_units_own_file_locates_the_window():
 
 
 def test_an_absolute_path_to_the_units_file_is_its_own_file():
+    """The diagnostic's path is absolute under a slash's root: the window
+    is the one located on its line. The line that window centres on lies
+    in the candidate's middle too, so the window's first and last lines
+    are what tell the two apart."""
     p = build_shattered_repair_prompt(
         _header_unit(), _fifty_lines(),
         [_fail("/var/tmp/wt/r/include/uv.h:80:35: error: stray")])
+    nums = _snippet_nums(p)
+    assert nums and nums[0] == 13 and nums[-1] == 29, nums
     assert f"{21:5d}| l20" in p
 
 
@@ -366,11 +372,18 @@ def test_a_same_named_file_in_a_subdirectory_is_another_file():
 
 def test_the_units_path_from_the_tree_root_or_an_absolute_one_is_its_own_file():
     """A path the same from the tree's root, or absolute under a root — a
-    slash's or a drive's — is the unit's own file."""
-    for named in ("./uv.h", "/var/tmp/wt/r/uv.h", "C:/wt/r/uv.h"):
+    slash's or a drive's — is the unit's own file. A drive's root is any
+    drive letter, and a tree under one is named by more than the bare
+    root: a drive-rooted tree's own diagnostic is its own file too."""
+    for named in ("./uv.h", "/var/tmp/wt/r/uv.h",
+                  "C:/wt/r/uv.h", "d:/a/b/c/uv.h"):
         p = build_shattered_repair_prompt(
             _header_unit(path="uv.h"), _fifty_lines(),
             [_fail(f"{named}:80:35: error: stray")])
+        # the located window, not the candidate's middle (its first and
+        # last lines tell them apart; the centred line lies in both)
+        nums = _snippet_nums(p)
+        assert nums and nums[0] == 13 and nums[-1] == 29, named
         assert f"{21:5d}| l20" in p, named
 
 

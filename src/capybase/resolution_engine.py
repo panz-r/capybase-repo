@@ -6744,11 +6744,12 @@ def _coordinate_names_file(message: str, at: int, unit_path: str) -> bool:
         return False
     before = named[:len(named) - len(unit_path)]
     # the root a relative path is read from, or an absolute one: a slash's
-    # or a drive's
+    # or a drive's. A drive's root is any drive letter, and what follows
+    # it is that drive's directories — the bare root is not the whole form.
     return before == "./" or (
         before.endswith("/")
         and (before.startswith("/")
-             or re.fullmatch(r"[A-Za-z]:/", before) is not None))
+             or re.match(r"[A-Za-z]:/", before) is not None))
 
 
 def own_file_line(message: str, unit_path: str) -> "int | None":
