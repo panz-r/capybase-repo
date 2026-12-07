@@ -307,9 +307,6 @@ def aggregate_session(session_dir: Path,
             if commit:
                 stats.resolver += 1     # the decline => the resolver
             _count_commit_once(payload, stats)
-            if (not payload.get("states")
-                    and payload.get("obligations")):
-                pass    # _count_commit_once handled it above
         elif et == "plan_correctness":
             case = str(payload.get("case") or "")
             if case:
