@@ -53,16 +53,19 @@ class _SuiteRun:
 #: build gate's failure begin otherwise.
 SUITE_FAILED = "suite gate failed"
 
-# The gate's verdict is these seven loose attributes. Every gate resets
+# The gate's verdict is these eight loose attributes. Every gate resets
 # them as it starts and writes them as it ends, so a gate that judges a
 # candidate tree replaces the verdict on the shipped tree with its own. A
 # rung that re-gates a candidate and then puts the candidate's bytes back
 # puts the verdict back with them: taken as one thing, put back as one.
+# The continuity regressions are set by every command-stage gate; they
+# ride with the rest, or a declined rung's candidate leaves its own
+# regressions standing as the shipped tree's.
 GATE_STASH_KEYS = (
     "_last_gate_error_lines", "_last_gate_reason",
     "_last_attributed_merge_errors", "_last_causal_delta",
     "_last_test_verdict", "_last_tests_compiler_indictment",
-    "_last_gate_cmd")
+    "_last_gate_cmd", "_last_continuity_regressions")
 
 
 def gate_stash(orch) -> dict:

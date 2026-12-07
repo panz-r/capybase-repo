@@ -508,7 +508,7 @@ def test_transport_lands_on_infra_shaped_failure(tmp_path):
 
 def test_the_landing_gate_puts_the_whole_verdict_back():
     """The landing's own gate judges the landed tree. Its verdict must not
-    leak into the next between-steps decision: all seven attributes go back
+    leak into the next between-steps decision: all eight attributes go back
     to what the gate before the landing said — the error lines and the
     reason with them, which the five-key list this seat carried left
     describing the landing's own run."""

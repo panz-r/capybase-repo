@@ -655,26 +655,44 @@ def test_the_suite_stages_reason_is_named_once():
 
 
 def test_the_verdict_is_one_thing_taken_and_put_back():
-    """The gate's verdict is seven loose attributes and every gate rewrites
+    """The gate's verdict is eight loose attributes and every gate rewrites
     them. One tuple names them; a rung takes them as a whole and puts them
-    back as a whole."""
+    back as a whole. The continuity regressions are one of them: every
+    command-stage gate sets them, and a rung that re-gates a candidate and
+    puts its bytes back left the candidate's regressions standing as the
+    shipped tree's."""
     from capybase.test_execution import GATE_STASH_KEYS, gate_restore, gate_stash
     from tests.gate_verdict import gate_said
 
-    orch = SimpleNamespace(step=1)
+    orch = SimpleNamespace(step=1, _last_continuity_regressions=["test_tree"])
     gate_said(orch, "a.c:1:1: error: the tree's own failure")
     entry = gate_stash(orch)
-    assert set(entry) == set(GATE_STASH_KEYS) and len(GATE_STASH_KEYS) == 7
+    assert set(entry) == set(GATE_STASH_KEYS) and len(GATE_STASH_KEYS) == 8
     assert entry["_last_gate_error_lines"] == ["a.c:1:1: error: the tree's own failure"]
     assert entry["_last_tests_compiler_indictment"] is True
     assert entry["_last_gate_cmd"] == "true"
+    assert entry["_last_continuity_regressions"] == ["test_tree"]
     gate_said(orch, "b.c:9:9: error: a re-gate's")
+    orch._last_continuity_regressions = ["test_candidate"]
     assert gate_stash(orch) != entry
     gate_restore(orch, entry)
     assert gate_stash(orch) == entry
+    assert orch._last_continuity_regressions == ["test_tree"]
     # an orchestrator that carries none of them yet is stashed as None and
     # put back as None: every reader of the family reads either the same
     bare = SimpleNamespace()
     absent = gate_stash(bare)
     gate_restore(bare, absent)
     assert gate_stash(bare) == absent and set(absent.values()) == {None}
+
+
+def test_every_command_stage_gate_sets_the_continuity_regressions():
+    """The regressions are the drift detector's primary signal, and it
+    reads them after the gate. The write sits in the one place every
+    command-stage gate ends, and names the stashed attribute."""
+    import inspect
+
+    from capybase import test_execution
+    src = inspect.getsource(test_execution)
+    assert "self._last_continuity_regressions = list(regressions)" in src
+    assert "_last_continuity_regressions" in test_execution.GATE_STASH_KEYS
