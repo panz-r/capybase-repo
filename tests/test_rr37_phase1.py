@@ -1226,10 +1226,9 @@ def test_rr37_17_short_embed_return_aligns_on_the_keys(tmp_path):
     DIFFERENT experience's vector on a partial embed failure (the
     contract's returned keys were discarded)."""
     from tests.test_retriever_scores import _exp
-    from capybase.memory.retriever import EmbeddingRetriever, \
-        _example_key_str
+    from capybase.memory.retriever import EmbeddingRetriever
     from capybase.memory.store import ExperienceStore
-    from capybase.memory.vector_index import SqliteVecCache
+    from capybase.memory.vector_index import SqliteVecCache, content_key
 
     class _ShortOnMissing:
         def embed(self, texts):
@@ -1243,8 +1242,12 @@ def test_rr37_17_short_embed_return_aligns_on_the_keys(tmp_path):
     store.append(_eb)
     store.append(ec)
     cache = SqliteVecCache(tmp_path / "vec")
-    ka = _example_key_str(ea.example)
-    kc = _example_key_str(ec.example)
+    # the cache is seeded with the one key the retriever's cache path
+    # reads: a derivation of its own would miss both
+    ka = content_key(ea.example.base, ea.example.current,
+                     ea.example.replayed, ea.example.resolved)
+    kc = content_key(ec.example.base, ec.example.current,
+                     ec.example.replayed, ec.example.resolved)
     cache.add([[1.0, 0.0], [0.5, 0.5]], [ka, kc])   # the middle is missing
     r = EmbeddingRetriever(store, _ShortOnMissing(), min_similarity=0.0,
                            cache=cache)

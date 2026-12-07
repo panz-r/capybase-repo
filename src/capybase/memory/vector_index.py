@@ -61,8 +61,9 @@ def content_key(base: str, current: str, replayed: str, resolved: str,
     # RR61-06: ensure_ascii — a carrier side made the KEY a carrier
     # string; the sqlite bind strict-encodes and the whole add()
     # batch died at the FIRST carrier key (every clean example in
-    # the call lost too — the cache permanently cold). MUST change
-    # together with retriever._example_key_str (the round-trip law).
+    # the call lost too — the cache permanently cold). The retriever's
+    # cache path reads this one function: the second derivation it
+    # kept in step by a docstring is gone.
     return json.dumps(
         [model, base, current, replayed, resolved],
         ensure_ascii=True, separators=(",", ":"))

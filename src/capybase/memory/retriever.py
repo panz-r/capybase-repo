@@ -437,7 +437,8 @@ class EmbeddingRetriever:
         sigs = [self._signature(e) for e in accepted]
         if self.cache is not None:
             try:
-                from capybase.memory.vector_index import build_cached_vectors
+                from capybase.memory.vector_index import (
+                    build_cached_vectors, content_key)
 
                 # RR38-47: the key folds the EMBEDDER's model — the
                 # cache is per-embedding-space; a model swap re-embeds
@@ -450,7 +451,9 @@ class EmbeddingRetriever:
                     or getattr(
                         getattr(self.client, "config", None), "model", ""))
                 keys = [
-                    _example_key_str(e.example, model=_embed_model)
+                    content_key(e.example.base, e.example.current,
+                                e.example.replayed, e.example.resolved,
+                                model=_embed_model)
                     for e in accepted
                 ]
                 vecs, keys2 = build_cached_vectors(self.cache, self.client, sigs, keys)  # type: ignore[arg-type]
@@ -634,26 +637,6 @@ def _example_key(ex: HistoricalExample) -> tuple[str, ...]:
     the resolved text) merges them correctly.
     """
     return (ex.base, ex.current, ex.replayed, ex.resolved)
-
-
-def _example_key_str(ex: HistoricalExample, *, model: str = "") -> str:
-    """The string form of :func:`_example_key`, for the persisted vector cache.
-
-    Must match :func:`capybase.memory.vector_index.content_key` exactly so a
-    cached vector (keyed by this string) round-trips across process restarts.
-    Kept here (rather than delegating) to avoid importing vector_index at module
-    top — it lazily imports numpy/sqlite_vec; the retriever calls this only on
-    the cache path. The JSON form is identical: compact, ensure_ascii=True (RR51-05:
-    the round-trip law the docstring itself states).
-    """
-    import json
-
-    # RR61-06: ensure_ascii — MUST match content_key exactly (the
-    # docstring's round-trip law); changed together with it.
-    return json.dumps(
-        [model, ex.base, ex.current, ex.replayed, ex.resolved],
-        ensure_ascii=True, separators=(",", ":"),
-    )
 
 
 def _rrf_scores(ranked: list[tuple[float, HistoricalExample]]) -> dict[tuple[str, ...], float]:

@@ -29,7 +29,6 @@ from capybase.experience import RepairExperience
 from capybase.jury_evidence import (
     build_evidence_packet, validate_evidence_packet)
 from capybase.memory.vector_index import SqliteVecCache, content_key
-from capybase.memory.retriever import _example_key_str
 
 BASE = 'char *b = "caf\udce9";\n'
 CUR = 'char *c = "na\udcffe";\n'
@@ -78,17 +77,23 @@ def test_rr61_06_memory_store_roundtrips_carriers(tmp_path):
     assert loaded[0].example.resolved == RES
 
 
-def test_rr61_06_the_key_pair_matches_and_stays_ascii():
-    """The PAIR's round-trip law: content_key and _example_key_str
-    produce the SAME string for the same texts (the docstring's
-    "must match exactly") and the string is pure ASCII — the sqlite
-    bind can never see a carrier (parent-RED: ensure_ascii=False
-    left the lone surrogate raw in the key)."""
-    ex = NS(model="m", base=BASE, current=CUR, replayed=REP,
-            resolved=RES)
-    k2 = _example_key_str(ex, model="m")
+def test_rr61_06_the_cache_key_is_derived_once_and_stays_ascii():
+    """The vector cache's key was derived twice — content_key here, and
+    a private copy in the retriever for its cache path — with each
+    docstring saying the two MUST change together. A copy that drifted
+    would have been a cold cache on every run, silently. One derivation
+    now: the retriever imports it beside the cache builder, and derives
+    none of its own. The string is pure ASCII — the sqlite bind can never
+    see a carrier (parent-RED: ensure_ascii=False left the lone surrogate
+    raw in the key)."""
+    import inspect
+
+    from capybase.memory import retriever
+
+    src = inspect.getsource(retriever)
+    assert "_example_key_str" not in src
+    assert "build_cached_vectors, content_key" in src
     k1 = content_key(BASE, CUR, REP, RES, model="m")
-    assert k1 == k2
     assert k1.isascii()
 
 
