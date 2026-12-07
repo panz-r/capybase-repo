@@ -6,6 +6,7 @@ The orchestrator keeps a delegating method under the old name.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from capybase.test_execution import gate_restore, gate_stash
@@ -34,9 +35,10 @@ def transport_landing_gate(orch, snap, written_paths) -> tuple[str, str]:
     unknown verdicts all abstain to LAND (fail-open, never a gate
     on availability).
 
-    Returns (verdict, note): verdict in {pass, unavailable, revert}
-    — the SEAT emits its family-prefixed event and falls through on
-    "revert". The revert itself happens here (shared mechanics):
+    Returns (verdict, note): verdict in {pass, unavailable, abstained,
+    revert} — the SEAT emits its family-prefixed event and falls through
+    on "abstained" and on "revert". The revert itself happens here
+    (shared mechanics):
     restore_unmerged(snap) plus undo of any worktree writes on
     paths that were never conflicted."""
     cmd = getattr(orch.config.tests, "pre_continue", None)
@@ -52,10 +54,9 @@ def transport_landing_gate(orch, snap, written_paths) -> tuple[str, str]:
     # (found live: a not-found command reaches _run_tests as an
     # unknown-verdict rc=-1 run whose causal path still lands on
     # False).
-    import shutil as _coh_shutil
     _argv0 = str(cmd).split(None, 1)[0]
     _launchable = (
-        (_coh_shutil.which(_argv0) is not None)
+        (shutil.which(_argv0) is not None)
         if "/" not in _argv0
         else (Path(_argv0).is_file()
               or Path(orch.git.repo, _argv0).is_file()))
@@ -68,9 +69,9 @@ def transport_landing_gate(orch, snap, written_paths) -> tuple[str, str]:
     # the gate's CANDIDATE_REGRESSION arm stashes a whole _last_*
     # family for the repair loop; the synthetic run must not leak
     # any of it into the next between-steps decision. The verdict is
-    # taken and put back whole (gate_stash): the five keys this list
-    # named predate the gate's error lines and its reason, and a
-    # landing left those two describing its own synthetic gate.
+    # taken and put back whole (gate_stash, which names the family): a
+    # landing that once put back only part of it left the rest — the
+    # gate's error lines and its reason — describing its own gate.
     _stash = gate_stash(orch)
     try:
         ok = orch._run_tests("pre_continue", synth)
