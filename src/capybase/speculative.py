@@ -4,7 +4,7 @@ seeded pieces, under the registration's laws:
 
 THE NOVELTY GATE runs BEFORE any replay: the alternative
 realization must be GENUINELY NOVEL — a different tree/history
-than the original. Explicit replay reproducing the original
+than the original. A replay reproducing the original
 (git-clean) tree, or two plans converging on one tree, is
 NO_DISTINCT_ALTERNATIVE -> discard the origin, move on. Candidate
 -tree novelty JOINS the visited-state machinery: every
@@ -13,7 +13,7 @@ refuse later. The alternative must ALSO pass the current
 acceptance floor (M13-9's floor law composing).
 
 THE REPLAY: the suffix replays in ORIGINAL ORDER under the
-explicit mode (M13-14), every commit passing normally. The origin
+injected replay mode, every commit passing normally. The origin
 alternative itself failing current validation is DEAD_END. A
 LATER commit dead-ending mid-branch is SPECULATIVE_ESCALATION —
 the branch FAILS and the search returns to the original
@@ -48,7 +48,7 @@ class SpeculativeOutcome:
     outcome: str = ""
     note: str = ""
     steps: list = field(default_factory=list)  # the per-commit
-    #                                           # ReplayOutcomes
+    #                                           # replay outcomes
     visited_tree: str = ""      # the tree that joined the visited
     #                           # state (novelty-checked)
 

@@ -4,7 +4,7 @@ replay (the alternative reproducing the original tree, or two
 plans converging on one visited tree, is NO_DISTINCT_ALTERNATIVE —
 discard the origin, move on; candidate-tree novelty JOINS the
 visited-state machinery); the acceptance floor composing; the
-suffix in original order under the REAL explicit mode; an origin
+suffix in original order under an injected replay mode; an origin
 alternative failing current validation is DEAD_END; a mid-branch
 dead-ender is SPECULATIVE_ESCALATION — NO recursion, structurally;
 SUCCESS = the original escalation commit passing its FULL normal
@@ -18,7 +18,6 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from capybase.explicit_replay import ExplicitReplayMode
 from capybase.speculative import (
     BRANCH_PASSED,
     DEAD_END,
@@ -34,6 +33,16 @@ from capybase.series_plan import build_series_plan
 def _git(repo, *a):
     return subprocess.run(["git", "-C", str(repo), *a], check=True,
                           capture_output=True, text=True)
+
+
+class _Step:
+    """One reconstructed commit as the driver reads it: its sha, its
+    realization and whether that realization passed validation."""
+
+    def __init__(self, commit, realization):
+        self.commit = commit
+        self.realization = realization
+        self.locally_valid = realization.startswith("valid:")
 
 
 def _plan4(tmp_path):
@@ -57,20 +66,27 @@ def _plan4(tmp_path):
     return build_series_plan(repo, base, "HEAD")
 
 
+class _Mode:
+    """A replay mode whose realization at each position comes from
+    the injected `realize(position)`, ending at the first invalid
+    one."""
+
+    def __init__(self, realize):
+        self._realize = realize
+
+    def replay_segment(self, plan, origin_position,
+                       through_position):
+        steps = []
+        for pos in range(origin_position, through_position + 1):
+            step = _Step(plan.commits[pos].sha, self._realize(pos))
+            steps.append(step)
+            if not step.locally_valid:
+                break
+        return steps
+
+
 def _mode(realize):
-    """An explicit mode whose stages realize per-position via the
-    injected `realize(position) -> realization` callable."""
-    def stages_for(fn):
-        return {
-            "patch_map_transport": lambda ctx: None,
-            "replay_planner": lambda ctx: None,
-            "deterministic_portfolio": lambda ctx: None,
-            "repair_or_model": lambda ctx: ctx.update(
-                {"realization": fn(ctx["position"])}),
-        }
-    return ExplicitReplayMode(
-        stages_for(realize),
-        lambda r, c: r.startswith("valid:"))
+    return _Mode(realize)
 
 
 def test_the_canonical_complete_when(tmp_path):
@@ -201,17 +217,12 @@ def test_a_misbehaving_mode_cannot_sail_an_invalid_middle_through(
     injected mode that does not break at the first failure: an
     invalid middle commit with a valid last still reads
     SPECULATIVE_ESCALATION, never gate-bound sail-through."""
-    from capybase.explicit_replay import ReplayOutcome
-
     class BadMode:
         def replay_segment(self, plan, o, t):
             return [
-                ReplayOutcome(commit="c1", realization="valid:x",
-                              locally_valid=True),
-                ReplayOutcome(commit="c2", realization="BAD",
-                              locally_valid=False),
-                ReplayOutcome(commit="c4", realization="valid:x",
-                              locally_valid=True),
+                _Step("c1", "valid:x"),
+                _Step("c2", "BAD"),
+                _Step("c4", "valid:x"),
             ]
 
     plan = _plan4(tmp_path)

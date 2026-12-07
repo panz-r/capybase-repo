@@ -18,6 +18,7 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 from capybase.adoption import (
     ADOPTED,
@@ -40,14 +41,18 @@ from capybase.speculative import (
     NO_DISTINCT_ALTERNATIVE,
     SpeculativeOutcome,
 )
-from capybase.explicit_replay import ExplicitReplayMode, \
-    ReplayOutcome
 from capybase.series_plan import build_series_plan
 
 
 def _git(repo, *a):
     return subprocess.run(["git", "-C", str(repo), *a], check=True,
                           capture_output=True, text=True)
+
+
+def _step(sha, valid=True):
+    """A reconstructed commit as the recovery seat hands it over: its
+    sha and its own flag."""
+    return SimpleNamespace(commit=sha, locally_valid=valid)
 
 
 def _fixture(tmp_path):
@@ -76,9 +81,7 @@ def _fixture(tmp_path):
         root_diagnostics=["SyntaxError: x"],
         validation_evidence="ve", failure_state="fs")
     shas = [c.sha for c in plan.commits]
-    steps = [ReplayOutcome(commit=s, realization="valid:x",
-                           locally_valid=True)
-             for s in shas]
+    steps = [_step(s) for s in shas]
     branch = SpeculativeOutcome(outcome=BRANCH_PASSED, steps=steps)
     semantics = {s: f"todo-fp-{i}" for i, s in enumerate(shas)}
     return repo, plan, snapshot, branch, semantics, shas
@@ -141,8 +144,7 @@ def test_the_prefix_integrity_checks(tmp_path):
     # identities/ordering: a step on the wrong commit
     scrambled = SpeculativeOutcome(
         outcome=BRANCH_PASSED,
-        steps=[ReplayOutcome(commit=shas[1], realization="v",
-                             locally_valid=True)] + branch.steps[1:])
+        steps=[_step(shas[1])] + branch.steps[1:])
     bad = verify_prefix(plan, 0, 3, scrambled, semantics, semantics)
     assert bad.ok is False and "identity/order" in bad.mismatch
     # todo semantics: a MISSING fingerprint is a mismatch
@@ -153,10 +155,7 @@ def test_the_prefix_integrity_checks(tmp_path):
     # a reconstructed item not accepted normally
     wounded = SpeculativeOutcome(
         outcome=BRANCH_PASSED,
-        steps=[ReplayOutcome(commit=shas[0], realization="v",
-                             locally_valid=True),
-               ReplayOutcome(commit=shas[1], realization="v",
-                             locally_valid=False)]
+        steps=[_step(shas[0]), _step(shas[1], valid=False)]
         + branch.steps[2:])
     hurt = verify_prefix(plan, 0, 3, wounded, None, None)
     assert hurt.ok is False and "not accepted normally" \

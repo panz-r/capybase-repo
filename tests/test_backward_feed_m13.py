@@ -204,12 +204,11 @@ def test_an_unstamped_counterexample_never_packages(tmp_path):
         raise AssertionError("an unstamped counterexample packaged")
 
 
-def test_admission_gates_the_explicit_replay(tmp_path):
+def test_admission_gates_a_trajectory(tmp_path):
     """RR48-08 (RF-942): the old body was the test's own if-statement
-    (it never called replay on the eliminated arm — RR46-69's named
-    self-enacted tautology; ExplicitReplayMode has zero production
-    constructors). Driven through the MODULE'S OWN composed entry
-    point now (admission_over_trajectory — S30-112's registered
+    (it never called the gate on the eliminated arm — RR46-69's named
+    self-enacted tautology). Driven through the MODULE'S OWN composed
+    entry point now (admission_over_trajectory — S30-112's registered
     composition), asserting the real law: a trajectory that MAINTAINS
     every constraint's entity admits; one that touches nothing
     eliminates — the maintains-map evidence class decides."""
@@ -479,39 +478,6 @@ def test_rr18_24_edge_evidence_joins_the_identity():
         a.counterexample_id                # stable identity
     assert mk(["a", "b"]).finalize().counterexample_id == \
         mk(["b", "a"]).finalize().counterexample_id
-
-
-def test_rr19_47_a_clearing_stage_is_a_loud_dead_end_not_restored(tmp_path):
-    """RR19-47 REJECTED (no producer + mask disease): the report's
-    stage-4-clears-the-realization behavior exists in NO injected stage
-    (ExplicitReplayMode has no production constructor — the only stage
-    set is this suite's hand-built one, which sets on success; the
-    driver 'owns no policy'). The blueprint's restore-guard would
-    silently paper over a misbehaving injected stage (restoring the
-    pre-clear realization), hiding the bug the dead end exists to name.
-    This pin freezes the loud path: a stage that clears a valid
-    realization yields a dead end with the note — the stage bug is
-    OBSERVABLE at the exact commit it corrupts."""
-    from capybase.explicit_replay import ExplicitReplayMode
-
-    def stages():
-        return {
-            "patch_map_transport": lambda ctx: None,
-            "replay_planner": lambda ctx: None,
-            "deterministic_portfolio": lambda ctx: ctx.update(
-                {"realization": "valid:from-portfolio"}),
-            # the misbehaving stage: clobbers a valid realization
-            "repair_or_model": lambda ctx: ctx.update(
-                {"realization": ""}),
-        }
-
-    mode = ExplicitReplayMode(stages(), lambda r, c: r.startswith("valid:"))
-    plan = type("P", (), {"commits": [type("C", (), {"sha": "s1"})]})()
-    out = mode.replay_segment(plan, 0, 0)
-    assert len(out) == 1
-    assert not out[0].locally_valid
-    assert out[0].realization == ""
-    assert "dead end" in (out[0].note or "")
 
 
 def test_rr22_39_symbol_text_evidence_is_scoped_to_its_own_file():

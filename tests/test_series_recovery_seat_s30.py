@@ -994,34 +994,28 @@ def test_the_generation_guards_poisoning_and_wraps_untrusted(
 
 def test_rr25_28_escalation_step_semantics_and_cas_fingerprints():
     """RR25-28 (probes verbatim: verify_prefix returned ok=True
-    for a branch whose ESCALATION step carried realization='' and
-    locally_valid=False — only branch.outcome was consulted, never
-    the step itself; empty-string todo fingerprints passed
-    ('' == ''); and adopt() accepted an empty head_fingerprint
-    against an empty ref with boolean positions 0..1). The
-    escalation step is CHECKED (the step wins over the outcome
-    label), empty fingerprints are MISSING fingerprints, the CAS
-    needs real fingerprints on both sides, and booleans refuse as
-    positions. The recovery seat's minimal steps (commit +
-    locally_valid, no realization attribute) still adopt — the
-    blank law bites when the field is present (the explicit-replay
-    vocabulary)."""
+    for a branch whose ESCALATION step was itself not accepted —
+    only branch.outcome was consulted, never the step itself;
+    empty-string todo fingerprints passed ('' == ''); and adopt()
+    accepted an empty head_fingerprint against an empty ref with
+    boolean positions 0..1). The escalation step is CHECKED (the
+    step wins over the outcome label), empty fingerprints are
+    MISSING fingerprints, the CAS needs real fingerprints on both
+    sides, and booleans refuse as positions. A step is its commit
+    and its own flag."""
     from types import SimpleNamespace
 
     import pytest
 
     from capybase.adoption import (
-        CAS_MISMATCH, PrefixIntegrity, SeriesAdoption, verify_prefix)
-    from capybase.explicit_replay import ReplayOutcome
+        CAS_MISMATCH, SeriesAdoption, verify_prefix)
     from capybase.speculative import BRANCH_PASSED
 
     plan = SimpleNamespace(commits=[SimpleNamespace(sha="aaa111"),
                                     SimpleNamespace(sha="bbb222")])
     bad = SimpleNamespace(
-        steps=[ReplayOutcome(commit="aaa111", realization="x",
-                             locally_valid=True),
-               ReplayOutcome(commit="bbb222", realization="",
-                             locally_valid=False)],
+        steps=[SimpleNamespace(commit="aaa111", locally_valid=True),
+               SimpleNamespace(commit="bbb222", locally_valid=False)],
         outcome=BRANCH_PASSED)
     r = verify_prefix(plan, 0, 1, bad)
     assert not r.ok and "escalation step" in r.mismatch
@@ -1032,35 +1026,20 @@ def test_rr25_28_escalation_step_semantics_and_cas_fingerprints():
         expected_semantics={"aaa111": "", "bbb222": ""})
     assert not r2.ok and "fail closed" in r2.mismatch
 
-    blank_step = SimpleNamespace(
-        steps=[ReplayOutcome(commit="aaa111", realization="x",
-                             locally_valid=True),
-               ReplayOutcome(commit="bbb222", realization="   ",
-                             locally_valid=True)],
-        outcome=BRANCH_PASSED)
-    assert not verify_prefix(plan, 0, 1, blank_step).ok
-
     with pytest.raises(ValueError, match="booleans"):
         verify_prefix(plan, False, True, bad)
 
-    # the honest shapes still pass: full ReplayOutcome and the
-    # recovery seat's minimal step
+    # the honest shape passes: every step accepted, both
+    # fingerprints real and equal
     good = SimpleNamespace(
-        steps=[ReplayOutcome(commit="aaa111", realization="x",
-                             locally_valid=True),
-               ReplayOutcome(commit="bbb222", realization="y",
-                             locally_valid=True)],
+        steps=[SimpleNamespace(commit="aaa111", locally_valid=True),
+               SimpleNamespace(commit="bbb222", locally_valid=True)],
         outcome=BRANCH_PASSED)
     assert verify_prefix(plan, 0, 1, good,
                          todo_semantics={"aaa111": "f1",
                                          "bbb222": "f2"},
                          expected_semantics={"aaa111": "f1",
                                              "bbb222": "f2"}).ok
-    minimal = SimpleNamespace(
-        steps=[SimpleNamespace(commit="aaa111", locally_valid=True),
-               SimpleNamespace(commit="bbb222", locally_valid=True)],
-        outcome=BRANCH_PASSED)
-    assert verify_prefix(plan, 0, 1, minimal).ok
 
     # CAS: empty fingerprints on either side refuse
     snap = SimpleNamespace(head_fingerprint="")

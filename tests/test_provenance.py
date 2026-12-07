@@ -115,7 +115,7 @@ def test_provenance_values_match_spec():
         "micro_patch_repair",
         "llm_whole_file_region",
         "manual",
-        # RR20-23: the two mechanical ids dryrun/explicit_replay emit —
+        # RR20-23: the two mechanical ids the dry-run emits —
         # registered so is_valid passes and the metrics table carries
         # transport rescues.
         "patch_map_transport",
@@ -380,7 +380,7 @@ def test_rr16_39_the_three_provenance_surfaces_cannot_drift():
 def test_rr20_23_transport_and_planner_ids_registered():
     """RR20-23 (fails pre-fix: is_valid False, raw-string label, absent
     from PROVENANCE_VALUES — the dry-run's mechanism breakdown table
-    skipped every transport rescue): dryrun and explicit_replay emit
+    skipped every transport rescue): the dry-run emits
     patch_map_transport / replay_planner as mechanism provenance; the
     registry now carries all three artifacts for both."""
     from capybase.provenance import (

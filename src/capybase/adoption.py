@@ -106,19 +106,9 @@ def verify_prefix(plan, origin_position: int,
                            f"{sha[:8]} (missing fingerprints are "
                            f"mismatches — fail closed)")
     def _accepted(o) -> bool:
-        # RR25-28: acceptance means a locally_valid outcome with a
-        # non-blank realization — the prefix loop's bare
-        # locally_valid let a blank ride, and the escalation step
-        # was never checked AT ALL (only branch.outcome was). The
-        # realization channel belongs to the explicit-replay
-        # outcome vocabulary; the recovery seat's minimal steps
-        # (commit + locally_valid) assert acceptance by the flag
-        # alone — the blank law bites when the field is present
-        realization = getattr(o, "realization", None)
-        if realization is not None and not (
-                isinstance(realization, str)
-                and realization.strip()):
-            return False
+        # RR25-28: the escalation step is checked like every other,
+        # not only branch.outcome — a step is its commit and its own
+        # flag, and acceptance is the flag
         return bool(o.locally_valid)
 
     if not all(_accepted(o) for o in branch.steps[:-1]):
