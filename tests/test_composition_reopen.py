@@ -795,6 +795,37 @@ def test_a_splice_that_raises_declines_its_unit_not_the_rung(tmp_path, monkeypat
         ("model", "splice", "ValueError: span no longer holds its marker")]
 
 
+def test_a_mirror_splice_that_raises_declines_the_mirror_not_the_rung(
+        tmp_path, monkeypatch):
+    """The mirror costs no model call, and its splice was bare: one that
+    raised — a span the mirrored lines cannot be placed in — reached the
+    run loop's belt, and the step's asks ended with the unit never posed.
+    The mirror's splice is the mirror's own to fail: it declines by name
+    and the model's ask follows it."""
+    import capybase.composition_reopen as mod
+    from capybase.composition_reopen import try_reopen_composed
+    woven = MERGED + "    pass\n"
+    orch = _FakeOrch(tmp_path, verify=[True], gate=[True],
+                     on_disk=_spliced(UNION),
+                     engine=_engine({"resolved_text": woven}))
+    ou = _accepted(_unit(base=""), UNION, "combination_search")
+    real = mod.splice_all_resolutions
+    spliced = []
+
+    def _once_bad(original, spans):
+        spliced.append(spans)
+        if len(spliced) == 1:            # the mirror's; the model's follows
+            raise ValueError("span no longer holds its marker")
+        return real(original, spans)
+    monkeypatch.setattr(mod, "splice_all_resolutions", _once_bad)
+    assert try_reopen_composed(orch, _result(ou)) is True
+    assert len(spliced) == 2
+    assert ou.accepted.resolved_text == woven
+    assert (tmp_path / PATH).read_text() == _spliced(woven)
+    assert _declines(orch) == [
+        ("mirror", "splice", "ValueError: span no longer holds its marker")]
+
+
 def test_a_write_that_fails_half_way_puts_the_file_back(tmp_path, monkeypatch):
     """The gauntlet builds from disk, so a candidate is written for it. A
     write that failed half-way raised before the gauntlet's own try: the

@@ -701,8 +701,15 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
             continue
         left["mirrored"] -= 1
         text, order = mirror
-        spans = file_spans(accepted, {unit.unit_id: text})
-        buffer = splice_all_resolutions(original, spans)
+        # The mirror's splice is the mirror's own to fail, as the model's
+        # is below: one that raised ended every ask of the step.
+        try:
+            spans = file_spans(accepted, {unit.unit_id: text})
+            buffer = splice_all_resolutions(original, spans)
+        except Exception as exc:  # noqa: BLE001 — the model's ask follows
+            _decline("mirror", "splice",
+                     f"{type(exc).__name__}: {exc}"[:120], unit)
+            continue
         val = _verify(spans, buffer)
         if not val.passed:
             _decline("mirror", "verify", str(
