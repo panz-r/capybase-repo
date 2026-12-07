@@ -472,8 +472,6 @@ _B_IMPORT_RE = re.compile(
 # Decorator line (Python). Attribution to the following decl is done in the scan
 # by remembering the leading decorator indent.
 _B_DECORATOR_RE = re.compile(r"^\s*@")
-# Conflict markers.
-_B_CONFLICT_MARKERS = ("<", "=", ">")
 
 
 def _is_conflict_marker_line(line: str) -> bool:
