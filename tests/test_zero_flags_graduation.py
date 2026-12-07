@@ -40,6 +40,40 @@ def test_llm_critic_stays_a_knob():
     assert Config().features.llm_critic is True
 
 
+#: Gate reads of a purged field that still stand. The union bar's read a
+#: default of False: the bar has been off in every live run since the
+#: purge, and its arms are alive only in the tests that set the field.
+#: Whether the bar goes, or is turned on, is the owner's word; until then
+#: its reads are counted here and nowhere else may one stand.
+STANDING_GATE_READS = {"takeover_union_bar": 3}
+
+
+def test_no_gate_reads_a_purged_field():
+    """The purge's contract: a graduated feature has no gate read. Two
+    seats still read a field their section never defined through getattr
+    with a default of True — one purged, one that never existed — and so
+    read True forever, describing an off state no config could reach; an
+    operator who set the key was told it is unknown while the arm fired
+    anyway. The census reads every module of the package for a purged
+    field named in a getattr."""
+    import ast
+    from pathlib import Path
+
+    import capybase
+    names = set(PURGED) | {"enable_generated_file_side"}
+    reads: dict[str, int] = {}
+    for path in sorted(Path(capybase.__file__).parent.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "getattr" and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value in names):
+                reads[node.args[1].value] = reads.get(node.args[1].value, 0) + 1
+    assert reads == STANDING_GATE_READS
+
+
 def test_no_kill_switch_mappings_remain():
     """The env kill-switch shape is gone with the flags: the harness
     maps no CAPYBASE_* switch onto a graduated field."""

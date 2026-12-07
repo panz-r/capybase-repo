@@ -73,9 +73,10 @@ def classify(unit: "object", config: "object | None" = None) -> ConflictClassifi
     Pure: reads already-cached extraction signals (``conflict_features``,
     ``merge_direction``, ``severity``) off the unit's ``structural_metadata``,
     recomputing only the cheap same-identifier-overlap signal from signatures if
-    needed. ``config`` is load-bearing: the deterministic-mergeability probe gates
-    unconditionally (graduated — the zero-flags purge; the LLM-path test
-    posture depends on it); the THRESHOLDS remain module constants.
+    needed. The deterministic-mergeability probe always runs: its switch
+    graduated in the zero-flags purge, and ``config`` is taken for the
+    caller's signature and read no more. The THRESHOLDS remain module
+    constants.
 
     Returns a :class:`ConflictClassification` with the legacy ``difficulty``
     label (backward-compatible), the richer ``band``, and the ``reasons`` list.
@@ -91,20 +92,7 @@ def classify(unit: "object", config: "object | None" = None) -> ConflictClassifi
     severity = str(feats.get("severity") or "medium")
     merge_kind = str(feats.get("merge_kind") or "both_modify")
     modify_delete = bool(feats.get("modify_delete"))
-    det_mergeable = False
-    # Only probe deterministic-mergeability when the structural resolver is
-    # enabled. When the resolver is disabled (e.g. tests exercising the LLM
-    # path), the probe would still fire (via resolve_structurally) and classify
-    # the unit as trivial, routing it to the cheap path and starving the
-    # samples_complex allocation the test expects.
-    _resolver_on = True
-    if config is not None:
-        _feat_cfg = getattr(config, "features", None)
-        if _feat_cfg is not None:
-            _val = getattr(_feat_cfg, "structural_resolution", True)
-            _resolver_on = bool(getattr(_val, "real", _val))
-    if _resolver_on:
-        det_mergeable = _deterministically_mergeable(unit)
+    det_mergeable = _deterministically_mergeable(unit)
     # Operation-signature counts (ConGra §3.3): per-entity change-type counts
     # over the BASE→REPLAYED diff. A pure-rename signature is the refactoring-
     # aware rule's domain (a likely deterministic resolve); heavy multi-entity

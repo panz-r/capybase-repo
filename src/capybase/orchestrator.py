@@ -23860,9 +23860,8 @@ attach_brief_advisory(prompt, _brief, _window)
         # Only on a FRESH resolve (not CEGIS retries, where the model must see the
         # counterexample). Any resolution still runs the full validation pipeline;
         # on failure it falls through to the model, so this can only cut LLM load,
-        # never produce a worse merge. Gated by [features] structural_resolution.
-        if self._phase_gate("generated_file_side", failures) and getattr(self.config.future,
-                                        "enable_generated_file_side", True):
+        # never produce a worse merge. Always on (no flag).
+        if self._phase_gate("generated_file_side", failures):
             # S28-104: build-generated files (arginfo-class codegen output)
             # resolve by churn-winner side-take — BEFORE structural: the
             # file-class signal outranks any structural interpretation of
