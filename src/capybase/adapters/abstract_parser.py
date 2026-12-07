@@ -34,6 +34,9 @@ to fall back to LSP. Conflict-marker lines (``<<<<<<<`` / ``=======`` /
 from __future__ import annotations
 
 from capybase.adapters.string_lexer import (
+    _CPP_RAW_STRING_RE,
+    _RAW_STRING_RE,
+    blank_raw_strings,
     blank_strings_and_comments,
     match_string_prefix,
     match_cpp_raw_prefix,
@@ -221,40 +224,6 @@ _STRING_LIT_RE = re.compile(
 # crossing requires a backslash first, so the comment-apostrophe bug
 # cannot return through it. RESIDUAL (registered): two apostrophes on
 # ONE line still pair (Rust `'a, 'b`) — bounded to that line.
-# Rust raw strings: r"...", r#"..."#, r##"..."##, br#"..."#, rb#"..."#.
-# C++ raw strings: R"(...)", R"x(...)x", R"DELIM(...)DELIM" with optional
-# prefixes LR/u8R/uR/UR. The Rust closer is ``"`` + exactly N ``#`` matching the
-# opener; the C++ closer is ``)DELIM"`` matching the opener's delimiter. Both
-# handle embedded quotes (content stops only at the matching closer). Without
-# this, raw strings with embedded quotes split the _STRING_LIT_RE match,
-# exposing their content to comment/identifier extraction (false renames,
-# phantom symbols). The C++ uppercase ``R`` forms must be recognized too, or a
-# C++ rename touching a raw-string value fails to pair in the fingerprint layer
-# (parser-level brace tracking already handles them via match_cpp_raw_prefix).
-# Two patterns (can't be one alternation: the Rust closer backreferences the
-# ``#``-run capture, the C++ closer backreferences the delimiter capture, and a
-# backreference can't be conditional). Apply C++ first (longer prefixes), then
-# Rust.
-_CPP_RAW_STRING_RE = re.compile(
-    # DELIM is any run of non-paren/quote/backslash chars (incl. empty). The
-    # closer is )<DELIM>" (paren, delimiter, quote) — NOT ")<DELIM>".
-    r'(?<![A-Za-z0-9_])(?:u8R|uR|UR|LR|R)"([^()\\]*)\(.*?\)\1"',
-    re.DOTALL,
-)
-_RAW_STRING_RE = re.compile(
-    r'(?<![A-Za-z0-9_])(?:br|rb|r)(#*)"((?:(?!"\1).)*?)"\1',
-    re.DOTALL,  # raw strings can span multiple lines; '.' must match '\n'
-)
-
-
-def _blank_raw_strings(text: str) -> str:
-    """Blank Rust and C++ raw strings (length-preserving). C++ first (its longer
-    prefixes like ``u8R`` would otherwise be partially consumed by the Rust
-    branch's ``r`` alternative), then Rust."""
-    text = _CPP_RAW_STRING_RE.sub(lambda m: "_" * len(m.group(0)), text)
-    return _RAW_STRING_RE.sub(lambda m: "_" * len(m.group(0)), text)
-
-
 def _blank_all_strings(text: str) -> str:
     """Blank ALL string-literal contents (raw + regular), length-preserving.
 
@@ -263,7 +232,7 @@ def _blank_all_strings(text: str) -> str:
     fingerprint/normalization layer so raw-string content doesn't leak into
     fingerprints or comment detection.
     """
-    text = _blank_raw_strings(text)
+    text = blank_raw_strings(text)
     return _STRING_LIT_RE.sub(lambda m: "_" * len(m.group(0)), text)
 
 

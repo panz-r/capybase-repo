@@ -2030,16 +2030,15 @@ def _blank_text_strings(text: str) -> str:
     (``_blank_comments``) delegates to the canonical lexer, because every call
     site pre-blanks strings so the divergence never arises there.
     """
-    from capybase.adapters.abstract_parser import (
-        _STRING_LIT_RE, _blank_raw_strings,
-    )
+    from capybase.adapters.abstract_parser import _STRING_LIT_RE
+    from capybase.adapters.string_lexer import blank_raw_strings
 
     # (1) Pre-blank Rust AND C++ raw strings: r#"..."#, r##"..."##, etc., plus
     # C++ R"DELIM(...)DELIM" (and LR/u8R/uR/UR prefixes). A dedicated regex with
     # a backreference captures the hash count / delimiter. C++ raw strings use
     # uppercase R; without this, a C++ rename touching a raw-string value leaks
     # content into fingerprints here too.
-    text = _blank_raw_strings(text)
+    text = blank_raw_strings(text)
 
     # (3) Blank all strings (length-preserving). Handle f-string prefixes.
     def _blank_match(m: re.Match) -> str:

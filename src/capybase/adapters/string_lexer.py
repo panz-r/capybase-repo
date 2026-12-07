@@ -40,6 +40,7 @@ sites depend on this alignment.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from capybase.adapters.language import _DERIVED as _LANG_DERIVED
@@ -749,6 +750,32 @@ def blank_comments(text: str, lang: str | None = None) -> str:
     )
 
 
+# Rust raw strings: r"...", r#"..."#, r##"..."##, br#"..."#, rb#"..."#.
+# C++ raw strings: R"(...)", R"x(...)x", R"DELIM(...)DELIM" with optional
+# prefixes LR/u8R/uR/UR. The Rust closer is ``"`` + exactly N ``#`` matching the
+# opener; the C++ closer is ``)DELIM"`` matching the opener's delimiter. Both
+# handle embedded quotes (content stops only at the matching closer). Without
+# this, raw strings with embedded quotes split the regular-string match,
+# exposing their content to comment/identifier extraction (false renames,
+# phantom symbols). The C++ uppercase ``R`` forms must be recognized too, or a
+# C++ rename touching a raw-string value fails to pair in the fingerprint layer
+# (parser-level brace tracking already handles them via match_cpp_raw_prefix).
+# Two patterns (can't be one alternation: the Rust closer backreferences the
+# ``#``-run capture, the C++ closer backreferences the delimiter capture, and a
+# backreference can't be conditional). Apply C++ first (longer prefixes), then
+# Rust.
+_CPP_RAW_STRING_RE = re.compile(
+    # DELIM is any run of non-paren/quote/backslash chars (incl. empty). The
+    # closer is )<DELIM>" (paren, delimiter, quote) — NOT ")<DELIM>".
+    r'(?<![A-Za-z0-9_])(?:u8R|uR|UR|LR|R)"([^()\\]*)\(.*?\)\1"',
+    re.DOTALL,
+)
+_RAW_STRING_RE = re.compile(
+    r'(?<![A-Za-z0-9_])(?:br|rb|r)(#*)"((?:(?!"\1).)*?)"\1',
+    re.DOTALL,  # raw strings can span multiple lines; '.' must match '\n'
+)
+
+
 def blank_raw_strings(text: str) -> str:
     """Blank Rust and C++ raw strings only (regular strings and comments
     preserved). Used by sites that run a SEPARATE regular-string blanking pass
@@ -757,23 +784,15 @@ def blank_raw_strings(text: str) -> str:
 
     Language-agnostic (raw strings are Rust/C++-specific; in other languages
     this is a no-op pass that the regular-string pass handles correctly).
-    """
+    C++ first (its longer prefixes like ``u8R`` would otherwise be partially
+    consumed by the Rust pattern's ``r`` alternative), then Rust. The two
+    patterns are this module's: the fingerprint layer and the consensus
+    module read them here."""
     # Raw-only blanking: the unified scanner doesn't separate raw from regular
     # strings, so for the two-pass case we use the dedicated raw-string regexes
     # (Rust r#"..."# and C++ R"DELIM(...)DELIM") directly.
-    import re
-    # C++ raw: R"DELIM(...)DELIM" (DELIM any run of non-paren/quote/backslash).
-    cpp = re.compile(
-        r'(?<![A-Za-z0-9_])(?:u8R|uR|UR|LR|R)"([^()\\]*)\(.*?\)\1"',
-        re.DOTALL,
-    )
-    text = cpp.sub(lambda m: "_" * len(m.group(0)), text)
-    # Rust raw: r#"..."#, r"..." (lowercase prefix, #* delimiter).
-    rust = re.compile(
-        r'(?<![A-Za-z0-9_])(?:br|rb|r)(#*)"((?:(?!"\1).)*?)"\1',
-        re.DOTALL,
-    )
-    return rust.sub(lambda m: "_" * len(m.group(0)), text)
+    text = _CPP_RAW_STRING_RE.sub(lambda m: "_" * len(m.group(0)), text)
+    return _RAW_STRING_RE.sub(lambda m: "_" * len(m.group(0)), text)
 
 
 def mask_deferable_comments(

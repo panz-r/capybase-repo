@@ -351,6 +351,23 @@ def test_blank_raw_strings_isolates_raw():
     assert "regular" in out
 
 
+def test_the_raw_string_patterns_are_written_once():
+    """The lexer's public raw-string blanking and the fingerprint layer's
+    private one were byte-identical twins — two patterns each — and the
+    public one had no caller in the package while the private one ran,
+    imported across two module boundaries. One pair of patterns now, in
+    the lexer; the fingerprint layer and the consensus module import it."""
+    from pathlib import Path
+
+    import capybase
+    sources = {path.name: path.read_text(encoding="utf-8")
+               for path in Path(capybase.__file__).parent.rglob("*.py")}
+    for needle in ('u8R|uR|UR|LR|R)"', '(?:br|rb|r)(#*)"'):
+        written = [name for name, src in sources.items() if needle in src]
+        assert written == ["string_lexer.py"], needle
+    assert not any("def _blank_raw_strings" in src for src in sources.values())
+
+
 # ---------------------------------------------------------------------------
 # Edge cases / robustness
 # ---------------------------------------------------------------------------

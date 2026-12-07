@@ -45,8 +45,8 @@ _TOKEN_RE = re.compile(
     # NEXT `"`, so an ODD inner-quote count left the closing
     # delimiter's quote opening a phantom string that swallowed every
     # declaration after it; the delimiter's named backreference closes
-    # at the true end (abstract_parser._blank_raw_strings' prefix
-    # set, the last C++-aware tier without the form)
+    # at the true end (the lexer's raw-string pattern's prefix set,
+    # the last C++-aware tier without the form)
     r"|(?:u8|[uUL])?R\"(?P<rdelim>[^ ()\\\n]*)\([\s\S]*?\)(?P=rdelim)\")"
     r"|(?P<pp_line>\#[^\n]*)"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_]*)"
