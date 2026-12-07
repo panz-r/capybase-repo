@@ -225,12 +225,15 @@ def _check_collisions(
     span (k, k-1) immediately BEFORE a region (a, b) (k == a) or
     immediately AFTER it (k == b+1) touches the block without
     entering it; only a < k <= b collides (partial.py's own law —
-    the point form is plo < point < phi, with point = k - 1)."""
+    the point form is plo < point < phi, with point = k - 1). The
+    bounds are the clamped helper's: a span hand-built at 0 reads at the
+    file's first boundary here as everywhere else."""
     regions: list[tuple[str, int, int]] = []
     points: list[tuple[str, int]] = []
     for path, span in applies:
+        lo, hi = span_bounds(span.start, span.end)
         if span.is_empty:
-            point = span.start - 1
+            point = lo
             for ppath, plo, phi in regions:
                 if ppath == path and plo < point < phi:
                     return Eligibility(
@@ -243,7 +246,6 @@ def _check_collisions(
                         EligibilityReason.TARGET_SPANS_OVERLAP)
             points.append((path, point))
         else:
-            lo, hi = span.start - 1, span.end
             for ppath, plo, phi in regions:
                 if ppath == path and lo < phi and plo < hi:
                     return Eligibility(

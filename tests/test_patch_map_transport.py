@@ -319,6 +319,31 @@ def test_rr_n33_boundary_insertions_permitted():
     assert e is not None and e.reason.value == "target_spans_overlap"
 
 
+def test_the_collision_check_reads_its_bounds_through_the_clamped_helper():
+    """span_bounds' law is that every seat which reads a change's target
+    region reads it through the helper. The collision check sat between
+    the two seats that law was written for and wrote the arithmetic by
+    hand; it slices no file, so the clamp never mattered there, and the
+    law's claim was false. It reads through the helper now, and a span
+    hand-built at 0 is clamped there too."""
+    import inspect
+
+    from capybase.patch_map import transport
+    from capybase.patch_map.transport import _check_collisions
+    from capybase.patch_map.types import Span
+
+    src = inspect.getsource(transport)
+    assert "span.start - 1" not in src
+    # read once, above the branch: the point is the region's lower bound
+    assert src.count("span_bounds(span.start, span.end)") == 1
+    # a hand-built start-0 point: at the file's first boundary, where a
+    # duplicate collides and the region's own edge does not
+    assert _check_collisions([("f.py", Span(0, -1)),
+                              ("f.py", Span(0, -1))]) is not None
+    assert _check_collisions([("f.py", Span(0, -1)),
+                              ("f.py", Span(1, 4))]) is None
+
+
 def test_rr_n33_pre_block_insertion_orders_before_replacement():
     """RR-N-33's coupled legs in one materialize run: a replacement
     (3,5) plus a pre-block insertion (3,2) — pre-fix the collision
