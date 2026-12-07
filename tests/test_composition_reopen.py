@@ -830,6 +830,44 @@ def test_a_write_that_fails_half_way_puts_the_file_back(tmp_path, monkeypatch):
     assert _declines(orch)[0] == ("mirror", "verify", "OSError: no space left on device")
 
 
+def test_a_landing_write_that_fails_half_way_puts_the_file_back(
+        tmp_path, monkeypatch):
+    """The mirror passed the gauntlet, and the landing wrote it over the
+    file before its own try: a write that failed half-way raised from
+    there with the truncated file standing and no restore run. The write
+    is inside the landing's try now: the rung declines by name, the
+    pre-rung bytes are back with the verdict on them, and the unit keeps
+    the resolution it had."""
+    from capybase.composition_reopen import REOPENED, try_reopen_composed
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+    before = _spliced(UNION)
+    woven = MERGED + "    pass\n"
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False],
+                     on_disk=before, engine=_engine({"resolved_text": woven}))
+    gate_said(orch, "test failed: a_value")
+    entry = gate_stash(orch)
+    real = Path.write_bytes
+    writes = []
+
+    def _half(self, data):
+        writes.append(len(data))
+        if len(writes) == 3:             # the mirror's landing: its gauntlet
+            real(self, data[:len(data) // 2])   # and restore came first
+            raise OSError("no space left on device")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", _half)
+    ou = _accepted(_unit(base=""), UNION, "combination_search")
+    assert try_reopen_composed(orch, _result(ou)) is False
+    assert (tmp_path / PATH).read_text() == before
+    assert ou.accepted.resolved_text == UNION
+    assert orch._micro_patched_paths == []
+    assert gate_stash(orch) == entry
+    assert _declines(orch) == [
+        (None, "error", "OSError: no space left on device")]
+    assert _events(orch, REOPENED) == []
+
+
 def test_a_unit_declined_before_its_call_spends_none_of_the_steps_asks(tmp_path):
     """The cap counts the calls: a unit whose prompt could not be built
     never reached the model, and its place goes to another."""

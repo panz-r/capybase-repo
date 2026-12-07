@@ -419,6 +419,44 @@ def test_a_write_that_fails_half_way_puts_the_file_back(tmp_path, monkeypatch):
     assert gate_stash(orch) == entry
 
 
+def test_a_landing_write_that_fails_half_way_puts_the_file_back(
+        tmp_path, monkeypatch):
+    """The flip passed the gauntlet, and the landing wrote the flip over
+    the file before its own try: a write that failed half-way raised from
+    there with the truncated file standing and no restore run. The write
+    is inside the landing's try now: the rung declines by name, the
+    pre-rung bytes are back with the verdict on them, and the take
+    stands."""
+    from capybase.test_execution import gate_stash
+    from tests.gate_verdict import gate_said
+    u = _unit()
+    before = _spliced(CUR)
+    orch = _FakeOrch(tmp_path, verify=[True, True], gate=[False, False])
+    gate_said(orch, "test failed: a_value")
+    entry = gate_stash(orch)
+    real = Path.write_bytes
+    writes = []
+
+    def _half(self, data):
+        writes.append(len(data))
+        if len(writes) == 3:             # the flip's landing: its gauntlet
+            real(self, data[:len(data) // 2])   # and restore came first
+            raise OSError("no space left on device")
+        return real(self, data)
+    monkeypatch.setattr(Path, "write_bytes", _half)
+    take = _take(u, CUR, "current")
+    res = _result(take)
+    assert try_reopen_side_taken(orch, res) is False
+    assert (tmp_path / PATH).read_text() == before
+    assert res.outcomes[0].accepted is take.accepted
+    assert orch._micro_patched_paths == []
+    assert gate_stash(orch) == entry
+    reasons = [(e["candidate"], e["stage"], e["reason"])
+               for e in _events(orch, DECLINED)]
+    assert reasons == [(None, "error", "OSError: no space left on device")]
+    assert _events(orch, REOPENED) == []
+
+
 def test_an_unreadable_file_declines_the_rung_before_any_candidate(tmp_path):
     """Only an absent file is a case the rung can restore from. Any other
     read error declines it at once: a candidate would go through the

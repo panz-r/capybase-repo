@@ -854,16 +854,15 @@ def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
     ``seat`` names the candidate being landed — the model's ask (the
     default) or the mirror — with the provenance and the words its record
     carries. ``_restore`` puts the file's pre-rung bytes and the gate's
-    verdict on them back. A landing step or the gate itself can raise after
-    the file was written and the outcome re-pointed; nothing then judged the
-    candidate, so all three go back before the error surfaces, and the
-    rung's belt journals it as a decline. On a failed gate the caller
-    restores: the previous resolution stands again on the tree the seam
-    judged."""
+    verdict on them back. The write, a landing step or the gate itself
+    can raise; nothing then judged the candidate, so the file, the
+    outcome and the patched list all go back before the error surfaces,
+    and the rung's belt journals it as a decline. On a failed gate the
+    caller restores: the previous resolution stands again on the tree the
+    seam judged."""
     seat = seat or _MODEL_SEAT
     validated = getattr(val, "resolved_text", None)
     write_buf = validated if isinstance(validated, str) and validated else buffer
-    target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
     prev_acc, prev_sup = ou.accepted, getattr(ou, "superseded", False)
     prev_patched = list(getattr(orch, "_micro_patched_paths", None) or [])
 
@@ -872,6 +871,7 @@ def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
         orch._micro_patched_paths = prev_patched
 
     try:
+        target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
         ou.superseded = False
         ou.accepted = merge.model_copy(update={
             "candidate_id": f"{unit.unit_id}:{MECHANISM}.{seat['candidate']}",

@@ -688,17 +688,16 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
     and let the same gate judge. On a failed gate the take stands again.
 
     ``_restore`` puts the file's pre-rung bytes and the gate's verdict on
-    them back. A landing step or the gate itself can raise after the file
-    was written and the outcomes re-pointed; nothing then judged the
-    candidate, so all three go back before the error surfaces, and the
-    rung's belt journals it as a decline. On a failed gate the caller
+    them back. The write, a landing step or the gate itself can raise;
+    nothing then judged the candidate, so the file, the outcomes and the
+    patched list all go back before the error surfaces, and the rung's
+    belt journals it as a decline. On a failed gate the caller
     restores: the take stands again on the tree the seam judged."""
     # R1: when verify_file repaired the candidate (e.g. brace coherence
     # repair), the buffer that actually compiled is val.resolved_text —
     # write that validated text, not the unrepaired splice.
     validated = getattr(val, "resolved_text", None)
     write_buf = validated if isinstance(validated, str) and validated else buffer
-    target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
     saved = []
     saved_siblings = []
     saved_takeover_sup = (
@@ -720,6 +719,7 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
         orch._micro_patched_paths = prev_patched
 
     try:
+        target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
         if takeover_ou is not None:
             takeover_ou.superseded = True
             here_ids = {id(ou) for ou, _u, _c, _s in here}
