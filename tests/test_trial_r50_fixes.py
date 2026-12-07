@@ -67,21 +67,26 @@ def test_r50_ic2_the_reason_agrees_with_the_evidence():
     itself."""
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator)
-    i = src.index("UNATTRIBUTED")
-    block = src[i - 1200:i + 400]
+    # The window runs from the escalation to the unattributed reason's own
+    # first literal. It was counted off the word UNATTRIBUTED, which a
+    # comment above the reason also carries: reworded one line longer, the
+    # comment carried the reason out of the window and the pin failed on a
+    # tree whose behavior had not changed.
+    unattributed = '"pre-continue build failed with UNATTRIBUTED "'
+    reason = src.index(unattributed)
+    head = src.rindex("result.escalated = True", 0, reason)
+    block = src[head:reason + 200]
     # the three arms, in order
-    assert '"pre-continue tests failed"' in block          # required
+    required = block.index('"pre-continue tests failed"')  # required
     # the arm keys on the indictment as the seam captured it
-    assert "_seam_entry_indicted" in block                  # the arm key
+    indicted = block.index("_seam_entry_indicted", required)  # the arm key
     assert "attributed to a merged file" in block           # attributed
     assert "UNATTRIBUTED" in block                          # the new class
     # the phrase spans the split literal ("repair " + "ladder declined)")
     assert "ladder declined" in block
     # the UNATTRIBUTED arm is the ELSE — reached when the indictment
     # flag is False, i.e. the causal-delta arm did not arm it either
-    j = block.index("else:")
-    k = block.index("UNATTRIBUTED")
-    assert j < k
+    assert block.index("else:", indicted) < block.index(unattributed)
 
 
 def test_r50_ic2_the_r50_row_evidence_stands():
