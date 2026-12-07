@@ -413,3 +413,39 @@ def test_ascii_garbage_message_still_declines_with_no_name():
         journal=lambda name, payload: declines.append(payload))
     assert out is None
     assert declines and declines[0]["reason"] == "no_name_in_diagnostic"
+
+
+def test_a_redefinition_of_an_operator_engages_dup_eradication():
+    """The diagnostic names an operator (redefinition of 'Vec
+    operator+(...)'). The region scan and the survivor check each built
+    a word-boundary pattern for that name, which no operator-tailed
+    symbol satisfies: the regions came up empty, and had they not, the
+    survivor would have read as absent. The plan's symbol boundary
+    finds the definition."""
+    buf = (
+        "struct Vec {\n"
+        "    int x;\n"
+        "};\n"
+        "Vec operator+(const Vec& a, const Vec& b) { return Vec{a.x + b.x}; }\n"
+        "int pad() { return 1; }\n"
+        "Vec operator+(const Vec& a, const Vec& b) { return Vec{a.x + b.x}; }\n")
+    declines: list[dict] = []
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="src/vec.cpp",
+        language="cpp", conflict_type="UU", unit_id="d4",
+        unit_kind="whole_file",
+        base=ConflictSide(label="BASE", text=buf),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=buf),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=buf),
+        original_worktree_text=buf, marker_span=None)
+    accepted = [(unit, _cand(buf, cid="d4:llm"))]
+    out = _try_duplicate_eradication_repair(
+        [SimpleNamespace(message=(
+            "src/vec.cpp:90:21: error: redefinition of "
+            "'Vec operator+(const Vec&, const Vec&)'"))],
+        buf, accepted, 0,
+        journal=lambda name, payload: declines.append(payload))
+    assert out is not None, f"rung declined: {declines}"
+    repaired = out[0][1].resolved_text
+    assert repaired.count("Vec operator+(const Vec& a, const Vec& b)") == 1
+    assert "struct Vec {" in repaired and "int pad() { return 1; }" in repaired

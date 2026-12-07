@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit
+from capybase.replay_plan import symbol_pattern
 
 
 def _failure_messages(failures) -> str:
@@ -1201,7 +1202,10 @@ def _dup_eradication_regions(lines: list[str], name: str) -> list[tuple[int, int
     import re as _re_dr
     from capybase.verification import _mask_strings_and_comments
 
-    word = _re_dr.compile(rf"\b{_re_dr.escape(name)}\b")
+    # The plan's symbol boundary: a name that ends in an operator
+    # (operator+) satisfies no trailing word boundary, and its regions
+    # were never found.
+    word = symbol_pattern(name)
     regions: list[tuple[int, int]] = []
     n = len(lines)
     # the header scan and the brace walk read the MASKED grid (strings
@@ -1616,8 +1620,11 @@ def _try_duplicate_eradication_repair(
     else:
         if not _braces_balanced(repaired, unit.language):
             return _decl("braces_unbalanced")
-        # The surviving definition must still be present exactly once.
-        if sum(1 for ln in new_lines if _re_dup.search(rf"\b{_re_dup.escape(name)}\b", ln.split("//")[0])) < 1:
+        # The surviving definition must still be present: by the same
+        # symbol boundary the regions were found with.
+        survivor = symbol_pattern(name)
+        if sum(1 for ln in new_lines
+               if survivor.search(ln.split("//")[0])) < 1:
             return _decl("survivor_absent")
     wf_unit = unit.model_copy(update={"marker_span": None, "unit_kind": "whole_file"})
     wf_cand = _CR(

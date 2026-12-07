@@ -182,6 +182,20 @@ def test_eradication_regions_read_the_masked_grid():
     assert _dup_eradication_regions(lines, "f") == [(0, 3), (4, 7)]
 
 
+def test_eradication_regions_find_a_name_that_ends_in_an_operator():
+    """The region scan's name pattern was a word-boundary one, and no
+    symbol that ends in an operator satisfies a trailing boundary: the
+    regions of operator+ came up empty, and the rung declined on an
+    error class it exists to fix. The plan's symbol boundary finds them,
+    and is not taken in by the longer operators sharing the prefix."""
+    from capybase.deterministic_rungs import _dup_eradication_regions
+    add = "V operator+(const V& a, const V& b) { return V{a.x + b.x}; }\n"
+    lines = ("struct V { int x; };\n" + add + "int pad() { return 1; }\n"
+             + add).split("\n")
+    assert _dup_eradication_regions(lines, "operator+") == [(1, 1), (3, 3)]
+    assert _dup_eradication_regions(lines, "operator+=") == []
+
+
 def test_gcc_fixit_rung_asks_the_shared_cpp_question(monkeypatch):
     """The gcc fix-it rung still picked gcc/c11 for a C++ .h header from
     bare is_cpp — the RR40-10 seat the round's sweep missed."""
