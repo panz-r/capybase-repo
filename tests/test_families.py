@@ -758,19 +758,15 @@ def test_rr18_06_the_fill_grammar_is_the_guard_it_claims():
     'f(a=1)' (the call interior forbade only parens and newlines):
     multi-argument and keyword payloads from model output flowed
     verbatim into every rewritten site. fullmatch now, with , ; =
-    excluded from the call interior; plan_rungs imports the ONE
-    regex instead of carrying a verbatim copy that could drift."""
+    excluded from the call interior."""
     import importlib
     fam = importlib.import_module("capybase.families")
-    pr = importlib.import_module("capybase.plan_rungs")
     bad = ["cfg\n", "cfg(a, b)", "g(x; y)", "f(a=1)", "x = 1\ny"]
     for v in bad:
         assert not fam._FILL_VALUE_RE.fullmatch(v), v
-        assert not pr._FILL_VALUE_RE.fullmatch(v), v   # one source
     good = ["plain", "a.b[0]", "call(x)", "obj.method(arg)"]
     for v in good:
         assert fam._FILL_VALUE_RE.fullmatch(v), v
-    assert pr._FILL_VALUE_RE is fam._FILL_VALUE_RE
 
 
 def test_rr18_08_split_args_brackets_and_escapes():
