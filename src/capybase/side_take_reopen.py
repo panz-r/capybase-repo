@@ -55,6 +55,7 @@ from capybase.reopen_common import (
     keep_round,
     land,
     other_side,
+    rung_paths,
     side_text,
     taken_side,
 )
@@ -398,26 +399,12 @@ def try_reopen_side_taken(orch, result) -> bool:
     # the seam's own words, taken before any rung ran: what the suite said
     # of the take. Six of them; the re-pose shows the block eight.
     failing = evidence_lines(orch, 6)
-    paths: list = []
-    for _ou, unit, _c, _s in taken:
-        if unit.path not in paths:
-            paths.append(unit.path)
-    for path in paths:
-        try:
-            if _reopen_path(orch, result, path, taken, failing,
-                            takeover_info=takeover_by_path.get(path)):
-                return True
-        except Exception as exc:  # noqa: BLE001 — the rung never breaks the ladder
-            # The splice raises on a span it cannot place, and a landing can
-            # raise after it wrote the file (the landing puts that back
-            # itself). Nothing was journaled and the error reached the run
-            # loop; it declines the rung here, as the ladder's other doors do.
-            _emit(orch, DECLINED, path=path, candidate=None, stage="error",
-                  reason=f"{type(exc).__name__}: {exc}"[:160],
-                  units=[u.unit_id for _o, u, _c, _s in taken
-                         if u.path == path][:8])
-            return False
-    return False
+    return rung_paths(
+        orch, taken,
+        lambda path, _here: _reopen_path(
+            orch, result, path, taken, failing,
+            takeover_info=takeover_by_path.get(path)),
+        declined=DECLINED)
 
 
 def _reopen_path(orch, result, path, taken, failing,

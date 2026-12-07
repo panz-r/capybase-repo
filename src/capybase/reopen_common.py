@@ -18,7 +18,9 @@ same way:
   ``taken_side``, ``other_side``, ``file_spans``);
 - the landing (``land``): the write, the re-point, the two records, the
   patched list and the gate, with a rung's own step inside it and what
-  puts that step back.
+  puts that step back;
+- the entry walk (``file_order``, ``rung_paths``): the files in the order
+  first seen, each visited once behind the rung's decline.
 
 The two differ on purpose in one thing. The side-take weave is asked once
 more, with the compiler's words, when its first reply parses cleanly and
@@ -238,4 +240,45 @@ def land(orch, result, target: Path, path: str, buffer: str, val,
         orch._record_resolution_attempt(
             ou, mechanism=mechanism, candidate=None, decision="skip",
             reason=f"{candidate}: the gate still fails")
+    return False
+
+
+def file_order(entries: list) -> list:
+    """The files of ``entries``, each once, in the order first seen. An
+    entry is a rung's unit — the unit at index 1."""
+    paths: list = []
+    for entry in entries:
+        if entry[1].path not in paths:
+            paths.append(entry[1].path)
+    return paths
+
+
+def rung_paths(orch, entries: list, visit, *, declined: str,
+               order: "list | None" = None, stop=None) -> bool:
+    """Walk the files of ``entries`` once each and return True at the
+    first file ``visit(path, here)`` lands on.
+
+    ``here`` are the entries of one file. The files go in the order first
+    seen, or in ``order`` when the rung chose one. ``stop`` is asked
+    before each file: True ends the walk with nothing tried further (a
+    step's asks are spent). What a visit raises is journaled as the
+    rung's ``declined`` event with the file's units, and the walk returns
+    False: the rung never breaks the ladder, and no later file is
+    visited."""
+    paths = list(order) if order is not None else file_order(entries)
+    for path in paths:
+        here = [entry for entry in entries if entry[1].path == path]
+        if stop is not None and stop():
+            break
+        try:
+            if visit(path, here):
+                return True
+        except Exception as exc:  # noqa: BLE001 — the rung never breaks the ladder
+            # A splice raises on a span it cannot place, and a landing can
+            # raise after it wrote the file (the landing puts that back
+            # itself). The rung declines here, as the ladder's other doors do.
+            emit(orch, declined, path=path, candidate=None, stage="error",
+                 reason=f"{type(exc).__name__}: {exc}"[:160],
+                 units=[entry[1].unit_id for entry in here][:8])
+            return False
     return False

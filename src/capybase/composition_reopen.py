@@ -87,9 +87,11 @@ from capybase.reopen_common import (
     CandidateFile,
     emit as _emit,
     evidence_lines,
+    file_order,
     file_spans,
     keep_round,
     land,
+    rung_paths,
     side_text,
     taken_side,
 )
@@ -637,13 +639,9 @@ def try_reopen_composed(orch, result) -> bool:
               reason="no_composed_unit")
         return False
     evidence = evidence_lines(orch, _EVIDENCE_LINES)
-    paths: list = []
-    for _ou, unit, _c in here:
-        if unit.path not in paths:
-            paths.append(unit.path)
     served = path_order(result, here, evidence,
                         judged_of=lambda p: _judged_file(orch, p))
-    if served != paths:
+    if served != file_order(here):
         # the file order would have spent the step's asks elsewhere
         _emit(orch, ORDERED, path=served[0], candidate=None, stage="entry",
               reason="a failing line lies in a unit of this file",
@@ -652,22 +650,12 @@ def try_reopen_composed(orch, result) -> bool:
     # The step's two budgets, shared by its files: what one file spends,
     # the next does not have.
     left = {"posed": MAX_POSED, "mirrored": MAX_MIRRORED}
-    for path in served:
-        if left["posed"] <= 0 and left["mirrored"] <= 0:
-            break       # nothing is left to try
-        try:
-            if _reopen_path(orch, result, path, here, evidence, left):
-                return True
-        except Exception as exc:  # noqa: BLE001 — the rung never breaks the ladder
-            # A splice raises on a span it cannot place, and a landing can
-            # raise after it wrote the file (the landing puts that back
-            # itself). Nothing was journaled: the rung declines here, as
-            # the ladder's other doors do.
-            _emit(orch, DECLINED, path=path, candidate=None, stage="error",
-                  reason=f"{type(exc).__name__}: {exc}"[:160],
-                  units=[u.unit_id for _o, u, _c in here if u.path == path][:8])
-            return False
-    return False
+    return rung_paths(
+        orch, here,
+        lambda path, _here: _reopen_path(
+            orch, result, path, here, evidence, left),
+        declined=DECLINED, order=served,
+        stop=lambda: left["posed"] <= 0 and left["mirrored"] <= 0)
 
 
 def _reopen_path(orch, result, path, here, evidence, left) -> bool:

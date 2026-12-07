@@ -140,3 +140,93 @@ def test_a_raise_puts_everything_back_and_surfaces(tmp_path):
     assert restored == [1]
     assert orch._micro_patched_paths == []
     assert orch.records == [("first", "accept")]    # no skip: nothing judged
+
+
+class _Journal:
+    def __init__(self) -> None:
+        self.events: list = []
+
+    def emit(self, name, payload, **kw):
+        self.events.append((name, dict(payload)))
+
+
+def _entry(path: str, unit_id: str):
+    """An entry as each rung hands its units around: the unit at index 1."""
+    return (object(), NS(path=path, unit_id=unit_id), object())
+
+
+def test_the_entry_walk_is_written_once():
+    """Both rungs wrote their entry walk themselves: the files in the order
+    first seen, each behind a try that journals the rung's own decline and
+    returns. The walk is one function's now; a rung hands it its units,
+    what to do at a file, and the name of its decline."""
+    from capybase import composition_reopen, side_take_reopen
+
+    for mod in (composition_reopen, side_take_reopen):
+        src = inspect.getsource(mod)
+        assert 'stage="error"' not in src, mod.__name__
+        assert "if unit.path not in paths" not in src, mod.__name__
+
+
+def test_the_walk_visits_each_file_once_in_first_seen_order_and_stops_at_a_landing():
+    from capybase.reopen_common import rung_paths
+
+    orch = NS(step=3, journal=_Journal())
+    units = [_entry("b.py", "b:1"), _entry("a.py", "a:1"),
+             _entry("b.py", "b:2"), _entry("c.py", "c:1")]
+    visited: list = []
+
+    def _visit(path, here):
+        visited.append((path, [e[1].unit_id for e in here]))
+        return path == "a.py"
+
+    assert rung_paths(orch, units, _visit, declined="a_rung_declined") is True
+    assert visited == [("b.py", ["b:1", "b:2"]), ("a.py", ["a:1"])]
+    assert orch.journal.events == []
+    # the order a rung chooses is walked as given
+    visited.clear()
+    assert rung_paths(orch, units, _visit, declined="d",
+                      order=["c.py", "a.py"]) is True
+    assert [p for p, _h in visited] == ["c.py", "a.py"]
+
+
+def test_a_raise_inside_a_visit_declines_the_rung_and_ends_the_walk():
+    """The rung never breaks the ladder: what a visit raises is journaled
+    as the rung's decline, with the file's units, and no later file is
+    visited."""
+    from capybase.reopen_common import rung_paths
+
+    orch = NS(step=3, journal=_Journal())
+    visited: list = []
+
+    def _visit(path, here):
+        visited.append(path)
+        raise ValueError("span no longer holds its marker")
+
+    units = [_entry("b.py", "b:1"), _entry("a.py", "a:1")]
+    assert rung_paths(orch, units, _visit, declined="a_rung_declined") is False
+    assert visited == ["b.py"]
+    (name, payload), = orch.journal.events
+    assert name == "a_rung_declined"
+    assert payload["path"] == "b.py" and payload["candidate"] is None
+    assert payload["stage"] == "error"
+    assert payload["reason"] == "ValueError: span no longer holds its marker"
+    assert payload["units"] == ["b:1"]
+
+
+def test_the_walk_stops_when_nothing_is_left_to_try():
+    from capybase.reopen_common import rung_paths
+
+    orch = NS(step=3, journal=_Journal())
+    units = [_entry("b.py", "b:1"), _entry("a.py", "a:1")]
+    visited: list = []
+    left = {"asks": 1}
+
+    def _visit(path, here):
+        visited.append(path)
+        left["asks"] -= 1
+        return False
+
+    assert rung_paths(orch, units, _visit, declined="d",
+                      stop=lambda: left["asks"] <= 0) is False
+    assert visited == ["b.py"]            # the second file had nothing left
