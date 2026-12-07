@@ -377,3 +377,14 @@ def test_rr24_20_surviving_dependencies_remap():
         Rev())
     assert [(o.repo_path, o.depends_on) for o in r2.operations] == \
         [("p1", [])]
+
+
+def test_synthesize_carries_its_whole_contract():
+    """The function's contract — the fixed table over the supported
+    claims, the honest UNKNOWN — stood below its first statement: a bare
+    string the interpreter dropped. Only the one-line note on the label
+    was the docstring. Both read as one now."""
+    doc = synthesize.__doc__
+    assert "defaults to the source hypothesis's own label" in doc
+    assert "Deterministically map a hypothesis's claims to a strategy" in doc
+    assert "never a fabricated strategy" in doc

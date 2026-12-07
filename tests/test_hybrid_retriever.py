@@ -352,3 +352,12 @@ def test_rr17_15_same_summary_explanations_do_not_cross(tmp_path):
     # both (probe shape: both read "rejected")
     assert by_resolved["alpha-kept"].prior_outcome == "accepted"
     assert by_resolved["beta-kept"].prior_outcome == "rejected"
+
+
+def test_the_class_docstring_is_the_docstring():
+    """An attribute stood between the class line and its docstring: the
+    string was a bare expression, the class carried no docstring at all,
+    and help() on it said nothing."""
+    doc = HybridRetriever.__doc__
+    assert doc and "Fuses lexical (BM25) and semantic (embedding) retrieval" in doc
+    assert HybridRetriever.score_scale == "rank"     # the attribute stands

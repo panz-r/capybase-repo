@@ -112,10 +112,6 @@ class RepairStrategy:
 
 def synthesize(hypothesis: EvolutionHypothesis,
                *, label: str | None = None) -> RepairStrategy:
-    """(label defaults to the source hypothesis's own label — the
-    journaling provenance rides unless explicitly overridden)"""
-    if label is None:
-        label = hypothesis.label
     """Deterministically map a hypothesis's claims to a strategy.
 
     The mapping is a fixed table over the SUPPORTED claims' predicates;
@@ -124,7 +120,12 @@ def synthesize(hypothesis: EvolutionHypothesis,
     families compose under COORDINATED_LOCAL_REPAIR with dependencies;
     an unmappable or evidence-empty hypothesis yields UNKNOWN — the
     honest "do not know what to do", never a fabricated strategy.
+
+    ``label`` defaults to the source hypothesis's own label — the
+    journaling provenance rides unless explicitly overridden.
     """
+    if label is None:
+        label = hypothesis.label
     supported = [c for c in hypothesis.claims
                  if c.verdict == VERDICT_SUPPORTED]
     unresolved = [c for c in hypothesis.claims

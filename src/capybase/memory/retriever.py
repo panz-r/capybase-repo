@@ -687,13 +687,6 @@ def _dbsf_scores(
 
 
 class HybridRetriever:
-    # RR57-88: the fusion's scores are RANK-BASED (RRF max ~2/60, DBSF
-    # <= 1 by construction but not cosine) — a cosine-scale floor
-    # (repair_retrieval_min_similarity=0.55) dropped EVERYTHING on this
-    # path: the repair few-shot seat silently void. Consumers skip
-    # scale-mismatched floors.
-    score_scale = "rank"
-
     """Fuses lexical (BM25) and semantic (embedding) retrieval.
 
     BM25 and embeddings catch complementary failures: BM25 nails exact-identifier
@@ -718,6 +711,13 @@ class HybridRetriever:
     the single retrievers so it drops into the context builder unchanged. Never
     raises: an embedding failure just drops that retriever's contribution.
     """
+
+    # RR57-88: the fusion's scores are RANK-BASED (RRF max ~2/60, DBSF
+    # <= 1 by construction but not cosine) — a cosine-scale floor
+    # (repair_retrieval_min_similarity=0.55) dropped EVERYTHING on this
+    # path: the repair few-shot seat silently void. Consumers skip
+    # scale-mismatched floors.
+    score_scale = "rank"
 
     def __init__(
         self,
