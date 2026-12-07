@@ -243,3 +243,31 @@ def test_the_model_task_scopes_hypotheses_to_its_own_diagnostic():
     # proven and the graph/texts contain its symbols
     assert "other_old" not in ask and "other_new" not in ask
     assert rels_other is not None   # (the fixture mined; scope is the point)
+
+
+def test_a_callsite_is_numbered_on_the_ladders_one_line_space():
+    """The callsite walk numbered a file's lines the way splitlines
+    splits them, where the repair module's stated law — the ladder's one
+    line space, split("\\n") — numbers everything else. A form feed or a
+    line separator above a call put the repair prompt's coordinate one
+    line past the compiler's."""
+    edit = CandidateEdit(
+        id="manager.py:2-2", file="manager.py", span=(2, 2),
+        before="    def HasDefaultDatabase(self):",
+        after="    def GetDefaultDatabase(self):",
+        provenance="resolver", obligation_ids=("PC-1",))
+    caller = ("from manager import DatabaseManager\n\x0c\n"
+              "def describe(m):\n    return m.HasDefaultDatabase()\n")
+    texts = {"manager.py": C_MANAGER, "caller.py": caller}
+    targets = {"manager.py": T_MANAGER, "caller.py": caller}
+    diag = Diagnostic(
+        tool="gcc", symbol="HasDefaultDatabase", path="caller.py", line=4,
+        message="'DatabaseManager' has no member 'HasDefaultDatabase'; "
+                "did you mean 'GetDefaultDatabase'?")
+    g = build_repair_graph(candidate_texts=texts, target_texts=targets,
+                           edits=[edit], new_diagnostics=[diag])
+    rels = mine_evolution_relations(g, [diag], candidate_texts=texts,
+                                    edits=[])
+    hyps = build_hypotheses(g, texts, targets, relations=rels)
+    assert [c.split(":", 2)[1] for c in hyps["callsites"]] == ["4"], (
+        hyps["callsites"])

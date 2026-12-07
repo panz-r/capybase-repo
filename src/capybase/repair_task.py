@@ -227,8 +227,11 @@ def build_hypotheses(graph, candidate_texts, target_texts, *,
                 break
             if path in def_files:
                 continue
+            # the ladder's one line space, as the occurrence walks
+            # above read it: splitlines() also breaks at \f/\v/U+2028,
+            # and a callsite above one was numbered past the compiler's
             for i, ln in enumerate(
-                    candidate_texts[path].splitlines(), 1):
+                    candidate_texts[path].split("\n"), 1):
                 if len(callsites) >= max_callsites:
                     break
                 if (path, i) in seen or not rx.search(ln):
