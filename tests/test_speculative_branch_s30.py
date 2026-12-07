@@ -164,6 +164,31 @@ def test_a_worktree_failure_refuses_leave_no_trace(tmp_path):
     assert j.events() == ()
 
 
+def test_a_journal_that_refuses_the_fork_event_leaves_no_trace(tmp_path):
+    """The worktree was added and the ref planted when the journal's
+    append raised; nothing caught it, no handle returned, and the
+    caller's belt — which closes what a handle names — never ran: the
+    ref and the worktree directory stayed. The teardown the worktree
+    failure gets runs before this error surfaces too."""
+    repo = _repo(tmp_path)
+    scratch = tmp_path / "spec"
+
+    class _Refusing(BridgedSpeculationJournal):
+        def append(self, *a, **kw):
+            raise OSError(28, "No space left on device")
+
+    j = _Refusing("sess", lambda ev: None)
+    try:
+        open_speculative_branch(repo, j, _origin(repo), scratch)
+        raise AssertionError("must raise")
+    except OSError as exc:
+        assert "No space left" in str(exc)
+    assert not _ref_exists(repo, "refs/capybase/spec/sess/0000")
+    assert not (scratch / "0000").exists()
+    listed = _git(repo, "worktree", "list", "--porcelain").stdout
+    assert listed.count("worktree ") == 1      # the main worktree alone
+
+
 def test_the_orchestrator_wrappers_end_to_end(tmp_path):
     """The seats: open through _open_speculative_branch (the
     worktree under the SESSION root; the event namespaced on the

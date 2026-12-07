@@ -95,6 +95,16 @@ def open_speculative_branch(repo, spec_journal, origin_oid: str,
             f"could not plant the speculation ref {ref}: "
             f"{r.stderr.strip()[:120]}")
     wt = Path(worktree_root) / ref.rsplit("/", 1)[-1]
+
+    def _teardown() -> None:
+        _git(repo, "update-ref", "-d", ref)
+        # RR19-08: a failed `worktree add` can leave the directory
+        # (and the admin entry under .git/worktrees) behind — the
+        # leave-no-trace law (S30-79) applies to the INIT failure
+        # too, not just the branch's later close path.
+        shutil.rmtree(wt, ignore_errors=True)
+        _git(repo, "worktree", "prune")
+
     try:
         wt.parent.mkdir(parents=True, exist_ok=True)
         r = _git(repo, "worktree", "add", "--detach",
@@ -104,19 +114,20 @@ def open_speculative_branch(repo, spec_journal, origin_oid: str,
                 "could not create the speculation worktree: "
                 f"{r.stderr.strip()[:120]}")
     except BaseException:
-        _git(repo, "update-ref", "-d", ref)
-        # RR19-08: a failed `worktree add` can leave the directory
-        # (and the admin entry under .git/worktrees) behind — the
-        # leave-no-trace law (S30-79) applies to the INIT failure
-        # too, not just the branch's later close path.
-        shutil.rmtree(wt, ignore_errors=True)
-        _git(repo, "worktree", "prune")
+        _teardown()
         raise
     branch = SpeculativeBranch(ref=ref, origin_oid=origin_oid,
                                worktree=str(wt))
-    spec_journal.append(
-        BRANCH_ATTEMPTED, branch_ref=ref,
-        detail=detail or f"origin {origin_oid[:12]}")
+    try:
+        spec_journal.append(
+            BRANCH_ATTEMPTED, branch_ref=ref,
+            detail=detail or f"origin {origin_oid[:12]}")
+    except BaseException:
+        # No handle returns from here, so the caller's belt — which
+        # closes what a handle names — never runs on this failure: the
+        # fork leaves no trace before the error surfaces.
+        _teardown()
+        raise
     return branch
 
 
