@@ -124,6 +124,30 @@ def test_non_stream_fallback(monkeypatch):
     assert resp.text == "hello"
 
 
+def test_non_stream_fallback_carries_the_entropy(monkeypatch):
+    """A server that answers a streaming request with one JSON body, and
+    the body carries choices[0].logprobs.content: the single path dropped
+    it, and the mean token entropy was absent with capture_token_entropy
+    on — present on the batch path (complete_many) from the same body."""
+    raw = {"choices": [{
+        "message": {"content": "hello"},
+        "logprobs": {"content": [{"token": "h", "logprob": -0.5},
+                                 {"token": "e", "logprob": -1.5}]},
+        "finish_reason": "stop"}]}
+    resp_obj = FakeResp(
+        [json.dumps(raw).encode()],
+        content_type="application/json",
+    )
+    _patch_urlopen(monkeypatch, resp_obj)
+    client = OpenAICompatibleClient(_entropy_cfg())
+    resp = client.complete(
+        [{"role": "user", "content": "hi"}],
+        model="m", temperature=0.2, max_tokens=8192, json_mode=True,
+    )
+    assert resp.text == "hello"
+    assert abs(resp.mean_token_entropy - 1.0) < 1e-6
+
+
 def test_urlopen_error_becomes_runtime_error(monkeypatch):
     import urllib.error
 

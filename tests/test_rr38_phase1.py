@@ -199,6 +199,26 @@ def test_rr38_usage_intake_walls_nonfinite_and_string_counts():
     assert good.usage_completion_tokens == 91
 
 
+def test_rr38_non_stream_intake_reads_the_logprobs():
+    """The non-stream seat read the usage and the finish reason and
+    dropped choices[0].logprobs.content, which the batch seat reduces to
+    the mean token entropy. A body without logprobs, or with a logprobs
+    that is not the object the API documents, yields None."""
+    def _body(logprobs):
+        choice = {"message": {"content": "ok"}}
+        if logprobs is not None:
+            choice["logprobs"] = logprobs
+        return {"choices": [choice]}
+
+    content = [{"token": "a", "logprob": -0.5}, {"token": "b", "logprob": -1.5}]
+    out = _from_non_stream(_body({"content": content}))
+    assert out.mean_token_entropy is not None
+    assert abs(out.mean_token_entropy - 1.0) < 1e-6
+    assert _from_non_stream(_body(None)).mean_token_entropy is None
+    assert _from_non_stream(_body("none")).mean_token_entropy is None
+    assert _from_non_stream(_body({"content": []})).mean_token_entropy is None
+
+
 def test_rr38_streaming_usage_intake_walls_too(monkeypatch):
     """The drain's own capture must use the same typed wall: a NaN or
     string count in the usage tail rides None, never the raw value."""

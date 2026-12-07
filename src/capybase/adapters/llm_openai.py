@@ -927,8 +927,18 @@ def _from_non_stream(raw: dict[str, Any]) -> LLMResponse:
     # total never trips a budget comparison). The streaming seat's
     # typed wall, shared.
     _pt, _ct = _typed_usage(raw.get("usage"))
+    # Non-streaming logprobs: choices[0].logprobs.content[] (OpenAI shape),
+    # reduced as the batch seat and the stream reduce theirs. A server that
+    # answers with one body carries the entropy the single path dropped.
+    mte: float | None = None
+    try:
+        ch_lp = raw["choices"][0].get("logprobs")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        ch_lp = None
+    if isinstance(ch_lp, dict):
+        mte = _mean_token_entropy_from_logprobs(ch_lp.get("content") or [])
     return LLMResponse(
-        text=text, raw=raw, finish_reason=finish,
+        text=text, raw=raw, finish_reason=finish, mean_token_entropy=mte,
         usage_prompt_tokens=_pt,
         usage_completion_tokens=_ct,
         latency_ms=_latency_ms(raw),
