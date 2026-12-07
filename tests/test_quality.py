@@ -447,3 +447,16 @@ def test_rr25_32_latency_dilution_nan_and_bool():
     assert compare_scores(s_lnan, s_lgood) < 0
     assert compare_scores(s_lgood, s_lnan) > 0
     assert compare_scores(s_good, s_good) == 0
+
+
+def test_the_settings_annotations_resolve():
+    """evaluate_setting's and its twin's annotations named ContextBundle,
+    which the module never imported: the strings stood only because the
+    module postpones its annotations, and reading them back raised."""
+    import typing
+
+    from capybase import quality
+
+    for fn in (quality.evaluate_setting, quality.evaluate_setting_replicated):
+        hints = typing.get_type_hints(fn)
+        assert hints["resolve_one"].__args__[1].__name__ == "ContextBundle"

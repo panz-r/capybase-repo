@@ -27,7 +27,11 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from capybase.calibration_corpus import CalibrationConflict, conflicts_with_context
-from capybase.conflict_model import CandidateResolution, VerificationResult
+from capybase.conflict_model import (
+    CandidateResolution,
+    ContextBundle,
+    VerificationResult,
+)
 from capybase.config import ModelConfig
 
 
