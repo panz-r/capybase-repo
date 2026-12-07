@@ -500,12 +500,17 @@ def apply_to_config(
     # config.memory.retriever; embedding_min_similarity/calibration/fusion
     # from calibrate-embeddings ride onto MemoryConfig). Previously applied
     # by the orchestrator's ambient overlay — now the provider path's job.
+    # What the two optional sections below applied is what the audit
+    # report names at the end: a default section applies nothing, and a
+    # section's name in the report says a value of the config is its doing.
     _prof = resolved.profile
+    _embeddings_applied = False
     if getattr(_prof, "enable_embedding_rag", False):
         # graduated (zero-flags purge): rag is unguarded.
         if cfg.memory.retriever == "lexical":
             cfg.memory.retriever = "embedding"
             cfg.record_source("memory.retriever", _profile_src)
+            _embeddings_applied = True
     # The three writes below each record their source, as the retriever
     # above and the policy keys below do: an overwritten memory value
     # that `config explain` reports as the config's own is the audit the
@@ -514,16 +519,20 @@ def apply_to_config(
     if _emb_sim is not None:
         cfg.memory.embedding_min_similarity = float(_emb_sim)
         cfg.record_source("memory.embedding_min_similarity", _profile_src)
+        _embeddings_applied = True
     _emb_cal = getattr(_prof, "embedding_calibration", None)
     if _emb_cal:
         cfg.memory.embedding_calibration = dict(_emb_cal)
         cfg.record_source("memory.embedding_calibration", _profile_src)
+        _embeddings_applied = True
     _fusion = getattr(_prof, "fusion_method", None)
     if _fusion:
         cfg.memory.fusion_method = str(_fusion)
         cfg.record_source("memory.fusion_method", _profile_src)
+        _embeddings_applied = True
     _safety = getattr(resolved.profile, "safety", None)
-    if _safety is not None and not _safety.is_default:
+    _safety_applied = _safety is not None and not _safety.is_default
+    if _safety_applied:
         cfg.policy.max_retries_per_unit = _safety.max_retries_per_unit
         cfg.policy.max_critic_retries_per_unit = (
             _safety.max_critic_retries_per_unit)
@@ -538,7 +547,9 @@ def apply_to_config(
             "policy.critic_confidence_escalate_threshold", _profile_src)
         overridden = list(overridden) + [
             "safety.max_retries_per_unit",
+            "safety.max_critic_retries_per_unit",
             "safety.max_recovery_retries_per_unit",
+            "safety.critic_confidence_escalate_threshold",
         ]
     # Audit-2 U1: the prompt profile's retry_schedule axis was calibration-
     # DOE-only (nothing read it at runtime). The provider path is the complete
@@ -568,11 +579,9 @@ def apply_to_config(
         "profile_model": getattr(resolved.profile, "model", ""),
         "prompt_layout": resolved.profile.prompt.profile.output_layout.value,
         "sections": (
-            ["capability", "quality", "prompt", "safety"] +
-            (["embeddings"] if (
-                getattr(resolved.profile, "enable_embedding_rag", False)
-                or getattr(resolved.profile, "embedding_min_similarity", None)
-                is not None) else [])),
+            ["capability", "quality", "prompt"]
+            + (["safety"] if _safety_applied else [])
+            + (["embeddings"] if _embeddings_applied else [])),
         "overridden_knobs": list(overridden),
     }
     return cfg, overridden, report

@@ -547,3 +547,51 @@ def test_the_embeddings_calibration_records_what_it_sets() -> None:
     assert "memory.embedding_calibration" not in bare.value_sources
     assert "memory.fusion_method" not in bare.value_sources
     assert "memory.embedding_min_similarity" in bare.value_sources
+
+
+def test_the_audit_report_names_what_applied() -> None:
+    """The provider's audit report listed the safety section always, though
+    a default section applies nothing; gated its embeddings name on the
+    flag alone while the floor was written whatever the flag said; and
+    named two of the four policy keys the safety section writes. The
+    report is what the run reads back: each name and each key follows
+    what applied."""
+    from capybase.calibration_profile import (
+        ModelProfile,
+        PromptProfileSection,
+        SafetyProfile,
+    )
+    from capybase.prompt_profile import PromptProfile, RetrySchedule
+    from capybase.provider_config import ProviderConfig, ResolvedProvider
+
+    def _resolved(**extra) -> ResolvedProvider:
+        return ResolvedProvider(
+            provider=ProviderConfig(
+                base_url="http://s.example/v1", model="chat", profile="p"),
+            profile=ModelProfile(
+                model="chat", max_tokens=1234, json_mode=True,
+                generation_timeout_seconds=99, avg_latency_ms=100.0,
+                probed_at="2026-06-26T00:00:00+00:00",
+                capybase_version="0.1.0",
+                prompt=PromptProfileSection(
+                    profile=PromptProfile(retry_schedule=RetrySchedule.STANDARD)),
+                **extra),
+            profile_path=Path("/tmp/model_profile.p.json"))
+
+    # no safety section, or a default one: nothing of it applied
+    for safety in (None, SafetyProfile()):
+        _cfg, _knobs, report = apply_to_config(Config(), _resolved())
+        assert "safety" not in report["sections"], report["sections"]
+    # the embeddings floor is written from every profile
+    assert "embeddings" in apply_to_config(Config(), _resolved())[2]["sections"]
+
+    # a safety section that sets a value: named, with each key it wrote
+    _cfg, knobs, report = apply_to_config(Config(), _resolved(
+        safety=SafetyProfile(max_retries_per_unit=3)))
+    assert "safety" in report["sections"]
+    for key in ("safety.max_retries_per_unit",
+                "safety.max_critic_retries_per_unit",
+                "safety.max_recovery_retries_per_unit",
+                "safety.critic_confidence_escalate_threshold"):
+        assert key in report["overridden_knobs"], key
+    assert report["overridden_knobs"] == list(knobs)
