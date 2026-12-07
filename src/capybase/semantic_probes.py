@@ -589,8 +589,8 @@ def generate_probes(surface: ChangedSurface,
 
 def _richer(a, b) -> bool:
     """Probe a's metadata strictly outranks b's (the collision
-    law's ordering): provenance set, region set, input_class
-    novelty, predicted-to-differ — lexicographic on the tuple."""
+    law's ordering): provenance set, region set, predicted-to-differ —
+    lexicographic on the three-tuple."""
     ra = (bool(a.provenance), bool(a.region),
           bool(a.origin_kind in _PREDICTED_TO_DIFFER))
     rb = (bool(b.provenance), bool(b.region),

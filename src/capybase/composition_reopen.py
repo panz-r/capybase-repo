@@ -148,8 +148,9 @@ COMPOSING_PROVENANCES = frozenset({
     "deterministic_source_union",
 })
 
-#: Composed units one step re-poses, in file order. Each pose is one model
-#: call and, when its answer compiles, one gate.
+#: Composed units one step re-poses: those the suite's failing lines
+#: locate go first, the rest in file order. Each pose is one model call
+#: and, when its answer compiles, one gate.
 MAX_POSED = 3
 #: Unions one step mirrors, each at one gate when it compiles
 MAX_MIRRORED = 2

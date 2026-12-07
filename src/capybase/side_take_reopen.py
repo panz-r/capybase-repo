@@ -8,8 +8,10 @@ failed, and the repair ladder had nowhere to go: its cluster is the failing
 test's file, and a test file is never the repair.
 
 This rung sits in the run loop's gate-failure ladder, after micro-CEGIS and
-the causal loop and before the context-fault round, and fires only when the
-indictment is the suite's (the build stage passed). The cluster is the step's side-taken units —
+the causal loop and before the context-fault round, and fires when the
+gate's reason begins with the suite stage's — the reason alone is read, so
+a build stage that failed without indicting does not hold it back. The
+cluster is the step's side-taken units —
 marker units whose accepted text IS one side verbatim — and the candidates,
 each judged by the same build-and-suite gate, are:
 

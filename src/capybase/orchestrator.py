@@ -10993,8 +10993,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                         # asserted the opposite. The reason now names
                         # the class the evidence supports: an
                         # UNATTRIBUTED build failure the repair ladder
-                        # (micro-CEGIS, causal, context-fault,
-                        # stall-frame) declined to fix.
+                        # (micro-CEGIS, the causal loop, the context-fault
+                        # round, the stall fork and the two reopen
+                        # rungs) declined to fix.
                         result.reason = (
                             "pre-continue build failed with UNATTRIBUTED "
                             "errors (no merged file blamed; the repair "

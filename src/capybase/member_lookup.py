@@ -548,7 +548,9 @@ def cross_file_plan(location: MemberLocation,
 def apply_include_rows(whole: str, headers: list) -> "str | None":
     """M12-7 slice 4 (S30-110): THE ACTING INCLUDE EDIT — insert
     the plan's INCLUDE headers into the merged buffer: after the
-    LAST existing #include line (or at the very top when none),
+    LAST existing #include line (or where the families' anchor places
+    one when there is none — after a header's leading meta region,
+    never at line 0),
     deduplicated (an already-present include is never re-added),
     one line per header, the exact '#include "path"' form.
     None when nothing to insert (every header present, or no
