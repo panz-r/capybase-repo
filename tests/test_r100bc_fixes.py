@@ -87,6 +87,24 @@ def _verify(v, unit, cand):
         config=ValidationConfig(), repo_root=""))
 
 
+def test_the_builders_cap_is_the_configs_default():
+    """The builder sizes D's question to the transport's cap, and wrote
+    the cap as a literal of its own with a comment naming the
+    transport's module as its home. The cap is a config field; the
+    builder reads its default from the class now, so the two cannot
+    drift. It fits the DEFAULT, by design: a cap raised in a config is
+    under-filled, the safe direction."""
+    import inspect
+
+    from capybase import blame_screen
+    from capybase.config import SystemOneConfig
+
+    assert "_MAX_CONTEXT_ITEMS = 12" not in inspect.getsource(blame_screen)
+    assert "decisions.py's" not in inspect.getsource(blame_screen)
+    assert (blame_screen._MAX_CONTEXT_ITEMS
+            == SystemOneConfig().max_context_items == 12)
+
+
 def test_r100c_indent_failure_carries_the_offending_source():
     """THE 0153 SHAPE: an unexpected-indent candidate — the failure's
     detail carries the offending line ±2 from the candidate AS

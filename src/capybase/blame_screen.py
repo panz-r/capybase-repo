@@ -34,6 +34,7 @@ its own module law; the D question builder lives there.
 
 from __future__ import annotations
 
+from capybase.config import SystemOneConfig
 from capybase.decision_seats import _digest
 
 #: TRIAL-R94: bounded digests for the D presentation (the stall
@@ -41,12 +42,16 @@ from capybase.decision_seats import _digest
 _REGION_DIGEST_CHARS = 900
 
 #: TRIAL-R100-b: the decision seat's transport caps a question's
-#: context at max_context_items (12 by default — decisions.py's
-#: bound). The template-chain class blew it (24 items: 12 diag lines
-#: + digests) and D ABSTAINED with too_many_context_items on exactly
-#: the band it judges — both career hits. The builder now allocates
-#: to fit; under-filling a raised cap is the safe direction.
-_MAX_CONTEXT_ITEMS = 12
+#: context at ``max_context_items``, a field of the system-one config
+#: that the transport reads and this module does not. The template-chain
+#: class blew it (24 items: 12 diag lines + digests) and D ABSTAINED with
+#: too_many_context_items on exactly the band it judges — both career
+#: hits. The builder allocates to fit that cap's DEFAULT, read from the
+#: config class so the two cannot drift; it does not follow a config's
+#: own value. Under-filling a raised cap is the safe direction. A cap
+#: set BELOW the default is not followed either: the transport then
+#: refuses what the builder builds, and D abstains.
+_MAX_CONTEXT_ITEMS = SystemOneConfig().max_context_items
 
 _M_REASON = (
     "blame screen (M): unattributed gate failure — every error file "
