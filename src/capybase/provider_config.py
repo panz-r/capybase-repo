@@ -506,15 +506,22 @@ def apply_to_config(
         if cfg.memory.retriever == "lexical":
             cfg.memory.retriever = "embedding"
             cfg.record_source("memory.retriever", _profile_src)
+    # The three writes below each record their source, as the retriever
+    # above and the policy keys below do: an overwritten memory value
+    # that `config explain` reports as the config's own is the audit the
+    # record exists for.
     _emb_sim = getattr(_prof, "embedding_min_similarity", None)
     if _emb_sim is not None:
         cfg.memory.embedding_min_similarity = float(_emb_sim)
+        cfg.record_source("memory.embedding_min_similarity", _profile_src)
     _emb_cal = getattr(_prof, "embedding_calibration", None)
     if _emb_cal:
         cfg.memory.embedding_calibration = dict(_emb_cal)
+        cfg.record_source("memory.embedding_calibration", _profile_src)
     _fusion = getattr(_prof, "fusion_method", None)
     if _fusion:
         cfg.memory.fusion_method = str(_fusion)
+        cfg.record_source("memory.fusion_method", _profile_src)
     _safety = getattr(resolved.profile, "safety", None)
     if _safety is not None and not _safety.is_default:
         cfg.policy.max_retries_per_unit = _safety.max_retries_per_unit

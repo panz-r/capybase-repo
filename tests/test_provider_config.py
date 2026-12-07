@@ -499,3 +499,51 @@ def test_rr23_11_retry_schedule_overwrite_carries_its_own_provenance() -> None:
         "policy.max_retries_per_unit"].startswith("calibration profile")
     assert "prompt.retry_schedule" not in cfg3.value_sources[
         "policy.max_retries_per_unit"]
+
+
+def test_the_embeddings_calibration_records_what_it_sets() -> None:
+    """The profile's embeddings calibration writes three memory keys. The
+    policy keys a few lines below it record where their value came from,
+    and these three did not: a user's own memory.embedding_min_similarity
+    was overwritten by the profile's, and `config explain` reported the
+    profile's value as the config's own."""
+    from capybase.calibration_profile import ModelProfile, PromptProfileSection
+    from capybase.prompt_profile import PromptProfile, RetrySchedule
+    from capybase.provider_config import ProviderConfig, ResolvedProvider
+
+    def _resolved(**embeddings) -> ResolvedProvider:
+        return ResolvedProvider(
+            provider=ProviderConfig(
+                base_url="http://s.example/v1", model="chat", profile="p"),
+            profile=ModelProfile(
+                model="chat", max_tokens=1234, json_mode=True,
+                generation_timeout_seconds=99, avg_latency_ms=100.0,
+                probed_at="2026-06-26T00:00:00+00:00",
+                capybase_version="0.1.0",
+                prompt=PromptProfileSection(
+                    profile=PromptProfile(retry_schedule=RetrySchedule.STANDARD)),
+                **embeddings),
+            profile_path=Path("/tmp/model_profile.p.json"))
+
+    cfg = Config()
+    cfg.memory.embedding_min_similarity = 0.7       # the user's own
+    cfg, _knobs, _report = apply_to_config(cfg, _resolved(
+        embedding_min_similarity=0.42,
+        embedding_calibration={"alpha": 0.9},
+        fusion_method="isr"))
+    assert cfg.memory.embedding_min_similarity == pytest.approx(0.42)
+    assert cfg.memory.embedding_calibration == {"alpha": 0.9}
+    assert cfg.memory.fusion_method == "isr"
+    for key in ("memory.embedding_min_similarity",
+                "memory.embedding_calibration",
+                "memory.fusion_method"):
+        assert cfg.value_sources[key].startswith("calibration profile"), key
+        assert "chat" in cfg.value_sources[key], key
+
+    # a profile that carries neither of the two optional values records
+    # neither. The floor is always set: the profile has no absent form
+    # of it to leave the config's own value standing.
+    bare, _knobs, _report = apply_to_config(Config(), _resolved())
+    assert "memory.embedding_calibration" not in bare.value_sources
+    assert "memory.fusion_method" not in bare.value_sources
+    assert "memory.embedding_min_similarity" in bare.value_sources
