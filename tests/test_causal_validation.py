@@ -232,6 +232,21 @@ def test_path_normalization_strips_worktree_roots():
     assert normalize_path("./src/a.cpp", ROOTS) == "src/a.cpp"
     assert normalize_path("/tmp/capybase-tmpfile123.cpp", ROOTS) == "<tmp>"
     assert normalize_path(None, ROOTS) is None
+
+
+def test_path_normalization_masks_the_disk_backed_scratch_root():
+    """Scratch lives under /var/tmp on this machine (/tmp is RAM). The
+    mask knew '/tmp/' alone: a path under /var/tmp read '/var<tmp>' —
+    the artifact the verifier's own mask left before its fix — and its
+    docstring promised TMPDIR-honored masking it did not do."""
+    assert normalize_path("/var/tmp/capybase-tmpfile123.cpp", ROOTS) == "<tmp>"
+    assert normalize_path("/var/tmp/x/a.c", ROOTS) == "<tmp>"
+    assert normalize_path("/tmp/capybase-tmpfile123.cpp", ROOTS) == "<tmp>"
+    assert normalize_path("/tmp/x/a.c", ROOTS) == "<tmp>"       # the same law
+    # a worktree root is stripped before the mask, wherever it lives
+    assert normalize_path(
+        "/var/tmp/capybase-wt-xyz/src/a.cpp",
+        (*ROOTS, "/var/tmp/capybase-wt-xyz")) == "src/a.cpp"
     # same file through different materializations compares equal
     a = DiagnosticFingerprint.of(gcc("boom", path="/tmp/capybase-wt-xyz/src/a.cpp"), ROOTS)
     b = DiagnosticFingerprint.of(gcc("boom", path="/repo/src/a.cpp"), ROOTS)

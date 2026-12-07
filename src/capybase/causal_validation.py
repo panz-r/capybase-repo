@@ -148,8 +148,9 @@ def command_fingerprint(validator: str, command: str) -> str:
 # ---------------------------------------------------------------------------
 
 #: A scratch/temp artifact path (standalone compiles write their own
-#: temp files; baseline-vs-candidate comparison must not see them).
-_TMP_PATH_RE = re.compile(r"/tmp/\S+")
+#: temp files; baseline-vs-candidate comparison must not see them). Both
+#: scratch roots: /tmp, and /var/tmp where a disk-backed TMPDIR puts them.
+_TMP_PATH_RE = re.compile(r"/(?:var/)?tmp/\S+")
 
 
 def normalize_path(path: str | None, roots: tuple[str, ...] = ()) -> str | None:
