@@ -99,6 +99,17 @@ def _two_units():
     return first, second, on_disk
 
 
+def _four_blocks():
+    """A file with four composed blocks, and each block's marker span."""
+    lines, spans = ["def make(label, raw):"], []
+    for _ in range(4):
+        start = len(lines)
+        lines += ["<<<<<<< A", *CUR.split("\n")[:-1], "=======",
+                  *REP.split("\n")[:-1], ">>>>>>> B", "    return raw"]
+        spans.append((start + 1, start + 7))
+    return "\n".join(lines) + "\n", spans
+
+
 class _Journal:
     def __init__(self) -> None:
         self.events: list[tuple[str, dict]] = []
@@ -1068,6 +1079,28 @@ def test_a_union_the_suite_rejected_is_mirrored_before_any_model_is_asked(tmp_pa
     assert ou.accepted.resolved_text == MERGED
     assert ou.accepted.provenance == "deterministic_source_rep_cur"
     assert orch.records[0] == ("attempt", "lib.py:1:0", "accept")
+    assert [p["candidate"] for p in _events(orch, REOPENED)] == ["mirror"]
+
+
+def test_a_union_standing_fourth_in_its_file_is_mirrored(tmp_path):
+    """A mirror costs no model call and was confined to the units the ask
+    would pose: a union of two additions standing fourth or later in its
+    file's order was never mirrored, though both mirror gates were unspent.
+    The mirrors walk the whole order of the file; the step's mirror budget
+    alone bounds them."""
+    from capybase.composition_reopen import MAX_POSED, REOPENED, try_reopen_composed
+    assert MAX_POSED < 4
+    blocks, spans = _four_blocks()
+    units = [_unit(f"lib.py:{span[0]}:0", span=span, original=blocks,
+                   base="" if i == 3 else "    label = raw\n")
+             for i, span in enumerate(spans)]
+    # the first three held lines in their base region: no mirror is theirs
+    on_disk = splice_all_resolutions(blocks, [(span, UNION) for span in spans])
+    orch = _FakeOrch(tmp_path, on_disk=on_disk, engine=_engine(REFUSAL))
+    posed = [_accepted(u, UNION, "combination_search") for u in units]
+    assert try_reopen_composed(orch, _result(*posed)) is True
+    assert orch.resolution_engine.asks == []
+    assert posed[3].accepted.resolved_text == MERGED
     assert [p["candidate"] for p in _events(orch, REOPENED)] == ["mirror"]
 
 

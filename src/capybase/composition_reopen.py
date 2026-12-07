@@ -55,7 +55,9 @@ current side's lines and then the replayed side's, where both had only
 added lines; the human's resolution is the other order. Nothing in the
 inputs orders two such additions, so the other order is a candidate on the
 same evidence and costs no model call (``mirror_union`` derives it, at
-most ``MAX_MIRRORED`` per step, shared by the files the same way). A
+most ``MAX_MIRRORED`` per step, shared by the files the same way). The
+mirrors walk every composed unit of a file in its located order, not only
+the units the ask would pose: the mirror budget alone bounds them. A
 mirror that fails leaves the union standing, and the model is asked as
 before.
 
@@ -716,7 +718,10 @@ def _reopen_path(orch, result, path, here, evidence, left) -> bool:
     # Before any model is asked: the mirror of a union of two additions. The
     # suite rejected one order of lines the inputs do not order; the other
     # order is a candidate on the same evidence, and costs no model call.
-    for ou, unit, cand in posed:
+    # The mirrors walk the whole order of the file: a union standing past
+    # the units the ask would pose was never mirrored, with the step's
+    # mirror gates unspent. The step's mirror budget alone bounds them.
+    for ou, unit, cand in ordered:
         if left["mirrored"] <= 0:
             break
         mirror = _mirror_of(unit, cand, sides)
