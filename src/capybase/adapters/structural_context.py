@@ -191,11 +191,7 @@ def _render_import_surface(diff: StructuralDiff3Way, *,
                   _CHANGE_KIND_DELETED_LEFT_CLEAN,
                   _CHANGE_KIND_DELETED_RIGHT_CLEAN):
             continue
-        if a.base is not None:
-            remember(a.name)
-        if a.left is not None:
-            remember(a.name)
-        if a.right is not None:
+        if any(side is not None for side in (a.base, a.left, a.right)):
             remember(a.name)
 
     if not cur_adds and not rep_adds and not cur_drops and not rep_drops:
