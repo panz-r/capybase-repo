@@ -259,9 +259,6 @@ def attribute(path, *, producers: list | None = None) -> dict:
             if et == EVENT_EVIDENCE_OBSERVED and isinstance(p, dict)
             and str((p.get("record") or {}).get("id") or "")
             not in admitted),
-        # RR34-12: decisions the producer scan skipped WHOLE — their
-        # keys did not parse (the shared parse_claim_keys law).
-        "unresolved_key_decisions": len(unresolved_key_decisions),
         # RR38-103: decisions the base never re-derived (an unknown
         # policy, unparseable keys, a policy execution error) — no
         # counterfactual verdict may rest on them, and the count is
@@ -327,8 +324,10 @@ def attribute(path, *, producers: list | None = None) -> dict:
             s for p, s in flips_by_producer.items()
             if p != entry["producer"]]) if flips_by_producer else set()
         entry["unique_wins"] = len(mine - others)
-    # RR34-12: the census is read AFTER the producer loop — the dict
-    # literal snapshots the counter before _touched has run.
+    # RR34-12: decisions the producer scan skipped WHOLE — their keys
+    # did not parse (the shared parse_claim_keys law). The census is
+    # read AFTER the producer loop: the dict literal snapshots the
+    # counter before _touched has run.
     report["unresolved_key_decisions"] = len(unresolved_key_decisions)
     return report
 
