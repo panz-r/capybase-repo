@@ -687,15 +687,51 @@ def test_the_call_site_honors_the_latch_before_staging():
     import inspect
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator._resolve_step)
-    # RR-N-61: the per-step CLEAR at the head of _resolve_step is now the
-    # method's first _jury_blocked_paths occurrence — locate the READ (the
-    # `in getattr` guard) so the ordering property stays about the read.
+    # the READ (the `in getattr` guard): the latch's per-step clear stands
+    # in _reset_step_state, so this is the method's only occurrence
+    assert src.count("_jury_blocked_paths") == 1
     i_latch = src.index('in getattr(self, "_jury_blocked_paths"')
     i_floor = src.index("_wholesale_winner_floor", i_latch)
     i_stage = src.index("self._write_and_stage", i_latch)
     assert i_latch < i_floor < i_stage
     # and the stop sets the escalation BEFORE returning
     assert "comment jury: human review required" in src[i_latch:i_latch + 600]
+
+
+def test_the_latch_is_one_seat_and_clears_where_the_step_opens():
+    """Nine seats of the jury pipeline each wrote the latch themselves —
+    make the set on first use, add the path — and its step-scoped clear
+    stood in _resolve_step, apart from the seat whose docstring says it
+    names every stash of one step. One helper latches now, and the clear
+    stands in that seat, with the degraded-outcome list beside it."""
+    import inspect
+    from types import SimpleNamespace
+
+    from capybase import jury_pipeline
+    from capybase.jury_pipeline import _jury_block
+    from capybase.orchestrator import Orchestrator
+
+    src = inspect.getsource(jury_pipeline)
+    assert src.count("_jury_blocked_paths.add(") == 1
+    # every seat that latched inline latches through the helper
+    assert "self._jury_blocked_paths.add(" not in src
+    assert 'hasattr(self, "_jury_blocked_paths")' not in src
+    latch = SimpleNamespace()
+    for path in ("a.py", "b.py", "a.py"):
+        _jury_block(latch, path)
+    assert latch._jury_blocked_paths == {"a.py", "b.py"}
+
+    reset = inspect.getsource(Orchestrator._reset_step_state)
+    assert "self._jury_blocked_paths = set()" in reset
+    assert "self._pending_jury_degraded = []" in reset
+    # the read stays in the resolve step; the clear is what left it
+    assert "self._jury_blocked_paths = set()" not in inspect.getsource(
+        Orchestrator._resolve_step)
+    orch = SimpleNamespace(_jury_blocked_paths={"a.py"},
+                           _pending_jury_degraded=["stranded"])
+    Orchestrator._reset_step_state(orch)
+    assert orch._jury_blocked_paths == set()
+    assert orch._pending_jury_degraded == []
 
 
 def test_rr20_67_empty_fingerprints_fail_closed():

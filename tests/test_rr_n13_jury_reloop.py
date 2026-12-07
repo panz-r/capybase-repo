@@ -225,16 +225,17 @@ def test_rr_n13_no_pre_comment_buffer_falls_back_to_current():
 
 
 # ---------------------------------------------------------------------------
-# RR-N-61: the latch is STEP-scoped — the next _resolve_step clears it
+# RR-N-61: the latch is STEP-scoped — the next step's reset clears it
 # ---------------------------------------------------------------------------
 
 
 class _StepResetOrch(_FakeOrch):
     """_FakeOrch plus just enough collaborators for the REAL
     ``_resolve_step`` to run its head: both rescue enables off and an
-    unescalated empty-units gather, so the per-step reset block runs and
-    the method returns at the 'no conflict units' early return — git is
-    never touched."""
+    unescalated empty-units gather, so the method returns at the 'no
+    conflict units' early return — git is never touched. The step's
+    stashes reset through the real ``_reset_step_state`` before it, as
+    the run loop enters a step."""
 
     def __init__(self):
         super().__init__(blocks=True, reloop_result=None)
@@ -260,16 +261,17 @@ class _StepResetOrch(_FakeOrch):
         self.out_lines.append(msg)
 
 
+_StepResetOrch._reset_step_state = Orchestrator.__dict__["_reset_step_state"]
 _StepResetOrch._resolve_step = Orchestrator.__dict__["_resolve_step"]
 
 
 def test_rr_n61_the_jury_latch_is_cleared_by_the_next_resolve_step():
     """RR-N-61: the RR-F-39 latch stopped THIS step's staging — it must
-    not outlive the step. The next ``_resolve_step`` clears it, so a
-    later step touching the same path (e.g. after the interactive
-    fallback resolved the escalated step) faces a fresh jury pass, not
-    the old step's frozen-code escalation resurrected without a new
-    verdict."""
+    not outlive the step. The next step opens with ``_reset_step_state``,
+    which clears it, so a later step touching the same path (e.g. after
+    the interactive fallback resolved the escalated step) faces a fresh
+    jury pass, not the old step's frozen-code escalation resurrected
+    without a new verdict."""
     orch = _StepResetOrch()
     out = orch._apply_jury_enforcement(
         "f.py", "REJECTED-COMMENTS", [], [], "python", "orig",
@@ -279,12 +281,14 @@ def test_rr_n61_the_jury_latch_is_cleared_by_the_next_resolve_step():
     assert out is None
     assert "f.py" in orch._jury_blocked_paths  # the pre-state: latched
 
-    # The NEXT step: the real _resolve_step runs its per-step reset block
-    # and returns at the no-units early return (git untouched).
+    # The NEXT step, as the run loop enters it: the step's stashes are
+    # reset, then the real _resolve_step returns at the no-units early
+    # return (git untouched).
+    orch._reset_step_state()
     result = orch._resolve_step()
     assert orch.gather_calls == 1
     assert not result.escalated
     assert any("no conflict units" in line for line in orch.out_lines)
 
     # The latch did not survive the step boundary.
-    assert not getattr(orch, "_jury_blocked_paths", set())
+    assert orch._jury_blocked_paths == set()

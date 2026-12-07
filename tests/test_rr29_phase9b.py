@@ -21,7 +21,9 @@ VERI = REPO / "src/capybase/verification.py"
 
 def test_rr29_46_54_59_latches_are_step_scoped():
     src = ORCH.read_text()
-    i = src.index("_jury_blocked_paths")
+    # the per-step latch sweep in _resolve_step, read from the head of
+    # that block: the signature-injection memo's clear
+    i = src.index('if hasattr(self, "_sig_declined_gate"):')
     sweep = src[i:i + 3500]
     for latch in ("_coherence_model_used", "_side_choice_adjudicated",
                   "_ju_stamped", "_ra_refuted"):

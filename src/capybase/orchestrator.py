@@ -12107,14 +12107,6 @@ attach_brief_advisory(prompt, _brief, _budget)
             self._gate_pass_cache = {}
         if hasattr(self, "_step_era_votes"):
             self._step_era_votes = {}
-        # RR-N-61: the RR-F-39 jury block latch is STEP-scoped like the
-        # declined-pair memo — a blocked path is a fact about ONE step's
-        # jury verdict; a later step touching the same path (e.g. after
-        # the interactive fallback resolves it) has an entirely new buffer
-        # and a fresh jury pass, and a stale latch would escalate it with
-        # the old step's frozen-code reason without a verdict.
-        if hasattr(self, "_jury_blocked_paths"):
-            self._jury_blocked_paths = set()
         # RR29-46/54/59: the same S28-85 law, three latches the sweep
         # missed — a declined pair, a consumed slot, and a stamped
         # path are each facts about ONE step's buffer. The coherence
@@ -32712,6 +32704,13 @@ attach_brief_advisory(prompt, _brief, _window)
           _capture_both_sides_for_step writes right after this runs. It
           clears the channel again first, so it is also right when the
           listing fails.
+        - ``_jury_blocked_paths`` and ``_pending_jury_degraded``: the
+          comment jury's block latch — a blocked path is a fact about
+          ONE step's jury verdict, and a later step touching the same
+          path has an entirely new buffer and a fresh pass; a stale latch
+          would escalate it with the old step's frozen-code reason
+          without a verdict — and the degraded outcomes stranded by a
+          run of it, which belong to that path's run alone.
 
         Not here, because they are not the step's. The gate's own
         stashes (``_last_gate_cmd``, ``_last_attributed_merge_errors``
@@ -32728,6 +32727,8 @@ attach_brief_advisory(prompt, _brief, _window)
         self._seam_entry_reason = None
         self._seam_entry_indicted = False
         self._step_conflict_paths = []
+        self._jury_blocked_paths = set()
+        self._pending_jury_degraded = []
 
     def _capture_both_sides_for_step(self):
         """FU-PH15-1a: stage-2/stage-3 blobs for this step's unmerged

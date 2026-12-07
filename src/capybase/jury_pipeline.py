@@ -108,6 +108,19 @@ def _juror_verdict_to_dict(v) -> dict:
     return juror_verdict_to_dict(v, explanation_limit=200) or {"verdict": None}
 
 
+def _jury_block(orch, path: str) -> None:
+    """Latch ``path`` on ``orch`` out of the rest of this step's jury
+    rounds: the stop signal the run loop reads before it stages.
+
+    The latch is the step's — a blocked path is a fact about one step's
+    jury verdict — and is cleared where every stash of one step is
+    (``_reset_step_state``). Made on first use, as most stashes are: a
+    pipeline that never latched carries no attribute at all."""
+    if not hasattr(orch, "_jury_blocked_paths"):
+        orch._jury_blocked_paths = set()
+    orch._jury_blocked_paths.add(path)
+
+
 class JuryPipelineMixin:
 
     def _reconcile_comments(
@@ -223,9 +236,7 @@ class JuryPipelineMixin:
                     # buffer proceeded with the stranded pending intact:
                     # the degradation path degraded nothing on its own
                     # trigger class.
-                    if not hasattr(self, "_jury_blocked_paths"):
-                        self._jury_blocked_paths: set[str] = set()
-                    self._jury_blocked_paths.add(path)
+                    _jury_block(self, path)
                     # RR29-01: any stranded degrade outcomes from THIS
                     # run are superseded by the path-level decline —
                     # clear them so the next run (enforce or shadow)
@@ -277,9 +288,7 @@ class JuryPipelineMixin:
                     # sink escaped un-belted: acceptance-by-omission on
                     # the fix's own trigger class. Latch, then the emit
                     # guarded, then return None.
-                    if not hasattr(self, "_jury_blocked_paths"):
-                        self._jury_blocked_paths: set[str] = set()
-                    self._jury_blocked_paths.add(path)
+                    _jury_block(self, path)
                     self._pending_jury_degraded = []
                     try:
                         self.journal.emit(
@@ -548,9 +557,7 @@ class JuryPipelineMixin:
                     session_id=self.journal.paths.session_id,
                     reason=f"[{lineage_id}] {reason}")))
         except Exception:  # noqa: BLE001 — the latch still fails closed
-            if not hasattr(self, "_jury_blocked_paths"):
-                self._jury_blocked_paths: set[str] = set()
-            self._jury_blocked_paths.add(path)
+            _jury_block(self, path)
 
     def _run_jury(
         self, path: str, outcome, units: list, language: str | None,
@@ -633,9 +640,7 @@ class JuryPipelineMixin:
                     {"lineage_id": "",  # RR57-73: one shape
                      "reason": "shadow_jury unavailable"},
                     step_index=self.step, path=path)
-                if not hasattr(self, "_jury_blocked_paths"):
-                    self._jury_blocked_paths: set[str] = set()
-                self._jury_blocked_paths.add(path)
+                _jury_block(self, path)
             return []
         # The LLM complete callable (reuses the resolution engine).
         def _complete(prompt: str) -> str:
@@ -710,9 +715,7 @@ class JuryPipelineMixin:
                     {"lineage_id": "",  # RR57-73: one shape
                      "reason": "jury_enforce unavailable"},
                     step_index=self.step, path=path)
-                if not hasattr(self, "_jury_blocked_paths"):
-                    self._jury_blocked_paths: set[str] = set()
-                self._jury_blocked_paths.add(path)
+                _jury_block(self, path)
         claims_evaluated = 0
         enforce_outcomes: list = []
         for action in outcome.final_plan.actions:
@@ -999,9 +1002,7 @@ class JuryPipelineMixin:
                      "outcomes": len(reopen_outcomes)},
                     step_index=self.step, path=path,
                 )
-                if not hasattr(self, "_jury_blocked_paths"):
-                    self._jury_blocked_paths: set[str] = set()
-                self._jury_blocked_paths.add(path)
+                _jury_block(self, path)
                 return None
             else:
                 # Observe-and-flag deployment: the escalation is advisory.
@@ -1120,9 +1121,7 @@ class JuryPipelineMixin:
                          + "); merge blocked per jury_human_review_blocks",
                          "outcomes": len(_still)},
                         step_index=self.step, path=path)
-                    if not hasattr(self, "_jury_blocked_paths"):
-                        self._jury_blocked_paths: set[str] = set()
-                    self._jury_blocked_paths.add(path)
+                    _jury_block(self, path)
                     return None
             elif getattr(self.config.future, "jury_human_review_blocks", True):
                 # RR-N-13 leg 3: exhaustion / repeated counterexample routes
@@ -1147,9 +1146,7 @@ class JuryPipelineMixin:
                      "outcomes": len(counterexamples)},
                     step_index=self.step, path=path,
                 )
-                if not hasattr(self, "_jury_blocked_paths"):
-                    self._jury_blocked_paths: set[str] = set()
-                self._jury_blocked_paths.add(path)
+                _jury_block(self, path)
                 return None
             else:
                 # Observe-and-flag deployment: the block is advisory.
@@ -1179,9 +1176,7 @@ class JuryPipelineMixin:
                                       if isinstance(o, HumanReviewOutcome)])},
                     step_index=self.step, path=path,
                 )
-                if not hasattr(self, "_jury_blocked_paths"):
-                    self._jury_blocked_paths: set[str] = set()
-                self._jury_blocked_paths.add(path)
+                _jury_block(self, path)
                 return None  # block: keep frozen code, stop for human review
         return buffer
 
