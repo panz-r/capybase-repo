@@ -26,26 +26,31 @@ seam — this module GATHERS, it does not prompt.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 
 from capybase.evolution import is_proven
-from capybase.replay_plan import ReplayObligationState, ReplayPlan
+from capybase.replay_plan import (
+    ReplayObligationState,
+    ReplayPlan,
+    symbol_pattern,
+)
 
 
 def _uses_symbol(preimage, symbol: str) -> bool:
-    """Word-boundary symbol reference (the S29-273 doctrine —
-    'send' never matches 'sender')."""
+    """Whether the preimage names ``symbol`` as one whole symbol (the
+    S29-273 doctrine — 'send' never matches 'sender').
+
+    The boundary is the plan's own (``replay_plan.symbol_pattern``). A
+    symbol that ends in punctuation (operator+, operator==, ~Foo) is
+    found where it is used — a word boundary never holds after it — and
+    is not found at the start of a longer operator (operator+ inside
+    operator+= or operator++). The strong link needs a relation proven
+    for that symbol alone: a residual of the longer operator is no
+    stale use of the shorter one."""
     if not symbol or not preimage:
         return False
     text = "\n".join(preimage)
-    # RR16-08: lookarounds, not \b — a symbol ENDING in punctuation
-    # (operator+, operator==, ~Foo) can never satisfy a trailing \b
-    # before '(' (\b needs a word char transition); the S29-273
-    # doctrine (send never matches sender) is preserved by (?<!\w)
-    # and (?!\w) exactly.
-    return re.search(rf"(?<!\w){re.escape(symbol)}(?!\w)",
-                     text) is not None
+    return symbol_pattern(symbol).search(text) is not None
 
 
 @dataclass

@@ -343,6 +343,45 @@ def test_rr16_08_operator_symbols_are_used_symbols():
     assert not _uses_symbol(["foobar();"], "foo")
 
 
+def test_an_operator_tailed_symbol_is_not_the_start_of_a_longer_operator():
+    """The plan's symbol boundary, at this seat too: operator+ is not
+    found inside operator+= or operator++, and operator-> not inside
+    operator->*. The plain lookaround found it there, and a residual
+    whose preimage mentioned only the longer operator stood in the
+    cluster of every relation proven for the shorter one."""
+    from capybase.residual_cluster import _uses_symbol
+
+    assert not _uses_symbol(["auto x = a.operator+=(b);"], "operator+")
+    assert not _uses_symbol(["auto x = a.operator++();"], "operator+")
+    assert not _uses_symbol(["auto p = a.operator->*(m);"], "operator->")
+    assert _uses_symbol(["auto x = a.operator+(b);"], "operator+")
+    assert _uses_symbol(["bool operator==(const V&) const;"], "operator==")
+    # a word-tailed symbol keeps the plain boundary
+    assert _uses_symbol(["foo = 1;"], "foo")
+    assert not _uses_symbol(["foobar();"], "foo")
+
+
+def test_a_residual_of_a_longer_operator_stands_out_of_the_shorter_ones_cluster():
+    """A relation is proven for operator+. A residual whose preimage
+    mentions operator+= only is not a stale use of it, and does not
+    coalesce with one that is."""
+    obligations = [
+        _ob("L1", "long.py", ("", "", "def l():", "    x = a.operator+=(b)")),
+        _ob("S1", "short.py", ("", "", "def s():", "    y = a.operator+(b)")),
+    ]
+    plan = build_replay_plan(obligations, source_commit="c0",
+                             target_tree="t0")
+    assert plan is not None
+    clusters = build_residual_clusters(
+        plan, obligations,
+        relations=[_rel(old="operator+", new="add", owner="Vec")])
+    by_id = {c.obligation_ids[0]: c for c in clusters
+             if len(c.obligation_ids) == 1}
+    assert sorted(c.obligation_ids for c in clusters) == [["L1"], ["S1"]]
+    assert by_id["L1"].callers == [] and by_id["L1"].evolution == []
+    assert by_id["S1"].callers == [("short.py", (4, 4))]
+
+
 def test_rr21_31_declarations_are_a_sorted_deduplicated_union():
     """RR21-31 (fails pre-fix): declarations was the ONE section
     built by in-place extend() — ordered by SYMBOL iteration rather
