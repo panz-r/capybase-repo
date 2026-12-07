@@ -274,3 +274,66 @@ def test_a_projected_block_fits_the_unit_as_the_projection_renders_it():
                    theirs="", base="")
     assert _match_views_to_units([foreign, inside], [unit], "", view)[0] is inside
     assert _match_views_to_units([foreign], [unit], "", view) == [None]
+
+
+def test_a_unit_with_one_block_of_its_own_takes_it_first():
+    """Two conflicts sit inside the first unit's marker block, and the
+    second unit is one of them. With that one's block listed first, one
+    greedy pass gave it to the first unit — nearer by its place in the
+    list — and the second unit kept its raw sides, though it has no other
+    block. A unit with one block of its own takes it before any other is
+    asked; the first unit then takes its other one."""
+    from capybase.conflict_extractor import _match_blocks_to_units
+    # the first unit: one conflict inside an identical frame on both sides
+    whole = Block(ours="same = 0;\nbeta = 1;\ntail = 0;\n",
+                  theirs="same = 0;\nbeta = 2;\ntail = 0;\n",
+                  base="same = 0;\nbeta = 0;\ntail = 0;\n")
+    inside = Block(ours="beta = 1;\n", theirs="beta = 2;\n", base="beta = 0;\n")
+    units = [_unit("a0", whole.ours, whole.theirs),
+             _unit("a1", inside.ours, inside.theirs)]
+    aligned = _match_blocks_to_units([inside, whole], units, whole.base)
+    assert aligned == [whole, inside]
+
+
+def test_two_units_with_the_same_single_block_keep_their_order():
+    """Two units whose one block of their own is the same: the one first in
+    order takes it, as one greedy pass gave it, and the other keeps its
+    raw sides."""
+    from capybase.conflict_extractor import _match_blocks_to_units
+    units = [_unit("a0", *_arm_sides("int16_t")),
+             _unit("a1", *_arm_sides("int16_t"))]
+    block = _arm_block("int16_t")
+    assert _match_blocks_to_units([block], units, _BASE_TEXT) == [block, None]
+
+
+def test_the_stamp_gives_a_unit_its_only_block(monkeypatch):
+    """The same shape at the stamp: the second unit's refined sides are its
+    own, where the one pass left it unstamped with the first unit holding
+    its block."""
+    import capybase.adapters.git_diff3 as D
+    from capybase.conflict_extractor import _refine_with_diff3
+    whole = Block(ours="same = 0;\nbeta = 1;\ntail = 0;\n",
+                  theirs="same = 0;\nbeta = 2;\ntail = 0;\n",
+                  base="same = 0;\nbeta = 0;\ntail = 0;\n")
+    inside = Block(ours="beta = 1;\n", theirs="beta = 2;\n", base="beta = 0;\n")
+    units = [_unit("a0", whole.ours, whole.theirs),
+             _unit("a1", inside.ours, inside.theirs)]
+    monkeypatch.setattr(D, "merge_file_diff3", lambda *a, **k: [inside, whole])
+    _refine_with_diff3(units, whole.base, whole.ours, whole.theirs)
+    assert units[1].structural_metadata["diff3_refined"] == {
+        "current": inside.ours, "base": inside.base, "replayed": inside.theirs}
+    assert units[0].structural_metadata["diff3_refined"]["base"] == whole.base
+
+
+def test_a_unit_with_one_view_of_its_own_takes_it_first():
+    """The window is homed by the same two passes as the stamp."""
+    from capybase.conflict_extractor import _match_views_to_units
+    whole = Block(ours="same = 0;\nbeta = 1;\ntail = 0;\n",
+                  theirs="same = 0;\nbeta = 2;\ntail = 0;\n",
+                  base="same = 0;\nbeta = 0;\ntail = 0;\n")
+    inside = Block(ours="beta = 1;\n", theirs="beta = 2;\n", base="beta = 0;\n")
+    units = [_unit("a0", whole.ours, whole.theirs),
+             _unit("a1", inside.ours, inside.theirs)]
+    view = lambda text: text  # noqa: E731
+    assert _match_views_to_units([inside, whole], units, whole.base, view) == [
+        whole, inside]

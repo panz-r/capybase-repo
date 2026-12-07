@@ -2393,6 +2393,49 @@ def _entity_name_from_signature(signature: str | None) -> str | None:
     return declaration_name(signature)
 
 
+def _home_by_two_passes(units: list, candidates: list, rank_of) -> list:
+    """Each unit takes the candidate that is its own, in two passes.
+
+    ``rank_of(ui, bi)`` is the rank of candidate ``bi`` for unit ``ui``, or
+    None when it is not that unit's; a lower rank is the nearer.
+
+    The first pass walks the units with exactly one candidate of their own
+    and each takes it, in the units' order. The second walks the rest, and
+    each takes its nearest unused candidate.
+
+    One greedy pass in the units' order starved a unit of its only block: a
+    block that was another unit's own as well stood nearer the first unit
+    and was taken there, and that other unit kept its raw sides where an
+    assignment giving each its own exists. A unit with one candidate takes
+    it before any other unit can. Where two units have the same single
+    candidate, the one first in order keeps it, as before.
+
+    Returns a list aligned with ``units``: a candidate, or None, per unit.
+    """
+    ranks = [[rank_of(ui, bi) for bi in range(len(candidates))]
+             for ui in range(len(units))]
+    aligned: list = [None] * len(units)
+    used: set[int] = set()
+    for ui, row in enumerate(ranks):
+        own = [bi for bi, rank in enumerate(row) if rank is not None]
+        if len(own) == 1 and own[0] not in used:
+            used.add(own[0])
+            aligned[ui] = candidates[own[0]]
+    for ui, row in enumerate(ranks):
+        if aligned[ui] is not None:
+            continue
+        best = None
+        for bi, rank in enumerate(row):
+            if rank is None or bi in used:
+                continue
+            if best is None or (rank, bi) < best[1:]:
+                best = (bi, rank, bi)
+        if best is not None:
+            used.add(best[0])
+            aligned[ui] = candidates[best[0]]
+    return aligned
+
+
 def _match_blocks_to_units(
     blocks: list, units: list, base_text: str,
 ) -> list:
@@ -2414,39 +2457,26 @@ def _match_blocks_to_units(
     block of its own, or one whose block's base is not in the base file,
     takes None and keeps its raw sides.
 
-    The walk is one greedy pass, in the units' order: each unit takes its
-    block before the next is asked. A block that is another unit's only
-    one can be this unit's too, and by standing nearer it is taken here;
-    that unit then takes None and keeps its raw sides, where an
-    assignment giving each its own exists. Nothing is claimed twice and
-    each outcome is honest; what such a step loses is a refinement, and
-    which way it goes follows the order of the blocks.
+    The walk is two passes (``_home_by_two_passes``). A unit with exactly
+    one block of its own takes it before a neighbour standing nearer can;
+    then every other unit takes its nearest unused block. One greedy pass
+    in the units' order gave that block to the neighbour and left the unit
+    with its raw sides, where an assignment giving each its own exists.
+    Nothing is claimed twice.
 
     Returns a list aligned with ``units``: a block, or None, per unit.
     """
-    aligned: list = []
-    used: set[int] = set()
-    for ui, unit in enumerate(units):
-        best = None
-        for bi, block in enumerate(blocks):
-            if bi in used:
-                continue
-            if block.base and block.base not in base_text:
-                continue
-            if _refined_placement(block, unit) is not None:
-                rank = (0, abs(bi - ui))
-            elif _is_the_unit_widened(block, unit):
-                rank = (1, abs(bi - ui))
-            else:
-                continue
-            if best is None or rank < best[1]:
-                best = (bi, rank)
-        if best is None:
-            aligned.append(None)
-            continue
-        used.add(best[0])
-        aligned.append(blocks[best[0]])
-    return aligned
+    def rank_of(ui, bi) -> "tuple[int, int] | None":
+        block = blocks[bi]
+        if block.base and block.base not in base_text:
+            return None
+        if _refined_placement(block, units[ui]) is not None:
+            return (0, abs(bi - ui))
+        if _is_the_unit_widened(block, units[ui]):
+            return (1, abs(bi - ui))
+        return None
+
+    return _home_by_two_passes(units, blocks, rank_of)
 
 
 def _match_views_to_units(blocks: list, units: list, base_text: str, view) -> list:
@@ -2461,36 +2491,28 @@ def _match_views_to_units(blocks: list, units: list, base_text: str, view) -> li
     unit without a view of its own is shown the stamp, then its raw sides.
 
     Of the unused views that fit, the one nearest the unit's own place wins,
-    in one greedy pass as the blocks' walk is. A block whose base is not in
-    the base file, as the view renders it, fits nothing.
+    in the same two passes as the blocks' walk: a unit with exactly one
+    view of its own takes it first. A block whose base is not in the base
+    file, as the view renders it, fits nothing.
 
     Returns a list aligned with ``units``: a block, or None, per unit.
     """
-    aligned: list = []
-    used: set[int] = set()
-    base_seen = None  # the base as the view renders it, when a block asks
-    for ui, unit in enumerate(units):
-        seen = _seen_through(unit, view)
-        best = None
-        for bi, block in enumerate(blocks):
-            if bi in used:
-                continue
-            if block.base:
-                if base_seen is None:
-                    base_seen = view(base_text)
-                if block.base not in base_seen:
-                    continue
-            if not (_is_a_run_of(block.ours, seen.current.text)
-                    and _is_a_run_of(block.theirs, seen.replayed.text)):
-                continue
-            if best is None or abs(bi - ui) < best[1]:
-                best = (bi, abs(bi - ui))
-        if best is None:
-            aligned.append(None)
-            continue
-        used.add(best[0])
-        aligned.append(blocks[best[0]])
-    return aligned
+    base_seen: list = []  # the base as the view renders it, when a block asks
+
+    def rank_of(ui, bi) -> "int | None":
+        block = blocks[bi]
+        seen = _seen_through(units[ui], view)
+        if block.base:
+            if not base_seen:
+                base_seen.append(view(base_text))
+            if block.base not in base_seen[0]:
+                return None
+        if not (_is_a_run_of(block.ours, seen.current.text)
+                and _is_a_run_of(block.theirs, seen.replayed.text)):
+            return None
+        return abs(bi - ui)
+
+    return _home_by_two_passes(units, blocks, rank_of)
 
 
 def _seen_through(unit, view):
