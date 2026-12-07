@@ -3730,13 +3730,11 @@ def _side_preference_note(unit) -> str:
     rep = sides.get("replayed") or ""
     if not base or not cur or not rep:
         return ""
-    from capybase.merge_intent import side_churn
+    from capybase.merge_intent import churn_near_tie, side_churn
     c = side_churn(base, cur)
     r = side_churn(base, rep)
-    if max(c, r) == 0:
-        return ""
-    if abs(c - r) / max(c, r) < 0.35:
-        return ""  # near-symmetric churn: both sides did real work
+    if churn_near_tie(c, r):
+        return ""  # no churn, or near-symmetric: both sides did real work
     high_is_current = c > r
     high_text = cur if high_is_current else rep
     low_name = "replayed" if high_is_current else "current"

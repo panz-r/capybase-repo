@@ -10,6 +10,7 @@ monkeypatch seams that resolve through orchestrator's globals).
 
 from __future__ import annotations
 
+from capybase.merge_intent import churn_near_tie
 from capybase.whole_file_sides import _whole_side_churn
 
 # S28-86 heuristic-hygiene: the adjudication-confidence floor shared by the
@@ -42,13 +43,13 @@ def _near_one_sided_takeover(
             return None
         # RR25-35: NEAR-symmetric is symmetric — 28-vs-30 churn (14
         # vs 15 changed lines) erased the smaller side's whole
-        # rewrite without tier-2 ever seeing it; the same 0.35
-        # ratio _whole_side_heuristic/ChurnFallbackTakeover use.
+        # rewrite without tier-2 ever seeing it; the shared near-tie
+        # test _whole_side_heuristic and the churn takeover use.
         # min == 0 is the genuinely one-sided shape (a side equal
         # to base).
         if (min(c, r) > 0
                 and sides.get("current", "") != sides.get("replayed", "")
-                and abs(c - r) / max(c, r) < 0.35):
+                and churn_near_tie(c, r)):
             return None
         return "current" if c > r else "replayed"
     return None

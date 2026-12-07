@@ -27,9 +27,9 @@ escalation stands (the defer-to-ladder precedent's file-level twin).
 from types import SimpleNamespace
 
 from capybase.conflict_model import ConflictSide, ConflictUnit
+from capybase.merge_intent import churn_near_tie
 from capybase.orchestrator import (
     Orchestrator,
-    _churn_near_tie,
     _file_era_evidence,
     _is_pure_side_take,
 )
@@ -169,10 +169,45 @@ def test_file_era_evidence_reads_the_auto_merged_majority():
 
 
 def test_churn_near_tie_matches_the_whole_side_factor():
-    assert _churn_near_tie(11115, 11109) is True    # redis-0049's file churn
-    assert _churn_near_tie(811, 1052) is True       # 0.23 asymmetry
-    assert _churn_near_tie(100, 500) is False       # a real asymmetry
-    assert _churn_near_tie(0, 0) is True
+    assert churn_near_tie(11115, 11109) is True    # redis-0049's file churn
+    assert churn_near_tie(811, 1052) is True       # 0.23 asymmetry
+    assert churn_near_tie(100, 500) is False       # a real asymmetry
+    assert churn_near_tie(0, 0) is True            # neither side changed
+    assert churn_near_tie(0, 10) is False          # a side identical to base
+
+
+def test_the_near_tie_ratio_is_written_once():
+    """The predicate that judges two sides' churn a near-tie was written at
+    seven seats, each with the ratio of its own and a comment pointing at
+    the others. One predicate stands beside the churn it reads now, and a
+    seat adds what its own doctrine needs beside the call. The census: the
+    ratio's division stands in one module, and every seat that judged by it
+    reads the one predicate."""
+    import inspect
+    import re
+    from pathlib import Path
+
+    import capybase
+    from capybase import (
+        adjudication_prompts,
+        era_votes,
+        mechanisms,
+        merge_intent,
+        orchestrator,
+        resolution_engine,
+        whole_file_sides,
+    )
+    division = re.compile(r"abs\(\s*[\w.]+\s*-\s*[\w.]+\s*\)\s*/\s*max\(")
+    divided = [
+        path.name for path in sorted(
+            Path(capybase.__file__).parent.rglob("*.py"))
+        if division.search(path.read_text(encoding="utf-8"))]
+    assert divided == ["merge_intent.py"]
+    assert merge_intent.CHURN_NEAR_TIE == 0.35
+    for mod in (mechanisms, whole_file_sides, resolution_engine,
+                adjudication_prompts, orchestrator):
+        assert "churn_near_tie(" in inspect.getsource(mod), mod.__name__
+    assert "_churn_near_tie" not in inspect.getsource(era_votes)
 
 
 def test_only_pure_side_takes_vote():

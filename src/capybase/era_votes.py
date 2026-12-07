@@ -52,14 +52,6 @@ def _is_pure_side_take(unit, candidate) -> bool:
             return True
     return False
 
-def _churn_near_tie(cur_churn: float, rep_churn: float) -> bool:
-    """S30-161b: the shared near-tie test (the factor _whole_side_heuristic
-    has always used for whole-side adjudication — 0.35 relative asymmetry).
-    A wholesale near-tie is exactly where list order silently decided the
-    side (redis-0049: 11115 vs 11109)."""
-    mx = max(cur_churn, rep_churn)
-    return mx == 0 or abs(cur_churn - rep_churn) / mx < 0.35
-
 def _era_vote_conflicts(era_vote: dict | None, winning_side: str) -> bool:
     """S30-166 (the third consumer gap): a DECISIVE file-era vote against
     the whole-file promotion's winner. The vote is the auto-merged
@@ -70,7 +62,7 @@ def _era_vote_conflicts(era_vote: dict | None, winning_side: str) -> bool:
     if not era_vote or era_vote.get("vote") not in ("current", "replayed"):
         return False
     # RR39-67: the near-tie bypass was INVERTED — it returned False
-    # (no conflict) exactly when _churn_near_tie fired, i.e. precisely
+    # (no conflict) exactly when the churn was a near-tie, i.e. precisely
     # where the docstring says the vote must break the silent
     # list-order tie (redis-0049: 11115 vs 11109, a 0.05% churn
     # difference). The bypass removed, the vote is honored in

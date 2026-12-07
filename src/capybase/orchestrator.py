@@ -192,6 +192,8 @@ from capybase.micro_ops import (  # noqa: F401 — compat surface
     _try_signature_injection,
 )
 
+from capybase.merge_intent import churn_near_tie
+
 # RF-811 (whole_file_sides): moved verbatim to capybase.whole_file_sides; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.whole_file_sides import (  # noqa: F401 — compat surface
@@ -213,7 +215,6 @@ from capybase.whole_file_sides import (  # noqa: F401 — compat surface
 # RF-811 (era_votes): moved verbatim to capybase.era_votes; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.era_votes import (  # noqa: F401 — compat surface
-    _churn_near_tie,
     _era_consistency_note,
     _era_election,
     _era_vote,
@@ -2791,7 +2792,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         _near_tie = False
         _fev = (getattr(self, "_step_file_era", {}) or {}).get(unit.path)
         if _fev:
-            _near_tie = _churn_near_tie(_fev["cur_churn"], _fev["rep_churn"])
+            _near_tie = churn_near_tie(_fev["cur_churn"], _fev["rep_churn"])
             if _fev.get("vote") in ("current", "replayed"):
                 _first = _fev["vote"]
                 _second = "replayed" if _first == "current" else "current"
@@ -30132,9 +30133,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 else:
                     cur_churn = _str_churn(base_text, sides.get("current", ""))
                     rep_churn = _str_churn(base_text, sides.get("replayed", ""))
-                    if (max(cur_churn, rep_churn) == 0
-                            or (abs(cur_churn - rep_churn)
-                                / max(cur_churn, rep_churn)) < 0.35):
+                    if churn_near_tie(cur_churn, rep_churn):
                         choice = "replayed"
                     else:
                         choice = ("current" if cur_churn > rep_churn

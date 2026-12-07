@@ -103,12 +103,12 @@ class F1Tier1Takeover:
         # premise ('that side barely changed') needs ASYMMETRY, and
         # 28-vs-30 churn (14 vs 15 changed lines) erased the
         # smaller side's whole rewrite without tier-2 ever seeing
-        # it; ChurnFallbackTakeover's own 0.35 ratio is the law
-        # here too (min_churn == 0 is the genuinely one-sided
-        # shape — a side identical to base)
+        # it; the shared near-tie test is the law here too
+        # (min_churn == 0 is the genuinely one-sided shape — a side
+        # identical to base, which is no tie)
+        from capybase.merge_intent import churn_near_tie
         if (min_churn > 0 and current != replayed
-                and max_churn > 0
-                and abs(c_churn - r_churn) / max_churn < 0.35):
+                and churn_near_tie(c_churn, r_churn)):
             return None  # near-symmetric conflict → tier-2
 
         # Take the high-churn side (the low-churn side ≈ base)
@@ -305,15 +305,16 @@ class ChurnFallbackTakeover:
         compiling = [s for s, ok in self._compiling_sides.items() if ok]
         if sorted(compiling) != ["current", "replayed"]:
             return None  # not exactly both — compile-clean/tier-2 territory
-        from capybase.merge_intent import side_churn
+        from capybase.merge_intent import churn_near_tie, side_churn
 
         c = side_churn(ctx.base_text, ctx.sides.get("current", ""))
         r = side_churn(ctx.base_text, ctx.sides.get("replayed", ""))
-        # _whole_side_heuristic's exact policy (threshold 0.35, corpus-
-        # validated on the four whole-file cases): massive asymmetry → the
-        # higher-churn side carries the merge intent; near-symmetric (or
-        # both ≈ base) → replayed, the commit being applied.
-        if max(c, r) == 0 or abs(c - r) / max(c, r) < 0.35:
+        # _whole_side_heuristic's exact policy (the shared near-tie
+        # ratio, corpus-validated on the four whole-file cases): massive
+        # asymmetry → the higher-churn side carries the merge intent;
+        # near-symmetric (or both ≈ base) → replayed, the commit being
+        # applied.
+        if churn_near_tie(c, r):
             side = "replayed"
         else:
             side = "current" if c > r else "replayed"

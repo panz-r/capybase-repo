@@ -574,13 +574,15 @@ def _whole_side_heuristic(base_text: str, sides: dict[str, str]) -> str:
     (deletions/rewrites: keep the side that actually changed). Near-
     symmetric churn means both sides did the same-sized work on the same
     block — a refinement pair (rename/style pass); prefer replayed, the
-    commit being applied, i.e. the newer pass. Threshold 0.35 validated on
-    the corpus's four known whole-file cases (0063 0.28→replayed, 0067
-    0.99→current, 0073 0.99→current, clickhouse-0041 0.03→replayed).
+    commit being applied, i.e. the newer pass. The near-tie ratio
+    (``CHURN_NEAR_TIE``) was validated on the corpus's four known
+    whole-file cases (0063 0.28→replayed, 0067 0.99→current, 0073
+    0.99→current, clickhouse-0041 0.03→replayed).
     """
+    from capybase.merge_intent import churn_near_tie
     c = _whole_side_churn(base_text, sides.get("current", ""))
     r = _whole_side_churn(base_text, sides.get("replayed", ""))
-    if max(c, r) == 0 or abs(c - r) / max(c, r) < 0.35:
+    if churn_near_tie(c, r):
         return "replayed"
     return "current" if c > r else "replayed"
 

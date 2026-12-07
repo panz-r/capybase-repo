@@ -1055,6 +1055,27 @@ def side_churn(base_text: str, side_text: str) -> int:
     return n
 
 
+#: Two sides whose churn differs by less than this share of the larger did
+#: the same-sized work; the churn orders neither.
+CHURN_NEAR_TIE = 0.35
+
+
+def churn_near_tie(cur_churn: float, rep_churn: float) -> bool:
+    """Whether two sides' churn against the base is a near-tie: neither
+    side changed, or they differ by less than ``CHURN_NEAR_TIE`` of the
+    larger.
+
+    The one test every seat that judges a side by its churn makes — the
+    whole-side factor, the churn fallback takeover, the repair's
+    tie-break — and no seat writes the ratio of its own. A near-tie is
+    exactly where a list's order silently decided the side (redis-0049:
+    11115 against 11109 changed lines). A seat whose doctrine needs more
+    — for some, a side identical to the base is no tie — adds it beside
+    the call."""
+    mx = max(cur_churn, rep_churn)
+    return mx == 0 or abs(cur_churn - rep_churn) / mx < CHURN_NEAR_TIE
+
+
 def side_preservation(
     base_text: str, side_text: str, output_text: str
 ) -> float | None:
