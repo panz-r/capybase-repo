@@ -668,3 +668,30 @@ def test_rr21_51_preprocessor_arms_are_brace_neutral():
     pts3 = _statement_split_points_side(
         "\n".join(body3 * 8), language="c", max_lines=20, min_splits=3)
     assert pts3                            # splits found, no drift
+
+
+def test_a_failed_raw_merge_file_is_a_silent_no_op(monkeypatch):
+    """The refinement's contract: every failure is a silent no-op. git's
+    merge-file can fail (its ceiling, a transient OSError, git absent)
+    and the adapter answers None; the projected pass may then merge
+    clean and answer []. The safety guard read ``len(blocks)`` on the
+    None and raised, and the step's extraction of the whole path was
+    skipped for an advisory refinement's transient failure."""
+    from capybase.adapters import git_diff3
+    from capybase.conflict_extractor import _refine_with_diff3
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="a.cpp", language="cpp",
+        conflict_type="UU", unit_id="a:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int x = 1;\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int x = 2;\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int x = 3;\n"),
+        original_worktree_text="int x = 1;\n", marker_span=(0, 0),
+        structural_metadata={})
+    monkeypatch.setattr(git_diff3, "merge_file_diff3", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "capybase.conflict_extractor._maybe_use_projected",
+        lambda *a, **k: [])
+    _refine_with_diff3([unit], "int x = 1;\n", "int x = 2;\n", "int x = 3;\n",
+                       project_separators=True, language="cpp")
+    assert unit.structural_metadata == {}

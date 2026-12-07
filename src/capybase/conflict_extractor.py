@@ -2755,7 +2755,8 @@ def _refine_with_diff3(
         # blocks had real conflicts, the projection silently lost them — keep
         # the raw blocks. This is critical for nlohmann-0019 where the
         # separator projection produces 0 blocks from 79 real conflicts.
-        if projected is not None and (len(projected) > 0 or len(blocks) == 0):
+        # ``not blocks``: merge-file may have failed and answered None.
+        if projected is not None and (len(projected) > 0 or not blocks):
             # Only use projected for diff3_projected (prompt builder). Keep raw
             # blocks for diff3_refined (resolver). When the projected block
             # count matches the unit count, store it for the prompt builder.
