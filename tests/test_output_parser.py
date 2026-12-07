@@ -256,3 +256,31 @@ def test_rr23_01_lock_contention_is_tool_agnostic():
     assert classify_test_output(
         "pytest -q", "1 failed", "E   AssertionError\n",
         returncode=1).kind != "lock_contention"
+
+
+def test_the_lock_legs_pattern_is_the_two_harnesses_union():
+    """The tool-agnostic lock leg's pattern re-wrote the five alternatives
+    of the two harnesses' patterns as literals of its own. Nothing pinned
+    that the three agreed, and the cargo pattern it copied had no other
+    reader: an alternative changed at one harness and not at the leg would
+    have read a finished run as one that never completed. The union is
+    built from the two patterns now."""
+    from capybase.test_output import (
+        _ANY_COMPLETED_RE,
+        _CARGO_COMPLETED_RE,
+        _PYTEST_COMPLETED_RE,
+    )
+
+    assert _ANY_COMPLETED_RE.pattern == "|".join(
+        f"(?:{pattern.pattern})"
+        for pattern in (_PYTEST_COMPLETED_RE, _CARGO_COMPLETED_RE))
+    # and it matches exactly what one of the two matches
+    for line in ("=== 3 failed in 0.05s ===", "1 passed in 0.01s",
+                 "test result: ok. 5 passed; 0 failed",
+                 "error[E0425]: cannot find value",
+                 "error: could not compile `x`",
+                 "=== ERRORS ===", "INTERNALERROR: OSError",
+                 "no tests ran", ""):
+        either = bool(_PYTEST_COMPLETED_RE.search(line)
+                      or _CARGO_COMPLETED_RE.search(line))
+        assert bool(_ANY_COMPLETED_RE.search(line)) is either, line

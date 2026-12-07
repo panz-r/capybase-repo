@@ -212,14 +212,13 @@ _CARGO_COMPLETED_RE = re.compile(
     r"|could not compile",
     re.IGNORECASE | re.MULTILINE)
 #: the dispatch's tool-agnostic lock leg consults BOTH sets (either
-#: harness's verdict means the run completed).
+#: harness's verdict means the run completed). Built from the two
+#: patterns: each alternative grouped, so the leg is what the harnesses
+#: say and nothing of its own.
 _ANY_COMPLETED_RE = re.compile(
-    "|".join((r"(?:===\s*\d+[^=\n]*?(?:failed|passed))",
-              r"(?:^\d+ (?:failed|passed))",
-              r"(?:test result:\s*(?:ok|FAILED|ignored))",
-              r"(?:^\s*error(?:\[[A-Z]\d+\])?:\s)",
-              r"(?:could not compile)")),
-    re.IGNORECASE | re.MULTILINE)
+    "|".join(f"(?:{pattern.pattern})"
+             for pattern in (_PYTEST_COMPLETED_RE, _CARGO_COMPLETED_RE)),
+    _PYTEST_COMPLETED_RE.flags & _CARGO_COMPLETED_RE.flags)
 
 
 def parse_pytest(stdout: str, stderr: str, *, returncode: int) -> TestVerdict:
