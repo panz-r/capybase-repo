@@ -16,7 +16,6 @@ from capybase.orchestrator import _try_signature_injection
 from capybase.signature_repair import (
     extract_signature_gaps,
     find_declaration_line,
-    has_signature_gap,
     inject_declaration,
 )
 
@@ -54,8 +53,9 @@ def test_extract_undeclared_identifiers_with_lines():
     assert ("parser_cache", 155) in gaps
     assert ("cache", 375) in gaps
     assert ("keyword_helper", None) in gaps
-    assert has_signature_gap([_0126])
-    assert not has_signature_gap(["no matching function for call to f()"])
+    assert extract_signature_gaps([_0126])
+    assert not extract_signature_gaps(
+        ["no matching function for call to f()"])
 
 
 def test_declaration_shape_accepts_real_side_lines_and_rejects_usages():

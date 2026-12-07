@@ -136,12 +136,6 @@ def extract_signature_gaps(
     return out
 
 
-def has_signature_gap(messages: list[str]) -> bool:
-    """True when any failure message names a missing declaration — the
-    shape the wf repair budget raise (1 -> 3) is licensed for."""
-    return bool(extract_signature_gaps(messages))
-
-
 def find_declaration_line(side_texts: list[str], identifier: str) -> str | None:
     """First declaration-shaped line for ``identifier`` across the sides.
 
