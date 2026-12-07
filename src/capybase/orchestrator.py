@@ -15778,11 +15778,20 @@ attach_brief_advisory(prompt, _brief, _budget)
         RR-F-04: ``stage=False`` is the READ-ONLY probe flavor — the
         feasibility probes write a side's whole file to judge it, and a
         passing probe must never ``git add`` the probed text (the restore
-        fixes only the worktree, the index would keep the probe). A staged
-        success CONSUMES the list: shipped entries are cleared so no later
-        seam's re-gate re-stages them."""
+        fixes only the worktree, the index would keep the probe). The
+        probe also judges a result of its own: the gate writes its verdict
+        on the result it is handed, and handed the step's own, a clean
+        probe left the step's record saying its tree had passed the tests
+        on a step that then escalated. A staged success CONSUMES the list:
+        shipped entries are cleared so no later seam's re-gate re-stages
+        them."""
+        # The throwaway carries the step's units: the gate reads them for
+        # the merged paths and for the crate a cargo check runs from.
+        judged = result if stage else StepResult(
+            step_index=self.step,
+            units_by_path=dict(getattr(result, "units_by_path", None) or {}))
         try:
-            ok = bool(self._run_tests("pre_continue", result))
+            ok = bool(self._run_tests("pre_continue", judged))
         except Exception:  # noqa: BLE001 — a broken re-gate must not wedge the loop
             ok = False
         self.journal.emit(

@@ -794,3 +794,68 @@ def test_multi_frame_writes_bytes_back_when_a_stem_matches_a_binary_file():
     probes = [p for n, p in fake.journal.events
               if n == "stall_frame_probe" and p.get("multi")]
     assert [p["files"] for p in probes] == [["doc/file.gif"]] * 2
+
+
+# ---------------------------------------------------------------------------
+# a probe judges a result of its own
+# ---------------------------------------------------------------------------
+
+
+def _with_the_real_gate(fake):
+    """The fork with the real micro re-gate. The gate answers by file
+    content and, as the gate does, writes its verdict on the result it is
+    handed; every result it was handed is kept."""
+    held = []
+
+    def _run_tests(label, result, **kw):
+        held.append(result)
+        clean = (fake.repo / fake.path).read_text(encoding="utf-8") in fake.clean_texts
+        result.tests_passed = clean
+        return clean
+    fake._run_tests = _run_tests
+    fake._micro_re_gate = Orchestrator._micro_re_gate.__get__(fake)
+    fake.gate_results = held
+    return fake
+
+
+def test_a_tie_that_declines_leaves_the_seams_verdict_on_the_step():
+    """Both frames probe clean and the tie abstains: the step escalates.
+    The probes handed the step's own result to the gate, which writes its
+    verdict there, so the step's record then said its tree had passed the
+    tests, and the experience of a failed tree read as passing. A probe
+    judges a result of its own: the step keeps the verdict the seam left
+    on it."""
+    fake = _with_the_real_gate(_tie_fake())
+    fake.result.tests_passed = False       # the seam's verdict on the merged tree
+    assert _fork(fake, _Client(_outcome("NONE_OF_THE_ABOVE"))) is False
+    assert fake.result.tests_passed is False
+    assert len(fake.gate_results) == 2
+    assert all(r is not fake.result for r in fake.gate_results)
+
+
+def test_the_probe_flavor_gates_a_throwaway_result_and_the_take_the_steps_own():
+    """What the two flavors hand the gate. The throwaway carries the
+    step's units: the gate reads them for the merged paths and for the
+    crate a cargo check runs from. The take judges the step's own result,
+    and its verdict is the step's."""
+    from types import SimpleNamespace
+
+    from capybase.unit_outcomes import StepResult
+
+    held = []
+
+    def _run_tests(label, result, **kw):
+        held.append(result)
+        result.tests_passed = True
+        return True
+    holder = SimpleNamespace(step=3, journal=_Journal(), _micro_patched_paths=[])
+    holder._run_tests = _run_tests
+    result = StepResult(step_index=3)
+    result.tests_passed = False
+    result.units_by_path = {"pkg/a.c": []}
+    assert Orchestrator._micro_re_gate(holder, result, stage=False) is True
+    assert held[0] is not result and held[0].step_index == 3
+    assert list(held[0].units_by_path) == ["pkg/a.c"]
+    assert result.tests_passed is False
+    assert Orchestrator._micro_re_gate(holder, result) is True
+    assert held[1] is result and result.tests_passed is True
