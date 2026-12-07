@@ -85,8 +85,10 @@ def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
     build.rs spawning a sleeper parked the engine past every ceiling,
     defeating the stdin wall and the hard ceilings alike). The child
     leads its own session; on expiry the WHOLE GROUP dies before the
-    pipes are read. Returns the CompletedProcess, or None on timeout.
-    The caller's FileNotFoundError/UnicodeError handling is unchanged."""
+    pipes are read. Returns the CompletedProcess and a flag that is True
+    when the run was killed at its ceiling; a caller reads the flag and
+    refuses on it, since the killed run's output is no verdict. The
+    caller's FileNotFoundError/UnicodeError handling is unchanged."""
     import signal
     proc = subprocess.Popen(
         argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -289,6 +291,10 @@ class RustAnalyzerRunner:
                             break
                 except OSError:
                     pass
+        if _timed_out:
+            # a compile killed at its ceiling is no verdict: the file is
+            # already back, and the sibling seats refuse the same way
+            return Diagnostics(checked=False, tool="cargo")
         diags, _torn = _parse_cargo_messages(proc.stdout, path)
         # RR43-34 (RF-899): a TORN stream (U+2028/\x0c inside cargo's
         # JSON strings splits the error's own line) parses to span-less

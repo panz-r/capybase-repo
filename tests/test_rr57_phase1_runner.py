@@ -35,6 +35,31 @@ def test_rr57_78_the_session_kill_beats_a_pipe_holding_grandchild():
     assert elapsed < 10, elapsed  # not parked on the grandchild
 
 
+def test_a_cargo_check_killed_at_its_ceiling_is_no_verdict(tmp_path):
+    """A stand-in cargo that sleeps, under a one-second ceiling. The
+    cargo seat read nothing of the flag the bounded runner returns:
+    the killed run's empty output parsed into a clean verdict — checked,
+    no diagnostics — where the three sibling seats refuse by name. A
+    compile that was killed at its ceiling is no compile."""
+    from capybase.adapters.lsp import RustAnalyzerRunner
+    repo = tmp_path / "crate"
+    (repo / "src").mkdir(parents=True)
+    (repo / "Cargo.toml").write_text(
+        "[package]\nname = 'x'\nversion = '0.1.0'\n")
+    (repo / "src" / "lib.rs").write_text("pub fn f() {}\n")
+    stand_in = tmp_path / "cargo"
+    stand_in.write_text("#!/bin/sh\nexec sleep 30\n")
+    stand_in.chmod(0o755)
+    runner = RustAnalyzerRunner(cargo_path=str(stand_in), timeout=1)
+    t0 = time.monotonic()
+    out = runner.check("pub fn f() {}", path="src/lib.rs", repo_root=str(repo))
+    assert time.monotonic() - t0 < 20
+    assert out.checked is False and out.tool == "cargo"
+    assert out.diagnostics == []
+    # the file is back as the check found it
+    assert (repo / "src" / "lib.rs").read_text() == "pub fn f() {}\n"
+
+
 def test_rr57_77_the_ceiling_is_runner_wide():
     """The ceiling ternary at BOTH tool seats (the source grain — the
     RR54-01 idiom; the constructions pass timeout=None and only the
