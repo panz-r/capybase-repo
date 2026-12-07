@@ -15,7 +15,7 @@ from capybase.decisions import (
 )
 from capybase.investigation import (
     CentralInvestigator,
-    _seed_symbol_v2,
+    _unit_seed_v2,
 )
 from tests.test_investigation_seat import (
     _Journal,
@@ -174,11 +174,11 @@ def test_seed_falls_through_to_structural_signature():
     u.enclosing_symbol = ""
     u.structural_metadata = {
         "enclosing_node_signature": "void OptimizerPass::Transform(Token &t, int depth)"}
-    assert _seed_symbol_v2(u) == "Transform"
+    assert _unit_seed_v2(u).spelling == "Transform"
     # enclosing_symbol still wins when present
     u2 = _Unit(id="y", replayed=_Side("  f.x(t);\n"))
     u2.enclosing_symbol = "Parser::ParseKeyword"
-    assert _seed_symbol_v2(u2) == "ParseKeyword"
+    assert _unit_seed_v2(u2).spelling == "ParseKeyword"
 
 
 # --- fabric-shaped records + no-oracle ------------------------------------------------

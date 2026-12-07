@@ -1269,8 +1269,9 @@ def investigation_seat(unit, worktree_root: str,
                        journal=None, *, step: int | None = None,
                        cache: dict | None = None,
                        max_rounds: int = 2) -> str:
-    """THE FIRST LIVE MILESTONE SEAT: one investigation per unit, wired
-    by the orchestrator into the ResolveContextBuilder (the S31-1 rename).
+    """THE FIRST LIVE MILESTONE SEAT: one investigation per unit, served
+    to the resolve prompt through the CentralInvestigator (the S31-1
+    rename), which the orchestrator wires.
 
     Laws at the seat: (1) ADVISORY ONLY — the return value is rendered
     prompt data, never an instruction; the landing gates keep all
@@ -1474,12 +1475,6 @@ def _unit_seed_v2(unit) -> SymbolSeed | None:
                     source="structural_signature", source_region=path,
                     enclosing_scope=sig)
     return _unit_seed(unit)
-
-
-def _seed_symbol_v2(unit) -> str:
-    """The v2 seed SPELLING, or '' (typed face: _unit_seed_v2)."""
-    seed = _unit_seed_v2(unit)
-    return seed.spelling if seed is not None else ""
 
 
 class CentralInvestigator:
