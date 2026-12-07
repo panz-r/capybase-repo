@@ -53,6 +53,7 @@ from capybase.reopen_common import (
     evidence_lines,
     file_spans,
     keep_round,
+    land,
     other_side,
     side_text,
     taken_side,
@@ -684,101 +685,75 @@ def _land(orch, result, path, target: Path, buffer: str, here: list,
           new_texts: dict, candidate: str, val, _decline,
           *, takeover_ou=None, takeover_side: str | None = None,
           _restore=None) -> bool:
-    """Write the reopened buffer, re-point the units' accepted candidates,
-    and let the same gate judge. On a failed gate the take stands again.
+    """Land the units' takes (``reopen_common.land``) and let the same
+    gate judge. On a failed gate the take stands again.
 
-    ``_restore`` puts the file's pre-rung bytes and the gate's verdict on
-    them back. The write, a landing step or the gate itself can raise;
-    nothing then judged the candidate, so the file, the outcomes and the
-    patched list all go back before the error surfaces, and the rung's
-    belt journals it as a decline. On a failed gate the caller
-    restores: the take stands again on the tree the seam judged."""
-    # R1: when verify_file repaired the candidate (e.g. brace coherence
-    # repair), the buffer that actually compiled is val.resolved_text —
-    # write that validated text, not the unrepaired splice.
-    validated = getattr(val, "resolved_text", None)
-    write_buf = validated if isinstance(validated, str) and validated else buffer
-    saved = []
-    saved_siblings = []
+    The takeover is this rung's own step inside the landing: given a
+    takeover outcome, the other units of the file the flow had superseded
+    stand again, on the takeover's candidate where they have none of their
+    own, and the takeover outcome is superseded in their place. A raise
+    inside the landing puts the file, the outcomes, the takeover and the
+    patched list back before it reaches the rung's belt. On a failed gate
+    the caller restores: the take stands again on the tree the seam
+    judged."""
+    landings = [
+        (ou, cand.model_copy(update={
+            "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
+            "resolved_text": new_texts[unit.unit_id],
+            "provenance": (
+                f"deterministic_source_{other_side(side)}_only"
+                if candidate == "other_side" else WEAVE_PROVENANCE),
+            "prompt_version": f"{MECHANISM}.{candidate}",
+            "explanation": (
+                f"the suite failed on the {side} take; "
+                + ("the other side passes the gate" if candidate
+                   == "other_side" else
+                   "the model's weave of both arms passes the gate")),
+        }))
+        for ou, unit, cand, side in here]
+    saved_siblings: list = []
     saved_takeover_sup = (
         getattr(takeover_ou, "superseded", False)
         if takeover_ou is not None else None)
-    prev_patched = list(getattr(orch, "_micro_patched_paths", None) or [])
 
-    def _unland():
-        """The take stands again: every outcome and the patched-path list
-        as they were before the landing."""
-        for ou, prev_acc, prev_sup in saved:
-            ou.accepted = prev_acc
-            ou.superseded = prev_sup
+    def _takeover():
+        if takeover_ou is None:
+            return
+        takeover_ou.superseded = True
+        here_ids = {id(ou) for ou, _u, _c, _s in here}
+        for sib_ou in (result.outcomes or []):
+            if (id(sib_ou) not in here_ids
+                    and getattr(sib_ou, "superseded", False)
+                    and sib_ou.unit.path == path
+                    and sib_ou.unit.marker_span is not None):
+                saved_siblings.append(
+                    (sib_ou, sib_ou.accepted,
+                     getattr(sib_ou, "superseded", False)))
+                sib_ou.superseded = False
+                if (sib_ou.accepted is None
+                        and takeover_ou.accepted is not None
+                        and takeover_side):
+                    sib_ou.accepted = takeover_ou.accepted.model_copy(
+                        update={
+                            "unit_id": sib_ou.unit.unit_id,
+                            "resolved_text": side_text(
+                                sib_ou.unit, takeover_side),
+                        })
+
+    def _untakeover():
         for sib_ou, prev_acc, prev_sup in saved_siblings:
             sib_ou.accepted = prev_acc
             sib_ou.superseded = prev_sup
         if takeover_ou is not None:
             takeover_ou.superseded = saved_takeover_sup
-        orch._micro_patched_paths = prev_patched
 
-    try:
-        target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
-        if takeover_ou is not None:
-            takeover_ou.superseded = True
-            here_ids = {id(ou) for ou, _u, _c, _s in here}
-            for sib_ou in (result.outcomes or []):
-                if (id(sib_ou) not in here_ids
-                        and getattr(sib_ou, "superseded", False)
-                        and sib_ou.unit.path == path
-                        and sib_ou.unit.marker_span is not None):
-                    saved_siblings.append(
-                        (sib_ou, sib_ou.accepted,
-                         getattr(sib_ou, "superseded", False))
-                    )
-                    sib_ou.superseded = False
-                    if (sib_ou.accepted is None
-                            and takeover_ou.accepted is not None
-                            and takeover_side):
-                        sib_ou.accepted = takeover_ou.accepted.model_copy(
-                            update={
-                                "unit_id": sib_ou.unit.unit_id,
-                                "resolved_text": side_text(
-                                    sib_ou.unit, takeover_side),
-                            })
-        for ou, unit, cand, side in here:
-            saved.append((ou, ou.accepted, getattr(ou, "superseded", False)))
-            ou.superseded = False
-            ou.accepted = cand.model_copy(update={
-                "candidate_id": f"{unit.unit_id}:{MECHANISM}.{candidate}",
-                "resolved_text": new_texts[unit.unit_id],
-                "provenance": (
-                    f"deterministic_source_{other_side(side)}_only"
-                    if candidate == "other_side" else WEAVE_PROVENANCE),
-                "prompt_version": f"{MECHANISM}.{candidate}",
-                "explanation": (
-                    f"the suite failed on the {side} take; "
-                    + ("the other side passes the gate" if candidate
-                       == "other_side" else
-                       "the model's weave of both arms passes the gate")),
-            })
-            orch._record_resolution_attempt(
-                ou, mechanism=MECHANISM, candidate=ou.accepted,
-                decision="accept",
-                reason=f"{candidate} passes the whole-file gauntlet")
-        orch._micro_patched_paths = (
-            prev_patched if path in prev_patched else prev_patched + [path]
-        )
-        passed = orch._micro_re_gate(result)
-    except Exception:
-        _unland()
-        if _restore is not None:
-            _restore()
-        raise
-    if passed:
+    landed = land(orch, result, target, path, buffer, val, landings,
+                  mechanism=MECHANISM, candidate=candidate,
+                  gauntlet=f"{candidate} passes the whole-file gauntlet",
+                  restore=_restore, before=_takeover, undo=_untakeover)
+    if landed:
         _emit(orch, REOPENED, path=path, candidate=candidate, stage="gate",
               reason=None, units=[u.unit_id for _o, u, _c, _s in here][:8])
         return True
-    _unland()
-    for ou, _prev_acc, _prev_sup in saved:
-        orch._record_resolution_attempt(
-            ou, mechanism=MECHANISM, candidate=None, decision="skip",
-            reason=f"{candidate}: the gate still fails")
     _decline(candidate, "gate", "the gate still fails")
     return False

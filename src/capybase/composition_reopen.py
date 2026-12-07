@@ -89,6 +89,7 @@ from capybase.reopen_common import (
     evidence_lines,
     file_spans,
     keep_round,
+    land,
     side_text,
     taken_side,
 )
@@ -891,56 +892,30 @@ def _mirror_seat(order: str) -> dict:
 
 def _land(orch, result, path, target: Path, buffer: str, ou, unit, merge,
           text: str, val, _decline, _restore, *, seat=None) -> bool:
-    """Write the merged buffer, re-point the unit's accepted candidate, and
-    let the same gate judge. On a failed gate the previous resolution
-    stands again.
+    """Land the unit's candidate (``reopen_common.land``) and let the same
+    gate judge. On a failed gate the previous resolution stands again.
 
     ``seat`` names the candidate being landed — the model's ask (the
     default) or the mirror — with the provenance and the words its record
-    carries. ``_restore`` puts the file's pre-rung bytes and the gate's
-    verdict on them back. The write, a landing step or the gate itself
-    can raise; nothing then judged the candidate, so the file, the
-    outcome and the patched list all go back before the error surfaces,
-    and the rung's belt journals it as a decline. On a failed gate the
-    caller restores: the previous resolution stands again on the tree the
-    seam judged."""
+    carries. A raise inside the landing puts the file, the outcome and the
+    patched list back before it reaches the rung's belt. On a failed gate
+    the caller restores: the previous resolution stands again on the tree
+    the seam judged."""
     seat = seat or _MODEL_SEAT
-    validated = getattr(val, "resolved_text", None)
-    write_buf = validated if isinstance(validated, str) and validated else buffer
-    prev_acc, prev_sup = ou.accepted, getattr(ou, "superseded", False)
-    prev_patched = list(getattr(orch, "_micro_patched_paths", None) or [])
-
-    def _unland():
-        ou.accepted, ou.superseded = prev_acc, prev_sup
-        orch._micro_patched_paths = prev_patched
-
-    try:
-        target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
-        ou.superseded = False
-        ou.accepted = merge.model_copy(update={
+    landed = land(
+        orch, result, target, path, buffer, val,
+        [(ou, merge.model_copy(update={
             "candidate_id": f"{unit.unit_id}:{MECHANISM}.{seat['candidate']}",
             "resolved_text": text,
             "provenance": seat["provenance"],
             "prompt_version": f"{MECHANISM}.{seat['candidate']}",
             "explanation": seat["explanation"],
-        })
-        orch._record_resolution_attempt(
-            ou, mechanism=MECHANISM, candidate=ou.accepted,
-            decision="accept", reason=seat["gauntlet"])
-        orch._micro_patched_paths = (
-            prev_patched if path in prev_patched else prev_patched + [path])
-        passed = orch._micro_re_gate(result)
-    except Exception:
-        _unland()
-        _restore()
-        raise
-    if passed:
+        }))],
+        mechanism=MECHANISM, candidate=seat["candidate"],
+        gauntlet=seat["gauntlet"], restore=_restore)
+    if landed:
         _emit(orch, REOPENED, path=path, candidate=seat["candidate"], stage="gate",
               reason=None, units=[unit.unit_id])
         return True
-    _unland()
-    orch._record_resolution_attempt(
-        ou, mechanism=MECHANISM, candidate=None, decision="skip",
-        reason=f"{seat['candidate']}: the gate still fails")
     _decline(seat["candidate"], "gate", "the gate still fails", unit, reply_head=None)
     return False

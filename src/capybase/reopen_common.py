@@ -15,7 +15,10 @@ same way:
   whole-file gauntlet judges a candidate from disk with that restore behind
   it;
 - the readings of a unit's sides that neither rung owns (``side_text``,
-  ``taken_side``, ``other_side``, ``file_spans``).
+  ``taken_side``, ``other_side``, ``file_spans``);
+- the landing (``land``): the write, the re-point, the two records, the
+  patched list and the gate, with a rung's own step inside it and what
+  puts that step back.
 
 The two differ on purpose in one thing. The side-take weave is asked once
 more, with the compiler's words, when its first reply parses cleanly and
@@ -170,3 +173,69 @@ class CandidateFile:
                 self.restore()
 
         return _verify
+
+
+def land(orch, result, target: Path, path: str, buffer: str, val,
+         landings: list, *, mechanism: str, candidate: str,
+         gauntlet: str, restore=None, before=None, undo=None) -> bool:
+    """Write the validated buffer, re-point each landing's outcome, and
+    let the same gate judge. True only when the gate passed.
+
+    ``landings`` are ``(outcome, candidate)`` pairs: each outcome's
+    accepted candidate becomes the pair's and it is un-superseded, the
+    accept is recorded with ``gauntlet`` as its reason, the path joins the
+    patched list, and the gate that judged the step judges the candidate.
+    The buffer written is the one the gauntlet validated when it hands one
+    back (a coherence repair of the candidate's), the splice otherwise.
+
+    ``before`` is a rung's own step inside the try — the side-take's
+    takeover — and ``undo`` puts it back. ``restore`` puts the file's
+    pre-rung bytes and the gate's verdict on them back.
+
+    The write, a landing step or the gate itself can raise; nothing then
+    judged the candidate, so the file, the outcomes, the rung's own step
+    and the patched list all go back before the error surfaces, and the
+    rung's belt journals it as a decline. On a failed gate the outcomes,
+    the rung's own step and the patched list go back, each landing is
+    recorded as skipped, and False returns: the caller restores (the
+    previous resolution stands again on the tree the seam judged) and
+    journals its decline."""
+    validated = getattr(val, "resolved_text", None)
+    write_buf = validated if isinstance(validated, str) and validated else buffer
+    prev = [(ou, ou.accepted, getattr(ou, "superseded", False))
+            for ou, _new in landings]
+    prev_patched = list(getattr(orch, "_micro_patched_paths", None) or [])
+
+    def _unland() -> None:
+        for ou, accepted, superseded in prev:
+            ou.accepted, ou.superseded = accepted, superseded
+        if undo is not None:
+            undo()
+        orch._micro_patched_paths = prev_patched
+
+    try:
+        target.write_bytes(write_buf.encode("utf-8", "surrogateescape"))
+        if before is not None:
+            before()
+        for ou, new in landings:
+            ou.superseded = False
+            ou.accepted = new
+            orch._record_resolution_attempt(
+                ou, mechanism=mechanism, candidate=new, decision="accept",
+                reason=gauntlet)
+        orch._micro_patched_paths = (
+            prev_patched if path in prev_patched else prev_patched + [path])
+        passed = orch._micro_re_gate(result)
+    except Exception:
+        _unland()
+        if restore is not None:
+            restore()
+        raise
+    if passed:
+        return True
+    _unland()
+    for ou, _accepted, _superseded in prev:
+        orch._record_resolution_attempt(
+            ou, mechanism=mechanism, candidate=None, decision="skip",
+            reason=f"{candidate}: the gate still fails")
+    return False
