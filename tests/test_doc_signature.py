@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from capybase.adapters.docstring_parser import parse_docstring_params
 from capybase.comment_reconciler import (
-    build_comment_ledger, select_comment_frontier,
+    build_comment_ledger, select_comment_frontier_with_fast_paths,
     CommentPlan, CommentAction,
 )
 from capybase.comment_verifiers import (
@@ -114,7 +114,7 @@ def test_parse_docstring_non_python_returns_empty():
 
 def _python_frontier(base, cur, rep, resolved):
     ledger = build_comment_ledger(base, cur, rep, resolved, "python")
-    return select_comment_frontier(ledger)
+    return select_comment_frontier_with_fast_paths(ledger).entries
 
 
 def test_doc_signature_mismatch_detected():
@@ -179,7 +179,7 @@ def test_doc_signature_skipped_for_rust():
     rep = "fn foo(a: i32) -> i32 { a + 1 }\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = select_comment_frontier_with_fast_paths(ledger).entries
     if not frontier:
         return
     lid = frontier[0].lineage_id

@@ -8,7 +8,12 @@ versions, or attached to changed code).
 
 from __future__ import annotations
 
-from capybase.comment_reconciler import build_comment_ledger, select_comment_frontier
+from capybase.comment_reconciler import (
+    build_comment_ledger, select_comment_frontier_with_fast_paths)
+
+
+def _frontier(ledger, **kw):
+    return select_comment_frontier_with_fast_paths(ledger, **kw).entries
 
 
 def test_ledger_groups_same_comment_across_versions():
@@ -29,7 +34,7 @@ def test_frontier_includes_comments_differing_across_versions():
     rep = "fn foo() {\n    // different comment\n    1\n}\n"
     resolved = "fn foo() {\n    // old name\n    1\n}\n"
     ledger = build_comment_ledger(base, cur, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert len(frontier) >= 1
     # The frontier should include the resolved-version entry.
     assert any(e.version == "resolved" for e in frontier)
@@ -40,7 +45,7 @@ def test_frontier_excludes_unchanged_comments():
     already correct — no reconciliation needed)."""
     text = "fn foo() {\n    // unchanged comment\n    1\n}\n"
     ledger = build_comment_ledger(text, text, text, text, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert frontier == [], f"unchanged comment should not be in frontier: {frontier}"
 
 
@@ -51,7 +56,7 @@ def test_frontier_includes_overlapping_conflict_region():
     base = "fn foo() {\n    // comment in conflict\n    1\n}\n"
     ledger = build_comment_ledger(base, base, base, base, "rust")
     # The comment at byte ~14 (after "fn foo() {\n    ").
-    frontier = select_comment_frontier(
+    frontier = _frontier(
         ledger, conflict_byte_ranges=[(10, 50)])
     assert len(frontier) >= 1
 
@@ -74,7 +79,7 @@ def test_frontier_empty_when_no_comments():
     base = "fn foo() { 1 }\n"
     ledger = build_comment_ledger(base, base, base, base, "rust")
     assert ledger == []
-    assert select_comment_frontier(ledger) == []
+    assert _frontier(ledger) == []
 
 
 # ---------------------------------------------------------------------------
@@ -86,14 +91,14 @@ def test_apply_rewrite_updates_comment_preserves_code():
     """A rewrite action replaces the comment text in-place; the executable code
     is unchanged (the hard invariant)."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan,
     )
     resolved = "fn foo() {\n    // old comment\n    let x = 1;\n}\n"
     # Force the comment into the frontier by making versions differ.
     base_diff = "fn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     # Find the RESOLVED entry's lineage (the one apply_comment_plan edits).
     resolved_entries = [e for e in frontier if e.version == "resolved"]
     assert resolved_entries, f"no resolved entry in frontier: {frontier}"
@@ -113,13 +118,13 @@ def test_apply_rewrite_updates_comment_preserves_code():
 def test_apply_delete_blanks_comment_preserves_code():
     """A delete action blanks the comment; code unchanged."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan, ApplyError,
     )
     resolved = "fn foo() {\n    // stale comment\n    let x = 1;\n}\n"
     base_diff = "fn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     resolved_entries = [e for e in frontier if e.version == "resolved"]
     lid = resolved_entries[0].lineage_id
     plan = CommentPlan(actions=[
@@ -141,13 +146,13 @@ def test_apply_raises_if_code_changed():
     is comment-wrapped, skipped=[]); deleting the raise site kept the
     suite green."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan, ApplyError,
     )
     resolved = "fn foo() {\n    // comment\n    let x = 1;\n}\n"
     base_diff = "fn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     resolved_entries = [e for e in frontier if e.version == "resolved"]
     lid = resolved_entries[0].lineage_id
     # (a) a plan whose offsets target CODE (a frontier computed
@@ -157,7 +162,7 @@ def test_apply_raises_if_code_changed():
     # the splice deletes `let x = 1;` and the invariant raises, the
     # caller's text untouched (the revert is the raise itself).
     other = "let z = 9;\nfn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
-    stale_frontier = select_comment_frontier(
+    stale_frontier = _frontier(
         build_comment_ledger(other, other, resolved, other, "rust"))
     stale_lid = [e for e in stale_frontier
                  if e.version == "resolved"][0].lineage_id
@@ -182,13 +187,13 @@ def test_apply_raises_if_code_changed():
 def test_apply_keep_is_noop():
     """A keep action leaves the text unchanged."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan,
     )
     resolved = "fn foo() {\n    // a comment\n    1\n}\n"
     base_diff = "fn foo() {\n    // DIFFERENT\n    1\n}\n"
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lid = frontier[0].lineage_id
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="keep"),
@@ -211,7 +216,7 @@ def test_build_prompt_first_attempt_is_byte_identical_to_legacy():
     rep = "fn foo() {\n    // new\n    1\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     # Old-style call (no attempt/feedback kwargs) and new-style with attempt=0
     # and feedback=None must produce the same prompt.
     legacy = build_comment_reconcile_prompt(
@@ -234,7 +239,7 @@ def test_build_prompt_renders_feedback_block_on_second_attempt():
     rep = "fn foo() {\n    // new\n    1\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     feedback = [CommentFailure(
         kind=STALE_IDENTIFIER, lineage_id="LC1",
         message="references identifier(s) not present: ['REMOVED_CONST']",
@@ -261,7 +266,7 @@ def test_build_prompt_omits_feedback_block_on_first_attempt():
     rep = "fn foo() {\n    // new\n    1\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     # The ordinary first pass: no feedback → no block (byte-identical).
     prompt = build_comment_reconcile_prompt(
         frontier, resolved, base, base, rep, "rust",
@@ -290,7 +295,7 @@ def test_build_prompt_mentions_reasoning_field():
     rep = "fn foo() {\n    // new\n    1\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     prompt = build_comment_reconcile_prompt(
         frontier, resolved, base, base, rep, "rust",
     )
@@ -400,14 +405,14 @@ def test_format_comment_python_docstring_triple_quote():
 def test_apply_comment_plan_works_for_python_hash_comment():
     """End-to-end: apply_comment_plan rewrites a Python # comment."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan,
     )
     base = "def foo():\n    # uses X\n    return 1\n"
     rep = "def foo():\n    # uses Y\n    return 1\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="rewrite", text="uses Z"),
@@ -420,14 +425,14 @@ def test_apply_comment_plan_works_for_python_hash_comment():
 def test_apply_comment_plan_works_for_javascript_line_comment():
     """End-to-end: apply_comment_plan rewrites a JS // comment."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan,
     )
     base = "function foo() {\n    // uses X\n    return 1;\n}\n"
     rep = "function foo() {\n    // uses Y\n    return 1;\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "javascript")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="rewrite", text="uses Z"),
@@ -491,7 +496,7 @@ def test_prompt_requests_derived_from_and_reason_code():
     base = "fn foo() {\n    // old\n    1\n}\n"
     rep = "fn foo() {\n    // new\n    1\n}\n"
     ledger = build_comment_ledger(base, base, rep, base, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     prompt = build_comment_reconcile_prompt(
         frontier, base, base, base, rep, "rust",
     )
@@ -510,7 +515,7 @@ def test_frontier_excludes_both_unchanged_comment():
     overlapping a conflict region is NOT in the frontier (kept verbatim)."""
     base = "fn foo() {\n    // unchanged\n    1\n}\n"
     ledger = build_comment_ledger(base, base, base, base, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert frontier == [], f"unchanged comment should not be in frontier: {frontier}"
 
 
@@ -522,7 +527,7 @@ def test_frontier_excludes_both_same_normalized_comment():
     rep = "fn foo() {\n    // returns  42\n    1\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, cur, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     # All three variants normalize to "returns 42" → fast-path keep, not in frontier.
     assert frontier == [], f"cosmetic-only variants should not be in frontier: {frontier}"
 
@@ -534,7 +539,7 @@ def test_frontier_includes_genuinely_different_comment():
     rep = "fn foo() {\n    // returns 43 now\n    1\n}\n"
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert len(frontier) >= 1
 
 
@@ -723,38 +728,6 @@ def test_render_reconciliation_report_empty_plan():
     assert "Comment reconciliation" in report
 
 
-# ---------------------------------------------------------------------------
-# FR3 — flight_key (content-addressed replay key for jury development)
-# ---------------------------------------------------------------------------
-
-
-def test_flight_key_stable_for_same_inputs():
-    """Same inputs → same key (deterministic)."""
-    from capybase.comment_reconciler import flight_key
-    k1 = flight_key("abc", "def", "ghi", "ev1", "jp1", "m1")
-    k2 = flight_key("abc", "def", "ghi", "ev1", "jp1", "m1")
-    assert k1 == k2
-    assert len(k1) == 16  # 16-char hex prefix
-
-
-def test_flight_key_changes_with_version_inputs():
-    """Changing a version stamp busts the cache (new jury evaluation)."""
-    from capybase.comment_reconciler import flight_key
-    k1 = flight_key("abc", "def", "ghi", "ev1", "jp1", "m1")
-    k2 = flight_key("abc", "def", "ghi", "ev2", "jp1", "m1")  # evidence builder bumped
-    k3 = flight_key("abc", "def", "ghi", "ev1", "jp2", "m1")  # jury prompt bumped
-    k4 = flight_key("abc", "def", "ghi", "ev1", "jp1", "m2")  # model bumped
-    assert len({k1, k2, k3, k4}) == 4  # all distinct
-
-
-def test_flight_key_changes_with_content_inputs():
-    """Changing frozen/candidate/ledger fingerprint changes the key."""
-    from capybase.comment_reconciler import flight_key
-    k1 = flight_key("abc", "def", "ghi")
-    k2 = flight_key("abc", "def", "XYZ")  # ledger changed
-    assert k1 != k2
-
-
 def test_parse_comment_plan_tolerates_empty_confidence():
     """axum-0002 (EXTEND-77): the model returned "confidence": "" and
     float("") crashed an oracle-perfect resolution. Junk confidence is
@@ -779,7 +752,6 @@ def test_build_prompt_demands_no_boilerplate_on_keep_actions():
     fields."""
     from capybase.comment_reconciler import (
         build_comment_ledger, build_comment_reconcile_prompt,
-        select_comment_frontier,
     )
     base = "def f():\n    # old\n    return 1\n"
     cur = "def f():\n    # current\n    return 1\n"
@@ -788,7 +760,7 @@ def test_build_prompt_demands_no_boilerplate_on_keep_actions():
         "def f():\n<<<<<<< HEAD\n    # current\n=======\n"
         "    # replayed\n>>>>>>> branch\n    return 1\n")
     ledger = build_comment_ledger(base, cur, rep, resolved, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     prompt = build_comment_reconcile_prompt(frontier, resolved, base, cur, rep, "python")
     assert "keep" in prompt and "preserve_verbatim" in prompt
     assert "ONLY lineage_id and" in prompt
@@ -854,7 +826,7 @@ def test_prompt_seals_repo_text_and_redacts_markers():
     feedback block are tool text and ride unwrapped."""
     from capybase.comment_reconciler import (
         build_comment_ledger, build_comment_reconcile_prompt,
-        select_comment_frontier)
+        )
     from capybase.model_probes import (
         UNTRUSTED_BEGIN, UNTRUSTED_END)
     # a poisoned source comment + a poisoned resolved line
@@ -863,7 +835,7 @@ def test_prompt_seals_repo_text_and_redacts_markers():
     rep = "fn foo() {\n    // new\n    1\n}\n"
     resolved = f"fn foo() {{\n    {poison}\n    1\n}}\n"
     ledger = build_comment_ledger(base, base, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     prompt = build_comment_reconcile_prompt(
         frontier, resolved, base, base, rep, "rust")
     # exactly the two sealed sections' own delimiters
@@ -943,7 +915,7 @@ def test_oversized_region_delete_is_skipped_not_applied():
     journaled by the caller) — deleting big documentation is exactly
     the wrong-disposition class."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan,
         COMMENT_ACTION_MAX_LINES,
     )
@@ -952,7 +924,7 @@ def test_oversized_region_delete_is_skipped_not_applied():
     resolved = f"{docstring}\n\ndef foo():\n    return 1\n"
     base_diff = '"""different doc"""\n\ndef foo():\n    return 1\n'
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     resolved_entries = [e for e in frontier if e.version == "resolved"]
     assert resolved_entries
     lid = resolved_entries[0].lineage_id
@@ -973,13 +945,13 @@ def test_small_comment_delete_still_applies():
     """The cap is on blast radius, not on the delete operation: a
     small stale comment still blanks (the pre-FU4 behavior)."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan,
     )
     resolved = "# stale note\ndef foo():\n    return 1\n"
     base_diff = "# DIFFERENT\ndef foo():\n    return 1\n"
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
     result, skipped = apply_comment_plan(resolved, frontier, CommentPlan(
         actions=[CommentAction(lineage_id=lid, operation="delete",
@@ -1084,7 +1056,7 @@ def test_rr_f27_overlap_judged_on_resolved_entries_only():
     # resolved comment (near the top) but numerically overlapping the
     # BASE entry's span (the base text is shorter — its comment sits
     # low in ITS OWN coordinate space)
-    frontier = select_comment_frontier(
+    frontier = _frontier(
         ledger, conflict_byte_ranges=[(len(resolved) - 10, len(resolved))])
     texts = [e.text for e in frontier]
     assert not any("returns 1" in t for t in texts), (
@@ -1188,12 +1160,12 @@ def test_rr4_24_duplicate_lineage_actions_apply_once():
     invariant is blind to comments). The first action now applies
     exactly once; distinct lineages are unaffected."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan)
     resolved = "fn foo() {\n    // old comment\n    let x = 1;\n}\n"
     base_diff = "fn foo() {\n    // DIFFERENT\n    let x = 1;\n}\n"
     ledger = build_comment_ledger(base_diff, resolved, resolved, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="rewrite",
@@ -1369,7 +1341,7 @@ def test_rr19_72_empty_rewrite_deletes_the_comment():
     the space-blanking offset convention and the python pass guard
     included."""
     from capybase.comment_reconciler import (
-        build_comment_ledger, select_comment_frontier,
+        build_comment_ledger,
         CommentPlan, CommentAction, apply_comment_plan)
     resolved = ("fn foo() {\n"
                 "    // IMPORTANT: caller must poll this future\n"
@@ -1378,7 +1350,7 @@ def test_rr19_72_empty_rewrite_deletes_the_comment():
                                  "DIFFERENT")
     ledger = build_comment_ledger(base_diff, resolved, resolved,
                                   resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lid = [e for e in frontier if e.version == "resolved"][0].lineage_id
     plan = CommentPlan(actions=[CommentAction(
         lineage_id=lid, operation="rewrite", text="   ",

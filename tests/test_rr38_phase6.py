@@ -296,13 +296,13 @@ def test_rr38_66_hash_hunt_only_where_it_can_leak():
     condemned, rejecting the WHOLE plan."""
     from capybase.comment_reconciler import (
         CommentAction, CommentPlan, build_comment_ledger,
-        select_comment_frontier)
+        select_comment_frontier_with_fast_paths)
     from capybase.comment_verifiers import verify_comment_plan
 
     base = "def f():\n    # Use colors here\n    x = 1\n"
     rep = "def f():\n    # Use colors (updated)\n    x = 1\n"
     ledger = build_comment_ledger(base, base, rep, base, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = select_comment_frontier_with_fast_paths(ledger).entries
     lid = next(e.lineage_id for e in frontier
                if e.version == "resolved" and "colors" in e.text)
     plan = CommentPlan(actions=[
@@ -330,7 +330,7 @@ def test_rr38_67_unwrappable_long_token_exempt():
     words: an unfulfillable verifier, CEGIS retry burn)."""
     from capybase.comment_reconciler import (
         CommentAction, CommentPlan, build_comment_ledger,
-        select_comment_frontier)
+        select_comment_frontier_with_fast_paths)
     from capybase.comment_verifiers import verify_comment_plan
 
     long_note = "# See the design docs, section 4, for the full " \
@@ -338,7 +338,7 @@ def test_rr38_67_unwrappable_long_token_exempt():
     base = f"def f():\n    {long_note}\n    x = 1\n"
     rep = f"def f():\n    {long_note} (updated)\n    x = 1\n"
     ledger = build_comment_ledger(base, base, rep, base, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = select_comment_frontier_with_fast_paths(ledger).entries
     lid = next(e.lineage_id for e in frontier
                if e.version == "resolved" and "docs" in e.text)
     url = ("https://example.com/a/very/long/path/that/cannot/"

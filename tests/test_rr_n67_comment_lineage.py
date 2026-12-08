@@ -21,9 +21,13 @@ version are distinct lineages; cross-version grouping is unchanged.
 from __future__ import annotations
 
 from capybase.comment_reconciler import (
-    build_comment_ledger, select_comment_frontier, CommentPlan,
+    build_comment_ledger, select_comment_frontier_with_fast_paths, CommentPlan,
     CommentAction, apply_comment_plan,
 )
+
+
+def _frontier(ledger, **kw):
+    return select_comment_frontier_with_fast_paths(ledger, **kw).entries
 
 # The victim fixture: base carries ONE comment; current/replayed/resolved
 # carry TWO identical comments sharing the anchor (no entities → anchor ""),
@@ -63,7 +67,7 @@ def test_rr_n67_delete_reaches_every_collapsed_occurrence():
     occurrences (pre-fix: the by-lineage overwrite kept only the last
     resolved entry and the FIRST comment survived the delete)."""
     ledger = build_comment_ledger(_BASE, _DUP, _DUP, _DUP, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lids = sorted({e.lineage_id for e in frontier if e.version == "resolved"})
     assert len(lids) == 2, f"expected two resolved lineages, got {lids}"
     plan = CommentPlan(actions=[
@@ -83,7 +87,7 @@ def test_rr_n67_rewrite_addresses_each_occurrence():
     earlier occurrence kept its stale text under a rewrite the model ordered
     on the shared lineage)."""
     ledger = build_comment_ledger(_BASE, _DUP, _DUP, _DUP, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     lids = sorted({e.lineage_id for e in frontier if e.version == "resolved"})
     plan = CommentPlan(actions=[
         CommentAction(lineage_id=lid, operation="rewrite",
@@ -140,4 +144,4 @@ def test_rr_n67_unchanged_duplicates_stay_excluded():
         "    return x\n"
     )
     ledger = build_comment_ledger(same, same, same, same, "python")
-    assert select_comment_frontier(ledger) == []
+    assert _frontier(ledger) == []

@@ -301,22 +301,6 @@ def build_comment_ledger(
     return entries
 
 
-def select_comment_frontier(
-    ledger: list[LedgerEntry],
-    *,
-    conflict_byte_ranges: list[tuple[int, int]] | None = None,
-) -> list[LedgerEntry]:
-    """The subset of ledger entries that need LLM reconciliation.
-
-    Backward-compatible thin wrapper over :func:`select_comment_frontier_with_fast_paths`.
-    Returns only the ``entries`` (the fast-path actions are available via the
-    richer function). Kept so existing callers see no change.
-    """
-    return select_comment_frontier_with_fast_paths(
-        ledger, conflict_byte_ranges=conflict_byte_ranges,
-    ).entries
-
-
 @dataclass
 class FrontierResult:
     """The frontier + deterministic fast-path dispositions (§6).
@@ -1316,38 +1300,6 @@ def plan_norm_hash(plan: CommentPlan) -> str:
     return repr(triples)
 
 
-def flight_key(
-    frozen_fingerprint: str,
-    candidate_fingerprint: str,
-    ledger_fingerprint: str,
-    evidence_builder_version: str = "v1",
-    jury_prompt_version: str = "v1",
-    model_version: str = "",
-) -> str:
-    """FR3: the §1 content-addressed replay key for jury development.
-
-    Produces a stable hash from the inputs that determine a jury run's outcome:
-    the frozen code (what the jury inspects), the candidate comment (what it
-    evaluates), the ledger (the comment provenance), and the version stamps of
-    the evidence builder + jury prompt + model. This lets the same case be
-    replayed against a new jury version WITHOUT rerunning the code-resolution
-    stages — the design's content-addressed replay (§1).
-
-    Usage: ``flight_key(frozen_fp, candidate_fp, ledger_fp,
-    evidence_builder_version="ev2", jury_prompt_version="jp3")``. Changing any
-    version input busts the cache (forces a new jury evaluation); changing only
-    the frozen/candidate/ledger fingerprints keeps the same key for identical
-    inputs (dedup).
-    """
-    import hashlib
-    parts = "|".join([
-        frozen_fingerprint, candidate_fingerprint, ledger_fingerprint,
-        evidence_builder_version, jury_prompt_version, model_version,
-    ])
-    from capybase.carrier import carrier_key
-    return hashlib.sha256(carrier_key(parts)).hexdigest()[:16]
-
-
 # ---------------------------------------------------------------------------
 # The reconciliation CEGIS loop (Part D3 / G3+H1+H2)
 # ---------------------------------------------------------------------------
@@ -1811,7 +1763,6 @@ def _synthesize_code_reopen_requests(
 __all__ = [
     "LedgerEntry",
     "build_comment_ledger",
-    "select_comment_frontier",
     "select_comment_frontier_with_fast_paths",
     "FrontierResult",
     "CommentAction",
@@ -1822,7 +1773,6 @@ __all__ = [
     "parse_comment_plan",
     "plan_hash",
     "plan_norm_hash",
-    "flight_key",
     "render_reconciliation_report",
     "ReconcileOutcome",
     "run_comment_cegis",

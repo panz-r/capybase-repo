@@ -138,10 +138,7 @@ def _unloaded_names() -> set[str]:
 #: call them, or nothing does (marked). A name removed from the tree
 #: leaves this set; a name that arrives unloaded fails the pin until it
 #: is removed or named here — where its reason stands beside it.
-UNLOADED_NAMES = {
-    "capybase.comment_reconciler.flight_key",
-    "capybase.comment_reconciler.select_comment_frontier",
-}
+UNLOADED_NAMES: set[str] = set()
 
 
 def test_the_names_nothing_loads_are_the_named_ones():

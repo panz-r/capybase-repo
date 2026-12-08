@@ -15,10 +15,14 @@ from capybase.adapters.string_lexer import (
 )
 from capybase.adapters.comment_classifier import classify_comment, CommentClass
 from capybase.comment_reconciler import (
-    build_comment_ledger, select_comment_frontier,
+    build_comment_ledger, select_comment_frontier_with_fast_paths,
     CommentPlan, CommentAction, apply_comment_plan,
     run_comment_cegis,
 )
+
+
+def _frontier(ledger, **kw):
+    return select_comment_frontier_with_fast_paths(ledger, **kw).entries
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +39,7 @@ def test_stale_comment_after_identifier_rename():
     rep = "fn process() -> i32 {\n    // uses RETRY_COUNT for the loop\n    let x = 2;\n}\n"
     resolved = "fn process() -> i32 {\n    // uses MAX_RETRIES for the loop\n    let x = 2;\n}\n"
     ledger = build_comment_ledger(base, cur, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert len(frontier) >= 1
     # The resolved entry has the old name; the replayed entry has the new name.
     resolved_entries = [e for e in frontier if e.version == "resolved"]
@@ -107,7 +111,7 @@ def test_comment_changed_on_one_branch_in_frontier():
     rep = "fn foo() {\n    // updated comment\n    1\n}\n"
     resolved = "fn foo() {\n    // old comment\n    1\n}\n"
     ledger = build_comment_ledger(base, cur, rep, resolved, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert len(frontier) >= 1
 
 
@@ -132,7 +136,7 @@ def test_comment_on_deleted_code_in_frontier():
     # variant with no resolved counterpart)
     assert any("on bar" in e.text for e in ledger), \
         [e.text for e in ledger]
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     # the deleted-code comment IS in the frontier (its code is gone —
     # the frontier's whole purpose)
     assert any("on bar" in getattr(f, "text", str(f)) for f in frontier), \
@@ -191,7 +195,7 @@ def test_round_trip_mask_and_reconcile():
     assert "".join(rebuilt) == original
     # Reconciliation: keep the comment (no change needed — it's still accurate).
     ledger = build_comment_ledger(original, original, original, original, "rust")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert frontier == []  # unchanged across all versions → not in frontier
 
 
@@ -202,7 +206,7 @@ def test_round_trip_mask_and_reconcile():
 
 def _make_frontier(base, cur, rep, resolved, lang="rust"):
     ledger = build_comment_ledger(base, cur, rep, resolved, lang)
-    return select_comment_frontier(ledger)
+    return _frontier(ledger)
 
 
 def _plan_json(*actions):
@@ -482,7 +486,7 @@ def test_python_docstring_reconciliation():
     )
     resolved = base
     ledger = build_comment_ledger(base, base, rep, resolved, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert len(frontier) >= 1, "docstring not in frontier"
     # The resolved-version entry's lineage.
     resolved_entries = [e for e in frontier if e.version == "resolved"]
@@ -509,7 +513,7 @@ def test_python_docstring_not_in_frontier_when_unchanged():
         "    return 1\n"
     )
     ledger = build_comment_ledger(text, text, text, text, "python")
-    frontier = select_comment_frontier(ledger)
+    frontier = _frontier(ledger)
     assert frontier == []
 
 

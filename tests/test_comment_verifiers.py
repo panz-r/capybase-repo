@@ -8,7 +8,7 @@ the model. Each verifier is pure (no LLM) and produces a concrete
 from __future__ import annotations
 
 from capybase.comment_reconciler import (
-    build_comment_ledger, select_comment_frontier,
+    build_comment_ledger, select_comment_frontier_with_fast_paths,
     CommentPlan, CommentAction, LedgerEntry,
 )
 from capybase.comment_verifiers import (
@@ -20,7 +20,7 @@ from capybase.comment_verifiers import (
 
 def _frontier_with_resolved(base, cur, rep, resolved, lang="rust"):
     ledger = build_comment_ledger(base, cur, rep, resolved, lang)
-    return select_comment_frontier(ledger)
+    return select_comment_frontier_with_fast_paths(ledger).entries
 
 
 def _resolved_lineage_id(frontier, substring=""):
