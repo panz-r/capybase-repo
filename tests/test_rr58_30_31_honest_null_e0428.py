@@ -81,7 +81,7 @@ def test_rr58_30_fault_share_never_satisfies_the_bar():
     first-passer bias."""
     fault = ("current", None, "c-cand", "c-buf", "c-val")
     rich = ("replayed", 0.98, "r-cand", "r-buf", "r-val")
-    assert _pick_portfolio_side([fault, rich], True) is rich
+    assert _pick_portfolio_side([fault, rich]) is rich
 
 
 def test_rr58_30_fault_never_wins_a_max_it_cannot_compare():
@@ -90,7 +90,7 @@ def test_rr58_30_fault_never_wins_a_max_it_cannot_compare():
     fault = ("current", None, "c", "c", "c")
     poor = ("replayed", 0.31, "r", "r", "r")
     weak = ("other", 0.42, "o", "o", "o")
-    assert _pick_portfolio_side([fault, poor, weak], True)[0] == "other"
+    assert _pick_portfolio_side([fault, poor, weak])[0] == "other"
 
 
 def test_rr58_30_all_faults_fall_back_to_evaluation_order():
@@ -98,7 +98,7 @@ def test_rr58_30_all_faults_fall_back_to_evaluation_order():
     flag-off law's shape), never a fabricated 1.0."""
     a = ("current", None, "a", "a", "a")
     b = ("replayed", None, "b", "b", "b")
-    assert _pick_portfolio_side([a, b], True) is a
+    assert _pick_portfolio_side([a, b]) is a
 
 
 def test_rr58_30_measured_law_unchanged():
@@ -106,7 +106,7 @@ def test_rr58_30_measured_law_unchanged():
     the highest share."""
     vacuous = ("current", 0.04, "c", "c", "c")
     rich = ("replayed", 0.98, "r", "r", "r")
-    assert _pick_portfolio_side([vacuous, rich], True) is rich
+    assert _pick_portfolio_side([vacuous, rich]) is rich
     poor_a = ("current", 0.31, "a", "a", "a")
     poor_b = ("replayed", 0.44, "b", "b", "b")
-    assert _pick_portfolio_side([poor_a, poor_b], True) is poor_b
+    assert _pick_portfolio_side([poor_a, poor_b]) is poor_b

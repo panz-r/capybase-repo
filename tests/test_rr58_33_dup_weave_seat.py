@@ -117,7 +117,7 @@ def test_rr58_33_the_landing_wiring_end_to_end():
     o = _orch(events)
     res = NS(escalated=False, reason="")
     side, share, cands, buf, _val = _portfolio_land_pick(
-        o, "p.cpp", res, ORIGINAL_WIRING, passers)
+        o, "p.cpp", passers)
     assert side == "replayed" and share == 0.98
     assert "rep_four" in buf
     assert res.escalated is False
@@ -131,7 +131,7 @@ def test_rr58_33_the_landing_wiring_end_to_end():
     o2 = _orch(events2)
     res2 = NS(escalated=False, reason="")
     side2, share2, _c, buf2, _v = _portfolio_land_pick(
-        o2, "p.cpp", res2, ORIGINAL_WIRING,
+        o2, "p.cpp",
         [("current", 0.25, [NS(unit_id="c")], CUR_TAKE,
           NS(passed=True))])
     assert (side2, share2) == ("current", 0.25)

@@ -92,11 +92,12 @@ def test_a_superseded_verdict_at_the_floor_accepts_and_below_it_keeps(monkeypatc
 def test_no_landing_reads_the_union_bar():
     """The bar is gone with its helper: no seat of the orchestrator
     escalates a step on the share of the conflict union a takeover
-    keeps. One read of its config field still stands, in the phase2
-    portfolio loop, and the zero-flags census counts it."""
+    keeps, and its config field is named nowhere in the orchestrator:
+    the two mechanisms that shared its flag in the portfolio loop run
+    on their own."""
     import inspect
 
     src = inspect.getsource(orch_mod)
     assert "_takeover_union_bar_flag" not in src
     assert "takeover union bar" not in src
-    assert src.count('"takeover_union_bar"') == 1
+    assert "takeover_union_bar" not in src

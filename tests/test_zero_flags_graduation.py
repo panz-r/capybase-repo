@@ -40,11 +40,10 @@ def test_llm_critic_stays_a_knob():
     assert Config().features.llm_critic is True
 
 
-#: Gate reads of a purged field that still stand. The takeover union bar
-#: is removed; one read of its field remains, in the phase2 portfolio
-#: loop, where it still switches two mechanisms. It is counted here and
-#: nowhere else may one stand.
-STANDING_GATE_READS = {"takeover_union_bar": 1}
+#: Gate reads of a purged field that still stand: none. The takeover
+#: union bar's reads were the last, and they are gone with it. A read
+#: that returns is counted here and nowhere else may one stand.
+STANDING_GATE_READS = {}
 
 
 def test_no_gate_reads_a_purged_field():

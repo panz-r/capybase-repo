@@ -873,28 +873,27 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
     return buf, rval
 
 
-def _pick_portfolio_side(passing: list, bar_armed: bool):
-    """R71-IC1 (CAPYBASE_TAKEOVER_UNION_BAR's second landing, the
-    prusaslicer-0012 lesson): the cross-unit side portfolio used to
-    take the FIRST passing side — current-first by construction, and
-    a deletion-heavy side compiles VACUOUSLY (the pre-continue build
-    for the live case was literally `true`), so the churn-majority
-    side never got a chance while the adjudication and the add_add
-    consult both pointed at it. Flag OFF: the standing law (first
-    passer). Flag ON: the first passer with union share >= 0.5, else
-    the highest-share passer — among sides that all compile, content
-    preservation wins. `passing` is [(side, share, ...)] in
-    evaluation order; returns the chosen entry or None."""
+def _pick_portfolio_side(passing: list):
+    """The cross-unit side portfolio's pick among the sides that build.
+
+    It used to take the FIRST passing side — current-first by
+    construction — and a deletion-heavy side compiles VACUOUSLY (the
+    pre-continue build for one recorded case was literally `true`), so
+    the side that kept the content never got a chance while the
+    adjudication and the add-add consult both pointed at it. The first
+    passer with union share >= 0.5 wins; else the highest-share passer.
+    Among takes that all compile, content preservation wins.
+
+    ``passing`` is [(side, share, ...)] in evaluation order; returns the
+    chosen entry or None.
+
+    RR58-30: a None share is a MEASUREMENT FAULT, not a perfect union.
+    It never satisfies the >= 0.5 short-circuit (the fault re-entered
+    the first-passer bias exactly when measurement failed) and never
+    wins a max() it cannot compare; a fault is chosen only when EVERY
+    passer faulted (all-None: evaluation order)."""
     if not passing:
         return None
-    if not bar_armed:
-        return passing[0]
-    # RR58-30: a None share is a MEASUREMENT FAULT, not a perfect
-    # union — it never satisfies the >= 0.5 short-circuit (the fault
-    # re-entered the first-passer bias exactly when measurement
-    # failed) and never wins a max() it cannot compare; a fault is
-    # chosen only when EVERY passer faulted (all-None: evaluation
-    # order — the first fault, matching the flag-off law).
     measured = [e for e in passing if e[1] is not None]
     for entry in measured:
         if entry[1] >= 0.5:
@@ -904,14 +903,14 @@ def _pick_portfolio_side(passing: list, bar_armed: bool):
     return passing[0]
 
 
-def _portfolio_land_pick(orch, path, result, original, passers):
+def _portfolio_land_pick(orch, path, passers):
     """RR58-33's wiring seat (R71-IC1's loop landing, extracted so the
     law is pinnable): the pick through _pick_portfolio_side, the
     accept bookkeeping, the journal (union_share NULL on a
     measurement fault — RR58-30; picked_by naming the preference).
     The loop's remaining unpinned surface is the iteration itself; the
     share-collection contract rides the passers' shape."""
-    _pick = _pick_portfolio_side(passers, True)
+    _pick = _pick_portfolio_side(passers)
     _side, _pshare, _cand_list, _wf_buf, _wf_val = _pick
     if not hasattr(orch, "_resolved_validated_paths"):
         orch._resolved_validated_paths = set()
@@ -13806,9 +13805,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                     ) or _ARITY_ERROR_RE.search(_wf_failures_text) is not None
                     if wf_retries == 0 and _wf_is_cross_unit:
                         _portfolio_passers: list = []
-                        _pbar = bool(getattr(
-                            getattr(self.config, "features", None),
-                            "takeover_union_bar", False))
                         for _side, _cand_list in _whole_file_side_candidates(
                             units,
                             on_decline=lambda s, u, sh: _emit_wf_side_decline(
@@ -13893,34 +13889,13 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 _wf_ok, _ = self._run_raw_test(_wf_build)
                                 _wf_build_ok = _wf_ok
                             if _wf_build_ok:
-                                # R71-IC1 (CAPYBASE_TAKEOVER_UNION_BAR's
-                                # second landing, the prusaslicer-0012
-                                # lesson): flag OFF keeps the standing
-                                # first-passer law. Flag ON, collect the
-                                # passers with their union shares and let
-                                # _pick_portfolio_side choose — a
-                                # union-poor first passer (a deletion-
-                                # heavy side compiles VACUOUSLY) gets the
-                                # other side evaluated too; among takes
-                                # that all compile, content preservation
+                                # Each passing side is collected with its
+                                # union share, and _pick_portfolio_side
+                                # chooses: a union-poor first passer (a
+                                # deletion-heavy side compiles VACUOUSLY)
+                                # gets the other side evaluated too; among
+                                # takes that all build, content preservation
                                 # wins.
-                                if not _pbar:
-                                    accepted = _cand_list
-                                    buffer = _wf_buf
-                                    if not hasattr(self,
-                                                   "_resolved_validated_paths"):
-                                        self._resolved_validated_paths: set[str] = set()
-                                    self._resolved_validated_paths.add(path)
-                                    self.journal.emit(
-                                        "whole_file_portfolio",
-                                        {"side": _side,
-                                         "n_units": len(_cand_list),
-                                         "via": "phase2_fallback"},
-                                        step_index=self.step, path=path,
-                                    )
-                                    # Signal success — break out of the while.
-                                    file_validation = _wf_val
-                                    break
                                 try:
                                     from capybase.merge_intent import (
                                         conflict_union_presence)
@@ -13948,12 +13923,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 continue        # union-poor: try the other side
                         if _portfolio_passers:
                             # RR58-33: the landing's wiring extracted —
-                            # pick, bookkeeping, journal, and the union
-                            # bar flag in ONE pinnable seat.
+                            # pick, bookkeeping and journal in ONE
+                            # pinnable seat.
                             (_side, _pshare, _cand_list, _wf_buf,
                              _wf_val) = _portfolio_land_pick(
-                                self, path, result, original,
-                                _portfolio_passers)
+                                self, path, _portfolio_passers)
                             accepted = _cand_list
                             buffer = _wf_buf
                             # Signal success — break out of the while.
