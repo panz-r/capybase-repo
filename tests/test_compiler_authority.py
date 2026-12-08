@@ -636,12 +636,12 @@ def test_rr3_04_the_rung_is_indiction_only():
     import inspect
     from capybase.orchestrator import Orchestrator
     src = inspect.getsource(Orchestrator._run_inner)  # RR29-61 seam
-    needle = "_micro_repaired = ("
+    needle = "and self._try_micro_cegis(result)):"
     i = src.index(needle)
-    block = src[i:i + 400]
+    block = src[i - 200:i + len(needle)]
     assert "not self.config.tests.required" not in block
     assert "_last_tests_compiler_indictment" in block
-    assert "_try_micro_cegis(result)" in block
+    assert block.count("self._try_") == 1        # the rung's own condition alone
 
 
 def test_rr3_05_the_unit_brief_rides_the_step(tmp_path):

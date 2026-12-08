@@ -8,12 +8,13 @@ restored enumerator redeclared, and the build failed on a candidate the
 model never wrote).
 
 The restored text is a second candidate now. It passes the same unit
-validation before it can replace the answer, the validation returned
-beside it is its own, and the answer waits for the step: a whole-file
-gate that fails on the restored text hands the answer back to the loop
-head, which judges it through the same gate.
+validation before it can replace the answer, and the validation returned
+beside it is its own. The answer is kept for the step. A whole-file gate
+that refuses the restored buffer sends it to the repair doors, as any
+failed buffer goes; when the gate still fails on what the doors leave,
+the run loop's first rung gives the answer its turn through the same
+gate. Of the two lines, the first to pass is the one that stands.
 """
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -118,63 +119,138 @@ def test_a_deterministic_candidate_is_not_restored():
     assert orch._try_intent_coverage_repair(_unit(), det, first) == (det, first)
     assert calls == [] and events == []
 
+#: the buffer as the restoration left it: the answer with the line put back
+_RESTORED = _ANSWER.replace("    int y = 2;\n", "    int y = 2;\n    int z = 3;\n")
 
-def test_a_whole_file_gate_failure_puts_the_answers_back():
-    """Two units, one of them restored. The failed gate's verdict sends
-    back the list with the model's answer where the restored text stood
-    and the other unit's candidate untouched. It happens once: the
-    entries leave the stash with the list, so a gate that fails on the
-    answers too never asks again."""
-    orch, events = _orch(lambda unit, cand: _verdict(True, "x"))
-    restored = _candidate(
-        _ANSWER.replace("    int y = 2;\n", "    int y = 2;\n    int z = 3;\n"),
-        provenance="plain_llm+intent_coverage")
+
+def _line(tmp_path, *, gate=(True,), verify=None):
+    """A bare orchestrator for the answer's line, with one unit standing
+    with a restoration, its answer in the stash, and the file on disk
+    holding the restored buffer. ``gate`` scripts the re-gate's verdicts
+    and ``verify`` the whole-file gauntlet's (passing by default)."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from capybase.unit_outcomes import StepResult, UnitOutcome
+
+    orch = object.__new__(Orchestrator)
+    orch.config = Config()
+    events = []
+    orch.journal = SimpleNamespace(
+        emit=lambda et, payload, **kw: events.append((et, payload, kw)),
+        store_validation=lambda *a, **kw: None)
+    orch.step = 0
+    orch.git = SimpleNamespace(repo=str(tmp_path))
+    orch.verdicts = list(verify or [])
+    orch.verification = SimpleNamespace(
+        verify=lambda unit, cand: _verdict(True, "x"),
+        verify_file=lambda *a, **kw: _verdict(
+            orch.verdicts.pop(0) if orch.verdicts else True, "wf"))
+    orch.gates = list(gate)
+    orch.records = []
+    orch._micro_patched_paths = []
+    orch._micro_re_gate = lambda result, **kw: orch.gates.pop(0)
+    orch._record_resolution_attempt = lambda ou, **kw: orch.records.append(
+        (ou.unit.unit_id, kw["decision"]))
+    (tmp_path / "f.cpp").write_text(_RESTORED)
+    restored = _candidate(_RESTORED, provenance="plain_llm+intent_coverage")
     answer = _candidate(_ANSWER)
-    other = _candidate("int other;\n", uid="f:1:1")
-    orch._restorations = {"f:1:0": {"candidate": answer, "validation": "V"}}
-    gate = SimpleNamespace(hard_failures=[SimpleNamespace(message="redeclaration")])
-    back = orch._revert_restorations(
-        [(_unit(), restored), (_unit("f:1:1"), other)], gate)
-    assert [(u.unit_id, c) for u, c in back] == [("f:1:0", answer), ("f:1:1", other)]
-    reverted = [e for e in events if e[0] == "restoration_reverted"]
-    assert len(reverted) == 1
-    assert reverted[0][1]["units"] == ["f:1:0"]
-    assert reverted[0][1]["reason"] == (
-        "the whole-file gate failed on the restored text: redeclaration")
-    assert reverted[0][2]["path"] == "f.cpp"
-    assert orch._revert_restorations(back, gate) is None
-    assert len([e for e in events if e[0] == "restoration_reverted"]) == 1
+    ou = UnitOutcome(unit=_unit(), accepted=restored, validation="restored")
+    orch._restorations = {"f:1:0": {"candidate": answer, "validation": "answer"}}
+    return orch, StepResult(step_index=0, outcomes=[ou]), events
 
 
-def test_an_entry_whose_unit_moved_on_is_dropped_not_reverted():
+
+def _events_of(events, name):
+    return [e for e in events if e[0] == name]
+
+
+def test_the_answers_land_through_the_gate_when_the_restored_line_failed(tmp_path):
+    """The gate failed on the restored buffer and the doors left it
+    standing. The answer is composed, judged by the whole-file gauntlet,
+    written and let through the same gate; a pass lands it with its own
+    validation beside it, and its entry leaves the stash: asked once."""
+    orch, result, events = _line(tmp_path)
+    assert orch._try_answer_line(result) is True
+    ou, = result.outcomes
+    assert ou.accepted.resolved_text == _ANSWER
+    assert ou.validation == "answer"
+    assert (tmp_path / "f.cpp").read_text() == _ANSWER
+    assert orch._micro_patched_paths == ["f.cpp"]
+    assert orch.records == [("f:1:0", "accept")]
+    assert orch._restorations == {}
+    landed = _events_of(events, "answer_line_landed")
+    assert len(landed) == 1 and landed[0][1]["units"] == ["f:1:0"]
+    assert _events_of(events, "answer_line_declined") == []
+
+
+def test_an_answer_the_gate_refuses_puts_the_restored_line_back(tmp_path):
+    """The gate still fails on the answer's buffer: the file, the outcome
+    and its validation go back as they stood, the refusal is journaled by
+    its stage, and the answer is not asked about again."""
+    orch, result, events = _line(tmp_path, gate=(False,))
+    assert orch._try_answer_line(result) is False
+    ou, = result.outcomes
+    assert ou.accepted.resolved_text == _RESTORED
+    assert ou.validation == "restored"
+    assert (tmp_path / "f.cpp").read_text() == _RESTORED
+    assert orch._micro_patched_paths == []
+    assert ("f:1:0", "accept") in orch.records
+    assert ("f:1:0", "skip") in orch.records
+    assert orch._restorations == {}
+    declined = _events_of(events, "answer_line_declined")
+    assert [(e[1]["stage"], e[1]["reason"]) for e in declined] == [
+        ("gate", "the gate still fails")]
+    assert orch._try_answer_line(result) is False       # once
+    assert len(_events_of(events, "answer_line_declined")) == 1
+
+
+def test_an_answer_the_whole_file_gauntlet_refuses_is_never_gated(tmp_path):
+    """The gauntlet judges the answer's buffer from disk and puts the file
+    back; one it refuses is not written for the gate."""
+    orch, result, events = _line(tmp_path, verify=[False])
+    assert orch._try_answer_line(result) is False
+    assert orch.gates == [True]                        # the gate never ran
+    assert (tmp_path / "f.cpp").read_text() == _RESTORED
+    assert result.outcomes[0].accepted.resolved_text == _RESTORED
+    declined, = _events_of(events, "answer_line_declined")
+    assert (declined[1]["stage"], declined[1]["reason"]) == ("verify", "unbalanced")
+
+
+def test_a_unit_a_later_mechanism_replaced_is_not_asked_about(tmp_path):
     """A later mechanism may have replaced a unit's restored candidate.
-    Its stash entry is stale: the candidate standing is kept, and the
-    entry goes so the gate is not asked about it again."""
-    orch, events = _orch(lambda unit, cand: _verdict(True, "x"))
+    Its stash entry is stale: the candidate standing is kept, the entry
+    goes, and nothing is gated."""
+    orch, result, events = _line(tmp_path)
     later = _candidate(_ANSWER, provenance="deterministic_structural")
-    orch._restorations = {"f:1:0": {"candidate": _candidate(_ANSWER),
-                                     "validation": "V"}}
-    gate = SimpleNamespace(hard_failures=[])
-    assert orch._revert_restorations([(_unit(), later)], gate) is None
+    result.outcomes[0].accepted = later
+    assert orch._try_answer_line(result) is False
+    assert result.outcomes[0].accepted is later
     assert orch._restorations == {} and events == []
 
 
-def test_the_whole_file_loop_head_gives_the_answers_their_turn():
-    """The wiring: the per-file loop, its validation failed, asks for the
-    answers back before any repair door — and hands the list to its own
-    head, which composes and validates it."""
+def test_no_restoration_standing_is_no_line(tmp_path):
+    orch, result, events = _line(tmp_path)
+    orch._restorations = {}
+    assert orch._try_answer_line(result) is False and events == []
+    orch._restorations = {"f:1:0": {"candidate": _candidate(_ANSWER),
+                                     "validation": "answer"}}
+    result.outcomes[0].superseded = True
+    assert orch._try_answer_line(result) is False
+    assert orch._restorations == {}                # the entry was stale
+
+
+def test_the_answer_line_is_the_ladders_first_rung():
+    """The wiring: the run loop asks for the answer's line before any
+    repair rung, and the per-file loop no longer hands the answers back
+    at its whole-file gate."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
-    door = ("if not file_validation.passed:\n"
-            "                        _unrestored = self._revert_restorations(\n"
-            "                            accepted, file_validation)\n"
-            "                        if _unrestored is not None:\n"
-            "                            accepted = _unrestored\n"
-            "                            accepted_by_path[path] = accepted\n"
-            "                            continue\n")
-    assert src.count(door) == 1
-    # ahead of the first door that reads the failed verdict
-    assert (src.index(door)
-            < src.index("_inj_revert = self._journal_inject_outcome("))
+    assert "_revert_restorations" not in src
+    i = src.index("if self._try_answer_line(result):")
+    assert i < src.index("and self._try_micro_cegis(result)):")
+    assert i < src.index("self._try_stall_frame_fork(result):")
+    assert i < src.index("self._try_reopen_composed(result):")
+    # the gate-failure ladder alone calls it
+    assert src.count("self._try_answer_line(result)") == 1
 
 
 def test_every_accept_seat_records_the_pair():
@@ -196,8 +272,8 @@ def test_every_accept_seat_records_the_pair():
         assert "outcome.validation = validation" in seat, seat[:120]
 
 
-def test_the_funnels_vocabulary_knows_both_events():
-    """A refusal and a reversion are outcomes a reader of the attribution
+def test_the_funnels_vocabulary_knows_each_event():
+    """A refusal, a reversion and a declined answer are outcomes a reader of the attribution
     funnel must see: both names are in its vocabulary, so each lands in
     its rung capture with the reason, never in the quarantine bucket."""
     import importlib.util
@@ -205,13 +281,17 @@ def test_the_funnels_vocabulary_knows_both_events():
         "af_restoration", REPO / "scripts" / "attribution_funnel.py")
     af = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(af)
-    assert {"intent_coverage_repair_declined", "restoration_reverted"} <= af._FUNNEL_EVENTS
+    assert {"intent_coverage_repair_declined", "restoration_reverted",
+            "answer_line_declined"} <= af._FUNNEL_EVENTS
     events = [
         {"seq": 1, "event_type": "intent_coverage_repair_declined",
          "payload": {"reason": "the restored text failed the unit validation: x"}},
         {"seq": 2, "event_type": "restoration_reverted",
          "payload": {"units": ["f:1:0"],
                      "reason": "the whole-file gate failed on the restored text: y"}},
+        {"seq": 3, "event_type": "answer_line_declined",
+         "payload": {"units": ["f:1:0"], "stage": "gate",
+                     "reason": "the gate still fails"}},
     ]
     fun = af.build_funnel("case", events)
     captured = {(r["event"], r["head"]) for r in fun["rung_events"]}
@@ -219,5 +299,6 @@ def test_the_funnels_vocabulary_knows_both_events():
         ("intent_coverage_repair_declined",
          "the restored text failed the unit validation: x"),
         ("restoration_reverted",
-         "the whole-file gate failed on the restored text: y")}
+         "the whole-file gate failed on the restored text: y"),
+        ("answer_line_declined", "the gate still fails")}
     assert fun["quarantine"] == []

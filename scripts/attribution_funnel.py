@@ -88,10 +88,16 @@ _FUNNEL_EVENTS = {
     "causal_repair_model_error", "repair_rung_error",
     "gate_pass_cache_rescued", "gate_pass_cache_declined",
     # the intent-coverage restoration as a candidate: the unit
-    # validation's refusal of a restored text, and the model's answers
-    # put back when the whole-file gate fails on one — the generic rung
-    # capture carries each with its reason
-    "intent_coverage_repair_declined", "restoration_reverted",
+    # validation's refusal of a restored text, and the model's answer
+    # declined when it is given its turn at a failed gate — the generic
+    # rung capture carries each with its reason
+    "intent_coverage_repair_declined",  # a restored text the unit
+    # validation refused (orchestrator._try_intent_coverage_repair)
+    "restoration_reverted",  # written while the whole-file gate handed
+    # the answers straight back; no emitter since
+    "answer_line_declined",  # the answers' turn at a failed gate
+    # (orchestrator._try_answer_line): every decline is journaled with
+    # its stage and reason; the landing shows as answer_line_landed
 }
 
 

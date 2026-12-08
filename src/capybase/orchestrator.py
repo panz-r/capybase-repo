@@ -5338,8 +5338,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         answer went through, it replaces the answer only when that
         passes, and the validation returned beside it is its own (the
         caller records the pair). The answer is kept aside for the step:
-        a whole-file gate that fails on the restored text puts it back
-        (``_revert_restorations``).
+        when the gate still fails on what the repair doors leave of a
+        restored buffer, the run loop's first rung gives the answer its
+        turn (``_try_answer_line``).
         """
         if str(getattr(cand, "provenance", "") or "").startswith("deterministic"):
             return cand, validation
@@ -5384,41 +5385,136 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         )
         return restored, restored_validation
 
-    def _revert_restorations(self, accepted: list, file_validation):
-        """The model's own answers back for every unit whose accepted
-        text carries a restoration — or None when no unit does.
+    def _try_answer_line(self, result) -> bool:
+        """The model's own answers, back for the units that stand with a
+        restoration. The run loop's first rung at a failed gate.
 
-        Called when the whole-file validation fails on the composed
-        buffer. The restored text was a candidate like any other: a gate
-        that refuses it gives the answer it replaced its turn through the
-        same gate. The caller hands the list returned here to the loop
-        head, which composes and validates it; an answer that fails there
-        too leaves the doors after the buffer they would have had without
-        the restoration.
-        """
+        The intent-coverage repair replaced each answer with a restored
+        text that passed the unit validation. A whole-file gate that
+        refused the restored buffer sent it to the repair doors, and the
+        buffer they leave is the one that stands. When the same gate still
+        fails on it, the answer is the second line: it was validated as a
+        unit, it needs no repair door, and it costs no model call. Each
+        file's answers are composed with its other units' standing
+        candidates, judged by the whole-file gauntlet, written and let
+        through the same gate. A pass lands them; a refusal restores what
+        stood and is journaled by its stage. Each answer is asked about
+        once.
+
+        A unit a later mechanism replaced is not asked about: the
+        candidate standing is not the restoration, and its stale entry
+        leaves the stash.
+
+        True only when the gate passed on an answer's line."""
         stash = getattr(self, "_restorations", None)
-        if not stash:
-            return None
-        reverted, units = [], []
-        for unit, cand in accepted:
-            entry = stash.pop(unit.unit_id, None)
-            if (entry is None
-                    or not str(getattr(cand, "provenance", "") or "").endswith(
-                        "+intent_coverage")):
-                reverted.append((unit, cand))
+        outcomes = getattr(result, "outcomes", None)
+        if not stash or not outcomes:
+            return False
+        standing: dict = {}       # unit_id -> (outcome, its stash entry)
+        for ou in outcomes:
+            if getattr(ou, "superseded", False) or ou.accepted is None:
                 continue
-            reverted.append((unit, entry["candidate"]))
-            units.append(unit.unit_id)
-        if not units:
-            return None
-        self.journal.emit(
-            "restoration_reverted",
-            {"units": units[:8],
-             "reason": "the whole-file gate failed on the restored text: "
-             + _first_failure(file_validation)},
-            step_index=self.step, path=accepted[0][0].path if accepted else None,
-        )
-        return reverted
+            if ou.unit.unit_id not in stash:
+                continue
+            if not str(getattr(ou.accepted, "provenance", "") or "").endswith(
+                    "+intent_coverage"):
+                stash.pop(ou.unit.unit_id, None)     # the unit moved on
+                continue
+            standing[ou.unit.unit_id] = (ou, stash[ou.unit.unit_id])
+        for uid in [uid for uid in stash if uid not in standing]:
+            del stash[uid]          # superseded, or gone from the step
+        by_path: dict = {}
+        for ou, entry in standing.values():
+            by_path.setdefault(ou.unit.path, []).append((ou, entry))
+        for path, landings in by_path.items():
+            if self._answer_line_for_path(result, path, landings, stash):
+                return True
+        return False
+
+    def _answer_line_for_path(self, result, path, landings, stash) -> bool:
+        """One file's answer line (``_try_answer_line``): ``landings`` are
+        ``(outcome, stash entry)`` for the units whose answers go back.
+        ``stash`` loses each of them here: an answer is asked about once."""
+        from capybase.adapters.parsers import splice_all_resolutions
+        from capybase.reopen_common import CandidateFile, emit, land
+
+        first = landings[0][0].unit
+        original = first.original_worktree_text or ""
+        ids = [ou.unit.unit_id for ou, _entry in landings][:8]
+
+        def _decline(stage: str, why: str) -> None:
+            emit(self, "answer_line_declined", path=path, candidate="answer",
+                 stage=stage, reason=why[:160], units=ids)
+
+        if not original.strip() or first.marker_span is None:
+            _decline("entry", "no marker block to compose the answers in")
+            return False
+        answers = {ou.unit.unit_id: entry for ou, entry in landings}
+        spans = [
+            (ou.unit.marker_span,
+             answers[ou.unit.unit_id]["candidate"].resolved_text
+             if ou.unit.unit_id in answers else ou.accepted.resolved_text)
+            for ou in result.outcomes
+            if not getattr(ou, "superseded", False)
+            and ou.accepted is not None and ou.unit.path == path
+            and ou.unit.marker_span is not None]
+        target = Path(str(self.git.repo)) / path
+        try:
+            entered = CandidateFile(self, target)
+        except OSError as exc:
+            _decline("snapshot", f"{type(exc).__name__}: {exc}")
+            return False
+        try:
+            buffer = splice_all_resolutions(original, spans)
+        except Exception as exc:  # noqa: BLE001 — the line declines by name
+            _decline("splice", f"{type(exc).__name__}: {exc}")
+            return False
+        pristine = None
+        try:
+            sides = self._stall_stage_sides(path) or {}
+            pristine = [t for t in sides.values() if (t or "").strip()] or None
+        except Exception:  # noqa: BLE001 — the sides are advisory evidence
+            pristine = None
+        # the gauntlet writes the candidate for its own judgment and puts
+        # the file back when it has judged
+        val = entered.verify(
+            path=path, language=first.language, original=original,
+            pristine=pristine)(spans, buffer)
+        if not val.passed:
+            _decline("verify", _first_failure(val) or "verify failed")
+            return False
+        # an answer lands with its own validation beside it, and the
+        # restored text's goes back with the restored text
+        beside = {ou.unit.unit_id: (entry["validation"],
+                                    getattr(ou, "validation", None))
+                  for ou, entry in landings}     # (the answer's, the restored's)
+
+        def _validations(answer: bool) -> None:
+            for ou, _entry in landings:
+                ou.validation = beside[ou.unit.unit_id][0 if answer else 1]
+
+        landed = False
+        try:
+            landed = land(
+                self, result, target, path, buffer, val,
+                [(ou, entry["candidate"]) for ou, entry in landings],
+                mechanism="answer_line", candidate="the answer",
+                gauntlet="the answers pass the whole-file gauntlet",
+                restore=entered.restore,
+                before=lambda: _validations(True),
+                undo=lambda: _validations(False))
+        except Exception as exc:  # noqa: BLE001 — the landing put everything back
+            _decline("landing", f"{type(exc).__name__}: {exc}")
+            return False
+        for ou, _entry in landings:
+            stash.pop(ou.unit.unit_id, None)
+        if landed:
+            emit(self, "answer_line_landed", path=path, candidate="answer",
+                 stage="gate", units=ids)
+        else:
+            entered.restore()
+            _decline("gate", "the gate still fails")
+        return landed
 
     def _clear_history_caches(self) -> None:
         """Clear the per-unit history caches (called per step in _resolve_step).
@@ -10928,12 +11024,17 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 # error escalates even under advisory gates (compiler
                 # authority); unattributable failures keep the advisory
                 # (history compressed)
-                _micro_repaired = (
-                    bool(getattr(self, "_last_tests_compiler_indictment",
-                                 False))
-                    and self._try_micro_cegis(result))
-                if _micro_repaired:
-                    test_ok = True  # re-gate clean — proceed, don't escalate
+                if self._try_answer_line(result):
+                    # The model's answers back where a restored line
+                    # stands: no repair door and no model call, one gate.
+                    # Of the two lines, the first to pass the gate is
+                    # the one that stands.
+                    test_ok = True
+                elif (bool(getattr(self, "_last_tests_compiler_indictment",
+                                   False))
+                        and self._try_micro_cegis(result)):
+                    # re-gate clean — proceed, don't escalate
+                    test_ok = True
                 elif (hasattr(self, "_causal_enabled")
                       and self._causal_enabled()
                       and self._try_causal_repair(result)):
@@ -12198,8 +12299,9 @@ attach_brief_advisory(prompt, _brief, _budget)
         # _resolve_unit wrapper when the unit would otherwise escalate.
         self._step_preservation_stash: dict[str, dict] = {}
         # Per step, keyed by unit_id: the model's own answer a restoration
-        # replaced, with its validation — the whole-file gate puts it back
-        # when the restored text fails (orchestrator._revert_restorations).
+        # replaced, with its validation — the run loop gives it its turn
+        # when the gate still fails on the restored line
+        # (orchestrator._try_answer_line).
         self._restorations: dict[str, dict] = {}
 
         # ---- Phase 1: resolve + write all files (no staging, no cargo) ----
@@ -13113,17 +13215,11 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 path, wf_retries, buffer)
                         except Exception:  # noqa: BLE001 — provenance is best-effort
                             _gate_buf_key = None
-                    # The restored text was a candidate: a whole-file gate
-                    # that refuses it gives the answer it replaced its turn
-                    # through the same gate — the loop head composes and
-                    # validates the list returned here.
-                    if not file_validation.passed:
-                        _unrestored = self._revert_restorations(
-                            accepted, file_validation)
-                        if _unrestored is not None:
-                            accepted = _unrestored
-                            accepted_by_path[path] = accepted
-                            continue
+                    # A restored text the whole-file gate refuses goes to
+                    # the repair doors as any failed buffer does; the
+                    # answer it replaced waits in the step's stash, and
+                    # the run loop's first rung gives it its turn if the
+                    # gate still fails on what the doors leave.
                     _ff = file_validation.features or {}
                     # S28-260 (0126's misfire investigate): resolve the
                     # pending declaration inject against THIS validation —
