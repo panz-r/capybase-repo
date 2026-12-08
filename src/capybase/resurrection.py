@@ -12,10 +12,9 @@ this module is the git layer that feeds it the right blobs:
   ``onto`` branch DELETED since the merge-base (the cleanup intent), fetch the
   base / onto / result blobs and check whether the result brought any of the
   deleted content back.
-- :func:`scan_step` — the per-step inline scan, scoped to one replayed commit.
 
-Both return :class:`ResurrectionFinding` records (path, the deleting commit's
-subject, the resurrected blocks, similarity). They never raise — git errors are
+It returns :class:`ResurrectionFinding` records (path, the deleting commit's
+subject, the resurrected blocks, similarity). It never raises — git errors are
 swallowed and reported as an empty findings list, since resurrection detection
 is advisory (it must never break a rebase that would otherwise succeed).
 """
@@ -341,40 +340,6 @@ def scan_resurrections(
                     findings.append(f)
     findings.sort(key=lambda f: f.resurrected_line_count, reverse=True)
     return findings
-
-
-def scan_step(
-    git: "GitBackend",
-    *,
-    step_oid: str,
-    base_oid: str,
-    onto_oid: str,
-    replayed_oid: str | None = None,
-    min_block_lines: int = 3,
-    min_coverage: float = 0.85,
-    history_depth: int = 50,
-    exclude_paths: set[str] | None = None,
-) -> list[ResurrectionFinding]:
-    """Per-step resurrection scan: did replaying one commit resurrect a deletion?
-
-    Scoped to a single replayed commit (``step_oid``), this checks whether that
-    commit's result (the tree after the step was applied) brought back content
-    either side deleted. ``base_oid`` is the merge-base bounding the window.
-    Runs on the same deletion-paths + stability logic as
-    :func:`scan_resurrections` but with the step's tree as the ``result``.
-    Returns findings sorted largest-first.
-    """
-    return scan_resurrections(
-        git,
-        base_oid=base_oid,
-        onto_oid=onto_oid,
-        result_oid=step_oid,
-        replayed_oid=replayed_oid,
-        min_block_lines=min_block_lines,
-        min_coverage=min_coverage,
-        history_depth=history_depth,
-        exclude_paths=exclude_paths,
-    )
 
 
 # ---------------------------------------------------------------------------

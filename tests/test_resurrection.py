@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from capybase.git_backend import GitBackend
-from capybase.resurrection import scan_resurrections, scan_step
+from capybase.resurrection import scan_resurrections
 
 from tests.conftest import git
 
@@ -203,26 +203,6 @@ def test_scan_reports_nothing_when_onto_deleted_nothing():
         assert scan_resurrections(
             g, base_oid=base_oid, onto_oid=main_oid, result_oid=main_oid
         ) == []
-
-
-def test_scan_step_scopes_to_one_commit():
-    """scan_step checks a single step's tree as the result."""
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as d:
-        rp = Path(d)
-        git(rp, "init", "-q", "-b", "main")
-        ctx = _build_resurrection_repo(rp)
-        g = GitBackend(rp)
-        # The replayed result IS the resurrection; scan_step finds it.
-        findings = scan_step(
-            g,
-            step_oid=ctx["result_oid"],
-            base_oid=ctx["base_oid"],
-            onto_oid=ctx["onto_oid"],
-        )
-        assert len(findings) == 1
-        assert findings[0].path == "app.py"
 
 
 def test_scan_never_raises_on_missing_revs(repo: Path):

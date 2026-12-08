@@ -163,7 +163,6 @@ UNLOADED_NAMES = {
     "capybase.policies.unregister_shadow",
     "capybase.provenance.is_valid",
     "capybase.repair_task.parse_transform_response",
-    "capybase.resurrection.scan_step",
     "capybase.runlock.write_lock",
     "capybase.semantic_enforcement.load_enforcement_decision",
     "capybase.semantic_shadow.shadow_summary",
