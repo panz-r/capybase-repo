@@ -351,7 +351,7 @@ def test_residual_seed_answers_the_no_seed_decline(repo):
     """THE trial-1 blocker shape: a file whose unit extracts NO seed,
     with a residual offer queued — the seat investigates from the
     offered symbol instead of declining."""
-    from capybase.investigation import symbol_from_lines
+    from capybase.investigation import seed_from_lines
     journal = _Journal()
     inv = CentralInvestigator(str(repo), None, journal=journal)
     u = _Unit(id="u1", path="src/old/factory.cpp",
@@ -359,8 +359,9 @@ def test_residual_seed_answers_the_no_seed_decline(repo):
     # without the offer: the honest decline
     assert inv.brief_for(u) == ""
     # the residual's region text yields a symbol; the offer lands
-    sym = symbol_from_lines(
-        ["void OptimizerPass::Transform(Token &t, int depth) {"])
+    sym = seed_from_lines(
+        ["void OptimizerPass::Transform(Token &t, int depth) {"],
+        source="region_lines").spelling
     assert sym == "Transform"
     inv.offer_seed("src/old/factory.cpp", sym,
                    source="patch_map_residual", note="target_diverged")
@@ -369,12 +370,12 @@ def test_residual_seed_answers_the_no_seed_decline(repo):
     assert "src/new/passes.cpp" in brief
 
 
-def test_symbol_from_lines_uses_the_fixed_regex():
-    from capybase.investigation import symbol_from_lines
-    assert symbol_from_lines(
-        ["void ConstructorSlot(int x) {"]) == "ConstructorSlot"
-    assert symbol_from_lines(["x = f(1);", "y = g(2);"]) == ""
-    assert symbol_from_lines([]) == ""
+def test_the_seed_extractor_reads_constructor_declarations_only():
+    from capybase.investigation import seed_from_lines
+    assert seed_from_lines(
+        ["void ConstructorSlot(int x) {"]).spelling == "ConstructorSlot"
+    assert seed_from_lines(["x = f(1);", "y = g(2);"]) is None
+    assert seed_from_lines([]) is None
 
 
 def test_offer_seed_is_idempotent_and_file_scoped(repo):

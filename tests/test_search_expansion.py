@@ -201,12 +201,12 @@ def test_return_type_chunk_all_three_defect_classes(tmp_path):
     # and the seed extractor: full names, never split, never from
     # assignments
     from capybase.investigation import (
-        _looks_like_definition, symbol_from_lines)
-    assert symbol_from_lines(["static void Transform(Token &t) {"]) == (
-        "Transform")
-    assert symbol_from_lines(["ConstructorSlot(int x) {"]) == (
-        "ConstructorSlot")
-    assert symbol_from_lines(["int x = Transform(t);"]) == ""
+        _looks_like_definition, seed_from_lines)
+    assert seed_from_lines(
+        ["static void Transform(Token &t) {"]).spelling == "Transform"
+    assert seed_from_lines(
+        ["ConstructorSlot(int x) {"]).spelling == "ConstructorSlot"
+    assert seed_from_lines(["int x = Transform(t);"]) is None
     assert _looks_like_definition(
         "static void Transform(Token &t) {", "Transform")
     assert not _looks_like_definition(

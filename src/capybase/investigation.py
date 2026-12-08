@@ -1178,8 +1178,7 @@ def resolve_receiver_type(seed, unit) -> str:
 def seed_from_lines(lines, *, source: str = "unit_replayed",
                     path: str = "", related: str = "") -> SymbolSeed | None:
     """The first classifiable seed in a region's lines (S30-234's
-    typed replacement for the bare symbol_from_lines callers that
-    need the role)."""
+    typed seed: the role rides with the spelling)."""
     for raw in lines or ():
         seed = classify_line(raw or "")
         if seed is not None:
@@ -2030,17 +2029,6 @@ class _SyntheticSeedUnit:
 
 class _NS:
     def __init__(self, text): self.text = text
-
-
-def symbol_from_lines(lines) -> str:
-    """The first seed SPELLING in a region's lines (the F1b extractor
-    for residual/arity text). S30-234: the extraction is the typed
-    classifier — keywords reject, roles classify — and this stays as
-    the string face. Definition-shaped lines still lead (the
-    classifier's shape order); a `;` no longer blinds the extractor
-    to constructor declarations."""
-    seed = seed_from_lines(lines, source="region_lines")
-    return seed.spelling if seed is not None else ""
 
 
 def _is_vendored(repo_path: str) -> bool:
