@@ -233,6 +233,54 @@ def test_ic2_control_a_dropped_side_modification_is_still_restored() -> None:
     assert out is not None and "x();" in out
 
 
+def test_a_directive_the_answer_kept_under_another_comment_is_not_dropped() -> None:
+    """Both sides close a guard with ``#endif /* NAME */`` and the answer
+    closes it with ``#endif``. The restore read the commented line as
+    dropped and inserted it above the answer's own: two closes for one
+    open, and the whole-file gate refused a valid answer. A line is
+    dropped only when no line of the answer is the same line modulo
+    whitespace and a trailing comment."""
+    base = "#ifdef HAVE_UNISTD_H\n#include <unistd.h>\n#endif /* HAVE_UNISTD_H */\n"
+    candidate = "#ifdef HAVE_UNISTD_H\n#include <unistd.h>\n#endif\n"
+    out = _try_restore_common_lines(candidate, base, base, base, "c")
+    assert out is None, out
+
+
+def test_a_declaration_the_answer_kept_under_another_comment_is_not_dropped() -> None:
+    """Each side wrote the same new declaration with its own ``//`` comment
+    and the answer kept the declaration alone. Both commented lines read as
+    one-side additions the answer lacked, and were restored beside it: the
+    same name declared three times. They are the answer's line."""
+    base = "int height;\n"
+    current = "int height;\nint width;  // in cells\n"
+    replayed = "int height;\nint width;  // in columns\n"
+    candidate = "int height;\nint width;\n"
+    out = _try_restore_common_lines(candidate, base, current, replayed, "cpp")
+    assert out is None, out
+
+
+def test_a_comment_opener_inside_a_string_is_no_trailing_comment() -> None:
+    """Control: ``/* */`` inside a string literal is text. Two lines that
+    differ only there are different lines, and the dropped one is
+    restored."""
+    base = 'static const char *a = "x";\n'
+    current = base + 'static const char *p = "/*(nested)*/";\n'
+    candidate = base + 'static const char *q = "/*(other)*/";\n'
+    out = _try_restore_common_lines(candidate, base, current, base, "c")
+    assert out is not None and 'p = "/*(nested)*/"' in out, out
+
+
+def test_a_dropped_line_that_carries_a_comment_is_still_restored() -> None:
+    """Control: the answer has no line of the dropped one's family. Its
+    comment does not save it from being dropped, and it is restored as
+    before."""
+    base = "fn main() {\n    a();\n}\n"
+    current = "fn main() {\n    a();\n    log_start(); // begins the log\n}\n"
+    candidate = "fn main() {\n    a();\n}\n"
+    out = _try_restore_common_lines(candidate, base, current, base, "rust")
+    assert out is not None and "log_start();" in out, out
+
+
 # ---------------------------------------------------------------------------
 # IC7 — the duplicate-definition finder sees same-named trait/impl members
 # ---------------------------------------------------------------------------

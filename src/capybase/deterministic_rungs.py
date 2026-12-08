@@ -10,9 +10,11 @@ monkeypatch seams that resolve through orchestrator's globals).
 
 from __future__ import annotations
 
+import functools
 import re
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit
+from capybase.consensus import _strip_trailing_comment
 from capybase.replay_plan import symbol_pattern
 
 
@@ -1767,6 +1769,30 @@ def _head_language_overloads(language: str | None) -> bool:
     return (language or "").lower() in _OVERLOADING_HEAD_LANGS
 
 
+#: a block comment that closes the line: a trailing comment, as a ``//``
+#: or ``#`` one is
+_TRAILING_BLOCK_COMMENT = re.compile(r"/\*.*\*/\s*$")
+
+
+@functools.lru_cache(maxsize=8192)
+def _comment_core(line: str, language: "str | None") -> str:
+    """``line`` as a line of code: without a trailing comment, with the
+    whitespace at its ends off. A ``/* ... */`` that closes the line is a
+    trailing comment as a ``//`` or ``#`` one is. Either is found on a copy
+    with the string literals blanked, so an opener inside a string is text.
+    The whitespace inside the line stays: it is text too."""
+    from capybase.adapters.abstract_parser import _STRING_LIT_RE
+    from capybase.adapters.string_lexer import _RAW_STRING_RE
+
+    stripped = line.strip()
+    blanked = _RAW_STRING_RE.sub(lambda mm: " " * len(mm.group(0)), stripped)
+    blanked = _STRING_LIT_RE.sub(lambda mm: " " * len(mm.group(0)), blanked)
+    found = _TRAILING_BLOCK_COMMENT.search(blanked)
+    if found is not None:
+        stripped = stripped[:found.start()].rstrip()
+    return _strip_trailing_comment(stripped, language=language).strip()
+
+
 def _restore_would_duplicate(line: str, cand_lines,
                              language: str | None = None) -> bool:
     """True when the candidate ALREADY carries a variant of ``line``.
@@ -1778,14 +1804,20 @@ def _restore_would_duplicate(line: str, cand_lines,
     from base's only by its ``;`` (base's clause continues on ``where
     Self: Sized;``), so it read as a one-side ADDITION; brace balance
     cannot see a duplicate and ``_is_modification_duplicate`` only
-    parses assignment targets. Two identities block a restore:
+    parses assignment targets. Three identities block a restore:
 
     - the DECLARATION: ``line`` declares (keyword, name) and so does a
       candidate line;
     - the PUNCTUATION FAMILY: a candidate line equals ``line`` up to
       trailing ``;``/``,`` — the existing exact "already present" check,
       punctuation-insensitive (``process(config)`` beside
-      ``process(config);`` runs the call twice).
+      ``process(config);`` runs the call twice);
+    - the COMMENT FAMILY: a candidate line is the same line of code, the
+      same up to the whitespace at its ends and a trailing comment. Both
+      sides wrote ``#endif /* NAME */`` and the answer ``#endif``: the
+      commented line read as dropped, was inserted above the answer's
+      own, and the whole-file gate refused a valid answer for the second
+      close (``_comment_core``).
 
     A dropped line with NO variant in the candidate is untouched — the
     coverage mandate stands (a side's modification the merge lost is
@@ -1796,7 +1828,11 @@ def _restore_would_duplicate(line: str, cand_lines,
             and any(_decl_identity(c) == ident for c in cand_lines)):
         return True
     core = _punct_core(line)
-    return bool(core) and any(_punct_core(c) == core for c in cand_lines)
+    if core and any(_punct_core(c) == core for c in cand_lines):
+        return True
+    code = _comment_core(line, language)
+    return bool(code) and any(
+        _comment_core(c, language) == code for c in cand_lines)
 
 def _try_restore_common_lines(
     candidate_text: str,
