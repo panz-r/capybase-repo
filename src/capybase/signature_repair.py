@@ -136,16 +136,6 @@ def extract_signature_gaps(
     return out
 
 
-def find_declaration_line(side_texts: list[str], identifier: str) -> str | None:
-    """First declaration-shaped line for ``identifier`` across the sides.
-
-    Sides are searched in the given order (the orchestrator passes them
-    most-likely-first). Returns the line WITHOUT its trailing newline.
-    """
-    lines = find_declaration_lines(side_texts, identifier)
-    return lines[0] if lines else None
-
-
 def find_declaration_lines(
     side_texts: list[str], identifier: str
 ) -> list[str]:

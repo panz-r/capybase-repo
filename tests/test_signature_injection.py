@@ -15,7 +15,7 @@ from capybase.conflict_model import VerificationFailure
 from capybase.orchestrator import _try_signature_injection
 from capybase.signature_repair import (
     extract_signature_gaps,
-    find_declaration_line,
+    find_declaration_lines,
     inject_declaration,
 )
 
@@ -60,31 +60,31 @@ def test_extract_undeclared_identifiers_with_lines():
 
 def test_declaration_shape_accepts_real_side_lines_and_rejects_usages():
     # census hits — all findable
-    assert find_declaration_line([_0125_CURRENT], "sink_store") == (
+    assert find_declaration_lines([_0125_CURRENT], "sink_store") == [
         "auto &sink_store = Station::Open(station_ctx)"
-        ".GetSinkStore();")
+        ".GetSinkStore();"]
     # self-contained-first ordering (S28-82): `SinkStore cache;` (no
     # call) precedes the context-dependent call-initialised reference
-    assert find_declaration_line(
-        [_0126_CURRENT, _0126_REPLAYED], "cache") == "SinkStore cache;"
-    assert find_declaration_line(
+    assert find_declaration_lines(
+        [_0126_CURRENT, _0126_REPLAYED], "cache")[0] == "SinkStore cache;"
+    assert find_declaration_lines(
         ["\tSinkStore cache;\n\tcache.GetCodec().DecodeFrames(b);"],
-        "cache") == "SinkStore cache;"
-    assert find_declaration_line(
+        "cache") == ["SinkStore cache;"]
+    assert find_declaration_lines(
         ["\tSampleCodec codec(frame_opts, rule_table.GetChecksums());"],
-        "codec") == ("SampleCodec codec(frame_opts, "
-                     "rule_table.GetChecksums());")
+        "codec") == ["SampleCodec codec(frame_opts, "
+                     "rule_table.GetChecksums());"]
     # census misses — usage-only shapes must NOT count as declarations
-    assert find_declaration_line(
-        ["\trule_table = cache.Drain();"], "cache") is None
-    assert find_declaration_line(
+    assert find_declaration_lines(
+        ["\trule_table = cache.Drain();"], "cache") == []
+    assert find_declaration_lines(
         ["\tsink_store.GetCodec().DecodeFrames(frame_opts);"],
-        "sink_store") is None
-    assert find_declaration_line(
+        "sink_store") == []
+    assert find_declaration_lines(
         ["\tcursor = codec.checksum_table.IsKnown(w) ? a : b;"],
-        "checksum_table") is None
+        "checksum_table") == []
     # absent from both sides -> decline (the license's direction 2)
-    assert find_declaration_line([_0126_REPLAYED], "codec") is None
+    assert find_declaration_lines([_0126_REPLAYED], "codec") == []
 
 
 def test_injection_inserts_before_reported_usage_reindented():
@@ -308,11 +308,11 @@ def test_rr_n55_control_flow_statements_are_not_declarations():
     # leg 1: the keyword statement precedes the real declaration in
     # the sides — the REAL one must win (pre-fix: 'return foo;')
     sides = ["void a() {\n    return foo;\n}\n\nSinkStore foo;\n"]
-    assert find_declaration_line(sides, "foo") == "SinkStore foo;"
-    assert find_declaration_line(
-        ["throw err;\nError err;"], "err") == "Error err;"
-    assert find_declaration_line(
-        ["delete ptr;\nBuffer ptr;"], "ptr") == "Buffer ptr;"
+    assert find_declaration_lines(sides, "foo") == ["SinkStore foo;"]
+    assert find_declaration_lines(
+        ["throw err;\nError err;"], "err") == ["Error err;"]
+    assert find_declaration_lines(
+        ["delete ptr;\nBuffer ptr;"], "ptr") == ["Buffer ptr;"]
     # leg 2: a bare 'return foo;' within the local window before the
     # usage is NOT an in-scope declaration — the injection proceeds
     # (pre-fix: declined None)
@@ -326,8 +326,8 @@ def test_rr_n55_control_flow_statements_are_not_declarations():
     assert out is not None, "the earlier bare return must not decline"
     assert "SinkStore foo;" in out
     # controls: real declarations still found, usage lines still not
-    assert find_declaration_line(
-        ["\tSinkStore cache;\n\tcache.Use();"], "cache") == "SinkStore cache;"
+    assert find_declaration_lines(
+        ["\tSinkStore cache;\n\tcache.Use();"], "cache") == ["SinkStore cache;"]
 
 
 def test_rr13_12_comment_tolerant_and_else_reserved():
