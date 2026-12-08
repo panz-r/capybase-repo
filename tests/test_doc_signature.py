@@ -9,9 +9,7 @@ structured param convention).
 
 from __future__ import annotations
 
-from capybase.adapters.docstring_parser import (
-    enumerate_function_signatures, parse_docstring_params,
-)
+from capybase.adapters.docstring_parser import parse_docstring_params
 from capybase.comment_reconciler import (
     build_comment_ledger, select_comment_frontier,
     CommentPlan, CommentAction,
@@ -19,67 +17,6 @@ from capybase.comment_reconciler import (
 from capybase.comment_verifiers import (
     verify_comment_plan, DOC_SIGNATURE_MISMATCH,
 )
-
-
-# ---------------------------------------------------------------------------
-# R1 — Python signature extraction via ast
-# ---------------------------------------------------------------------------
-
-
-def test_signatures_extract_python_function_params():
-    """enumerate_function_signatures reads the param list from a Python def."""
-    text = (
-        "def foo(a, b, c=1):\n"
-        "    return a + b + c\n"
-    )
-    sigs = enumerate_function_signatures(text, "python")
-    assert len(sigs) == 1
-    name, params = sigs[0]
-    assert name == "foo"
-    assert set(params) == {"a", "b", "c"}
-
-
-def test_signatures_extract_async_function_params():
-    text = (
-        "async def fetch(url, *, timeout=30):\n"
-        "    return await get(url, timeout=timeout)\n"
-    )
-    sigs = enumerate_function_signatures(text, "python")
-    assert len(sigs) == 1
-    name, params = sigs[0]
-    assert name == "fetch"
-    assert "url" in params
-    assert "timeout" in params
-
-
-def test_signatures_handles_methods_with_self():
-    """self/cls is a real param of the function node (even if conventionally
-    excluded from docs). The extractor returns it; the verifier filters it."""
-    text = (
-        "class Foo:\n"
-        "    def bar(self, x):\n"
-        "        return x\n"
-    )
-    sigs = enumerate_function_signatures(text, "python")
-    # The method bar.
-    bar_sigs = [(n, p) for n, p in sigs if n == "bar"]
-    assert len(bar_sigs) == 1
-    params = bar_sigs[0][1]
-    assert "self" in params
-    assert "x" in params
-
-
-def test_signatures_returns_empty_for_non_python():
-    """Non-Python languages yield no signatures (graceful degradation)."""
-    text = "fn foo(a: i32, b: i32) -> i32 { a + b }\n"
-    sigs = enumerate_function_signatures(text, "rust")
-    assert sigs == []
-
-
-def test_signatures_returns_empty_on_syntax_error():
-    """Unparseable Python yields no signatures (the verifier never breaks)."""
-    sigs = enumerate_function_signatures("def broken(:\n", "python")
-    assert sigs == []
 
 
 # ---------------------------------------------------------------------------

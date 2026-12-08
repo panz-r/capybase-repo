@@ -2,10 +2,8 @@
 
 Provides the two halves of the DOC_SIGNATURE_MISMATCH verifier:
 
-1. :func:`enumerate_function_signatures` — extracts ``(name, [params])`` for
-   every function/method in a Python file via :mod:`ast`. The canonical source
-   for docstring-position detection (the same ast-walk pattern K3's
-   :func:`enumerate_docstring_spans` uses).
+1. :func:`signature_params_for_enclosing` — extracts the enclosing
+   function's parameter names in a Python file via :mod:`ast`.
 2. :func:`parse_docstring_params` — parses Sphinx reST (``:param x:``), Google
    (``Args:\\n    x:``), and NumPy (``Parameters\\n----\\nx :``) docstring
    formats into a :class:`DocstringInfo` with ``params``, ``returns``, ``raises``.
@@ -34,45 +32,6 @@ class DocstringInfo:
 # ---------------------------------------------------------------------------
 # R1 — Python signature extraction via ast
 # ---------------------------------------------------------------------------
-
-
-def enumerate_function_signatures(
-    text: str, lang: str | None = None,
-) -> list[tuple[str, list[str]]]:
-    """Extract ``(function_name, [param_names])`` for every function/method.
-
-    Uses Python's :mod:`ast` module — the canonical source for parameter lists.
-    Returns signatures in source order. Non-Python languages yield ``[]``.
-    Syntax errors also yield ``[]`` (the verifier never breaks on unparseable
-    input).
-
-    The param list includes ``self``/``cls`` (the function node's real args);
-    the verifier filters conventionally-excluded names when comparing against
-    documented params.
-    """
-    if lang not in ("python", "py"):
-        return []
-    try:
-        import ast
-    except ImportError:  # pragma: no cover — ast is stdlib
-        return []
-    try:
-        tree = ast.parse(text)
-    except SyntaxError:
-        return []
-
-    out: list[tuple[str, list[str]]] = []
-
-    def _visit(node) -> None:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            name = node.name
-            params = _extract_arg_names(node.args)
-            out.append((name, params))
-        for child in ast.iter_child_nodes(node):
-            _visit(child)
-
-    _visit(tree)
-    return out
 
 
 def _extract_arg_names(args) -> list[str]:
@@ -407,7 +366,6 @@ def _consume_numpy_body(header: str, body: list[str], info: DocstringInfo) -> No
 
 __all__ = [
     "DocstringInfo",
-    "enumerate_function_signatures",
     "signature_params_for_enclosing",
     "parse_docstring_params",
 ]
