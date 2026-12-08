@@ -145,35 +145,6 @@ class EvolutionHypothesis:
         return f"[{self.status}] " + (" + ".join(bits) if bits else "(empty)")
 
 
-def _contradicts(a: ClaimVerdict, b: ClaimVerdict) -> bool:
-    """Structural contradiction between two LIVE claims.
-
-    Same subject+predicate but different objects (RENAMED_TO X vs
-    RENAMED_TO Y), or DELETED vs a migration predicate on the same
-    subject. A REFUTED claim contradicts nothing (it is already dead).
-    """
-    live = (a.verdict != VERDICT_CONTRADICTED
-            and b.verdict != VERDICT_CONTRADICTED)
-    if not live:
-        return False
-    ka, kb = _claim_key(a.claim), _claim_key(b.claim)
-    if ka == kb:
-        # RR24-71: object identity is (file, symbol) — 'helper' in
-        # io.cpp and 'helper' in net.cpp are DIFFERENT objects
-        # (incompatible architectural choices), and the symbol-only
-        # comparison let both ride one hypothesis.
-        return (a.claim.obj.repo_path, a.claim.obj.symbol) != \
-               (b.claim.obj.repo_path, b.claim.obj.symbol)
-    # DELETED(subject) vs <migration>(subject, *): deletion contradicts
-    # migration when the subjects match and one predicate is DELETED.
-    subja = (a.claim.subject.repo_path, a.claim.subject.symbol)
-    subjb = (b.claim.subject.repo_path, b.claim.subject.symbol)
-    if subja == subjb and {a.claim.predicate, b.claim.predicate} == {
-            "DELETED", "MOVED_TO"}:
-        return True
-    return False
-
-
 class HypothesisGraph:
     """The competing-hypotheses state (M15-4 retains this explicitly).
 

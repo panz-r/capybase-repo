@@ -9,7 +9,7 @@ def test_rr24_71_same_symbol_in_different_files_is_a_competition():
     §17's structural contradiction never fired. Object identity is
     (file, symbol)."""
     from capybase.decisions import ComponentClaim, SourceAnchor
-    from capybase.hypothesis import ClaimVerdict, HypothesisGraph, _contradicts
+    from capybase.hypothesis import ClaimVerdict, HypothesisGraph
 
     def cv(obj_path, sym="helper"):
         return ClaimVerdict(ComponentClaim(
@@ -17,7 +17,6 @@ def test_rr24_71_same_symbol_in_different_files_is_a_competition():
             SourceAnchor(obj_path, sym, 1)), "SUPPORTED")
 
     a, b = cv("io.cpp"), cv("net.cpp")
-    assert _contradicts(a, b) is True          # different FILES
     g = HypothesisGraph()
     g.split_competing([a, b])
     assert len(g.hypotheses) == 2              # competing, split
