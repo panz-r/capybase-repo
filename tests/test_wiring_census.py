@@ -176,9 +176,6 @@ UNLOADED_NAMES = {
     "capybase.series_lineage.verify_series_lineage",
     "capybase.series_plan.SeriesProjection",
     "capybase.signature_repair.find_declaration_line",
-    "capybase.stats.hodges_lehmann",
-    "capybase.stats.huber_loss",
-    "capybase.stats.trimmed_ks",
     "capybase.structural_resolver._find_subsequence",  # no test, no caller
     "capybase.structural_resolver._token_change_ops",
     "capybase.tier_a.load_tier_a",

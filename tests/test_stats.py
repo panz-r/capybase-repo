@@ -23,10 +23,7 @@ from capybase.stats import (
     mad,
     mad_scaled,
     trimmed,
-    huber_loss,
     huber_isotonic_fit,
-    hodges_lehmann,
-    trimmed_ks,
 )
 
 
@@ -262,47 +259,9 @@ def test_trimmed_empty_returns_empty():
     assert trimmed([], 10) == []
 
 
-def test_hodges_lehmann_known_shift():
-    """HL of two samples differing by a constant shift ≈ that shift."""
-    a = [10.0, 11.0, 12.0]
-    b = [1.0, 2.0, 3.0]  # shifted by ~9
-    assert hodges_lehmann(a, b) == pytest.approx(9.0)
-
-
-def test_hodges_lehmann_identical_is_zero():
-    assert hodges_lehmann([1.0, 2.0], [1.0, 2.0]) == pytest.approx(0.0)
-
-
-def test_hodges_lehmann_empty_returns_zero():
-    assert hodges_lehmann([], [1.0]) == 0.0
-
-
-def test_trimmed_ks_equals_ks_when_no_trim():
-    """With pct=0, trimmed_ks is identical to plain ks_stat (no points removed)."""
-    a = [0.1, 0.3, 0.5, 0.7, 0.9]
-    b = [0.2, 0.4, 0.6, 0.8, 1.0]
-    assert trimmed_ks(a, b, 0) == pytest.approx(ks_stat(a, b))
-
-
-def test_trimmed_ks_identical_samples_is_zero():
-    """Identical samples → trimmed_ks is 0 regardless of trim."""
-    a = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
-    assert trimmed_ks(a, a, 10) == pytest.approx(0.0)
-
-
-def test_trimmed_ks_empty_returns_zero():
-    assert trimmed_ks([], [1.0]) == 0.0
-
-
 # ---------------------------------------------------------------------------
 # Huber-loss isotonic regression ( 2 §3.1)
 # ---------------------------------------------------------------------------
-
-
-def test_huber_loss_quadratic_then_linear():
-    """|r| <= c is quadratic (0.5 r^2); beyond c it's linear: c*(|r| - 0.5c)."""
-    assert huber_loss(1.0, 2.0) == pytest.approx(0.5)  # 0.5 * 1^2 (within cutoff)
-    assert huber_loss(3.0, 2.0) == pytest.approx(2.0 * (3.0 - 0.5 * 2.0))  # 4.0 (linear)
 
 
 def test_huber_isotonic_matches_l2_on_clean_data():

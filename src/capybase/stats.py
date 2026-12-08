@@ -305,51 +305,9 @@ def trimmed(xs: list[float], pct: float = 5.0) -> list[float]:
     return s[k : n - k] if k > 0 else s
 
 
-def hodges_lehmann(a: list[float], b: list[float]) -> float:
-    """Hodges–Lehmann location-shift estimator.
-
-    Returns ``median([ai - bj for ai in a for bj in b])`` — a robust estimate of
-    how much one sample is shifted relative to another. High efficiency and
-    ~0.29 breakdown. Used on a model swap to estimate how much "easier"/"harder"
-    the new model separates classes, for a first-cut threshold adjustment.
-    O(n·m); fine at calibration-set sizes. Empty input → 0.0.
-    """
-    if not a or not b:
-        return 0.0
-    diffs = [ai - bj for ai in a for bj in b]
-    return median(diffs)
-
-
-def trimmed_ks(a: list[float], b: list[float], pct: float = 5.0) -> float:
-    """Two-sample KS on the trimmed samples.
-
-    Drops ``pct``% from each tail before computing :func:`ks_stat`, so the drift
-    signal reflects the central 90% of scores — where thresholds live — rather
-    than being driven by a few tail outliers. Empty input → 0.0.
-    """
-    ta = trimmed(a, pct)
-    tb = trimmed(b, pct)
-    if not ta or not tb:
-        return 0.0
-    return ks_stat(ta, tb)
-
-
 # ---------------------------------------------------------------------------
 # Huber-loss isotonic regression (M-estimation flavor) —
 # ---------------------------------------------------------------------------
-
-
-def huber_loss(r: float, c: float) -> float:
-    """The Huber loss of residual ``r`` with cutoff ``c``.
-
-    Quadratic for ``|r| <= c`` (sensitive in the middle), linear beyond
-    (bounded influence for outliers). Combined with isotonic constraints this
-    yields a calibration curve resistant to a fraction of mislabeled pairs.
-    """
-    ar = abs(r)
-    if ar <= c:
-        return 0.5 * r * r
-    return c * (ar - 0.5 * c)
 
 
 def huber_isotonic_fit(
