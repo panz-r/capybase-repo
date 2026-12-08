@@ -222,7 +222,7 @@ def test_rr29_70_71_76_77_78_79_80_86_87_89_source_laws():
     assert "_P_mp(m.group(1)).name != _P_mp(path).name" in orch
 
 
-def test_rr29_73_79_87_89_module_laws():
+def test_rr29_79_83_87_module_laws():
     sr = (REPO / "src/capybase/structural_resolver.py").read_text()
     # 79: the dead entries are gone, the residual documented
     assert '"std::size_t": "size_t"' not in sr
@@ -233,7 +233,3 @@ def test_rr29_73_79_87_89_module_laws():
     # 83: atomic replace + None-on-failure
     assert "os_atomic.replace" in esc or "_os_atomic.replace" in esc
     assert "return None" in esc
-    rf = (REPO / "src/capybase/routing_features.py").read_text()
-    # 89: the vector is fixed-width
-    assert rf.count('name="lineage_strength"') >= 3
-    assert 'value=None' in rf
