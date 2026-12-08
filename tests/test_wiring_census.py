@@ -154,8 +154,6 @@ UNLOADED_NAMES = {
     "capybase.fingerprints.diagnostic_identity",
     "capybase.fingerprints.toolchain_join",
     "capybase.hypothesis._contradicts",
-    "capybase.investigation.investigation_seat",
-    "capybase.investigation.investigation_seat_revise",
     "capybase.investigation.symbol_from_lines",
     # no test, no caller: nothing raises or catches it
     "capybase.jury_enforce.EnforcementError",

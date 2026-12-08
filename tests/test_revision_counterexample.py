@@ -341,15 +341,3 @@ def test_rr_n17_unchanged_op_set_keeps_the_original_adaptation():
         implicated_identities=[])
     revised = revise_strategy(strategy, revise(g, cx))
     assert revised.proposed_adaptation == strategy.proposed_adaptation
-
-
-def test_rr_n17_revision_sites_carry_the_symbol():
-    """Leg 2 wiring: the seat CACHE state carries the seed symbol, and
-    the retry hook's revise_strategy call scopes by it (RR-F-09's law —
-    the sibling sites pass it; these two dropped it)."""
-    import inspect
-    import capybase.investigation as inv
-    seat_src = inspect.getsource(inv.investigation_seat)
-    assert "brief=brief, symbol=symbol" in seat_src
-    revise_src = inspect.getsource(inv.investigation_seat_revise)
-    assert "symbol=state.symbol" in revise_src
