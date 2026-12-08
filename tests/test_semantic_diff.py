@@ -215,59 +215,6 @@ def test_syntax_error_does_not_crash():
 # ---------------------------------------------------------------------------
 
 
-def test_detect_cross_file_move_simple():
-    """An entity removed from its old file and present (by body) in a new file
-    is detected as a move, not a deletion."""
-    src = "def authenticate():\n    token = read_token()\n    return validate(token)\n"
-    old = {"auth.py": src}
-    new = {"auth.py": "", "auth/core.py": src}  # moved file
-    moves = structural.detect_cross_file_moves(old, new, "python")
-    assert moves is not None
-    assert len(moves) == 1
-    m = moves[0]
-    assert m.name == "authenticate"
-    assert m.old_path == "auth.py"
-    assert m.new_path == "auth/core.py"
-    assert "auth.py" in m.render() and "auth/core.py" in m.render()
-
-
-def test_detect_cross_file_move_with_rename():
-    """A move that coincides with a rename pairs by body fingerprint and records
-    the new name."""
-    old = {"a.py": "def process_data():\n    x = load()\n    return transform(x)\n"}
-    new = {"a.py": "", "b.py": "def process_input():\n    x = load()\n    return transform(x)\n"}
-    moves = structural.detect_cross_file_moves(old, new, "python")
-    assert len(moves) == 1
-    assert moves[0].name == "process_data"
-    assert moves[0].new_name == "process_input"
-
-
-def test_detect_no_move_when_entity_stays_in_file():
-    """An entity still present in its original file is NOT a move."""
-    src = "def foo():\n    return 1\n"
-    moves = structural.detect_cross_file_moves({"a.py": src}, {"a.py": src}, "python")
-    assert moves == []
-
-
-def test_detect_no_move_when_entity_genuinely_removed():
-    """An entity removed with no body match anywhere is NOT a move (genuinely
-    deleted) — it does not appear in the moves list."""
-    old = {"a.py": "def foo():\n    return 1\n"}
-    new = {"a.py": ""}  # removed, no body match elsewhere
-    moves = structural.detect_cross_file_moves(old, new, "python")
-    assert moves == []
-
-
-def test_detect_no_move_to_same_file():
-    """A body match in the SAME path is not a move (guard against false positive
-    when an entity is removed and re-added under a rename in the same file —
-    that's an in-file rename, handled by semantic_diff)."""
-    old = {"a.py": "def foo():\n    return compute()\n"}
-    new = {"a.py": "def bar():\n    return compute()\n"}
-    moves = structural.detect_cross_file_moves(old, new, "python")
-    assert moves == []
-
-
 # ---------------------------------------------------------------------------
 # Commit change-type classifier (Phase 1a /
 # ---------------------------------------------------------------------------

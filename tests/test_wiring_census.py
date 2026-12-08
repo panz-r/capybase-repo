@@ -140,7 +140,6 @@ def _unloaded_names() -> set[str]:
 #: is removed or named here — where its reason stands beside it.
 UNLOADED_NAMES = {
     "capybase.adapters.docstring_parser.enumerate_function_signatures",
-    "capybase.adapters.structural.detect_cross_file_moves",
     "capybase.attribution.backward_dependency_path",
     "capybase.calibration_design.full_factorial",
     "capybase.calibration_design.select_best_point",

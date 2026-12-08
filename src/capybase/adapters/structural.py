@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Protocol
 
 from capybase.conflict_model import RelatedSnippet
 
@@ -1312,8 +1311,8 @@ def semantic_diff(
 
     Returns ``None`` when the structural parser is unavailable or either text fails to
     parse (callers degrade gracefully). An empty list means no entity-level
-    change. ``moved`` (cross-file) is NOT detected here — it requires multi-file
-    input (see ``detect_cross_file_moves``).
+    change. ``moved`` (cross-file) is NOT detected here — it requires
+    multi-file input, which a single text pair does not carry.
 
     Rename pairing is delegated to the canonical
     :func:`abstract_parser.detect_renames_2way` (consolidation #2): body-content
@@ -1544,91 +1543,6 @@ COMMIT_ROLE_GUIDANCE: dict[str, str] = {
     COMMIT_REFACTOR: "refactor (behavior-preserving — output must behave identically to the inputs)",
     COMMIT_UNKNOWN: "change (role undetermined)",
 }
-
-
-@dataclass(frozen=True)
-class EntityMove:
-    """One cross-file entity movement between two file-set snapshots.
-
-    ``name``/``kind`` identify the entity; ``old_path`` is the file it lived in
-    before; ``new_path`` is where it now lives. ``new_name`` differs from
-    ``name`` only when the move coincided with a rename.
-    """
-
-    kind: str
-    name: str
-    old_path: str
-    new_path: str
-    new_name: str = ""
-
-    def render(self) -> str:
-        nm = self.new_name or self.name
-        return f"{self.kind} `{self.name}` moved {self.old_path} → {self.new_path} (now `{nm}`)"
-
-
-def detect_cross_file_moves(
-    old_files: "dict[str, str]",
-    new_files: "dict[str, str]",
-    language: str,
-) -> list[EntityMove] | None:
-    """Detect entities that moved from one file to another across snapshots.
-
-    For each entity in an ``old_files`` entry that has NO counterpart (by name)
-    in that same file under ``new_files``, search every OTHER new file for a
-    body-fingerprint match. A match in a different path is a ``moved`` event —
-    the entity relocated rather than being deleted. This catches the case where
-    the upstream side reorganized code (e.g. ``auth.py`` → ``auth/core.py``) and
-    the replayed side's edits to that entity must apply at the NEW location; the
-    LLM, told only the old file, would apply edits to the now-empty old path.
-
-    Args:
-        old_files: ``{path: file_text}`` for the base/old snapshot.
-        new_files: ``{path: file_text}`` for the current/new snapshot.
-        language: the language to enumerate entities in.
-
-    Returns ``None`` when the structural parser is unavailable (callers degrade). An empty
-    list means no cross-file movement was detected. Pure; takes pre-fetched file
-    contents so it's testable without a repo. Rename-aware: a moved entity that
-    ALSO renamed pairs by body fingerprint across the new name.
-    """
-    # Build a global index of NEW entities by (kind, body-fingerprint) → (path, Entity).
-    new_by_body: dict[tuple[str, str], tuple[str, Entity]] = {}
-    for path, text in new_files.items():
-        ents = enumerate_entities(text, language)
-        if ents is None:
-            continue  # parse failure on one file doesn't sink the whole scan
-        for e in ents:
-            bf = entity_body_fingerprint(e, language) or ""
-            if bf:
-                new_by_body.setdefault((e.kind, bf), (path, e))
-
-    moves: list[EntityMove] = []
-    for old_path, text in old_files.items():
-        old_ents = enumerate_entities(text, language)
-        if old_ents is None:
-            continue
-        # The new version of THIS file (if any): entities still here by name
-        # are NOT moves; only absent ones are candidates.
-        new_same_path = enumerate_entities(new_files.get(old_path, ""), language) or []
-        present_names = {e.name for e in new_same_path}
-        for e in old_ents:
-            if e.name in present_names:
-                continue  # still in the same file → not a move
-            bf = entity_body_fingerprint(e, language) or ""
-            if not bf:
-                continue
-            hit = new_by_body.get((e.kind, bf))
-            if hit is None:
-                continue  # no body match anywhere → genuinely removed
-            new_path, new_ent = hit
-            if new_path == old_path:
-                continue  # matched back to the same file (shouldn't happen, guard)
-            moves.append(EntityMove(
-                kind=e.kind, name=e.name,
-                old_path=old_path, new_path=new_path,
-                new_name=new_ent.name if new_ent.name != e.name else "",
-            ))
-    return moves
 
 
 # ---------------------------------------------------------------------------
