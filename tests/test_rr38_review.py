@@ -10,10 +10,7 @@ probed; each was red against the round's landed form.
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
-import tempfile
-from pathlib import Path
 
 import pytest
 
@@ -600,24 +597,6 @@ def test_review_store_language_field_is_walled():
                         "replayed": "r", "resolved": "x",
                         "source": "t"},
             "outcome": "accepted", "language": 7})
-
-
-def test_review_enforcement_read_tolerates_a_raced_unlink(
-        tmp_path, monkeypatch):
-    """RR38-49's twin: the record vanished between is_file() and the
-    read — an absent decision, not a crash (pre-fix: FileNotFoundError)."""
-    from pathlib import Path
-    from capybase.semantic_enforcement import load_enforcement_decision
-    gone = tmp_path / "decision.json"
-    gone.write_text("{}", encoding="utf-8")
-    real_read = Path.read_text
-
-    def _vanish(self, *a, **kw):
-        if self == gone:
-            raise FileNotFoundError(str(gone))
-        return real_read(self, *a, **kw)
-    monkeypatch.setattr(Path, "read_text", _vanish)
-    assert load_enforcement_decision(gone) is None
 
 
 # ---------------------------------------------------------------------------

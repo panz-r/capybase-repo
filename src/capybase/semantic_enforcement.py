@@ -38,7 +38,6 @@ THREE OUTCOMES, THREE MEANINGS (not "two outcomes + a default"):
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
@@ -338,21 +337,3 @@ def record_enforcement_decision(decision: EnforcementDecision,
     not presumed; the caller chooses the location)."""
     from capybase.atomic_io import atomic_write_json
     atomic_write_json(path, decision.to_dict(), indent=2, newline=True)
-
-
-def load_enforcement_decision(path) \
-        -> "EnforcementDecision | None":
-    """Tolerant read: a missing or malformed record is None (an
-    unrecorded decision), never a crash."""
-    p = Path(path)
-    if not p.is_file():
-        return None
-    try:
-        return EnforcementDecision.from_dict(json.loads(
-            p.read_text(encoding="utf-8", errors="replace")))
-    except json.JSONDecodeError:
-        return None
-    except OSError:
-        # RR38-49's twin shape: the file vanished between is_file()
-        # and the read (a raced sweep) — an absent record, not a crash
-        return None

@@ -21,7 +21,6 @@ from capybase.semantic_enforcement import (
     EnforcementDecision,
     consider_enforcement,
     consider_from_roots,
-    load_enforcement_decision,
     record_enforcement_decision,
 )
 from capybase.semantic_shadow import ShadowVerdict
@@ -105,18 +104,11 @@ def test_the_record_round_trip(tmp_path):
     d = consider_enforcement(rows)
     path = tmp_path / "sub" / "enforcement_decision.json"
     record_enforcement_decision(d, path)
-    back = load_enforcement_decision(path)
+    back = EnforcementDecision.from_dict(json.loads(
+        path.read_text(encoding="utf-8")))
     assert back == d
     assert back.decision == ENFORCE
     assert back.rationale == d.rationale
-    # a missing record is None (an unrecorded decision)
-    assert load_enforcement_decision(
-        tmp_path / "absent.json") is None
-    # a malformed record is None, never a crash
-    (tmp_path / "junk.json").write_text("{not json",
-                                        encoding="utf-8")
-    assert load_enforcement_decision(tmp_path / "junk.json") \
-        is None
     assert EnforcementDecision.from_dict(
         {"decision": "maybe"}) is None
     # the record's load-bearing consistency: an ENFORCE names the
@@ -329,7 +321,8 @@ def test_the_cli_dispatch(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "SEMANTIC ENFORCEMENT: FLIP EARNED" in text
     assert "recorded:" in text
-    back = load_enforcement_decision(out)
+    back = EnforcementDecision.from_dict(json.loads(
+        out.read_text(encoding="utf-8")))
     assert back is not None and back.decision == ENFORCE
     assert back.min_shadowed == 4   # the bar used rides the record
     assert back.enforcement_levels == (2,)

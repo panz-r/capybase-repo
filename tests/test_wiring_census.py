@@ -162,7 +162,6 @@ UNLOADED_NAMES = {
     "capybase.provenance.is_valid",
     "capybase.repair_task.parse_transform_response",
     "capybase.runlock.write_lock",
-    "capybase.semantic_enforcement.load_enforcement_decision",
     "capybase.series_lineage.verify_series_lineage",
     "capybase.structural_resolver._find_subsequence",  # no test, no caller
     "capybase.structural_resolver._token_change_ops",
