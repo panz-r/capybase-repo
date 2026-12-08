@@ -151,7 +151,6 @@ UNLOADED_NAMES = {
     "capybase.policies.PlannerStrictPolicy",
     "capybase.policies.register_shadow",
     "capybase.policies.unregister_shadow",
-    "capybase.provenance.is_valid",
     "capybase.repair_task.parse_transform_response",
 }
 

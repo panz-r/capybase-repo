@@ -26,7 +26,7 @@ from capybase.provenance import (
     LEGACY_PROVENANCE,
     PROVENANCE_LABELS,
     PROVENANCE_VALUES,
-    is_valid,
+    base_provenance,
     provenance_label,
 )
 
@@ -128,13 +128,6 @@ def test_every_value_has_a_human_label():
     for v in PROVENANCE_VALUES:
         assert v in PROVENANCE_LABELS, f"missing label for {v!r}"
         assert PROVENANCE_LABELS[v], f"empty label for {v!r}"
-
-
-def test_is_valid_accepts_known_and_legacy_rejects_unknown():
-    assert is_valid("plain_llm")
-    assert is_valid(LEGACY_PROVENANCE)  # old data
-    assert not is_valid("totally_made_up")
-    assert not is_valid("Structural")  # case-sensitive
 
 
 def test_provenance_label_falls_back_to_input_for_unknown():
@@ -252,7 +245,9 @@ def test_each_resolution_site_stamps_a_known_provenance():
             pm = re.search(r'provenance\s*=\s*"([^"]*)"', body)
             pfm = re.search(r'provenance\s*=\s*f"([^"\{]*)', body)
             if pm:
-                assert is_valid(pm.group(1)), f"{f.name}: invalid provenance {pm.group(1)!r}"
+                tag = pm.group(1)
+                assert tag == LEGACY_PROVENANCE or base_provenance(tag) in PROVENANCE_LABELS, (
+                    f"{f.name}: invalid provenance {tag!r}")
             elif pfm:
                 head = pfm.group(1)
                 assert any(v.startswith(head) for v in PROVENANCE_VALUES), (
@@ -384,27 +379,18 @@ def test_rr20_23_transport_and_planner_ids_registered():
     patch_map_transport / replay_planner as mechanism provenance; the
     registry now carries all three artifacts for both."""
     from capybase.provenance import (
-        PROVENANCE_LABELS, PROVENANCE_VALUES, is_valid, provenance_label)
+        PROVENANCE_LABELS, PROVENANCE_VALUES, provenance_label)
     for p in ("patch_map_transport", "replay_planner"):
-        assert is_valid(p)
         assert p in PROVENANCE_VALUES
         assert p in PROVENANCE_LABELS
         assert provenance_label(p) != p   # a human label, not the raw id
 
 
 def test_rr26_06_production_tags_and_none_symmetry():
-    """RR26-06 (probe verbatim: is_valid('deterministic_source_
-    current_only_fallback') was False — the orchestrator STAMPS the
-    tag (and langs.py safety-classifies it) while the registry
-    refuted the system's own resolutions; is_valid(None) was False
-    while provenance_label(None) answered '(legacy)' — a missing
-    stamp PASSED report labeling while FAILING validity guards).
-    The six production/classified tags register on all three
-    surfaces, and None reads as the legacy empty string on both
-    sides of the asymmetry."""
+    """RR26-06: the production/classified tags register on all
+    surfaces, and None reads as the legacy empty string."""
     from capybase.provenance import (
-        PROVENANCE_LABELS, PROVENANCE_VALUES, is_valid,
-        provenance_label)
+        PROVENANCE_LABELS, PROVENANCE_VALUES, provenance_label)
 
     # RR57-39: deterministic_exact/deterministic_exact_reuse left
     # with the dead values (no producer in src/; the fixtures migrated
@@ -417,11 +403,7 @@ def test_rr26_06_production_tags_and_none_symmetry():
             "exact_history_reuse"):
         assert tag in PROVENANCE_VALUES
         assert tag in PROVENANCE_LABELS
-        assert is_valid(tag)
         assert provenance_label(tag)
-    # None and the legacy empty string agree on both surfaces
-    assert is_valid(None) is True
+    # None and the legacy empty string agree
     assert provenance_label(None) == "(legacy)"
-    assert is_valid("") is True
     assert provenance_label("") == "(legacy)"
-    assert not is_valid("not_a_provenance")

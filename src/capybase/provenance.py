@@ -415,16 +415,3 @@ def base_provenance(provenance: str) -> str:
     if p in PROVENANCE_LABELS:
         return p
     return p.split("+", 1)[0] if p else p
-
-
-def is_valid(provenance: str) -> bool:
-    """True when ``provenance`` is a known value (or the legacy
-    empty string). RR26-06: None reads as the legacy empty string
-    — provenance_label(None) has always answered '(legacy)', and
-    the asymmetry let a missing stamp PASS report labeling while
-    FAILING validity guards."""
-    p = LEGACY_PROVENANCE if provenance is None else provenance
-    # RR29-82: decorated stamps are valid when their base is — the
-    # accept paths compose open "+"-suffixed values.
-    return (p == LEGACY_PROVENANCE or p in PROVENANCE_LABELS
-            or base_provenance(p) in PROVENANCE_LABELS)

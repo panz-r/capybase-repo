@@ -90,12 +90,10 @@ def test_rr29_82_decorated_provenance_is_llm_work():
     """RR29-82 (fails pre-fix): exact membership classified
     plain_llm+intent_coverage as deterministic — the drift advisory
     silently lost for every decorated model provenance."""
-    from capybase.provenance import (base_provenance, is_valid,
-                                     provenance_label)
+    from capybase.provenance import base_provenance, provenance_label
     assert base_provenance("plain_llm+intent_coverage") == "plain_llm"
     assert base_provenance("plain_llm") == "plain_llm"
     assert base_provenance("") == ""
-    assert is_valid("plain_llm+intent_coverage")
     assert provenance_label("plain_llm+intent_coverage") == "LLM"
     # MOVED LAW (RR42-01 / RF-869): the drift gate's classification left
     # orchestrator._step_mechanism for provenance.step_mechanism — the

@@ -318,9 +318,7 @@ def test_the_reposes_own_provenance_is_registered_as_a_models():
         LLM_PROVENANCES,
         PROVENANCE_LABELS,
         PROVENANCE_VALUES,
-        is_valid,
     )
-    assert is_valid(WEAVE_PROVENANCE)
     assert WEAVE_PROVENANCE in PROVENANCE_VALUES
     assert WEAVE_PROVENANCE in PROVENANCE_LABELS
     assert WEAVE_PROVENANCE in LLM_PROVENANCES
