@@ -469,7 +469,63 @@ def test_a_build_failure_nothing_attributed_is_judged_by_the_suite(tmp_path):
     assert orch._last_tests_compiler_indictment is True
     (root,) = orch._last_causal_delta.root_new_diagnostics
     assert root.symbol == "a_test"
-    assert orch._last_gate_reason == "suite gate failed: test failed: a_test"
+    # The build failure comes first: the suite judged a tree whose build
+    # failed, and the reason names the cause in the build's own words
+    # before the suite's.
+    assert orch._last_gate_reason == (
+        "pre-continue build failed: test command failed (rc=1); the suite "
+        "stage failed on the same tree: suite gate failed: test failed: "
+        "a_test")
+
+
+def test_a_build_that_continued_as_the_pristine_target_fails_is_named_first(
+        tmp_path):
+    """A build that fails as the pristine target does continues the gate on
+    degraded evidence, and the suite then judges the same tree. The
+    build's failure stands on every candidate too: the reason names it
+    first, with what made the gate continue."""
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, pre_continue="sh -c \"echo 'other/z.cpp:1:1: error: boom' "
+                           "&2; exit 1\"",
+        suite="echo run >> runs.log; printf 'not ok 1 - a_test\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False and _runs(repo) == 1
+    assert any(e.event_type == "causal_gate_continue"
+               for e in orch.journal.read_events())
+    reason = orch._last_gate_reason
+    assert reason.startswith("pre-continue build failed: ")
+    assert "no new regression vs the pristine target (degraded evidence)" \
+        in reason
+    assert reason.endswith("the suite stage failed on the same tree: "
+                           "suite gate failed: test failed: a_test")
+
+
+def test_a_build_failure_the_suite_judged_opens_neither_reopen_rung(
+        tmp_path):
+    """Both reopen rungs ask the model about a suite that failed on a build
+    that passed. After a build failure the suite also judged, that is not
+    what happened, and every candidate faced the same failing gate: the
+    reason names the build first, and each rung declines on it before any
+    ask, a probe or a journal line."""
+    from capybase.composition_reopen import try_reopen_composed
+    from capybase.side_take_reopen import try_reopen_side_taken
+    from tests.test_side_take_reopen import CUR, _result, _take, _unit
+
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, pre_continue="false",
+        suite="echo run >> runs.log; printf 'not ok 1 - a_test\\n'; exit 1",
+        suite_ok=OK_LINE)
+    assert ok is False
+    # a unit one side of which was taken verbatim stands: the side-take
+    # rung would have work, were its premise met
+    result = _result(_take(_unit(), CUR, "current"))
+    orch._seam_entry_reason = orch._last_gate_reason
+    before = len(orch.journal.read_events())
+    assert try_reopen_side_taken(orch, result) is False
+    assert try_reopen_composed(orch, result) is False
+    assert len(orch.journal.read_events()) == before
 
 
 def test_a_passing_suite_does_not_turn_a_failed_build_into_a_pass(tmp_path):
@@ -577,6 +633,41 @@ def test_a_suite_failure_no_chain_answers_escalates_with_the_suite_named(
     assert not report.would_succeed and report.escalated
     assert _suite_outcomes(report) and set(_suite_outcomes(report)) == {"fail"}
     assert report.reason.startswith("suite gate failed:"), report.reason
+
+
+def test_a_build_failure_the_suite_also_judged_escalates_with_the_build_named(
+        tmp_path):
+    """End to end: the build fails and indicts nobody, the suite fails on
+    the same tree, and no repair answers. The step escalates with the build
+    failure first and the suite's words after it — and neither reopen rung
+    asked, since each speaks of a build that passed."""
+    repo = _golden_repo_stalled(tmp_path, "build-then-suite")
+
+    def _text(s):
+        from capybase.adapters.llm_openai import LLMResponse
+        return LLMResponse(text=s)
+
+    class GarbageRepairs(ConflictThenRepairClient):
+        def complete(self, messages, *, model, temperature, max_tokens,
+                     json_mode):
+            prompt = messages[-1]["content"] if messages else ""
+            if "NOT a re-merge" in prompt:
+                return _text("garbage {")
+            return _text(json.dumps({
+                "resolved_text": "    def dflt(self):\n        return 'x'",
+                "explanation": "merge", "self_reported_confidence": 0.9}))
+
+    cfg = _config()
+    cfg.tests.pre_continue = "false"          # fails, and names no file
+    report = run_candidate_rebase(
+        cfg, repo, "main",
+        resolution_engine=ResolutionEngine(
+            cfg.model, client=GarbageRepairs()))
+    assert report.escalated and not report.would_succeed
+    assert set(_suite_outcomes(report)) == {"fail"}
+    assert report.reason.startswith("pre-continue build failed"), report.reason
+    assert "the suite stage failed on the same tree: suite gate failed:" \
+        in report.reason
 
 
 def test_a_zero_exit_that_proves_nothing_never_continues(tmp_path):

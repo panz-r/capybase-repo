@@ -52,6 +52,12 @@ class _SuiteRun:
 #: it (a build that passed and a suite that failed); a timeout and a
 #: build gate's failure begin otherwise.
 SUITE_FAILED = "suite gate failed"
+#: The gate's reason when the suite stage judged a tree whose build stage
+#: did not pass. The build comes first: it is the cause, and it stands on
+#: every candidate too. Both reopen rungs enter on ``SUITE_FAILED`` alone
+#: and their asks speak of a suite that failed on a build that passed, so
+#: on this reason each declines before any ask.
+BUILD_FAILED_FIRST = "pre-continue build failed"
 
 # The gate's verdict is these eight loose attributes. Every gate resets
 # them as it starts and writes them as it ends, so a gate that judges a
@@ -185,24 +191,54 @@ class TestExecutionMixin:
         re-gate runs both stages). An unindicted one is, under an advisory
         gate, a failure the step would be carried through: there the suite
         is what judges, so a commit is never continued on a tree that
-        passed neither stage. The gate has still failed."""
+        passed neither stage. The gate has still failed.
+
+        Where the suite judged a tree whose build stage did not pass — it
+        failed and indicted nobody, or it continued only because the
+        pristine target fails the same way — and the suite failed too, the
+        gate's reason names the build failure first and the suite's second
+        (``_build_failure_first``)."""
         self._last_gate_reason = None
         self._last_tests_compiler_indictment = False
         ok = self._run_command_stage(label, result,
                                      causal_decides=causal_decides)
+        # The build stage as it stands, read before the suite stage writes
+        # over the gate's fields. The step's ``tests_passed`` is False for
+        # a build that failed and for one that continued on degraded
+        # evidence alike; unset, for no build command at all.
+        build_passed = (ok and getattr(result, "tests_passed", None)
+                         is not False)
+        build_words = getattr(self, "_last_test_verdict", None)
         tests = getattr(getattr(self, "config", None), "tests", None)
         suite = getattr(tests, "suite", None)
         if not suite:
             return ok
-        if ok:
+        if ok and build_passed:
             return self._run_suite_stage(
                 result, cmd=str(suite),
                 merged_paths=self._step_merged_paths(result))
-        if not getattr(self, "_last_tests_compiler_indictment", False):
-            self._run_suite_stage(
-                result, cmd=str(suite),
-                merged_paths=self._step_merged_paths(result))
-        return False
+        if getattr(self, "_last_tests_compiler_indictment", False):
+            # An indicted build's evidence has engaged the repair ladder and
+            # stands: the suite is not run on a tree that does not build.
+            return False
+        suite_ok = self._run_suite_stage(
+            result, cmd=str(suite),
+            merged_paths=self._step_merged_paths(result))
+        self._build_failure_first(build_words)
+        return ok and suite_ok
+
+    def _build_failure_first(self, build_words) -> None:
+        """The suite stage has judged a tree whose build stage did not
+        pass. A failed suite is named by the build's failure first — the
+        cause, in the build's own words — and by the suite's reason after
+        it. A suite that passed leaves the gate as it was: the step is
+        carried through the advisory build failure, as before."""
+        reason = getattr(self, "_last_gate_reason", None)
+        if not reason:
+            return
+        self._last_gate_reason = (
+            f"{BUILD_FAILED_FIRST}: {build_words or 'no readable verdict'}; "
+            f"the suite stage failed on the same tree: {reason}")
 
     def _run_suite_stage(self, result: StepResult, *, cmd: str,
                          merged_paths=()) -> bool:
