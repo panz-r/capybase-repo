@@ -142,25 +142,6 @@ def test_token_equiv_unaffected_tokens():
     assert _norm_tok("int") == "int"
 
 
-def test_token_change_ops_recognizes_equiv_as_equal():
-    """When one side changes NULL→nullptr, _token_change_ops sees NO change."""
-    from capybase.structural_resolver import _token_change_ops, _tokenize
-    base_toks = _tokenize("return NULL;")
-    side_toks = _tokenize("return nullptr;")
-    ops = _token_change_ops(base_toks, side_toks)
-    # NULL→nullptr is an equivalence → no change detected
-    assert len(ops) == 0, f"NULL→nullptr should be equivalent, got ops: {ops}"
-
-
-def test_token_change_ops_detects_real_change():
-    """A genuine change (foo→bar) is still detected."""
-    from capybase.structural_resolver import _token_change_ops, _tokenize
-    base_toks = _tokenize("return foo;")
-    side_toks = _tokenize("return bar;")
-    ops = _token_change_ops(base_toks, side_toks)
-    assert len(ops) > 0, "foo→bar should be a detected change"
-
-
 # ---------------------------------------------------------------------------
 # Fix 1: compile_commands.json (tested indirectly — requires a real repo)
 # ---------------------------------------------------------------------------

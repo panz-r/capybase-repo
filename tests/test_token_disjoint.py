@@ -15,13 +15,11 @@ from __future__ import annotations
 
 import ast
 
-import pytest
 
 from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.structural_resolver import (
     TOKEN_DISJOINT_MAX_LINES,
     _detokenize,
-    _token_change_ops,
     _tokenize,
     _try_token_disjoint,
     resolve_structurally,

@@ -1651,8 +1651,8 @@ _TOKEN_EQUIV: dict[str, str] = {
     # recognition gap is real and REGISTERED: std::move(x) vs move(x)
     # still diffs as a two-token delete, falsely declining
     # identical-intent sides — closing it needs an index-preserving
-    # pair normalization threaded through _token_change_ops' raw
-    # splicing (a surgery on the ops' coordinate contract, not a
+    # pair normalization threaded through the token-disjoint seat's
+    # raw splicing (a surgery on the ops' coordinate contract, not a
     # table edit).
 }
 
@@ -1753,15 +1753,15 @@ def _detokenize(tokens: list[str]) -> str:
 def _raw_token_change_ops(
         base_toks: list[str],
         other_toks: list[str]) -> list[tuple[int, int, list[str]]]:
-    """RR13-03: the RAW (un-normalized) sibling of _token_change_ops.
+    """RR13-03: the RAW (un-normalized) token diff.
 
-    _token_change_ops diffs through _norm_tokens, which maps every
-    _TOKEN_EQUIV pair to one canonical form — and every _LINT_TRANSFORM
-    IS a _TOKEN_EQUIV pair, so a pure lint pass produced EMPTY ops and
-    Path 1's mechanical classification saw an unchanged side (dead:
-    only Path 2's >=5 frequency threshold ever detected small lint
-    conflicts). Same (base_start, base_end_excl, replacement_toks)
-    shape, no equivalence folding."""
+    A diff taken through _norm_tokens maps every _TOKEN_EQUIV pair to
+    one canonical form — and every _LINT_TRANSFORM IS a _TOKEN_EQUIV
+    pair, so a pure lint pass produced EMPTY ops and Path 1's
+    mechanical classification saw an unchanged side (dead: only Path
+    2's >=5 frequency threshold ever detected small lint conflicts).
+    This one returns (base_start, base_end_excl, replacement_toks) with
+    no equivalence folding."""
     from capybase.diff import line_matcher as _lm_rto
     ops: list[tuple[int, int, list[str]]] = []
     m = _lm_rto(base_toks, other_toks)
@@ -1792,28 +1792,6 @@ def _raw_ops_with_folds(
         _norm_tokens(repl) != _norm_tokens(base_toks[i1:i2])
         for i1, i2, repl in ops)
     return ops, has_real
-
-
-def _token_change_ops(base_toks: list[str], other_toks: list[str]) -> list[tuple[int, int, list[str]]]:
-    """Non-equal regions between two token sequences, as ``(base_start, base_end_excl, replacement_toks)``.
-
-    Mirrors :func:`_base_changed_lines` but returns the replacement content too,
-    so a disjoint merge can splice each side's replacement into base in one pass.
-
-    Uses token equivalence normalization for the diff: ``NULL`` vs ``nullptr``
-    or ``and`` vs ``&&`` are treated as equal (no change). The original
-    (unnormalized) tokens are returned in the replacement, preserving the
-    actual text for the splice.
-    """
-    ops: list[tuple[int, int, list[str]]] = []
-    # Normalize for comparison; the replacement uses original tokens.
-    nb = _norm_tokens(base_toks)
-    no = _norm_tokens(other_toks)
-    matcher = line_matcher(nb, no)
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != "equal":
-            ops.append((i1, i2, other_toks[j1:j2]))
-    return ops
 
 
 def _token_offsets(base_toks: list[str]) -> list[int]:
@@ -2916,8 +2894,8 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
 
     # Path 2: frequency-based detection — handles large conflicts where
     # _is_mechanical_side rejects both sides (too many ops).
-    # Use a RAW (un-normalized) diff here, because _token_change_ops normalizes
-    # tokens via _norm_tokens which maps and→&& — making lint transforms invisible.
+    # Use a RAW (un-normalized) diff here: a diff through _norm_tokens maps
+    # and→&&, making lint transforms invisible.
     cur_raw_ops = _raw_token_change_ops(bt, ct)
     rep_raw_ops = _raw_token_change_ops(bt, rt)
     cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops, bt)
@@ -3081,20 +3059,6 @@ def _detect_lint_transforms_from_ops(
                     old_text is None or old_text == old):
                 detected.append((old, new))
     return detected
-
-
-def _find_subsequence(haystack: list[str], needle: list[str]) -> int:
-    """Index of the first occurrence of ``needle`` in ``haystack``, or -1."""
-    if not needle:
-        return 0
-    n, m = len(haystack), len(needle)
-    if m > n:
-        return -1
-    for i in range(n - m + 1):
-        if haystack[i:i + m] == needle:
-            return i
-    return -1
-
 
 
 # ---------------------------------------------------------------------------
