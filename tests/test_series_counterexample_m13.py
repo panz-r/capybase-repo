@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from capybase.attribution import backward_dependency_path
+from capybase.attribution import _backward_path
 from capybase.series_counterexample import (
     CEGIS,
     DEAD_END_STATEMENT,
@@ -26,7 +26,7 @@ from capybase.series_counterexample import (
     CounterexampleFabric,
     SeriesCounterexample,
 )
-from capybase.series_plan import build_series_plan
+from capybase.series_plan import DEPENDENT, build_series_plan
 
 
 def _git(repo, *a):
@@ -64,8 +64,8 @@ def _series(tmp_path):
 
 
 def _cx_at_c4(plan, shas, witness="SyntaxError: closing paren"):
-    path = backward_dependency_path(
-        plan, shas["C4 edit foo"], shas["C1 add foo"])
+    path = _backward_path(
+        plan, shas["C4 edit foo"], shas["C1 add foo"], {DEPENDENT})
     assert path, "the fixture must trace C4 to C1"
     return SeriesCounterexample(
         originating_commit=shas["C4 edit foo"],

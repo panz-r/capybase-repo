@@ -139,7 +139,6 @@ def _unloaded_names() -> set[str]:
 #: leaves this set; a name that arrives unloaded fails the pin until it
 #: is removed or named here — where its reason stands beside it.
 UNLOADED_NAMES = {
-    "capybase.attribution.backward_dependency_path",
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
     "capybase.repair_task.parse_transform_response",

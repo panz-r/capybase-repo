@@ -137,12 +137,6 @@ def _backward_path(plan, from_sha: str, to_sha: str, kinds):
     return list(reversed(path))
 
 
-def backward_dependency_path(plan, from_sha: str, to_sha: str):
-    """The evidence-backed DEPENDENT-edge path (public wrapper —
-    M13-11's counterexamples trace through it)."""
-    return _backward_path(plan, from_sha, to_sha, {DEPENDENT})
-
-
 @dataclass
 class AttributionRecord:
     """One prior choice point's attribution for one escalation —
@@ -226,9 +220,8 @@ def attribute_escalation(point, plan=None, escalation_item: str = "",
         # RR26-27: the render guards the EMPTY path before path[0] —
         # the old ternary considered it one clause too late (path[0]
         # had already indexed). Unreachable through THIS function today
-        # (the item-equality arm returns earlier), but the public
-        # backward_dependency_path(plan, x, x) yields [] and this
-        # render must honor its own defensive clause.
+        # (the item-equality arm returns earlier), but _backward_path
+        # yields [] when from == to and this render honors its guard.
         chain = ([path[0][0][:8]] + [p[1][:8] for p in path]
                  if path else [])
         rec.evidence = extra + [

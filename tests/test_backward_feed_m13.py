@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from capybase.attribution import backward_dependency_path
+from capybase.attribution import _backward_path
 from capybase.backward_feed import (
     ADMITTED,
     ELIMINATED,
@@ -37,6 +37,7 @@ from capybase.series_counterexample import (
     SeriesCounterexample,
 )
 from capybase.series_plan import (
+    DEPENDENT,
     build_downstream_map,
     build_series_plan,
 )
@@ -67,8 +68,8 @@ def _series(tmp_path):
         shas[msg] = _git(repo, "rev-parse", "HEAD").stdout.strip()
     plan = build_series_plan(repo, base, "HEAD")
     dmap = build_downstream_map(plan, 0)
-    path = backward_dependency_path(
-        plan, shas["C3"], shas["C1"])
+    path = _backward_path(
+        plan, shas["C3"], shas["C1"], {DEPENDENT})
     assert path
     ce = SeriesCounterexample(
         originating_commit=shas["C3"],
