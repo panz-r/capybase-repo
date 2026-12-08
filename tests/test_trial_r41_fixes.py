@@ -23,6 +23,7 @@ from capybase.adjudication_prompts import (
     _loser_absent_lines,
     _subsumption_adjudication_prompt,
 )
+from capybase.conflict_model import ConflictSide, ConflictUnit
 from capybase.subsumption_evidence import (
     classify_loser_delta,
     declared_files,
@@ -1220,6 +1221,131 @@ def test_fix12_the_surrounding_context_collapses_its_own_conflict():
     assert out.count(">>>>>>> pick") == 1
     assert "shown in full above" in out
     assert _collapse_conflict_blocks("plain context") == "plain context"
+
+
+# A split sub-unit's window is clamped where the neighbouring sub-unit
+# begins — inside the block the two share. The first sub-unit's window
+# holds the opener, its own two bodies and no closer; every later one's
+# opens on its own bodies and may reach the closer.
+_TAIL_CUT = """// head
+<<<<<<< HEAD
+int cur;
+=======
+int rep_1;
+int rep_2;
+"""
+
+_HEAD_CUT = """int rep_tail;
+>>>>>>> pick
+// tail
+"""
+
+_MIDDLE_CUT = """int cur_tail;
+=======
+int rep_head;
+"""
+
+
+def _note() -> str:
+    from capybase.resolution_engine import _CONFLICT_SHOWN_ABOVE
+    return _CONFLICT_SHOWN_ABOVE
+
+
+def test_fix12_a_block_the_window_cuts_at_its_end_keeps_the_opener_only():
+    """The first sub-unit's window ends inside its block: the opener stays
+    (where the block sits) with the pointer, and the bodies under the
+    full ones go (the fmt-history-0005 prompt: 29 of a side's 65 lines
+    rode the window, and the band cut inside them)."""
+    from capybase.resolution_engine import _collapse_conflict_blocks
+    out = _collapse_conflict_blocks(_TAIL_CUT, cut="tail")
+    assert out.split("\n") == ["// head", "<<<<<<< HEAD", _note()]
+
+
+def test_fix12_a_block_the_window_cuts_at_its_start_keeps_the_closer_only():
+    from capybase.resolution_engine import _collapse_conflict_blocks
+    out = _collapse_conflict_blocks(_HEAD_CUT, cut="head")
+    assert out.split("\n") == [_note(), ">>>>>>> pick", "// tail", ""]
+
+
+def test_fix12_a_window_wholly_inside_the_block_is_the_pointer_alone():
+    """A sub-unit between two others: its window is the block's interior
+    from its first line to its last, a stray separator between two
+    partial bodies."""
+    from capybase.resolution_engine import _collapse_conflict_blocks
+    assert _collapse_conflict_blocks(_MIDDLE_CUT, cut="head") == _note()
+
+
+def test_fix12_only_a_sub_units_window_is_cut_by_its_own_block():
+    """A text that merely opens (or closes) with a marker line keeps its
+    lines; a complete block collapses whichever edge is named."""
+    from capybase.resolution_engine import _collapse_conflict_blocks
+    assert _collapse_conflict_blocks(_TAIL_CUT) == _TAIL_CUT
+    assert _collapse_conflict_blocks(_HEAD_CUT) == _HEAD_CUT
+    assert _collapse_conflict_blocks(_MIDDLE_CUT) == _MIDDLE_CUT
+    whole = _collapse_conflict_blocks(_SURROUND)
+    assert _collapse_conflict_blocks(_SURROUND, cut="head") == whole
+    assert _collapse_conflict_blocks(_SURROUND, cut="tail") == whole
+
+
+def _sub_unit(index: int, span: tuple, siblings: list) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path="lib/a.cpp", language="cpp",
+        conflict_type="UU", unit_id=f"lib/a.cpp:1:0#s{index}",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="int old;"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="int cur;"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="int rep;"),
+        original_worktree_text=(
+            "int head;\n"
+            "<<<<<<< HEAD\n"
+            "int cur;\n"
+            "=======\n"
+            "int rep_a;\n"
+            "int rep_b;\n"
+            ">>>>>>> pick\n"
+            "int tail;\n"
+        ),
+        marker_span=span,
+        structural_metadata={"sub_unit_index": index, "sub_unit_count": 2,
+                             "sibling_units": siblings},
+    )
+
+
+# the block of the fixture above, by line: the opener at 1, the closer at 6
+_FIRST_SUB_SPAN = (1, 5)
+_LAST_SUB_SPAN = (6, 6)
+
+
+def _context_section(prompt: str) -> str:
+    body = prompt.split("Surrounding file context:\n", 1)[1]
+    return body.split("\nYour resolved_text", 1)[0]
+
+
+def test_fix12_the_prompt_names_the_edge_the_sub_units_window_is_cut_at():
+    """The builder clamps a sub-unit's window at its neighbours; the
+    prompt collapses what is left of the block at that edge, and the
+    context around it stands."""
+    from capybase.context_builder import ResolveContextBuilder
+    from capybase.resolution_engine import build_resolve_prompt
+
+    first = _sub_unit(0, _FIRST_SUB_SPAN, [
+        {"unit_id": "lib/a.cpp:1:0#s1", "marker_span": list(_LAST_SUB_SPAN)}])
+    later = _sub_unit(1, _LAST_SUB_SPAN, [
+        {"unit_id": "lib/a.cpp:1:0#s0", "marker_span": list(_FIRST_SUB_SPAN)}])
+    builder = ResolveContextBuilder(context_lines=3)
+    assert builder.build(first).primary_text.split("\n") == [
+        "int head;", "<<<<<<< HEAD", "int cur;", "=======", "int rep_a;",
+        "int rep_b;"]
+    assert builder.build(later).primary_text.split("\n") == [
+        ">>>>>>> pick", "int tail;", ""]
+
+    section = _context_section(build_resolve_prompt(first, builder.build(first)))
+    assert "<<<<<<< HEAD\n" + _note() in section
+    assert "int head;" in section
+    assert "int rep_a" not in section and "=======" not in section
+
+    section = _context_section(build_resolve_prompt(later, builder.build(later)))
+    assert _note() + "\n>>>>>>> pick\nint tail;" in section
 
 
 def test_fix12_a_truncated_draw_halves_the_next_prompt_budget():

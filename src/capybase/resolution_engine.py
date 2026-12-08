@@ -2238,7 +2238,8 @@ def _resolve_prompt_parts(
         siblings_block=siblings_block,
         deps=deps,
         few_shot=few_shot,
-        primary_text=_collapse_conflict_blocks(context.primary_text),
+        primary_text=_collapse_conflict_blocks(
+            context.primary_text, cut=_window_cut(unit)),
         history=history,
         obligations=obligations,
         commit_intent=commit_intent,
@@ -2265,27 +2266,73 @@ _CONFLICT_SHOWN_ABOVE = (
     "bodies are shown in full above]")
 
 
-def _collapse_conflict_blocks(text: str) -> str:
+def _collapse_conflict_blocks(text: str, *, cut: str | None = None) -> str:
     """TRIAL-R41 fix 12: the surrounding context's COMPLETE conflict
     blocks keep their marker lines (where the block sits) and lose their
     interiors — the three sides already render verbatim above (tikv-0015:
     ~6.5 KB of an 18.4 KB prompt, in an 8K window, was the same three
     bodies twice; three of four draws truncated). Sibling blocks never
-    reach the window (the builder clamps it at sibling boundaries)."""
-    if not text or "<<<<<<<" not in text:
+    reach the window (the builder clamps it at sibling boundaries).
+
+    ``cut`` names the edge at which the window leaves the unit's OWN
+    block. The builder clamps a split sub-unit's window at the
+    neighbouring sub-units, and those begin inside the block the two
+    share: the first sub-unit's window ends inside its block, every
+    later one's begins there. What stands of the block is collapsed the
+    same way — the marker where it sits, the pointer, no side body.
+    ``"tail"``: an opener that no closer follows to the end of the
+    window. ``"head"``: the window opens inside the block, so the lines
+    before its first closer are the block's interior — the whole window
+    when no closer is in it (fmt-history-0005: 29 of a side's 65 lines
+    rode the window under the full bodies, and the band cut inside
+    them). A window not named here keeps its lines: a text that merely
+    opens with a marker line is not a cut block."""
+    if not text:
         return text
     from capybase.search_expansion import _conflict_interior
     lines = text.split("\n")
+
+    def _is(ln: str, mark: str) -> bool:
+        return ln.startswith(mark) and ln[len(mark):len(mark) + 1] in ("", " ")
+
     inside = _conflict_interior(lines)
-    out = []
-    for i, ln in enumerate(lines):
+    out: list[str] = []
+    i = 0
+    if cut == "head":
+        closer = next((j for j, ln in enumerate(lines)
+                       if _is(ln, ">>>>>>>")), None)
+        opener = next((j for j, ln in enumerate(lines)
+                       if _is(ln, "<<<<<<<")), None)
+        if closer is not None and (opener is None or closer < opener):
+            out += [_CONFLICT_SHOWN_ABOVE, lines[closer]]
+            i = closer + 1
+        elif closer is None and opener is None:
+            return _CONFLICT_SHOWN_ABOVE
+    while i < len(lines):
+        ln = lines[i]
+        if (cut == "tail" and not inside[i] and _is(ln, "<<<<<<<")
+                and not any(_is(l, ">>>>>>>") for l in lines[i + 1:])):
+            out += [ln, _CONFLICT_SHOWN_ABOVE]
+            break
         if not inside[i]:
             out.append(ln)
         elif ln.startswith("<<<<<<<"):
             out += [ln, _CONFLICT_SHOWN_ABOVE]
         elif ln.startswith(">>>>>>>"):
             out.append(ln)
+        i += 1
     return "\n".join(out)
+
+
+def _window_cut(unit: ConflictUnit) -> str | None:
+    """The edge at which the context window leaves a split sub-unit's own
+    block (``_collapse_conflict_blocks``): the first sub-unit's window
+    ends inside it, a later one's begins there. ``None`` for a unit that
+    is not a sub-unit — its window holds its whole block or none of it."""
+    sub_index = (unit.structural_metadata or {}).get("sub_unit_index")
+    if sub_index is None:
+        return None
+    return "head" if sub_index > 0 else "tail"
 
 
 #: The heading every evidence block opens with — what a test or a reader can
