@@ -1,27 +1,21 @@
-"""C-0A3 (S30-80): THE REWIND/REPLAY ROUND-TRIP REGRESSION — the
-substrate property the M13-B recovery loop depends on: a
-SERIES_CONTEXT materialization's stopped state is a DETERMINISTIC
-FUNCTION of the ancestry. Rewinding (the abort) and replaying
-forward (the re-rebase over every clean prefix step) must arrive at
-the IDENTICAL stop — or the recovery loop's rewind would be
-unreproducible and its evidence meaningless.
+"""C-0A3 (S30-80): THE STOPPED-STATE CAPTURE — the fingerprint of a
+rebase stopped in conflict, the substrate fact the series recovery and
+the counterfactual probe read before they consider a rewind.
 
-THE INVARIANTS ARE STRUCTURAL, never textual: the built prefix head
-(the pre-focal tree), the focal commit identity (REBASE_HEAD), and
-the unmerged STAGE BLOBS at the conflicted paths (git ls-files -u)
-— the plan's law: stage blobs and tree state, not exact marker
-text that git versions may vary. THE WORKTREE SIGNATURE completes
-the fingerprint for the class the index cannot see: rerere
-contamination (a recorded resolution replacing the markers while
-the rebase still stops and the stages read unchanged) — marker
-PRESENCE or a content digest, never marker text.
+THE INVARIANTS ARE STRUCTURAL, never textual: the built prefix's tree
+(the pre-focal content), the focal commit identity (REBASE_HEAD), the
+unmerged STAGE BLOBS at the conflicted paths (git ls-files -u), and the
+remaining sha-bearing todo entries — tree state, not exact marker text
+that git versions may vary. THE WORKTREE SIGNATURE completes the
+fingerprint for the class the index cannot see: rerere contamination (a
+recorded resolution replacing the markers while the rebase still stops
+and the stages read unchanged) — marker PRESENCE or a content digest,
+never marker text. A stop with no unmerged entry is not a conflict stop,
+and a repo that is not stopped captures None — never a fake fingerprint.
 
-THE STAGE-BLOB LAW: the stopped state's stages ARE the case's own
-triple, as blobs — stage 1 (base) is case.base, stage 2 (ours, the
-built side) is case.current, stage 3 (theirs, the pick) is
-case.replayed. A DELETED side has NO stage entry (modify/delete) —
-an absent role whose expected text is non-empty is a MISMATCH,
-never a pass (the S30-78b law: empty text is a VALUE — deletion).
+The rewind-and-replay round trip this module was named for — abort the
+stop, re-drive it, compare the two captures, check the stages against
+the case's texts — had no caller and is gone with its anchored hash.
 """
 
 from __future__ import annotations
@@ -30,29 +24,20 @@ import hashlib
 import os
 from dataclasses import dataclass
 
-from capybase.lookahead import _git_bounded, plumbing_env
-
-#: the unmerged-stage roles (git ls-files -u stage numbers)
-STAGE_BASE = 1
-STAGE_OURS = 2       # the built side (upstream + prefix applied)
-STAGE_THEIRS = 3     # the pick (the focal topic commit)
-
-_ROLE_NAMES = {STAGE_BASE: "base", STAGE_OURS: "ours",
-               STAGE_THEIRS: "theirs"}
-
+from capybase.lookahead import plumbing_env
 
 def _git(repo, *args):
     # rerere OFF explicitly: a global config's recorded resolutions
-    # would make the re-drive silently DIFFERENT from the original
-    # stop (the determinism this module exists to prove) — the
+    # would make a re-drive silently DIFFERENT from the original
+    # stop — the
     # S30-80b probe: a populated rr-cache replaces the worktree's
     # markers with the recorded resolution while the rebase still
     # stops and the INDEX still shows the same unmerged stages.
     # The canonical runner (RF-870): stdin closed, the CAPYBASE_GIT_WALL
     # wall (a repo-local pre-rebase hook parked the re-drive forever),
     # replace-decode (the re-rebase prints the replayed subject — a
-    # legacy commit's raw latin-1 byte crashed the round trip AFTER
-    # its abort had already discarded the caller's stop).
+    # legacy commit's raw latin-1 byte crashed the re-drive AFTER an
+    # abort had already discarded the caller's stop).
     from capybase.git_backend import run_git
     return run_git(
         repo, "-c", "rerere.enabled=false",
@@ -101,33 +86,6 @@ def _rebase_merge_dir(repo, git_path_output: str) -> str:
             return os.path.normpath(
                 os.path.join(gd.stdout.strip(), "rebase-merge"))
     return os.path.join(str(repo), raw)
-
-
-def hash_blob(text: str, repo=None) -> str:
-    """The text's blob sha (git hash-object) — '' on failure,
-    fail-closed.
-
-    RR21-07: ``repo`` anchors the hash to the repository's OBJECT
-    FORMAT — run ambiently (no -C), git hash-object uses whatever
-    repository the process cwd sits in (or sha1 in no repo), so on a
-    SHA-256 repository the stages carry 64-char hashes while the
-    expected side computed a 40-char sha1 and EVERY stage comparison
-    mismatched byte-for-byte-identical content."""
-    cmd = ["git"]
-    if repo is not None:
-        cmd.extend(["-C", str(repo)])
-    cmd.extend(["hash-object", "--stdin"])
-    # RR25-15: encode with surrogateescape and speak BYTES to git —
-    # text=True strict-encodes the input and a surrogateescaped
-    # byte (a non-UTF-8 path or blob lifted through os.listdir /
-    # a -z parse) crashed UnicodeEncodeError; the hash is over
-    # BYTES anyway, and git answers in hex
-    raw = text.encode("utf-8", "surrogateescape")
-    # RR58-21: the session-kill law (bytes in/out; expiry reads as
-    # a failed call).
-    r = _git_bounded(cmd, cwd=".", env=plumbing_env(), input=raw)
-    return (r.stdout.decode("utf-8", "replace").strip()
-            if r.returncode == 0 else "")
 
 
 @dataclass(frozen=True)
@@ -248,129 +206,3 @@ def capture_stopped_state(repo) -> "StoppedState | None":
         worktree=_worktree_signature(
             repo, sorted({p for (p, _, _, _) in stages})),
         todo_picks=tuple(picks))
-
-
-@dataclass
-class RoundTripResult:
-    """One rewind/replay round-trip's outcome."""
-
-    before: "StoppedState | None" = None
-    after: "StoppedState | None" = None
-    ok: bool = False
-    reason: str = ""
-
-
-def rewind_round_trip(repo) -> RoundTripResult:
-    """THE C-0A3 REGRESSION OPERATION: on a repo stopped at the
-    focal commit — capture the state, rewind (the abort), replay
-    forward (the re-rebase over EVERY clean prefix step — the
-    strongest form of the 1..N-step rewind: the whole prefix is
-    re-crossed), capture again, compare structurally. Every
-    non-reproduction is a NAMED refusal, never a silent
-    discrepancy."""
-    before = capture_stopped_state(repo)
-    if before is None:
-        return RoundTripResult(
-            reason="the repo is not a rebase stopped in conflict")
-    # RR16-18: capture the onto target BEFORE the abort — --abort
-    # destroys .git/rebase-merge/, and the old code then replayed onto
-    # a branch LITERALLY named "upstream" (fatal: invalid upstream on
-    # every production repo whose target is main/master/dev/...). The
-    # existing harness passed only because its materialized contexts
-    # happened to name their target "upstream".
-    onto = ""
-    gm = _git(repo, "rev-parse", "--git-path", "rebase-merge")
-    if gm.returncode == 0 and gm.stdout.strip():
-        onto_path = os.path.join(
-            _rebase_merge_dir(repo, gm.stdout), "onto")
-        if os.path.exists(onto_path):
-            onto = open(onto_path, encoding="utf-8").read().strip()
-    # RR25-15: an unresolvable onto REFUSES BEFORE THE ABORT — the
-    # old fallback rebased onto "HEAD", a vacuous self-rebase that
-    # reported "resolved cleanly" AFTER destroying the caller's
-    # stopped state for nothing
-    if not onto:
-        return RoundTripResult(
-            before=before,
-            reason=("the onto target could not be resolved — "
-                    "refusing to rewind without a replay target"))
-    if _git(repo, "rebase", "--abort").returncode != 0:
-        return RoundTripResult(
-            before=before,
-            reason="the rewind (rebase --abort) failed")
-    r = _git(repo, "rebase", onto)
-    if r.returncode < 0:
-        # the git wall (CAPYBASE_GIT_WALL) or a signal ended the
-        # replay mid-flight — its half-built state is no verdict on
-        # determinism ("did not stop in a conflict" / "DIFFERS" would
-        # both mislabel it)
-        return RoundTripResult(
-            before=before,
-            reason=(f"the replay (rebase) did not complete "
-                    f"(rc {r.returncode}: {r.stderr.strip()[:80]})"))
-    after = capture_stopped_state(repo)
-    if r.returncode == 0:
-        return RoundTripResult(
-            before=before, after=after,
-            reason=("the replay resolved cleanly — the conflict "
-                    "did not reproduce"))
-    if after is None:
-        return RoundTripResult(
-            before=before,
-            reason="the replay did not stop in a conflict state")
-    if before != after:
-        return RoundTripResult(
-            before=before, after=after,
-            reason="the replayed stop DIFFERS from the original")
-    return RoundTripResult(
-        before=before, after=after, ok=True,
-        reason="the round trip reproduced the stopped state")
-
-
-@dataclass
-class StageCheck:
-    """The stage-blob law's verdict over the case's own triple."""
-
-    path_unmerged: bool = False   # the anchored path has ANY stage
-    matched: tuple = ()           # role names whose blob == the text
-    mismatched: tuple = ()        # (role, expected_blob, actual_blob)
-    absent: tuple = ()            # role names absent with EMPTY text
-    #                                # (the delete class — consistent)
-
-
-def check_expected_stages(repo, conflict_path: str,
-                          base_text: str, current_text: str,
-                          replayed_text: str) -> StageCheck:
-    """THE STAGE-BLOB LAW at the anchored path: every PRESENT stage
-    role's blob must equal the hash of its case text; an ABSENT
-    role with non-empty text is a MISMATCH (expected content, no
-    stage); an absent role with EMPTY text is the delete class
-    (recorded, consistent). The check never reads marker text."""
-    state = capture_stopped_state(repo)
-    result = StageCheck()
-    if state is None:
-        return result
-    at_path = {stage: blob for (path, stage, _, blob)
-               in state.stages if path == conflict_path}
-    if not at_path:
-        return result
-    result.path_unmerged = True
-    expected = {STAGE_BASE: base_text,
-                STAGE_OURS: current_text,
-                STAGE_THEIRS: replayed_text}
-    for role, text in expected.items():
-        want = hash_blob(text, repo=repo)
-        if role in at_path:
-            if at_path[role] == want:
-                result.matched = (*result.matched,
-                                  _ROLE_NAMES[role])
-            else:
-                result.mismatched = (*result.mismatched,
-                                     (_ROLE_NAMES[role], want,
-                                      at_path[role]))
-        elif text == "":
-            result.absent = (*result.absent, _ROLE_NAMES[role])
-        else:
-            result.mismatched = (*result.mismatched,
-                                 (_ROLE_NAMES[role], want, ""))
-    return result

@@ -358,22 +358,6 @@ def test_review8_a_legacy_latin1_subject_never_crashes_materialization(
     assert result.mode == SERIES_CONTEXT, result.reason
 
 
-def test_review8_the_round_trip_survives_the_same_subject(tmp_path):
-    # the re-rebase prints the same subject: HEAD raised AFTER its
-    # `rebase --abort` had already discarded the caller's stop
-    from capybase.rewind_replay import (
-        capture_stopped_state, rewind_round_trip)
-    src, _merge = _legacy_subject_source(tmp_path)
-    work = tmp_path / "work"
-    _g(tmp_path, "clone", "-q", str(src), str(work))
-    _g(work, "checkout", "-q", "-B", "upstream", "origin/upstream")
-    _g(work, "checkout", "-q", "-B", "topic", "origin/topic")
-    _g(work, *_ID, "rebase", "upstream", check=False)
-    assert capture_stopped_state(work) is not None
-    result = rewind_round_trip(work)
-    assert result.ok is True, result.reason
-
-
 def test_review8_the_wall_cuts_every_twin(tmp_path, monkeypatch):
     # a repo-local hook parks a git leg for as long as it likes; the
     # canonical wall cuts it (HEAD: each twin waited the full 6s)
@@ -396,15 +380,13 @@ def test_review8_the_wall_cuts_every_twin(tmp_path, monkeypatch):
 
 def test_review8_a_cut_off_rebase_is_named_not_mislabelled(
         tmp_path, monkeypatch):
-    # the wall is a NEW way for a rebase to end: both modules name it
-    # instead of reading the half-built state through their generic
-    # reasons (HEAD: "the rebase failed without a conflict state" and
-    # "the replay did not stop in a conflict state")
+    # the wall is a NEW way for a rebase to end: the materialization
+    # names it instead of reading the half-built state through its
+    # generic reason (HEAD: "the rebase failed without a conflict
+    # state")
     import subprocess
     from capybase import materialization as mat
-    from capybase import rewind_replay as rr
-    from tests.test_rewind_replay_c0a3 import (
-        _clean_series_source, _materialized)
+    from tests.test_rewind_replay_c0a3 import _clean_series_source
     cut = subprocess.CompletedProcess([], -1, stdout="",
                                       stderr="git command timed out")
 
@@ -414,13 +396,6 @@ def test_review8_a_cut_off_rebase_is_named_not_mislabelled(
                 return cut
             return real(repo, *args)
         return _git
-
-    (tmp_path / "rt").mkdir()
-    _src, _sha, target = _materialized(tmp_path / "rt")
-    monkeypatch.setattr(rr, "_git", _cut_rebase(rr._git))
-    result = rr.rewind_round_trip(target)
-    assert not result.ok
-    assert "did not complete" in result.reason, result.reason
 
     src, sha = _clean_series_source(tmp_path)
     monkeypatch.setattr(mat, "_git", _cut_rebase(mat._git))

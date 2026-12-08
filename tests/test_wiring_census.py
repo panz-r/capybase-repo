@@ -177,8 +177,6 @@ UNLOADED_NAMES = {
     "capybase.quality.compare_scores",
     "capybase.repair_task.parse_transform_response",
     "capybase.resurrection.scan_step",
-    "capybase.rewind_replay.check_expected_stages",
-    "capybase.rewind_replay.rewind_round_trip",
     "capybase.routing_features.post_candidate_features",
     "capybase.routing_features.pre_candidate_features",
     "capybase.routing_features.require_phase",
