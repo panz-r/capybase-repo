@@ -145,7 +145,6 @@ UNLOADED_NAMES = {
     "capybase.calibration_priors.save_priors",
     "capybase.causal_validation.new_diagnostics_only",
     "capybase.causal_validation.parse_diagnostics",
-    "capybase.comment_claims.parse_atomized_claims",
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
     "capybase.critic_dedup._critic_warning",  # no test, no caller

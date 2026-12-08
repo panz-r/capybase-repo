@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 # ----------------------------------------------------------------- parser
 
 def test_rr30_01_warned_empty_is_a_degradation():
-    """RR30-01 (fails pre-fix): parse_atomized_claims' lenient []
+    """RR30-01 (fails pre-fix): the atomizer parser's lenient []
     (garbage, truncation, text-less entries) skipped the claim in
     BOTH modes — no degraded outcome, no latch, no event."""
     from capybase.comment_claims import parse_atomized_claims_verbose

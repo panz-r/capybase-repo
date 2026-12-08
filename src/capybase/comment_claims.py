@@ -345,22 +345,6 @@ inherited_strengthened, merged_from_sources, synthesized, origin_uncertain.
 """
 
 
-def parse_atomized_claims(
-    raw_response: str, lineage_id: str,
-    source_variants: "list[str] | None" = None,
-) -> list[Claim]:
-    """Parse the atomizer's JSON response into Claim objects.
-
-    Lenient: reuses the canonical JSON parser (handles small-model breakage).
-    Falls back to deterministic kind/modality/origin classification when the
-    model omits a field. Returns [] on unparseable input. Callers that must
-    DISTINGUISH "model said zero claims" from "unparseable" (the jury's
-    fail-closed law, RR30-01) use :func:`parse_atomized_claims_verbose`.
-    """
-    return parse_atomized_claims_verbose(
-        raw_response, lineage_id, source_variants)[0]
-
-
 def parse_atomized_claims_verbose(
     raw_response: str, lineage_id: str,
     source_variants: "list[str] | None" = None,
@@ -452,5 +436,5 @@ __all__ = [
     "detect_kind",
     "classify_claim_origin",
     "build_atomize_prompt",
-    "parse_atomized_claims",
+    "parse_atomized_claims_verbose",
 ]

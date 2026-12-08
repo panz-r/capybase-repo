@@ -9,9 +9,11 @@ synthetic model responses.
 from __future__ import annotations
 
 from capybase.comment_claims import (
-    Claim, detect_modality, detect_kind, classify_claim_origin,
-    build_atomize_prompt, parse_atomized_claims,
-    CLAIM_ORIGINS,
+    detect_modality,
+    detect_kind,
+    classify_claim_origin,
+    build_atomize_prompt,
+    parse_atomized_claims_verbose,
 )
 
 
@@ -143,7 +145,7 @@ def test_parse_atomized_claims_valid_json():
          "kind": "error_behavior", "modality": "existential",
          "origin": "inherited_exact"}
     ]}'''
-    claims = parse_atomized_claims(raw, "LC17")
+    claims, _ = parse_atomized_claims_verbose(raw, "LC17")
     assert len(claims) == 2
     assert claims[0].claim_id == "LC17.1"
     assert claims[1].claim_id == "LC17.2"
@@ -156,7 +158,7 @@ def test_parse_atomized_claims_falls_back_to_heuristics():
     raw = '''{"claims": [
         {"index": 1, "text": "Retries all errors three times"}
     ]}'''
-    claims = parse_atomized_claims(raw, "LC1")
+    claims, _ = parse_atomized_claims_verbose(raw, "LC1")
     assert len(claims) == 1
     # Heuristic fallbacks — deterministic for this fixture (probed:
     # "Retries all errors three times" detects error_behavior /
@@ -170,8 +172,8 @@ def test_parse_atomized_claims_falls_back_to_heuristics():
 
 def test_parse_atomized_claims_empty_on_garbage():
     """Unparseable input → empty list (no crash)."""
-    assert parse_atomized_claims("not json at all", "LC1") == []
-    assert parse_atomized_claims('{"wrong": "shape"}', "LC1") == []
+    assert parse_atomized_claims_verbose("not json at all", "LC1")[0] == []
+    assert parse_atomized_claims_verbose('{"wrong": "shape"}', "LC1")[0] == []
 
 
 def test_parse_atomized_claims_skips_empty_text():
@@ -180,7 +182,7 @@ def test_parse_atomized_claims_skips_empty_text():
         {"index": 1, "text": "", "kind": "invariant"},
         {"index": 2, "text": "valid claim", "kind": "invariant"}
     ]}'''
-    claims = parse_atomized_claims(raw, "LC1")
+    claims, _ = parse_atomized_claims_verbose(raw, "LC1")
     assert len(claims) == 1
     assert claims[0].text == "valid claim"
 
@@ -320,14 +322,14 @@ def test_rr26_18_generator_variants_unique_ids_and_none_text_doors():
     variants materialize once at the door now. (B) detect_kind(None)/
     detect_modality(None) crashed (AttributeError/TypeError) — both
     doors take the default verdict for a non-string/blank payload,
-    the same verdict the regex walk would reach. (C) parse_atomized_
-    claims minted claim_ids from the model's ECHOED index — a small
+    the same verdict the regex walk would reach. (C) the atomizer
+    parser minted claim_ids from the model's ECHOED index — a small
     model reusing one index minted duplicates ('L.1', 'L.1' probed),
     and the jury keys its replay/enforcement dicts BY claim_id; the
     id is sequential now."""
     from capybase.comment_claims import (
         classify_claim_origin, detect_kind, detect_modality,
-        parse_atomized_claims,
+        parse_atomized_claims_verbose,
     )
 
     # Leg A: the generator report classifies exact (pre-fix:
@@ -350,6 +352,6 @@ def test_rr26_18_generator_variants_unique_ids_and_none_text_doors():
     # Leg C: duplicate echoed indices cannot mint duplicate ids
     raw = ('{"claims": [{"index": 1, "text": "alpha must hold"}, '
            '{"index": 1, "text": "beta must hold"}]}')
-    claims = parse_atomized_claims(raw, "L")
+    claims, _ = parse_atomized_claims_verbose(raw, "L")
     ids = [c.claim_id for c in claims]
     assert ids == ["L.1", "L.2"] and len(set(ids)) == 2
