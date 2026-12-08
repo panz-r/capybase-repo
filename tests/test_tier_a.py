@@ -19,7 +19,6 @@ from capybase.tier_a import (
     TierADecision,
     consider_from_roots,
     consider_tier_a,
-    load_tier_a,
     record_tier_a,
 )
 
@@ -62,16 +61,11 @@ def test_the_record_round_trip(tmp_path):
     d = consider_tier_a(None, 0)
     path = tmp_path / "sub" / "tier_a_decision.json"
     record_tier_a(d, path)
-    back = load_tier_a(path)
+    back = TierADecision.from_dict(json.loads(
+        path.read_text(encoding="utf-8")))
     assert back is not None
     assert back.decision == NOT_NOW
     assert back.rationale == d.rationale
-    # a missing record is None (an unrecorded decision)
-    assert load_tier_a(tmp_path / "absent.json") is None
-    # a malformed record is None, never a crash
-    (tmp_path / "junk.json").write_text("{not json",
-                                        encoding="utf-8")
-    assert load_tier_a(tmp_path / "junk.json") is None
     assert TierADecision.from_dict({"decision": "maybe"}) is None
 
 
@@ -120,39 +114,10 @@ def test_the_cli_dispatch(tmp_path, capsys):
     text = capsys.readouterr().out
     assert "TIER-A: READY" in text
     assert "recorded:" in text
-    back = load_tier_a(out)
+    back = TierADecision.from_dict(json.loads(
+        out.read_text(encoding="utf-8")))
     assert back is not None and back.decision == READY
     assert back.min_judged == 2      # the bar used rides the record
-
-
-def test_rr18_54_unreadable_record_is_none_not_crash(tmp_path):
-    """RR18-54 (fails pre-fix): load_tier_a's tolerance caught only
-    json.JSONDecodeError — a record that exists at is_file() but is
-    unreadable at read_text() (a concurrent clean unlinking it, a
-    permission change) raised PermissionError/FileNotFoundError
-    straight through the 'never a crash' contract (probe pre-fix:
-    chmod 000 → PermissionError escapes)."""
-    import os
-
-    from capybase.tier_a import load_tier_a
-
-    f = tmp_path / "tier_a.json"
-    f.write_text("{}")
-    os.chmod(f, 0o000)
-    try:
-        assert load_tier_a(f) is None
-    finally:
-        os.chmod(f, 0o644)
-    # the vanish-between-check-and-read shape: same OSError family
-    class _Vanishing(type(tmp_path / "x")):
-        def is_file(self):
-            return True
-        def read_text(self, **kw):
-            raise FileNotFoundError(str(self))
-    assert load_tier_a(_Vanishing(str(tmp_path / "gone.json"))) is None
-    # malformed JSON still tolerant; a good record still loads
-    f.write_text("{not json")
-    assert load_tier_a(f) is None
 
 
 def test_rr22_01_record_is_atomic(tmp_path, monkeypatch):
@@ -184,5 +149,6 @@ def test_rr22_01_record_is_atomic(tmp_path, monkeypatch):
     # a clean record leaves no tmp litter and round-trips
     record_tier_a(d2, path)
     assert not list(tmp_path.glob("*.tmp"))
-    back = load_tier_a(path)
+    back = TierADecision.from_dict(json.loads(
+        path.read_text(encoding="utf-8")))
     assert back is not None and back.decision == READY

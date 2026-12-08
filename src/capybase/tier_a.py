@@ -27,7 +27,6 @@ Tier-A mechanism itself does not exist and is not built here).
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -186,21 +185,3 @@ def record_tier_a(decision: TierADecision, path) -> None:
     # at the seat (a NaN bar can no longer persist as a bare token).
     from capybase.atomic_io import atomic_write_json
     atomic_write_json(p, decision.to_dict(), indent=2, newline=True)
-
-
-def load_tier_a(path) -> "TierADecision | None":
-    """Tolerant read: a missing or malformed record is None (an
-    unrecorded decision), never a crash."""
-    p = Path(path)
-    if not p.is_file():
-        return None
-    try:
-        return TierADecision.from_dict(json.loads(
-            p.read_text(encoding="utf-8", errors="replace")))
-    except (json.JSONDecodeError, OSError):
-        # RR18-54: OSError joins the tolerance — the file can vanish
-        # or lose permissions between is_file() and read_text() (a
-        # concurrent clean/sweep unlinking decision files); the
-        # docstring's own contract ('never a crash') applies to the
-        # READ as much as to the parse.
-        return None

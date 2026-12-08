@@ -158,7 +158,6 @@ UNLOADED_NAMES = {
     "capybase.repair_task.parse_transform_response",
     "capybase.runlock.write_lock",
     "capybase.series_lineage.verify_series_lineage",
-    "capybase.tier_a.load_tier_a",
 }
 
 
