@@ -6,7 +6,7 @@ claim from primitives; the whole-commit skip decision.
 
 from __future__ import annotations
 
-from capybase.intent_graph import CandidateTransformation
+from tests.candidate_transformation import CandidateTransformation
 from capybase.patch_map.partial import (
     ObligationState,
     PatchObligation,
@@ -618,7 +618,7 @@ def test_rr25_13_verifier_parity_and_iterator_materialization():
 
     # generator inputs: transformations survive past obligation
     # one; obligations survive the verifier's second pass
-    from capybase.intent_graph import CandidateTransformation
+    from tests.candidate_transformation import CandidateTransformation
     ct = [CandidateTransformation(
         obligation_id="O1", old_symbol="foo",
         new_symbol="new_foo", evidence=("e",)),

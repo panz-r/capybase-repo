@@ -627,3 +627,30 @@ def test_rr24_35_silent_materialization_failure_stderr_is_str():
         stub2, Path("/tmp/s"), BehaviorVersion.CANDIDATE,
         "oid", "p", ["true"], 1.0, "", None, "i", "e")
     assert obs2.raw_observation.stderr == "fatal: bad tree"
+
+
+def test_a_traceback_on_stdout_classifies_as_an_exception():
+    """pytest and unittest print failure tracebacks to STDOUT. The
+    exception regex reads BOTH streams: a stderr-only search normalized
+    both to a bare exit status, and a KeyError -> ValueError fix then
+    read as no behavioral change — the false-equivalence blindspot."""
+    from capybase.semantic_assurance import (
+        BehaviorVector, ResultKind, _classify)
+
+    v = BehaviorVector(exit_code=1, stdout="",
+                       stderr="Traceback (most recent call last):\n"
+                              "KeyError: 'timeout'\n")
+    assert _classify(v) is ResultKind.EXCEPTION        # stderr leg
+    # python/unittest tracebacks end with a BARE exception line on
+    # stdout (the regex is line-anchored; pytest's 'E   ' prefix never
+    # matched on EITHER stream — unchanged)
+    v2 = BehaviorVector(exit_code=1,
+                        stdout="Traceback (most recent call last):\n"
+                               "  File \"t.py\", line 3, in <module>\n"
+                               "AssertionError: Expected 200, got 404\n",
+                        stderr="")
+    assert _classify(v2) is ResultKind.EXCEPTION
+    # no traceback anywhere stays a bare exit status
+    v3 = BehaviorVector(exit_code=1, stdout="panic-like noise",
+                        stderr="")
+    assert _classify(v3) is ResultKind.EXIT_STATUS

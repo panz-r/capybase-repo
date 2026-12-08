@@ -130,15 +130,15 @@ def test_fu701_line_cells_is_the_splice_grid():
     coordinate space under one name: cells keep their own \\r (a
     CRLF file's cells end \\r; mixed endings survive per-cell), the
     trailing terminator is the phantom cell, and the three repair-
-    chain sites (the relocation pop/rejoin, both injectors) speak
-    it (source-form — the behavior pins are RR34-01/RR34-01b/
-    R34RP-3's)."""
+    chain sites (the relocation's pop/rejoin in the orchestrator,
+    both injectors) speak it (source-form — the behavior pins are
+    RR34-01/RR34-01b/R34RP-3's)."""
     from capybase.union_text import line_cells, join_cells
     assert line_cells("a\r\nb\n") == ["a\r", "b", ""]
     assert join_cells(["a\r", "b", ""]) == "a\r\nb\n"
     assert line_cells("") == [""]
     for mod, needle in (
-            ("mechanism_repairs.py", "line_cells("),
+            ("orchestrator.py", "_line_cells_sc("),
             ("verification.py", "line_cells("),
     ):
         text = (SRC / mod).read_text(encoding="utf-8")

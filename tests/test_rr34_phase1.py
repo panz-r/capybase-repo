@@ -1,5 +1,5 @@
 """REVIEW-REPORT-22 Round 34 — Phase 1 pins (the corruption class):
-RR34-01 (the relocation grid), 02 (arm-on-outcome latch), 03
+RR34-01 (the relocation grid), 03
 (malformed `lines`), 04 (scoped masking), 05 (rust lifetime through
 the typed path), 06 (the projection mirrors the applier's masking).
 Plus RR34-01b: inject_symbol_declaration's own CRLF reassembly —
@@ -17,10 +17,6 @@ from capybase.cluster_repair import (  # noqa: E402
     RepairApplication, _rewrite_identifier,
     project_expected_after_rewrites, repair_erases_edits,
 )
-from capybase.mechanism_repairs import (  # noqa: E402
-    StorageClassRelocationMechanism,
-)
-from capybase.pipeline import RepairContext  # noqa: E402
 from capybase.repair_task import (  # noqa: E402
     TYPED_KINDS, TypedTransform, _parse_transform_object,
     _rewrite_scoped, apply_typed_transform,
@@ -28,29 +24,6 @@ from capybase.repair_task import (  # noqa: E402
 from capybase.verification import (  # noqa: E402
     find_misplaced_declaration, inject_symbol_declaration,
 )
-
-
-class _Fail:
-    def __init__(self, msg):
-        self.message = msg
-
-
-class _Unit:
-    unit_id = "test.c:1:0"
-    language = "c"
-
-    def model_copy(self, **kw):
-        u = _Unit()
-        u.__dict__.update(kw.get("update", {}))
-        return u
-
-
-def _ctx(buf, msg, path="test.c"):
-    c = RepairContext(
-        path=path, language="c", step_index=1,
-        spliced_buffer=buf, failures=[_Fail(msg)])
-    c.unit = _Unit()
-    return c
 
 
 # two bare-\n lines, then CRLF: split("\n") and split("\r\n") grids
@@ -69,23 +42,14 @@ _MIXED_ERR = "test.c:4:1: error: invalid storage class for function 'q'"
 
 
 def test_rr34_01_one_grid_mixed_endings():
-    """RR34-01 (fails pre-fix): the finder's index lands on the WRONG
-    cell of the remover's split("\\r\\n") grid on mixed-ending buffers
-    — int w(void); was amputated for int q's index, re-injected at
-    file scope, and SHIPPED, while q stayed misplaced."""
+    """RR34-01 (fails pre-fix): on a mixed-ending buffer the finder's
+    index landed on the WRONG cell of the remover's split("\\r\\n")
+    grid — int w(void); was amputated for int q's index, re-injected
+    at file scope, and SHIPPED, while q stayed misplaced. The index
+    counts the buffer's lines as the text holds them, bare LF and
+    CRLF alike: q is the fourth line."""
     mis = find_misplaced_declaration(_MIXED, _MIXED_ERR)
     assert mis == (3, "int q(void);")
-    m = StorageClassRelocationMechanism()
-    result = m.engage(_ctx(_MIXED, _MIXED_ERR))
-    assert result is not None
-    text = result.metadata["candidate"].resolved_text
-    # q relocated to file scope (before outer), w still INSIDE outer
-    assert text.index("int q(void);") < text.index("void outer(void)")
-    assert text.index("int w(void);") > text.index("void outer(void)")
-    # and the source's own endings survive the whole chain (the two
-    # tool-spliced bare-\n lines stay bare; the five CRLF stay CRLF)
-    assert text.count("\r\n") == _MIXED.count("\r\n")
-    assert text.count("\n") == _MIXED.count("\n")
 
 
 def test_rr34_01b_inject_keeps_the_files_own_eol():
@@ -99,23 +63,6 @@ def test_rr34_01b_inject_keeps_the_files_own_eol():
     assert out.count("\r\n") == out.count("\n")
     assert "int b(void);" in out
 
-
-def test_rr34_02_non_attempt_does_not_consume_the_latch():
-    """RR34-02 (fails pre-fix): the one-shot latch armed BEFORE the
-    fallible inject — a dedup-declined non-attempt permanently killed
-    the rung; the second, genuinely relocatable engagement declined
-    at the door forever."""
-    m = StorageClassRelocationMechanism()
-    # non-attempt: the decl already exists at file scope -> inject's
-    # dedup returns None (no edit ever produced)
-    buf1 = "int q(void);\r\nvoid outer(void) {\r\nint q(void);\r\n}\r\n"
-    assert m.engage(_ctx(buf1, _MIXED_ERR)) is None
-    # the evolved buffer: q NOW genuinely relocatable
-    buf2 = "void outer(void) {\r\nint q(void);\r\n}\r\n"
-    result = m.engage(_ctx(buf2, _MIXED_ERR))
-    assert result is not None
-    text = result.metadata["candidate"].resolved_text
-    assert text.index("int q(void);") < text.index("void outer(void)")
 
 
 def test_rr34_03_malformed_lines_decline():

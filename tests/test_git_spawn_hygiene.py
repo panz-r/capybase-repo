@@ -25,7 +25,6 @@ from pathlib import Path
 import pytest
 
 import capybase
-from capybase import correspondence
 from capybase.git_backend import session_git_env
 
 SRC = Path(capybase.__file__).resolve().parent
@@ -290,9 +289,9 @@ def _commit_all(repo: Path) -> str:
 def test_a_planted_git_dir_does_not_rehome_a_hand_rolled_spawn(
         tmp_path, monkeypatch):
     """The habit the census demands, on a process. The environment beats
-    `-C`: with GIT_DIR pointing at another repository, a spawn that
-    names its repository by `-C` reads that other one unless the
-    context variables were stripped first."""
+    `-C`: with GIT_DIR pointing at another repository, a hand-rolled
+    spawn that names its repository by `-C` reads that other one unless
+    the context variables were stripped first."""
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "f.txt").write_text("hello\n")
@@ -302,4 +301,9 @@ def test_a_planted_git_dir_does_not_rehome_a_hand_rolled_spawn(
     (other / "g.txt").write_text("other\n")
     _commit_all(other)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    assert correspondence.show_text(repo, oid, "f.txt") == "hello\n"
+    shown = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{oid}:f.txt"],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        env=session_git_env())
+    assert shown.returncode == 0, shown.stderr
+    assert shown.stdout == "hello\n"

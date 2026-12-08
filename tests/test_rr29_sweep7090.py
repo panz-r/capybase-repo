@@ -240,9 +240,6 @@ def test_rr29_70_71_76_77_78_79_80_86_87_89_source_laws():
 
 
 def test_rr29_73_79_87_89_module_laws():
-    po = (REPO / "src/capybase/plan_oracle.py").read_text()
-    assert "ls-tree" in po and "120000" in po and "100755" in po
-    assert "never a fabricated verdict" in po
     sr = (REPO / "src/capybase/structural_resolver.py").read_text()
     # 79: the dead entries are gone, the residual documented
     assert '"std::size_t": "size_t"' not in sr

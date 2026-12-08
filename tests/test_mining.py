@@ -111,6 +111,30 @@ def test_promote_the_happy_path():
     assert entry.promoted_by == "deterministic-pipeline"
 
 
+def test_promote_carries_the_guard_and_a_legacy_entry_loads():
+    """A refined rule's guard rides promote into the registry entry and
+    survives the dict round trip; an entry written before the guard
+    field existed loads with an EMPTY guard — the registry's history
+    stays readable."""
+    import dataclasses
+    import json
+
+    from capybase.mining import RegistryEntry
+
+    rule = dataclasses.replace(
+        mine_patterns(_connect_records(), min_support=3)[0],
+        guard=({"probe_id": "p1", "counterexample_id": "cx1",
+                "condition": "only when default=False"},))
+    entry, reason = promote(rule)
+    assert reason == ""
+    assert entry.guard == rule.guard
+    back = RegistryEntry.from_dict(json.loads(json.dumps(entry.to_dict())))
+    assert back is not None and back.guard == entry.guard
+    legacy = RegistryEntry.from_dict(
+        {k: v for k, v in entry.to_dict().items() if k != "guard"})
+    assert legacy is not None and legacy.guard == ()
+
+
 def test_promote_the_law_an_llm_never_promotes():
     """THE LAW, verbatim in the refusal: an LLM-proposed candidate is
     refused regardless of its support or consistency."""

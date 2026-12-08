@@ -74,20 +74,6 @@ class StageContext:
 
 
 
-
-
-@dataclass
-class RepairContext(StageContext):
-    """Deterministic repair stage."""
-
-    spliced_buffer: str = ""
-    failures: list[Any] = field(default_factory=list)
-    base_text: str = ""
-    current_text: str = ""
-    replayed_text: str = ""
-    retry_count: int = 0
-
-
 @dataclass
 class RepairExhaustedContext(StageContext):
     """All deterministic repairs exhausted — F1/pre-escalate territory."""

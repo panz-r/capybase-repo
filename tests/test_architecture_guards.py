@@ -27,7 +27,6 @@ SRC = Path(__file__).resolve().parent.parent / "src" / "capybase"
 _LANGUAGE_NEUTRAL_MODULES = [
     "deterministic_model.py",
     "keyed_collection.py",
-    "mechanism_repairs.py",
 ]
 
 #: The canonical language-knowledge sources (predicates, sets, aliases).
@@ -55,7 +54,7 @@ _LANG_SET = re.compile(
 
 
 class TestDeterministicCoreIsLanguageNeutral:
-    """The engine + model + mechanism modules must not know language names."""
+    """The engine and model modules must not know language names."""
 
     @pytest.mark.parametrize("module", _LANGUAGE_NEUTRAL_MODULES)
     def test_no_language_conditionals(self, module):

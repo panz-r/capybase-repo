@@ -6,7 +6,7 @@ consumer), and the gathering for the solver.
 
 from __future__ import annotations
 
-from capybase.intent_graph import CandidateTransformation
+from tests.candidate_transformation import CandidateTransformation
 from capybase.mining import RegistryEntry
 from capybase.plan_adapt import (
     adapt_operation,

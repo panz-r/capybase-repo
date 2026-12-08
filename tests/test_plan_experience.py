@@ -64,7 +64,7 @@ def test_from_replay_plan_shapes_the_example():
 
 
 def test_transformed_pairs_ride_as_rewrites():
-    from capybase.intent_graph import CandidateTransformation
+    from tests.candidate_transformation import CandidateTransformation
     obligations = [_ob("O1", post=("    return bar(1)",))]
     # RR-N-21 fixture honesty: the transport content carries the
     # OLD form — the old branch emitted it verbatim (stale) while

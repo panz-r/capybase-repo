@@ -6,7 +6,7 @@ verifier.
 
 from __future__ import annotations
 
-from capybase.intent_graph import CandidateTransformation
+from tests.candidate_transformation import CandidateTransformation
 from capybase.patch_map.partial import (
     ObligationState,
     PatchObligation,

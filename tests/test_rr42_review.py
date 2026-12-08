@@ -464,18 +464,3 @@ def test_review9_a_repair_never_edits_a_test_file_of_any_convention():
         assert _class5_vetoed(path), path
     for path in ("src/foo.cc", "src/contest.c", "src/latest.rs"):
         assert not _class5_vetoed(path), path
-
-
-def test_review9_the_transplant_guard_accepts_a_gtest_destination():
-    # the polarity-inverted twin: transplants may touch test files ONLY
-    # — a gtest file beside its source IS one (HEAD: "not a test path")
-    from capybase.transplant import TestTransplantPlan, verify_transplant
-    src = "TEST(Foo, Bar) {\n  EXPECT_EQ(1, 1);\n}\n"
-    ok = verify_transplant(TestTransplantPlan(
-        destination="src/foo_test.cc", source_path="tests/foo_test.cc"),
-        src)
-    assert not any("not a test path" in r for r in ok), ok
-    # production code stays refused
-    bad = verify_transplant(TestTransplantPlan(
-        destination="src/foo.cc", source_path="tests/foo_test.cc"), src)
-    assert any("not a test path" in r for r in bad), bad

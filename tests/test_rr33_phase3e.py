@@ -74,19 +74,6 @@ def test_rr33_31_escalated_steps_do_not_launder_regressions():
     assert m.history[0].is_drift       # the llm row still does
 
 
-def test_rr33_32_the_qualified_exit_spellings_are_covered():
-    """RR33-32 (wiring; fails pre-fix): std::process::exit(0),
-    pytest.exit(...), and GTEST_SKIP(); dodged both the early-exit
-    prefixes and the suppression tokens — vacuous passes laundered
-    into accepted transplants."""
-    src = (REPO / "src/capybase/transplant.py").read_text()
-    i = src.index("_EARLY_EXIT_PREFIXES")
-    assert "process::exit" in src[i:i + 500]
-    assert "pytest.exit" in src[i:i + 500]
-    j = src.index("_TRANSPLANT_SUPPRESSIONS")
-    seg = src[j:j + 400]
-    assert "pytest.exit" in seg and "GTEST_SKIP" in seg
-
 
 def test_rr33_33_include_chain_preambles_do_not_discard_the_target():
     """RR33-33 (fails pre-fix): the gap finder took the FIRST
@@ -169,25 +156,6 @@ def test_rr33_36_the_docstring_states_the_seven_corner_cycle():
     src = (REPO / "src/capybase/retry_ladder.py").read_text()[:1400]
     assert "SEVEN" in src and "non-base corners" in src
     assert "all 8" not in src
-
-
-def test_rr33_37_nested_mixed_keys_raise_at_the_door():
-    """RR33-37 (fails pre-fix): the mixed-key guard validated
-    top-level keys only — a nested dict with an int key passed and
-    raised the unnamed deep TypeError from sorted() mid-shrink.
-    Every depth is the JSON value space."""
-    from capybase.minimize import minimize_input
-
-    def _pred(v):
-        return True
-    try:
-        minimize_input({"payload": {1: "x", "a": "y"}}, _pred)
-        raised = None
-    except ValueError as exc:
-        raised = exc
-    except TypeError as exc:            # pre-fix: the deep crash
-        raised = exc
-    assert isinstance(raised, ValueError), raised
 
 
 def test_rr33_12_the_framing_docstring_states_the_real_guarantee():

@@ -137,59 +137,6 @@ def test_rr31_08_arm_consults_the_rest_evidence_view():
 
 # ---------------------------------------------------------------- 13
 
-def test_rr31_13_demoted_mode_materializes_absolutely(repo, git_backend):
-    """RR31-13 (fails pre-fix): the oracle's chmod was promotion-only
-    — a source commit that DEMOTED a file (755 -> 644) left the
-    scratch worktree's executable bit intact (the oracle resets onto
-    the TARGET, which still carried 755), so the plan tree recorded
-    100755 against git's 100644 and a CORRECT plan mismatched."""
-    import subprocess
-    from corpus._gitshim import git
-    from capybase.patch_map.partial import (
-        ObligationState, PatchObligation)
-    from capybase.plan_oracle import OracleVerdict, run_differential_oracle
-    from capybase.replay_plan import build_replay_plan
-
-    def oid(*args):
-        return subprocess.run(
-            ["git", *args], cwd=repo, capture_output=True, text=True,
-            check=True).stdout.strip()
-
-    (repo / "f.py").write_text(BASE)
-    git(repo, "add", "-A")
-    git(repo, "update-index", "--chmod=+x", "f.py")
-    git(repo, "commit", "-q", "-m", "base (f.py executable)")
-    git(repo, "checkout", "-q", "-b", "src")
-    (repo / "f.py").write_text(BASE.replace("return 1", "return 10"))
-    git(repo, "add", "-A")
-    git(repo, "update-index", "--chmod=-x", "f.py")
-    git(repo, "commit", "-q", "-m", "source: edit + demote f.py")
-    git(repo, "checkout", "-q", "main")
-    (repo / "g.py").write_text("G = 1\n")
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "-m", "target: add g.py")
-    git(repo, "checkout", "-q", "src")
-    span = (2, 2)
-    plan = build_replay_plan(
-        [PatchObligation(
-            obligation_id="O1", path="f.py", operation="MODIFY",
-            source_span=span, target_span=span,
-            preimage=("    return 1",),
-            postimage=("    return 10",),
-            state=ObligationState.RESOLVED_RESIDUAL,
-            replacement=("    return 10",))],
-        source_commit=oid("rev-parse", "src"),
-        target_tree=oid("rev-parse", "main^{tree}"),
-        transport_ops={"O1": {"file": "f.py", "span": span,
-                              "content": ("    return 10",)}},
-    )
-    assert plan is not None
-    res = run_differential_oracle(
-        plan, git_backend,
-        source_oid=oid("rev-parse", "src"),
-        target_oid=oid("rev-parse", "main"), case="rr31-13")
-    assert res.verdict is OracleVerdict.CORRECT, res.mismatch
-
 
 BASE = ("def a():\n"
         "    return 1\n"

@@ -20,37 +20,6 @@ from tests.conftest import git
 # RR40-29 — a string FRESH classification never crashes the rerun
 # ---------------------------------------------------------------------------
 
-def test_rr40_29_fresh_string_classification_is_judged():
-    """RR27-03's harness: the real rerun_witness with the probe and the
-    classifier stubbed. Pre-fix a STRING fresh classification (a
-    string-typed classifier) crashed both WitnessCheck constructions on
-    `.value` — the compare above them was already guarded."""
-    import capybase.cegis as C
-    from capybase.counterexample import ProbeRef
-    from capybase.semantic_assurance import BehaviorClass, BehaviorVersion
-    ref = ProbeRef(probe_id="p", command=["echo"], cwd_rel="",
-                   input_fingerprint="", environment_fingerprint="")
-    vers = {v: "oid" for v in BehaviorVersion
-            if v != BehaviorVersion.CANDIDATE}
-    cx = NS(counterexample_id="cx", probe=ref,
-            minimal_input={"command": ["echo"]},
-            classification=BehaviorClass.REPLAY_ONLY)
-    _orig = (C.run_behavior_probe, C.classify_behavior)
-    try:
-        C.run_behavior_probe = lambda *a, **k: {
-            v: object() for v in BehaviorVersion}
-        C.classify_behavior = lambda *a: NS(
-            classification="replay_only", candidate_preserved=True)
-        wc = C.rerun_witness(None, cx, versions=vers, candidate_oid="c")
-        assert wc.passed is True and wc.classification == "replay_only"
-        C.classify_behavior = lambda *a: NS(
-            classification="target_only", candidate_preserved=False)
-        wc = C.rerun_witness(None, cx, versions=vers, candidate_oid="c")
-        assert wc.passed is False and wc.classification == "target_only"
-        assert "from replay_only to target_only" in wc.note
-    finally:
-        C.run_behavior_probe, C.classify_behavior = _orig
-
 
 # ---------------------------------------------------------------------------
 # RR40-30 — a dashed spelling is never a rev-parse flag

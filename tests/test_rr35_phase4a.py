@@ -16,48 +16,6 @@ import pytest
 SRC = Path(__file__).resolve().parent.parent / "src" / "capybase"
 
 
-def test_rr35_08_the_decode_guard_fires_on_the_mangled_seat():
-    """RR35-08: the old encode guard was provably dead (the text
-    arrives replace-decoded; .encode('utf-8') can never fail) — a
-    Latin-1 byte with no NUL passed both checks and was stored as
-    U+FFFD. Source-form: the honest signal is the replacement
-    character itself (the decode replaced something)."""
-    src = (SRC / "semantic_corpus.py").read_text(encoding="utf-8")
-    assert '"\\ufffd" in text' in src
-    assert "text.encode(\"utf-8\")" not in src   # the dead guard gone
-
-
-def test_rr35_09_load_case_refuses_an_empty_or_missing_tree(tmp_path):
-    """RR35-09 (fails pre-fix): load_case revalidated the meta and
-    the counterexample but not the trees — a cleaned case (tree files
-    removed, meta.json kept) materialized EMPTY commits under the
-    'the store is not a bypass' law's own banner."""
-    from capybase.semantic_corpus import SemanticCorpus
-    store = SemanticCorpus(tmp_path)
-    from capybase.counterexample import (
-        Counterexample, ProbeRef)
-    from capybase.semantic_assurance import BehaviorClass
-    cx = Counterexample(
-        counterexample_id="rr35-09", probe=ProbeRef(
-            probe_id="p-1", command=("true",)),
-        classification=BehaviorClass.REPLAY_ONLY,
-        violated_obligations=("ob-1",),
-        involved_entities=("f",))
-    store.add_case(
-        case_id="c1",
-        s_tree={"a.txt": "s"}, r_tree={"a.txt": "r"},
-        t_tree={"a.txt": "t"}, bad_c_tree={"a.txt": "bad"},
-        resolution_tree={"a.txt": "res"}, counterexample=cx)
-    # healthy control loads
-    fix = store.load_case("c1")
-    assert fix.s_tree == {"a.txt": "s"}
-    # clean ONE tree leg: the case is garbled, refused (pre-fix: the
-    # empty dict materialized empty commits)
-    import shutil
-    shutil.rmtree(store._case_dir("c1") / "r")
-    with pytest.raises(ValueError, match="r.*tree is empty or missing"):
-        store.load_case("c1")
-
 
 def test_rr35_10_the_note_reports_what_happened():
     """RR35-10 (fails pre-fix): the profile note asserted a baseline

@@ -18,36 +18,6 @@ compare false-failed the canary on a lawful comment-only change.
 import json
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
-
-
-def test_rr38_04_abstain_juror_produces_rows_not_a_crash():
-    """Red pre-fix: AttributeError 'NoneType' object has no attribute
-    'verdict' out of the harness — the garbled-schema abstain is a
-    DESIGNED return (the prompt-regression shape the benchmark exists
-    to catch), and it destroyed every prior case's graded verdict."""
-    from capybase.jury_benchmark import (
-        MUTATION_CASES, evaluate_jury)
-
-    class GarbledJuror:
-        def judge(self, packet):
-            return None            # the documented abstain
-
-    class OkJuror:
-        def judge(self, packet):
-            v = SimpleNamespace(verdict="SUPPORTED", evidence_ids=[])
-            return v
-
-    class Chair:
-        def route(self, claim, c_verdict, p_verdict, packet):
-            return SimpleNamespace(
-                route="shadow_record",
-                reason="chair: one juror abstained (None)")
-
-    results = evaluate_jury(GarbledJuror(), OkJuror(), Chair(),
-                            cases=MUTATION_CASES[:2])
-    assert len(results) == 2                     # pre-fix: crash
-    assert all(r.actual != "error" for r in results)
 
 
 def test_rr38_05_truncated_verdict_named_not_fatal():

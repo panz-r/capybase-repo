@@ -277,29 +277,6 @@ def test_rr40_11_the_diagnostic_line_wins_among_declarations():
     assert find_misplaced_declaration(buf, err) == (4, "int h(int x);")
 
 
-def test_rr40_11_commented_declaration_relocates_through_the_mechanism():
-    """RR19-68's own fixture shape (a trailing comment after the ';'):
-    the raw ';' test never saw the declaration, so pre-fix the finder
-    fell through to `return helper();` and the mechanism relocated the
-    RETURN to file scope (RR19-68's pin passed on exactly that). Now
-    the declaration moves and the call stays in its body."""
-    from capybase.mechanism_repairs import StorageClassRelocationMechanism
-    from capybase.pipeline import RepairContext
-    spliced = ("int outer(void) {\n"
-               "    static int helper(void);  /* misplaced */\n"
-               "    return helper();\n}\n")
-    ctx = RepairContext(
-        path="x.c", language="c", step_index=0, spliced_buffer=spliced,
-        failures=[SimpleNamespace(message=(
-            "x.c:2:5: error: invalid storage class for function "
-            "\u2018helper\u2019"))])
-    out = StorageClassRelocationMechanism().engage(ctx)
-    assert out is not None
-    assert out.resolved_text == (
-        "static int helper(void);\n"
-        "int outer(void) {\n    return helper();\n}\n")
-
-
 # ---------------------------------------------------------------------------
 # RR40-12 — import_union's added lines ride the destination's ending
 # ---------------------------------------------------------------------------

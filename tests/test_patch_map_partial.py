@@ -1259,51 +1259,6 @@ def test_rr19_38_file_top_spans_are_one_based_and_slice_cleanly():
     assert out2[0].current == ("line0", "line1", "line2"), out2[0].current
 
 
-def test_rr19_39_same_name_cross_file_move_is_the_designed_moved(tmp_path):
-    """RR19-39 REJECTED — the collision is real but the module is
-    UNWIRED (build_correspondence has zero callers repo-wide: no src
-    consumer, no test, no script — no false classification can ever be
-    consumed) and the bare-name keying is LOAD-BEARING for the
-    documented MOVED relation: with name keys, a same-name cross-file
-    move classifies MOVED (the lookup guarantees nm == b_name; path
-    differs; fingerprint equal), while the blueprint's (path, name)
-    keying degrades exactly this shape to DELETED + ADDED — the
-    fingerprint-pairing rescue filters `n != name`, so a same-name
-    candidate can never rescue it. The fix for the collision, when the
-    module is ever wired, must be collision-AWARE (per-name entity
-    lists, path-aligned pairing first, ambiguity flagged per the
-    docstring's 'ambiguity flagged rather than resolved'), not a key
-    swap that deletes a documented relation. This witness pins the
-    relation through the real build_correspondence on a real repo."""
-    import subprocess
-    from pathlib import Path as P
-    from capybase.correspondence import build_correspondence
-    repo = tmp_path / "r"
-    repo.mkdir()
-    def _git(*a):
-        subprocess.run(["git", "-C", str(repo), *a], check=True,
-                       capture_output=True)
-    _git("init", "-q", "-b", "main")
-    (repo / "a.py").write_text("def validate():\n    return 1\n")
-    _git("add", "."); _git("commit", "-qm", "base")
-    _git("checkout", "-q", "-b", "src")
-    (repo / "a.py").write_text("def other():\n    pass\n")
-    (repo / "b.py").write_text("def validate():\n    return 1\n")
-    _git("add", "."); _git("commit", "-qm", "move validate to b")
-    base = _rev = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "main"],
-        capture_output=True, text=True).stdout.strip()
-    src = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "src"],
-        capture_output=True, text=True).stdout.strip()
-    # both sides moved validate -> the pure MOVED relation (a target
-    # left at base would render MIXED(UNCHANGED|MOVED) — also correct)
-    recs = build_correspondence(repo, base, src, src, "python")
-    rel = {r.relation for r in recs}
-    assert "MOVED" in rel, (
-        rel, [(r.base.name if r.base else None, r.relation) for r in recs])
-
-
 def test_rr22_41_multi_file_ledgers_verify_through_path_scoping(tmp_path):
     """RR22-41 DISPOSITIONED OBSERVATION-FALSE (freeze pin, green both
     sides): the claim was that a multi-file plan's UNIFIED obligation
