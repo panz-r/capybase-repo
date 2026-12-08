@@ -161,7 +161,6 @@ UNLOADED_NAMES = {
     # no test, no caller: nothing raises or catches it
     "capybase.jury_enforce.EnforcementError",
     "capybase.keyed_collection.shadow_compare",
-    "capybase.ladder.SemanticLadder",
     "capybase.model_probes.build_proposal_prompt",
     "capybase.model_probes.parse_proposals",
     "capybase.model_probes.proposals_to_probes",

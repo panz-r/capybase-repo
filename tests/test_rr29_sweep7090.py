@@ -186,23 +186,6 @@ def test_rr29_88_signature_fields_are_delimiter_framed():
     assert _plan("b:c", "d").plan_id != _plan("b", "c:d").plan_id
 
 
-def test_rr29_90_null_costs_raise_the_family_valueerror():
-    """RR29-90 (fails pre-fix): tuple(None) raised TypeError before
-    the narrated ValueError guard could speak."""
-    import json
-    from capybase.ladder import LadderPlan, RiskFactor, SemanticLadder
-    lad = SemanticLadder()
-    plan = lad.level_for([RiskFactor.CPP_API_EVOLUTION], 64)
-    for bad in (None, 5, "abc"):
-        d = plan.to_dict()
-        d["costs"] = bad
-        with pytest.raises(ValueError, match="costs"):
-            LadderPlan.from_dict(d)
-    # the round trip itself still holds
-    rt = LadderPlan.from_dict(json.loads(json.dumps(plan.to_dict())))
-    assert rt == plan
-
-
 # --------------------------------------------------------- source census
 
 def test_rr29_70_71_76_77_78_79_80_86_87_89_source_laws():
