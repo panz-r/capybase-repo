@@ -40,12 +40,11 @@ def test_llm_critic_stays_a_knob():
     assert Config().features.llm_critic is True
 
 
-#: Gate reads of a purged field that still stand. The union bar's read a
-#: default of False: the bar has been off in every live run since the
-#: purge, and its arms are alive only in the tests that set the field.
-#: Whether the bar goes, or is turned on, is the owner's word; until then
-#: its reads are counted here and nowhere else may one stand.
-STANDING_GATE_READS = {"takeover_union_bar": 3}
+#: Gate reads of a purged field that still stand. The takeover union bar
+#: is removed; one read of its field remains, in the phase2 portfolio
+#: loop, where it still switches two mechanisms. It is counted here and
+#: nowhere else may one stand.
+STANDING_GATE_READS = {"takeover_union_bar": 1}
 
 
 def test_no_gate_reads_a_purged_field():

@@ -1,23 +1,15 @@
-"""RR58-36 + RR58-33 — the fault contract's completion and the seat
-the R71-IC2 wiring never pinned.
+"""RR58-33 — the seat the R71-IC2 wiring never pinned.
 
-RR58-36: the union bar's three landings disagreed on what a
-measurement FAULT means — silent skip at F1, a fabricated 1.0 at
-phase2 (RR58-30's cure), and a pre-measure veto at the accept arm.
-The consolidation: the accept arm calls the helper BARE (the helper
-IS the gate; no double-parse), and the helper journals
-``takeover_union_bar_fault`` on the EXCEPTION arm only — a None
-RETURN (a non-marker original) stays R68-IC2's clean decline.
-
-RR58-33: the R71-IC2 seat pin — the wiring through
-``_portfolio_dup_weave`` (the union-rich duplicate-failing side gets
-its eradication pass; a non-duplicate control still declines).
+The wiring through ``_portfolio_dup_weave``: the duplicate-failing
+whole-file side gets its eradication pass, and a non-duplicate control
+still declines. The loop's landing (``_portfolio_land_pick``) is pinned
+here too. A union bar once rode that landing and these seats measured
+its fault arm; the bar is removed.
 """
 from types import SimpleNamespace as NS
 
 import capybase.orchestrator as orch_mod
-from capybase.orchestrator import (
-    Orchestrator, _portfolio_dup_weave, _takeover_union_bar_flag)
+from capybase.orchestrator import Orchestrator, _portfolio_dup_weave
 
 
 ORIGINAL = (
@@ -37,29 +29,11 @@ CURRENT_TAKE = "pre();\ncur_one();\npost();\n"
 
 def _orch(events: list):
     o = Orchestrator.__new__(Orchestrator)
-    o.config = NS(features=NS(takeover_union_bar=True))
+    o.config = NS(features=NS())
     o.journal = NS(emit=lambda name, payload, **kw: events.append(
         (name, payload)))
     o.step = 1
     return o
-
-
-def test_rr58_36_measure_fault_journals_and_writes_stand(monkeypatch):
-    """The helper's EXCEPTION arm: the fault is JOURNALED (the
-    honesty layer's failure visible at every landing), the step does
-    NOT escalate, and the write stands."""
-    import capybase.merge_intent as mi
-
-    def _boom(original, buffer):
-        raise RuntimeError("measure failed")
-    monkeypatch.setattr(mi, "conflict_union_presence", _boom)
-    events: list = []
-    res = NS(escalated=False, reason="")
-    _takeover_union_bar_flag(_orch(events), "p", "current",
-                             ORIGINAL, CURRENT_TAKE, res)
-    assert res.escalated is False           # the write stands
-    assert [e[0] for e in events] == ["takeover_union_bar_fault"]
-    assert events[0][1]["side"] == "current"
 
 
 def test_rr58_33_the_dup_weave_seat_repairs_and_controls_decline():
@@ -122,9 +96,9 @@ def test_rr58_33_the_dup_weave_seat_repairs_and_controls_decline():
 def test_rr58_33_the_landing_wiring_end_to_end():
     """RR58-33's WIRING pin (the loop landing, extracted into
     _portfolio_land_pick): the collected passers flow through the
-    REAL pick → the journal carries union_share + picked_by → the
-    union bar flag fires at THIS landing on a union-poor pick. The
-    gate → pick → journal → flag chain, one seat."""
+    REAL pick, and the journal carries union_share + picked_by. The
+    gate → pick → journal chain, one seat; the landing escalates
+    nothing."""
     from capybase.orchestrator import _portfolio_land_pick
 
     ORIGINAL_WIRING = (
@@ -145,13 +119,13 @@ def test_rr58_33_the_landing_wiring_end_to_end():
         o, "p.cpp", res, ORIGINAL_WIRING, passers)
     assert side == "replayed" and share == 0.98
     assert "rep_four" in buf
-    assert res.escalated is False           # union-rich: no flag
+    assert res.escalated is False
     wfp = [p for n, p in events if n == "whole_file_portfolio"]
     assert wfp and wfp[0]["picked_by"] == "union_share"
     assert wfp[0]["union_share"] == 0.98
 
-    # the union-poor single passer: the SAME seat flags (the write
-    # stands — the bar's law at this landing)
+    # a union-poor single passer: the same seat lands it as the only
+    # passer, and the step is not escalated (the bar once flagged it)
     events2: list = []
     o2 = _orch(events2)
     res2 = NS(escalated=False, reason="")
@@ -160,5 +134,5 @@ def test_rr58_33_the_landing_wiring_end_to_end():
         [("current", 0.25, [NS(unit_id="c")], CUR_TAKE,
           NS(passed=True))])
     assert (side2, share2) == ("current", 0.25)
-    assert res2.escalated is True
-    assert any(n == "takeover_union_bar" for n, _p in events2)
+    assert res2.escalated is False and res2.reason == ""
+    assert [n for n, _p in events2] == ["whole_file_portfolio"]

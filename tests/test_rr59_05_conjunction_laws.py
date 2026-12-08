@@ -49,8 +49,7 @@ from capybase.composition_guard import (
     intent_contradiction_due)
 from capybase.conflict_model import (
     CandidateResolution, ConflictSide, ConflictUnit)
-from capybase.orchestrator import (
-    Orchestrator, _takeover_union_bar_flag)
+from capybase.orchestrator import Orchestrator
 from capybase.resolution_engine import ResolutionEngine
 
 from tests.test_generated_file_side import _file_level_repo, _orch
@@ -260,56 +259,3 @@ def test_rr59_05_the_write_seat_asks_add_add_first_and_latches(
     assert "cur_line_5" in (repo / "m.c").read_text()
     # the enacted decision latched (the fork-collision law)
     assert "m.c" in getattr(orch, "_intent_consult_decided", set())
-
-
-def test_rr59_05_composition_acts_the_bar_observes(tmp_path):
-    """PAIR 4 through both real helpers in the flow's order: the
-    composition fallback REWRITES a both-lossy buffer (its wholesale
-    era-voted side); the union bar then measures the LANDED buffer —
-    the composition's product (union-rich: no flag) — never the
-    lossy buffer it replaced (union-poor: would flag). The bar
-    observes landings; it never re-judges the composition's choice."""
-    # the both-lossy shape: the buffer drops every hunk line of both
-    # sides, the era vote names a side
-    lossy = "pre();\nshared_setup();\npost();\n"
-    unit = ConflictUnit(
-        session_id="s", step_index=0, path="m.c", language="c",
-        unit_id="m.c:0", base=ConflictSide(label="BASE", text=""),
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
-                             text=CUR_HUNK),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
-                              text=REP_HUNK),
-        original_worktree_text=MARKER, marker_span=(2, 11))
-    take_cand = CandidateResolution(
-        candidate_id="m.c:0:c", unit_id="m.c:0", model_name="structural",
-        resolved_text=SCAFFOLD + CUR_HUNK, prompt_version="t",
-        provenance="deterministic")
-    rep_cand = CandidateResolution(
-        candidate_id="m.c:0:r", unit_id="m.c:0", model_name="structural",
-        resolved_text=SCAFFOLD + REP_HUNK, prompt_version="t",
-        provenance="deterministic")
-    # composition_fallback's structural leg + the era vote: the
-    # wholesale REPLAYED construction is the designed chooser's take
-    _fb = composition_fallback(
-        lossy, [(unit, rep_cand)],
-        {"vote": "replayed"}, model_id="m")
-    assert _fb is not None and _fb[0] is not None, \
-        "the composition rewrites the both-lossy buffer"
-
-    events: list = []
-    orch = NS(
-        config=NS(features=NS(takeover_union_bar=True)),
-        journal=NS(emit=lambda name, payload, **kw: events.append(
-            (name, payload))),
-        step=1)
-    # the bar on the COMPOSITION'S product: union-rich — no flag
-    res_landed = NS(escalated=False, reason="")
-    _takeover_union_bar_flag(
-        orch, "m.c", "replayed", MARKER, _fb[0], res_landed)
-    assert res_landed.escalated is False
-    # the bar on the PRE-composition lossy buffer: union-poor — flags
-    res_lossy = NS(escalated=False, reason="")
-    _takeover_union_bar_flag(
-        orch, "m.c", "replayed", MARKER, lossy, res_lossy)
-    assert res_lossy.escalated is True
-    assert any(n == "takeover_union_bar" for n, _p in events)

@@ -908,9 +908,8 @@ def _portfolio_land_pick(orch, path, result, original, passers):
     """RR58-33's wiring seat (R71-IC1's loop landing, extracted so the
     law is pinnable): the pick through _pick_portfolio_side, the
     accept bookkeeping, the journal (union_share NULL on a
-    measurement fault — RR58-30; picked_by naming the preference),
-    and the union bar's flag at THIS landing (R68-IC2's law). The
-    loop's remaining unpinned surface is the iteration itself; the
+    measurement fault — RR58-30; picked_by naming the preference).
+    The loop's remaining unpinned surface is the iteration itself; the
     share-collection contract rides the passers' shape."""
     _pick = _pick_portfolio_side(passers, True)
     _side, _pshare, _cand_list, _wf_buf, _wf_val = _pick
@@ -926,83 +925,7 @@ def _portfolio_land_pick(orch, path, result, original, passers):
          "picked_by": "union_share" if len(passers) > 1 else None,
          "via": "phase2_fallback"},
         step_index=orch.step, path=path)
-    _takeover_union_bar_flag(orch, path, _side, original, _wf_buf, result)
     return _side, _pshare, _cand_list, _wf_buf, _wf_val
-
-
-def _takeover_union_bar_flag(orch, path, side, original, buffer,
-                             result) -> None:
-    """R68-IC2 (CAPYBASE_TAKEOVER_UNION_BAR, default ON since the
-    zero-flags graduation — env =0 is the kill switch; the
-    duckdb-0094 registration, option (c)): a compile-clean takeover is
-    the shippable state when the merge cannot build, but its loss can
-    be SILENT — the union share rides the journal as telemetry-only
-    (S31-D2's law) and the assurance pass is vacuous without tests.
-    Under the flag, a takeover keeping less than the bar (0.5, the
-    hatch bar's precedent) of the conflict union FLAGS the step: the
-    write stands (compile-clean is still the best shippable state),
-    the escalation is the honesty, not a revert. The registration
-    named the F1 takeover path alone; the bar has since ridden four
-    further one-sided landings (R71-IC1's phase2 union_share arm, the
-    side-collapse accept arm, R94-d's wsr landing, and the S28-149 drift
-    rescue landing)."""
-    if not getattr(getattr(orch.config, "features", None),
-                   "takeover_union_bar", False):
-        return
-    _measure_fault = False
-    try:
-        from capybase.merge_intent import conflict_union_presence
-        share = conflict_union_presence(original or "", buffer)
-    except Exception:  # noqa: BLE001 — the bar is advisory telemetry
-        share = None
-        _measure_fault = True
-    if _measure_fault:
-        # RR58-36: the honesty layer's FAILURE is visible at every
-        # landing — a measurement FAULT (the exception arm) is
-        # journaled, never a silent skip (F1), a fabricated 1.0
-        # (phase2, cured by RR58-30), or a pre-measure veto (the
-        # accept arm, cured beside this helper). A None RETURN (a
-        # non-marker original) stays the clean R68-IC2 decline.
-        try:
-            orch.journal.emit(
-                "takeover_union_bar_fault",
-                {"path": path, "side": side},
-                step_index=getattr(orch, "step", 0), path=path)
-        except Exception:  # noqa: BLE001 — never break the landing
-            pass
-        return
-    if share is None or share >= 0.5:
-        return
-    result.escalated = True
-    result.reason = (
-        f"takeover union bar: the compile-clean {side} takeover kept "
-        f"only {share:.0%} of the conflict union — flagged for review")
-    # R81's duckdb window (0357/0369/0453): when the OPPOSITE side was
-    # MEASURED unbuildable in this tree (f1_side_verify_failed), the
-    # union-keeping answer was never available — the takeover is not a
-    # content-light CHOICE, it is the only buildable state. The flag
-    # stands (the honesty), but the REASON attributes the cause to the
-    # tree (the sibling-era shape: merge-blob siblings from the R58
-    # doctrine regressing APIs the pristine upstream text uses), not to
-    # the resolution's capability.
-    _unbuildable = getattr(orch, "_f1_unbuildable_sides", {}).get(path, ())
-    _other = "replayed" if side == "current" else "current"
-    if _other in _unbuildable:
-        result.reason += (
-            f"; context: the {_other} side itself does not build in "
-            f"this tree (f1 side verify) — the union-keeping "
-            f"resolution was unbuildable, the sibling-era shape; the "
-            f"flag is informational, the cause is the tree")
-    try:
-        orch.journal.emit(
-            "takeover_union_bar",
-            {"path": path, "side": side, "share": round(share, 4),
-             "bar": 0.5,
-             **({"opposite_side_unbuildable": True}
-                if _other in _unbuildable else {})},
-            step_index=getattr(orch, "step", 0), path=path)
-    except Exception:  # noqa: BLE001 — never break the landing
-        pass
 
 
 # RF-811 (TRIAL-R102-b): the evidence flip and its blame helper are
@@ -14772,13 +14695,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 # but never landed — every F1 tier-1 takeover
                                 # in the sprint-24 cycle-A/B specimens was
                                 # silently discarded this way.)
-                                # R68-IC2: honesty on the
-                                # landing — a low-union takeover flags
-                                # the step (the write itself stands).
-                                _takeover_union_bar_flag(
-                                    self, path, _f1_side,
-                                    units[0].original_worktree_text or "",
-                                    buffer, result)
                                 self._write_and_stage(
                                     path, buffer, result, accepted=accepted)
                                 continue
@@ -14817,24 +14733,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                                         _str_res)
                                     accepted_by_path[path] = accepted
                                     # Same contract as the F1 takeover:
-                                    # write + stage, next file — INCLUDING
-                                    # the union bar (TRIAL-R94-d): php-0199
-                                    # shipped this landing's replayed
-                                    # whole-side stage swap at union 0.5
-                                    # with an EMPTY reason while 0154's
-                                    # identical shape on the f1 path
-                                    # (0.43) was flagged for review — the
-                                    # bar rides every file-level
-                                    # one-sided landing. The wsr
-                                    # candidate's id carries its side
-                                    # (<path>:true_side_stage:<side>).
-                                    _takeover_union_bar_flag(
-                                        self, path,
-                                        str(getattr(
-                                            accepted[0][1],
-                                            "candidate_id", "")
-                                        ).rsplit(":", 1)[-1],
-                                        original, buffer, result)
+                                    # write + stage, next file.
                                     self._write_and_stage(
                                         path, buffer, result,
                                         accepted=accepted)
@@ -29224,24 +29123,9 @@ attach_brief_advisory(prompt, _brief, _window)
         if adj is None or (adj.get("verdict") == "superseded"
                            and adj.get("confidence", 0.0)
                            >= ADJUDICATION_CONFIDENCE_FLOOR):
-            # R72-IC1 (the union bar's THIRD landing): an ACCEPTED
-            # collapse keeps its standing law — but under the flag a
-            # union-poor one flags the step (the write stands; the
-            # honesty, not a revert). The "keep" path above escalates
-            # by its own adjudication; THIS is the silent-accept arm
-            # (superseded verdicts and unanswered adjudications).
-            if getattr(getattr(self.config, "features", None),
-                       "takeover_union_bar", False):
-                # RR58-36: call the helper BARE, F1-style — the inline
-                # pre-measure re-implemented (and silently vetoed) the
-                # helper's own gate whenever its measure faulted, and
-                # double-parsed the worktree per landing. The helper
-                # IS the gate; its own fault arm journals.
-                _sc_orig = ((units[0].original_worktree_text or "")
-                            if units else "")
-                _takeover_union_bar_flag(
-                    self, path, det["collapsed_to"], _sc_orig,
-                    buffer, result)
+            # the silent-accept arm: superseded verdicts and
+            # unanswered adjudications. The "keep" path above escalates
+            # by its own adjudication.
             return False
         dropped = ("current" if det["collapsed_to"] == "replayed" else "replayed")
         dropped_churn = (det["current_churn"] if dropped == "current"
