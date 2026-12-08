@@ -1610,6 +1610,12 @@ def test_deterministic_repair_after_budget_exhaustion(repo):
         cfg, repo=str(repo), resolution_engine=engine,
         out=lambda *_a, **_k: None,
     )
+    # The slip is the model's own (both arms leave the block at one depth),
+    # and a unit gate that can trust the brace count on this file refuses it
+    # and re-asks (tests/test_brace_depth.py). With no sides to read, the
+    # unit gate claims nothing, the answer reaches the file gate, and the
+    # whole-file repair is its cure — the path this test pins.
+    orch.verification.pristine_sides_of = lambda path: None
     result = orch.run()
     # The deterministic brace repair should have closed the brace on the final
     # attempt. The case may still escalate (the candidate is wrong beyond the

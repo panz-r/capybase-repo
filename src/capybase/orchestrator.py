@@ -1478,6 +1478,27 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         self.verification.build_state = BuildStateTracker(
             event_sink=_build_event_sink,
             single_flight=True)
+        # The file's pristine side texts for the unit-level brace-depth
+        # check (BraceDepthValidator): the whole-file brace gate's own
+        # terms for trusting a brace count. Read once per step and path —
+        # the merge index holds the stages while the file is unresolved,
+        # and a cached reading stays that step's fact for the file.
+        _pristine_sides: dict = {}
+
+        def _pristine_sides_of(path: str):
+            if _pristine_sides.get("step") != getattr(self, "step", None):
+                _pristine_sides.clear()
+                _pristine_sides["step"] = getattr(self, "step", None)
+            if path not in _pristine_sides:
+                try:
+                    _sides, _ = self._micro_stage_sides(path)
+                    _pristine_sides[path] = (
+                        [t for t in _sides.values() if t.strip()] or None)
+                except Exception:  # noqa: BLE001 — sides are advisory
+                    _pristine_sides[path] = None
+            return _pristine_sides[path]
+
+        self.verification.pristine_sides_of = _pristine_sides_of
         # Verifier-model critic: when enabled (the default —
         # opt-out), register an LLM judge that checks the resolution preserves
         # both sides' semantic intent — the failure mode the syntactic

@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 import ast
-from typing import Iterator, Protocol, runtime_checkable
+from typing import Callable, Iterator, Protocol, runtime_checkable
 
 from capybase.adapters.parsers import (
     contains_markers,
@@ -38,6 +38,8 @@ from capybase.conflict_model import (
     VerificationResult,
     VerificationWarning,
 )
+from capybase.brace_depth import agreed_arms_depth, depth_feedback, net_brace_depth
+from capybase.provenance import provenance_mechanism
 from capybase.langs import DUPLICATE_CHECK_LANGUAGES, LITERAL_MASK_LANGUAGES, has_structural_tooling, is_c_family, is_cpp
 
 
@@ -52,6 +54,11 @@ class VerificationContext:
     # include-path resolution). Empty when unknown — validators must degrade
     # gracefully (default edition, no includes), never fail, on an empty root.
     repo_root: str = ""
+    # The file's pristine side texts (the merge index's stages), read on
+    # demand by path — the terms on which a brace count can be trusted on
+    # a file (the whole-file gate's own exemption). None, or a None return,
+    # where the session has no sides to read: the validator claims nothing.
+    pristine_sides_of: "Callable[[str], list[str] | None] | None" = None
 
 
 #: A temp-file path prefix on a compiler/interpreter diagnostic line.
@@ -259,6 +266,79 @@ class NoConflictMarkersValidator:
             if leaked
             else "no conflict markers",
             features={"markers_remaining": int(leaked)},
+        )
+
+
+class BraceDepthValidator:
+    """The region's net brace depth against its arms' agreement, judged
+    where the model's answer stands (``brace_depth`` states the fact).
+
+    php-history-0095, fmt-history-0005: both arms left the block at one
+    net depth and the answer left it at another — the first had swallowed
+    the closing brace of the construct around the block, the second moved
+    one out of a string literal — and the unit validation passed both.
+    The fact was computed only by the whole-file fault attribution, after
+    the gate failed. In between the first answer's file was "balanced" by
+    the coherence repair deleting the function's own closing brace, and
+    nothing on the machine compiles that file, so a broken buffer shipped.
+    The answer is refused here with the depths as the failure, and the
+    retry that follows is the unit's own.
+
+    The MODEL'S answers only. A deterministic composition's imbalance
+    (a side rule's, a combination's) is the file's to cure: the whole-file
+    gate's coherence repair puts it right without a model call.
+
+    Judged on the whole-file brace gate's terms — a brace language, syntax
+    required — and only where that gate could attribute anything: a
+    pristine side that fails the counter leaves it unreliable on the file
+    (it is preprocessor-blind), and then nothing is claimed; a session
+    with no sides to read claims nothing either. ``features["brace_depth"]``
+    records which it was: ``agrees``, ``disagrees``, or ``unjudged`` (a
+    disagreement seen and not judged for want of trusted sides); absent
+    where nothing can be claimed."""
+
+    name = "brace_depth"
+
+    def verify(self, ctx: VerificationContext) -> VerificationCheckResult:
+        unit = ctx.unit
+        language = unit.language
+        candidate = ctx.candidate
+        if (language not in DUPLICATE_CHECK_LANGUAGES
+                or not getattr(ctx.config, "require_syntax_if_supported", False)
+                or provenance_mechanism(
+                    getattr(candidate, "provenance", "")) != "llm"):
+            return VerificationCheckResult(name=self.name, passed=True)
+        d_arms = agreed_arms_depth(unit, language)
+        if d_arms is None:
+            return VerificationCheckResult(name=self.name, passed=True)
+        region_depth = net_brace_depth(
+            getattr(candidate, "resolved_text", "") or "", language)
+        if region_depth == d_arms:
+            return VerificationCheckResult(
+                name=self.name, passed=True, features={"brace_depth": "agrees"})
+        sides = None
+        if ctx.pristine_sides_of is not None:
+            try:
+                sides = ctx.pristine_sides_of(unit.path)
+            except Exception:  # noqa: BLE001 — unreadable sides judge nothing
+                sides = None
+        if (not sides
+                or any(_brace_imbalance_line(t, language) is not None
+                       for t in sides)):
+            return VerificationCheckResult(
+                name=self.name, passed=True,
+                message=("the region's net brace depth disagrees with its "
+                         "arms; the brace count is not trusted on this file"),
+                features={"brace_depth": "unjudged"},
+            )
+        return VerificationCheckResult(
+            name=self.name,
+            passed=False,
+            severity="error",
+            message=depth_feedback(d_arms, region_depth),
+            detail={"brace_depth_region": region_depth,
+                    "brace_depth_arms": d_arms},
+            features={"brace_depth": "disagrees"},
         )
 
 
@@ -10082,6 +10162,10 @@ class VerificationEngine:
     def __init__(self, validators: list[Validator], config: ValidationConfig) -> None:
         self.validators = validators
         self.config = config
+        # The reader of a file's pristine side texts for the validators
+        # that need it (BraceDepthValidator). Attached by the orchestrator
+        # (the merge index is its to read); None leaves them silent.
+        self.pristine_sides_of: "Callable[[str], list[str] | None] | None" = None
         # Sprint-19 P3: session build economics. Attached at construction
         # (optionally re-attached by the orchestrator with a journaling
         # event sink); verify_file consults it before running full builds.
@@ -10104,6 +10188,7 @@ class VerificationEngine:
             NonEmptyResolutionValidator(),
             NoConflictMarkersValidator(),
             ExactSpliceScopeValidator(),
+            BraceDepthValidator(),
             AstPreservationValidator(),
             PreservationHeuristicValidator(),
             BothSidesRepresentedValidator(),
@@ -10155,6 +10240,7 @@ class VerificationEngine:
         ctx = VerificationContext(
             unit=unit, candidate=candidate, config=self.config,
             repo_root=getattr(self.config, "repo_root", "") or "",
+            pristine_sides_of=self.pristine_sides_of,
         )
         hard: list[VerificationFailure] = []
         warnings: list[VerificationWarning] = []
