@@ -18,11 +18,7 @@ from capybase.differ import differential_run
 from capybase.git_backend import GitBackend
 from capybase.semantic_assurance import BehaviorVersion
 from capybase.semantic_probes import ProbeSpec
-from capybase.semantic_shadow import (
-    ShadowVerdict,
-    shadow_summary,
-    shadow_verdict,
-)
+from capybase.semantic_shadow import ShadowVerdict, shadow_verdict
 
 
 def _oid(repo, *args):
@@ -140,54 +136,6 @@ def test_the_verdict_table(o17):
     with pytest.raises(ValueError, match="vocabulary"):
         shadow_verdict(subject="case-1:step-1", normal_accepted=True, counterexamples=[],
                        levels_run=(0,), stop_reason="got_tired")
-
-
-def test_the_summary(o17):
-    """The fold dedups by the row's signature (the
-    journal-copies lesson: a replayed journal must not
-    double-count a shadow) and reports the rate the policy
-    exists to learn."""
-    (cx,) = o17["witnesses"]
-    silent = shadow_verdict(
-        subject="case-1:step-1",
-        normal_accepted=True, counterexamples=[cx],
-        levels_run=(0, 1, 2),
-        stop_reason="counterexample_found")
-    caught = shadow_verdict(
-        subject="case-1:step-1",
-        normal_accepted=False, counterexamples=[cx],
-        levels_run=(0, 1, 2),
-        stop_reason="counterexample_found")
-    clean = shadow_verdict(
-        subject="case-1:step-1",
-        normal_accepted=True, counterexamples=o17["clean"],
-        levels_run=(0, 1, 2), stop_reason="all_levels_ran")
-    summary = shadow_summary([silent, silent, caught, clean])
-    assert summary == {"rows": 3, "would_accept": 1,
-                       "would_reject": 2,
-                       "silent_wrong_merge": 1,
-                       "silent_wrong_merge_rate": 1 / 3}
-    # the review's find: witness ids are CONTENT-DERIVED and
-    # collide across cases — two cases with the same witness
-    # shape are two rows (the rate must not undercount), while
-    # the same case's replayed copy still collapses
-    other_case = shadow_verdict(
-        subject="case-2:step-1", normal_accepted=True,
-        counterexamples=[cx], levels_run=(0, 1),
-        stop_reason="counterexample_found")
-    summary2 = shadow_summary([silent, other_case, silent])
-    assert summary2["rows"] == 2
-    assert summary2["silent_wrong_merge"] == 2
-    assert shadow_summary([]) == {
-        "rows": 0, "would_accept": 0, "would_reject": 0,
-        "silent_wrong_merge": 0, "silent_wrong_merge_rate": 0.0}
-    with pytest.raises(ValueError, match="ShadowVerdicts"):
-        shadow_summary([object()])
-    with pytest.raises(ValueError, match="SUBJECT"):
-        shadow_verdict(subject="", normal_accepted=True,
-                       counterexamples=[],
-                       levels_run=(0,),
-                       stop_reason="all_levels_ran")
 
 
 def test_store_roundtrip(o17):

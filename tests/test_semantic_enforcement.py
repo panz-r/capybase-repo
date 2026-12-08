@@ -17,7 +17,6 @@ from capybase.semantic_enforcement import (
     ENFORCE,
     MIN_SHADOWED,
     NOT_NOW,
-    RATE_BAR,
     SHADOW_ONLY,
     EnforcementDecision,
     consider_enforcement,
@@ -25,7 +24,7 @@ from capybase.semantic_enforcement import (
     load_enforcement_decision,
     record_enforcement_decision,
 )
-from capybase.semantic_shadow import ShadowVerdict, shadow_summary
+from capybase.semantic_shadow import ShadowVerdict
 
 
 def _row(subject: str, *, swm: bool, levels=(0, 1, 2)) \
@@ -98,21 +97,6 @@ def test_enforce_names_its_levels_and_enables_nothing():
         [_row(f"s{i}", swm=(i == 0)) for i in range(MIN_SHADOWED)],
         rate_bar=0.0)
     assert one.decision == ENFORCE
-
-
-def test_the_dedup_is_the_summarys_fold():
-    """The journal-copies lesson (S29-315x's shape): the same
-    corpus in two copies is ONE corpus — and the decision's
-    counts can never disagree with shadow_summary's rate, because
-    both consume the same fold."""
-    rows = [_row(f"s{i}", swm=(i % 10 == 0))
-            for i in range(MIN_SHADOWED)]
-    d = consider_enforcement(rows + rows)
-    assert d.shadowed == MIN_SHADOWED
-    assert d.silent_wrong_merge == 3
-    summary = shadow_summary(rows + rows)
-    assert d.swm_rate == summary["silent_wrong_merge_rate"]
-    assert d.would_reject == summary["would_reject"]
 
 
 def test_the_record_round_trip(tmp_path):

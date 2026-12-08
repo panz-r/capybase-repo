@@ -24,12 +24,6 @@ that makes them readable (normal_accepted, the disagreement
 flag, the levels that ran, the stop reason from SA16's
 vocabulary). The wiring (SA21) emits it beside the normal
 decision, fail-open, never a gate.
-
-THE SUMMARY: shadow_summary folds verdict rows into the rate,
-DEDUPED by the row's signature (the journal-copies lesson,
-P19's: one row per (counterexample set, normal decision) —
-replayed journals must not double-count a shadow the funnel
-already saw).
 """
 
 from __future__ import annotations
@@ -302,19 +296,3 @@ def dedup_verdicts(verdicts) -> list:
         seen.add(key)
         rows.append(verdict)
     return rows
-
-
-def shadow_summary(verdicts) -> dict:
-    """Fold shadow rows into the rate the policy exists to
-    learn — DEDUPED by dedup_verdicts (the journal-copies
-    lesson)."""
-    rows = dedup_verdicts(verdicts)
-    silent = sum(1 for v in rows if v.silent_wrong_merge)
-    return {
-        "rows": len(rows),
-        "would_accept": sum(1 for v in rows if v.would_accept),
-        "would_reject": sum(1 for v in rows if v.would_reject),
-        "silent_wrong_merge": silent,
-        "silent_wrong_merge_rate":
-            (silent / len(rows)) if rows else 0.0,
-    }
