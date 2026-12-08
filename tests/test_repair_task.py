@@ -20,8 +20,13 @@ from capybase.repair_task import (
     TypedTransform,
     apply_typed_transform,
     build_repair_prompt,
-    parse_transform_response,
+    parse_transform_plan,
 )
+
+
+def _parse_one(text: str, **kw) -> TypedTransform | None:
+    ops = parse_transform_plan(text, **kw)
+    return ops[0] if ops and len(ops) == 1 else None
 
 T_MANAGER = (
     "class DatabaseManager:\n"
@@ -102,19 +107,19 @@ def test_parse_transform_response_valid_and_invalid():
     good = ('```json\n{"kind": "REPLACE_SYMBOL", "file": "caller.py", '
             '"symbol": "HasDefaultDatabase", "replacement": '
             '"GetDefaultDatabase", "rationale": "the rename"}\n```')
-    tt = parse_transform_response(good)
+    tt = _parse_one(good)
     assert tt is not None and tt.kind == "REPLACE_SYMBOL"
     assert tt.symbol == "HasDefaultDatabase"
-    assert parse_transform_response(
+    assert _parse_one(
         '{"kind": "NUKE_EVERYTHING"}') is None      # outside vocabulary
-    assert parse_transform_response("not json at all") is None
-    assert parse_transform_response("") is None
-    assert parse_transform_response('{"kind": "FREEFORM"}') is not None
+    assert _parse_one("not json at all") is None
+    assert _parse_one("") is None
+    assert _parse_one('{"kind": "FREEFORM"}') is not None
 
 
 def test_replace_symbol_applies_with_guard():
     cluster, g, _, texts, _ = _duckdb()
-    tt = parse_transform_response(
+    tt = _parse_one(
         '{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
         '"HasDefaultDatabase", "replacement": "GetDefaultDatabase"}')
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -145,7 +150,7 @@ def test_replace_symbol_guard_declines_live_symbols():
                            new_diagnostics=[diag])
     cluster = extract_repair_cluster(g, "D0:caller.py:meth2",
                                      candidate_texts=texts)
-    tt = parse_transform_response(
+    tt = _parse_one(
         '{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
         '"meth", "replacement": "other"}')
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -153,7 +158,7 @@ def test_replace_symbol_guard_declines_live_symbols():
     assert "still defined" in reason
     # ...but the SCOPED form applies (explicit lines are the model's
     # assertion of exactly which occurrences are stale)
-    tt2 = parse_transform_response(
+    tt2 = _parse_one(
         '{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
         '"meth", "replacement": "other", "lines": [3]}')
     app2, r2 = apply_typed_transform(tt2, cluster, g, texts)
@@ -163,7 +168,7 @@ def test_replace_symbol_guard_declines_live_symbols():
 
 def test_update_call_and_delete_stale_call():
     cluster, g, _, texts, _ = _duckdb()
-    tt = parse_transform_response(
+    tt = _parse_one(
         '{"kind": "UPDATE_CALL", "file": "caller.py", "old_call": '
         '"m.HasDefaultDatabase()", "new_call": '
         '"m.GetDefaultDatabase()"}')
@@ -171,14 +176,14 @@ def test_update_call_and_delete_stale_call():
     assert app is not None, reason
     assert "m.GetDefaultDatabase()" in app.new_text
 
-    tt_del = parse_transform_response(
+    tt_del = _parse_one(
         '{"kind": "DELETE_STALE_CALL", "file": "caller.py", '
         '"old_call": "m.HasDefaultDatabase()", "new_call": ""}')
     app2, _ = apply_typed_transform(tt_del, cluster, g, texts)
     assert app2 is not None
     assert "HasDefaultDatabase" not in app2.new_text
 
-    tt_missing = parse_transform_response(
+    tt_missing = _parse_one(
         '{"kind": "UPDATE_CALL", "file": "caller.py", "old_call": '
         '"nope()", "new_call": "x()"}')
     app3, r3 = apply_typed_transform(tt_missing, cluster, g, texts)
@@ -203,7 +208,7 @@ def test_rr_n51_multiline_call_changed_lines():
     )
     old = "m.HasDefaultDatabase(\n        arg1,\n        arg2,\n    )"
     new = "m.GetDefaultDatabase(\n        arg1,\n        arg2,\n    )"
-    tt = parse_transform_response(_json.dumps(
+    tt = _parse_one(_json.dumps(
         {"kind": "UPDATE_CALL", "file": "caller.py",
          "old_call": old, "new_call": new}))
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -226,7 +231,7 @@ def test_rr_n51_multiline_call_every_site_declared():
         "    m.HasDefaultDatabase(\n        a,\n    )\n"
     )
     old = "m.HasDefaultDatabase(\n        a,\n    )"
-    tt = parse_transform_response(_json.dumps(
+    tt = _parse_one(_json.dumps(
         {"kind": "UPDATE_CALL", "file": "caller.py", "old_call": old,
          "new_call": "m.GetDefaultDatabase(\n        a,\n    )"}))
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -246,7 +251,7 @@ def test_rr_n51_multiline_delete_stale_call():
         "    m.HasDefaultDatabase(\n        a,\n    )\n"
     )
     old = "m.HasDefaultDatabase(\n        a,\n    )"
-    tt = parse_transform_response(_json.dumps(
+    tt = _parse_one(_json.dumps(
         {"kind": "DELETE_STALE_CALL", "file": "caller.py",
          "old_call": old, "new_call": ""}))
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -273,7 +278,7 @@ def test_rr_n73_multiline_call_plan_verifies_clean():
     )
     old = "m.HasDefaultDatabase(\n        arg1,\n    )"
     new = "m.GetDefaultDatabase(\n        arg1,\n    )"
-    tt = parse_transform_response(_json.dumps(
+    tt = _parse_one(_json.dumps(
         {"kind": "UPDATE_CALL", "file": "caller.py",
          "old_call": old, "new_call": new}))
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -288,7 +293,7 @@ def test_rr_n73_multiline_call_plan_verifies_clean():
 
 def test_outside_cluster_file_rejected():
     cluster, g, _, texts, _ = _duckdb()
-    tt = parse_transform_response(
+    tt = _parse_one(
         '{"kind": "REPLACE_SYMBOL", "file": "outsider.py", "symbol": '
         '"HasDefaultDatabase", "replacement": "GetDefaultDatabase"}')
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -299,7 +304,7 @@ def test_signature_kinds_decline_honestly():
     cluster, g, _, texts, _ = _duckdb()
     for kind in ("EXTEND_SIGNATURE", "ADD_ARGUMENT",
                  "CHANGE_MEMBER_ACCESS"):
-        tt = parse_transform_response(
+        tt = _parse_one(
             '{"kind": "%s", "file": "manager.py"}' % kind)
         app, reason = apply_typed_transform(tt, cluster, g, texts)
         assert app is None
@@ -308,12 +313,12 @@ def test_signature_kinds_decline_honestly():
 
 def test_freeform_requires_complete_file():
     cluster, g, _, texts, _ = _duckdb()
-    tt = parse_transform_response(
+    tt = _parse_one(
         '{"kind": "FREEFORM", "file": "caller.py", "code": ""}')
     app, reason = apply_typed_transform(tt, cluster, g, texts)
     assert app is None and "complete repaired file" in reason
     fixed = C_CALLER.replace("HasDefaultDatabase", "GetDefaultDatabase")
-    tt2 = parse_transform_response(
+    tt2 = _parse_one(
         json.dumps({"kind": "FREEFORM", "file": "caller.py",
                     "code": fixed}))
     app2, r2 = apply_typed_transform(tt2, cluster, g, texts)
@@ -413,7 +418,7 @@ def test_parse_survives_trailing_prose_with_braces():
     resp = ('{"kind": "REPLACE_SYMBOL", "file": "caller.py", "symbol": '
             '"old", "replacement": "new"}\n'
             'I chose this because the rename is evident {see the diff}.')
-    tt = parse_transform_response(resp)
+    tt = _parse_one(resp)
     assert tt is not None and tt.replacement == "new"
 
 
@@ -473,7 +478,7 @@ def test_replace_region_exact_span_applies():
     caller = "from manager import DatabaseManager\nprint(m.old_call(1))\n"
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
         "occurrence": 1, "rationale": "the renamed API"}))
@@ -490,7 +495,7 @@ def test_replace_region_occurrence_indexing():
     caller = "use()\nuse()\n"
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "use()", "new_text": "use_v2()",
         "occurrence": 2}))
@@ -503,7 +508,7 @@ def test_replace_region_occurrence_beyond_count_declines():
     caller = "use()\n"
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "use()", "new_text": "v2()", "occurrence": 3}))
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -514,7 +519,7 @@ def test_replace_region_missing_preimage_declines():
     caller = "use()\n"
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "NOT PRESENT", "new_text": "v2()"}))
     app, reason = apply_typed_transform(tt, cluster, g, texts)
@@ -540,16 +545,16 @@ def _rr_cluster_with_texts(texts):
 def test_replace_region_malformed_occurrence_declines():
     """A garbage occurrence value must decline the whole response —
     it can never silently become 0 (replace-ALL)."""
-    assert parse_transform_response(
+    assert _parse_one(
         '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
         '"new_text": "b", "occurrence": "two"}') is None
-    assert parse_transform_response(
+    assert _parse_one(
         '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
         '"new_text": "b", "occurrence": true}') is None
-    assert parse_transform_response(
+    assert _parse_one(
         '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
         '"new_text": "b", "occurrence": -2}') is None
-    assert parse_transform_response(
+    assert _parse_one(
         '{"kind": "REPLACE_REGION", "file": "f", "old_text": "a", '
         '"new_text": "b", "occurrence": 2}') is not None
 
@@ -578,7 +583,7 @@ def test_rr_n70_replace_all_declares_exact_union():
     )
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
         "occurrence": 0}))
@@ -609,7 +614,7 @@ def test_rr_n70_replace_all_budget_no_longer_rejects():
                            new_diagnostics=[diag])
     cluster = extract_repair_cluster(g, "D0:caller.py:x",
                                      candidate_texts=texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
         "occurrence": 0}))
@@ -634,7 +639,7 @@ def test_rr_n70_replace_all_multiline_sites_union():
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
     old = "m.old_call(\n        a,\n    )"
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": old,
         "new_text": "m.new_call(\n        a,\n    )",
@@ -651,7 +656,7 @@ def test_rr_n70_indexed_occurrence_declaration_unchanged():
     caller = "use(m.old_call(1))\nuse(m.old_call(1))\n"
     texts = {"manager.py": "x = 1\n", "caller.py": caller}
     cluster, g = _rr_cluster_with_texts(texts)
-    tt = parse_transform_response(json.dumps({
+    tt = _parse_one(json.dumps({
         "kind": "REPLACE_REGION", "file": "caller.py",
         "old_text": "m.old_call(1)", "new_text": "m.new_call(1)",
         "occurrence": 2}))
@@ -899,15 +904,14 @@ def test_rr16_58_occurrence_indexing_is_non_overlapping():
     block. The walk now advances by len(old_text), harmonized with
     count() and replace-all."""
     import json
-    from capybase.repair_task import apply_typed_transform, \
-        parse_transform_response
+    from capybase.repair_task import apply_typed_transform
 
     cluster, g, _, texts, _ = _duckdb()
 
     def run(old, new, occ, text):
         t = dict(texts)
         t["caller.py"] = text
-        tt = parse_transform_response(json.dumps({
+        tt = _parse_one(json.dumps({
             "kind": "REPLACE_REGION", "file": "caller.py",
             "old_text": old, "new_text": new, "occurrence": occ}))
         app, reason = apply_typed_transform(tt, cluster, g, t)

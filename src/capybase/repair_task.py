@@ -451,23 +451,6 @@ def _first_json_object(text: str):
     return None
 
 
-def parse_transform_response(text: str, *,
-                             allowed_kinds: tuple[str, ...] | None = None
-                             ) -> TypedTransform | None:
-    """Parse the SINGLE-object response — robust to fenced blocks AND
-    trailing prose containing braces; None on anything malformed or a
-    kind outside the vocabulary — garbage never becomes an edit. P68:
-    ``allowed_kinds`` narrows the accepted vocabulary (a rung-3
-    response carrying FREEFORM declines — the routing's discipline is
-    enforced at parse, not just in the prompt). P69: the operations[]
-    form belongs to :func:`parse_transform_plan`; this function keeps
-    its single-object contract."""
-    if not text:
-        return None
-    kinds = allowed_kinds if allowed_kinds is not None else TYPED_KINDS
-    return _parse_transform_object(_first_json_object(text), kinds)
-
-
 def parse_transform_plan(text: str, *,
                          allowed_kinds: tuple[str, ...] | None = None,
                          max_ops: int = MODEL_MAX_OPERATIONS) \

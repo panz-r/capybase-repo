@@ -17,7 +17,7 @@ from capybase.repair_graph import (
     build_repair_graph,
     extract_repair_cluster,
 )
-from capybase.repair_task import parse_transform_response
+from capybase.repair_task import parse_transform_plan
 
 T_LIB = "def connect(host):\n    return host\n"
 C_LIB = "def connect(host, port):\n    return host\n"
@@ -270,8 +270,8 @@ def test_parse_enforces_the_rung_vocabulary():
     the default vocabulary."""
     freeform = json.dumps({"kind": "FREEFORM", "file": "f.py",
                            "code": "x\n", "rationale": "r"})
-    assert parse_transform_response(freeform) is not None
-    assert parse_transform_response(
+    assert parse_transform_plan(freeform) is not None
+    assert parse_transform_plan(
         freeform, allowed_kinds=("REPLACE_SYMBOL", "UPDATE_CALL")) is None
 
 
@@ -288,7 +288,7 @@ def test_typed_vocabulary_membership_not_order():
     # the parse enforcement agrees with the same construction
     freeform = json.dumps({"kind": "FREEFORM", "file": "f.py",
                            "code": "x\n", "rationale": "r"})
-    assert parse_transform_response(
+    assert parse_transform_plan(
         freeform, allowed_kinds=typed_only) is None
     # the rung notes reference the budget constant, not a literal
     import capybase.repair_task as rt
@@ -439,15 +439,12 @@ def test_scanner_skips_non_transform_dicts():
     """The pre-P69 contract restored (the S29-289 review's regression
     probe): a decodable but non-transform dict BEFORE the real
     response is SKIPPED — first VALID object wins, not first object."""
-    from capybase.repair_task import parse_transform_plan, \
-        parse_transform_response
+    from capybase.repair_task import parse_transform_plan
     text = ('{"note": "thinking"} '
             '{"kind": "UPDATE_CALL", "file": "f.py", '
             '"old_call": "a()", "new_call": "b()"}')
-    tt = parse_transform_response(text)
-    assert tt is not None and tt.kind == "UPDATE_CALL"
     ops = parse_transform_plan(text)
-    assert ops is not None and len(ops) == 1
+    assert ops is not None and len(ops) == 1 and ops[0].kind == "UPDATE_CALL"
 
 
 def test_same_file_multi_op_plan_declines_and_escalates(tmp_path):

@@ -141,7 +141,6 @@ def _unloaded_names() -> set[str]:
 UNLOADED_NAMES = {
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
-    "capybase.repair_task.parse_transform_response",
 }
 
 
