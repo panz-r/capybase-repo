@@ -166,7 +166,6 @@ UNLOADED_NAMES = {
     "capybase.semantic_enforcement.load_enforcement_decision",
     "capybase.semantic_shadow.shadow_summary",
     "capybase.series_lineage.verify_series_lineage",
-    "capybase.series_plan.SeriesProjection",
     "capybase.signature_repair.find_declaration_line",
     "capybase.structural_resolver._find_subsequence",  # no test, no caller
     "capybase.structural_resolver._token_change_ops",

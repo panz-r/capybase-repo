@@ -378,43 +378,6 @@ def build_series_plan(repo, base: str, head: str) -> SeriesPlan:
     return plan
 
 
-@dataclass
-class SeriesProjection:
-    """The target-relative half (M13-2 fills the lineage): mappings
-    and correspondence evidence tied to CURRENT tree OIDs —
-    recomputed or freshness-checked as the rebase advances. A stale
-    projection never carries mapping authority (the registration's
-    law: future patch-map regions are PROJECTIONS, never
-    precomputed truth)."""
-
-    plan_shas: list[str] = field(default_factory=list)
-    tree_oid: str = ""            # the freshness anchor
-    regions: dict = field(default_factory=dict)  # projections only
-
-    def fresh(self, tree_oid: str) -> bool:
-        """The projection is fresh iff the tree anchor is unchanged
-        (any earlier candidate choice invalidates it)."""
-        return bool(tree_oid) and tree_oid == self.tree_oid
-
-
-# ---------------------------------------------------------------------------
-# M13-2 (S30-53): PERSISTENT CROSS-COMMIT LINEAGE — SEED ONLY. The
-# authority chain: HISTORICAL LINEAGE -> MAPPING CANDIDATE ->
-# CURRENT-TREE CORRESPONDENCE PROOF (tied to the current tree OID and
-# region/entity fingerprints) -> TRANSPORT ELIGIBILITY — with
-# APPLY/SATISFIED as the SECOND guard: a stale mapping could point at
-# a coincidentally matching preimage, so the eligibility gate alone
-# can NEVER make stale lineage safe. A stale entry never itself
-# increases mapping authority; tree changes invalidate -> recompute.
-# Nothing consumes this yet (the seed).
-# ---------------------------------------------------------------------------
-
-#: the authority states (the chain's honest vocabulary)
-AUTHORITATIVE = "AUTHORITATIVE"      # lineage + fresh proof + eligible
-CANDIDATE_ONLY = "CANDIDATE_ONLY"    # lineage recorded, unproven
-STALE = "STALE"                      # the tree moved — recompute
-
-
 # ---------------------------------------------------------------------------
 # M13-3 (S30-54): THE DOWNSTREAM DEPENDENCY MAP — static, per replay
 # position, useful WITHOUT lookahead: which obligations the series has

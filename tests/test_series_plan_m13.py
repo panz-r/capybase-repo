@@ -16,7 +16,6 @@ from capybase.series_plan import (
     DEPENDENT,
     NO_KNOWN_DEPENDENCY,
     UNKNOWN,
-    SeriesProjection,
     build_series_plan,
 )
 
@@ -108,13 +107,6 @@ def test_the_unknown_shapes_never_flatten(tmp_path):
     plan = build_series_plan(repo, "no-such-base", "HEAD")
     assert plan.replay_order_status == UNKNOWN
     assert plan.commits == []
-
-
-def test_the_projection_freshness_contract():
-    p = SeriesProjection(plan_shas=["a", "b"], tree_oid="oid1")
-    assert p.fresh("oid1") is True
-    assert p.fresh("oid2") is False    # the tree moved — stale
-    assert SeriesProjection().fresh("oid1") is False  # never anchored
 
 
 def _rename_stack(tmp):
