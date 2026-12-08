@@ -9,11 +9,7 @@ line-append codec — the manifest-array shape — as the first port.
 from __future__ import annotations
 
 from capybase.deterministic_model import OutcomeKind, PrimitiveStatus
-from capybase.keyed_collection import (
-    ShadowDivergence,
-    merge_keyed_collection,
-    shadow_compare,
-)
+from capybase.keyed_collection import merge_keyed_collection
 
 
 class LineAppendCodec:
@@ -121,23 +117,6 @@ def test_engine_never_raises():
         codec, None, [Obligation("x")])  # None text — internal error path
     assert result.outcome is OutcomeKind.INTERNAL_ERROR
     assert result.candidate is None or result.candidate == ""
-
-
-def test_shadow_compare_records_divergences():
-    from capybase.import_union import ImportUnionResult
-
-    class FakeOld:
-        status = "applied"
-        text = "old text"
-
-    new = type("R", (), {
-        "status": PrimitiveStatus.NOT_APPLICABLE,
-        "candidate": None,
-    })()
-    divs = shadow_compare("test", FakeOld(), new)
-    assert len(divs) == 1
-    assert divs[0].old_status == "applied"
-    assert divs[0].new_status == "not_applicable"
 
 
 # ---------------------------------------------------------------------------
@@ -252,10 +231,10 @@ def test_rr27_01_string_statuses_ride_the_wire_and_interior_stays_frozen():
     from capybase.deterministic_model import (
         OutcomeKind, PrimitiveResult, PrimitiveStatus,
     )
-    from capybase.keyed_collection import shadow_compare, to_wire_result
+    from capybase.keyed_collection import to_wire_result
 
-    # Leg B: string statuses ride the wire doors (pre-fix: KeyError /
-    # AttributeError), unknown values pass through verbatim
+    # Leg B: string statuses ride the wire doors (pre-fix: KeyError),
+    # unknown values pass through verbatim
     res = PrimitiveResult("applied", OutcomeKind.PROPOSED,
                           candidate="foo")
     assert to_wire_result(res, "foo", mechanism_id="t").status \
@@ -267,10 +246,6 @@ def test_rr27_01_string_statuses_ride_the_wire_and_interior_stays_frozen():
     # None candidate+resolved_text renders "" (pre-fix: text=None)
     res_none = PrimitiveResult("blocked", OutcomeKind.DECLINED)
     assert to_wire_result(res_none, None, mechanism_id="t").text == ""
-    # shadow_compare tolerates the string status (pre-fix: no .value)
-    assert shadow_compare("t", None, res) == [
-        shadow_compare.__globals__["ShadowDivergence"](
-            "t", "(status)", "?", "applied")]
     # controls: the enum path is byte-identical
     res_enum = PrimitiveResult(PrimitiveStatus.APPLIED,
                                OutcomeKind.PROPOSED, candidate="bar")

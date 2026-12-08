@@ -17,12 +17,11 @@ CAS, bounds, no overlap) via :mod:`capybase.deterministic_model` and
 produces the uniform certificate.
 
 The ports SWITCHED (RR51-09): all five primitives ride the engine
-directly; shadow_compare remains the divergence archaeology.
+directly.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from capybase.deterministic_model import (
@@ -104,17 +103,6 @@ def _running_to_original(
             # boundary pin documents where codec anchors land.
             break
     return pos - cum
-
-
-@dataclass
-class ShadowDivergence:
-    """One old-vs-new divergence found during shadow execution."""
-    mechanism: str
-    item: str
-    old_status: str
-    new_status: str
-    old_text_head: str = ""
-    new_text_head: str = ""
 
 
 def to_wire_result(
@@ -299,44 +287,3 @@ def merge_keyed_collection(
             PrimitiveStatus.BLOCKED, OutcomeKind.INTERNAL_ERROR,
             candidate=resolved_text,
             certificate={**base_cert, "reason": f"internal error: {exc}"})
-
-
-def shadow_compare(
-    mechanism: str,
-    old_result,  # ImportUnionResult from the existing primitive
-    new_result: PrimitiveResult,
-) -> list[ShadowDivergence]:
-    """Compare old and new during shadow execution.
-
-    Divergences are recorded, not acted on — the switch decision comes
-    after the divergence set is understood (the proposal's rule).
-    """
-    divergences: list[ShadowDivergence] = []
-    # RR35-22 (RF-718): both statuses cross ONE normalizer before any
-    # comparison — the legacy wire status is the UPPERCASE constant
-    # ("APPLIED", import_union.py) while the engine enum's .value is
-    # lowercase ("applied", deterministic_model); compared verbatim,
-    # every AGREEING case recorded a spurious (status) divergence and
-    # the text leg below (both == "applied") was unreachable with
-    # real wire inputs — the shadow gate recorded constant noise and
-    # was blind to the one divergence class (both applied, different
-    # texts — a wrong splice) it exists to catch. RR27-01 fixed the
-    # AttributeError leg only; .lower() on each side is the minimal
-    # same-normalizer form (case is not a semantic axis).
-    old_status = str(getattr(old_result, "status", "?")).lower()
-    # RR27-01: a string-status new_result (deserialized/hand-built)
-    # has no .value — normalize instead of AttributeError
-    raw_new = new_result.status
-    new_status = (raw_new.value if hasattr(raw_new, "value")
-                  else str(raw_new))
-    new_status = str(new_status).lower()
-    if old_status != new_status:
-        divergences.append(ShadowDivergence(
-            mechanism, "(status)", old_status, new_status))
-    old_text = str(getattr(old_result, "text", "") or "")
-    new_text = str(new_result.candidate or "")
-    if old_status == "applied" and new_status == "applied" and old_text != new_text:
-        divergences.append(ShadowDivergence(
-            mechanism, "(text)", old_status, new_status,
-            old_text_head=old_text[:80], new_text_head=new_text[:80]))
-    return divergences

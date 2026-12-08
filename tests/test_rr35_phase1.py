@@ -152,35 +152,6 @@ def test_rr35_18_support_counts_records_not_sites():
     assert rules[0].consistency == 1.0
 
 
-# ---------------------------------------------------------------- 22
-
-def test_rr35_22_shadow_compare_normalizes_the_wire_status():
-    """RR35-22 (fails pre-fix): the legacy wire status ("APPLIED")
-    compared verbatim against the engine value ("applied") — every
-    agreeing case recorded a spurious divergence and the text leg
-    (the wrong-splice class the shadow exists to record) was
-    unreachable with real wire inputs."""
-    from enum import Enum
-    from types import SimpleNamespace as NS
-    from capybase.keyed_collection import shadow_compare
-
-    class _St(Enum):
-        APPLIED = "applied"
-
-    d = shadow_compare(
-        "import", NS(status="APPLIED", text="a\nb\n"),
-        NS(status=_St.APPLIED, candidate="a\nb\n"))
-    assert d == []                         # agreeing — no noise
-    d2 = shadow_compare(
-        "import", NS(status="APPLIED", text="a\nX\n"),
-        NS(status=_St.APPLIED, candidate="a\nb\n"))
-    assert [x.item for x in d2] == ["(text)"]   # the live leg
-    d3 = shadow_compare(
-        "import", NS(status="NOT_APPLICABLE", text=""),
-        NS(status=_St.APPLIED, candidate="x\n"))
-    assert [x.item for x in d3] == ["(status)"]
-
-
 # ---------------------------------------------------------------- 38
 
 def test_rr35_38_atomic_write_json_cleans_and_refuses_nan(tmp_path):

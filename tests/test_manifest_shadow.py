@@ -16,7 +16,7 @@ import pytest
 
 from capybase.change_accounting import classify_channel
 from capybase.import_union import STATUS_APPLIED
-from capybase.keyed_collection import merge_keyed_collection, shadow_compare
+from capybase.keyed_collection import merge_keyed_collection
 from capybase.manifest_union import (
     _manifest_codec, propose_manifest_union)
 
@@ -55,13 +55,11 @@ def test_shadow_manifest_agrees(name, resolved, missing, other):
         _manifest_codec(), resolved, missing, other_side_text=other,
         mechanism_id="toml.manifest_engine/v0")
 
-    divergences = shadow_compare("manifest_union", old, new)
     # Status agreement is the minimum bar for the port.
     old_status = str(old.status).lower()
     new_status = new.status.value
     assert old_status == new_status, (
-        f"{name}: old={old_status} new={new_status} "
-        f"divergences={[(d.item, d.old_status, d.new_status) for d in divergences]}")
+        f"{name}: old={old_status} new={new_status}")
     # Text agreement when both applied.
     if old_status == STATUS_APPLIED:
         assert old.text == new.candidate, (

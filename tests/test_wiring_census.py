@@ -148,7 +148,6 @@ UNLOADED_NAMES = {
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
     "capybase.investigation.symbol_from_lines",
-    "capybase.keyed_collection.shadow_compare",
     # a shadow candidate whose registration, register_shadow below, is
     # itself unloaded
     "capybase.policies.PlannerStrictPolicy",
