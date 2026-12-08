@@ -12,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from capybase.runlock import write_lock
+from capybase.runlock import _acquire_lock_file
 
 
 def test_live_lock_refusal_is_clean(tmp_path: Path, monkeypatch,
@@ -24,7 +24,7 @@ def test_live_lock_refusal_is_clean(tmp_path: Path, monkeypatch,
     # forge a lock naming THIS live process with THIS repo:
     # live_lock() must classify it as live.
     from capybase.runlock import live_lock
-    write_lock(repo)
+    assert _acquire_lock_file(repo) is True
     record = live_lock(repo)
     assert record is not None, "fixture lock must classify as live"
     assert record["pid"] == os.getpid()
@@ -87,7 +87,7 @@ def test_rr16_53_reentrancy_and_atomic_write(tmp_path: Path):
     # the write is atomic: no .tmp sibling survives a clean write,
     # and the lock content is complete JSON
     import json
-    from capybase.runlock import lock_path, write_lock
+    from capybase.runlock import lock_path
     with run_lock_guard(tmp_path):
         pass
     tmp_siblings = list(
@@ -142,11 +142,11 @@ def test_rr20_11_acquisition_is_atomic_under_the_race(tmp_path):
     __enter__ raises the standard refusal. The blueprint's re-check
     was rejected — a check-then-write is still a check-then-write."""
     from capybase.runlock import _acquire_lock_file, live_lock, \
-        run_lock_guard, write_lock
+        run_lock_guard
 
     repo = tmp_path / "race"
     repo.mkdir()
-    write_lock(repo)                 # the OTHER process's live lock
+    assert _acquire_lock_file(repo) is True  # the OTHER process's live lock
     assert live_lock(repo) is not None
 
     real_live = live_lock

@@ -67,33 +67,6 @@ def _pid_alive(pid: int) -> bool:
         return True  # exists, owned by someone else
 
 
-def write_lock(repo: str | Path) -> None:
-    """Record this process as the live run for ``repo`` (best-effort).
-
-    Overwrites a stale lock — a dead run's lock must not block the next.
-    """
-    p = lock_path(repo)
-    try:
-        p.parent.mkdir(parents=True, exist_ok=True)
-        # RR16-53: write-then-rename — a direct write_text truncates
-        # and fills non-atomically, and a concurrent live_lock reader
-        # catching the partial JSON (JSONDecodeError -> None) would
-        # see NO live run and both processes would enter the same
-        # worktree. The rename is atomic; a leftover tmp on a crash
-        # is inert (live_lock reads only the real path).
-        data = json.dumps({
-            "pid": os.getpid(),
-            "start_time": _start_time(os.getpid()),
-            "created_at": time.time(),
-            "repo": str(Path(repo).resolve()),
-        })
-        tmp = p.with_suffix(f".tmp.{os.getpid()}")
-        tmp.write_text(data, encoding="utf-8")
-        tmp.replace(p)
-    except OSError:
-        pass  # locking is advisory; a run without a lock is still correct
-
-
 def clear_lock(repo: str | Path) -> None:
     """Remove the lock on normal teardown (best-effort)."""
     try:
@@ -302,5 +275,5 @@ class run_lock_guard:
         clear_lock(self.repo)
 
 
-__all__ = ["write_lock", "clear_lock", "live_lock", "run_lock_guard",
+__all__ = ["clear_lock", "live_lock", "run_lock_guard",
            "lock_path"]
