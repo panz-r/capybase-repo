@@ -1,21 +1,8 @@
-"""M15-4: hypothesis-DISCRIMINATING evidence acquisition.
-
-The investigation state retains COMPETING hypotheses and their
-UNRESOLVED DIFFERENCES (``HypothesisGraph.unresolved_differences``);
-this module acquires the observation that could CHANGE THE REPAIR
-STRATEGY — not merely "relevant" context.
+"""M15-4: deterministic repo-scan probes for investigation.
 
 A discriminating observation is DETERMINISTIC (a repo scan — never a
-judgment), BOUNDED (a fixed vocabulary of four probes), and TARGETED
-(it is only run when it bears on an unresolved difference). The
-decision endpoint may CHOOSE which observation to acquire next; the
-probe itself is Capybase code and repo-origin evidence.
-
-THE ABSENCE LAW: an observation that finds nothing corroborates
-NOTHING and refutes NOTHING — absence of examples is never proof of
-falsity. Only POSITIVE evidence upgrades a claim
-(INSUFFICIENT_EVIDENCE -> SUPPORTED, with the observation named as the
-evidence source); nothing here ever downgrades or refutes on absence.
+judgment) and BOUNDED (a fixed vocabulary of four probes). The probe
+itself is Capybase code and repo-origin evidence.
 """
 
 from __future__ import annotations
@@ -24,16 +11,6 @@ import re
 
 from dataclasses import dataclass, field
 
-from capybase.hypothesis import (
-    DETERMINISTIC,
-    VERDICT_CONTRADICTED,
-    VERDICT_INSUFFICIENT_EVIDENCE,
-    VERDICT_SUPPORTED,
-    ClaimVerdict,
-    EvolutionHypothesis,
-    HypothesisGraph,
-    claim_from_strings,
-)
 from capybase.search_expansion import SearchExpander
 
 #: The bounded observation vocabulary. Each probe is a deterministic
@@ -55,21 +32,6 @@ OBSERVATIONS = (
     OBS_COUNT_OLD_SITES_REMAINING,
     OBS_CHECK_SIGNATURE_ARITY,
 )
-
-#: Which difference kinds each observation bears on (the targeting
-#: rule: an observation runs only when it can change a live difference).
-BEARS_ON = {
-    # RR24-77: positive migration evidence discriminates
-    # deleted_vs_migrated too — routing that difference ONLY to the
-    # count observation (which corroborate cannot act on) left the
-    # pair permanently undiscriminable.
-    OBS_FIND_MIGRATED_CALLERS: ("competing_objects",
-                                "deleted_vs_migrated"),
-    OBS_FIND_TARGET_ERA_DECLARATION: ("competing_objects",
-                                      "deleted_vs_migrated"),
-    OBS_COUNT_OLD_SITES_REMAINING: ("deleted_vs_migrated",),
-    OBS_CHECK_SIGNATURE_ARITY: ("competing_objects",),
-}
 
 
 @dataclass
@@ -282,125 +244,3 @@ def _param_count(text: str, anchor: int = 0) -> int | None:
                     commas = max(0, commas - 1)
                 return 1 + commas
     return None
-
-
-def observations_bearing_on(diffs: list[dict]) -> list[str]:
-    """The bounded observations that bear on ANY live difference
-    (deterministic targeting — irrelevant probes never run)."""
-    kinds = {d["kind"] for d in diffs}
-    return [obs for obs in OBSERVATIONS
-            if any(k in BEARS_ON[obs] for k in kinds)]
-
-
-def corroborate(outcome: ObservationOutcome,
-                graph: HypothesisGraph) -> list[str]:
-    """Apply POSITIVE observation evidence to the graph.
-
-    FIND_MIGRATED_CALLERS with callers found upgrades every live
-    INSUFFICIENT_EVIDENCE claim whose object symbol matches the
-    observed evolved symbol to SUPPORTED (source names the probe;
-    evidence dict carries the callers verbatim). FIND_TARGET_ERA_
-    DECLARATION with a header declaration does the same. Nothing is
-    ever downgraded; absence corroborates nothing (THE ABSENCE LAW).
-    Returns the human-readable corroboration notes.
-    """
-    notes: list[str] = []
-    if not outcome.found_any:
-        notes.append(f"{outcome.observation}: nothing found — no effect "
-                     "(absence is never proof of falsity)")
-        return notes
-    positive = outcome.observation in (
-        OBS_FIND_MIGRATED_CALLERS, OBS_FIND_TARGET_ERA_DECLARATION)
-    if not positive:
-        notes.append(f"{outcome.observation}: {len(outcome.found)} site(s) "
-                     "recorded as evidence (no claim upgrades)")
-        return notes
-    upgraded = 0
-    contradicted = 0
-    # RR24-77: the migration's OLD name — a supported migration
-    # claim's SUBJECT. A DELETED claim carries the old name as its
-    # obj, so the outcome.symbol (the NEW name) filter below could
-    # never reach it; the second pass contradicts deletion on the
-    # supported subject instead.
-    supported_subjects: set[tuple[str, str]] = set()
-    for h in graph.hypotheses:
-        for cv in h.claims:
-            if cv.verdict not in (VERDICT_INSUFFICIENT_EVIDENCE,
-                                  VERDICT_SUPPORTED):
-                continue  # already decided (a refuted claim stays refuted)
-            if cv.claim.obj.symbol != outcome.symbol:
-                continue
-            cv.evidence[outcome.observation] = list(outcome.found)
-            if cv.claim.predicate == "DELETED":
-                # Positive existence evidence CONTRADICTS deletion (this
-                # is positive counter-evidence, not absence) — callers or
-                # a declaration of the symbol mean it was not deleted.
-                cv.verdict = VERDICT_CONTRADICTED
-                cv.source = f"{DETERMINISTIC}:{outcome.observation}"
-                contradicted += 1
-            elif cv.verdict == VERDICT_INSUFFICIENT_EVIDENCE:
-                # Migration-direction claims upgrade on positive match.
-                cv.verdict = VERDICT_SUPPORTED
-                cv.source = f"{DETERMINISTIC}:{outcome.observation}"
-                upgraded += 1
-                supported_subjects.add(
-                    (cv.claim.subject.repo_path,
-                     cv.claim.subject.symbol))
-    for h in graph.hypotheses:
-        for cv in h.claims:
-            if cv.claim.predicate != "DELETED":
-                continue
-            if cv.verdict in (VERDICT_CONTRADICTED,):
-                continue
-            if (cv.claim.subject.repo_path,
-                    cv.claim.subject.symbol) in supported_subjects:
-                # the symbol MIGRATED (positive evidence at the new
-                # name) — the deletion claim is contradicted by the
-                # same evidence that supported the migration.
-                cv.evidence[outcome.observation] = list(outcome.found)
-                cv.verdict = VERDICT_CONTRADICTED
-                cv.source = f"{DETERMINISTIC}:{outcome.observation}"
-                contradicted += 1
-    notes.append(
-        f"{outcome.observation}: upgraded {upgraded}, contradicted "
-        f"{contradicted} claim(s) on {outcome.symbol!r} with positive "
-        "repo evidence")
-    return notes
-
-
-def acquire_discriminating(observer: Observer, graph: HypothesisGraph,
-                           *, symbol: str, evolved_symbol: str = "",
-                           evolved_path: str = "",
-                           client=None) -> tuple[ObservationOutcome,
-                                                 list[str]]:
-    """Acquire ONE discriminating observation for the graph's live
-    differences. Decision-guided choice among the bearing observations
-    when a ready client is supplied; deterministic first-bearing
-    otherwise (fail-open — the B-arm acquires the same evidence, just
-    without the choice). Returns (outcome, notes).
-    """
-    diffs = graph.unresolved_differences()
-    bearing = observations_bearing_on(diffs)
-    if not bearing:
-        return (ObservationOutcome(observation="", symbol=symbol),
-                ["no live differences — no discriminating observation "
-                 "bears on this graph"])
-    chosen = bearing[0]
-    if client is not None and client.ready:
-        from capybase.decisions import DecisionQuestion
-        q = DecisionQuestion(
-            text=("Which observation would best discriminate the "
-                  "competing hypotheses?"),
-            options=list(bearing), context=[
-                f"unresolved differences: {d}" for d in diffs[:6]],
-            allow_none=False, kind="choice",
-        )
-        from capybase.decisions import ask_question
-        out = ask_question(client, q)
-        if out.ok and out.answer is not None and out.answer.choice in bearing:
-            chosen = out.answer.choice
-    outcome = observer.observe(
-        chosen, symbol=symbol, evolved_symbol=evolved_symbol,
-        evolved_path=evolved_path)
-    notes = corroborate(outcome, graph)
-    return outcome, notes

@@ -14,43 +14,18 @@ import pytest
 from capybase.config import SystemOneConfig
 from capybase.decisions import SystemOneClient
 from capybase.hypothesis import (
-    DETERMINISTIC,
     STATUS_CONFIRMED,
     VERDICT_INSUFFICIENT_EVIDENCE,
-    VERDICT_SUPPORTED,
     ClaimVerdict,
     HypothesisGraph,
     claim_from_strings,
 )
-from capybase.investigation import (
-    Correspondence,
-    InvestigationLoop,
-)
+from capybase.investigation import InvestigationLoop
 from capybase.observation import (
-    OBS_FIND_MIGRATED_CALLERS,
     OBSERVATIONS,
     Observer,
-    observations_bearing_on,
-    corroborate,
 )
 from capybase.search_expansion import SearchExpander
-
-
-@pytest.fixture()
-def two_strategy_repo(tmp_path):
-    """The M15-4 acceptance repo: did `bar` migrate DIRECTLY to Baz, or
-    through a Wrapper? Real callers already use the Baz form."""
-    files = {
-        "src/old/a.cpp": "void Foo::bar(int x) {\n  old(x);\n}\n",
-        "src/new/baz.cpp": "void Baz::bar(int x) {\n  evolved(x);\n}\n",
-        "src/new/wrap.cpp": "void Wrapper::bar(int x) {\n  bar(x);\n}\n",
-        "src/migrated.cpp": "void go(int x) {\n  Baz::bar(x);\n}\n",
-    }
-    for rel, text in files.items():
-        p = tmp_path / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
-    return tmp_path
 
 
 def _cv(obj_symbol: str, obj_path: str) -> ClaimVerdict:
@@ -87,16 +62,6 @@ def test_unresolved_differences_name_the_competing_objects():
         "src/new/wrap.cpp:Wrapper::bar": "src/new/wrap.cpp"}
 
 
-def test_observations_target_only_live_differences():
-    # competing_objects differences bear on 3 of the 4 probes
-    bearing = observations_bearing_on(
-        _competing_graph().unresolved_differences())
-    assert OBS_FIND_MIGRATED_CALLERS in bearing
-    assert len(bearing) == 3
-    # a resolved graph (no differences) runs NOTHING
-    assert observations_bearing_on([]) == []
-
-
 def test_observation_vocabulary_is_bounded():
     assert len(OBSERVATIONS) == 4
     with pytest.raises(ValueError, match="bounded vocabulary"):
@@ -104,97 +69,10 @@ def test_observation_vocabulary_is_bounded():
                                               symbol="x")
 
 
-# --- THE ABSENCE LAW ---------------------------------------------------------
-
-def test_positive_evidence_upgrades_only_the_matching_hypothesis(
-        two_strategy_repo):
-    """THE M15-4 acceptance shape: callers of the Baz form exist — the
-    direct-migration hypothesis upgrades, the wrapper hypothesis is NOT
-    refuted by the absence of Wrapper callers (absence != falsity), and
-    the eventual brief (graph.best) CHANGES."""
-    graph = _competing_graph()
-    before_statuses = {h.label: h.status for h in graph.hypotheses}
-    assert before_statuses["competing:Foo::bar:src/new/baz.cpp:Baz::bar"] == "UNRESOLVED"
-    observer = Observer(SearchExpander(two_strategy_repo))
-    outcome = observer.observe(
-        OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
-        evolved_symbol="Baz::bar", evolved_path="src/new/baz.cpp")
-    assert outcome.found_any
-    assert outcome.found[0]["repo_path"] == "src/migrated.cpp"
-    notes = corroborate(outcome, graph)
-    by_label = {h.label: h for h in graph.hypotheses}
-    direct = by_label["competing:Foo::bar:src/new/baz.cpp:Baz::bar"]
-    wrapper = by_label["competing:Foo::bar:src/new/wrap.cpp:Wrapper::bar"]
-    # the direct hypothesis upgraded with the observation as evidence
-    assert direct.status == STATUS_CONFIRMED
-    assert direct.claims[0].source == f"{DETERMINISTIC}:{OBS_FIND_MIGRATED_CALLERS}"
-    assert direct.claims[0].evidence[OBS_FIND_MIGRATED_CALLERS]
-    # the wrapper hypothesis is NOT refuted — still unresolved, untouched
-    assert wrapper.claims[0].verdict == VERDICT_INSUFFICIENT_EVIDENCE
-    assert wrapper.status == "UNRESOLVED"
-    # and the eventual brief changed: the direct hypothesis was
-    # UNINFORMED (UNRESOLVED) before the observation and is CONFIRMED
-    # after — the strategy-changing difference it bought
-    after = graph.best()
-    assert after is direct and after.status == STATUS_CONFIRMED
-
-
-def test_absence_corroborates_nothing(tmp_path):
-    graph = _competing_graph()
-    empty = tmp_path
-    (empty / "src").mkdir()
-    observer = Observer(SearchExpander(empty))
-    outcome = observer.observe(
-        OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
-        evolved_symbol="Baz::bar", evolved_path="src/new/baz.cpp")
-    assert not outcome.found_any
-    notes = corroborate(outcome, graph)
-    assert any("absence is never proof" in n for n in notes)
-    assert all(h.status == "UNRESOLVED" for h in graph.hypotheses)
-
-
-# --- decision-guided acquisition ----------------------------------------------
-
-class RecordingTransport:
-    def __init__(self, answer: str):
-        self.answer = answer
-        self.questions: list[dict] = []
-
-    def __call__(self, url, body, headers, timeout):
-        import json
-        q = json.loads(body.decode("utf-8"))
-        self.questions.append(q)
-        return {"choice": self.answer}
-
-
 def _client(transport) -> SystemOneClient:
     return SystemOneClient(
         SystemOneConfig(base_url="http://d:1/v1", model="decision",
                         retry_attempts=1), transport=transport)
-
-
-def test_decision_picks_the_observation_fail_open_deterministic(
-        two_strategy_repo):
-    t = RecordingTransport("find_migrated_callers")
-    graph = _competing_graph()
-    outcome, notes = _acquire(two_strategy_repo, graph, t)
-    assert outcome.observation == OBS_FIND_MIGRATED_CALLERS
-    assert t.questions and "discriminate" in (
-        t.questions[0].get("questions", {}).get("q", {}).get(
-            "instructions", ""))
-    # fail-open: no client at all -> deterministic first-bearing choice
-    graph2 = _competing_graph()
-    outcome2, _ = _acquire(two_strategy_repo, graph2, None)
-    assert outcome2.observation == "find_migrated_callers"
-
-
-def _acquire(repo, graph, transport):
-    from capybase.observation import acquire_discriminating
-    client = _client(transport) if transport is not None else None
-    return acquire_discriminating(
-        Observer(SearchExpander(repo)), graph, symbol="Foo::bar",
-        evolved_symbol="Baz::bar", evolved_path="src/new/baz.cpp",
-        client=client)
 
 
 # --- the combined-migration fixture (owed to M15-3) ----------------------------
@@ -289,36 +167,6 @@ def test_unchanged_arity_adds_no_claim(tmp_path):
 
 # --- review fix (S30-205): positive existence evidence vs DELETED ---------------
 
-def test_positive_evidence_contradicts_deleted_never_upgrades_it(tmp_path):
-    """Callers of a symbol FOUND = the symbol exists: a DELETED claim on
-    it is CONTRADICTED (positive counter-evidence), never upgraded to
-    SUPPORTED — the upgrade path is migration-direction claims only."""
-    from capybase.hypothesis import VERDICT_CONTRADICTED
-    g = HypothesisGraph()
-    g.split_competing([
-        ClaimVerdict(claim=claim_from_strings(
-            "src/old/a.cpp", "Foo::bar", "DELETED",
-            "src/old/a.cpp", "Foo::bar"),
-            verdict=VERDICT_INSUFFICIENT_EVIDENCE),
-        ClaimVerdict(claim=claim_from_strings(
-            "src/old/a.cpp", "Foo::bar", "MOVED_TO",
-            "src/new/baz.cpp", "Foo::bar"),
-            verdict=VERDICT_INSUFFICIENT_EVIDENCE),
-    ])
-    (tmp_path / "src").mkdir()
-    (tmp_path / "src/live.cpp").write_text(
-        "void go(int x) {\n  Foo::bar(x);\n}\n", encoding="utf-8")
-    outcome = Observer(SearchExpander(tmp_path)).observe(
-        OBS_FIND_MIGRATED_CALLERS, symbol="Foo::bar",
-        evolved_path="src/new/baz.cpp")
-    assert outcome.found_any
-    notes = corroborate(outcome, g)
-    assert any("contradicted 1" in n for n in notes)
-    by_pred = {h.claims[0].claim.predicate: h for h in g.hypotheses}
-    assert by_pred["DELETED"].status == "REFUTED"
-    assert by_pred["MOVED_TO"].status == STATUS_CONFIRMED
-
-
 def test_rr18_05_param_count_is_top_level_only():
     """RR18-05 (fails pre-fix): _param_count counted EVERY comma in
     the group — nested calls, tuple literals, and defaulted tuples
@@ -335,54 +183,6 @@ def test_rr18_05_param_count_is_top_level_only():
     assert _param_count("foo(a,)") == 1             # trailing comma
     assert _param_count("foo(a, b)") == 2
     assert _param_count("foo()") == 0
-
-
-def test_rr24_77_deleted_vs_migrated_is_discriminable():
-    """RR24-77 (fails pre-fix on both legs): BEARS_ON routed
-    deleted_vs_migrated ONLY to the count observation (which
-    corroborate cannot act on — the pair was permanently
-    undiscriminable), and corroborate's obj-symbol filter could
-    never reach the DELETED claim (its obj is the OLD name; the
-    outcome names the NEW one) despite its own hand-written
-    DELETED-contradiction branch. Positive migration evidence now
-    discriminates: the migration upgrades, the deletion
-    contradicts on the supported SUBJECT."""
-    from capybase.decisions import ComponentClaim, SourceAnchor
-    from capybase.hypothesis import (HypothesisGraph,
-                                     VERDICT_CONTRADICTED,
-                                     VERDICT_INSUFFICIENT_EVIDENCE,
-                                     VERDICT_SUPPORTED)
-    from capybase.observation import (OBS_FIND_MIGRATED_CALLERS,
-                                      ObservationOutcome, corroborate,
-                                      observations_bearing_on)
-
-    mov = ClaimVerdict(ComponentClaim(
-        SourceAnchor("a.py", "old_fn", 1), "MOVED_TO",
-        SourceAnchor("b.py", "new_fn", 1)),
-        VERDICT_INSUFFICIENT_EVIDENCE)
-    dele = ClaimVerdict(ComponentClaim(
-        SourceAnchor("a.py", "old_fn", 1), "DELETED",
-        SourceAnchor("a.py", "old_fn", 1)),
-        VERDICT_INSUFFICIENT_EVIDENCE)
-    g = HypothesisGraph()
-    g.split_competing([mov, dele])
-
-    # leg 1: the difference now bears a POSITIVE observation
-    assert OBS_FIND_MIGRATED_CALLERS in observations_bearing_on(
-        g.unresolved_differences())
-
-    # leg 2: positive evidence at the NEW name upgrades the
-    # migration AND contradicts the deletion
-    out = ObservationOutcome(
-        observation=OBS_FIND_MIGRATED_CALLERS, symbol="new_fn",
-        found=[{"repo_path": "b.py", "line": 3,
-                "line_text": "new_fn()"}])
-    notes = corroborate(out, g)
-    assert any("upgraded 1, contradicted 1" in n for n in notes)
-    verdicts = {c.claim.predicate: c.verdict
-                for h in g.hypotheses for c in h.claims}
-    assert verdicts["MOVED_TO"] == VERDICT_SUPPORTED
-    assert verdicts["DELETED"] == VERDICT_CONTRADICTED
 
 
 def test_rr53_09_param_count_counts_the_symbols_own_group():
