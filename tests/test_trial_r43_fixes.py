@@ -368,7 +368,7 @@ def test_ic10_era_notes_withheld_on_an_api_mismatch_diagnostic():
     # SAME era ... REPLAYED_COMMIT_SIDE" (3-0 call-site hits) while the
     # diagnostic named the CURRENT side's constructor signature — the
     # model reproduced the stale call twice more
-    from capybase.resolution_engine import build_retry_prompt
+    from capybase.resolution_engine import retry_prompt_with_trims
     from capybase.verification import VerificationFailure
     from tests.test_near_miss_seeding import _ctx, _unit
     u = _unit()
@@ -382,13 +382,13 @@ def test_ic10_era_notes_withheld_on_an_api_mismatch_diagnostic():
                 "call to 'Codec(ScanMode&, const "
                 "Sheet&)'; candidates: 'Codec(const "
                 "Sheet&)' expects 1 argument, 2 provided")]
-    assert "FILE ERA" not in build_retry_prompt(u, _ctx(), api)
+    assert "FILE ERA" not in retry_prompt_with_trims(u, _ctx(), api)[0]
     # control: a non-API failure keeps the advisory (fresh resolves have
     # no failures at all and always keep it)
     marker = [VerificationFailure(
         validator="markers", severity="error",
         message="conflict markers remain in the resolution")]
-    assert "FILE ERA" in build_retry_prompt(u, _ctx(), marker)
+    assert "FILE ERA" in retry_prompt_with_trims(u, _ctx(), marker)[0]
 
 
 # ---------------------------------------------------------------------------

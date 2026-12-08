@@ -27,7 +27,6 @@ from capybase.resolution_engine import (
     _RULE_SEAM_D1,
     build_code_prompt,
     build_recovery_prompt,
-    build_retry_prompt,
     build_shattered_repair_prompt,
     retry_prompt_with_trims,
 )
@@ -87,8 +86,6 @@ def test_retry_prompt_carries_d5c_guard(default_profile):
     prompt, _trims = retry_prompt_with_trims(_unit(), _ctx(), failures)
     assert "declaration guard" in prompt
     assert "'cache'" in prompt or "cache" in prompt
-    # build_retry_prompt is the same single implementation
-    assert build_retry_prompt(_unit(), _ctx(), failures) == prompt
 
 
 def test_retry_prompt_has_no_layout_hardcoded_tail(default_profile):
@@ -134,9 +131,10 @@ def test_engine_dispatch_matches_public_builders(default_profile):
     eng = ResolutionEngine(ModelConfig(), client=object())
     failures = [_fail("syntax error at line 2")]
     # Retry path: the dispatch output is exactly the public retry builder's
+    prompt, _trims = retry_prompt_with_trims(_unit(), _ctx(), failures)
     p1, v1, _t = eng.build_attempt_prompt(
         _unit(), _ctx(), failures=failures)
-    assert p1 == build_retry_prompt(_unit(), _ctx(), failures)
+    assert p1 == prompt
     assert v1.startswith("cegis_retry")
     # Recovery path routes to the recovery builder
     p2, v2, _t2 = eng.build_attempt_prompt(

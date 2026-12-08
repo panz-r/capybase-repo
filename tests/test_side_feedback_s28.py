@@ -161,7 +161,7 @@ def test_side_note_rides_the_retry_carrier(monkeypatch):
     """S28-237 (trial15): the side/API notes had the seam note's
     carrier gap — the duckdb loops retry fresh-gen, so the note must
     ride retry_prompt_with_trims as well."""
-    from capybase.resolution_engine import build_retry_prompt
+    from capybase.resolution_engine import retry_prompt_with_trims
     from capybase.conflict_model import ContextBundle
     monkeypatch.setattr(re_mod, "_SIDE_CONVENTION_ENABLED", True)
     unit = _mk_unit("p.cpp", "cpp",
@@ -169,5 +169,6 @@ def test_side_note_rides_the_retry_carrier(monkeypatch):
                     "void f(Cache c) {\n  c.Run();\n}\n")
     f = SimpleNamespace(message="error: 'struct Cache' has no member named 'GetTokenizer'",
                         validator="v", detail={})
-    prompt = build_retry_prompt(unit, ContextBundle(primary_text="x"), [f])
+    prompt, _trims = retry_prompt_with_trims(
+        unit, ContextBundle(primary_text="x"), [f])
     assert "api removal note" in prompt

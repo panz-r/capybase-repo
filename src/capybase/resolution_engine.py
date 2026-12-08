@@ -564,58 +564,6 @@ def _mask_sides_deferred(unit, cur: str, base: str, rep: str) -> tuple[str, str,
         return cur, base, rep
 
 
-
-def _shape_hint_block(unit: ConflictUnit) -> str:
-    """A 1-2 sentence strategic hint based on the conflict shape.
-
-    Reads cached signals from ``structural_metadata`` (``conflict_features``,
-    ``merge_direction``). Pure function of the unit — no external state.
-    Returns ``""`` when no specific shape is detected.
-
-    The hints give the weak 4B model a strategic starting point for the
-    hardest conflict shapes (refactor-vs-lint, rewrite-vs-edit). They are
-    advisory — they don't change the output contract or validation.
-    """
-    feats = unit.structural_metadata.get("conflict_features") or {}
-    md = unit.structural_metadata.get("merge_direction") or {}
-    hints: list[str] = []
-
-    # Refactor vs lint/add: one side refactored, the other made small changes.
-    commit_type = feats.get("commit_change_type")
-    if commit_type == "refactor":
-        hints.append(
-            "One side refactored this code. Preserve the refactor and apply "
-            "the other side's changes within it — do not revert the refactor."
-        )
-
-    # Rewrite vs edit: one side is much larger than the other (asymmetric).
-    imbalance = feats.get("imbalance_ratio", 1.0)
-    merge_kind = md.get("kind")
-    if imbalance > 3.0 and merge_kind == "both_modify":
-        hints.append(
-            "One side rewrote this code while the other made a small edit. "
-            "Do not take either side verbatim — preserve the rewrite's "
-            "structure and integrate the small edit within it."
-        )
-
-    # Both-add disjoint: both sides added independent content.
-    if merge_kind == "both_add" and not feats.get("same_line_overlap"):
-        hints.append(
-            "Both sides added independent content. Include both sides' "
-            "additions unless they directly conflict."
-        )
-
-    # Modify/delete: one side deleted the block.
-    if feats.get("modify_delete"):
-        hints.append(
-            "This is a modify/delete conflict — one side deleted this block "
-            "and the other modified it. Decide carefully whether the deletion "
-            "or the modification should win."
-        )
-
-    return "\n".join(hints) if hints else ""
-
-
 def _side_intent_block(unit: ConflictUnit) -> str:
     """A short 'what each side DID' annotation + obligations contract for the prompt.
 
@@ -2264,10 +2212,10 @@ def _resolve_prompt_parts(
     # RR29-68: the projection notice leads the sides block (order-
     # invariant; see _proj_note above).
     _sides = _proj_note + _sides
-    # s27-83: `_shape_hint_block` was folded here for budget accounting but
-    # never rendered into data_block (born dead, b9fb65b) — it inflated the
-    # never-trimmed "essential" estimate with text the model never saw.
-    # Removed; re-add BEHIND the hint block's render if ever wanted.
+    # Shape-specific strategic hints were once accounted here and never
+    # rendered into data_block — they inflated the never-trimmed
+    # "essential" estimate with text the model never saw. They are gone
+    # with their function; a hint belongs BEHIND a render, if ever wanted.
     # RR40-06 (review): func_ctx and src_block render into the data
     # block untrimmed (both self-bounded: ±3 lines / ~300 tokens) but
     # sat in NO budget term — the same unaccounted-section breach the
@@ -3193,18 +3141,6 @@ Address every failure above; do not repeat the mistake.
     return prompt, parts["trims"]
 
 
-def build_retry_prompt(
-    unit: ConflictUnit,
-    context: ContextBundle,
-    failures: Iterable[VerificationFailure],
-    budget: TokenBudget | None = None,
-    seam_candidate_text: str | None = None,
-) -> str:
-    """The retry prompt (string form — wraps :func:`retry_prompt_with_trims`)."""
-    return retry_prompt_with_trims(unit, context, failures, budget=budget,
-                                   seam_candidate_text=seam_candidate_text)[0]
-
-
 PROMPT_RECOVERY = "cegis_recovery.v1"
 
 
@@ -3316,7 +3252,7 @@ def build_recovery_prompt(
     """The recovery prompt for a model that self-reported needs_human (CEGIS loop).
 
     A reframed resolve for the case where the model GAVE UP. Distinct from
-    build_retry_prompt (the candidate was syntactically wrong) and
+    retry_prompt_with_trims (the candidate was syntactically wrong) and
     build_repair_prompt (the candidate had a specific fixable error): here the
     model refused entirely, so the prompt is restructured to:
 
@@ -3922,7 +3858,7 @@ def build_repair_prompt(
 ) -> str:
     """Targeted repair: send the broken candidate back for surgical fixing.
 
-    Unlike ``build_retry_prompt`` (full regeneration from scratch), this
+    Unlike ``retry_prompt_with_trims`` (full regeneration from scratch), this
     includes the previous attempt's ``resolved_text`` verbatim so the model can
     fix the specific error locally rather than re-deriving the whole merge. A
     3B model is highly capable of fixing its own minor errors (missing bracket,
@@ -5650,7 +5586,7 @@ class ResolutionEngine:
         """The candidate-generation body (called by :meth:`propose`)."""
         # Audit-2 D1/D2: the dispatch lives in ONE place — build_attempt_prompt —
         # shared with the orchestrator's journal/oversized mirror (the former
-        # inline retry prompt diverged from build_retry_prompt: the D5c
+        # inline retry prompt diverged from retry_prompt_with_trims: the D5c
         # declaration guard and the failed-patch memory were journal-only).
         prompt, prompt_version, prompt_trims = self.build_attempt_prompt(
             unit, context,

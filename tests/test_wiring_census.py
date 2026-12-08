@@ -178,8 +178,6 @@ UNLOADED_NAMES = {
     "capybase.provenance.is_valid",
     "capybase.quality.compare_scores",
     "capybase.repair_task.parse_transform_response",
-    "capybase.resolution_engine._shape_hint_block",
-    "capybase.resolution_engine.build_retry_prompt",
     "capybase.resurrection.scan_step",
     "capybase.rewind_replay.check_expected_stages",
     "capybase.rewind_replay.rewind_round_trip",
