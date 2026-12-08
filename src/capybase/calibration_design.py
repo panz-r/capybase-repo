@@ -23,7 +23,7 @@ import itertools
 import math
 import statistics
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 
 
 # ---------------------------------------------------------------------------
@@ -315,49 +315,3 @@ def rank_factors(
 # ---------------------------------------------------------------------------
 # Phase 2: focused full-factorial on the top factors
 # ---------------------------------------------------------------------------
-
-
-def full_factorial(
-    factors: list[Factor], *, center_points: int = 0
-) -> list[DesignPoint]:
-    """Generate the full 2^k factorial on a reduced factor set (Phase 2).
-
-    Explores every combination of the top factors' two levels so their main
-    effects AND pairwise interactions are cleanly estimable — the focused
-    refinement after Phase 1 screened out the negligible factors. Optional
-    ``center_points`` adds mid-level runs for numeric factors (detects
-    curvature). Each center point repeats the mid-level of every numeric factor
-    (categorical factors use their high level — there's no true center).
-    """
-    if not factors:
-        return [DesignPoint(config_id="p2-center", levels={})]
-    points: list[DesignPoint] = []
-    combos = list(itertools.product((-1, 1), repeat=len(factors)))
-    for i, combo in enumerate(combos):
-        levels = {}
-        for j, factor in enumerate(factors):
-            levels[factor.name] = factor.high if combo[j] > 0 else factor.low
-        points.append(DesignPoint(config_id=f"p2-{i+1:02d}", levels=levels))
-    # Center points: the mid-level of every numeric factor (curvature check).
-    for c in range(center_points):
-        levels = {f.name: f.center() for f in factors}
-        points.append(DesignPoint(config_id=f"p2-ctr{c+1}", levels=levels))
-    return points
-
-
-def select_best_point(
-    design: list[DesignPoint], scores: list[Any], compare: Callable[[Any, Any], int]
-) -> tuple[DesignPoint, Any]:
-    """Return the (best design point, its score) under a comparator.
-
-    Phase 2's selection step: pick the design point whose score is best under
-    the caller's ordering (typically ``compare_scores``: correctness → proxy →
-    latency). Ties pick the first (deterministic).
-    """
-    if not design:
-        raise ValueError("cannot select from an empty design")
-    best_i = 0
-    for i in range(1, len(design)):
-        if compare(scores[i], scores[best_i]) > 0:
-            best_i = i
-    return design[best_i], scores[best_i]

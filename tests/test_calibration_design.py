@@ -10,17 +10,14 @@ These pin the statistical contracts the two-phase calibration relies on:
 
 from __future__ import annotations
 
-import itertools
 
 from capybase.calibration_design import (
     DesignPoint,
     Factor,
     effect_tstats,
     fractional_factorial_2k,
-    full_factorial,
     main_effects,
     rank_factors,
-    select_best_point,
 )
 
 
@@ -137,71 +134,6 @@ def test_rank_factors_direction_low():
 # ---------------------------------------------------------------------------
 # Phase 2: full factorial + selection
 # ---------------------------------------------------------------------------
-
-
-def test_full_factorial_3_factors_8_runs_plus_center():
-    factors = [Factor("a", low=0, high=1), Factor("b", low=0.0, high=1.0), Factor("c", low=False, high=True)]
-    design = full_factorial(factors, center_points=2)
-    assert len(design) == 8 + 2  # 2^3 + 2 center points
-    # The 8 factorial points are all distinct combos.
-    factorial_points = design[:8]
-    combos = set()
-    for p in factorial_points:
-        combos.add(tuple(sorted(p.levels.items())))
-    assert len(combos) == 8
-    # Center points: numeric factors at their mid-level (0.5).
-    assert design[8].levels["b"] == 0.5
-
-
-def test_select_best_point_picks_highest_score():
-    factors = [Factor("a", low=0, high=1)]
-    design = full_factorial(factors)
-    scores = [0.0, 5.0]  # index 1 (a=high) is best
-
-    def compare(x, y):
-        return (x > y) - (x < y)
-
-    best, score = select_best_point(design, scores, compare)
-    assert best.levels["a"] == 1
-    assert score == 5.0
-
-
-def test_round_trip_recovers_best_config():
-    """A synthetic scoring function that rewards 'a=high, b=low' — Phase 1+2
-    should identify a and b as the top factors and select that combo."""
-    factors = [
-        Factor("a", low=0, high=1), Factor("b", low=0, high=1),
-        Factor("c", low=0, high=1), Factor("d", low=0, high=1),
-    ]
-
-    def score(point: DesignPoint) -> float:
-        # Reward a=high and b=low; c and d are noise.
-        s = 0.0
-        if point.levels["a"] == 1:
-            s += 1.0
-        if point.levels["b"] == 0:
-            s += 1.0
-        return s
-
-    # Phase 1: screen all 4 factors.
-    p1 = fractional_factorial_2k(factors)
-    p1_scores = [score(p) for p in p1]
-    ranking = rank_factors(p1_scores, p1, factors)
-    top_names = {r.name for r in ranking[:2]}
-    assert top_names == {"a", "b"}, f"top factors were {top_names}, expected a,b"
-
-    # Phase 2: full factorial on the top 2.
-    top = [f for f in factors if f.name in top_names]
-    p2 = full_factorial(top)
-    p2_scores = [score(p) for p in p2]
-
-    def compare(x, y):
-        return (x > y) - (x < y)
-
-    best, best_score = select_best_point(p2, p2_scores, compare)
-    assert best.levels["a"] == 1
-    assert best.levels["b"] == 0
-    assert best_score == 2.0
 
 
 def test_rr18_04_perfect_separation_outranks_noisy_factors():

@@ -141,8 +141,6 @@ def _unloaded_names() -> set[str]:
 UNLOADED_NAMES = {
     "capybase.adapters.docstring_parser.enumerate_function_signatures",
     "capybase.attribution.backward_dependency_path",
-    "capybase.calibration_design.full_factorial",
-    "capybase.calibration_design.select_best_point",
     "capybase.calibration_priors.derive_priors",
     "capybase.calibration_priors.save_priors",
     "capybase.causal_validation.new_diagnostics_only",
