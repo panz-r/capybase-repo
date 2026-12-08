@@ -241,13 +241,14 @@ def test_rr16_02_mechanical_edits_pass_bracket_gates_on_string_files():
     BLOCKED). The gates now follow the language-free delta law: a
     bracket-NEUTRAL edit cannot change the file's balance state (pass by
     construction); a bracket-shifting edit still faces the masked
-    whole-file check; plan_simulate (which HAS the path) masks with the
-    real language."""
+    whole-file check; the masked check (which HAS the path) masks with
+    the real language."""
     from capybase.change_accounting import BranchObligation, classify_channel
     from capybase.deletion_union import propose_deletion_application
     from capybase.import_union import STATUS_APPLIED, STATUS_BLOCKED
-    from capybase.plan_simulate import _brace_validator
-    from capybase.brace_utils import edit_preserves_balance
+    from capybase.brace_utils import (
+        brackets_balanced_masked, edit_preserves_balance)
+    from capybase.cross_commit import _language_for_path
 
     def ob(line):
         return BranchObligation(
@@ -276,10 +277,11 @@ def test_rr16_02_mechanical_edits_pass_bracket_gates_on_string_files():
     assert edit_preserves_balance("", "fn q() {}", "fn q() {}")
     assert edit_preserves_balance("", "fn q() {", "fn q() {") is False
 
-    # plan_simulate masks with the path's real language
+    # the masked check masks with the path's real language
     rust = 'fn f() {\n    let s = "unbalanced { in string";\n    work();\n}\n'
-    assert _brace_validator("a.rs", rust) == []
-    assert _brace_validator("a.rs", "fn f() {\n    x();\n") != []
+    assert brackets_balanced_masked(rust, _language_for_path("a.rs"))
+    assert not brackets_balanced_masked(
+        "fn f() {\n    x();\n", _language_for_path("a.rs"))
 
 
 def test_rr16_02_review_scattered_neutral_deletions_cannot_break_nesting():

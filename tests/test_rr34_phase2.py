@@ -39,12 +39,11 @@ def test_rr34_08_teardown_never_fails_the_run(tmp_path, monkeypatch):
     monkeypatch.undo()
     assert not session.exists()          # the rmtree still ran
 
-    # the wiring: all four teardown sites ride the shared form (the
-    # three bare twins are gone — pre-fix this count is 1: the
-    # guarded plan_simulate site alone, expressed differently)
+    # the wiring: both teardown sites ride the shared form (the bare
+    # twins are gone; the sites the oracle and the plan simulation
+    # once had went with them)
     import re
-    for mod in ("semantic_assurance", "plan_oracle", "dryrun",
-                "plan_simulate"):
+    for mod in ("semantic_assurance", "dryrun"):
         src = (REPO / "src/capybase" / f"{mod}.py").read_text()
         assert "discard_session_scratch(scratch_repo)" in src, mod
         assert not re.search(r"sessions_dir\.rmdir\(\)", src), mod

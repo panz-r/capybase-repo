@@ -164,7 +164,6 @@ UNLOADED_NAMES = {
     "capybase.observation.acquire_discriminating",
     "capybase.plan_adapt.gather_adaptations",
     "capybase.plan_fabric_adapter.provider_axis",
-    "capybase.plan_simulate.simulate_plan",
     # a shadow candidate whose registration, register_shadow below, is
     # itself unloaded
     "capybase.policies.PlannerStrictPolicy",
