@@ -154,7 +154,6 @@ UNLOADED_NAMES = {
     "capybase.jury_enforce.EnforcementError",
     "capybase.keyed_collection.shadow_compare",
     "capybase.observation.acquire_discriminating",
-    "capybase.plan_adapt.gather_adaptations",
     "capybase.plan_fabric_adapter.provider_axis",
     # a shadow candidate whose registration, register_shadow below, is
     # itself unloaded
