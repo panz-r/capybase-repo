@@ -19,8 +19,6 @@ from capybase.causal_validation import (
     normalize_message,
     normalize_path,
     parse_build_output,
-    parse_diagnostics,
-    parse_gcc_diagnostics,
     parse_linker_diagnostics,
     parse_pytest_diagnostics,
     parse_rustc_diagnostics,
@@ -266,8 +264,8 @@ def test_cross_worktree_absolute_paths_compare_equal():
                  "'foo' was not declared in this scope")
     base_text = (f"{base_wt}/src/unrelated.cpp:417:9: error: "
                  "'foo' was not declared in this scope")
-    d_cand = parse_diagnostics(cand_text, "gcc", roots=(cand_wt,))[0]
-    d_base = parse_diagnostics(base_text, "gcc", roots=(cand_wt, base_wt))[0]
+    d_cand = parse_build_output(cand_text, driver_tool="gcc", roots=(cand_wt,))[0]
+    d_base = parse_build_output(base_text, driver_tool="gcc", roots=(cand_wt, base_wt))[0]
     assert d_cand.path == "src/unrelated.cpp"
     assert d_base.path == "src/unrelated.cpp"
     assert DiagnosticFingerprint.of(d_cand) == DiagnosticFingerprint.of(d_base)
@@ -281,9 +279,9 @@ def test_message_normalization_strips_position_and_tmp():
 
 
 def test_gcc_parser_positions_are_metadata():
-    ds = parse_gcc_diagnostics(
+    ds = parse_build_output(
         "src/unrelated.cpp:417:9: error: 'foo' was not declared in this scope\n"
-        "src/unrelated.cpp:420:5: note: declared here\n")
+        "src/unrelated.cpp:420:5: note: declared here\n", driver_tool="gcc")
     assert len(ds) == 1  # notes never stand alone
     d = ds[0]
     assert d.path == "src/unrelated.cpp" and d.line == 417
@@ -320,32 +318,6 @@ def test_pytest_parser_node_identity():
     assert [d.symbol for d in ds] == ["tests/test_x.py::test_y",
                                       "tests/test_x.py::test_z"]
     assert ds[0].failure_class == "test_failed"
-
-
-def test_generic_fallback_conserves_unparsed_error_lines():
-    ds = parse_diagnostics("make: *** [all] Error 2\nsomething error-ish\n",
-                           tool="make")
-    assert len(ds) == 2
-    assert all(d.tool == "make" for d in ds)
-
-
-def test_rustc_output_through_cargo_dispatch():
-    text = ("error[E0433]: failed to resolve: could not find `net` in `tokio`\n"
-            " --> src/main.rs:3:10\n")
-    ds = parse_diagnostics(text, tool="cargo", roots=ROOTS)
-    assert len(ds) == 1 and ds[0].code == "E0433"
-    assert ds[0].path == "src/main.rs"
-
-
-def test_p27_new_diagnostics_only_text():
-    r = classify_delta(ev(VO.FAIL, [gcc("old", path="src/a.cpp", line=5)]),
-                       ev(VO.FAIL, [gcc("old", path="src/a.cpp", line=5),
-                                    gcc("new", path="src/b.cpp", line=9)]))
-    from capybase.causal_validation import new_diagnostics_only
-    txt = new_diagnostics_only(None, r, ROOTS)
-    assert "new" in txt
-    assert "src/b.cpp:9: " in txt
-    assert "old" not in txt  # pre-existing failures never reach the model
 
 
 # ---------------------------------------------------------------------------
@@ -749,17 +721,20 @@ def test_rr3_07_columnless_diagnostics_keep_root_attribution():
     derivative noise, repair loops stalled. The column is optional;
     col=0 is the sentinel (the position suffixes are truthiness-guarded
     and skip it)."""
-    from capybase.causal_validation import parse_gcc_diagnostics
-    d = parse_gcc_diagnostics(
-        "src/engine.c:142: error: unknown type name 'size_t'")
+    from capybase.causal_validation import parse_build_output
+    d = parse_build_output(
+        "src/engine.c:142: error: unknown type name 'size_t'",
+        driver_tool="gcc")
     assert len(d) == 1
     assert d[0].role == "root_cause"
     assert d[0].line == 142 and d[0].col == 0
     # the with-column shape unchanged
-    d2 = parse_gcc_diagnostics("src/engine.c:142:5: error: unknown type")
+    d2 = parse_build_output("src/engine.c:142:5: error: unknown type",
+                            driver_tool="gcc")
     assert d2[0].col == 5 and d2[0].role == "root_cause"
     # notes still never stand alone
-    assert parse_gcc_diagnostics("src/engine.c:142: note: detail") == []
+    assert parse_build_output("src/engine.c:142: note: detail",
+                              driver_tool="gcc") == []
 
 
 def test_rr3_13_linker_regexes_tolerate_trailing_context():
@@ -928,7 +903,8 @@ def test_rr22_10_windows_drive_paths_parse():
     single-letter relative file (a:15:2) keeps its original parse.
     Paths normalize to forward slashes downstream (normalize_path's
     pre-existing root-matching law)."""
-    from capybase.causal_validation import parse_gcc_diagnostics as p
+    from capybase.causal_validation import parse_build_output
+    p = lambda s: parse_build_output(s, driver_tool="gcc")
     r1 = p(r"C:\workspace\lib.c:15:2: error: expected ';'")
     assert len(r1) == 1
     assert r1[0].path == "C:/workspace/lib.c"  # normalized downstream
@@ -1022,13 +998,13 @@ def _dep_warning(line=1275, col=24):
 def test_r102c_warning_heads_are_not_diagnostics():
     """THE 0199 SHAPE: deprecation warnings beside real errors — only
     the errors parse; the warnings never become diagnostics."""
-    from capybase.causal_validation import parse_gcc_diagnostics
+    from capybase.causal_validation import parse_build_output
     text = "\n".join([
         _dep_warning(1275, 24), _dep_warning(1279, 25),
         "src/common/enum_util.cpp:5070:73: error: \u2018V1_4_5\u2019 is "
         "not a member of \u2018duckdb::SerializationVersionDeprecated\u2019",
     ])
-    out = parse_gcc_diagnostics(text)
+    out = parse_build_output(text, driver_tool="gcc")
     assert [d.severity for d in out] == ["error"]
     assert "enum_util" in out[0].path
     assert not any("deprecated" in d.message for d in out)

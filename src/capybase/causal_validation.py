@@ -84,8 +84,6 @@ class Relation(str, Enum):
 ROLE_ROOT = "root_cause"
 ROLE_DERIVATIVE = "derivative"
 
-_ROOT_TOOLS = {"rustc", "cargo", "gcc", "clang", "cc", "linker", "ld",
-               "pytest"}
 _DRIVER_TOOLS = {"make", "cmake", "ninja"}
 
 
@@ -237,8 +235,7 @@ def normalize_message(message: str) -> str:
 
 def parse_position_prefix(message: str) -> tuple[str | None, int | None, int | None]:
     """(path, line, col) from a leading ``path:line:col:`` prefix, or
-    (None, None, None). The caller re-parses the stripped message with
-    parse_diagnostics when the tool is unknown."""
+    (None, None, None)."""
     m = _POS_PATH_ONLY_RE.match(message.strip())
     if not m:
         return None, None, None
@@ -436,17 +433,10 @@ def parse_rustc_diagnostics(text: str, roots: tuple[str, ...] = (),
     return out
 
 
-def parse_gcc_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Diagnostic]:
-    """gcc/clang: ``path:line:col: severity: message``. ``note:`` lines
-    are supporting detail and never stand alone; neither do
-    ``warning:`` lines (TRIAL-R102-c — see :func:`_parse_gcc`)."""
-    return _parse_gcc(text, roots, include_warnings=False)
-
-
 def _gcc_head_counts(m: "re.Match | None", *,
                      include_warnings: bool = False) -> bool:
     """Does this gcc head line become a Diagnostic under
-    :func:`parse_gcc_diagnostics`? THE ONE PREDICATE for the parser's
+    :func:`_parse_gcc`? THE ONE PREDICATE for the parser's
     admission and ``parse_build_output``'s length-parity (the zip of
     parsed diagnostics against head-line indices depends on both sides
     agreeing exactly — RR-F-13). ``m`` is a matched ``_GCC_DIAG_RE``.
@@ -551,42 +541,6 @@ def parse_pytest_diagnostics(text: str, roots: tuple[str, ...] = ()) -> list[Dia
             symbol=node,
             failure_class="test_" + m.group("sev").lower(),
             severity="error", role=ROLE_ROOT))
-    return out
-
-
-def parse_diagnostics(text: str, tool: str,
-                      roots: tuple[str, ...] = ()) -> list[Diagnostic]:
-    """Dispatch by tool family; lines carrying ``error`` that no parser
-    claims become generic whole-line diagnostics (conservative: an
-    unmatched line compares as itself — never equal to a different
-    line)."""
-    parsers = {
-        "rustc": parse_rustc_diagnostics,
-        "cargo": parse_rustc_diagnostics,
-        "gcc": parse_gcc_diagnostics,
-        "clang": parse_gcc_diagnostics,
-        "cc": parse_gcc_diagnostics,
-        "linker": parse_linker_diagnostics,
-        "ld": parse_linker_diagnostics,
-        "pytest": parse_pytest_diagnostics,
-    }
-    fn = parsers.get(tool)
-    if fn is not None:
-        out = fn(text, roots)
-        if out:
-            return out
-    # generic fallback: every line containing "error" is one diagnostic.
-    # Role: build-driver output (make/ninja/cmake) is DERIVATIVE — target-
-    # failed/subcommand-failed summaries are fallout of a root cause, never
-    # independent repair objectives; unknown drivers stay unclassified.
-    out = []
-    for ln in text.splitlines():
-        if "error" in ln.lower():
-            path, line, col = parse_position_prefix(ln)
-            out.append(Diagnostic(
-                tool=tool, message=normalize_message(ln),
-                path=normalize_path(path, roots), line=line, col=col,
-                role=ROLE_DERIVATIVE if tool in _DRIVER_TOOLS else None))
     return out
 
 
@@ -1037,24 +991,6 @@ def render_diagnostic(d: Diagnostic) -> str:
         pos += f":{d.col}"
     return f"{pos}: {d.message}" if pos else d.message
 
-
-def new_diagnostics_only(candidate: ValidationEvidence,
-                         delta: DeltaReport,
-                         roots: tuple[str, ...] = (),
-                         *, roots_only: bool = False) -> str:
-    """P27's feedback text: ONLY the new candidate-caused diagnostics.
-    Pre-existing baseline failures never reach the model's retry prompt.
-    ``roots_only`` (the repair-arc default going forward): ROOT causes
-    only — build-driver summaries are fallout, not repair objectives."""
-    diags = delta.root_new_diagnostics if roots_only \
-        else delta.new_diagnostics
-    lines = []
-    for d in diags:
-        pos = f"{d.path}:{d.line}" if d.path and d.line else ""
-        if pos and d.col:
-            pos += f":{d.col}"
-        lines.append(f"{pos}: {d.message}" if pos else d.message)
-    return "\n".join(lines)
 
 # ---------------------------------------------------------------------------
 # S29-234: the acceptance-mapping table (adaptation 2's pin) — the ONE

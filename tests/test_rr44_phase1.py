@@ -377,12 +377,12 @@ def test_rr44_05_p38_feed_nonempty():
 
 
 def test_rr44_05_p38_feedback_text_nonempty():
-    """The RR-F-13 blank-feedback hazard: new_diagnostics_only (the
-    retry/repair prompt's feedback) returned '' on the p38 shape — a
+    """The RR-F-13 blank-feedback hazard: root_new_diagnostics rendered
+    for the retry/repair prompt returned empty on the p38 shape — a
     repair loop pointed at nothing."""
     from capybase.causal_validation import (
-        classify_delta, parse_build_output, ValidationConclusion,
-        ValidationEvidence, ValidatorOutcome, new_diagnostics_only)
+        classify_delta, parse_build_output, render_diagnostic,
+        ValidationConclusion, ValidationEvidence, ValidatorOutcome)
     roots = ("/tmp/capybase-wt-xyz", "/repo")
 
     def ev_from_output(out, tree):
@@ -400,7 +400,7 @@ def test_rr44_05_p38_feedback_text_nonempty():
     rep = classify_delta(base, cand, roots=roots,
                          owned_paths=("src/owned.c",))
     assert rep.conclusion is ValidationConclusion.CANDIDATE_REGRESSION
-    text = new_diagnostics_only(cand, rep, roots, roots_only=True)
+    text = "\n".join(render_diagnostic(d) for d in rep.root_new_diagnostics)
     assert "get_parser" in text and "src/caller.cpp" in text
 
 

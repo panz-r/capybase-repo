@@ -142,8 +142,6 @@ UNLOADED_NAMES = {
     "capybase.attribution.backward_dependency_path",
     "capybase.calibration_priors.derive_priors",
     "capybase.calibration_priors.save_priors",
-    "capybase.causal_validation.new_diagnostics_only",
-    "capybase.causal_validation.parse_diagnostics",
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
     "capybase.repair_task.parse_transform_response",
