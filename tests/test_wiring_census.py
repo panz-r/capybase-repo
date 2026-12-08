@@ -202,7 +202,6 @@ UNLOADED_NAMES = {
     "capybase.structural_resolver._find_subsequence",  # no test, no caller
     "capybase.structural_resolver._token_change_ops",
     "capybase.tier_a.load_tier_a",
-    "capybase.verification._structural_validate",
 }
 
 
