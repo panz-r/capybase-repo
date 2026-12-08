@@ -8,6 +8,7 @@ write stands and the step is not escalated. A config feature was once
 read here (the takeover union bar) and flagged a union-poor collapse
 for review; it is removed, and the arm consults no config.
 """
+import inspect
 from types import SimpleNamespace as NS
 
 import capybase.orchestrator as orch_mod
@@ -95,9 +96,16 @@ def test_no_landing_reads_the_union_bar():
     keeps, and its config field is named nowhere in the orchestrator:
     the two mechanisms that shared its flag in the portfolio loop run
     on their own."""
-    import inspect
-
     src = inspect.getsource(orch_mod)
     assert "_takeover_union_bar_flag" not in src
     assert "takeover union bar" not in src
     assert "takeover_union_bar" not in src
+
+
+def test_the_record_of_unbuildable_sides_is_gone_with_its_reader():
+    """The ladder recorded which side could not build, for the union
+    bar to word its escalation by. The bar is removed; nothing read the
+    record after it, and the journal's own event at each seat names the
+    side and the file already."""
+    src = inspect.getsource(orch_mod)
+    assert "_f1_unbuildable_sides" not in src

@@ -14523,20 +14523,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     },
                                                     step_index=self.step, path=path,
                                                 )
-                                                # R81's duckdb window: record
-                                                # WHICH side cannot build —
-                                                # the union bar reads this to
-                                                # attribute its flag honestly
-                                                # (a current side that cannot
-                                                # build makes the union-
-                                                # keeping answer unbuildable:
-                                                # the era-mix shape, not a
-                                                # capability concern).
-                                                if not hasattr(self,
-                                                               "_f1_unbuildable_sides"):
-                                                    self._f1_unbuildable_sides = {}
-                                                self._f1_unbuildable_sides.setdefault(
-                                                    path, set()).add(_f1_side)
                                                 _f1_side = None
                                                 _f1_text = ""
                                         else:
@@ -14584,16 +14570,6 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                     },
                                                     step_index=self.step, path=path,
                                                 )
-                                                # R81's duckdb window (the
-                                                # B_sides twin of the A_tier1
-                                                # recording above): the union
-                                                # bar attributes its flag from
-                                                # this record.
-                                                if not hasattr(self,
-                                                               "_f1_unbuildable_sides"):
-                                                    self._f1_unbuildable_sides = {}
-                                                self._f1_unbuildable_sides.setdefault(
-                                                    path, set()).add(_side_name)
                                             _compiling[_side_name] = bool(_side_check.passed)
                                         self._f1_compile_clean_mech.set_compiling_sides(
                                             _compiling, path=path)
