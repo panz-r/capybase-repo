@@ -1840,6 +1840,7 @@ def _try_restore_common_lines(
     current_text: str,
     replayed_text: str,
     language: str | None,
+    decline: list | None = None,
 ) -> str | None:
     """Restore lines the candidate dropped — both side-common AND side-specific.
 
@@ -1853,7 +1854,15 @@ def _try_restore_common_lines(
     The result must pass brace-balance check.
 
     Returns the repaired text, or None if no restoration was possible.
-    """
+
+    ``decline`` (a list) receives one record when lines were dropped and
+    none restored — ``{"dropped", "unbalanced", "no_position"}``: how many
+    lines the answer lacked, for how many every trial failed the
+    brace-balance check, and for how many no side offered an insertion
+    point. An answer off by a brace itself fails every trial (the
+    fmt-history-0005 slip); that was the same silent None as nothing
+    dropped. Nothing is recorded when nothing was dropped or a line was
+    restored."""
     from capybase.verification import _braces_balanced
 
     cur_set = set((current_text or "").split("\n"))
@@ -1908,6 +1917,7 @@ def _try_restore_common_lines(
     all_missing = missing_common[:3] + missing_cur_specific[:2] + missing_rep_specific[:2]
     if not all_missing:
         return None
+    _n_dropped = _n_unbalanced = _n_no_position = 0
 
     context_sources = [
         (base_text or "").split("\n"),
@@ -1930,18 +1940,31 @@ def _try_restore_common_lines(
             continue  # already present (maybe from a previous iteration)
         if _restore_would_duplicate(line, cand_now, language):
             continue  # an earlier restore in this loop added its variant
+        _n_dropped += 1
+        _positioned = False
         for ctx_lines in context_sources:
             best_pos = _find_lcs_insertion_point(
                 cand_now, line, ctx_lines, error_line=None
             )
             if best_pos is not None and 0 <= best_pos <= len(cand_now):
+                _positioned = True
                 trial = list(cand_now)
                 trial.insert(best_pos, line)
                 candidate_trial = "\n".join(trial)
                 if _braces_balanced(candidate_trial, language):
                     result = candidate_trial
                     break
+        if result != "\n".join(cand_now):
+            continue  # this line was restored
+        if _positioned:
+            _n_unbalanced += 1
+        else:
+            _n_no_position += 1
+    if decline is not None and result == candidate_text and _n_dropped:
+        decline.append({"dropped": _n_dropped, "unbalanced": _n_unbalanced,
+                        "no_position": _n_no_position})
     return result if result != candidate_text else None
+
 
 def _try_alternation_collapse(
     unit, cand, sides: dict[str, str], verify_fn,

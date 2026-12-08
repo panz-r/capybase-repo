@@ -5287,14 +5287,36 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         """
         if str(getattr(cand, "provenance", "") or "").startswith("deterministic"):
             return cand, validation
+        decline: list = []
         repaired = _try_restore_common_lines(
             cand.resolved_text or "",
             unit.base.text or "",
             unit.current.text or "",
             unit.replayed.text or "",
             unit.language,
+            decline=decline,
         )
         if repaired is None or repaired == cand.resolved_text:
+            # Lines the answer lacked and none put back: said, with why
+            # (fmt-history-0005 — the slip's brace failed every trial, and
+            # no line said so). Nothing dropped is nothing to say.
+            for record in decline:
+                why = []
+                if record["unbalanced"]:
+                    why.append("every trial unbalanced")
+                if record["no_position"]:
+                    why.append("no insertion point in the sides")
+                self.journal.emit(
+                    "intent_coverage_repair_declined",
+                    {"candidate_id": cand.candidate_id,
+                     "dropped_lines": record["dropped"],
+                     "unbalanced_trials": record["unbalanced"],
+                     "no_position": record["no_position"],
+                     "reason": "lines the answer dropped, none restored: "
+                               + "; ".join(why)},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id,
+                )
             return cand, validation
         restored = cand.model_copy(update={
             "resolved_text": repaired,

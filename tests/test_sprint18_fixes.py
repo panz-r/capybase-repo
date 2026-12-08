@@ -542,3 +542,101 @@ def test_coordinated_side_swap_declines_when_mixed_provenance():
             provenance="deterministic_source_replayed_only")),
     ]
     assert _try_coordinated_side_swap([u0, u1], accepted) is None
+
+
+# ---------------------------------------------------------------------------
+# a repair that restores nothing says why
+# ---------------------------------------------------------------------------
+
+_BASE = "void f() {\n    int x = 1;\n    int y = 2;\n}\n"
+_SIDES = "void f() {\n    int x = 1;\n    int y = 2;\n    int z = 3;\n}\n"
+# the answer dropped the side-common "int y = 2;" and "int z = 3;", and
+# closed one brace too many
+_SLIPPED = "void f() {\n    int x = 1;\n}\n}\n"
+
+
+def test_restore_common_lines_reports_why_nothing_was_restored():
+    """The restore tries each dropped line in a trial and keeps it only
+    when the trial is brace-balanced. An answer that is itself off by a
+    brace fails every trial; the helper used to return None with nothing
+    said, the same as when nothing had been dropped."""
+    from capybase.deterministic_rungs import _try_restore_common_lines
+    decline: list = []
+    out = _try_restore_common_lines(_SLIPPED, _BASE, _SIDES, _SIDES, "cpp",
+                                    decline=decline)
+    assert out is None
+    assert decline == [{"dropped": 2, "unbalanced": 2, "no_position": 0}]
+
+    # nothing dropped: nothing to say
+    decline = []
+    assert _try_restore_common_lines(_SIDES, _BASE, _SIDES, _SIDES, "cpp",
+                                     decline=decline) is None
+    assert decline == []
+
+    # a restored line: no decline recorded
+    decline = []
+    out = _try_restore_common_lines("void f() {\n    int x = 1;\n    int z = 3;\n}\n",
+                                    _BASE, _SIDES, _SIDES, "cpp", decline=decline)
+    assert out is not None and "int y = 2;" in out
+    assert decline == []
+
+
+class _Journal:
+    def __init__(self):
+        self.events: list = []
+
+    def emit(self, event_type, payload=None, **fields):
+        self.events.append((event_type, payload or {}))
+
+
+def _repair_orch():
+    from types import SimpleNamespace
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.config = Config()
+    orch.journal = _Journal()
+    orch.step = 0
+    orch.verification = SimpleNamespace(verify=lambda unit, cand: SimpleNamespace(
+        passed=True, hard_failures=[], warnings=[], features={}))
+    return orch
+
+
+def _unit_and_cand(text):
+    from capybase.conflict_model import CandidateResolution, ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=0, path="f.cpp", language="cpp",
+        conflict_type="UU", unit_id="f:1:0", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=_BASE),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=_SIDES),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=_SIDES),
+        original_worktree_text=_BASE, marker_span=(0, 3),
+        structural_metadata={},
+    )
+    cand = CandidateResolution(
+        candidate_id="c", unit_id="f:1:0", model_name="m", prompt_version="v",
+        resolved_text=text, provenance="plain_llm")
+    return unit, cand
+
+
+def test_the_repair_that_restored_nothing_is_journaled():
+    """fmt-history-0005: the answer's slip disabled the repair and no line
+    said so. A repair with lines to restore and none restored is
+    journaled with the reason; nothing is said when nothing was dropped."""
+    from types import SimpleNamespace
+    orch = _repair_orch()
+    validation = SimpleNamespace(passed=True, hard_failures=[], warnings=[], features={})
+
+    unit, cand = _unit_and_cand(_SLIPPED)
+    kept, _ = orch._try_intent_coverage_repair(unit, cand, validation)
+    assert kept is cand
+    (event, payload), = orch.journal.events
+    assert event == "intent_coverage_repair_declined"
+    assert payload["candidate_id"] == "c"
+    assert payload["dropped_lines"] == 2
+    assert "every trial unbalanced" in payload["reason"]
+
+    orch = _repair_orch()
+    unit, cand = _unit_and_cand(_SIDES)
+    kept, _ = orch._try_intent_coverage_repair(unit, cand, validation)
+    assert kept is cand and orch.journal.events == []
