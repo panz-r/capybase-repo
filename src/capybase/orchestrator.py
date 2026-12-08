@@ -13849,30 +13849,27 @@ attach_brief_advisory(prompt, _brief, _budget)
                                 self._write_worktree_only(
                                     path, _wf_buf, accepted=_cand_list)
                             if not _wf_val.passed:
-                                # R71-IC2 (under the union
-                                # bar): a union-RICH side failing only
-                                # on the duplicate class gets the
-                                # eradication weave BEFORE the decline —
-                                # the prusaslicer-0012 cure (both sides
-                                # failed the same duplicate; the rung
-                                # built for it was never fed).
+                                # A whole-file side failing only on the
+                                # duplicate class gets one eradication
+                                # pass before it declines: both sides
+                                # can fail the same duplicate, and the
+                                # rung built for it was never fed.
+                                _dupish = any(
+                                    ("defined more than once" in (
+                                        getattr(f, "message", "") or ""))
+                                    or ("redefinition of" in (
+                                        getattr(f, "message", "") or ""))
+                                    or ("duplicate definition" in (
+                                        getattr(f, "message", "") or ""))
+                                    # RR58-31: rustc's E0428
+                                    or ("defined multiple times" in (
+                                        getattr(f, "message", "") or ""))
+                                    for f in _wf_val.hard_failures)
                                 _weaved = None
-                                if _pbar:
-                                    _dupish = any(
-                                        ("defined more than once" in (
-                                            getattr(f, "message", "") or ""))
-                                        or ("redefinition of" in (
-                                            getattr(f, "message", "") or ""))
-                                        or ("duplicate definition" in (
-                                            getattr(f, "message", "") or ""))
-                                        # RR58-31: rustc's E0428
-                                        or ("defined multiple times" in (
-                                            getattr(f, "message", "") or ""))
-                                        for f in _wf_val.hard_failures)
-                                    if _dupish:
-                                        _weaved = _portfolio_dup_weave(
-                                            self, path, language, original,
-                                            _cand_list, _wf_val)
+                                if _dupish:
+                                    _weaved = _portfolio_dup_weave(
+                                        self, path, language, original,
+                                        _cand_list, _wf_val)
                                 if _weaved is None:
                                     # Visibility: the cross-unit portfolio
                                     # used to decline silently, hiding WHY

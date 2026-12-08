@@ -6,6 +6,7 @@ still declines. The loop's landing (``_portfolio_land_pick``) is pinned
 here too. A union bar once rode that landing and these seats measured
 its fault arm; the bar is removed.
 """
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import capybase.orchestrator as orch_mod
@@ -136,3 +137,16 @@ def test_rr58_33_the_landing_wiring_end_to_end():
     assert (side2, share2) == ("current", 0.25)
     assert res2.escalated is False and res2.reason == ""
     assert [n for n, _p in events2] == ["whole_file_portfolio"]
+
+
+def test_the_weave_runs_whatever_the_config():
+    """The loop's surface is its iteration, which no stand-in drives;
+    this reads the seat's own window. The weave waited on a config
+    field that no section defines, so no live run ever reached it: the
+    whole-file side declined with the duplicate the rung exists for."""
+    src = Path(orch_mod.__file__).read_text()
+    i = src.index("_weaved = _portfolio_dup_weave(")
+    before = src[i - 1100:i]
+    assert "takeover_union_bar" not in before
+    assert "if _pbar:" not in before
+
