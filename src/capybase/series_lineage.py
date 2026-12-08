@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -313,43 +313,3 @@ def verify_lineage(entry: SeriesLineage, *, original_texts,
                            f"{region.path} — the entity moved or "
                            f"was renamed")
     return reasons
-
-
-def verify_series_lineage(entries, *, tree: str, original_texts,
-                          current_texts):
-    """Verification before authoritative use, over a series'
-    entries: (verified, stale).
-
-    The input is DEDUPED BY KEY FIRST (last occurrence wins) — the
-    documented flow persists promotions by appending, so the raw
-    store's history carries superseded states of one entity; those
-    are not verified, not reported stale, simply superseded (pass
-    ``latest_lineages(store.load())`` or the raw list — both are
-    safe).
-
-    verified — fresh copies carrying ``last_verified_tree=tree``
-    (promotion; the inputs are never mutated — the store is
-    append-only and persisting the promotion is the caller's
-    append). The span re-check runs EVEN when the entry already
-    claims this tree — the belt catches corrupted or forged
-    records, not just drift.
-
-    stale — (entry, reason) pairs, EXCLUDED from authoritative use:
-    the caller recomputes the correspondence, never trusts the
-    record. An EMPTY ``tree`` stalenesses every entry: promotion to
-    a meaningless identity is worse than no verification."""
-    verified: list[SeriesLineage] = []
-    stale: list[tuple[SeriesLineage, str]] = []
-    current = latest_lineages(entries)
-    if not tree:
-        return [], [(e, "empty tree identity — verification "
-                        "requires the tree being verified against")
-                    for e in current]
-    for e in current:
-        reasons = verify_lineage(e, original_texts=original_texts,
-                                 current_texts=current_texts)
-        if reasons:
-            stale.append((e, "; ".join(reasons)))
-        else:
-            verified.append(replace(e, last_verified_tree=tree))
-    return verified, stale

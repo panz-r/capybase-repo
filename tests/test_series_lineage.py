@@ -12,7 +12,6 @@ from capybase.series_lineage import (
     SeriesLineageStore,
     latest_lineages,
     verify_lineage,
-    verify_series_lineage,
 )
 
 ORIG_TEXTS = {
@@ -131,48 +130,6 @@ def test_region_only_entry_checks_fit_alone():
                    current_texts=CUR_TEXTS))
 
 
-def test_promotion_against_a_new_tree():
-    # written at replay time against tree0; the next commit in the
-    # series produces tree1 — the spans still match tree1's texts,
-    # so the entry is VERIFIED and PROMOTED (a fresh copy; the
-    # input untouched)
-    e = _entry(last_verified_tree="tree0")
-    verified, stale = verify_series_lineage(
-        [e], tree="tree1", original_texts=ORIG_TEXTS,
-        current_texts=CUR_TEXTS)
-    assert not stale
-    assert len(verified) == 1
-    assert verified[0].last_verified_tree == "tree1"
-    assert e.last_verified_tree == "tree0"     # never mutated
-
-
-def test_stale_is_excluded_never_trusted():
-    drifted = _entry(current=EntityRegion("send_v2", "net.py",
-                                          (1, 1)))
-    verified, stale = verify_series_lineage(
-        [drifted], tree="tree1", original_texts=ORIG_TEXTS,
-        current_texts=CUR_TEXTS)
-    assert not verified
-    assert len(stale) == 1
-    entry, reason = stale[0]
-    assert entry is drifted
-    assert "no longer brackets" in reason
-
-
-def test_belt_rechecks_even_a_claiming_entry():
-    # the entry CLAIMS last_verified_tree=tree1 but the spans do
-    # not bracket anything — a corrupted or forged record is stale
-    # regardless of its claim
-    forged = _entry(last_verified_tree="tree1",
-                    current=EntityRegion("send_v2", "net.py",
-                                         (1, 1)))
-    verified, stale = verify_series_lineage(
-        [forged], tree="tree1", original_texts=ORIG_TEXTS,
-        current_texts=CUR_TEXTS)
-    assert not verified
-    assert len(stale) == 1
-
-
 def test_latest_lineages_last_wins_per_original_key():
     first = _entry(current=EntityRegion("send_v2", "net.py",
                                         (3, 4)))
@@ -189,59 +146,6 @@ def test_latest_lineages_last_wins_per_original_key():
     assert by_entity["send"].current.entity == "send_v3"
     assert by_entity["send"].last_verified_tree == "tree2"
     assert by_entity["recv"].current.entity == "recv2"
-
-
-def test_raw_history_is_deduped_before_verification():
-    # the review's probe, pinned: the documented flow persists
-    # promotions by appending, so the raw history carries the
-    # superseded pre-promotion state of the same entity —
-    # verification dedupes by key FIRST (last occurrence wins):
-    # one verified entry, no duplicate correspondences, and the
-    # superseded state is neither verified nor reported stale
-    pre = _entry(last_verified_tree="tree0")
-    promoted = _entry(last_verified_tree="tree1")
-    verified, stale = verify_series_lineage(
-        [pre, promoted], tree="tree2", original_texts=ORIG_TEXTS,
-        current_texts=CUR_TEXTS)
-    assert len(verified) == 1
-    assert verified[0].last_verified_tree == "tree2"
-    assert not stale
-
-
-def test_empty_tree_identity_stalenesses_everything():
-    # promotion to a meaningless identity is worse than no
-    # verification — an empty tree excludes every entry with the
-    # honest reason
-    e = _entry(last_verified_tree="tree1")
-    verified, stale = verify_series_lineage(
-        [e], tree="", original_texts=ORIG_TEXTS,
-        current_texts=CUR_TEXTS)
-    assert not verified
-    assert len(stale) == 1
-    assert "empty tree identity" in stale[0][1]
-
-
-def test_end_to_end_series(tmp_path):
-    # the registered story: replay-time write -> next commit's tree
-    # -> promotion -> drift -> stale -> recompute (the caller's)
-    store = SeriesLineageStore(
-        tmp_path / "stack-1" / "lineage.jsonl")
-    store.append(_entry(last_verified_tree="tree0"))
-    # commit 2 lands: same correspondence holds in its tree
-    verified, stale = verify_series_lineage(
-        store.load(), tree="tree1", original_texts=ORIG_TEXTS,
-        current_texts=CUR_TEXTS)
-    assert len(verified) == 1 and not stale
-    store.append(verified[0])      # persist the promotion
-    # commit 3 refactors the file: the entity is gone — stale,
-    # excluded, and the latest view still exposes the record for
-    # the recompute's diffing
-    drifted_texts = {"net.py": "import core\n"}
-    verified2, stale2 = verify_series_lineage(
-        latest_lineages(store.load()), tree="tree2",
-        original_texts=ORIG_TEXTS, current_texts=drifted_texts)
-    assert not verified2
-    assert len(stale2) == 1
 
 
 def test_rr14_33_operator_entities_bracket():
@@ -311,29 +215,23 @@ def test_rr20_78_inverted_span_declines_instead_of_promoting():
     (live-probed pre-fix). from_dict already rejects the shape at
     load; the judge now distrusts its in-memory inputs the same way."""
     from capybase.series_lineage import (
-        EntityRegion, SeriesLineage, verify_series_lineage)
+        EntityRegion, SeriesLineage, verify_lineage)
     texts = {"a.py": "\n".join(f"line{i}" for i in range(1, 101))}
     entry = SeriesLineage(
         series_id="s1",
         original=EntityRegion(entity="", path="a.py", span=(20, 10)),
         current=EntityRegion(entity="", path="a.py", span=(45, 12)))
-    verified, stale = verify_series_lineage(
-        [entry], tree="T2", original_texts=texts, current_texts=texts)
-    assert verified == []
-    assert len(stale) == 1
-    # both sides' drift reasons, joined per the stale-report contract
-    assert "original: span (20, 10) no longer fits" in stale[0][1]
-    assert "current: span (45, 12) no longer fits" in stale[0][1]
+    reasons = verify_lineage(
+        entry, original_texts=texts, current_texts=texts)
+    assert any("original: span (20, 10) no longer fits" in r for r in reasons)
+    assert any("current: span (45, 12) no longer fits" in r for r in reasons)
     # controls: the degenerate-but-ordered spans still verify — a
     # single line (5, 5) and a legal multi-line span
     ok = SeriesLineage(
         series_id="s2",
         original=EntityRegion(entity="", path="a.py", span=(5, 5)),
         current=EntityRegion(entity="", path="a.py", span=(10, 20)))
-    verified2, _ = verify_series_lineage(
-        [ok], tree="T2", original_texts=texts, current_texts=texts)
-    assert len(verified2) == 1
-    assert verified2[0].last_verified_tree == "T2"
+    assert verify_lineage(ok, original_texts=texts, current_texts=texts) == []
 
 
 def test_rr21_17_operator_tails_do_not_match_compound_operators():

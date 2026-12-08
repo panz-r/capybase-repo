@@ -155,7 +155,6 @@ UNLOADED_NAMES = {
     "capybase.policies.unregister_shadow",
     "capybase.provenance.is_valid",
     "capybase.repair_task.parse_transform_response",
-    "capybase.series_lineage.verify_series_lineage",
 }
 
 
