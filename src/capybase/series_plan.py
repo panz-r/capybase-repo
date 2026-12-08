@@ -20,16 +20,16 @@ tree; a future commit's patch-map regions are PROJECTIONS, never
 precomputed truth). v1: the shell with the freshness contract; the
 correspondence proofs are M13-2's lineage work.
 
-M13-2 (S30-53): THE PERSISTENT CROSS-COMMIT LINEAGE — the authority
-chain (LineageEntry + LineageStore) with APPLY/SATISFIED as the
-second guard.
+M13-2 (S30-53): THE PERSISTENT CROSS-COMMIT LINEAGE — an authority
+chain with APPLY/SATISFIED as the second guard. Its store had no
+caller and is gone; the projection above is what the plan carries.
 
 M13-3 (S30-54): THE DOWNSTREAM DEPENDENCY MAP — the static per-
 position marking of what the remaining series touches.
 
 The M13 consumers (attribution, backward_feed, forecast,
-continuity, routing_features) walk this plan's vocabulary and
-structures; the orchestrator builds and journals it per stop.
+routing_features) walk this plan's vocabulary and structures; the
+orchestrator builds and journals it per stop.
 """
 
 from __future__ import annotations
@@ -413,122 +413,6 @@ class SeriesProjection:
 AUTHORITATIVE = "AUTHORITATIVE"      # lineage + fresh proof + eligible
 CANDIDATE_ONLY = "CANDIDATE_ONLY"    # lineage recorded, unproven
 STALE = "STALE"                      # the tree moved — recompute
-
-
-@dataclass
-class LineageEntry:
-    """One (file, entity) region's cross-commit lineage.
-
-    The entry is keyed by the path AT RECORD TIME: when the plan
-    reports a rename the consumer re-records under the new path (the
-    old entry degrades to candidate — prove() never guesses paths).
-    transport_eligible is the AUDIT RECORD of the last eligibility
-    determination only — safe_to_apply never consults it (the live
-    eligibility parameter is the guard); the field cannot smuggle
-    authority."""
-
-    file: str
-    entity: str
-    origin_sha: str              # the topic commit that last touched it
-    origin_fingerprint: str      # the region content hash AT origin
-    mapping: "tuple[str, tuple[int, int]] | None" = None  # candidate
-    proof_tree_oid: str = ""     # the tree the proof was taken against
-    proven_span: "tuple[int, int] | None" = None
-    transport_eligible: "bool | None" = None  # audit record — never the guard
-
-    def fresh_at(self, tree_oid: str) -> bool:
-        return bool(tree_oid) and tree_oid == self.proof_tree_oid
-
-
-class LineageStore:
-    """The persistent lineage — record, prove, invalidate, reuse. The
-    finder (locating an entity in a tree text and returning its span
-    + fingerprint) is INJECTED: the store never touches the tree
-    itself, so the proof is always the caller's current-tree
-    evidence."""
-
-    def __init__(self):
-        self._entries: dict[tuple[str, str], LineageEntry] = {}
-
-    def record(self, file: str, entity: str, origin_sha: str,
-               origin_fingerprint: str) -> LineageEntry:
-        key = (file, entity)
-        ent = self._entries.get(key)
-        if ent is None:
-            ent = LineageEntry(
-                file=file, entity=entity, origin_sha=origin_sha,
-                origin_fingerprint=origin_fingerprint)
-            self._entries[key] = ent
-            return ent
-        if origin_sha != ent.origin_sha:
-            # history ADVANCED: a later topic commit touched this
-            # region (the expected replay pattern). The origin moves
-            # with it and any live proof is VOID — it described the
-            # old origin's region content; region identity must be
-            # re-taken against the new origin fingerprint.
-            ent.origin_sha = origin_sha
-            ent.origin_fingerprint = origin_fingerprint
-            ent.proven_span = None
-            ent.proof_tree_oid = ""
-        # the same origin re-recorded is idempotent — the fingerprint
-        # AT origin is immutable (a differing fingerprint for the same
-        # sha is a caller contradiction; the first recording stands)
-        return ent
-
-    def get(self, file: str, entity: str) -> LineageEntry | None:
-        return self._entries.get((file, entity))
-
-    def entries(self) -> tuple:
-        """The recorded entries (a read-only snapshot — M13-8's
-        lineage_strength reads it; mutation goes through record)."""
-        return tuple(self._entries.values())
-
-    def prove(self, entry: LineageEntry, tree_oid: str, finder):
-        """Take the correspondence proof against the CURRENT tree:
-        the finder returns (span, fingerprint) for the entity in the
-        current tree text, or None. The proof holds iff the CURRENT
-        fingerprint matches the ORIGIN's (region identity) — and it
-        is tied to this tree OID. A coincidental preimage match at a
-        LATER tree never resurrects an earlier proof. A proof without
-        a tree anchor is refused outright (False, nothing mutated):
-        an empty tree_oid must never silently destroy a live proof
-        taken against a real tree."""
-        if not tree_oid:
-            return False
-        found = finder(entry.file, entry.entity)
-        if found is None:
-            entry.proven_span = None
-            entry.proof_tree_oid = ""
-            return False
-        span, fingerprint = found
-        entry.mapping = (entry.file, span)
-        if fingerprint == entry.origin_fingerprint:
-            entry.proof_tree_oid = tree_oid
-            entry.proven_span = span
-            return True
-        # the region identity FAILED at this tree: any earlier proof
-        # is void — the entry is a mere mapping candidate (S30-53:
-        # a coincidentally-matching name never re-proves)
-        entry.proven_span = None
-        entry.proof_tree_oid = ""
-        return False
-
-    def authority(self, entry: LineageEntry, tree_oid: str) -> str:
-        if entry.proven_span is None or not entry.proof_tree_oid:
-            return CANDIDATE_ONLY   # no live proof anywhere
-        if not entry.fresh_at(tree_oid):
-            return STALE            # was proven; the tree moved
-        return AUTHORITATIVE
-
-    def safe_to_apply(self, entry: LineageEntry, tree_oid: str,
-                      eligibility: "bool | None") -> bool:
-        """THE SECOND GUARD (the law): APPLY/SATISFIED requires BOTH
-        the fresh correspondence proof AND the transport eligibility
-        — a passing eligibility gate alone can NEVER make stale (or
-        unproven) lineage safe."""
-        if eligibility is not True:
-            return False
-        return self.authority(entry, tree_oid) == AUTHORITATIVE
 
 
 # ---------------------------------------------------------------------------

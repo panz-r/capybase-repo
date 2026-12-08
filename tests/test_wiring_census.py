@@ -150,7 +150,6 @@ UNLOADED_NAMES = {
     "capybase.comment_claims.parse_atomized_claims",
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
-    "capybase.continuity.downstream_continuity",
     "capybase.critic_dedup._critic_warning",  # no test, no caller
     "capybase.fingerprints.diagnostic_identity",
     "capybase.fingerprints.toolchain_join",
@@ -177,16 +176,12 @@ UNLOADED_NAMES = {
     "capybase.quality.compare_scores",
     "capybase.repair_task.parse_transform_response",
     "capybase.resurrection.scan_step",
-    "capybase.routing_features.post_candidate_features",
-    "capybase.routing_features.pre_candidate_features",
-    "capybase.routing_features.require_phase",
     "capybase.runlock.write_lock",
     "capybase.semantic_enforcement.load_enforcement_decision",
     "capybase.semantic_probes.generate_probes",
     "capybase.semantic_probes.rank_probes",
     "capybase.semantic_shadow.shadow_summary",
     "capybase.series_lineage.verify_series_lineage",
-    "capybase.series_plan.LineageStore",
     "capybase.series_plan.SeriesProjection",
     # held up only by a module the removal took; threads two private
     # keywords through the live correlate_site
