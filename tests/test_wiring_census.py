@@ -175,9 +175,6 @@ UNLOADED_NAMES = {
     "capybase.semantic_shadow.shadow_summary",
     "capybase.series_lineage.verify_series_lineage",
     "capybase.series_plan.SeriesProjection",
-    # held up only by a module the removal took; threads two private
-    # keywords through the live correlate_site
-    "capybase.sibling_evidence.correlate_sites",
     "capybase.signature_repair.find_declaration_line",
     "capybase.stats.hodges_lehmann",
     "capybase.stats.huber_loss",

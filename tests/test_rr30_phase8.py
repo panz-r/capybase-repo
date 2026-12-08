@@ -269,25 +269,17 @@ def test_rr30_39_one_reader_three_consumers(tmp_path):
 
 # ---------------------------------------------------------------- 35+36
 
-def test_rr30_35_pure_insert_sites_decline_named():
-    """RR30-35 (fails pre-fix): an empty needle matches every
-    position — three identical pure inserts became a site with s0="",
-    the ordinal picked the ordinal-th line of the file, and a
-    FourWayExample(s0="", s1=<inserted>) shipped as a 'unique
-    contiguous match'."""
-    from capybase.sibling_evidence import (
-        SITE_DEGENERATE, correlate_site, mine_repeated_sites,
-    )
-    from types import SimpleNamespace
+def test_rr30_35_pure_insert_sites_are_mined_with_an_empty_s0():
+    """RR30-35: three identical pure inserts become a site with an
+    empty s0 — the miner records the shape as it is, and every
+    consumer that locates a site by its s0 must decline it."""
+    from capybase.sibling_evidence import mine_repeated_sites
     before = "a\nb\nc\nd\n"
     after = "X\na\nX\nb\nc\nd\n"
     rep = mine_repeated_sites("f.txt", before, after, min_repeats=2)
     degenerate = [s for s in rep.sites if not s.s0]
-    assert degenerate                       # the shape is mined...
-    site = SimpleNamespace(s0="", s1="INSERTED\n", ordinal=0,
-                           repeats=2)
-    outcome, ex = correlate_site(site, before, after)
-    assert outcome == SITE_DEGENERATE and ex is None   # ...and declines
+    assert degenerate and degenerate[0].s1 == "X\n"
+
 
 
 def test_rr30_36_independence_counts_content_not_spelling():

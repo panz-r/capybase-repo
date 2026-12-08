@@ -7,10 +7,12 @@ is S0->S1 TRANSLATED INTO T0->T1 — the topic's before/after at a
 site, the evolved target's before, and the SUCCESSFUL REPLAY'S
 OBSERVED realization — never merely T0->T1 (which would infer
 target-local incidental changes). Slice 1 mines the S0/S1 side
-(the repeated sites in ONE source edit); slice 2 correlates the
-T0/T1 side over a clean replay; the M14-2 families mine the
+(the repeated sites in ONE source edit); the M14-2 families mine the
 VARYING-ARGUMENT transformation (one family with a hole, not N
-unrelated pairs). The families' real venue — the runtime
+unrelated pairs). The T0/T1 half — a site's text in the evolved
+target and the clean replay's observed realization there — was
+correlated over a clean replay by a function no run called, and is
+not mined here. The families' real venue — the runtime
 trajectory's full commit diffs — is the registered follow-up.
 
 PROVENANCE (closed): AUTHORITATIVE_CLEAN — the only tier schema
@@ -31,7 +33,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 #: the provenance tiers (closed; only the first exists yet)
 AUTHORITATIVE_CLEAN = "AUTHORITATIVE_CLEAN"
@@ -171,176 +173,6 @@ def support_tier(independent: int) -> str:
     if independent == LADDER_REUSE_ONLY:
         return TIER_REUSE_ONLY
     return TIER_ABSTAIN
-
-
-@dataclass(frozen=True)
-class FourWayExample:
-    """The completed four-way SiblingExample (the registration's
-    law): the transformation learned is S0->S1 TRANSLATED INTO
-    T0->T1 — T1 is the clean replay's OBSERVED realization at the
-    site (which may ADAPT S1 when the evolved target demands it —
-    the adaptation IS the evidence)."""
-
-    s0: str
-    s1: str
-    t0: str                    # the site's text in the evolved target
-    t1: str                    # the OBSERVED realization (may != S1)
-    correspondence: tuple = ()  # the evidence labels
-    provenance: str = AUTHORITATIVE_CLEAN
-
-
-#: the correlation outcomes (closed)
-CORRELATED = "correlated"
-SITE_ABSENT = "site_absent"          # S0 not found in T0
-SITE_AMBIGUOUS = "site_ambiguous"    # multiple S0 matches — abstain
-NOT_REALIZED = "not_realized"        # the replay left the site unchanged
-# RR22-22: the source had `repeats` occurrences but the target has a
-# DIFFERENT count — an upstream commit deleted, duplicated, or already
-# applied the transformation at some occurrence, and the ordinal->
-# position mapping is no longer trustworthy. The alignment is
-# UNKNOWABLE from text alone: named and abstained, never guessed
-# (the blueprint's proportional-ratio interpolation REJECTED — it
-# manufactures exactly the false FourWayExample it claims to prevent,
-# just smoothly).
-SITE_DRIFT = "site_drift"
-# RR30-35: an EMPTY s0 (a pure-insert site) — an empty needle matches
-# every position, so nothing is ambiguous and everything would be
-# fabricated (the ordinal-th line of the file read as "the site").
-SITE_DEGENERATE = "site_degenerate"
-
-
-@dataclass
-class CorrelationReport:
-    """The T0/T1 correlation over one clean replay."""
-
-    examples: list = field(default_factory=list)  # FourWayExample
-    outcomes: dict = field(default_factory=dict)  # outcome -> count
-
-
-def _line_positions(haystack: list, needle: list) -> list:
-    n = len(needle)
-    return [i for i in range(len(haystack) - n + 1)
-            if haystack[i:i + n] == needle]
-
-
-def correlate_site(site, t0_whole: str, t1_whole: str, *,
-                   _ops=None, _s0_count: "int | None" = None,
-                   ) -> "tuple[str, FourWayExample | None]":
-    """Correlate ONE mined site against a clean replay: locate
-    S0's lines in the evolved target (a UNIQUE contiguous match —
-    multiple matches are AMBIGUITY, absent is absent), then read
-    the replay's OBSERVED realization at that site from the
-    T0->T1 diff's overlapping hunk. Returns (outcome, example);
-    every non-correlated outcome is named, never a guess."""
-    t0_lines = t0_whole.splitlines(keepends=True)
-    t1_lines = t1_whole.splitlines(keepends=True)
-    s0_lines = site.s0.splitlines(keepends=True)
-    # RR30-35: a pure-insert site (s0 empty — 3+ identical inserts)
-    # has an empty needle: _line_positions matches EVERY index, the
-    # multi-match ambiguity branch never fires, and the RR22-22 drift
-    # guard degenerates to a same-line-count check — a FourWayExample
-    # with s0="" would be written into the sha-stamped manifest as a
-    # "unique contiguous match" that is neither unique nor a match
-    # (the exact false-example class the module's RR22-22 comment
-    # says interpolation was REJECTED for manufacturing). The
-    # orchestrator's conflict-local twin already guards `if s1_lines:`.
-    if not s0_lines:
-        return SITE_DEGENERATE, None
-    positions = _line_positions(t0_lines, s0_lines)
-    if not positions:
-        return SITE_ABSENT, None
-    if site.ordinal >= 0:
-        # the row's ORDINAL disambiguates the repeated pair (the
-        # miner's premise is recurrence — a unique-text-match
-        # locator alone would read every repeated site ambiguous)
-        # RR22-22: the ordinal indexes TEXTUAL occurrences, and it is
-        # only trustworthy when the target still holds the SOURCE's
-        # occurrence count (threaded as _s0_count by correlate_sites
-        # from the source text; the count is NOT site.repeats — that
-        # counts the transformed PAIR, a different quantity). A
-        # divergent count PROVES an earlier occurrence was deleted,
-        # duplicated, or already transformed upstream — every later
-        # position silently shifted (ordinal 1 credited with ordinal
-        # 2's edit, the false-FourWayExample find). One-sided guard:
-        # unequal counts decline; equal counts proceed.
-        if _s0_count is not None and _s0_count != len(positions):
-            return SITE_DRIFT, None
-        if site.ordinal >= len(positions):
-            return SITE_ABSENT, None
-        i = positions[site.ordinal]
-    elif len(positions) > 1:
-        return SITE_AMBIGUOUS, None     # unset ordinal, many matches
-    else:
-        i = positions[0]
-    end = i + len(s0_lines)
-    # the replay's hunks overlapping the site — MERGED (the
-    # S30-93b review: a site spanning a matched line between two
-    # changes has TWO overlapping ops; reading only the first
-    # dropped the second realization — a partial T1)
-    # RR17-62: the whole-file opcodes are LOOP-INVARIANT (one
-    # clean replay pair for every site) — correlate_sites computes
-    # them once and threads them here; a direct caller still
-    # computes its own (the keyword is private by convention)
-    ops = _ops if _ops is not None else difflib.SequenceMatcher(
-        None, t0_lines, t1_lines, autojunk=False).get_opcodes()
-    overlaps = [
-        (i1, i2, j1, j2) for op, i1, i2, j1, j2 in ops
-        if op != "equal" and i2 > i and i1 < end]
-    if not overlaps:
-        return NOT_REALIZED, None
-    t0_lo = min(o[0] for o in overlaps)
-    t0_hi = max(o[1] for o in overlaps)
-    t1_lo = min(o[2] for o in overlaps)
-    t1_hi = max(o[3] for o in overlaps)
-    t0_site = "".join(t0_lines[t0_lo:t0_hi])
-    t1_site = "".join(t1_lines[t1_lo:t1_hi])
-    return CORRELATED, FourWayExample(
-        s0=site.s0, s1=site.s1, t0=t0_site, t1=t1_site,
-        correspondence=(
-            f"S0==T0-block@{i} (unique contiguous match)",
-            f"S1<->T1 via the replay hunks "
-            f"(t0:{t0_lo}-{t0_hi}->t1:{t1_lo}-{t1_hi}, "
-            f"{len(overlaps)} hunk(s) merged)"))
-
-
-def correlate_sites(report, t0_whole: str, t1_whole: str, *,
-                    s0_whole: "str | None" = None,
-                    ) -> CorrelationReport:
-    """Correlate every mined site of a report against ONE clean
-    replay — the '14 callsites: 11 clean, 2 adapt, 1 conflicts'
-    census shape (the absent/ambiguous/not-realized outcomes
-    counted, never silently dropped). ``s0_whole`` (the source-side
-    text, RR22-22) enables the SITE_DRIFT guard: the target's
-    occurrence count diverging from the source's PROVES the
-    ordinal->position mapping shifted."""
-    out = CorrelationReport()
-    # RR17-62: ONE whole-file diff for the whole census — the old
-    # per-site-per-ordinal recompute was sites x repeats identical
-    # quadratic SequenceMatcher runs (the module's own docstring
-    # warns 'a giant file grinds for minutes')
-    _ops = difflib.SequenceMatcher(
-        None, t0_whole.splitlines(keepends=True),
-        t1_whole.splitlines(keepends=True),
-        autojunk=False).get_opcodes()
-    for site in report.sites:
-        # RR22-22: the source's TEXTUAL occurrence count per site (the
-        # drift guard's ground truth — unequal target counts prove
-        # the ordinal mapping shifted). None leaves the historical
-        # behavior (direct callers without the source text).
-        _s0_count = None
-        if s0_whole is not None:
-            _s0_count = len(_line_positions(
-                s0_whole.splitlines(keepends=True),
-                site.s0.splitlines(keepends=True)))
-        for ordinal in range(site.repeats):
-            outcome, example = correlate_site(
-                replace(site, ordinal=ordinal),
-                t0_whole, t1_whole, _ops=_ops, _s0_count=_s0_count)
-            out.outcomes[outcome] = (
-                out.outcomes.get(outcome, 0) + 1)
-            if example is not None:
-                out.examples.append(example)
-    return out
 
 
 # --- M14-2 slice 1: the argument-carrying call-site family ---
