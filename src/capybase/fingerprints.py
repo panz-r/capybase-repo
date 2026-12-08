@@ -123,28 +123,3 @@ def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
         f"{candidate_texts[p]}"
         for p in sorted(candidate_texts))
     return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
-
-
-def diagnostic_identity(diagnostic, roots: tuple[str, ...] = ()) \
-        -> tuple:
-    """DIAGNOSTIC identity (seed 4): the position-free tuple —
-    (tool, code, failure_class, symbol, normalized message,
-    normalized path). Delegates to DiagnosticFingerprint.of (the
-    class keeps its behavior; the service names it as THE canonical
-    diagnostic identity so nobody re-hashes a raw path beside it).
-    Equivalence: line numbers and severity are OUT; normalization
-    is IN; multiplicity counts (the multiset doctrine)."""
-    from capybase.causal_validation import DiagnosticFingerprint
-    return DiagnosticFingerprint.of(diagnostic, roots).line_free_key
-
-
-def toolchain_join(probe_outputs: list[str]) -> str:
-    """TOOLCHAIN identity (seed 5): the resolvable tools' first
-    version lines joined with " | " in probe order — byte-identical
-    to the orchestrator's _toolchain_fingerprint join. The probing
-    is the environment's (the orchestrator memoizes it); the JOIN
-    is canonical here so two subsystems cannot disagree about
-    whether tool order or separator matters. Equivalence: same
-    observable tool versions."""
-    return " | ".join(part.strip()
-                      for part in probe_outputs if part.strip())

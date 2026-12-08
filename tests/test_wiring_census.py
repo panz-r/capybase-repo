@@ -149,8 +149,6 @@ UNLOADED_NAMES = {
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
     "capybase.critic_dedup._critic_warning",  # no test, no caller
-    "capybase.fingerprints.diagnostic_identity",
-    "capybase.fingerprints.toolchain_join",
     "capybase.hypothesis._contradicts",
     "capybase.investigation.symbol_from_lines",
     # no test, no caller: nothing raises or catches it

@@ -11,7 +11,6 @@ explicit, and the unknowns stay distinct.
 from __future__ import annotations
 
 from capybase.causal_validation import (
-    Diagnostic,
     baseline_cache_key as seed_baseline_key,
     command_fingerprint as seed_command_fp,
 )
@@ -34,8 +33,6 @@ from capybase.fingerprints import (
     baseline_cache_key,
     candidate_fingerprint,
     command_fingerprint,
-    diagnostic_identity,
-    toolchain_join,
 )
 from capybase.repair_loop import (
     candidate_fingerprint as seed_candidate_fp,
@@ -86,29 +83,6 @@ def test_candidate_fingerprint_is_byte_equivalent():
     changed = dict(texts, **{"a.py": "y = 3\n"})
     assert candidate_fingerprint(changed) != \
         candidate_fingerprint(texts)
-
-
-def test_diagnostic_identity_is_the_canonical_tuple():
-    d = Diagnostic(tool="gcc", message="unused variable 'x'",
-                   symbol="x", path="src/a.c", line=12)
-    ident = diagnostic_identity(d)
-    # semantics: position OUT, normalization IN — the same defect at
-    # a different line is the SAME identity
-    d2 = Diagnostic(tool="gcc", message="unused variable 'x'",
-                    symbol="x", path="src/a.c", line=40)
-    assert diagnostic_identity(d2) == ident
-    d3 = Diagnostic(tool="gcc", message="unused variable 'y'",
-                    symbol="y", path="src/a.c", line=12)
-    assert diagnostic_identity(d3) != ident
-
-
-def test_toolchain_join_is_the_seed_separator():
-    # the orchestrator's _toolchain_fingerprint joins with " | " —
-    # byte-compatible, in probe order, blanks dropped
-    assert toolchain_join(["cargo 1.74.0 (amd64)",
-                           "  gcc 12.3.0  ", ""]) == \
-        "cargo 1.74.0 (amd64) | gcc 12.3.0"
-    assert toolchain_join(["a", "b"]) != toolchain_join(["b", "a"])
 
 
 # --- EF12: the freshness law --------------------------------------------
@@ -254,50 +228,6 @@ def test_model_proposals_stay_context_under_the_law():
     fab.observe(model, claims=[c])
     assert fab.claim_state(
         c, current={"tree:abc": "fp1"}) == ClaimState.UNKNOWN
-
-
-def test_toolchain_join_matches_the_seed_method(monkeypatch):
-    """The REAL cross-implementation pin for seed 5 (the review
-    promoted the hand-written expectation): drive the orchestrator's
-    actual _toolchain_fingerprint with faked probes — including a
-    whitespace-padded stdout, so the strip semantics are exercised —
-    and require byte-equality with the canonical join."""
-    import subprocess
-    from types import SimpleNamespace
-
-    from capybase.orchestrator import Orchestrator
-
-    fake = {
-        ("cargo", "rustc", "--version"):
-            "cargo 1.74.0 (asd 1234)\nrelease 1.74",
-        ("gcc", "-dumpfullversion"): "  12.3.0  \n",
-        ("python3", "--version"): "Python 3.11.2\n",
-    }
-    real_run = subprocess.run
-
-    def _fake_run(cmd, **_kw):
-        out = fake.get(tuple(cmd))
-        if out is None:
-            return SimpleNamespace(returncode=1, stdout="", stderr="")
-        return SimpleNamespace(returncode=0, stdout=out, stderr="")
-
-    monkeypatch.setattr(subprocess, "run", _fake_run)
-    seed_fp = Orchestrator._toolchain_fingerprint(SimpleNamespace())
-    first_lines = [fake[tuple(p)].strip().splitlines()[0]
-                   for p in (("cargo", "rustc", "--version"),
-                             ("gcc", "-dumpfullversion"),
-                             ("python3", "--version"))]
-    assert seed_fp == toolchain_join(first_lines)
-    assert seed_fp == ("cargo 1.74.0 (asd 1234) | 12.3.0 "
-                       "| Python 3.11.2")
-    # a failed probe contributes NOTHING (the seed skips, the
-    # canonical drops blanks — equivalence preserved)
-    monkeypatch.setattr(subprocess, "run",
-                        lambda cmd, **_kw: SimpleNamespace(
-                            returncode=1, stdout="", stderr=""))
-    stub = SimpleNamespace()
-    assert Orchestrator._toolchain_fingerprint(stub) == ""
-    assert toolchain_join([]) == ""
 
 
 def test_the_composite_form_errs_conservative():
