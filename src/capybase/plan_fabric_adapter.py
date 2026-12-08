@@ -19,9 +19,8 @@ adapter's discipline, mirrored):
 
 THE PROVIDER AXIS (the registration's correction 8): every record
 carries ``raw_details["provider"]`` — the model profile the run
-used. The offline question's provider dimension ("which new
-provider enabled it") reads the axis across replays via
-:func:`provider_axis`.
+used, so an offline reader can take the provider dimension ("which
+new provider enabled it") across replays.
 
 SHADOW PARITY: the legacy decision (the hook's fully-verified bar
 => rescue; anything less => the resolver) must read as the fabric
@@ -217,16 +216,3 @@ def plan_shadow_parity(plan, fabric: Fabric, *, candidate_ref,
                        f"(rule {decision.rule_path}) != legacy "
                        f"{'rescued' if legacy_rescued else 'deferred'}"]
     return True, []
-
-
-def provider_axis(records) -> dict[str, int]:
-    """The provider dimension of the offline question: the distinct
-    ``provider`` labels among a replay's planner records and their
-    counts — 'which new provider enabled it' reads this across
-    runs."""
-    out: dict[str, int] = {}
-    for r in records:
-        label = (getattr(r, "raw_details", None) or {}).get(
-            "provider") or "?"
-        out[label] = out.get(label, 0) + 1
-    return out

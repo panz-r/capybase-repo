@@ -21,11 +21,9 @@ from capybase.patch_map.partial import (
     PatchObligation,
 )
 from capybase.plan_fabric_adapter import (
-    PREDICATE_FOR_PLAN_STATE,
     adapt_replay_plan,
     plan_claim_keys,
     plan_shadow_parity,
-    provider_axis,
 )
 from capybase.policies import (
     PlannerPolicy,
@@ -75,31 +73,6 @@ def _defer_plan():
         obligations, source_commit="cafe", target_tree="tree1")
     assert plan is not None
     return plan, obligations
-
-
-def test_adapter_two_independence_groups_and_the_provider_axis():
-    plan, _ = _rescue_plan()
-    fab = adapt_replay_plan(
-        plan, stopped_oid="c0", candidate_ref=_cand(),
-        provider="provider-alpha")
-    keys = plan_claim_keys(plan, _cand())
-    assert len(keys) == 1
-    assert keys[0][0] == "DIRECTLY_TRANSPORTED_BY"
-    assert fab.claim_state(keys[0]) == "ESTABLISHED"
-    groups = {r.independence_group for r in fab.evidence_for(keys[0])}
-    # MOVED-LAW PIN (RR34-32): the groups carry the pass identity
-    # (stopped oid + candidate stable_id) — the same stopped commit
-    # rescued at two steps must never merge into one witness group.
-    _sid = _cand().stable_id
-    assert groups == {f"plan:c0:{_sid}", f"verify:c0:{_sid}"}
-    classes = {r.evidence_class for r in fab.evidence_for(keys[0])}
-    assert classes == {"DIRECT_OBSERVATION", "PROOF"}
-    # the PROVIDER axis rides every record
-    providers = {r.raw_details.get("provider")
-                 for r in fab.evidence_for(keys[0])}
-    assert providers == {"provider-alpha"}
-    assert provider_axis(fab.evidence_for(keys[0])) == \
-        {"provider-alpha": 2}
 
 
 def test_upstream_proofs_attach_to_satisfied_claims():

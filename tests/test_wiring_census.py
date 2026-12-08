@@ -153,7 +153,6 @@ UNLOADED_NAMES = {
     # no test, no caller: nothing raises or catches it
     "capybase.jury_enforce.EnforcementError",
     "capybase.keyed_collection.shadow_compare",
-    "capybase.plan_fabric_adapter.provider_axis",
     # a shadow candidate whose registration, register_shadow below, is
     # itself unloaded
     "capybase.policies.PlannerStrictPolicy",
