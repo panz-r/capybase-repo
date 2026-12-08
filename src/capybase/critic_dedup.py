@@ -12,23 +12,6 @@ from __future__ import annotations
 
 from capybase.conflict_model import VerificationFailure, VerificationResult, VerificationWarning
 
-def _critic_warning(validation: VerificationResult) -> VerificationWarning | None:
-    """The verifier-critic's warning on this candidate, if it flagged one.
-
-    Returns the (single) ``verifier_model`` ``VerificationWarning`` from the
-    validation, or None when the critic didn't flag (confirmed both sides,
-    skipped, or the critic wasn't enabled). Used to (a) route the retry to the
-    separate critic budget and (b) seed the critic's verdict into the repair
-    prompt as actionable feedback.
-
-    PoLL jury (§2.1): matches ANY ``verifier_model*`` warning (the preservation
-    critic ``verifier_model`` OR a jury member like ``verifier_model_conflict``)
-    — the union of the jury's flags. Returns the first found.
-    """
-    for w in validation.warnings:
-        if w.validator == "verifier_model" or w.validator.startswith("verifier_model_"):
-            return w
-    return None
 
 def _critic_failure(
     warning: VerificationWarning, dropped_units: list | None = None
@@ -74,9 +57,9 @@ def _all_critic_warnings(validation: VerificationResult) -> list[VerificationWar
     """Every ``verifier_model*`` warning (the full PoLL jury output).
 
     PoLL jury (§2.1) emits up to N ``verifier_model*`` warnings — one per jury
-    member. ``_critic_warning`` returns only the FIRST; this returns the full
-    list so :func:`_dedupe_critic_warnings` can merge equivalent flags before
-    they dilute the plan-first step's attention.
+    member. This returns the full list so :func:`_dedupe_critic_warnings`
+    can merge equivalent flags before they dilute the plan-first step's
+    attention.
     """
     return [
         w for w in validation.warnings
