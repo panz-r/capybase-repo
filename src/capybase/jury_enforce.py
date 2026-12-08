@@ -256,11 +256,6 @@ class CodeReopenOutcome(EnforcementOutcome):
 # ---------------------------------------------------------------------------
 
 
-class EnforcementError(Exception):
-    """Raised when the router itself misused (programming error), NOT for
-    fail-closed routing. Fail-closed states return a HumanReviewOutcome."""
-
-
 def _to_human_review(
     ctx: EnforcementContext, claim: Claim, reason: str,
     decision: RoutingDecision | None = None,
@@ -460,8 +455,7 @@ class EnforcementRouter:
     ) -> EnforcementOutcome:
         """Route one claim to a first-class typed outcome, fail-closed.
 
-        Never raises for a degraded state — returns a HumanReviewOutcome. Raises
-        :class:`EnforcementError` only on programming misuse (wrong ctx shape).
+        Never raises for a degraded state — returns a HumanReviewOutcome.
         """
         effective = self.chair._effective_verdict(
             c_verdict.verdict if c_verdict else None,
@@ -804,7 +798,7 @@ __all__ = [
     "EnforcementOutcome", "AcceptOutcome",
     "CommentCounterexample", "CommentCounterexampleOutcome",
     "ReviewBundleSpec", "HumanReviewOutcome", "CodeReopenOutcome",
-    "EnforcementError", "EnforcementRouter",
+    "EnforcementRouter",
     "counterexample_to_failure",
     "AggregateEnforcementResult", "aggregate",
     "canonical_record_hash",

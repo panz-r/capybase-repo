@@ -148,8 +148,6 @@ UNLOADED_NAMES = {
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
     "capybase.investigation.symbol_from_lines",
-    # no test, no caller: nothing raises or catches it
-    "capybase.jury_enforce.EnforcementError",
     "capybase.keyed_collection.shadow_compare",
     # a shadow candidate whose registration, register_shadow below, is
     # itself unloaded
