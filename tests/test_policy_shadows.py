@@ -16,9 +16,7 @@ from capybase.evidence_fabric import EntityRef
 from capybase.policies import (
     SHADOW_POLICIES,
     RepairPolicy,
-    register_shadow,
     run_policy_shadows,
-    unregister_shadow,
 )
 from capybase.repair_fabric_adapter import (
     adapt_repair_plan,
@@ -69,7 +67,7 @@ def test_an_agreeing_candidate_journals_nothing():
     class SameRepair(RepairPolicy):
         name = "RepairPolicy"
 
-    register_shadow(SameRepair)
+    SHADOW_POLICIES[SameRepair.name] = SameRepair
     fab, active = _fab_and_decision()
     events: list[tuple[str, dict]] = []
     assert run_policy_shadows(
@@ -89,7 +87,7 @@ def test_a_disagreeing_candidate_journals_the_difference():
                                       "v2:strict-refused")
             return d
 
-    register_shadow(StrictRepair)
+    SHADOW_POLICIES[StrictRepair.name] = StrictRepair
     fab, active = _fab_and_decision()
     events: list[tuple[str, dict]] = []
     diffs = run_policy_shadows(
@@ -102,7 +100,7 @@ def test_a_disagreeing_candidate_journals_the_difference():
                         "shadow_result": "DECLINED",
                         "shadow_rule": "v2:strict-refused"}
     assert events == [("policy_shadow_difference", diffs[0])]
-    unregister_shadow("RepairPolicy")
+    SHADOW_POLICIES.pop("RepairPolicy", None)
 
 
 def test_a_raising_candidate_never_breaks_the_run():
@@ -126,7 +124,7 @@ def test_a_raising_candidate_never_breaks_the_run():
 
     fab, active = _fab_and_decision()
     events: list[tuple[str, dict]] = []
-    register_shadow(Broken)
+    SHADOW_POLICIES[Broken.name] = Broken
     diffs = run_policy_shadows(
         fab, list(active.input_claims), active,
         emit=lambda et, p: events.append((et, p)))
@@ -134,7 +132,7 @@ def test_a_raising_candidate_never_breaks_the_run():
     errs = [p for e, p in events if e == "policy_shadow_error"]
     assert len(errs) == 1 and "candidate bug" in errs[0]["error"]
     # the healthy replacement (the same name, re-registered)
-    register_shadow(Healthy)
+    SHADOW_POLICIES[Healthy.name] = Healthy
     diffs2 = run_policy_shadows(
         fab, list(active.input_claims), active,
         emit=lambda et, p: events.append((et, p)))
@@ -154,7 +152,7 @@ def test_a_candidate_never_runs_over_another_policys_decision():
     class AcceptV2(AcceptancePolicy):
         name = "AcceptancePolicy"
 
-    register_shadow(AcceptV2)
+    SHADOW_POLICIES[AcceptV2.name] = AcceptV2
     fab, active = _fab_and_decision()   # a REPAIR decision
     events: list[tuple[str, dict]] = []
     assert run_policy_shadows(

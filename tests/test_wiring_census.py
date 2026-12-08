@@ -146,11 +146,6 @@ UNLOADED_NAMES = {
     "capybase.causal_validation.parse_diagnostics",
     "capybase.comment_reconciler.flight_key",
     "capybase.comment_reconciler.select_comment_frontier",
-    # a shadow candidate whose registration, register_shadow below, is
-    # itself unloaded
-    "capybase.policies.PlannerStrictPolicy",
-    "capybase.policies.register_shadow",
-    "capybase.policies.unregister_shadow",
     "capybase.repair_task.parse_transform_response",
 }
 

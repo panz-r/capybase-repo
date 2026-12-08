@@ -334,32 +334,6 @@ def test_rr34_07_plan_ids_carry_content():
         _plan("a = new()\n").plan_id
 
 
-# ---------------------------------------------------------------- 39
-
-def test_rr34_39_refuted_precedes_the_strict_proof_gate():
-    """RR34-39 (fails pre-fix): the strict proof loop ran BEFORE
-    the inherited REFUTED arm — a SATISFIED-key claim that was
-    REFUTED and lacked upstream proof returned
-    DEFERRED_TO_RESOLVER, never RESCUE_DECLINED (the rule_path
-    named a signal that didn't decide)."""
-    from capybase.plan_fabric_adapter import PREDICATE_FOR_PLAN_STATE
-    from capybase.replay_plan import ReplayObligationState
-    from capybase.policies import PlannerStrictPolicy
-
-    class _Fab:
-        def claim_state(self, k, current=None):
-            return "REFUTED"
-
-        def evidence_for(self, k):
-            return []
-
-    sat = (PREDICATE_FOR_PLAN_STATE[
-        ReplayObligationState.ALREADY_SATISFIED], "o1", "c1")
-    d = PlannerStrictPolicy().decide_keys(_Fab(), [sat])
-    assert d.result == "RESCUE_DECLINED"
-    assert d.rule_path == "v1:any-refuted"
-
-
 # ---------------------------------------------------------------- 40
 
 def test_rr34_40_the_vacuous_faces():

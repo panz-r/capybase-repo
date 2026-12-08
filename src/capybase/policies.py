@@ -320,64 +320,6 @@ class PlannerPolicy(DomainPolicy):
                               "v1:unknown-or-mixed")
 
 
-class PlannerStrictPolicy(PlannerPolicy):
-    """The SHADOW candidate (register_shadow; never active until
-    adopted): same bar, PLUS every SATISFIED_UPSTREAM claim must
-    carry an UPSTREAM PROOF record — the writer's classification
-    alone no longer upgrades an obligation to satisfied. The
-    counterfactual the offline replay answers: 'would the STRICTER
-    planner have rescued?'"""
-
-    name = "PlannerStrictPolicy"
-
-    def decide_keys(self, fabric, keys, *,
-                    current: dict | None = None) -> Decision:
-        from capybase.plan_fabric_adapter import (
-            PREDICATE_FOR_PLAN_STATE,
-        )
-        satisfied_keys = [
-            k for k in keys
-            if k[0] == PREDICATE_FOR_PLAN_STATE[
-                ReplayObligationState.ALREADY_SATISFIED]]
-        from capybase.evidence_fabric import (
-            ESTABLISHING_CLASSES, FRESH, POLARITY_SUPPORT, freshness,
-        )
-        # RR34-39: the REFUTED arm FIRST — super()'s ladder names it
-        # RESCUE_DECLINED; the proof loop used to run before it, so
-        # an ALREADY_SATISFIED obligation whose claim was REFUTED
-        # and carried no upstream proof returned
-        # DEFERRED_TO_RESOLVER — the rule_path named a signal that
-        # did not decide (both outcomes deny rescue; the journal
-        # misattributed).
-        if any(fabric.claim_state(k, current=current) == "REFUTED"
-               for k in keys):
-            return super().decide_keys(fabric, keys, current=current)
-        for k in satisfied_keys:
-            # RR18-15: the proof test gates on ALL THREE semantic
-            # axes — POLARITY (a contradicting upstream-check record
-            # is evidence AGAINST satisfaction, and the old
-            # producer-prefix match counted it as proof), CLASS (an
-            # ADVISORY/HEURISTIC record never upgrades an
-            # obligation), and FRESHNESS (stale evidence from a
-            # prior tree satisfies nothing when current fingerprints
-            # were supplied).
-            recs = fabric.evidence_for(k)
-            if current is not None:
-                recs = [r for r in recs
-                        if freshness(r, current) == FRESH]
-            has_proof = any(
-                r.producer.startswith("upstream-check/")
-                and r.polarity == POLARITY_SUPPORT
-                and r.evidence_class in ESTABLISHING_CLASSES
-                for r in recs)
-            if not has_proof:
-                return self._decision(
-                    "DEFERRED_TO_RESOLVER", keys,
-                    _records(fabric, keys),
-                    "v2:upstream-proof-required")
-        return super().decide_keys(fabric, keys, current=current)
-
-
 # ---------------------------------------------------------------------------
 # EF-J (S29-255): shadow policy evaluation
 # ---------------------------------------------------------------------------
@@ -385,26 +327,9 @@ class PlannerStrictPolicy(PlannerPolicy):
 #: The SHADOW REGISTRY — candidate policy versions developed against
 #: LIVE evidence WITHOUT controlling behavior (the active policy
 #: decides; the shadows observe). EMPTY BY DEFAULT: a shadow exists
-#: exactly when a policy change is being proposed — the development
-#: workflow is: write the candidate class, register_shadow() it, run
-#: the corpus, read policy_shadow_difference (live divergence) plus
-#: the offline replay's override deltas (EF-I, over history); when
-#: adopted, the candidate becomes the active version and
-#: unregisters. The cost with no candidate registered is zero.
+#: exactly when a policy change is being proposed — the cost with no
+#: candidate registered is zero.
 SHADOW_POLICIES: dict[str, type] = {}
-
-
-def register_shadow(policy_cls) -> None:
-    """Register a candidate (idempotent by name; the name it runs
-    under is its own — a shadow REPLACES the active policy's
-    decision in comparison, so name it after the policy it
-    proposes to change, e.g. a RepairPolicy v2 candidate is
-    registered under 'RepairPolicy')."""
-    SHADOW_POLICIES[policy_cls.name] = policy_cls
-
-
-def unregister_shadow(name: str) -> None:
-    SHADOW_POLICIES.pop(name, None)
 
 
 def run_policy_shadows(fabric, keys, active: Decision,

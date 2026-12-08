@@ -25,10 +25,7 @@ from capybase.plan_fabric_adapter import (
     plan_claim_keys,
     plan_shadow_parity,
 )
-from capybase.policies import (
-    PlannerPolicy,
-    PlannerStrictPolicy,
-)
+from capybase.policies import PlannerPolicy
 from capybase.replay_plan import (
     ReplayObligationState,
     build_replay_plan,
@@ -163,36 +160,6 @@ def test_shadow_parity_both_ways():
     assert not agree and disc
 
 
-def test_the_strict_counterfactual_without_upstream_proof():
-    # THE offline question at pure level: same plan, same writer's
-    # account, NO upstream verdicts — v1 ALLOWS the rescue, the
-    # STRICT shadow DEFERS (the writer's classification alone no
-    # longer upgrades to satisfied)
-    obligations = [_ob("O17", post=("C2",))]
-    plan = build_replay_plan(
-        obligations, source_commit="cafe", target_tree="tree1",
-        satisfied_oids=["O17"])
-    assert plan is not None
-    fab = adapt_replay_plan(plan, stopped_oid="c0",
-                            candidate_ref=_cand())
-    keys = plan_claim_keys(plan, _cand())
-    assert PlannerPolicy().decide_keys(fab, keys).result == \
-        "RESCUE_ALLOWED"
-    strict = PlannerStrictPolicy().decide_keys(fab, keys)
-    assert strict.result == "DEFERRED_TO_RESOLVER"
-    assert strict.rule_path == "v2:upstream-proof-required"
-    # with the proof record the strict policy agrees again
-    verdict = UpstreamVerdict(
-        "O17", True,
-        level=UpstreamEvidenceLevel.EXACT_POSTIMAGE,
-        where=("f.py", 2, 2), evidence=("verbatim",))
-    fab2 = adapt_replay_plan(
-        plan, stopped_oid="c0", candidate_ref=_cand(),
-        upstream_verdicts=(verdict,))
-    assert PlannerStrictPolicy().decide_keys(
-        fab2, keys).result == "RESCUE_ALLOWED"
-
-
 class CountingClient:
     def __init__(self):
         self.calls = 0
@@ -266,70 +233,11 @@ def test_records_ride_the_live_decision_and_replay_offline(
 
     # THE OFFLINE REPLAY: same journal, same decision — the
     # determinism audit (no model call, no recompile, no rerun).
-    # The STRICT override ALSO agrees here: the live records carry
-    # RP6's upstream proofs, so the strict bar is met offline —
-    # the counterfactual DIVERGENCE (satisfied without proof =>
-    # the stricter planner defers) is the pure-level pin above
     base = replay_decisions(journal)
     assert base["decisions"] >= 1
     planner_base = [d for d in base["diverged"]
                     if d.get("policy") == "PlannerPolicy"]
     assert not planner_base, base
-    strict = replay_decisions(
-        journal,
-        policies={"PlannerPolicy": PlannerStrictPolicy})
-    planner_diverged = [d for d in strict["diverged"]
-                        if d.get("policy") == "PlannerPolicy"]
-    assert not planner_diverged, strict
-
-
-def test_rr18_15_upstream_proof_gates_polarity_class_freshness():
-    """RR18-15 (fails pre-fix): the strict policy's proof test
-    matched the producer prefix ALONE — an upstream-check record
-    with CONTRADICT polarity (the checker found the effect MISSING)
-    counted as proof of satisfaction, and an ADVISORY-class record
-    upgraded the obligation. Both semantic axes gate now: SUPPORT
-    polarity and an establishing class (the freshness axis rides
-    freshness()'s own law when current is supplied)."""
-    from capybase.evidence_fabric import (
-        CLASS_ADVISORY, CLASS_PROOF, POLARITY_CONTRADICT,
-        POLARITY_SUPPORT, EvidenceRecord,
-    )
-    obligations = [_ob("O17", post=("C2",))]
-    plan = build_replay_plan(
-        obligations, source_commit="cafe", target_tree="tree1",
-        satisfied_oids=["O17"])
-    assert plan is not None
-    keys = plan_claim_keys(plan, _cand())
-    sat = [k for k in keys if "SATISFIED" in k[0]]
-    assert sat
-
-    def _fab_with(polarity, cls):
-        fab = adapt_replay_plan(plan, stopped_oid="c0",
-                                candidate_ref=_cand())
-        for k in sat:
-            fab.observe(
-                EvidenceRecord(
-                    id=f"r-{polarity}-{cls}",
-                    producer="upstream-check/ast",
-                    assertion="upstream check", polarity=polarity,
-                    evidence_class=cls, independence_group="",
-                    subjects=(_cand(),)),
-                claims=[k])
-        return fab
-
-    # a CONTRADICT record from the same producer is NOT proof
-    assert PlannerStrictPolicy().decide_keys(
-        _fab_with(POLARITY_CONTRADICT, CLASS_PROOF),
-        keys).result == "DEFERRED_TO_RESOLVER"
-    # an ADVISORY-class SUPPORT record is not proof either
-    assert PlannerStrictPolicy().decide_keys(
-        _fab_with(POLARITY_SUPPORT, CLASS_ADVISORY),
-        keys).result == "DEFERRED_TO_RESOLVER"
-    # the honest shape passes: SUPPORT + PROOF
-    assert PlannerStrictPolicy().decide_keys(
-        _fab_with(POLARITY_SUPPORT, CLASS_PROOF),
-        keys).result == "RESCUE_ALLOWED"
 
 
 def test_rr19_45_policy_execution_errors_are_reported_never_fatal(tmp_path):
