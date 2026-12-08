@@ -158,9 +158,6 @@ UNLOADED_NAMES = {
     # no test, no caller: nothing raises or catches it
     "capybase.jury_enforce.EnforcementError",
     "capybase.keyed_collection.shadow_compare",
-    "capybase.model_probes.build_proposal_prompt",
-    "capybase.model_probes.parse_proposals",
-    "capybase.model_probes.proposals_to_probes",
     "capybase.observation.acquire_discriminating",
     "capybase.plan_adapt.gather_adaptations",
     "capybase.plan_fabric_adapter.provider_axis",
@@ -175,8 +172,6 @@ UNLOADED_NAMES = {
     "capybase.resurrection.scan_step",
     "capybase.runlock.write_lock",
     "capybase.semantic_enforcement.load_enforcement_decision",
-    "capybase.semantic_probes.generate_probes",
-    "capybase.semantic_probes.rank_probes",
     "capybase.semantic_shadow.shadow_summary",
     "capybase.series_lineage.verify_series_lineage",
     "capybase.series_plan.SeriesProjection",

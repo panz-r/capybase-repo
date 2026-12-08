@@ -231,27 +231,3 @@ def test_rr60_02_ternary_tail_heads_the_value_arm_callee():
     assert len(rules) == 2
     texts = " ".join(r.pattern_old for r in rules)
     assert "foo" in texts and "qux" in texts
-
-
-def test_rr58_20_model_probes_strip_via_the_shared_iterator():
-    """The calibration strip adopts _iter_fenced_blocks: a tilde
-    fence and a trailing-space tag both strip (the hand-rolled
-    first/last-line strip never knew tilde); an unclosed fence
-    yields no body and the strict parse fails closed."""
-    import pytest
-
-    from capybase.model_probes import parse_proposals
-    from capybase.semantic_probes import ChangedSurface
-    surface = ChangedSurface(entity="cfg")
-    body = '[{"value": "tcp://h:1", "rationale": "endpoint"}]'
-    # backtick fence, trailing-space info string
-    proposals, _summary = parse_proposals("```json \n" + body + "\n```",
-                                          surface=surface)
-    assert len(proposals) == 1            # the strip worked
-    # tilde fence — the shared iterator's own law
-    proposals2, _s2 = parse_proposals("~~~json\n" + body + "\n~~~",
-                                      surface=surface)
-    assert len(proposals2) == 1
-    # unclosed: no body survives the iterator -> strict parse fails
-    with pytest.raises(ValueError, match="not strict JSON"):
-        parse_proposals("```json\n" + body, surface=surface)

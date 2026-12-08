@@ -32,9 +32,8 @@ exact witness first.
 
 THE STREAM DRIVER runs SA1's executor per probe — the same
 four versions for every input, session-ODB scratch, teardown
-always discarding. THE BUDGET: top_k probes, the ranked order
-the caller provides (SA8's rank_probes output — the
-information-gain ordering decides what the budget buys).
+always discarding. THE BUDGET: top_k probes, in the order the
+caller provides (the ordering decides what the budget buys).
 """
 
 from __future__ import annotations

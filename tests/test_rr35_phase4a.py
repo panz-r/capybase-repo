@@ -41,24 +41,6 @@ def test_rr35_11_the_deciding_signal_is_named():
     assert "max_tokens probe failed" in cli_src
 
 
-def test_rr35_12_the_truncated_input_is_garbled():
-    """RR35-12 (fails pre-fix): GeneratedInput.from_dict fabricated
-    value=None from a truncated store dict under the borrowed class
-    label — the SA6 required-key law its twin (ProbeSpec.from_dict)
-    states one screen over."""
-    from capybase.semantic_probes import GeneratedInput
-    with pytest.raises(ValueError, match="truncated entry is garbled"):
-        GeneratedInput.from_dict({
-            "input_class": "boundary:zero",
-            "origin_kind": "boundary", "provenance": "p",
-            "region": "r", "detail": "d"})       # no 'value'
-    ok = GeneratedInput.from_dict({
-        "value": [1, 2], "input_class": "boundary:zero",
-        "origin_kind": "boundary", "provenance": "p",
-        "region": "r", "detail": "d"})
-    assert ok.value == [1, 2]
-
-
 def test_rr35_13_a_negative_reserve_never_inflates():
     """RR35-13 (fails pre-fix): `int(x or 1024)` replaced only FALSY
     values — TOML completion_reserve = -500 survived, and
