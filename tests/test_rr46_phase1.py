@@ -221,19 +221,6 @@ def test_rr46_15_consumer_belts():
     assert m._pass_rate(["PASS", "PASS", "ESCALATE"]) == 2 / 3
     assert m._pass_rate([]) == 0.0
 
-    from capybase.calibration_priors import derive_priors
-    rows = [
-        {"verdict": "PASS", "terminal_reason": "",
-         "language": "c", "dataset": "d"},
-        {"verdict": "INFRA_LOST", "terminal_reason": "INFRA_LOST",
-         "language": "c", "dataset": "d"},
-        {"verdict": "", "terminal_reason": "",
-         "language": "c", "dataset": "d"},
-    ]
-    out = derive_priors(rows)
-    cell = next(iter(out.values()))
-    assert cell == {"n": 1, "pass_rate": 1.0}, out
-
     spec = importlib.util.spec_from_file_location(
         "vd_rr46", REPO / "scripts" / "verdict_diff.py")
     vd = importlib.util.module_from_spec(spec)

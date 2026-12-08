@@ -102,10 +102,8 @@ def test_rr43_22_infra_row_excluded_from_every_denominator():
     """The old None-child row: verdict SETUP_FAILED (a
     terminal_reason member used AS a verdict), terminal_reason never
     assigned — the summary's fold read ORACLE_DIVERGENT, the
-    real-conflict denominator INCLUDED it, setup_fail_ct missed it,
-    and derive_priors read 0.5 on a PASS + one dead child. The honest
-    row: ESCALATE + INFRA_LOST + the real wall clock."""
-    from capybase.calibration_priors import derive_priors
+    real-conflict denominator INCLUDED it, and setup_fail_ct missed
+    it. The honest row: ESCALATE + INFRA_LOST + the real wall clock."""
     m = _load_harness()
     row = m._infra_lost_row(_mk_case(m), wall_s=407.5, death="")
     assert row.verdict == "ESCALATE"          # never verdict-as-reason
@@ -118,16 +116,6 @@ def test_rr43_22_infra_row_excluded_from_every_denominator():
     assert row.terminal_reason in _excluded
     # the INFRA_LOST census + re-score queue see it
     assert row.terminal_reason == "INFRA_LOST"
-    # derive_priors: a PASS + the infra row stays a 1.0 prior
-    rec_pass = {"verdict": "PASS", "language": "c", "dataset": "d",
-                "conflict_region_count": 1}
-    rec_infra = {"verdict": row.verdict, "terminal_reason":
-                 row.terminal_reason, "language": "c", "dataset": "d",
-                 "conflict_region_count": 1}
-    key = next(iter(derive_priors([rec_pass])))
-    assert derive_priors([rec_pass])[key]["pass_rate"] == 1.0
-    assert key not in derive_priors([rec_pass, rec_infra]) or (
-        derive_priors([rec_pass, rec_infra])[key]["n"] == 1)
 
 
 def test_rr43_22_death_note_names_the_class():

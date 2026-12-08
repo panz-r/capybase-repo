@@ -69,19 +69,6 @@ def test_two_sided_walk_docstring_body_defers_not_executes():
 
 # ------------------------------------------------- the shared writer
 
-def test_save_priors_nan_refuses(tmp_path):
-    """Priors are floats — a NaN prior persisted as a bare token was
-    the RR35-25 class (fails pre-fix: the bare write kept it)."""
-    from capybase.calibration_priors import load_priors, save_priors
-    p = tmp_path / "p" / "priors.json"
-    with pytest.raises(ValueError):
-        save_priors({"python": {"n": float("nan"), "pass_rate": 0.4}}, p)
-    assert not p.exists()          # save-time error, no artifact
-    good = {"python": {"n": 25, "pass_rate": 0.4}}
-    save_priors(good, p)
-    assert load_priors(p) == good
-
-
 def test_atomic_write_fsync_source_form():
     """The family's vector_index variant fsyncs before the replace;
     the consolidation must carry the leg (a namespace-atomic replace

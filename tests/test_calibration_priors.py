@@ -7,29 +7,10 @@ from __future__ import annotations
 
 from capybase.acceptance import decide
 from capybase.calibration_priors import (
-    derive_priors,
     load_priors,
     prior_for,
     prior_reason,
-    save_priors,
 )
-
-
-def test_derive_priors_excludes_denominator_classes():
-    records = (
-        [{"language": "python", "verdict": "PASS"}] * 70
-        + [{"language": "python", "verdict": "WORKING"}] * 10
-        + [{"language": "python", "verdict": "ESCALATE"}] * 20
-        # excluded: no resolution outcome
-        + [{"language": "python", "verdict": "ESCALATE",
-            "terminal_reason": "SAFE_SKIP"}] * 5
-        + [{"language": "c", "verdict": "ESCALATE"}] * 2
-    )
-    priors = derive_priors(records)
-    # python: n=100, pass=70 — WORKING is a graded success, NOT a pass.
-    assert priors["python"] == {"n": 100, "pass_rate": 0.7}
-    # tiny classes are still derived (the MINIMUM applies at lookup).
-    assert priors["c"]["n"] == 2
 
 
 def test_prior_for_requires_meaningful_sample():
@@ -42,9 +23,12 @@ def test_prior_for_requires_meaningful_sample():
 
 
 def test_roundtrip(tmp_path):
+    import json
     priors = {"python": {"n": 214, "pass_rate": 0.92}}
-    save_priors(priors, tmp_path / "p" / "priors.json")
-    assert load_priors(tmp_path / "p" / "priors.json") == priors
+    p = tmp_path / "p" / "priors.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps(priors), encoding="utf-8")
+    assert load_priors(p) == priors
     assert load_priors(tmp_path / "absent.json") is None
 
 
@@ -116,35 +100,18 @@ def test_rr19_34_utf8_pair_and_symmetric_case_normalization(tmp_path):
 
 
 def test_rr26_01_normalized_bins_and_tolerant_load(tmp_path):
-    """RR26-01 (probe verbatim: 12 'Python' + 10 'python' PASS
-    records split into two bins, prior_for folded the lookup keys
-    and clobbered one with the other — n read 10, below the 20
-    minimum, valid priors discarded; load_priors returned a JSON
-    list verbatim and prior_for crashed AttributeError at
-    .items(); a lowercased 'pass' verdict counted as a failure,
-    pass_rate 0.0). Keys normalize at INGESTION, verdicts fold
-    case-insensitively, and malformed tables disable priors."""
+    """RR26-01: load_priors returned a JSON list verbatim and
+    prior_for crashed AttributeError at .items(); malformed tables now
+    disable priors, and the lookup fold matches padded/upper queries."""
     import json
 
-    from capybase.calibration_priors import (
-        derive_priors, load_priors, prior_for)
+    from capybase.calibration_priors import load_priors, prior_for
 
-    records = ([{"language": "Python", "verdict": "PASS"}] * 12
-               + [{"language": "python", "verdict": "PASS"}] * 10)
-    priors = derive_priors(records)
-    assert list(priors.keys()) == ["python"]
-    assert priors["python"]["n"] == 22
+    priors = {"python": {"n": 22, "pass_rate": 1.0}}
     got = prior_for(priors, "python")
     assert got == {"n": 22, "pass_rate": 1.0}
     # the lookup fold still matches padded/upper queries
     assert prior_for(priors, "  PYTHON ") == got
-    # lowercased verdicts count as passes
-    low = derive_priors(
-        [{"language": "python", "verdict": " pass "}] * 3)
-    assert low["python"]["pass_rate"] == 1.0
-    # a whitespace-only language reads the '?' bin
-    q = derive_priors([{"language": "  ", "verdict": "PASS"}])
-    assert list(q.keys()) == ["?"]
 
     # malformed tables disable priors, never crash the caller
     for payload in ("[]", "42", '"str"', '{"python": 5}'):

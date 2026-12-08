@@ -5,9 +5,8 @@ calibrated from observed historical outcomes for the relevant conflict
 class. It should not come from the proposing model saying that it is
 confident."
 
-This module derives the calibration table from EXISTING measurement
-(the eval results files — the merged latest-wins dataset sprint-27
-assembled is exactly this) and exposes the per-class prior. The prior
+This module loads a calibration table of observed historical outcomes
+per conflict class and exposes the per-class prior. The prior
 INFORMS the review decision (a tier-B candidate in a class with a 95%
 historical pass reads differently from one in a 40% class); it never
 flips a tier on its own — evidence decides, priors annotate. That
@@ -16,8 +15,7 @@ acceptance policy, the exact failure the design's "resolver never
 decides safety" rule exists to prevent.
 
 Class granularity: the honest key available in results data is
-``language`` ( finer classes — conflict type, size bucket — need unit
-metadata the results don't carry; when they do, widen ``_class_key``).
+``language``.
 """
 
 from __future__ import annotations
@@ -25,74 +23,6 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
-
-
-def _class_key(record: dict) -> str | None:
-    """The conflict-class key for one result record (language today).
-
-    RR26-01: NORMALIZED at ingestion — results data carries mixed
-    casings ("Python"/"python"/" Rust "), and the raw keys split one
-    language's samples across bins; prior_for's symmetric lookup
-    fold then clobbered one variant with the other, so a class with
-    22 recorded outcomes read n=10 and fell below the minimum
-    sample — valid priors silently discarded."""
-    lang = record.get("language") or "?"
-    key = str(lang).strip().lower()
-    return key if key else "?"
-
-
-def derive_priors(records: list[dict]) -> dict[str, dict]:
-    """Historical pass rates per class from result records.
-
-    SAFE_SKIP / SETUP_FAILED records are excluded (they carry no
-    resolution outcome), and INFRA_LOST too (RR43-22/RF-896: the
-    verdict was lost to infrastructure — S28-159's recovery class and
-    IC19's dead-child row — never a resolver outcome; a PASS + one
-    dead-child row read pass_rate 0.5, poisoning the prior with the
-    machine's own failure). Returns ``{class: {"n": int, "pass_rate":
-    float}}`` — pass_rate counts PASS only (WORKING is a graded
-    success, not a PASS; conflating them would inflate confidence).
-    """
-    agg: dict[str, dict[str, int]] = {}
-    for r in records:
-        # RR46-15 (RF-925): both infra shapes skip — the canonical
-        # terminal_reason mint AND the verdict-only shapes (the scenario
-        # twins mint verdict-only SAFE_SKIP; _recover_infra_lost's
-        # verdict-as-reason is belt-and-braces with its terminal_reason)
-        if r.get("terminal_reason") in (
-                "SAFE_SKIP", "SETUP_FAILED", "INFRA_LOST") or \
-                r.get("verdict") in ("SAFE_SKIP", "INFRA_LOST"):
-            continue
-        verdict = r.get("verdict")
-        if not verdict:
-            continue  # RR46-15: verdict-less = unmeasured, never a failure
-        key = _class_key(r)
-        if key is None:
-            continue
-        cell = agg.setdefault(key, {"n": 0, "pass": 0})
-        cell["n"] += 1
-        # RR26-01: the verdict folds case- and space-insensitively —
-        # a lowercased "pass" record counted as a failure and
-        # depressed the class's pass_rate to 0.0
-        if str(verdict).strip().upper() == "PASS":
-            cell["pass"] += 1
-    return {
-        k: {"n": v["n"], "pass_rate": round(v["pass"] / v["n"], 4)}
-        for k, v in agg.items() if v["n"] > 0
-    }
-
-
-def save_priors(priors: dict, path: str | Path) -> None:
-    """RR34-27: ATOMIC (tmp + PID + os.replace) — the family's
-    ModelProfile.save law, carried to its one remaining writer; a
-    torn write left truncated JSON, the only reader returns None,
-    and the priors are silently disabled for every later run. Now the
-    ONE shared spelling (RF-721): finally-cleanup plus
-    ``allow_nan=False`` at the seat — priors are floats, and a NaN
-    prior persisted as a bare token is a save-time error, never a
-    vacuous retrieval floor."""
-    from capybase.atomic_io import atomic_write_json
-    atomic_write_json(path, priors, indent=2)
 
 
 def load_priors(path: str | Path) -> dict | None:

@@ -356,44 +356,6 @@ def test_rr34_40_the_vacuous_faces():
     assert d2.result == "NO_OBLIGATIONS"
 
 
-# ---------------------------------------------------------------- 27
-
-def test_rr34_27_priors_saves_are_atomic(tmp_path, monkeypatch):
-    """RR34-27 (fails pre-fix): save_priors was a plain write_text
-    — a crash mid-write left truncated JSON, the only reader
-    returns None, and priors were silently disabled for every later
-    run (the family's ModelProfile.save got the tmp+PID+replace
-    fix; the priors writer was left behind). MOVED-LAW (the R36
-    review pass): the write now rides the shared atomic writer
-    (RF-721), so the fault-injection seam is the helper's
-    serialization step — the LAW is unchanged (a failing write
-    leaves the original intact, no tmp)."""
-    from capybase.calibration_priors import load_priors, save_priors
-    p = tmp_path / "priors" / "table.json"
-    save_priors({"t": {"n": 2}}, p)
-    assert load_priors(p) == {"t": {"n": 2}}
-
-    import capybase.atomic_io as aio
-    real_dumps = aio.json.dumps
-
-    def _torn(*a, **k):
-        raise OSError("ENOSPC mid-write")
-
-    monkeypatch.setattr(aio.json, "dumps", _torn)
-    try:
-        save_priors({"t": {"n": 9}}, p)
-        raised = False
-    except OSError:
-        raised = True
-    monkeypatch.undo()
-    # the ORIGINAL table survives a failing write (pre-fix: the
-    # plain write_text raised AND any partial state was the file's)
-    assert raised
-    assert load_priors(p) == {"t": {"n": 2}}
-    # no tmp litter left behind
-    assert not list(p.parent.glob("*.tmp.*"))
-
-
 # ---------------------------------------------------------------- 26
 
 def test_rr34_26_defines_body_keys_the_pair():
