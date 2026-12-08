@@ -206,34 +206,6 @@ class SettingScore:
         )
 
 
-def compare_scores(a: SettingScore, b: SettingScore) -> int:
-    """Lexicographic ordering: correctness (more is better) → proxy (higher
-    better) → latency (lower better). Returns negative if a < b, 0 if equal,
-    positive if a > b — standard comparator semantics for ``sorted``/``max``."""
-    # RR25-32: NaN poisons comparator branches — nan != x is True,
-    # so a NaN proxy entered the branch, both comparisons read
-    # False, and the comparator returned 0, SHORT-CIRCUITING the
-    # latency tie-break and tying the garbage with the clean
-    # score. Non-finite normalizes to the WORST end (proxy -inf,
-    # latency +inf) — garbage never wins, never ties.
-    pa = a.proxy_sum if math.isfinite(a.proxy_sum) \
-        else float("-inf")
-    pb = b.proxy_sum if math.isfinite(b.proxy_sum) \
-        else float("-inf")
-    la = a.mean_latency_ms if math.isfinite(a.mean_latency_ms) \
-        else float("inf")
-    lb = b.mean_latency_ms if math.isfinite(b.mean_latency_ms) \
-        else float("inf")
-    if a.n_correct != b.n_correct:
-        return (a.n_correct > b.n_correct) - (a.n_correct < b.n_correct)
-    if pa != pb:
-        return (pa > pb) - (pa < pb)
-    # Lower latency wins.
-    if la != lb:
-        return (la < lb) - (la > lb)
-    return 0
-
-
 def evaluate_setting(
     resolve_one: Callable[[CalibrationConflict, ContextBundle, ModelConfig], tuple[CandidateResolution, VerificationResult | None, float]],
     model_cfg: ModelConfig,
