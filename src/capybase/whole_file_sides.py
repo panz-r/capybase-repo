@@ -1013,4 +1013,5 @@ def both_sides_line_check(orch, capture) -> None:
                 ],
             },
             step_index=orch.step,
+            path=path,
         )

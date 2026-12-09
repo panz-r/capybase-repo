@@ -796,3 +796,35 @@ def test_region_merge_omits_base_when_hunk_base_unavailable():
     assert "pad_3999" not in prompt
     assert "BASE (the region's common ancestor):" not in prompt
 
+
+
+def test_line_loss_event_carries_the_path_slot():
+    """The loss event carries `path` in its payload only — its two
+    seat-mates (the repair and the refusal events) pass `path=path` as
+    the top-level event slot, and the slot readers (the routing
+    dataset's per-row path column) read the slot, so a loss event
+    folded into the routing rows with an empty path."""
+    class _RecSlotsJ(_RecJ):
+        """Records the emit kwargs (the top-level slots) alongside."""
+        def __init__(self):
+            super().__init__()
+            self.slots = []
+
+        def emit(self, et, payload=None, **k):
+            self.slots.append(k)
+            self.events.append((et, payload or {}))
+
+    # the ambiguity shape: the both-sides line stays lost (no unique
+    # adjacent site), so the loss event fires
+    cur = "a = 1\nm = 2\nb = 3\na = 1\nm = 2\nb = 3\n"
+    buf = "a = 1\nb = 3\na = 1\nb = 3\n"
+    o = Orchestrator.__new__(Orchestrator)
+    o.journal = _RecSlotsJ()
+    o.step = 1
+    o.git = _FakeGit({"x.py": buf.encode()})
+    o._both_sides_line_check({"x.py": (cur.encode(), cur.encode())})
+    (loss_slots,) = [k for k, (et, _p)
+                     in zip(o.journal.slots, o.journal.events)
+                     if et == "both_sides_line_loss"]
+    assert loss_slots.get("path") == "x.py"
+    assert loss_slots.get("step_index") == 1
