@@ -371,6 +371,101 @@ def _unproject_separators(
     return "\n".join(out)
 
 
+def _restore_masked_side_lines(
+    text: str,
+    side_texts: "tuple[str, str, str]",
+    language: str | None,
+) -> "tuple[str, int] | None":
+    """The comment mask's inverse on a model answer.
+
+    The prompt shows the sides with their DEFERRED comments blanked
+    (:func:`_mask_sides_deferred`), and only four languages have the pass
+    that reconciles them afterwards. A model that copies such a line
+    copies the blank: ``x = 1;  /* why */`` comes back as ``x = 1;`` and
+    a run of spaces, and the comment has left the merge. A line of
+    ``text`` whose body (its leading whitespace aside) equals the masked
+    body of a side line is given the side's line, the answer's own
+    indentation kept — a copy the model re-indented is a copy still.
+
+    An identity, not a guess: only the masked rendering holds that run
+    at that place. So a side line the mask leaves alone is no key; a
+    masked body two different side lines share restores nothing (which
+    comment was lost is not derivable), nor does one that is another
+    side line as it really is; a line the prompt blanked to whitespace
+    alone is no key either (a blank line is every answer's); and where
+    the comment stood before the code — its blank reads as indentation —
+    only the masked line as a whole is one.
+
+    Returns the text with the side's lines in place and how many were
+    restored, or None when no line of the answer is such a copy.
+    """
+    if not text:
+        return None
+    from capybase.adapters.string_lexer import mask_deferable_comments
+
+    def _halves(line: str) -> "tuple[str, str, str]":
+        """The line's leading whitespace, its body, and the CR it ends with."""
+        body = line[:-1] if line.endswith("\r") else line
+        stripped = body.lstrip()
+        return body[:len(body) - len(stripped)], stripped, line[len(body):]
+
+    def _add(keys: dict[str, str], real: set[str], key: str, raw: str) -> None:
+        if key in real or keys.get(key, raw) != raw:
+            keys[key] = ""            # two lines hold this form: neither is one
+        else:
+            keys[key] = raw
+
+    real_bodies: set[str] = set()     # the sides' lines as they really are
+    real_lines: set[str] = set()
+    shown_sides: list[tuple[list[str], list[str]]] = []
+    for side in side_texts:
+        if not side:
+            continue
+        masked, deferred = mask_deferable_comments(side, language)
+        raw_lines = side.split("\n")
+        for raw_line in raw_lines:
+            _lead, raw_body, _ = _halves(raw_line)
+            if raw_body.strip():
+                real_bodies.add(raw_body)
+                real_lines.add(raw_line[:-1] if raw_line.endswith("\r") else raw_line)
+        if deferred and len(raw_lines) == len(masked.split("\n")):
+            shown_sides.append((raw_lines, masked.split("\n")))
+    by_body: dict[str, str] = {}      # a masked body -> the side line's body
+    by_line: dict[str, str] = {}      # a masked line  -> the side line
+    for raw_lines, masked_lines in shown_sides:
+        for raw_line, shown_line in zip(raw_lines, masked_lines):
+            raw_lead, raw_body, _ = _halves(raw_line)
+            shown_lead, shown_body, _ = _halves(shown_line)
+            if shown_body == raw_body or not shown_body.strip():
+                continue              # untouched, or blanked to whitespace
+            raw = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+            shown = shown_line[:-1] if shown_line.endswith("\r") else shown_line
+            if shown_lead == raw_lead:
+                _add(by_body, real_bodies, shown_body, raw_body)
+            _add(by_line, real_lines, shown, raw)
+    if not by_body and not by_line:
+        return None
+    out: list[str] = []
+    restored = 0
+    for line in text.split("\n"):
+        lead, body, cr = _halves(line)
+        if body.strip():
+            raw_body = by_body.get(body)
+            if raw_body:
+                out.append(lead + raw_body + cr)
+                restored += 1
+                continue
+            raw_line = by_line.get(line[:-1] if line.endswith("\r") else line)
+            if raw_line:
+                out.append(raw_line + cr)
+                restored += 1
+                continue
+        out.append(line)
+    if not restored:
+        return None
+    return "\n".join(out), restored
+
+
 def _prompt_sides(unit: ConflictUnit, *,
                   code_valid: bool = False) -> tuple[str, str, str]:
     """Return the conflict sides to show in the prompt.
@@ -6446,6 +6541,24 @@ class ResolutionEngine:
             and "#f" not in (prompt_version or ""))
         if _unproj is not None:
             resolved_text = _unproj
+        # The comment mask's inverse: where the prompt showed the sides
+        # with their deferred comments blanked, a line the model copied
+        # comes back with the blank in the comment's place. The same
+        # rendering the prompt showed, unmasked, is the key (the factored
+        # protocol renders these sides too, and its expansion has run).
+        # Where the mask is off, or the language is never masked, the
+        # model was shown the lines as they are and nothing is a copy.
+        _masked_restored = 0
+        _lang_shown = (getattr(unit, "language", None) or "").strip().lower()
+        if _MASK_DEFERRED_COMMENTS and _lang_shown in _MASKING_LANGUAGES:
+            try:
+                _unmasked = _restore_masked_side_lines(
+                    resolved_text, _prompt_sides(unit, code_valid=True),
+                    _lang_shown)
+            except Exception:  # noqa: BLE001 — a stand-in unit, a side that
+                _unmasked = None   # cannot be rendered: the answer stands
+            if _unmasked is not None:
+                resolved_text, _masked_restored = _unmasked
         # RR39-17: the rationale list fields get the two-pass path's own
         # type law (`list(cur) if isinstance(cur, list) else [str(cur)]`,
         # _call_intent) — the bare list() raised TypeError on an int/null
@@ -6575,6 +6688,10 @@ class ResolutionEngine:
                 warnings.append("edits: non-list scalar kept as its "
                                 "one-item list")
                 cand._repair_edits = [str(_edits_v)]
+        # how many side lines the mask's inverse put back (the journal's
+        # count; the candidate's provenance is the model's still)
+        if _masked_restored:
+            cand._masked_side_lines_restored = _masked_restored
         return cand
 
 

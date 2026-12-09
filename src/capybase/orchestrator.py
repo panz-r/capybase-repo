@@ -24660,6 +24660,12 @@ attach_brief_advisory(prompt, _brief, _window)
             prompt_trims = getattr(winner, "prompt_trims", None)
             if prompt_trims:
                 emit_payload["prompt_trims"] = prompt_trims
+            # The comment mask's inverse (_restore_masked_side_lines): how
+            # many lines of this answer were a side line as the prompt showed
+            # it, its comment blanked, and were given the side's line.
+            _masked_restored = getattr(winner, "_masked_side_lines_restored", 0)
+            if _masked_restored:
+                emit_payload["masked_side_lines_restored"] = _masked_restored
             # Degradation telemetry: finish_reason + latency distinguish
             # prompt-shape refusals (stop + empty), truncation (length), and
             # transport trouble (no finish_reason + high latency).
