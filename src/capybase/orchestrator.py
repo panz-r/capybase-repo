@@ -22794,8 +22794,14 @@ attach_brief_advisory(prompt, _brief, _window)
                 for cand in diverse:
                     if not cand.resolved_text:
                         continue
-                    validation = self._unit_validator.validate(unit, cand)
-                    if validation is not None and validation.passed:
+                    # 2026-11-30: the seat read self._unit_validator, an
+                    # attribute no collaborator defines — every entry
+                    # raised, the bare swallow ate it, and both draws'
+                    # answers died before any journal line. Validate the
+                    # way every sibling seat does.
+                    validation = self.verification.verify(unit, cand)
+                    self._journal_validation(unit, cand, validation)
+                    if validation.passed:
                         self.journal.emit(
                             "r3_best_of_n_accept",
                             {"temperature": temp,
@@ -22804,7 +22810,8 @@ attach_brief_advisory(prompt, _brief, _window)
                             step_index=self.step, path=unit.path,
                             unit_id=unit.unit_id)
                         return (cand, validation)
-            except Exception:  # noqa: BLE001 — best-effort
+            except Exception as exc:  # noqa: BLE001 — best-effort
+                self._note_swallowed("r3_best_of_n", exc, unit.path)
                 continue
         return None
 
