@@ -289,3 +289,83 @@ def test_failed_probe_does_not_escalate_in_interactive_mode(repo, monkeypatch):
     monkeypatch.setattr(orch.git, "read_worktree_file", lambda p: b"resolved")
     orch._run_future_apply_probe(result)
     assert not result.escalated
+
+
+# ---------------------------------------------------------------------------
+# the tri-state records: an infra-inconclusive probe is not a False verdict
+# ---------------------------------------------------------------------------
+
+
+def test_inconclusive_probe_records_none_not_false(repo, monkeypatch):
+    """RR32-14's tri-state survives the recording seats: ``applies``
+    is ``bool | None`` where None = the check could not run (git wall
+    / infra) — an inconclusive run must not land in the outcome, the
+    journal, or the recorded features as a False verdict."""
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator, StepResult
+    from capybase.policy_strictness import StrictnessPolicy
+
+    cfg = Config()
+    orch = Orchestrator(cfg, repo=str(repo), out=lambda *_a, **_k: None)
+    orch.strictness = StrictnessPolicy(mode="interactive")
+
+    events: list[tuple] = []
+
+    def _emit(name, payload, **_kw):
+        events.append((name, payload))
+
+    monkeypatch.setattr(orch.journal, "emit", _emit)
+
+    def infra_probe(git, *, resolved_path, resolved_content, future_commits,
+                    max_probes=1, mode="path_patch", intervening_commits=None,
+                    **_kw):
+        from capybase.history import FutureApplyResult
+        return FutureApplyResult(
+            probed=False, applies=None,
+            future_commit_subject="rename",
+            reason="future-commit apply check did not run "
+                   "(git wall/infra) — inconclusive, never a "
+                   "regression verdict",
+        )
+
+    monkeypatch.setattr("capybase.history.future_apply_probe", infra_probe)
+
+    region = [_commit("fut1", "c0", "rename", ["cfg.py"], 1)]
+    ctx = _ctx(region, region)
+    _side = SimpleNamespace(text="line\n")
+    unit = SimpleNamespace(
+        path="cfg.py", unit_id="u", severity="medium",
+        structural_metadata={"replayed_commit_oid": "c0"},
+        base=_side, current=_side, replayed=_side)
+    outcome = SimpleNamespace(
+        unit=unit, accepted=SimpleNamespace(provenance="plain_llm"),
+        validation=None, attempts=[],
+        consensus=SimpleNamespace(entropy=0.0, agreement_score=0.0,
+                                  cluster_count=0, intent_agreement=1.0,
+                                  low_consistency_fact_count=0),
+        difficulty="simple", retry_count=0)
+    result = StepResult(step_index=0, units_by_path={}, skipped=[],
+                       outcomes=[outcome], escalated=False, reason="",
+                       tests_passed=None, continued=False)
+    class _Svc:
+        def for_conflict(self, unit, *, replayed_commit_oid=None):
+            return ctx
+    orch._history_service = _Svc()
+    orch._history_plan = SimpleNamespace(source_commits=[_commit("c0", "p", "c", ["cfg.py"], 0)])
+    monkeypatch.setattr(orch.git, "read_worktree_file", lambda p: b"resolved")
+
+    orch._run_future_apply_probe(result)
+
+    # The outcome carries the tri-state verbatim: not probed, and the
+    # apply question UNANSWERED (None) — never a flattened False.
+    assert outcome.future_apply_probe_probed is False
+    assert outcome.future_apply_probe_applies is None
+    # The journal event carries it unwrapped too.
+    ev = [p for (name, p) in events if name == "future_apply_probe"]
+    assert ev and ev[-1]["applies"] is None and ev[-1]["probed"] is False
+    # The recorded feature dict keeps the tri-state: the apply leg is
+    # absent-or-None — never a flattened False verdict.
+    merged = orch._merge_resolution_features({}, outcome, accepted=None)
+    assert merged.get("future_apply_probe_applies") is not False
+    # Non-strict mode journals the inconclusive probe without escalating.
+    assert not result.escalated

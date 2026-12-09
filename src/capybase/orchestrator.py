@@ -7767,7 +7767,10 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 worktree_root=probe_root,
             )
             outcome.future_apply_probe_probed = bool(probe_result.probed)
-            outcome.future_apply_probe_applies = bool(probe_result.applies)
+            # The tri-state rides verbatim: `applies` is None when the
+            # check could not run (git wall/infra) — an inconclusive
+            # probe must not land downstream as a False verdict.
+            outcome.future_apply_probe_applies = probe_result.applies
             # Journal the result for the review bundle + calibration.
             self.journal.emit(
                 "future_apply_probe",

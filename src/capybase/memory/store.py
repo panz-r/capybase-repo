@@ -212,7 +212,10 @@ class ExperienceStore:
                 upd["future_apply_probe_probed"] = bool(fp_probed)
             fp_applies = getattr(outcome, "future_apply_probe_applies", None)
             if fp_applies is not None:
-                upd["future_apply_probe_applies"] = bool(fp_applies)
+                # the tri-state rides verbatim (applies None — the
+                # inconclusive probe — stays None on the outcome and
+                # never reads as a False verdict here)
+                upd["future_apply_probe_applies"] = fp_applies
             if upd:
                 updates_by_unit[uid] = upd
         if not updates_by_unit:

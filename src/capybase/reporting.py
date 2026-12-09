@@ -312,7 +312,9 @@ class ReportingMixin:
             out["future_apply_probe_probed"] = bool(_fp_probed)
         _fp_applies = getattr(outcome, "future_apply_probe_applies", None)
         if _fp_applies is not None:
-            out["future_apply_probe_applies"] = bool(_fp_applies)
+            # the tri-state rides verbatim (applies None — the
+            # inconclusive probe — stays absent, never a False verdict)
+            out["future_apply_probe_applies"] = _fp_applies
         return out
 
     def _dump_conflict_bundles(self, result: StepResult) -> None:
