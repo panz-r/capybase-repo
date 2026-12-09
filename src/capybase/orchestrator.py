@@ -3424,9 +3424,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         signature = None
         if any(_has_complete_block(x) for x in (original, cur, rep)):
             signature = "arginfo_blocks"
-        elif (_is_lockfile_path(path) or not True):
-            # Lockfiles keep their dedicated arm; the banner extension is
-            # independently switchable.
+        elif _is_lockfile_path(path):
+            # Lockfiles keep their dedicated arm; the banner class below
+            # is unguarded.
             signature = None
         elif any(_has_codegen_banner(x) for x in (original, cur, rep)):
             signature = "codegen_banner"
