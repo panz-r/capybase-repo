@@ -247,7 +247,7 @@ class TestCrossLanguageAlgebra:
 
         def _ob(line):
             return BranchObligation(
-                line=line, channel="directive", status="MISSING",
+                line=line, status="MISSING",
                 side="replayed", operation="added", exclusive=False)
 
         # Manifest: array union (the codec's applicable shape)
@@ -285,7 +285,7 @@ class TestCrossLanguageAlgebra:
 
         def _ob(line):
             return BranchObligation(
-                line=line, channel="directive", status="MISSING",
+                line=line, status="MISSING",
                 side="replayed", operation="added", exclusive=False)
 
         m = self._run(_manifest_codec(),

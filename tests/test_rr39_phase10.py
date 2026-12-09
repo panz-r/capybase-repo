@@ -13,7 +13,7 @@ from capybase.change_accounting import BranchObligation, classify_channel
 
 
 def _ob(line: str) -> BranchObligation:
-    return BranchObligation(line=line, channel=classify_channel(line),
+    return BranchObligation(line=line,
                             status="MISSING", side="replayed",
                             operation="added", exclusive=False)
 

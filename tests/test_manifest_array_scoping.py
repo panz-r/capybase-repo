@@ -24,7 +24,7 @@ from capybase.manifest_union import propose_manifest_union
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel="executable", status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 

@@ -17,7 +17,7 @@ from capybase.import_union import (
 
 def _ob(line: str, *, exclusive: bool = False) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=classify_channel(line),
+        line=line,
         status="MISSING", side="replayed",
         operation="added", exclusive=exclusive,
     )

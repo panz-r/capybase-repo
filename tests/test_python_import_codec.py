@@ -20,7 +20,7 @@ from capybase.keyed_collection import merge_keyed_collection
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=classify_channel(line), status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 

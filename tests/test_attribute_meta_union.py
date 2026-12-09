@@ -11,7 +11,7 @@ from capybase.import_union import STATUS_APPLIED, STATUS_NOT_APPLICABLE
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel="directive", status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 
@@ -121,7 +121,7 @@ class TestProposeAttributeMetaUnion:
         """Executable obligations are not acted on."""
         resolved = "#[derive(Debug)]\nstruct S {}"
         missing = [BranchObligation(
-            line="let x = 5;", channel="executable", status="MISSING",
+            line="let x = 5;", status="MISSING",
             side="replayed", operation="added", exclusive=False,
         )]
         r = propose_attribute_meta_union(resolved, missing)
@@ -312,11 +312,10 @@ def test_rr15_35_wire_outcome_stable():
     the wire outcome (NOT_APPLICABLE, text untouched) is frozen so the
     fix is provably behavior-neutral at the boundary while removing
     the exception-as-control-flow inside it."""
-    from capybase.change_accounting import BranchObligation, classify_channel
+    from capybase.change_accounting import BranchObligation
     from capybase.attribute_meta_union import propose_attribute_meta_union
 
     ob = BranchObligation(line="#[derive(Clone)]",
-                          channel=classify_channel("#[derive(Clone)]"),
                           status="MISSING", side="replayed",
                           operation="added", exclusive=False)
     resolved = ("#[derive(Debug)] /* flags */\n"
@@ -453,7 +452,7 @@ def test_rr20_48_multiline_derive_blocks_union():
         "#[derive(\n    Debug,\n    Clone,\n)]\nstruct User {\n    id: u32,\n}\n"
     )
     missing = [BranchObligation(
-        line="#[derive(Serialize)]", channel="directive",
+        line="#[derive(Serialize)]",
         status="MISSING", side="replayed", operation="added")]
     r = propose_attribute_meta_union(resolved, missing)
     assert r.text is not None
@@ -464,7 +463,7 @@ def test_rr20_48_multiline_derive_blocks_union():
     # the single-line form is unchanged (control)
     resolved2 = "#[derive(Debug)]\nstruct V {\n}\n"
     r2 = propose_attribute_meta_union(resolved2, [
-        BranchObligation(line="#[derive(Clone)]", channel="directive",
+        BranchObligation(line="#[derive(Clone)]",
                          status="MISSING", side="replayed",
                          operation="added")])
     assert r2.text is not None and "Clone" in r2.text

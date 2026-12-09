@@ -20,7 +20,7 @@ from capybase.import_union import (
 def _add_ob(line: str) -> BranchObligation:
     """An additive MISSING obligation — a line the candidate lacks."""
     return BranchObligation(
-        line=line, channel=classify_channel(line),
+        line=line,
         status="MISSING", side="replayed",
         operation="added", exclusive=False,
     )
@@ -103,7 +103,7 @@ class TestProposeBlockInsertion:
         resolved = "let a = 1;\nlet c = 3;\n"
         other_side = "let a = 1;\nlet b = 2;\nlet c = 3;\n"
         missing = [BranchObligation(
-            line="let b = 2;", channel="executable", status="MISSING",
+            line="let b = 2;", status="MISSING",
             side="replayed", operation="added", exclusive=True,
         )]
         r = propose_block_insertion(
@@ -151,7 +151,7 @@ class TestProposeBlockInsertion:
         """DROPPED_DELETION obligations are handled by deletion_union."""
         resolved = "let a = 1;\nlet c = 3;\n"
         missing = [BranchObligation(
-            line="let a = 1;", channel="executable", status="DROPPED_DELETION",
+            line="let a = 1;", status="DROPPED_DELETION",
             side="replayed", operation="removed", exclusive=False,
         )]
         r = propose_block_insertion(resolved, missing)
@@ -391,7 +391,7 @@ def test_rr21_24_string_braces_do_not_steal_enclosing_closers():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line), status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     # the victim: bracket-free statements, string brace — probe

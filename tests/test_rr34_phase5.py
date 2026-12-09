@@ -26,7 +26,7 @@ def test_rr34_17_multiline_derive_rides_the_files_eol():
         "struct User {\r\n    id: u32,\r\n}\r\n"
     )
     missing = [BranchObligation(
-        line="#[derive(Serialize)]", channel="directive",
+        line="#[derive(Serialize)]",
         status="MISSING", side="replayed", operation="added")]
     r = propose_attribute_meta_union(resolved, missing)
     assert r.text is not None and "Serialize" in r.text
@@ -48,7 +48,7 @@ def test_rr34_18_comment_interiors_do_not_satisfy_idempotency():
 
     def _ob(line):
         return BranchObligation(
-            line=line, channel="executable", status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     resolved = (

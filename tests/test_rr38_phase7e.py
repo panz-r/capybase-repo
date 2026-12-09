@@ -379,7 +379,7 @@ class TestRR38_98DeriveBlockComma:
             propose_attribute_meta_union
         from capybase.change_accounting import BranchObligation
         return propose_attribute_meta_union(cand, [BranchObligation(
-            line="#[derive(Serialize)]", channel="directive",
+            line="#[derive(Serialize)]",
             status="MISSING", side="replayed", operation="added",
             exclusive=False)])
 
@@ -480,7 +480,7 @@ class TestRR38_22NestedContainerScope:
         from capybase.keyed_item_union import propose_keyed_item_union
         return propose_keyed_item_union(
             cand, [BranchObligation(
-                line="    fn helper() {", channel="code",
+                line="    fn helper() {",
                 status="MISSING", side="replayed",
                 operation="added", exclusive=False)],
             other_side_text=self._OTHER)

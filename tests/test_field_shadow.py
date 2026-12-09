@@ -25,7 +25,7 @@ from capybase.named_field_union import propose_named_field_union
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=classify_channel(line), status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 

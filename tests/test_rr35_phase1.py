@@ -74,7 +74,8 @@ def test_rr35_06_docstring_body_edit_defers_not_executes():
     to the sequence-walking mask — classified EXECUTABLE (a phantom
     code obligation) and never reached the deferred ledger."""
     from capybase.change_accounting import (
-        derive_deferred_comments, derive_missing_obligations,
+        classify_channel, derive_deferred_comments,
+        derive_missing_obligations,
     )
     base = ('def handler(x):\n    """Does the thing.\n\n'
             '    Careful.\n    """\n    return x\n')
@@ -104,7 +105,7 @@ def test_rr35_06_docstring_body_edit_defers_not_executes():
     obs3 = derive_missing_obligations(
         "int a(void);\n", "int a(void);\n",
         "int a(void);\nint b(void);\n", "int a(void);\n")
-    assert [(o.line, o.channel) for o in obs3] == \
+    assert [(o.line, classify_channel(o.line)) for o in obs3] == \
         [("int b(void);", "executable")]
     # control: a dropped DELETION (removed line still present in the
     # candidate) remains an obligation — the rewrite kept the branch

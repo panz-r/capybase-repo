@@ -20,7 +20,7 @@ from capybase.import_union import (
 def _del_ob(line: str) -> BranchObligation:
     """A DROPPED_DELETION obligation — the model kept a line that should be removed."""
     return BranchObligation(
-        line=line, channel=classify_channel(line),
+        line=line,
         status="DROPPED_DELETION", side="replayed",
         operation="removed", exclusive=False,
     )
@@ -29,7 +29,7 @@ def _del_ob(line: str) -> BranchObligation:
 def _add_ob(line: str) -> BranchObligation:
     """An additive MISSING obligation (for testing that deletions ignore additions)."""
     return BranchObligation(
-        line=line, channel=classify_channel(line),
+        line=line,
         status="MISSING", side="replayed",
         operation="added", exclusive=False,
     )
@@ -252,7 +252,7 @@ def test_rr16_02_mechanical_edits_pass_bracket_gates_on_string_files():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line),
+            line=line,
             status="DROPPED_DELETION", side="replayed",
             operation="deleted", exclusive=False)
 
@@ -304,7 +304,7 @@ def test_rr16_02_review_scattered_neutral_deletions_cannot_break_nesting():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line),
+            line=line,
             status="DROPPED_DELETION", side="replayed",
             operation="deleted", exclusive=False)
 
@@ -340,7 +340,7 @@ def test_rr18_31_rust_comment_braces_do_not_block_deletion():
 
     def ob(l):
         return BranchObligation(
-            line=l, channel="code", status="DROPPED_DELETION",
+            line=l, status="DROPPED_DELETION",
             side="current")
 
     src = ("fn main() {\n"
@@ -368,7 +368,7 @@ def test_rr18_31_scattered_and_loadbearing_deletions_still_block():
 
     def ob(l):
         return BranchObligation(
-            line=l, channel="code", status="DROPPED_DELETION",
+            line=l, status="DROPPED_DELETION",
             side="current")
 
     scattered = ("fn a() {\n    q(\n    1);\n}\n"

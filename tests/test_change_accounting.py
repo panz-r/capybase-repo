@@ -82,7 +82,7 @@ class TestDeriveMissingObligations:
         obls = derive_missing_obligations(base, cur, rep, cur)
         assert len(obls) == 1
         assert "fn b() { 2 }" in obls[0].line
-        assert obls[0].channel == "executable"
+        assert classify_channel(obls[0].line) == "executable"
         assert obls[0].status == "MISSING"
         assert obls[0].operation == "added"
 
@@ -125,7 +125,7 @@ class TestDeriveMissingObligations:
         rep = base
         obls = derive_missing_obligations(base, cur, rep, base)
         assert len(obls) == 1, obls
-        assert obls[0].channel == "executable"
+        assert classify_channel(obls[0].line) == "executable"
         assert obls[0].operation == "removed"
         assert obls[0].line.strip() == "1"
 
@@ -137,7 +137,7 @@ class TestDeriveMissingObligations:
         rep = "#[derive(Debug)]\nstruct S {\n    x: u32,\n}"
         obls = derive_missing_obligations(base, cur, rep, cur)
         assert len(obls) == 1
-        assert obls[0].channel == "directive"
+        assert classify_channel(obls[0].line) == "directive"
         assert "#[derive(Debug)]" in obls[0].line
 
     def test_derive_attr_is_additive_not_exclusive(self):
@@ -157,7 +157,7 @@ class TestDeriveMissingObligations:
         obls = derive_missing_obligations(base, cur, rep, cur)
         assert len(obls) == 1
         assert obls[0].exclusive is False  # additive — model should union
-        assert obls[0].channel == "directive"
+        assert classify_channel(obls[0].line) == "directive"
 
     def test_present_reindented_addition_not_missing(self):
         """A re-indented addition in the candidate counts as PRESENT (whitespace-

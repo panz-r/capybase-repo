@@ -23,9 +23,9 @@ from capybase.import_union import (
 from capybase.named_field_union import propose_named_field_union
 
 
-def _ob(line: str, channel: str) -> BranchObligation:
+def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=channel, status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 
@@ -41,7 +41,7 @@ def test_named_field_walk_never_binds_a_commented_struct():
              "    pub b: u32,\n"
              "}\n")
     r = propose_named_field_union(
-        resolved, [_ob("pub b: u32,", "executable")],
+        resolved, [_ob("pub b: u32,")],
         other_side_text=other)
     assert r.status == STATUS_NOT_APPLICABLE
     assert "b: u32" not in r.text
@@ -55,7 +55,7 @@ def test_attribute_anchor_walk_never_binds_a_commented_derive():
     other = ("// stale\x0c#[derive(Debug, PartialEq)]\n"
              "pub struct Config {\n    a: u32,\n}\n")
     r = propose_attribute_meta_union(
-        resolved, [_ob("#[derive(Debug, PartialEq)]", "directive")],
+        resolved, [_ob("#[derive(Debug, PartialEq)]")],
         other_side_text=other)
     assert r.status == STATUS_NOT_APPLICABLE
     assert r.text == resolved
@@ -68,7 +68,7 @@ def test_the_live_anchors_still_apply():
     other = ("#[derive(Debug, PartialEq)]\n"
              "pub struct Config {\n    a: u32,\n}\n")
     r = propose_attribute_meta_union(
-        resolved, [_ob("#[derive(Debug, PartialEq)]", "directive")],
+        resolved, [_ob("#[derive(Debug, PartialEq)]")],
         other_side_text=other)
     assert r.status == STATUS_APPLIED
     assert "PartialEq" in r.text

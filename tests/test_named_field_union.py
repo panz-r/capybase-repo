@@ -11,7 +11,7 @@ from capybase.import_union import STATUS_APPLIED, STATUS_NOT_APPLICABLE
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=classify_channel(line), status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 
@@ -260,7 +260,7 @@ def test_rr15_45_generic_named_struct_union_no_longer_declines():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line), status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     resolved = ("pub struct TaskRunner<F: FnOnce() -> Result<()>> {\n"
@@ -291,7 +291,7 @@ def test_rr16_21_missing_trailing_comma_and_doc_comment_braces():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line), status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     # leg 1: the comma-less struct gets the separator
@@ -335,7 +335,7 @@ def test_rr18_42_mask_covers_block_comments_and_string_attributes():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line),
+            line=line,
             status="MISSING", side="replayed",
             operation="added", exclusive=False)
 
@@ -386,7 +386,6 @@ def test_rr20_74_where_clause_bounds_are_not_tuple_parens():
     # the victim through the real entry
     ob = BranchObligation(
         line="pub timeout: Duration,", status="MISSING",
-        channel=classify_channel("pub timeout: Duration,"),
         side="replayed", operation="added", exclusive=False)
     header = "pub struct Service<H> where H: Fn(Request) -> Response {"
     resolved = f"{header}\n    pub name: String,\n}}\n"
@@ -407,7 +406,6 @@ def test_rr21_15_comma_lands_on_the_field_not_the_comment():
     past non-field lines, which re-emit verbatim between."""
     ob = BranchObligation(
         line="    retries: u32,", status="MISSING",
-        channel=classify_channel("    retries: u32,"),
         side="replayed", operation="added", exclusive=False)
     other = "struct Config {\n    timeout_ms: u64,\n    retries: u32,\n}\n"
     # the victim: trailing comment

@@ -23,7 +23,7 @@ from capybase.attribute_meta_union import propose_attribute_meta_union
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel="directive", status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 

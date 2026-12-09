@@ -38,7 +38,6 @@ def _ob(line: str, *, exclusive: bool = False, operation: str = "added") -> Bran
     """A BranchObligation for a missing import line, as the orchestrator builds."""
     return BranchObligation(
         line=line,
-        channel=classify_channel(line),
         status="MISSING",
         side="replayed",
         operation=operation,
@@ -843,7 +842,7 @@ def test_rr20_75_leading_root_colon_paths_parse():
 
     def ob(line):
         return BranchObligation(
-            line=line, channel=classify_channel(line), status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     # both legs through the real entry: root-colon candidate block,

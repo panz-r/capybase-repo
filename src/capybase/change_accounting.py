@@ -53,9 +53,10 @@ STATUSES = frozenset({"MISSING", "PRESENT", "DROPPED_DELETION"})
 class BranchObligation:
     """One base-relative change from the dropped side, classified + located.
 
-    ``line`` is the verbatim changed line. ``channel`` drives whether it's an
-    actionable code-phase obligation (executable/directive) or deferred/ignored
-    (comment/formatting). ``status`` is MISSING (absent from the candidate —
+    ``line`` is the verbatim changed line. Its channel is re-derived
+    at the point of use (``classify_channel``) — an actionable
+    code-phase obligation is executable/directive, deferred/ignored is
+    comment/formatting. ``status`` is MISSING (absent from the candidate —
     the actionable signal), PRESENT (already accounted for — no obligation),
     or DROPPED_DELETION (the whole-file deletion arm's marker — RR51-08
     added it to the vocabulary it had omitted).
@@ -72,7 +73,6 @@ class BranchObligation:
     impossible, which is why it re-proposes the same side and converges.
     """
     line: str
-    channel: str
     status: str
     side: str
     # The operation: "added" (line is new in the branch vs base) or "removed"
@@ -762,7 +762,7 @@ def derive_missing_obligations(
                                 exclusive = True
                                 break
                 obligations.append(BranchObligation(
-                    line=changed, channel=channel, status=status,
+                    line=changed, status=status,
                     side=other_label, operation=op, exclusive=exclusive,
                 ))
         elif op == "removed" and status == "PRESENT":
@@ -774,7 +774,7 @@ def derive_missing_obligations(
             # DELETE operation — previously invisible because removed lines
             # produced no "missing line" to request.)
             obligations.append(BranchObligation(
-                line=changed, channel=channel, status="DROPPED_DELETION",
+                line=changed, status="DROPPED_DELETION",
                 side=other_label, operation="removed", exclusive=False,
             ))
     return obligations
@@ -945,7 +945,7 @@ def _derive_missing_for_genuine_merge(
             # MISSING — this side's addition was dropped from the merge.
             seen_norm.add(norm)
             obligations.append(BranchObligation(
-                line=changed, channel=channel, status="MISSING",
+                line=changed, status="MISSING",
                 side=side_label, operation="added", exclusive=False,
             ))
     return obligations
@@ -993,7 +993,7 @@ def derive_deferred_comments(
             continue
         if _norm(changed) not in res_norm:
             deferred.append(BranchObligation(
-                line=changed, channel="comment", status="MISSING",
+                line=changed, status="MISSING",
                 side=other_label, operation=op,
             ))
     return deferred

@@ -270,7 +270,7 @@ class TestRR38_82AnchorOccurrence:
 
     def _ob(self, line):
         return BranchObligation(
-            line=line, channel="directive", status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     def test_twin_declarations_union_the_anchored_container(self):
@@ -585,7 +585,7 @@ class TestRR38_82ScopedOccurrence:
 
     def _ob(self, line):
         return BranchObligation(
-            line=line, channel="directive", status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False)
 
     def _union(self, cand, ctx):

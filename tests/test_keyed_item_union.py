@@ -11,7 +11,7 @@ from capybase.import_union import STATUS_APPLIED, STATUS_NOT_APPLICABLE
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=classify_channel(line), status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 
@@ -383,7 +383,7 @@ class TestRR15_34ImplContainers:
 
     def _ob2(self, line):
         return BranchObligation(
-            line=line, channel=classify_channel(line), status="MISSING",
+            line=line, status="MISSING",
             side="replayed", operation="added", exclusive=False,
         )
 

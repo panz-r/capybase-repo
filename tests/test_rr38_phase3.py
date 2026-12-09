@@ -190,7 +190,7 @@ def test_rr38_21_keyed_subtree_keeps_the_files_eol():
         _extract_item_subtree, propose_keyed_item_union)
     line = "    fn decode(&self, data: &[u8]) {"
     ob = BranchObligation(
-        line=line, channel=classify_channel(line), status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False)
     resolved = ("impl Client {\r\n    fn encode(&self) -> Vec<u8> {\r\n"
                 "        vec![]\r\n    }\r\n}\r\n")

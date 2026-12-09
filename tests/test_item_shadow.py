@@ -14,14 +14,14 @@ from __future__ import annotations
 
 import pytest
 
-from capybase.change_accounting import BranchObligation, classify_channel
+from capybase.change_accounting import BranchObligation
 from capybase.keyed_collection import merge_keyed_collection
 from capybase.keyed_item_union import propose_keyed_item_union
 
 
 def _ob(line: str) -> BranchObligation:
     return BranchObligation(
-        line=line, channel=classify_channel(line), status="MISSING",
+        line=line, status="MISSING",
         side="replayed", operation="added", exclusive=False,
     )
 
@@ -82,11 +82,9 @@ class TestFileLevelFallback:
 
     def test_file_level_fn_inserted_at_eof(self):
         from capybase.keyed_item_union import propose_keyed_item_union
-        from capybase.change_accounting import BranchObligation, classify_channel
+        from capybase.change_accounting import BranchObligation
         ob = BranchObligation(
             line="pub async fn extra(store: &Store) -> Result<Outcome, StoreError> {",
-            channel=classify_channel(
-                "pub async fn extra(store: &Store) -> Result<Outcome, StoreError> {"),
             status="MISSING", side="replayed", operation="added",
             exclusive=False)
         resolved = "use warehouse::Store;\n\npub async fn existing() {}\n"
@@ -105,10 +103,9 @@ class TestFileLevelFallback:
 
     def test_file_level_collision_still_declines(self):
         from capybase.keyed_item_union import propose_keyed_item_union
-        from capybase.change_accounting import BranchObligation, classify_channel
+        from capybase.change_accounting import BranchObligation
         ob = BranchObligation(
             line="pub async fn existing() {}",
-            channel=classify_channel("pub async fn existing() {}"),
             status="MISSING", side="replayed", operation="added",
             exclusive=False)
         resolved = "pub async fn existing() {}\n"
