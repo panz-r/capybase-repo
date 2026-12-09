@@ -206,11 +206,13 @@ def test_rr32_23_strip_covers_its_gates_spellings():
     — the gate's own regex match is cut (leading whitespace kept),
     so every spelling the gate accepts strips identically by
     construction (the indent law carried; the tab spelling is
-    RR34-13's)."""
+    RR34-13's). The helper is module level now (the micro-patch
+    arm shares it) and spells the regex against the module's
+    own `re`."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     i = src.index("def _strip_expected(ln: str, num: int) -> str:")
-    seg = src[i:i + 400]
-    assert '_re_wf.match(rf"(\\s*){num}:\\s", ln)' in seg
+    seg = src[i:i + 900]
+    assert 're.match(rf"(\\s*){num}:\\s", ln)' in seg
     assert "_m.group(1) + ln[_m.end():]" in seg
 
 

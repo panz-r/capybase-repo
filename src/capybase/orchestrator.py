@@ -719,12 +719,28 @@ def _has_bad_consecutive_terminator(text) -> bool:
 def _unit_retry_budget(path: str, default: int) -> tuple[bool, int]:
     """``(is_header, retry budget)`` for one unit — the header
     carve-out in _resolve_unit's setup (1 retry, not 0: nlohmann-0034's
-    correct resolution escalated when a header's first candidate was
+    correct resolution escalated when a header's first candidate
     risk-rejected and the informed second attempt never ran). Named so
     its pin drives production (RR42-22: the old test re-implemented the
     tuple inline and asserted endswith works)."""
     is_header = (path or "").endswith(_HEADER_SUFFIXES)
     return is_header, (1 if is_header else default)
+
+
+def _strip_expected(ln: str, num: int) -> str:
+    """Strip the EXPECTED line-number prefix from one numbered answer
+    line — position-verified (RR29-50: line k only ever loses the
+    win_start+k+1 prefix, so interior "N:" CONTENT lines — YAML keys,
+    '404:' literals — stay), and spelled exactly as wide as the gate's
+    own regex (RR32-23 + RR34-13): any leading whitespace, any
+    post-colon whitespace including a tab. Unmatched lines return
+    unchanged. One helper for both repair arms that show the model a
+    numbered excerpt (the region round and the micro patch) so the
+    pair cannot diverge again."""
+    _m = re.match(rf"(\s*){num}:\s", ln)
+    if not _m:
+        return ln
+    return _m.group(1) + ln[_m.end():]
 
 
 #: RR43-03 (RF-889): the ALLOWLIST — the C/C++ build drivers that can
@@ -21093,11 +21109,6 @@ attach_brief_advisory(
             # stripped NOTHING on a tab-echoed answer and the
             # numbered text shipped) strips identically; the pair
             # cannot diverge again.
-            def _strip_expected(ln: str, num: int) -> str:
-                _m = _re_wf.match(rf"(\s*){num}:\s", ln)
-                if not _m:
-                    return ln
-                return _m.group(1) + ln[_m.end():]
             ans_lines = [
                 _strip_expected(ln, win_start + k + 1)
                 for k, ln in enumerate(ans_lines)
@@ -21320,13 +21331,15 @@ attach_brief_advisory(prompt, _brief, _window)
         # r"^\s*\d+:\s?" strip mangled legitimate numeric-prefix code
         # lines ("    404: 'Not Found'," became "    'Not Found'," —
         # a dict literal became a SET DISPLAY: valid Python, different
-        # semantics, passing verify_file and shipping).
+        # semantics, passing verify_file and shipping). The strip is
+        # the region round's shared stripper: its literal "N: " compare
+        # was the shape the region round was hardened against — it
+        # stripped NOTHING on a whitespace-echoed answer (a tab after
+        # the colon, indentation ahead of the number) and the numbered
+        # text shipped to the gate.
         patched_lines = [
-            ln[len(_exp):] if ln.startswith(_exp) else ln
-            for ln, _exp in zip(
-                patched_lines,
-                (f"{win_start + k + 1}: "
-                 for k in range(len(patched_lines))))
+            _strip_expected(ln, win_start + k + 1)
+            for k, ln in enumerate(patched_lines)
         ]
         if abs(len(patched_lines) - len(excerpt)) > max(8, len(excerpt) // 2):
             return None  # grossly different shape — not a micro patch

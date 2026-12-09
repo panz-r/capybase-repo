@@ -411,6 +411,59 @@ def test_micro_patch_folds_non_breaking_spaces_from_the_model(tmp_path):
     assert out[0][1].resolved_text == expected
 
 
+def test_micro_patch_strips_tab_echoed_line_numbers(tmp_path):
+    """Both repair arms show the model a numbered excerpt and strip the
+    numbering from the answer. The region round's stripper accepts the
+    gate's own spellings — any leading whitespace, any post-colon
+    whitespace INCLUDING a tab (the literal 'N: ' compare stripped
+    NOTHING on a tab-echoed answer and the numbered text shipped). The
+    micro-patch arm strips with the same tolerance, or a tab echo
+    splices 'N:\\t<code>' lines into the buffer and hands them to the
+    gate."""
+    import json
+    import tempfile
+    from pathlib import Path
+    from capybase.orchestrator import _resolved_buffer
+    from tests.conftest import git
+
+    repo = Path(tempfile.mkdtemp())
+    git(repo, "init", "-q", "-b", "main")
+    filler_top = "\n".join(f"// filler line {i}" for i in range(1, 9))
+    filler_bottom = "\n".join(f"// tail {i}" for i in range(1, 9))
+    original = f"{filler_top}\nvoid keepme() {{}}\n{filler_bottom}\n"
+    dup_block = (
+        "int helper(int x) {\n    return x + 1;\n}\n"
+        "int helper(int x) {\n    return x + 1;\n}\n"
+    )
+    spliced = f"{filler_top}\n{dup_block}void keepme() {{}}\n{filler_bottom}\n"
+    err_line = 12
+    unit = _cpp_unit(
+        original, "void keepme() {}", dup_block, marker_span=(8, 8))
+    cand = _cand(unit, dup_block + "void keepme() {}")
+    assert _resolved_buffer(original, [(unit, cand)]) == spliced  # splice sanity
+    failures = [VerificationFailure(
+        validator="build_test", severity="error",
+        message=f"a.cc:{err_line}:5: error: redefinition of 'int helper(int)'",
+    )]
+    win_start, win_end = err_line - 11, err_line + 10
+    spliced_lines = spliced.split("\n")
+    window_lines = spliced_lines[win_start:win_end]
+    corrected = [
+        ln for i, ln in enumerate(window_lines)
+        if not (err_line - 1 <= win_start + i <= err_line + 1)]
+    # the model echoes the prompt's numbering with a TAB after the colon
+    sent_back = "\n".join(
+        f"{win_start + i + 1}:\t{ln}" for i, ln in enumerate(corrected))
+    expected = "\n".join(
+        spliced_lines[:win_start] + corrected + spliced_lines[win_end:])
+    orch, _client = _orch_with_client(
+        repo, [json.dumps({"resolved_text": sent_back})])
+    out = orch._micro_patch_repair(
+        "a.cc", original, [(unit, cand)], failures)
+    assert out is not None
+    assert out[0][1].resolved_text == expected
+
+
 # ---------------------------------------------------------------------------
 # Provenance registration (Refinement 4: mechanisms are auditable)
 # ---------------------------------------------------------------------------

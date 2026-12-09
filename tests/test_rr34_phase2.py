@@ -150,11 +150,13 @@ def test_rr34_13_the_strip_is_the_gate():
     tab-echoed answer — the gate fired and the numbered text shipped.
     The strip now CUTS the gate's own regex match, so the pair
     cannot diverge by construction (source-form pin — RR32-23's own
-    precedent at this seat; the tab law is the new spelling)."""
+    precedent at this seat; the tab law is the new spelling). The
+    helper lives at module level (the micro-patch arm shares it)
+    and spells the gate's regex against the module's own `re`."""
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     i = src.index("def _strip_expected(ln: str, num: int) -> str:")
-    seg = src[i:i + 400]
-    assert '_re_wf.match(rf"(\\s*){num}:\\s", ln)' in seg
+    seg = src[i:i + 900]
+    assert 're.match(rf"(\\s*){num}:\\s", ln)' in seg
     assert "_m.group(1) + ln[_m.end():]" in seg
 
 
