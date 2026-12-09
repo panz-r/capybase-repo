@@ -17650,9 +17650,6 @@ attach_brief_advisory(
                         # journal whether the symbol's error actually
                         # cleared — the per-inject measurement the
                         # declaration iterations never had.
-                        self._pending_inject_outcome = {
-                            "path": path, "unit_id": unit.unit_id,
-                            "symbol": symbol}
                         self._stash_inject_outcome(path, unit.unit_id, symbol)
                         self._journal_tree_absent_starvation(failures, symbol, path)
                         return [(wf_unit, wf_cand)]
