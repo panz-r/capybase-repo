@@ -513,3 +513,46 @@ def test_p2_whole_side_fallback_emits_candidate_accepted():
     kinds = [e[0] for e in journal.events]
     assert "p2_wholeside_accept" in kinds
     assert "candidate_accepted" in kinds, kinds
+
+
+# ----------------------------------------------- the file-wall escalation
+
+def test_file_wall_deadline_escalation_routes_through_the_stop_path():
+    """The file-level wall-deadline escalation goes through
+    ``_stop_decision`` — the ONE auditable stop path — with the same
+    budget-class facts the unit wall-budget arm beside it passes.
+    Before the fix it escalated with only a candidate_rejected event:
+    the one escalation in the loop with no stop_decision row."""
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    calls = {"verify": 0}
+
+    def _verify(u, c, *a, **k):
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = _loop_orch(journal, verify=_verify, propose=_propose)
+    stops = []
+    orch._stop_decision = lambda unit, **facts: stops.append(facts)
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=0.0, max_retries=2)
+    assert outcome.escalated, outcome.reason
+    assert "file-level wall deadline" in outcome.reason
+    assert stops, "no stop_decision row: the stop path was bypassed"
+    assert stops[0]["budget_exhausted"] is True
+    assert stops[0]["eligible"] == ("llm",)

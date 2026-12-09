@@ -24375,6 +24375,15 @@ attach_brief_advisory(prompt, _brief, _window)
                 and self._wall_active_now() >= wall_deadline
                 and (retry_count > 0 or critic_retry_count > 0)
             ):
+                # M10-16: routed — the same BUDGET class, the WALL
+                # dimension, as the unit-budget arm below (2026-12-01:
+                # this arm was the one escalation in the loop with no
+                # stop_decision row).
+                self._stop_decision(
+                    unit, eligible=("llm",), attempted=set(),
+                    budget_exhausted=True,
+                    state_seen_before=False,
+                    cegis_cap_reached=False)
                 outcome.escalated = True
                 outcome.retry_count = retry_count
                 outcome.reason = (
