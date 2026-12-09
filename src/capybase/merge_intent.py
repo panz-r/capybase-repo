@@ -1400,10 +1400,11 @@ def full_file_context(base_text: str, current_text: str, replayed_text: str) -> 
     (the higher-churn side when the ratio clears
     ``FULL_FILE_ASYMMETRY_RATIO``, else None — the side whose wholesale
     rewrite/deletion carries the merge intent); ``deleting_side`` (the
-    asymmetry side when it also NET-removed >= 30% of the base's lines —
-    the side whose deletions are at resurrection risk; informational);
-    ``dominant_churn``. Pure numbers — no texts, so it is cheap to stamp
-    on every unit and inherit into sub-splits.
+    asymmetry side when its own side's TOTAL line count has shrunk to
+    <= 70% of the base's lines — a whole-side size test, not a
+    net-removal count; the side whose deletions are at resurrection
+    risk; informational); ``dominant_churn``. Pure numbers — no texts,
+    so it is cheap to stamp on every unit and inherit into sub-splits.
     """
     c = side_churn(base_text, current_text)
     r = side_churn(base_text, replayed_text)
