@@ -22502,14 +22502,18 @@ attach_brief_advisory(prompt, _brief, _window)
                             {"side": _side_name, "path": unit.path},
                             step_index=self.step, path=unit.path,
                             unit_id=unit.unit_id)
-                        from capybase.conflict_model import (
-                            UnitOutcome as _UO_p2,
-                        )
+                        # 2026-12-01: the arm built its outcome through
+                        # an import of UnitOutcome from conflict_model,
+                        # where the RF-811 extraction no longer defines
+                        # it — the raise landed in the arm's bare except
+                        # and the accept died after its own journal
+                        # event, on every entry. The module's own
+                        # namespace (RF-811's compat surface) holds it.
                         # RR29-80: the outcome rides the WHOLE-FILE
                         # carrier (_wf_unit) the arm itself built —
                         # the verified shape must equal the consumed
                         # shape (the M12-5c/S30-39b scaffold law).
-                        _outcome_p2 = _UO_p2(unit=_wf_unit)
+                        _outcome_p2 = UnitOutcome(unit=_wf_unit)
                         _outcome_p2.accepted = _wf_cand
                         _outcome_p2.attempts = [_wf_cand]
                         _outcome_p2.mechanism = "p2_whole_side_fallback"
@@ -22521,6 +22525,16 @@ attach_brief_advisory(prompt, _brief, _window)
                             decision="accept",
                             reason=("P2 whole-side on model failure: "
                                     f"{_side_name} compiles cleanly"),
+                        )
+                        # 2026-12-01: the funnel's accepted event beside
+                        # the arm's own event (the empty_fast_fail
+                        # sibling emits both).
+                        self.journal.emit(
+                            "candidate_accepted",
+                            {"candidate_id": _wf_cand.candidate_id,
+                             "via": "p2_whole_side_fallback"},
+                            step_index=self.step, path=unit.path,
+                            unit_id=unit.unit_id,
                         )
                         return _outcome_p2
         except Exception:  # noqa: BLE001 — best-effort extension
@@ -25300,6 +25314,9 @@ attach_brief_advisory(prompt, _brief, _window)
                                 unit, cand, validation)
                             outcome.accepted = cand
                             outcome.validation = validation
+                            # 2026-12-01: the memory record read retry
+                            # count 0 without this stamp.
+                            outcome.retry_count = retry_count
                             outcome.reason = (
                                 f"convergence escape hatch: accepted cycling "
                                 f"candidate (compiled, side-share "
@@ -25312,6 +25329,15 @@ attach_brief_advisory(prompt, _brief, _window)
                                 outcome, mechanism="convergence_escape_hatch",
                                 candidate=cand, validation=validation,
                                 decision="accept", reason=outcome.reason,
+                            )
+                            # 2026-12-01: the funnel's accepted event —
+                            # the accept was invisible to the counters.
+                            self.journal.emit(
+                                "candidate_accepted",
+                                {"candidate_id": cand.candidate_id,
+                                 "via": "convergence_escape_hatch"},
+                                step_index=self.step, path=unit.path,
+                                unit_id=unit.unit_id,
                             )
                             return outcome
 
@@ -25376,6 +25402,15 @@ attach_brief_advisory(prompt, _brief, _window)
                                 outcome, mechanism="deterministic_header_repair",
                                 candidate=_rc, validation=_rv,
                                 decision="accept", reason=outcome.reason,
+                            )
+                            # 2026-12-01: the funnel's accepted event —
+                            # the accept was invisible to the counters.
+                            self.journal.emit(
+                                "candidate_accepted",
+                                {"candidate_id": _rc.candidate_id,
+                                 "via": "deterministic_header_repair"},
+                                step_index=self.step, path=unit.path,
+                                unit_id=unit.unit_id,
                             )
                             return outcome
                 # 2. Duplicate definition handling.
@@ -26436,6 +26471,30 @@ attach_brief_advisory(prompt, _brief, _window)
                                                 "context-shattering rescue: "
                                                 "diff-only repair broke the "
                                                 "repetition loop")
+                                            # 2026-12-01: the attribution
+                                            # funnel's record (RF-959 gave
+                                            # the F1 sibling its record;
+                                            # this seat had neither record
+                                            # nor the accepted event) and
+                                            # the funnel's accepted event —
+                                            # the accept was invisible to
+                                            # the counters.
+                                            self._record_resolution_attempt(
+                                                outcome,
+                                                mechanism="shattered_repair",
+                                                candidate=_sh_cand,
+                                                validation=_sh_val,
+                                                decision="accept",
+                                                reason=outcome.reason,
+                                            )
+                                            self.journal.emit(
+                                                "candidate_accepted",
+                                                {"candidate_id":
+                                                     _sh_cand.candidate_id,
+                                                 "via": "shattered_repair"},
+                                                step_index=self.step,
+                                                path=unit.path,
+                                                unit_id=unit.unit_id)
                                             return outcome
                                 except Exception:  # noqa: BLE001 — rescue is best-effort
                                     pass
@@ -26570,6 +26629,15 @@ attach_brief_advisory(prompt, _brief, _window)
                                     reason=(
                                         f"F1 rescue from no-progress: "
                                         f"{_np_f1_side} compiles cleanly"),
+                                )
+                                # 2026-12-01: the funnel's accepted event —
+                                # the accept was invisible to the counters.
+                                self.journal.emit(
+                                    "candidate_accepted",
+                                    {"candidate_id": _np_cand.candidate_id,
+                                     "via": "f1_noprogress_rescue"},
+                                    step_index=self.step, path=unit.path,
+                                    unit_id=unit.unit_id,
                                 )
                                 return outcome
 

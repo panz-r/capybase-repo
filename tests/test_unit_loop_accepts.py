@@ -234,3 +234,282 @@ def test_f1_noprogress_rescue_stamps_the_landed_sides_verdict():
     assert outcome.validation.passed, (
         "the rejected candidate's failed verdict is still on the outcome")
     assert recorded and recorded[0][1]["validation"] is outcome.validation
+
+
+# ----------------------------------------- the candidate_accepted event census
+# Every accept seat in the loop marks the journal with
+# ``candidate_accepted``; the funnel scripts count accepts through it. Each
+# test below drives one accept seat and demands the event.
+
+def _loop_orch(journal, *, verify, propose, micro_sides=None,
+               threshold=2, max_retries=2):
+    """A bare orchestrator whose collaborators drive
+    ``_resolve_unit_core_inner``: a stub verifier, a stub engine, and
+    the F1 probe plumbing (empty when the drive must not take over)."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = journal
+    orch.step = 1
+    orch.config = NS(
+        policy=NS(max_wall_time_per_unit_seconds=600.0,
+                  max_retries_per_unit=3, cegis_convergence_threshold=threshold),
+        routing=NS(enabled=False),
+        model=NS(enable_self_consistency=False, two_pass=False,
+                 diverse_sampling=False, temperature=0.2,
+                 sampling_temperature=0.4, samples=1, samples_complex=None),
+        journal=NS(enabled=False, store_validations=False,
+                   store_prompts=False, store_candidates=False,
+                   store_raw_responses=False),
+        future=NS())
+    orch.strictness = NS(strict=False, mode="off")
+    orch._history_service = None
+    orch._history_plan = None
+    orch._future_obligation_validator = NS(
+        set_obligations=lambda o: None)
+    orch._set_future_obligations_prompt_block = lambda u: None
+    orch.context_builder = NS(
+        build=lambda u: NS(token_estimate=42, retrieval_scores=[],
+                           retrieval_explanations=[]),
+        last_retrieval_error=None)
+    orch.resolution_engine = NS(propose=propose)
+    orch.verification = NS(verify=verify, verify_file=verify)
+    orch.risk = NS(decide=lambda *a, **k: NS(
+        action="retry", reasons=[], required_followups=[]))
+    orch.git = NS(repo="fake-repo")
+    orch._f1_compile_clean_mech = NS(
+        set_compiling_sides=lambda d, path=None: None)
+    orch._pipeline = lambda: NS(execute=lambda stage, ctx: NS(
+        action="takeover", mechanism="f1_compile_clean_takeover",
+        metadata={"side": "current"}))
+    orch._micro_stage_sides = micro_sides or (lambda p: ({}, ""))
+    orch._record_resolution_attempt = (
+        lambda *a, **k: recorded_for(journal).append((a, k)))
+    orch._journal_validation = \
+        Orchestrator._journal_validation.__get__(orch)
+    orch._note_swallowed = Orchestrator._note_swallowed.__get__(orch)
+    orch.cost_ledger = NS(totals=lambda: {"model_calls": 0})
+    orch._validation_calls = 0
+    orch._step_residual_count = lambda: 0
+    orch._unit_obligation_count = lambda u: 0
+    orch._shared_embedder = None
+    return orch
+
+
+_RECORDED = {}
+
+
+def recorded_for(journal):
+    return _RECORDED.setdefault(id(journal), [])
+
+
+def _rust_marker_unit(metadata=None, path="src/lib.rs"):
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    return ConflictUnit(
+        session_id="s", step_index=1, path=path, language="rust",
+        unit_id="src/lib.rs:u1", marker_span=(3, 7),
+        base=ConflictSide(label="BASE", text=_BASE),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=_CUR),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=_REP),
+        original_worktree_text=_WT, structural_metadata=metadata or {})
+
+
+def test_convergence_hatch_accept_emits_candidate_accepted():
+    """The convergence escape hatch's accept carries the event its
+    sibling accepts carry (and the outcome's retry count, which the
+    memory record reads)."""
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="cycler", unit_id="u", model_name="fake",
+        prompt_version="v", provenance="deterministic_structural",
+        resolved_text="fn keep() {\n    done();\n}\ncur_only();\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    advisory = NS(validator="both_sides_represented", detail={},
+                  message="both sides represented")
+
+    def _verify(u, c, **k):
+        if getattr(c, "prompt_version", "") != "v":
+            return NS(passed=True, hard_failures=[], warnings=[])
+        return NS(passed=False, hard_failures=[], warnings=[advisory])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = _loop_orch(
+        journal, verify=_verify, propose=_propose,
+        micro_sides=lambda p: ({"current": _CUR, "replayed": _REP}, _BASE))
+    unit = _rust_marker_unit(
+        metadata={"whole_file_sides": {"current": _CUR, "replayed": _REP}})
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, unit, seed_failures=[NS(validator="rustc", severity="error",
+                                      message="seed: error")],
+        wall_deadline=None, max_retries=2)
+    assert outcome.accepted is not None
+    assert outcome.reason.startswith("convergence escape hatch")
+    kinds = [e[0] for e in journal.events]
+    assert "candidate_accepted" in kinds, kinds
+    assert outcome.retry_count == 1, outcome.retry_count
+
+
+def test_header_stray_char_repair_accept_emits_candidate_accepted():
+    """The header-cap stray-character repair's accept carries the
+    event."""
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="stray", unit_id="u", model_name="fake",
+        prompt_version="v",
+        resolved_text="int f() {\n    @\n#\n    return 1;\n}\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    strays = ["loss.hpp:11:5: error: stray '@' in program",
+              "In function 'int f()':\nloss.hpp:22:5: error: "
+              "stray '@' in program",
+              "stray '@' in program"]
+    calls = {"n": 0}
+
+    def _verify(u, c, **k):
+        text = c.resolved_text or ""
+        if "@" not in text:
+            return NS(passed=True, hard_failures=[], warnings=[])
+        calls["n"] += 1
+        fail = NS(validator="gcc", severity="error",
+                  message=strays[(calls["n"] - 1) % 3])
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = _loop_orch(journal, verify=_verify, propose=_propose,
+                      threshold=3, max_retries=3)
+    unit = _rust_marker_unit(path="src/loss.hpp")
+    unit = unit.model_copy(update={"language": "cpp"})
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, unit, seed_failures=[NS(validator="gcc", severity="error",
+                                      message="seed: error")],
+        wall_deadline=None, max_retries=3)
+    assert outcome.accepted is not None
+    assert outcome.reason.startswith("deterministic header repair")
+    kinds = [e[0] for e in journal.events]
+    assert "candidate_accepted" in kinds, kinds
+
+
+def test_shatter_rescue_accept_emits_event_and_attempt_record():
+    """The context-shattering rescue's accept carries the event and
+    rides the attribution funnel's attempt record."""
+    from capybase.conflict_model import CandidateResolution
+    broken = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+    fixed = CandidateResolution(
+        candidate_id="shatter-fix", unit_id="u", model_name="fake",
+        prompt_version="v",
+        resolved_text="fn keep() {\n    done();\n}\ncur_only();\n")
+
+    def _propose(u, ctx, **k):
+        return [fixed] if k.get("shatter") else [broken]
+
+    calls = {"n": 0}
+
+    def _verify(u, c, **k):
+        if c.candidate_id == "shatter-fix":
+            return NS(passed=True, hard_failures=[], warnings=[])
+        calls["n"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["n"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = _loop_orch(journal, verify=_verify, propose=_propose)
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=2)
+    assert outcome.accepted is not None
+    assert outcome.accepted.candidate_id == "shatter-fix"
+    kinds = [e[0] for e in journal.events]
+    assert "candidate_accepted" in kinds, kinds
+    assert any(k.get("mechanism") == "shattered_repair"
+               for _a, k in recorded), recorded
+
+
+def test_f1_noprogress_rescue_accept_emits_candidate_accepted():
+    """The F1 no-progress takeover's accept carries the event."""
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    calls = {"verify": 0}
+    recorded[:] = []
+
+    def _verify(u, c, *a, **k):
+        if (getattr(c, "prompt_version", "") or "") == "f1_noprogress_rescue":
+            return NS(passed=True, hard_failures=[], warnings=[])
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    from capybase.conflict_model import CandidateResolution
+    broken = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+
+    def _propose(u, ctx, **k):
+        return [broken]
+
+    orch = _loop_orch(
+        journal, verify=_verify, propose=_propose,
+        micro_sides=lambda p: ({"current": _CUR, "replayed": _REP}, _BASE))
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=2)
+    assert outcome.mechanism == "f1_noprogress_rescue"
+    kinds = [e[0] for e in journal.events]
+    assert "candidate_accepted" in kinds, kinds
+
+
+def test_p2_whole_side_fallback_emits_candidate_accepted():
+    """The phase-2 whole-side fallback's accept carries the event its
+    empty-fast-fail sibling emits beside its own arm event."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/lib.rs", language="rust",
+        unit_id="src/lib.rs:u1", marker_span=None,
+        base=ConflictSide(label="BASE", text=_BASE),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=_CUR),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=_REP),
+        original_worktree_text=_CUR)
+
+    def _verify(u, c, *a, **k):
+        whole = k.get("whole_text")
+        return NS(passed=(whole is not None and "cur_only" in whole),
+                  hard_failures=[], warnings=[])
+
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = object.__new__(Orchestrator)
+    orch.journal = journal
+    orch.step = 1
+    orch.strictness = NS(strict=False, mode="off")
+    orch.git = NS(repo="fake-repo")
+    orch.verification = NS(verify=_verify, verify_file=_verify)
+    orch._micro_stage_sides = lambda p: (
+        {"current": _CUR, "replayed": _REP}, _BASE)
+    orch._record_resolution_attempt = (
+        lambda *a, **k: recorded.append((a, k)))
+    outcome = Orchestrator._empty_fast_fail_recovery(orch, unit, NS())
+    assert outcome is not None
+    assert outcome.mechanism == "p2_whole_side_fallback"
+    kinds = [e[0] for e in journal.events]
+    assert "p2_wholeside_accept" in kinds
+    assert "candidate_accepted" in kinds, kinds
