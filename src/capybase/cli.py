@@ -1174,11 +1174,16 @@ def _run_check(
     else:
         try:
             apply_to_config(config, _rp)
-        except Exception:  # noqa: BLE001 — advisory in check
-            pass
-        _profile_line = (
-            f"profile       : {_rp.profile_path} (present — loaded by "
-            f"`run` via provider {_rp.provider.name or '<env>'})")
+            _profile_line = (
+                f"profile       : {_rp.profile_path} (present — loaded by "
+                f"`run` via provider {_rp.provider.name or '<env>'})")
+        except Exception as _aexc:  # noqa: BLE001 — advisory in check
+            # A failed apply must not print "loaded": the model line and
+            # the LLM ping below then test the UN-applied config while
+            # the profile line claims the opposite. Name the failure.
+            _profile_line = (
+                f"profile       : {_rp.profile_path} (present — NOT "
+                f"applied: {_aexc})")
     lines.append(f"model         : {config.model.model!r} @ {config.model.base_url}")
     lines.append(_profile_line)
 
