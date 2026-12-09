@@ -20565,7 +20565,9 @@ attach_brief_advisory(prompt, _brief, _window)
              "rep_bytes": len(rep), "base_bytes": len(base)},
             step_index=self.step, path=unit.path,
             unit_id=unit.unit_id)
-        if adj is None or _safe_conf(adj.get("confidence", 0.0)) < 0.70:
+        if (adj is None
+                or _safe_conf(adj.get("confidence", 0.0))
+                < ADJUDICATION_CONFIDENCE_FLOOR):
             return None
         from capybase.conflict_model import CandidateResolution
         choice = str(adj.get("choice", "")).strip().lower()

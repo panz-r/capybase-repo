@@ -253,3 +253,19 @@ def test_the_adjudication_parses_a_think_wrapped_reply():
     adj = orch._adjudicate_raw("decide")
     assert adj == {"choice": "keep_delete", "confidence": 0.8,
                    "reason": "superseded"}
+
+
+def test_the_seats_confidence_bar_is_the_named_floor():
+    """The delete-rewrite adjudication's confidence bar is the named
+    adjudication floor, as at every other seat that reads it. This seat
+    spelled the value, so a floor moved at the constant would have left
+    it behind."""
+    import inspect
+
+    from capybase.adjudication_prompts import ADJUDICATION_CONFIDENCE_FLOOR
+
+    src = inspect.getsource(
+        Orchestrator._try_delete_rewrite_adjudication)
+    assert "< ADJUDICATION_CONFIDENCE_FLOOR)" in src
+    assert "< 0.70" not in src
+    assert ADJUDICATION_CONFIDENCE_FLOOR == 0.70
