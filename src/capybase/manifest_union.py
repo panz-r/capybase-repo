@@ -158,47 +158,71 @@ def _manifest_codec():
                 return _parse_toml_array_items(m_feat.group(1)), "features"
             return [], None
 
-        def _text_array_vals(self, text, item_key, kind):
-            """The text's corresponding array items for ``item_key`` — the
-            same lookup try_edit splices into. Returns the RAW items, or
-            None when the text has no such array (a transplant shape)."""
-            if kind == "array":
-                for raw_line in text.splitlines(keepends=True):
-                    line = raw_line.rstrip("\r\n")
-                    m_old = _re.match(
-                        rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
-                        # RR24-25: TOML permits a trailing comment
-                        # after the array — the strict \s*$ anchor
-                        # refused the whole line and the codec
-                        # declined heavily-commented manifests.
-                        # RR33-18: the body was GREEDY \[(.*)\] — a
-                        # ']' inside the trailing comment was
-                        # swallowed and the spliced addition landed
-                        # INSIDE the comment (valid TOML, cargo-
-                        # clean, the addition permanently lost under
-                        # an APPLIED certificate). Quoted-aware body,
-                        # closing at the first unquoted ']'.
-                        rf"\s*=\s*\["
-                        rf"((?:[^\"\[\]]|\"[^\"]*\"|'[^']*')*)"
-                        rf"\](?:\s*#.*)?$",
-                        line)
-                    if m_old:
-                        return _parse_toml_array_items(m_old.group(1))
+        def _scoped_array_match(self, text, item_key, item_vals, context):
+            """The array-line match for ``item_key`` scoped to the table
+            the ADDITION came from — the array leg of
+            _scoped_features_match's rule, shared by try_edit (which
+            splices it) and already_present (which gates on it): the
+            two MUST pick the same occurrence, or a second table's
+            array certifies "already present" for an edit try_edit
+            would have made. The context occurrence whose values carry
+            the added values names the source table; the text-side
+            match must sit under the SAME header. No context / no
+            derivable header / no match under it → the first
+            occurrence (single-table files, backward compat). Returns
+            ``(offset, line, match)``, or None when the text has no
+            such array (a transplant shape)."""
+            # RR-N-45: running byte offset over keepends lines — the old
+            # text.index(line) found the first SUBSTRING occurrence, so a
+            # superstring-tail earlier line (crate-b = ["y"] before
+            # b = ["y"]) spliced the WRONG array. Exact-offset tracking
+            # is also CRLF-safe (keepends carries the real line lengths).
+            # RR33-18: quoted-aware array body — never swallows a ']'
+            # that lives in the trailing comment (the greedy \[(.*)\]
+            # body landed the spliced addition INSIDE the comment:
+            # valid TOML, cargo-clean, the addition permanently lost
+            # under an APPLIED certificate). Closes at the first
+            # unquoted ']'.
+            arr_rx = (rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
+                      rf"\s*=\s*\["
+                      rf"((?:[^\"\[\]]|\"[^\"]*\"|'[^']*')*)"
+                      rf"\](?:\s*#.*)?$")
+            occs = []
+            off = 0
+            for raw_line in text.splitlines(keepends=True):
+                line = raw_line.rstrip("\r\n")
+                m_old = _re.match(arr_rx, line)
+                if m_old:
+                    occs.append((off, line, m_old))
+                off += len(raw_line)
+            if not occs:
                 return None
-            # RR14-09: line-anchored — a bare search matched any crate
-            # whose name ENDS with item_key (custom_tokio for tokio)
-            # and spliced the features into the wrong dependency.
-            # RR22-09: quoted keys are legal TOML ("tokio-util" = {..})
-            # — the array branch took quotes, this branch never did,
-            # so a quoted dependency read as absent and an idempotent
-            # update re-edited the file.
-            m_feat = _re.search(
-                rf"(?m)^\s*[\"']?{_re.escape(item_key)}[\"']?"
-                rf"\s*=\s*\{{[^}}]*?features\s*=\s*\[([^\]]*)\]",
-                text)
-            if m_feat:
-                return _parse_toml_array_items(m_feat.group(1))
-            return None
+            want_norms = {_toml_array_item_norm(v) for v in item_vals
+                          if _toml_array_item_norm(v)}
+            target_section = None
+            if context:
+                ctx_off = 0
+                for raw_ctx in context.splitlines(keepends=True):
+                    ctx_line = raw_ctx.rstrip("\r\n")
+                    m_ctx = _re.match(arr_rx, ctx_line)
+                    if m_ctx:
+                        ctx_norms = {
+                            _toml_array_item_norm(v)
+                            for v in _parse_toml_array_items(
+                                m_ctx.group(1))}
+                        if want_norms and want_norms <= ctx_norms:
+                            target_section = self._section_at(
+                                context, ctx_off)
+                            break
+                    ctx_off += len(raw_ctx)
+            chosen = occs[0]
+            if target_section is not None:
+                for cand_off, _cl, _m in occs:
+                    if self._section_at(text, cand_off) == \
+                            target_section:
+                        chosen = (cand_off, _cl, _m)
+                        break
+            return chosen
 
         def _merge_raw(self, old_vals, item_vals):
             """Union two raw-item lists: dedupe by normalized form keeping
@@ -234,11 +258,13 @@ def _manifest_codec():
                         for v in _parse_toml_array_items(m.group(1))}
                 return all(_toml_array_item_norm(v) in have
                            for v in item_vals)
-            text_vals = self._text_array_vals(
-                text, self._item_key(item), kind)
-            if text_vals is None:
+            chosen = self._scoped_array_match(
+                text, self._item_key(item), item_vals, context)
+            if chosen is None:
                 return False
-            have = {_toml_array_item_norm(v) for v in text_vals}
+            have = {_toml_array_item_norm(v)
+                    for v in _parse_toml_array_items(
+                        chosen[2].group(1))}
             return all(_toml_array_item_norm(v) in have for v in item_vals)
 
         def _item_key(self, item):
@@ -320,58 +346,17 @@ def _manifest_codec():
             item_key = self._item_key(item)
 
             if kind == "array":
-                # Running byte offset over keepends lines — RR-N-45: the old
-                # text.index(line) found the first SUBSTRING occurrence, so a
-                # superstring-tail earlier line (crate-b = ["y"] before
-                # b = ["y"]) spliced the WRONG array. Exact-offset tracking
-                # is also CRLF-safe (keepends carries the real line lengths).
-                # RR18-49 review catch: the ARRAY form of the same disease —
-                # the same key in two tables (rustflags under [build] and a
-                # target table) spliced into the FIRST table; scope by the
-                # table the addition came from (the context occurrence whose
-                # values carry the addition's), the features leg's own rule.
-                occs = []
-                off = 0
-                # RR33-18: quoted-aware array body (see the codec's
-                # own site above) — never swallows a ']' that lives
-                # in the trailing comment.
-                arr_rx = (rf"^\s*[\"']?{_re.escape(item_key)}[\"']?"
-                          rf"\s*=\s*\["
-                          rf"((?:[^\"\[\]]|\"[^\"]*\"|'[^']*')*)"
-                          rf"\](?:\s*#.*)?$")
-                for raw_line in text.splitlines(keepends=True):
-                    line = raw_line.rstrip("\r\n")
-                    m_old = _re.match(arr_rx, line)
-                    if m_old:
-                        occs.append((off, line, m_old))
-                    off += len(raw_line)
-                if not occs:
+                # RR18-49 review catch: the same key in two tables
+                # (rustflags under [build] and a target table) spliced
+                # into the FIRST table; the occurrence is chosen by the
+                # table the addition came from (the context occurrence
+                # whose values carry the addition's) — the SAME matcher
+                # already_present gates on, so the gate can never
+                # certify an edit this splice is about to make.
+                chosen = self._scoped_array_match(
+                    text, item_key, item_vals, context)
+                if chosen is None:
                     return None
-                want_norms = {_toml_array_item_norm(v) for v in item_vals
-                              if _toml_array_item_norm(v)}
-                target_section = None
-                if context:
-                    ctx_off = 0
-                    for raw_ctx in context.splitlines(keepends=True):
-                        ctx_line = raw_ctx.rstrip("\r\n")
-                        m_ctx = _re.match(arr_rx, ctx_line)
-                        if m_ctx:
-                            ctx_norms = {
-                                _toml_array_item_norm(v)
-                                for v in _parse_toml_array_items(
-                                    m_ctx.group(1))}
-                            if want_norms and want_norms <= ctx_norms:
-                                target_section = self._section_at(
-                                    context, ctx_off)
-                                break
-                        ctx_off += len(raw_ctx)
-                chosen = occs[0]
-                if target_section is not None:
-                    for cand_off, _cl, _m in occs:
-                        if self._section_at(text, cand_off) == \
-                                target_section:
-                            chosen = (cand_off, _cl, _m)
-                            break
                 off, line, m_old = chosen
                 old_items = m_old.group(1)
                 merged = self._merge_raw(
