@@ -422,7 +422,6 @@ class ConflictExtractor:
                 u,
                 min_region_lines=fut.entity_split_min_lines if fut else 40,
                 min_sub_lines=fut.entity_split_min_sub_lines if fut else 8,
-                member_split=True,
             )
             # Statement-level splitting: RR-F-05 removed the block that
             # lived here (dead since birth — an 8-arg call into a 7-param
@@ -804,7 +803,6 @@ def _side_entity_split_points(side_text: str, language: str) -> list[int]:
     # all died on. Walk each point backward over the comment/attribute
     # run that precedes it so the run travels WITH its item.
     lines = side_text.split("\n")
-    _attach = re.compile(r"^\s*(?://[/!].*|#[^!].*|/\*.*)?")
     def _shift_before_annotations(pt: int) -> int:
         j = pt
         while j > 0:
@@ -1218,7 +1216,6 @@ def _split_unit_at_entities(
     *,
     min_region_lines: int = 40,
     min_sub_lines: int = 8,
-    member_split: bool = False,
 ) -> list[ConflictUnit]:
     """Split ``unit`` at top-level entity boundaries, or ``[unit]`` if not viable.
 
@@ -1390,10 +1387,9 @@ def _split_unit_at_entities(
         # it on the unit for the oversized-skip journal.
         _stamp_class_member_candidate(unit, cur_text, rep_text, lang,
                                       "no_top_level_boundary")
-        if member_split:
-            _ms = _try_member_split_decline(unit, cur_text, rep_text, lang)
-            if _ms:
-                return _ms
+        _ms = _try_member_split_decline(unit, cur_text, rep_text, lang)
+        if _ms:
+            return _ms
         return [unit]
 
     # Defensive parity: fragments must align in count.
@@ -1445,10 +1441,9 @@ def _split_unit_at_entities(
     if sum(keep) < 2:
         _stamp_class_member_candidate(unit, cur_text, rep_text, lang,
                                       "fragments_below_min_sub_lines")
-        if member_split:
-            _ms = _try_member_split_decline(unit, cur_text, rep_text, lang)
-            if _ms:
-                return _ms
+        _ms = _try_member_split_decline(unit, cur_text, rep_text, lang)
+        if _ms:
+            return _ms
         return [unit]
     # Re-extract the kept fragments (merging absorbed ones' text).
     cur_kept, rep_kept = _apply_keep(cur_frags, rep_frags, keep)
@@ -1494,8 +1489,7 @@ def _split_unit_at_entities(
     if (not _packed and _base_txt.strip()
             and len(cur_pts) == len(rep_pts)):
         _base_pts = _side_entity_split_points(_base_txt, lang)
-        if (_base_pts is not None
-                and len(_base_pts) == len(cur_pts)):
+        if len(_base_pts) == len(cur_pts):
             _base_frags = _fragment_at_points(_base_txt, _base_pts)
             # RR31-09/RR32-31: gate on the FRAGMENT counts AFTER the
             # point filtering — _fragment_at_points drops points at

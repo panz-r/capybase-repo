@@ -136,10 +136,11 @@ def test_stamp_ignores_rust():
 
 def test_split_decline_stamps_class_candidate():
     # A C++ region whose sides carry NO top-level entity boundaries (the
-    # class is one entity) — the splitter declines and stamps.
+    # class is one entity) — the splitter declines, stamps the candidate,
+    # and the member-split rescue splits the decline class proportionally.
     u = _unit(_CLASS, "int boring;\n")
     out = _split_unit_at_entities(u, min_region_lines=10, min_sub_lines=8)
-    assert out == [u]
+    assert len(out) > 1
     cand = u.structural_metadata.get("class_member_split_candidate")
     assert cand and cand["current_member_points"] >= 4
 
@@ -181,9 +182,8 @@ def test_journal_noop_without_stamp():
 
 
 def test_member_split_enabled_rescues_the_decline_class():
-    """Flag ON + member points on either side → the decline class splits
-    into proportional sub-units (the S20.10 build); flag OFF → the
-    sprint-19 journal-only behavior (unit returned unsplit, stamped)."""
+    """Member points on either side → the decline class splits into
+    proportional sub-units (the S20.10 build; the rescue is always on)."""
     from capybase.conflict_extractor import (
         _split_unit_at_entities,
         _class_member_split_points,
@@ -199,12 +199,8 @@ def test_member_split_enabled_rescues_the_decline_class():
     pts = _class_member_split_points(cls_cur, "cpp")
     assert len(pts) >= 3  # the fixture has member boundaries
 
-    out_off = _split_unit_at_entities(
-        unit, min_region_lines=5, min_sub_lines=8, member_split=False)
-    assert out_off == [unit]  # decline, journal-only (stamped)
-
     out_on = _split_unit_at_entities(
-        unit, min_region_lines=5, min_sub_lines=8, member_split=True)
+        unit, min_region_lines=5, min_sub_lines=8)
     assert len(out_on) == len(pts) + 1  # member-count proportional split
     # spans are contiguous and cover the marker region (no reordering)
     spans = [u.marker_span for u in out_on]
@@ -220,7 +216,7 @@ def test_member_split_no_points_still_declines():
     cur = "int a; // " + "x" * 200 + "\n" * 5
     unit = _unit(cur * 8, cur * 8)
     out = _split_unit_at_entities(
-        unit, min_region_lines=5, min_sub_lines=8, member_split=True)
+        unit, min_region_lines=5, min_sub_lines=8)
     assert out == [unit]
 
 

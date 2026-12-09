@@ -330,7 +330,7 @@ def test_lopsided_fragments_carry_their_same_named_base():
     from capybase.structural_resolver import resolve_structurally
 
     case = json.loads(CASE.read_text())
-    subs = _split_unit_at_entities(_region2_unit(case), member_split=True)
+    subs = _split_unit_at_entities(_region2_unit(case))
     assert len(subs) >= 3
     by_head = {}
     for su in subs:
@@ -379,8 +379,7 @@ def test_name_aligned_base_never_slices_a_broadcast_side():
         current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=small),
         replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=funcs + "\n"),
         original_worktree_text=worktree, marker_span=(1, len(wl) - 2))
-    subs = _split_unit_at_entities(u, min_region_lines=10, min_sub_lines=4,
-                                   member_split=True)
+    subs = _split_unit_at_entities(u, min_region_lines=10, min_sub_lines=4)
     assert len(subs) > 1 and subs[0].current.text.strip()   # broadcast
     assert all(su.base.text.strip() for su in subs), [
         su.base.text[:30] for su in subs]
@@ -393,8 +392,7 @@ def test_name_aligned_base_never_slices_a_broadcast_side():
         "current": ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=carried),
         "original_worktree_text": worktree,
         "marker_span": (1, len(worktree.split("\n")) - 2)})
-    subs2 = _split_unit_at_entities(u2, min_region_lines=10, min_sub_lines=4,
-                                    member_split=True)
+    subs2 = _split_unit_at_entities(u2, min_region_lines=10, min_sub_lines=4)
     assert all(not su.base.text.strip() for su in subs2), [
         su.base.text[:30] for su in subs2]
 
