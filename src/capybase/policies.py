@@ -33,7 +33,6 @@ from capybase.journal import exc_text
 from capybase.evidence_fabric import (
     POLARITY_SUPPORT,
     Decision,
-    EntityRef,
 )
 from capybase.replay_plan import ReplayObligationState
 
@@ -206,9 +205,12 @@ class AcceptancePolicy(DomainPolicy):
     name = "AcceptancePolicy"
 
     def decide(self, fabric, unit_ids, candidate_ref) -> Decision:
+        # unit_claim_key, not an inline re-spelling: the adapter's
+        # coerce carries the named refusal (a ValueError on an
+        # unparseable ref); an inline .text dereference crashed bare.
+        from capybase.acceptance_fabric_adapter import unit_claim_key
         return self.decide_keys(
-            fabric, [("ACCEPTABLE", f"unit:{u}",
-                      EntityRef.coerce(candidate_ref).text)
+            fabric, [unit_claim_key(u, candidate_ref)
                      for u in unit_ids])
 
     def decide_keys(self, fabric, keys, *,

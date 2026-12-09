@@ -156,6 +156,22 @@ def test_acceptance_policy_delegates_to_the_proven_tier():
     assert fabric_tier(fab, ["u1"], CAND) == ("A", AUTO_APPLY)
 
 
+def test_acceptance_decide_names_an_unparseable_ref_loudly():
+    """(fails pre-fix): decide() re-spelled the unit claim key inline
+    and dereferenced EntityRef.coerce(...).text — an unparseable
+    candidate_ref crashed with a bare AttributeError while the
+    adapter's unit_claim_key, the spelling every other face of the
+    module shares, refuses with a ValueError naming the value (the
+    tolerant candidate:unknown wrap stays declined: a fabricated key
+    matches nothing on the fabric and the parity gate would report
+    discrepancies born from a typo'd ref)."""
+    import pytest
+    with pytest.raises(ValueError, match="parseable ref"):
+        AcceptancePolicy().decide(Fabric(), ["u1"], "f0a1b2c3")
+    with pytest.raises(ValueError, match="parseable ref"):
+        AcceptancePolicy().decide(Fabric(), ["u1"], None)
+
+
 def test_replay_determinism_of_the_decisions():
     """Same evidence + same policy version => the identical decision
     trace — EF9's replay contract at the policy layer."""
