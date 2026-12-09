@@ -28114,6 +28114,13 @@ attach_brief_advisory(prompt, _brief, _window)
             _staged = None
         if _staged is not None:
             sides, base_text = _staged
+        elif len(units) > 1:
+            # The fallback below substitutes units[0]'s REGION sides; on
+            # a multi-unit file those are one conflict's texts, and the
+            # wholesale gates would land a whole-file winner judged on
+            # one unit's arms (the escalation-rescue site passes
+            # buffer=None, which skips the preservation guard too).
+            return None
         else:
             # Merge stages unreadable (stubbed git in wiring tests, or the
             # path already staged): whole-file marker units carry the sides.

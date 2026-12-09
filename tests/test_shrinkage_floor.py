@@ -303,3 +303,36 @@ def _mk_ns_orch():
     # _FakeGit shrinkage texts would shadow the python-shaped probe)
     orch.config = cfg
     return orch
+
+
+def test_stage_unreadable_fallback_declines_multi_unit_files():
+    """The stage-unreadable fallback substitutes units[0]'s REGION sides;
+    on a multi-unit file those are one conflict's texts, and the floor
+    would land a whole-file winner judged on one unit's arms — with
+    buffer=None (the escalation-rescue shape) the preservation guard is
+    skipped too. More than one unit -> decline; the single-unit wiring
+    shape keeps its fallback."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _RecJournal()
+    orch.step = 1
+    orch.git = _FakeGit({})          # stages unreadable -> the fallback
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(enable_wholesale_winner_floor=True))
+    # units[0]'s region sides carry the calibrated wholesale shape
+    # (churn ratio ~0.97, dominant churn 66 >= 0.30 * 60): the gates
+    # trip on ONE conflict's texts.
+    u1 = _mk_unit(_BASE)
+    u1.current = ConflictSide(
+        label="CURRENT_UPSTREAM_SIDE",
+        text="\n".join(
+            (f"int fn0(void) {{ return 0 + 1; }}" if i == 0
+             else f"int fn{i}(void) {{ return {i}; }}")
+            for i in range(60)))
+    u1.replayed = ConflictSide(
+        label="REPLAYED_COMMIT_SIDE", text=_REP)
+    u2 = _mk_unit(_BASE)
+    assert orch._wholesale_winner_floor(
+        "f.c", None, [u1, u2], buffer=None) is None
+    # the single-unit fallback (the wiring-test shape) still lands
+    out = orch._wholesale_winner_floor("f.c", None, [u1], buffer=None)
+    assert out is not None and out[0][1].model_name == "wholesale_winner_floor"
