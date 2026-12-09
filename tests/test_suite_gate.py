@@ -288,6 +288,29 @@ def test_a_timed_out_suite_fails_without_a_feed(tmp_path):
     assert "timed out" in orch._last_gate_reason
 
 
+def test_a_suite_that_could_not_launch_is_undecided_not_a_fail(
+        tmp_path, monkeypatch):
+    # A suite the machine could not start (a fork failure, a vanished
+    # working directory) never produced an exit code. Grading the
+    # missing code as nonzero read "fail" for a suite that ran no test,
+    # and both reopen rungs — they enter on the failed prefix — spent
+    # their asks on nothing. The verdict is undecided and the note says
+    # what happened.
+    import capybase.verification as verification
+
+    def _no_launch(cmd, cwd, timeout, env=None, lift_as_limit=False):
+        raise OSError("fork: Resource temporarily unavailable")
+
+    monkeypatch.setattr(verification, "_run_shell_tree", _no_launch)
+    repo = _counting_repo(tmp_path)
+    orch, result, ok, events = _gate(
+        repo, suite=f"echo {OK_LINE}", suite_ok=OK_LINE)
+    assert ok is False and result.tests_passed is None
+    assert result.tests_timed_out is False
+    assert events[0]["outcome"] == "undecided"
+    assert orch._last_gate_reason.startswith("suite gate could not run")
+
+
 def test_a_timed_out_suite_keeps_the_tests_own_last_words(tmp_path):
     # The record says where the suite stood when its budget ran out. The
     # two streams were concatenated and the end kept: compiler notes on

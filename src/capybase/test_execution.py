@@ -336,6 +336,13 @@ class TestExecutionMixin:
 
         if outcome == "timeout":
             pass
+        elif returncode is None:
+            # The run raised before it produced a process, so no exit
+            # code exists; `None != 0` would grade a suite that never
+            # ran as "fail", and both reopen rungs — they enter on the
+            # SUITE_FAILED prefix — would spend their asks on nothing.
+            # The verdict stays undecided and `note` says what happened.
+            pass
         elif returncode != 0:
             outcome, passed = "fail", False
         else:
