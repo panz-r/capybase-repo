@@ -32,6 +32,7 @@ from types import SimpleNamespace
 
 from capybase.adapters.llm_openai import TRUNCATED_FINISH
 from capybase.brace_utils import masked_lines
+from capybase.diagnostic_text import _failure_summary
 
 MECHANISM = "arity_repair"
 APPLIED = "arity_repair_applied"
@@ -533,26 +534,6 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
     except Exception as exc:  # noqa: BLE001 — the rung never breaks escalation
         _decline("error", f"{type(exc).__name__}: {exc}"[:160])
         return None
-
-
-def _failure_summary(check, *, limit: int = 600) -> str:
-    """Format up to 4 hard failures, expanding detail['all_real_errors'] so
-    the retry prompt receives every conflict-file compiler diagnostic."""
-    hard = getattr(check, "hard_failures", None) or []
-    out: list[str] = []
-    for f in hard[:4]:
-        detail = getattr(f, "detail", None)
-        all_errs = detail.get("all_real_errors") if isinstance(detail, dict) else None
-        if all_errs:
-            for e in all_errs:
-                s = str(e)
-                if s and s not in out:
-                    out.append(s)
-        else:
-            msg = getattr(f, "message", None) or str(f)
-            if msg and msg not in out:
-                out.append(msg)
-    return "\n".join(out)[:limit]
 
 
 def _candidate(unit, path: str, merged: str, new_lines: list[str]):

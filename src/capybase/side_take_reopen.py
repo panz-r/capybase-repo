@@ -49,6 +49,7 @@ from capybase.adapters.parsers import (
 )
 from capybase.composition_guard import region_base_texts
 from capybase.conflict_model import estimate_tokens
+from capybase.diagnostic_text import _failure_summary
 from capybase.reopen_common import (
     CandidateFile,
     emit as _emit,
@@ -647,26 +648,6 @@ def _reopen_path(orch, result, path, taken, failing,
              retried=retried)
     _restore()
     return False
-
-
-def _failure_summary(val, *, limit: int = 600) -> str:
-    """Format up to 4 hard failures, expanding detail['all_real_errors'] so
-    retry/flip prompts see every conflict-file compiler diagnostic."""
-    hard = getattr(val, "hard_failures", None) or []
-    lines: list[str] = []
-    for f in hard[:4]:
-        detail = getattr(f, "detail", None)
-        all_errs = detail.get("all_real_errors") if isinstance(detail, dict) else None
-        if all_errs:
-            for e in all_errs:
-                s = str(e)
-                if s and s not in lines:
-                    lines.append(s)
-        else:
-            msg = getattr(f, "message", None) or str(f)
-            if msg and msg not in lines:
-                lines.append(msg)
-    return "\n".join(lines)[:limit]
 
 
 def _land(orch, result, path, target: Path, buffer: str, here: list,

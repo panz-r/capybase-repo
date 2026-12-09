@@ -697,6 +697,26 @@ def _hard_failure_signature(failures) -> frozenset:
         if getattr(f, "validator", "") != "coherence"
     ).items())
 
+def _failure_summary(val, *, limit: int = 600) -> str:
+    """Format up to 4 hard failures, expanding detail['all_real_errors']
+    so the retry and flip prompts see every conflict-file compiler
+    diagnostic. One home for the arity rung and the side-take reopen."""
+    hard = getattr(val, "hard_failures", None) or []
+    out: list[str] = []
+    for f in hard[:4]:
+        detail = getattr(f, "detail", None)
+        all_errs = detail.get("all_real_errors") if isinstance(detail, dict) else None
+        if all_errs:
+            for e in all_errs:
+                s = str(e)
+                if s and s not in out:
+                    out.append(s)
+        else:
+            msg = getattr(f, "message", None) or str(f)
+            if msg and msg not in out:
+                out.append(msg)
+    return "\n".join(out)[:limit]
+
 def _fixit_slice_bounds(sc: int, ec: int) -> tuple[int, int]:
     """RR29-43: 0-based slice bounds for a gcc parseable-fixit column
     pair (1-based inclusive). gcc encodes an INSERTION as start col =
