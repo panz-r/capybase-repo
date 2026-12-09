@@ -31,6 +31,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from capybase.adapters.llm_openai import TRUNCATED_FINISH
+from capybase.brace_utils import masked_lines
 
 MECHANISM = "arity_repair"
 APPLIED = "arity_repair_applied"
@@ -94,14 +95,20 @@ def _diag_line(message: str) -> int | None:
     return _parse_cc_error_line(message)
 
 
-def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int, int]:
+def _statement_extent(lines: list[str], start: int,
+                      language: str | None = None,
+                      limit: int = 8) -> tuple[int, int]:
     """``(first, last)`` 0-based inclusive line range of the statement that
     contains the call opening on line ``start``: from the start of the
     statement (the line, or the one after the previous ``;``/``}`` when the
     call spans lines) through the line that closes the call's parentheses
     and ends the statement."""
+    # brace_utils's law: count on the masked lines — a comment's stray
+    # `)` would close the call early and land the splice in the wrong
+    # range; masked indices align with the raw lines one-for-one.
+    masked = masked_lines("\n".join(lines), language)
     # locate the call's opening paren on `start`
-    line = lines[start]
+    line = masked[start]
     open_pos = None
     for i, ch in enumerate(line):
         if ch == "(":
@@ -113,7 +120,7 @@ def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int
     depth = 0
     last = start
     for j in range(start, min(len(lines), start + limit)):
-        seg = lines[j][open_pos:] if j == start else lines[j]
+        seg = masked[j][open_pos:] if j == start else masked[j]
         depth += seg.count("(") - seg.count(")")
         if depth <= 0:
             last = j
@@ -122,14 +129,15 @@ def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int
     # the statement may continue past the closing paren (a cast, `);`), but
     # must never cross a block-opening `{` into the next statement
     while (last + 1 < min(len(lines), start + limit)
-           and ";" not in lines[last]
-           and not lines[last].rstrip().endswith("{")):
+           and ";" not in masked[last]
+           and not masked[last].rstrip().endswith("{")):
         last += 1
     return start, last
 
 
 def broken_call(buffer: str, name: str, expected: int, supplied: int,
-                diag_line: int | None) -> dict | None:
+                diag_line: int | None,
+                language: str | None = None) -> dict | None:
     """The one call to ``name`` in ``buffer`` whose argument count is the
     diagnostic's ``supplied``, with its statement's line range. None when
     no call matches, or when several do and the diagnostic names none of
@@ -147,11 +155,11 @@ def broken_call(buffer: str, name: str, expected: int, supplied: int,
     if len(hits) > 1:
         # one statement can hold the same call twice, or a macro invoke it:
         # accept only when every hit sits inside one statement
-        extents = {_statement_extent(lines, h[2]) for h in hits}
+        extents = {_statement_extent(lines, h[2], language) for h in hits}
         if len(extents) != 1:
             return None
     _n, _a, ln = hits[0]
-    first, last = _statement_extent(lines, ln)
+    first, last = _statement_extent(lines, ln, language)
     return {
         "name": name, "expected": expected, "supplied": supplied,
         "call_line": ln, "first": first, "last": last,
@@ -165,7 +173,8 @@ _DEF_NON_TYPE_FIRST = frozenset({
 })
 
 
-def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
+def _definition_block(lines: list[str], name: str,
+                      language: str | None = None) -> tuple[str, int] | None:
     """The function's definition head in ``lines`` (the line through the
     closing of its parameter list), with its 0-based first line.
 
@@ -176,6 +185,9 @@ def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
         rf"^[ \t]*([A-Za-z_][\w \t*:<>]*?[\s*]+){re.escape(name)}[ \t]*\("
     )
     col0_pat = re.compile(rf"^{re.escape(name)}[ \t]*\(")
+    # the parameter-list walk counts on the masked lines (brace_utils's
+    # law): a comment's stray `)` would close a list still open
+    masked = masked_lines("\n".join(lines), language)
     for i, ln in enumerate(lines):
         head_start = i
         m = same_line_pat.match(ln)
@@ -202,7 +214,7 @@ def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
         depth = 0
         for j in range(i, min(len(lines), i + 8)):
             end = j
-            depth += lines[j].count("(") - lines[j].count(")")
+            depth += masked[j].count("(") - masked[j].count(")")
             if depth <= 0:
                 break
         return "\n".join(lines[head_start:end + 1]), i
@@ -210,11 +222,15 @@ def _definition_block(lines: list[str], name: str) -> tuple[str, int] | None:
 
 
 def _sibling_call(lines: list[str], name: str, expected: int,
-                  skip: tuple[int, int]) -> tuple[str, int] | None:
+                  skip: tuple[int, int],
+                  language: str | None = None) -> tuple[str, int] | None:
     """One existing call to ``name`` with ``expected`` arguments, outside
     ``skip``, as a line block with its 0-based first line."""
     from capybase.cross_unit import _scan_free_calls
-    definition = _definition_block(lines, name)
+    definition = _definition_block(lines, name, language)
+    # the paren walk and the terminator test read the masked lines
+    # (brace_utils's law); the block text is spliced from the raw lines
+    masked = masked_lines("\n".join(lines), language)
     for n, a, ln in _scan_free_calls("\n".join(lines)):
         if n != name or a != expected:
             continue
@@ -225,14 +241,14 @@ def _sibling_call(lines: list[str], name: str, expected: int,
             continue
         end = ln
         depth = 0
-        seg_start = lines[ln].find(name)
+        seg_start = masked[ln].find(name)
         for j in range(ln, min(len(lines), ln + 6)):
-            seg = lines[j][seg_start:] if j == ln else lines[j]
+            seg = masked[j][seg_start:] if j == ln else masked[j]
             depth += seg.count("(") - seg.count(")")
             end = j
             if depth <= 0:
                 break
-        while end + 1 < min(len(lines), ln + 8) and ";" not in lines[end]:
+        while end + 1 < min(len(lines), ln + 8) and ";" not in masked[end]:
             end += 1
         return "\n".join(lines[ln:end + 1]), ln
     return None
@@ -348,14 +364,15 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
                 s + 1 <= dline <= e + 1 for s, e, *_ in composed_ranges):
             _decline("entry", "failure_inside_unit", line=dline)
             return None
-        call = broken_call(buffer, name, expected, supplied, dline)
+        call = broken_call(buffer, name, expected, supplied, dline, language)
         if call is None:
             _decline("derive", "no_unique_broken_call",
                      function=name, expected=expected, supplied=supplied)
             return None
         lines = buffer.split("\n")
-        definition = _definition_block(lines, name)
-        sibling = _sibling_call(lines, name, expected, (call["first"], call["last"]))
+        definition = _definition_block(lines, name, language)
+        sibling = _sibling_call(lines, name, expected,
+                                (call["first"], call["last"]), language)
         prompt = surgical_prompt(
             path, language or "", lines, call,
             definition[0] if definition else None,

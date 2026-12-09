@@ -513,3 +513,53 @@ def test_the_door_still_opens_when_the_wall_is_live(monkeypatch):
         wall_deadline=50.0)
     assert asked == [1]
     assert _events(orch, DECLINED) == []
+
+
+def test_statement_extent_counts_parens_on_masked_lines():
+    """A comment's stray ``)`` inside the call's span must not cut the
+    statement's extent short (the splice would land in the wrong range):
+    the scan counts on the masked lines, never on the raw ones."""
+    from capybase.arity_repair import _statement_extent
+    py = [
+        "def f():",
+        "    g(a,",
+        "    # a stray ); in a comment",
+        "       b)",
+    ]
+    assert _statement_extent(py, 1) == (1, 3)
+    cpp = [
+        "void f(void) {",
+        "    g(a,",
+        "    // a stray ); in a comment",
+        "       b);",
+        "}",
+    ]
+    assert _statement_extent(cpp, 1, "cpp") == (1, 3)
+
+
+def test_definition_and_sibling_scans_count_on_masked_lines():
+    """The definition-head and sibling-call scans count the same way: a
+    comment's ``)`` must not close a parameter list that is still open,
+    and a comment's ``{`` must not stop the statement's extension before
+    its terminator."""
+    from capybase.arity_repair import _definition_block, _sibling_call
+    defn = [
+        "static int",
+        "helper(int a,",
+        "       // the ) closes here, they said",
+        "       int b) {",
+        "    return a + b;",
+        "}",
+    ]
+    got = _definition_block(defn, "helper", "cpp")
+    assert got is not None and "int b) {" in got[0]
+    calls = [
+        "void f(void) {",
+        "    helper(1,",
+        "        2, 3)",
+        "    // a brace opens here {",
+        "    int x = 4;",
+        "}",
+    ]
+    sib = _sibling_call(calls, "helper", 3, (-1, -1), "cpp")
+    assert sib is not None and "int x = 4;" in sib[0]
