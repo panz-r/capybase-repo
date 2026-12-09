@@ -452,7 +452,8 @@ def _oracle_outcome(tool, passed, text="x = 1\n"):
 
 
 def _oracle_ids(fab):
-    return [r.id for r in fab.records if r.id.startswith("oracle:")]
+    return [r.id for r in fab.records
+            if r.id.startswith(f"{_CAND.stable_id}:oracle:")]
 
 
 def test_rr42_09_same_prefix_tools_keep_the_refuting_record():

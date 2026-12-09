@@ -101,9 +101,33 @@ def test_unknown_oracle_is_not_pass_visible():
     assert fab.claim_state(key) == ClaimState.UNKNOWN
     # the class record exists but never establishes
     assert [r.id for r in fab.evidence_for(key)] == \
-        ["unit-class:1:u1"]
+        ["sess-2:step1:unit-class:1:u1"]
     agrees, disc = shadow_parity(policy, fab, ["u1"], CAND)
     assert agrees and disc == []
+
+
+def test_record_ids_carry_the_candidate_session_namespace():
+    """(fails pre-fix): the record ids were bare step:unit — two
+    sessions' journals folded into one fabric minted the SAME id and
+    first-wins kept only the earlier session's record (the later
+    session's refuting oracle vanished). The ids now prefix the
+    candidate ref's stable_id — the session namespace the candidate
+    subject itself carries (reporting names the candidate
+    session_id:stepN)."""
+    fab_a, _ev_a = adapt_acceptance(_tier_a_outcomes(), step=1,
+                                    candidate_ref=EntityRef(
+                                        "candidate", "sess-a:step1"))
+    fab_b, _ev_b = adapt_acceptance(_tier_a_outcomes(), step=1,
+                                    candidate_ref=EntityRef(
+                                        "candidate", "sess-b:step1"))
+    ids_a = {r.id for r in fab_a.records}
+    ids_b = {r.id for r in fab_b.records}
+    assert ids_a and ids_b
+    for r in fab_a.records:
+        assert r.id.startswith("sess-a:step1:")
+    for r in fab_b.records:
+        assert r.id.startswith("sess-b:step1:")
+    assert not ids_a & ids_b
 
 
 def test_tier_c_both_faces():

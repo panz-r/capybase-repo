@@ -93,9 +93,13 @@ def _digest12(text: str) -> str:
         text.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
-def _oracle_record_id(step, unit_id, oe, outcome) -> str:
+def _oracle_record_id(step, unit_id, oe, outcome, ns: str) -> str:
     """THE PASS-IDENTITY LAW, complete (RR42-09, RF-872): (step, unit,
-    oracle, TOOL fingerprint, CANDIDATE content). The tool rode as a
+    oracle, TOOL fingerprint, CANDIDATE content), under the candidate
+    session's namespace — the id leads with the candidate ref's
+    stable_id, so two sessions' journals folded into one fabric never
+    collide on a bare step:unit id (first-wins would keep only the
+    earlier session's record). The tool rode as a
     24-char PREFIX of the raw version string — two tools sharing it
     (python-3.11.4-64bit-build-AAA/-BBB) minted one id, and the
     fabric's first-wins duplicate law silently discarded the REFUTING
@@ -105,7 +109,7 @@ def _oracle_record_id(step, unit_id, oe, outcome) -> str:
     pinned and stands — an identical observation twice is replay."""
     text = getattr(getattr(outcome, "accepted", None),
                    "resolved_text", None) or ""
-    return (f"oracle:{step}:{unit_id}:{oe.oracle}:"
+    return (f"{ns}:oracle:{step}:{unit_id}:{oe.oracle}:"
             f"{_digest12(oe.tool or 'unversioned')}:"
             f"{_digest12(str(text))}")
 
@@ -119,6 +123,10 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
     cand = EntityRef.coerce(candidate_ref)
     if cand is None:
         raise ValueError("candidate_ref must be a parseable ref")
+    # the record ids' session axis: the candidate subject's own
+    # namespace — a bare step:unit id collides across sessions, and
+    # first-wins keeps the wrong session's record
+    _ns = cand.stable_id
     fab = Fabric(recorder=recorder)
     relevant = _relevant_outcomes(outcomes)
     unit_ev: list[UnitEvidence] = []
@@ -132,7 +140,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
         uref = EntityRef("unit", ev.unit_id)
         # the unit's mechanism class: context, never proof
         fab.observe(EvidenceRecord(
-            id=f"unit-class:{step}:{ev.unit_id}",
+            id=f"{_ns}:unit-class:{step}:{ev.unit_id}",
             producer="acceptance/_unit_evidence",
             producer_version="s27",
             subjects=(uref,),
@@ -156,7 +164,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
             if oe.outcome not in ("pass", "fail"):
                 continue
             fab.observe(EvidenceRecord(
-                id=_oracle_record_id(step, ev.unit_id, oe, o),
+                id=_oracle_record_id(step, ev.unit_id, oe, o, _ns),
                 producer=f"validator/{oe.oracle}",
                 producer_version="s27",
                 subjects=(uref,),
@@ -181,7 +189,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
         # tier C's other `broken` face)
         if ev.markers_remaining:
             fab.observe(EvidenceRecord(
-                id=f"markers:{step}:{ev.unit_id}",
+                id=f"{_ns}:markers:{step}:{ev.unit_id}",
                 producer="validator/markers",
                 producer_version="s27",
                 subjects=(uref,),
@@ -201,7 +209,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
         # symbols if fabric authority were enabled.
         if ev.obligations_dropped:
             fab.observe(EvidenceRecord(
-                id=f"obligations-dropped:{step}:{ev.unit_id}",
+                id=f"{_ns}:obligations-dropped:{step}:{ev.unit_id}",
                 producer="acceptance/obligations_dropped",
                 producer_version="s27",
                 subjects=(uref,),
@@ -215,7 +223,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
         # other face — CONTESTED, exactly what stop-and-review means
         if ev.verifier_disagreement:
             fab.observe(EvidenceRecord(
-                id=f"disagreement:{step}:{ev.unit_id}",
+                id=f"{_ns}:disagreement:{step}:{ev.unit_id}",
                 producer="acceptance/verifier_disagreement",
                 producer_version="s27",
                 subjects=(uref,),
@@ -234,7 +242,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
     # eliminated). One refuting record on every unit claim.
     if tests_passed is False and unit_ev:
         fab.observe(EvidenceRecord(
-            id=f"tests-failed:{step}",
+            id=f"{_ns}:tests-failed:{step}",
             producer="acceptance/tests_gate",
             producer_version="s27",
             subjects=(cand,),
@@ -250,7 +258,7 @@ def adapt_acceptance(outcomes, *, step: int, candidate_ref,
     # proposal, the same fabric-above-policy direction RR33-03 closed.
     if tests_timed_out and unit_ev:
         fab.observe(EvidenceRecord(
-            id=f"tests-unfinished:{step}",
+            id=f"{_ns}:tests-unfinished:{step}",
             producer="acceptance/tests_gate",
             producer_version="s27",
             subjects=(cand,),
@@ -277,6 +285,15 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
     countable, and the domain still stops). Same evidence, the
     domain's own authority threshold."""
     from capybase.evidence_fabric import POLARITY_CONTRADICT
+    # the id readers below match the minted ids' session axis (the
+    # candidate ref's stable_id — the same namespace adapt_acceptance
+    # prefixes every record with)
+    ref = EntityRef.coerce(candidate_ref)
+    if ref is None:
+        raise ValueError(
+            f"candidate_ref must be a parseable ref, "
+            f"got {candidate_ref!r}")
+    _ns = ref.stable_id
     for u in unit_ids:
         key = unit_claim_key(u, candidate_ref)
         state = fabric.claim_state(key)
@@ -302,7 +319,7 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
                 break
             class_rec = next(
                 (r for r in fabric.evidence_for(key)
-                 if r.id.startswith("unit-class:")), None)
+                 if r.id.startswith(f"{_ns}:unit-class:")), None)
             details = getattr(class_rec, "raw_details", None) or {}
             if not (details.get("deterministic")
                     and details.get("safety") in ("exact", "structural")):
@@ -317,7 +334,7 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
                 break
             # The step-level test gate that did not finish caps the tier
             # at B the same way (the policy proposes review for it).
-            if any(r.id.startswith("tests-unfinished:")
+            if any(r.id.startswith(f"{_ns}:tests-unfinished:")
                    for r in fabric.evidence_for(key)):
                 tier_a = False
                 break
