@@ -138,7 +138,12 @@ def _unloaded_names() -> set[str]:
 #: call them, or nothing does (marked). A name removed from the tree
 #: leaves this set; a name that arrives unloaded fails the pin until it
 #: is removed or named here — where its reason stands beside it.
-UNLOADED_NAMES: set[str] = set()
+UNLOADED_NAMES: set[str] = {
+    # the never-sent whole-side repair prompt: its compat re-export in
+    # the orchestrator's import is gone; the builder stays in its own
+    # module for its tests, with no production loader
+    "capybase.adjudication_prompts._whole_side_repair_prompt_single",
+}
 
 
 def test_the_names_nothing_loads_are_the_named_ones():

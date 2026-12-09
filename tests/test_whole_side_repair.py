@@ -15,11 +15,11 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
+from capybase.adjudication_prompts import _whole_side_repair_prompt_single
 from capybase.orchestrator import (
     Orchestrator,
     _is_compile_flavored_failure,
     _whole_side_repair_prompt_both,
-    _whole_side_repair_prompt_single,
 )
 
 

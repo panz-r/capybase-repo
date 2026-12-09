@@ -176,7 +176,6 @@ from capybase.adjudication_prompts import (  # noqa: F401 — compat surface
     _subsumption_adjudication_prompt,
     _whole_side_adjudication_prompt,
     _whole_side_repair_prompt_both,
-    _whole_side_repair_prompt_single,
 )
 
 # RF-811 (micro_ops): moved verbatim to capybase.micro_ops; re-imported here
