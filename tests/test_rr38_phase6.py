@@ -527,9 +527,11 @@ def test_rr38_57_live_seat_passes_choice_points():
     alternative was just used (the ranking's cost term read 0 for
     every candidate)."""
     import inspect
-    from capybase import orchestrator as orch_mod
     from capybase.choice_points import ChoicePointStore
-    src = inspect.getsource(orch_mod.Orchestrator)
+    from capybase.series_recovery import series_recovery_consider
+    # the seat's body lives in series_recovery (the orchestrator's
+    # method is one delegation)
+    src = inspect.getsource(series_recovery_consider)
     assert "choice_points=_cp_store.points()" in src   # pre-fix: absent
     # the store's reader is BEHAVIORAL too (points(); all() was a
     # same-body duplicate, retired in the review pass)

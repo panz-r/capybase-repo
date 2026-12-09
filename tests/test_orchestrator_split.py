@@ -71,6 +71,7 @@ SPLIT_MODULES = {
     # and size pins cover it
     "empty_side": [],
     "stall_frame_fork": [],
+    "series_recovery": [],
 }
 
 
@@ -434,6 +435,26 @@ def test_the_stall_frame_family_lives_outside_the_orchestrator():
     home = (REPO / "src/capybase/stall_frame_fork.py").read_text()
     assert "_orch_mod._true_stage_sides(" in home
     assert not re.search(r"(?<![.\w])_true_stage_sides\(", home)
+
+
+def test_the_series_recovery_family_lives_outside_the_orchestrator():
+    """The tripwire above is a cap, and one family out was not headroom
+    enough. The series recovery seat's family — the seat itself, its
+    disposition and its named decline, the counterfactual probe and its
+    adoption, the lineage consult and the store's path, and the
+    speculation journal with the fork it opens and closes — lives in
+    series_recovery, moved together so the family's calls stay inside
+    one module. Each keeps a delegating method under its old name, so
+    every caller, instance override and test seam is unchanged."""
+    import capybase.series_recovery as seat
+    for name in ("series_store_path", "consult_series_lineage",
+                 "speculation_journal", "open_speculative_branch",
+                 "close_speculative_branch", "maybe_adopt_counterfactual",
+                 "series_recovery_decline", "series_recovery_disposition",
+                 "maybe_run_counterfactual", "series_recovery_consider"):
+        assert callable(getattr(seat, name)), name
+        src = inspect.getsource(getattr(O.Orchestrator, "_" + name))
+        assert f"{name}(self" in src and src.count("\n") <= 10, src
 
 
 def test_new_modules_import_no_orchestrator_at_top_level():
