@@ -5848,11 +5848,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         """RP11/RP16 (the M8 arc): the planner's switch — DEFAULT
         ON since RP16 (the S29-313d audit's flip: RP12 landed, and
         the shadow pass never acts; the rescue acts only on the
-        fully-verified bar). CAPYBASE_REPLAY_PLANNER=0/1 stays the
-        one-switch A/B (the byte-identical off-ramp); without it
-        unguarded (graduated — the zero-flags purge; the planner is
-        True). Subordinate to the patch-map coarse switch: the
-        planner consumes the bundle."""
+        fully-verified bar). Unguarded since the zero-flags purge
+        (the env A/B is gone; the planner is True). Subordinate to
+        the patch-map coarse switch: the planner consumes the bundle."""
         import os
 
         if not self._patch_map_enabled():
