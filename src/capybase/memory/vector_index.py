@@ -78,8 +78,7 @@ class VectorCache:
     """The cache contract the retriever talks to.
 
     ``load`` returns the vectors+keys already cached (or empty if cold). ``add``
-    persists newly-embedded vectors alongside their content_keys. ``rebuild``
-    replaces the cache wholesale (used after pruning deleted content_keys).
+    persists newly-embedded vectors alongside their content_keys.
     Implementations are best-effort: a disk write failure is swallowed (the
     vectors still work in-memory for this run; next run re-embeds).
     """
@@ -92,16 +91,12 @@ class VectorCache:
         """Persist ``vectors`` with parallel ``keys`` (append)."""
         raise NotImplementedError
 
-    def rebuild(self, vectors: list[list[float]], keys: list[str]) -> None:
-        """Replace the cache wholesale with ``vectors``/``keys``."""
-        raise NotImplementedError
-
 
 class InMemoryCache(VectorCache):
     """No persistence — the prior behavior (re-embed every run).
 
     Returned when no durable backend is available. ``load`` is always empty;
-    ``add``/``rebuild`` are no-ops. The retriever still works for the current
+    ``add`` is a no-op. The retriever still works for the current
     process; the only cost is re-embedding on the next start.
     """
 
@@ -109,9 +104,6 @@ class InMemoryCache(VectorCache):
         return [], []
 
     def add(self, vectors: list[list[float]], keys: list[str]) -> None:
-        pass
-
-    def rebuild(self, vectors: list[list[float]], keys: list[str]) -> None:
         pass
 
 
@@ -145,7 +137,8 @@ class NumpyVectorCache(VectorCache):
                 return [], []
             keys = self._read_manifest()
             if len(keys) != arr.shape[0]:
-                # Manifest/array drift — treat as cold (rebuild will reconcile).
+                # Manifest/array drift — treat as cold (the next add
+                # rewrites both halves in lockstep).
                 return [], []
             return arr.tolist(), keys
         except Exception:  # noqa: BLE001 - cache is best-effort
@@ -185,18 +178,6 @@ class NumpyVectorCache(VectorCache):
                     append = True
             self._write(new, keys, append_manifest=append)
         except Exception:  # noqa: BLE001 - never break the run for a cache write
-            pass
-
-    def rebuild(self, vectors: list[list[float]], keys: list[str]) -> None:
-        if not vectors:
-            self._clear()
-            return
-        try:
-            import numpy as np
-
-            arr = self._normalize(np.asarray(vectors, dtype="float32"))
-            self._write(arr, keys, append_manifest=False)
-        except Exception:  # noqa: BLE001
             pass
 
     def _write(self, arr, keys: list[str], *, append_manifest: bool) -> None:
@@ -255,13 +236,6 @@ class NumpyVectorCache(VectorCache):
                 if line:
                     out.append(line)
         return out
-
-    def _clear(self) -> None:
-        for p in (self.array_path, self.manifest_path):
-            try:
-                p.unlink(missing_ok=True)
-            except Exception:  # noqa: BLE001
-                pass
 
     @staticmethod
     def _normalize(arr):
@@ -411,15 +385,6 @@ class SqliteVecCache(VectorCache):
                     )
                     _have.add(key)
         except Exception:  # noqa: BLE001 - never break the run for a cache write
-            pass
-
-    def rebuild(self, vectors: list[list[float]], keys: list[str]) -> None:
-        try:
-            self._drop_table()
-            if not vectors:
-                return
-            self.add(vectors, keys)
-        except Exception:  # noqa: BLE001
             pass
 
     def _existing_dim(self) -> int | None:

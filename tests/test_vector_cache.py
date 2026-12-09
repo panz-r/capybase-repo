@@ -250,7 +250,7 @@ def test_make_vector_cache_unknown_raises(tmp_path):
 
 
 def test_sqlite_vec_cache_roundtrip_matches_numpy(tmp_path):
-    """Both durable backends must produce identical load→rebuild→load cycles."""
+    """Both durable backends must produce identical load→add→load cycles."""
     sqlite3 = pytest.importorskip("sqlite_vec")
     pytest.importorskip("numpy")
 
@@ -508,10 +508,8 @@ def test_rr24_03_a_failed_write_never_clobbers_the_live_pair():
     # the temps never graduate
     assert [p.name for p in d.iterdir() if ".tmp" in p.name] == []
 
-    # the healthy paths ride unchanged (controls): append and rebuild
+    # the healthy path rides unchanged (control): a fresh append persists
     cache.add([[0.3, 0.4]] * 3, ["n0", "n1", "n2"])
     v2, k2 = cache.load()
     assert len(v2) == 8 and k2 == [f"k{i}" for i in range(5)] + \
         ["n0", "n1", "n2"]
-    cache.rebuild([[0.5, 0.6]] * 2, ["r0", "r1"])
-    assert cache.load()[1] == ["r0", "r1"]
