@@ -256,6 +256,16 @@ _CPP_ALT_TOKEN_RE = __import__("re").compile(
 )
 _LINT_TOKEN_RE = __import__("re").compile(r"\w+|[^\w\s]")
 
+#: The lint-frequency gate: a transform seen this many times in ONE side's
+#: diff makes that side the lint pass. Two rungs apply the same test — the
+#: dispatch's lint_transform fallback and _try_lint_transform's frequency
+#: path — and must agree, so the bar is named once here.
+_LINT_TRANSFORM_MIN_FREQ = 5
+
+#: The file-level aggregate's own bar: a transform seen this many times
+#: TOTAL across a file's units is promoted to a file-level transform.
+_LINT_FILE_TRANSFORM_MIN_FREQ = 5
+
 
 def _normalize_cpp_lint(text: str, lang: str | None = None) -> str:
     """Normalize C++ lint/formatting to detect purely cosmetic changes.
@@ -660,7 +670,9 @@ def _resolve_structurally_core(
             from collections import Counter as _Counter_lv
             _counts = _Counter_lv(_detect_lint_transforms_from_ops(
                 raw_ops, bt))
-            transforms = [t for t, c in _counts.items() if c >= 5]
+            transforms = [
+                t for t, c in _counts.items() if c >= _LINT_TRANSFORM_MIN_FREQ
+            ]
         if transforms:
             applied = _apply_lint_transforms(lint_res, transforms)
             if applied != lint_res:
@@ -2905,8 +2917,10 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
     cur_counts = Counter(cur_transforms)
     rep_counts = Counter(rep_transforms)
     # If one side has a lint transform appearing >5 times, it's the lint side
-    cur_dominant = sum(1 for t, c in cur_counts.items() if c >= 5)
-    rep_dominant = sum(1 for t, c in rep_counts.items() if c >= 5)
+    cur_dominant = sum(
+        1 for t, c in cur_counts.items() if c >= _LINT_TRANSFORM_MIN_FREQ)
+    rep_dominant = sum(
+        1 for t, c in rep_counts.items() if c >= _LINT_TRANSFORM_MIN_FREQ)
     if cur_dominant > 0 and rep_dominant == 0:
         # Current is the lint side, replayed is the refactor
         detected = list(set(cur_transforms))
@@ -3031,7 +3045,10 @@ def detect_file_level_lint_transforms(units) -> list[tuple[str, str]]:
         for t in _detect_lint_transforms_from_ops(rep_raw_ops, bt):
             transform_counts[t] += 1
     # ≥5 total across the file → lint pass
-    return [t for t, c in transform_counts.items() if c >= 5]
+    return [
+        t for t, c in transform_counts.items()
+        if c >= _LINT_FILE_TRANSFORM_MIN_FREQ
+    ]
 
 
 def _detect_lint_transforms_from_ops(
