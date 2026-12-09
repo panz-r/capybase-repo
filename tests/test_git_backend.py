@@ -324,3 +324,34 @@ def test_write_worktree_file_preserves_executable_mode_on_absent_unmerged(tmp_pa
     assert "create mode 100755 run.sh" in summary
 
 
+
+
+def test_read_blob_wall_timeout_returns_none_not_a_raise(
+        tmp_path, monkeypatch):
+    """The tree reader is the one blob reader whose wall timeout
+    escaped RAW: bare subprocess.run(timeout=...) raises
+    TimeoutExpired straight into callers with no blanket (the
+    patch-map tree seats), while every sibling reader converts —
+    _run_raw raises GitError, check_apply returns the tri-state None.
+    A stalled cat-file (an NFS alternates hang, the lazy-fetch class)
+    must read as this reader's own failure vocabulary — None, the
+    "absent or unreadable" answer whose absent/failed distinction
+    blob_in_tree owns — never a raise. A stand-in `git` that sleeps
+    makes the wall fire for real."""
+    import os
+    import time
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    stand_in = shim / "git"
+    stand_in.write_text("#!/bin/sh\nexec sleep 30\n")
+    stand_in.chmod(0o755)
+    repo = tmp_path / "r"
+    repo.mkdir()
+    monkeypatch.setenv("PATH", f"{shim}:{os.environ['PATH']}")
+    from capybase.git_backend import GitBackend
+    gb = GitBackend(str(repo), check_git=False, timeout_seconds=1)
+    t0 = time.monotonic()
+    out = gb.read_blob("0" * 40, "any.txt")
+    elapsed = time.monotonic() - t0
+    assert out is None                     # the failed read, not a raise
+    assert elapsed < 15, elapsed           # within the wall's ballpark

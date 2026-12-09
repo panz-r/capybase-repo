@@ -720,19 +720,28 @@ class GitBackend:
         """A file's content at a tree as RAW BYTES, or None when absent
         (the patch-map layer's tree read; pure, mutates nothing).
         Direct subprocess on purpose: _run decodes to str, which would
-        corrupt binary blobs — tree contents are read verbatim."""
-        proc = subprocess.run(
-            ["git", "-C", str(self.repo), "cat-file", "blob",
-             f"{tree_oid}:{path}"],
-            capture_output=True,
-            stdin=subprocess.DEVNULL,
-            timeout=self.timeout_seconds or None,
-            # RR38-13's sibling (the re-review's D3): the raw
-            # inherited environment let a planted GIT_DIR re-home the
-            # patch-map layer's tree read — wrong blob content or a
-            # silent None into the correspondence evidence
-            env=session_git_env(),
-        )
+        corrupt binary blobs — tree contents are read verbatim. A wall
+        timeout reads as this reader's own failure vocabulary — None,
+        the "absent or unreadable" answer whose absent/failed
+        distinction blob_in_tree owns — the raw TimeoutExpired used to
+        escape into callers with no blanket while every sibling reader
+        converts (_run_raw raises GitError, check_apply returns the
+        tri-state None)."""
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(self.repo), "cat-file", "blob",
+                 f"{tree_oid}:{path}"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=self.timeout_seconds or None,
+                # RR38-13's sibling (the re-review's D3): the raw
+                # inherited environment let a planted GIT_DIR re-home the
+                # patch-map layer's tree read — wrong blob content or a
+                # silent None into the correspondence evidence
+                env=session_git_env(),
+            )
+        except subprocess.TimeoutExpired:
+            return None
         if proc.returncode != 0:
             return None
         return proc.stdout
