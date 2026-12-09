@@ -49,14 +49,6 @@ from capybase.shadow_jury import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Operating modes (mirrors config.effective_jury_mode; duplicated here so this
-# module is importable without a config dependency — the orchestrator passes
-# the mode string in)
-# ---------------------------------------------------------------------------
-
-JURY_MODES = frozenset({"off", "shadow", "enforce"})
-
 #: The four first-class enforcement routes (the brief's typed outcomes). These
 #: are the ONLY routes the enforcement layer ever returns. ``shadow_record``,
 #: ``preserve_and_audit``, ``abstain`` etc. are chair-internal and never escape
@@ -789,7 +781,7 @@ def _canonicalize(obj: Any) -> Any:
 
 
 __all__ = [
-    "JURY_MODES", "ENFORCE_ROUTES", "COUNTEREXAMPLE_DISPOSITIONS",
+    "ENFORCE_ROUTES", "COUNTEREXAMPLE_DISPOSITIONS",
     "EnforcementContext",
     "EnforcementOutcome", "AcceptOutcome",
     "CommentCounterexample", "CommentCounterexampleOutcome",
