@@ -703,6 +703,10 @@ def _failed(model: str, notes: list[str]) -> EmbeddingCalibration:
 # Drift thresholds (conservative — drift is advisory, never blocks a write).
 # A median shift is "large" relative to the baseline's own robust spread.
 _MEDIAN_SHIFT_K = 2.0
+# The envelope persists RAW MADs (summary statistics, not score lists), so
+# the location yardstick scales the stored MAD to a σ estimate here — the
+# same normal-consistency factor stats.mad_scaled applies to a sample.
+_MAD_TO_SIGMA = 1.4826
 # A scale (MAD) change outside this ratio band signals dispersion drift.
 _MAD_RATIO_BAND = (0.5, 2.0)
 # A KS-separation swing larger than this flags a class-separation change.
@@ -800,12 +804,15 @@ def compare_calibration(
     ks_delta = current.ks_separation - baseline.ks_separation
 
     # Location drift: a median shift beyond k·(baseline robust spread). The
-    # baseline's own MAD (scaled to σ) is the yardstick.
+    # baseline's own MAD, scaled to σ, is the yardstick — stats.mad_scaled's
+    # normal-consistency factor (the stored summary is a RAW MAD; the old
+    # 1.345 here was the Huber tuning constant standing where the σ-scaling
+    # belongs, firing ~9% tighter than this comment's own contract).
     for name, shift, base_mad in (
         ("related", rel_shift, baseline.related_mad),
         ("unrelated", unrel_shift, baseline.unrelated_mad),
     ):
-        yardstick = max(1.345 * base_mad, 1e-3)
+        yardstick = max(base_mad * _MAD_TO_SIGMA, 1e-3)
         if abs(shift) > _MEDIAN_SHIFT_K * yardstick:
             reasons.append(
                 f"{name} score median shifted {shift:+.3f} (> {_MEDIAN_SHIFT_K}·"

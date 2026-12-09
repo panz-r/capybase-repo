@@ -631,9 +631,9 @@ def test_drift_median_shift_flagged():
     """A related-median shift beyond 2·baseline-σ is flagged as drift."""
     from capybase.embeddings_calibration import compare_calibration
 
-    # baseline MAD 0.02 → shift threshold 2·(1.345·0.02) ≈ 0.054.
+    # baseline MAD 0.02 → shift threshold 2·(1.4826·0.02) ≈ 0.059.
     base = _cal(related_median=0.9, related_mad=0.02)
-    # Shift related median up to 0.99 (Δ 0.09 > 0.054) → flagged.
+    # Shift related median up to 0.99 (Δ 0.09 > 0.059) → flagged.
     moved = _cal(related_median=0.99, related_mad=0.02)
     report = compare_calibration(moved, base)
     assert report.drifted
@@ -670,7 +670,7 @@ def test_drift_small_shift_within_tolerance_not_flagged():
     from capybase.embeddings_calibration import compare_calibration
 
     base = _cal(related_median=0.9, related_mad=0.05)
-    # Shift within tolerance: 2·(1.345·0.05) = 0.1345; shift 0.05 is well within.
+    # Shift within tolerance: 2·(1.4826·0.05) ≈ 0.148; shift 0.05 is well within.
     nudged = _cal(related_median=0.95, related_mad=0.05)
     report = compare_calibration(nudged, base)
     assert not report.drifted
