@@ -317,32 +317,25 @@ class GitBackend:
                 and (capture or stdout_devnull)
                 and subprocess.run is _REAL_SUBPROCESS_RUN
             ):
-                import signal as _sig
-                p = subprocess.Popen(
-                    cmd,
-                    stdin=subprocess.PIPE if input_bytes is not None else subprocess.DEVNULL,
-                    stdout=_out,
-                    stderr=_err,
-                    env=full_env,
-                    start_new_session=True,
-                )
-                try:
-                    raw_out, raw_err = p.communicate(input=input_bytes, timeout=_wall)
-                    proc = subprocess.CompletedProcess(cmd, p.returncode, raw_out, raw_err)
-                except subprocess.TimeoutExpired as exc:
-                    try:
-                        os.killpg(p.pid, _sig.SIGKILL)
-                    except OSError:
-                        p.kill()
-                    try:
-                        raw_out, raw_err = p.communicate(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        raw_out = exc.stdout or b""
-                        raw_err = exc.stderr or b""
+                # the wall arm rides the bounded runner (the ONE
+                # spelling of the group-kill law — run_git_bytes
+                # calls the same one): a substituted subprocess.run
+                # keeps the plain call below, and the reader's
+                # capture cap now reaches every git spawn here. The
+                # expiry maps to this arm's existing result form:
+                # rc -1, the decoded captured head (the 10 s drain is
+                # the runner's own), "git command timed out" + stderr.
+                from capybase.process_hygiene import _run_bounded
+                bounded, expired = _run_bounded(
+                    cmd, timeout=_wall, cwd=None, env=full_env,
+                    text=False, input=input_bytes, stdout=_out)
+                if expired:
+                    raw_out, raw_err = bounded.stdout, bounded.stderr
                     out_s = (raw_out or b"").decode("utf-8", errors="replace") if isinstance(raw_out, bytes) else (raw_out or "")
                     err_s = (raw_err or b"").decode("utf-8", errors="replace") if isinstance(raw_err, bytes) else (raw_err or "")
                     tail = f"git command timed out\n{err_s}".strip() if err_s else "git command timed out"
                     return GitResult(ok=False, returncode=-1, stdout=out_s, stderr=tail)
+                proc = bounded
             elif input_bytes is not None:
                 proc = subprocess.run(
                     cmd,
