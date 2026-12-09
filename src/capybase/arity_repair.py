@@ -519,7 +519,7 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
             "unit_kind": "whole_file",
             "marker_span": None,
         })
-        cand = _candidate(unit, path, final_merged, new_lines)
+        cand = _candidate(unit, path, final_merged)
         try:
             orch.journal.emit(
                 APPLIED,
@@ -536,7 +536,7 @@ def try_arity_repair(orch, path, language, original, units, accepted, buffer,
         return None
 
 
-def _candidate(unit, path: str, merged: str, new_lines: list[str]):
+def _candidate(unit, path: str, merged: str):
     from capybase.conflict_model import CandidateResolution
     return CandidateResolution(
         candidate_id=f"{path}:arity_repair",

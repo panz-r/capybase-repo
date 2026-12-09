@@ -1995,7 +1995,7 @@ def _try_restore_common_lines(
 
 
 def _try_alternation_collapse(
-    unit, cand, sides: dict[str, str], verify_fn,
+    unit, cand, sides: dict[str, str],
 ) -> list[tuple[ConflictUnit, CandidateResolution]] | None:
     """S27-extend (axum-0019): collapse side-ALTERNATIVES merged as concatenation.
 

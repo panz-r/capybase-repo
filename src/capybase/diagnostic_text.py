@@ -387,9 +387,10 @@ def _python_mismatch_closer_variants(
 
 def _python_mismatch_closer_fix(
         text: str, line_1based: int, expected_closer: str = "]") -> str | None:
-    """S28-365 D2a: the mismatched-closer repair (single-variant legacy
-    form — kept for the rung's journaling contract and the S28 pins; the
-    variant form above is the honest superset)."""
+    """S28-365 D2a: the mismatched-closer repair, single-variant legacy
+    form — no rung calls it from src/ (the variant form above is the
+    rung's own derivation and journals through its rung); this one is
+    kept for the S28 pins."""
     _openers = {"(": ")", "[": "]", "{": "}"}
     _closers = {v: k for k, v in _openers.items()}
     lines = text.split("\n")

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit
 from capybase.unit_outcomes import UnitOutcome
-from typing import Callable
 
 import re as _re_pat  # the block's own alias (moved with it)
 
@@ -534,8 +533,6 @@ def _try_boundary_echo_strip(
     original: str,
     accepted: list[tuple[ConflictUnit, CandidateResolution]],
     fault_idx: int,
-    *,
-    verify_fn: Callable[..., object] | None = None,
 ) -> tuple[list[tuple[ConflictUnit, CandidateResolution]], dict] | None:
     """Strip context-owned lines echoed at the splice boundary.
 
@@ -553,9 +550,8 @@ def _try_boundary_echo_strip(
     Safe by construction (the 3rd-reviewer discipline):
       - removes ONLY text that exists immediately outside the replaced span;
       - changes ONLY the generated candidate, never retained file context;
-      - is accepted ONLY when the fully composed result is the UNIQUE passing
-        variant among {original, left-stripped, right-stripped, both-stripped};
-      - ambiguous cases (multiple passing variants, or none) return None.
+      - the caller's whole-file loop validates the stripped variant (same as
+        prefix_dedup), and the strip's own splice keeps only a balanced result.
 
     Returns ``(accepted_list, diagnostics)`` where diagnostics carries the
     overlap lengths + accepted variant for causal-attribution journaling, or
@@ -572,22 +568,10 @@ def _try_boundary_echo_strip(
         return None
     text, diag = stripped
 
-    # Test hook: when a verify_fn is injected, enforce the unique-pass rule
-    # (the stripped variant must actually pass full validation). In production
-    # we trust the caller's whole-file loop to validate (same as prefix_dedup).
     trial_cand = old_cand.model_copy(
         update={"resolved_text": text,
                 "provenance": (old_cand.provenance or "plain_llm") + "+boundary_echo_strip"},
     )
-    if verify_fn is not None:
-        trial_accepted = list(accepted)
-        trial_accepted[fault_idx] = (unit, trial_cand)
-        try:
-            result = verify_fn(trial_accepted)
-        except Exception:  # noqa: BLE001
-            return None
-        if not getattr(result, "passed", False):
-            return None
 
     # Keep the unit's marker_span: the echo strip is a CANDIDATE transformation
     # (removing echoed boundary lines from resolved_text), NOT a whole-file

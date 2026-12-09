@@ -648,9 +648,10 @@ def test_boundary_echo_strip_declines_when_strip_empties_candidate():
     assert result is None, "must not strip to empty"
 
 
-def test_boundary_echo_strip_declines_on_unbalanced_result():
-    """If the stripped candidate, when spliced, is brace-unbalanced, decline —
-    the strip was wrong. (Safety gate, same as prefix_dedup.)"""
+def test_boundary_echo_strip_returns_a_variant_that_re_splices_balanced():
+    """The rung derives; the caller's whole-file loop validates (same as
+    prefix_dedup). The strip trims the echoed boundary lines — here BOTH
+    boundaries — and its own splice gate keeps only a balanced result."""
     from capybase.orchestrator import _try_boundary_echo_strip
     worktree = (
         "fn outer() {\n"
@@ -658,41 +659,22 @@ def test_boundary_echo_strip_declines_on_unbalanced_result():
         "    closer();\n}\n"
     )
     unit = _unit(worktree=worktree, marker_span=(1, 5), uid="u:1")
-    # Echo includes `fn outer() {` — but stripping it leaves an unbalanced file
-    # because the candidate's own braces don't match the surrounding context.
-    # RR48-12: the candidate's shape is load-bearing — the paired-
-    # delimiter exception reads the trailing closer; anyone normalizing
-    # the fixture's line set re-trips which gate declines.
+    # Echo includes `fn outer() {` at the left boundary and the tail's
+    # `closer();\n}` at the right — the BOTH-side trim is what re-splices
+    # balanced. RR48-12: the candidate's shape is load-bearing — the
+    # paired-delimiter exception reads the trailing closer; anyone
+    # normalizing the fixture's line set re-trips the strip's own gates.
     cand = _cand("u:1", "fn outer() {\n    inner2()\n    closer();\n}")
     accepted = [(unit, cand)]
-    # RR46-12: the decline leg ARMED. The safety gate is the production
-    # verify hook — the whole-file loop's validation verdict decides
-    # ("accepted ONLY when the fully composed result is the UNIQUE
-    # passing variant"). At HEAD the drive called the strip WITHOUT the
-    # hook: no decline could ever fire, the `if result is not None:`
-    # arm was the test's whole content, and a regression deleting the
-    # not-passed decline escaped (the in-test comment admitted it).
-    class _NotPassed:
-        passed = False
-
-    declined = _try_boundary_echo_strip(
-        [], worktree, accepted, 0, verify_fn=lambda _a: _NotPassed())
-    assert declined is None, (
-        "the strip must decline when the stripped splice fails whole-file "
-        "validation (the unbalanced re-splice class)")
-
-    # companion: a PASSING verification accepts, and the accepted
-    # variant re-splices balanced
-    class _Passed:
-        passed = True
-
-    result = _try_boundary_echo_strip(
-        [], worktree, accepted, 0, verify_fn=lambda _a: _Passed())
-    assert result is not None, "the passing variant must accept"
+    # The rung derives; the caller's whole-file loop validates (same as
+    # prefix_dedup) — the rung itself returns the trimmed variant, and
+    # its own splice gate keeps only a balanced result.
+    result = _try_boundary_echo_strip([], worktree, accepted, 0)
+    assert result is not None, "the trimmed variant must return"
     det, _ = result
     re_spliced = _resolved_buffer(worktree, det)
     assert _brace_imbalance_line(re_spliced) is None, (
-        "if a variant is accepted, the re-spliced result must be balanced"
+        "if a variant is returned, the re-spliced result must be balanced"
     )
 
 

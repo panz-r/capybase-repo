@@ -20299,7 +20299,7 @@ attach_brief_advisory(
                             "replayed": _acu0.replayed.text or "",
                         }
                         _ac_out = _try_alternation_collapse(
-                            _acu0, _acc0, _ac_frags, None)
+                            _acu0, _acc0, _ac_frags)
                         if not _ac_out:
                             continue
                         for _acu, _acc in _ac_out:
