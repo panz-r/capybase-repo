@@ -3117,6 +3117,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         wire_error = None
         probabilities = None
         key_map: dict = {}
+        # The shape gate latches a failed wire question as "unavailable"
+        # so it never re-asks; that sentinel is the LATCH, not a
+        # measurement — the ranking prompt must not read it as "an
+        # independent structural classification: unavailable".
+        _cached_shape = (getattr(self, "_shape_gate_cache", None) or {}).get(
+            (self.step, unit.unit_id))
+        if _cached_shape == "unavailable":
+            _cached_shape = None
         try:
             from capybase.decisions import ask_question
             from capybase.decision_seats import localized_shape_texts
@@ -3138,10 +3146,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                                else (getattr(unit.replayed, "text", "")
                                      or "")),
                 offered=offered,
-                cached_shape=(
-                    (getattr(self, "_shape_gate_cache", None) or {}).get(
-                        (self.step, unit.unit_id))
-                    or None))
+                cached_shape=(_cached_shape or None))
             outcome = ask_question(
                 self._seats_client(), q, unit_key=unit.unit_id)
             if (outcome is not None and outcome.ok

@@ -981,3 +981,35 @@ def test_rr23_28_non_finite_probabilities_fail_closed_at_the_guard():
 # pollutes the host's shared tmp ancestry for unrelated tooling.
 import tempfile as _tmpfile_mod
 _ISOLATED_REPO = _tmpfile_mod.mkdtemp(prefix="capybase-test-")
+
+
+def test_seata_never_renders_the_shape_sentinel_as_a_classification():
+    """The shape gate latches a failed wire question as "unavailable"
+    so it never re-asks; that sentinel is the latch, not a measurement.
+    The ranking prompt must not read it as "an independent structural
+    classification of the conflicted region: unavailable" — a real
+    cached shape still rides as one."""
+    fake, client = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake._unit_validated_registry = _records()
+    fake._shape_gate_cache = {
+        (fake.step, _Unit().unit_id): "unavailable"}
+    out = Orchestrator._cap_boundary_select(
+        fake, _Unit(), _Cand(CURRENT_FN, "shattered_repair", "mutant"),
+        _Validation())
+    assert out is not None
+    sent = "\n".join(client.asks[0][0].context)
+    assert ("classification of the conflicted region: unavailable"
+            not in sent)
+
+    # a genuinely measured shape keeps its classification line
+    fake2, client2 = _fake_with_client(_outcome("CANDIDATE_A"))
+    fake2._unit_validated_registry = _records()
+    fake2._shape_gate_cache = {
+        (fake2.step, _Unit().unit_id): "MUTUAL_REWRITE"}
+    out2 = Orchestrator._cap_boundary_select(
+        fake2, _Unit(), _Cand(CURRENT_FN, "shattered_repair", "mutant"),
+        _Validation())
+    assert out2 is not None
+    sent2 = "\n".join(client2.asks[0][0].context)
+    assert "classification of the conflicted region: MUTUAL_REWRITE" \
+        in sent2
