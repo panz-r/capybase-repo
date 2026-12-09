@@ -451,7 +451,13 @@ def replay_session(
     frozen_code = ""
     if frozen_code_path is not None:
         try:
-            frozen_code = frozen_code_path.read_text("utf-8")
+            # the writer's own decoder (surrogateescape): the artifact
+            # keeps non-UTF-8 file content as lone surrogates, and a
+            # strict decode raised UnicodeDecodeError on exactly that
+            # content — a ValueError the OSError guard below never
+            # caught, so one artifact aborted the whole corpus replay
+            frozen_code = frozen_code_path.read_text(
+                "utf-8", errors="surrogateescape")
         except OSError:
             result.corrupt_artifacts.append(
                 f"frozen_code:{frozen_code_path.name}")
@@ -799,7 +805,11 @@ def _check_verbatim_byte_identical(flights_dir: Path) -> bool:
             _fc_text = ""
             if _fc is not None:
                 try:
-                    _fc_text = _fc.read_text("utf-8")
+                    # the writer's decoder (surrogateescape): a strict
+                    # decode raised on the non-UTF-8 content the writer
+                    # preserved (a ValueError beside the OSError catch)
+                    _fc_text = _fc.read_text(
+                        "utf-8", errors="surrogateescape")
                 except OSError:
                     _fc = None
             _lang = (_detect_lang(_fc_text)
