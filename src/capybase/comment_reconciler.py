@@ -742,6 +742,22 @@ def _format_comment(new_text: str, orig: str, lang: str) -> str:
 #: comment costs nothing.
 COMMENT_ACTION_MAX_LINES = 40
 
+# RR31-12's law, completed: a skip cause's ONE wording. The journal
+# event and the §13 report read this table, so a cause can never
+# inherit another cause's text (the out-of-vocabulary operation used to
+# journal and count as an oversized region).
+COMMENT_SKIP_REASONS = {
+    "region_cap": (
+        "region exceeds COMMENT_ACTION_MAX_LINES "
+        f"({COMMENT_ACTION_MAX_LINES}) — kept in place"),
+    "no_resolved_entry": (
+        "no resolved ledger entry for the lineage — "
+        "the merge driver dropped the comment"),
+    "unknown_operation": (
+        "operation outside the plan vocabulary — no edit applied, "
+        "kept in place"),
+}
+
 
 def apply_comment_plan(
     resolved_text: str,
@@ -1163,14 +1179,14 @@ def render_reconciliation_report(
     else:
         lines.append("- Unresolved: 0")
     if _skipped:
-        lines.append(f"- Skipped (oversized region): {len(_skipped)}")
+        lines.append(f"- Skipped (kept in place): {len(_skipped)}")
     lines.append("")
 
     # S31F-FU4: skipped mutations render as their own decisions (a skip
     # IS the notable decision — the disposition was declined).
-    # RR31-12: cause-distinct channels — the cap and the absent
-    # entry render under their own headers, never each other's
-    # wording.
+    # RR31-12: cause-distinct channels — every cause renders its own
+    # wording from the one skip-reason table, never another cause's
+    # (the out-of-vocabulary skip counted under the oversized cap here).
     _cap_skips = [t for t in _skipped if t[0] == "region_cap"]
     _absent = [t for t in _skipped if t[0] == "no_resolved_entry"]
     if _cap_skips:
@@ -1184,8 +1200,17 @@ def render_reconciliation_report(
         lines.append("Skipped with no resolved ledger entry (kept in place):")
         for _cause, _lid, _op, _rln in _absent:
             lines.append(
-                f"- {_lid} {_op} SKIPPED (no resolved entry for the "
-                f"lineage — the merge driver dropped the comment)")
+                f"- {_lid} {_op} SKIPPED "
+                f"({COMMENT_SKIP_REASONS['no_resolved_entry']})")
+        lines.append("")
+    for _other in (c for c in COMMENT_SKIP_REASONS
+                   if c not in ("region_cap", "no_resolved_entry")):
+        _rows = [t for t in _skipped if t[0] == _other]
+        if not _rows:
+            continue
+        lines.append(f"Skipped ({COMMENT_SKIP_REASONS[_other]}):")
+        for _cause, _lid, _op, _rln in _rows:
+            lines.append(f"- {_lid} {_op} SKIPPED")
         lines.append("")
 
     # Notable decisions: each non-keep action with a reason_code.
@@ -1630,12 +1655,8 @@ def run_comment_cegis(
                 "lineage_id": _lid, "operation": _op,
                 "region_lines": _rln,
                 "cause": _cause,
-                "reason": (
-                    (f"no resolved ledger entry for the lineage — "
-                     f"the merge driver dropped the comment")
-                    if _cause == "no_resolved_entry" else
-                    f"region exceeds COMMENT_ACTION_MAX_LINES "
-                    f"({COMMENT_ACTION_MAX_LINES}) — kept in place"),
+                "reason": COMMENT_SKIP_REASONS.get(
+                    _cause, f"action skipped ({_cause}) — kept in place"),
             }))
         _skip_by_op: dict[str, int] = {}
         for _cause, _lid, _op, _rln in _skipped_actions:

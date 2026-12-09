@@ -980,7 +980,7 @@ def test_report_counts_what_actually_happened():
                              COMMENT_ACTION_MAX_LINES + 100)])
     assert "Deleted: 0" in report
     assert "Kept unchanged: 2" in report  # LC1 + the skipped delete
-    assert "Skipped (oversized region): 1" in report
+    assert "Skipped (kept in place): 1" in report
     assert "LC5 delete SKIPPED" in report
     assert "STALE_NARRATION" not in report.split("Skipped by the blast-radius cap")[0]
     # no skips → byte-identical shape to before (no skip lines at all)
@@ -1431,3 +1431,71 @@ def test_rr24_40_added_or_deleted_entities_flag_changed_with_code():
         replayed="def f():\n    # c\n    pass\n",
         resolved="def f():\n    # c\n    pass\n", lang="python")
     assert not any(x.changed_with_code for x in led4)
+
+
+# ---------------------------------------------------------------------------
+# RR31-12 completed: the skip causes' one wording table — a third cause
+# (an out-of-vocabulary operation) must not journal or render under the
+# blast-radius cap's text.
+# ---------------------------------------------------------------------------
+
+
+def _narration_frontier():
+    from capybase.adapters.comment_classifier import CommentClass
+    from capybase.comment_reconciler import LedgerEntry
+    return [LedgerEntry(
+        lineage_id="LC1", version="resolved",
+        text="# plain narration note",
+        cls=CommentClass.DEFERRED, start=0, end=24,
+    )]
+
+
+def test_unknown_operation_skip_journals_its_own_wording_not_the_caps():
+    """(fails pre-fix): apply_comment_plan's third skip cause — an
+    out-of-vocabulary operation, no edit made — reached the journal
+    through the event seat's two-arm conditional and so reported the
+    blast-radius cap's wording ("region exceeds COMMENT_ACTION_MAX_LINES")
+    for a cause that is not the cap."""
+    import json
+
+    from capybase.comment_reconciler import run_comment_cegis
+
+    plan = {"actions": [{"lineage_id": "LC1", "operation": "update",
+                         "text": "x"}]}
+    outcome = run_comment_cegis(
+        buffer="def f():\n    pass  # plain narration note\n",
+        frontier=_narration_frontier(),
+        base="b", current="c", replayed="r", lang="python",
+        propose=lambda prompt: json.dumps(plan), budget=1,
+    )
+    assert outcome.succeeded
+    skips = [p for name, p in outcome.events
+             if name == "comment_action_skipped"]
+    assert len(skips) == 1
+    assert skips[0]["cause"] == "unknown_operation"
+    # the cause's own wording, never the cap's
+    assert "COMMENT_ACTION_MAX_LINES" not in skips[0]["reason"]
+    assert "kept in place" in skips[0]["reason"]
+
+
+def test_unknown_operation_skip_renders_under_its_own_cause():
+    """(fails pre-fix): the report counted every skip under the
+    'oversized region' summary — an out-of-vocabulary skip is not an
+    oversized region — and rendered no section for it. The wording now
+    rides the one skip-reason table."""
+    from capybase.comment_reconciler import (
+        render_reconciliation_report,
+    )
+    plan_actions = []
+    report = render_reconciliation_report(
+        plan=type("P", (), {"actions": plan_actions})(),
+        succeeded=True, attempts=1,
+        skipped_actions=[("unknown_operation", "LC9", "update", 0),
+                         ("region_cap", "LC5", "delete", 55)],
+    )
+    assert "oversized" not in report
+    assert "Skipped (kept in place): 2" in report
+    # each cause under its own header, with its own wording
+    assert "LC5 delete SKIPPED" in report
+    assert "LC9 update SKIPPED" in report
+    assert ("operation outside the plan vocabulary" in report)
