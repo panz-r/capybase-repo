@@ -154,8 +154,11 @@ def score_candidate(
     ``features`` feed the proxy tie-breaker. Correctness never depends on it.
     """
     correct = _is_correct(candidate.resolved_text or "", conflict.expected_text)
+    # No writer ever set a proxy-carrying attribute on the candidate, so the
+    # no-verification leg read an attribute nothing produced and the proxy
+    # was 0.0 there regardless — say the None outright.
     proxy = _proxy_from_features(
-        verification.features if verification else getattr(candidate, "_proxy_features", None)
+        verification.features if verification else None
     )
     matched_repr = normalize_resolved(candidate.resolved_text or "")[:40]
     return ConflictScore(
