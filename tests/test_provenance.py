@@ -176,14 +176,25 @@ def test_structural_candidate_carries_structural_provenance():
     assert 'provenance="deterministic_structural"' in src
 
 
-def _extract_call_sites(text: str, name: str) -> list[str]:
-    """Yield the balanced-arg body of each ``name(...)`` call in ``text``.
+def _enclosing_def(text: str, offset: int) -> str:
+    """The name of the nearest ``def`` above ``offset`` in ``text``."""
+    import re
+    names = re.findall(r"(?m)^[ \t]*def (\w+)\(", text[:offset])
+    return names[-1] if names else ""
 
-    Walks matching parens (respecting strings) so a ``)`` inside an f-string or
-    a nested call doesn't prematurely close the match — a naive non-greedy regex
-    trips on e.g. ``f"...balance={bal:.2f})"``.
+
+def _extract_call_sites(text: str, name: str) -> "list[tuple[int, str]]":
+    """Yield ``(offset, body)`` of each balanced ``name(...)`` call in ``text``.
+
+    Walks matching parens (respecting strings and skipping comments) so a
+    ``)`` inside an f-string or a nested call doesn't prematurely close the
+    match — a naive non-greedy regex trips on e.g. ``f"...balance={bal:.2f})"``.
+    A comment's apostrophe is skipped the same way: the comment-blind walk
+    took it for the opening of a string, stayed in one past the call's end,
+    and ran a construction's body on into the next function — which hid
+    that function's own construction from the scan.
     """
-    sites: list[str] = []
+    sites: "list[tuple[int, str]]" = []
     i = 0
     needle = name + "("
     while True:
@@ -203,14 +214,45 @@ def _extract_call_sites(text: str, name: str) -> list[str]:
                     in_str = None
             elif c in ('"', "'"):
                 in_str = c
+            elif c == "#":
+                nl = text.find("\n", j)
+                if nl == -1:
+                    break
+                j = nl
+                continue
             elif c == "(":
                 depth += 1
             elif c == ")":
                 depth -= 1
             j += 1
-        sites.append(text[start:j])
+        sites.append((start, text[start:j]))
         i = j
     return sites
+
+
+def test_the_site_walker_ends_a_call_at_its_own_paren():
+    """A comment's apostrophe inside one call's arguments left the walker in
+    a "string" past the call's end: the body ran on into the next function,
+    and the construction there was never scanned as a site of its own — how
+    the guard below missed that _failed_candidate's exemption had gone
+    stale."""
+    src = (
+        "def propose():\n"
+        "    cand = CandidateResolution(  # the model's answer\n"
+        "        resolved_text=resolved_text,\n"
+        '        provenance="plain_llm",\n'
+        "    )\n"
+        "    return cand\n"
+        "\n"
+        "def _failed_candidate():\n"
+        "    return CandidateResolution(\n"
+        '        resolved_text="",\n'
+        "        failure_kind=failure_kind,\n"
+        "    )\n")
+    sites = _extract_call_sites(src, "CandidateResolution")
+    assert [_enclosing_def(src, start) for start, _body in sites] == [
+        "propose", "_failed_candidate"]
+    assert "failure_kind" not in sites[0][1]
 
 
 def test_each_resolution_site_stamps_a_known_provenance():
@@ -234,11 +276,13 @@ def test_each_resolution_site_stamps_a_known_provenance():
         root / "resolution_engine.py"]
     for f in files:
         text = f.read_text()
-        for site in _extract_call_sites(text, "CandidateResolution"):
-            body = site
+        for start, body in _extract_call_sites(text, "CandidateResolution"):
             # _failed_candidate builds technical-failure candidates that are
             # never accepted/recorded — they may omit provenance (legacy "").
-            is_failed = "needs_human=True" in body and "failure_kind=" in body
+            # The site is named by its function: an expression of its body
+            # (it once read needs_human=True) goes stale when the body
+            # changes, and the stale exemption then hides nothing.
+            is_failed = _enclosing_def(text, start) == "_failed_candidate"
             # f-string provenance (e.g. f"deterministic_source_{side}_only"):
             # validate the STATIC head — the interpolation must produce a
             # valid value (checked at runtime by the registration test).
