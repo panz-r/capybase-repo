@@ -181,6 +181,27 @@ def test_seed_falls_through_to_structural_signature():
     assert _unit_seed_v2(u2).spelling == "ParseKeyword"
 
 
+def test_enclosing_symbol_seed_passes_the_sibling_guards():
+    # The enclosing_symbol source must apply the same stoplist and
+    # length guards its sibling seed sources apply — the extractor's
+    # indent heuristic can hand it a bare `class C:` letter or a
+    # commented-out `def` line, and this function's docstring says
+    # keywords reject everywhere. A rejected enclosing symbol falls
+    # through to the next source, it does not seed nothing.
+    u = _Unit(id="x", replayed=_Side("  f.Transform(t);\n"))
+    u.enclosing_symbol = "for"
+    seed = _unit_seed_v2(u)
+    assert seed is not None and seed.spelling == "Transform"
+    assert seed.source != "structural_enclosing"
+    u2 = _Unit(id="y", replayed=_Side("  f.Transform(t);\n"))
+    u2.enclosing_symbol = "C"          # `class C:` single-letter shape
+    seed2 = _unit_seed_v2(u2)
+    assert seed2 is not None and seed2.source != "structural_enclosing"
+    u3 = _Unit(id="z", replayed=_Side("  f.ParseKeyword(t);\n"))
+    u3.enclosing_symbol = "Parser::ParseKeyword"
+    assert _unit_seed_v2(u3).spelling == "ParseKeyword"   # real names pass
+
+
 # --- fabric-shaped records + no-oracle ------------------------------------------------
 
 def test_journal_events_carry_fabric_records(repo):

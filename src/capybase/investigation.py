@@ -1221,11 +1221,18 @@ def _unit_seed(unit) -> SymbolSeed | None:
     enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
     path = getattr(unit, "path", "") or ""
     if enc:
-        return SymbolSeed(spelling=enc.split("::")[-1].strip(),
-                          syntactic_role=ROLE_DEFINITION,
-                          source="structural_enclosing",
-                          source_region=path,
-                          enclosing_scope=enc)
+        name = enc.split("::")[-1].strip()
+        # the same guards the sibling seed sources apply — the indent
+        # heuristic can hand over a bare `class C:` letter or a
+        # commented-out `def` line, and keywords reject everywhere; a
+        # rejected enclosing symbol falls to the sides' first
+        # classifiable line
+        if len(name) > 2 and name not in KEYWORD_STOPLIST:
+            return SymbolSeed(spelling=name,
+                              syntactic_role=ROLE_DEFINITION,
+                              source="structural_enclosing",
+                              source_region=path,
+                              enclosing_scope=enc)
 
     def _annotate(seed):
         # S31-3: the receiver's declared type, deterministic and
@@ -1281,10 +1288,15 @@ def _unit_seed_v2(unit) -> SymbolSeed | None:
     enc = (getattr(unit, "enclosing_symbol", None) or "").strip()
     path = getattr(unit, "path", "") or ""
     if enc:
-        return SymbolSeed(spelling=enc.split("::")[-1].strip(),
-                          syntactic_role=ROLE_DEFINITION,
-                          source="structural_enclosing",
-                          source_region=path, enclosing_scope=enc)
+        name = enc.split("::")[-1].strip()
+        # The same guards the sibling sources apply: the indent
+        # heuristic can hand over a bare `class C:` letter or a
+        # commented-out `def` line, and keywords reject everywhere.
+        if len(name) > 2 and name not in KEYWORD_STOPLIST:
+            return SymbolSeed(spelling=name,
+                              syntactic_role=ROLE_DEFINITION,
+                              source="structural_enclosing",
+                              source_region=path, enclosing_scope=enc)
     meta = getattr(unit, "structural_metadata", None) or {}
     sig = (meta.get("enclosing_node_signature") or "").strip()
     if sig:
