@@ -212,7 +212,7 @@ def test_rr29_70_71_76_77_78_79_80_86_87_89_source_laws():
     assert "no inline whole-file + test re-gate" in orch
     assert "deliberately staged" in orch
     # 80: the P2 outcome rides the whole-file carrier, gated
-    assert "_outcome_p2 = _UO_p2(unit=_wf_unit)" in orch
+    assert "_outcome_p2 = UnitOutcome(unit=_wf_unit)" in orch
     assert "if unit.marker_span is not None:" in orch
     # 83: the bundle prints are failure-aware
     assert "review bundle NOT written" in orch
