@@ -11234,6 +11234,15 @@ class VerificationEngine:
                                         _syntax_only_fallback(
                                             f"build machinery failure "
                                             f"({_sig})"))
+                                    # The build did not decide — the
+                                    # standalone fallback did. Re-stamp the
+                                    # deciding oracle: the pre-build stamp
+                                    # would read in the journal as a build
+                                    # verdict on a tree the build never
+                                    # judged, and would exclude this world
+                                    # from the repair-damage revert (which
+                                    # skips exactly the build stamp).
+                                    features["syntax_tool"] = "standalone_gcc"
                                     msg = (
                                         f"build: infrastructure signature "
                                         f"{_sig} — gate abstained (the check "
