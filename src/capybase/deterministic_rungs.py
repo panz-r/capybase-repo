@@ -121,8 +121,9 @@ def _try_deterministic_brace_repair(
     ``accepted`` list (the fault unit becomes a whole-file unit carrying the
     repaired buffer as its resolved_text), or ``None`` to defer to the LLM
     path. ``diag_reason`` is a short diagnostic string explaining the outcome
-    (``"repaired"``, ``"not_brace_failure"``, ``"splice_exception"``,
-    ``"no_imbalance"``, ``"balance_failed"``, ``"revalidation_failed"``)
+    (``"repaired"``, ``"not_brace_failure"``, ``"fault_idx_out_of_range"``,
+    ``"splice_exception"``, ``"no_imbalance"``, ``"balance_failed"``,
+    ``"revalidation_failed"``)
     so the caller can journal it for future diagnosis.
 
     Conservative on two axes: (1) the brace repair acts only on brace-only
@@ -497,7 +498,11 @@ def _try_deterministic_pystring_repair(
     (or EOF) and let the pipeline's validators judge the result.
 
     Same contract as ``_try_deterministic_brace_repair``: returns
-    ``(replacement_accepted, "repaired")`` or ``(None, diag_reason)``.
+    ``(replacement_accepted, "repaired")`` or ``(None, diag_reason)`` —
+    with this rung's OWN vocabulary, not the brace rung's:
+    ``"not_string_failure"``, ``"fault_idx_out_of_range"``,
+    ``"not_python"``, ``"splice_exception"``, ``"seam_shaped"``,
+    ``"no_imbalance"``, ``"balance_failed"``, ``"revalidation_failed"``.
     """
     from capybase.verification import (
         _py_string_imbalance, _try_close_unterminated_string,
