@@ -815,7 +815,8 @@ def _mean_token_entropy_from_logprobs(entries: list[Any]) -> float | None:
 def _has_complete_answer(accumulated: str) -> bool:
     """True once ``accumulated`` contains a complete, parseable answer.
 
-    Accepts either a fenced ```json block or bare JSON, as long as it parses
+    Accepts either a fenced json block (backtick or tilde fence) or bare
+    JSON, as long as it parses
     to a dict with a ``resolved_text`` key. Partial JSON (still streaming)
     fails to parse and returns False, so this is safe to call on every chunk.
     The signal means the model has emitted its final answer and any further
@@ -869,7 +870,9 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     except json.JSONDecodeError:
         pass
     # Fall back to the fenced/scan extraction (strict only, no repair).
-    from capybase.adapters.parsers import _extract_fenced, _find_balanced_objects
+    from capybase.adapters.parsers import (_extract_fenced,
+                                           _find_balanced_objects,
+                                           fence_opens)
 
     # RR25-25: an UNCLOSED trailing fence means the model is STILL
     # WRITING — the last closed fence may be a superseded draft it
@@ -878,12 +881,13 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     # truncated the real answer and returned the draft
     _open = False
     for _line in text.split("\n"):
-        if _line.strip().startswith("```"):
+        _tok = fence_opens(_line)
+        if _tok:
             # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
             # toggled once and left _open True — the stream read to
             # network timeout thinking a code block was unclosed. An
             # even fence count on the line is a closed pair.
-            if _line.strip().count("```") % 2 != 0:
+            if _line.strip().count(_tok) % 2 != 0:
                 _open = not _open
     if _open:
         return {}, []
@@ -896,11 +900,11 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
                 return data, []
         except json.JSONDecodeError:
             pass
-    elif "```" not in text:
-        # (b) NO fence marker anywhere: a bare JSON answer may be
-        # streaming — scan balanced objects. (Any fence — complete or
-        # still-open — means the answer is fence-delimited; dicts
-        # outside it are content: merged code, prose examples.)
+    elif "```" not in text and "~~~" not in text:
+        # (b) NO fence marker anywhere (either fence char): a bare JSON
+        # answer may be streaming — scan balanced objects. (Any fence —
+        # complete or still-open — means the answer is fence-delimited;
+        # dicts outside it are content: merged code, prose examples.)
         for cand in reversed(_find_balanced_objects(text)):
             try:
                 data = json.loads(cand)

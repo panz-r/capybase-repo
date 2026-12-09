@@ -647,6 +647,28 @@ def test_rr_f16_parse_micro_json_contract():
     assert P("") is None and P("no json here") is None
 
 
+def test_micro_and_fenced_readers_know_the_tilde_fence_grammar():
+    """The fence grammar — backtick AND tilde runs (CommonMark §4.5) —
+    must gate every fence reader the way the backtick spelling gates
+    them. With only the backtick spelling, a still-open ~~~ fence fell
+    through the open-fence guard and the bare balanced-object scan
+    answered with a CONTENT dict from the prose (the fence-delimited
+    law), and _extract_fenced could not read a closed tilde fence at
+    all."""
+    from capybase.adapters.parsers import _extract_fenced
+    from capybase.adapters.parsers import parse_micro_json as P
+
+    # a still-open tilde fence — the backtick open-fence law, tilde spelling:
+    # no bare-scan fallback (dicts outside a fence are content)
+    assert P('context {"choice": "prose-example"} then:\n~~~json\n{"choice":') \
+        is None
+    # a CLOSED tilde fence is the answer, like a closed backtick fence
+    assert P('prose preamble\n~~~json\n{"verdict": "keep"}\n~~~') \
+        == {"verdict": "keep"}
+    assert _extract_fenced('~~~json\n{"verdict": "keep"}\n~~~') \
+        == '{"verdict": "keep"}'
+
+
 def test_rr_f16_parse_replacements_accepts_think_wrapped_answer():
     """THE call-site discriminator: a think-wrapped VALID region
     answer parses (pre-fix the bare json.loads raised inside the try

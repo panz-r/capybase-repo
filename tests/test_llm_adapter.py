@@ -439,6 +439,29 @@ def test_rr_f14_complete_many_has_the_400_fallback(monkeypatch):
         "the retry drops the rejected response_format")
 
 
+def test_open_tilde_fence_keeps_the_stream_reading():
+    """The streaming early-stop guard must toggle on the fence grammar —
+    backtick AND tilde runs (CommonMark §4.5). With only the backtick
+    spelling, a still-open ~~~ fence left the guard's _open False and
+    the bare balanced-object scan answered the DRAFT dict from the
+    closed earlier fence while the real answer was still streaming —
+    the early termination the guard pins for backticks. A closed tilde
+    fence must parse as the answer through the fence path, not the
+    scan."""
+    from capybase.adapters.llm_openai import (
+        _has_complete_answer, _try_parse_complete)
+
+    partial = ('Here is a draft:\n~~~json\n'
+               '{"resolved_text": "draft"}\n~~~\n'
+               'Now the real answer:\n~~~json\n'
+               '{"resolved_text": "real_part')
+    assert _try_parse_complete(partial) == ({}, [])
+    assert _has_complete_answer(partial) is False
+    closed = '~~~json\n{"resolved_text": "real"}\n~~~\n'
+    got, _warnings = _try_parse_complete(closed)
+    assert got == {"resolved_text": "real"}
+
+
 def test_rr25_25_token_nlls_usage_open_fence():
     """RR25-25 (probes verbatim: a bool logprob read as -1.0 and a
     -inf logprob poisoned the mean with inf; a draft closed fence

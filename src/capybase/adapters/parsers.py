@@ -1239,8 +1239,9 @@ def parse_micro_json(raw: str) -> "dict | None":
             pass
         return None      # a fence present but not JSON — its outside
         # dicts are content; no bare-scan fallback
-    if "```" in stripped:
-        return None      # an OPEN fence — same law, no bare-scan
+    if "```" in stripped or "~~~" in stripped:
+        return None      # an OPEN fence (either fence char) — same law,
+        # no bare-scan
     for cand in reversed(_find_balanced_objects(stripped)):
         try:
             data = _json.loads(cand)
@@ -1251,8 +1252,29 @@ def parse_micro_json(raw: str) -> "dict | None":
     return None
 
 
+def fence_opens(line: str) -> "str | None":
+    """The fence token a line opens with (`` ``` `` or ``~~~``), or None.
+
+    The fence grammar — CommonMark §4.5's backtick and tilde runs — is
+    stated HERE once; the fence readers (``_extract_fenced``,
+    ``_iter_fenced_blocks``, llm_openai's streaming early-stop guard)
+    call it instead of spelling the opener test themselves. Spelled
+    separately, the tilde fence was invisible to three of the four
+    readers: a still-open ``~~~`` fence left the streaming guard's
+    open-fence toggle false and the bare balanced-object scan ran over
+    a still-writing reply.
+    """
+    stripped = line.strip()
+    if stripped.startswith("```"):
+        return "```"
+    if stripped.startswith("~~~"):
+        return "~~~"
+    return None
+
+
 def _extract_fenced(raw: str) -> str | None:
-    """Return the contents of the last ```json or ``` fenced block, or None."""
+    """Return the contents of the last ```json / ~~~json or bare fenced
+    block, or None."""
     blocks: list[str] = []
     lines = raw.split("\n")
     i = 0
@@ -1260,12 +1282,13 @@ def _extract_fenced(raw: str) -> str | None:
     while i < n:
         line = lines[i]
         stripped = line.strip()
-        if stripped.startswith("```"):
+        tok = fence_opens(stripped)
+        if tok:
             # RR39-80: a SINGLE-LINE fence pair (```json {... } ```)
             # carries its closer on the opener line — the multi-line
             # walk never found it and the extraction returned None.
-            _tail = stripped[3:]
-            _close = _tail.find("```")
+            _tail = stripped[len(tok):]
+            _close = _tail.find(tok)
             if _close != -1:
                 # drop the language tag the opener carries
                 # (```json {...} ``` -> the json word is not content)
@@ -1275,12 +1298,13 @@ def _extract_fenced(raw: str) -> str | None:
                 blocks.append(_body)
                 i += 1
                 continue
-            # opening fence (```json or ```)
+            # opening fence (```json / ~~~json or bare)
             buf: list[str] = []
             j = i + 1
             closed = False
             while j < n:
-                if lines[j].strip().startswith("```"):
+                # only the SAME-char fence closes (CommonMark §4.5)
+                if lines[j].strip().startswith(tok):
                     closed = True
                     break
                 buf.append(lines[j])
@@ -1311,12 +1335,10 @@ def _iter_fenced_blocks(raw: str):
     n = len(lines)
     while i < n:
         stripped = lines[i].strip()
-        # Detect an opening fence: a run of backticks or tildes (≥3 chars).
-        fence_char = None
-        if stripped.startswith("```"):
-            fence_char = "`"
-        elif stripped.startswith("~~~"):
-            fence_char = "~"
+        # Detect an opening fence: a run of backticks or tildes (≥3 chars)
+        # — the grammar lives in fence_opens.
+        tok = fence_opens(stripped)
+        fence_char = tok[0] if tok else None
         if fence_char is not None:
             # The opening fence's run length. Per CommonMark, a fence opened with
             # N chars is closed ONLY by a line whose run is N or longer AND uses
