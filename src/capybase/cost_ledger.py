@@ -247,18 +247,27 @@ class BudgetedClient:
             # exception itself propagates untouched; only the
             # accounting is made whole. A resp-less exit charges
             # the wrapper's own clock — no usage block arrived, so
-            # tokens stay the honest 0.
-            if resp is not None:
-                latency = getattr(resp, "latency_ms", None)
-                wall = latency if isinstance(latency, int) \
-                    and latency >= 0 else int(
-                        (time.monotonic() - started) * 1000)
-                self._charge([resp], wall, 1)
-            else:
-                self._ledger.charge(CostRecord(
-                    mechanism="model", wall_ms=int(
-                        (time.monotonic() - started) * 1000),
-                    model_calls=1))
+            # tokens stay the honest 0. The charge itself is
+            # guarded: the ledger's journal append is an unguarded
+            # write, and an OSError raised HERE would REPLACE the
+            # model call's own exception (the engine's failure-kind
+            # routing would read a ledger fault as the request's
+            # categorized failure) — a lost charge must not wear
+            # the call's clothes.
+            try:
+                if resp is not None:
+                    latency = getattr(resp, "latency_ms", None)
+                    wall = latency if isinstance(latency, int) \
+                        and latency >= 0 else int(
+                            (time.monotonic() - started) * 1000)
+                    self._charge([resp], wall, 1)
+                else:
+                    self._ledger.charge(CostRecord(
+                        mechanism="model", wall_ms=int(
+                            (time.monotonic() - started) * 1000),
+                        model_calls=1))
+            except Exception:  # noqa: BLE001 — accounting never
+                pass           # outranks the call's own verdict
 
     def complete_many(self, messages, *, model, temperature,
                       max_tokens, json_mode, n):
@@ -283,22 +292,28 @@ class BudgetedClient:
             # response is its own call).
             # RR23-09: same law as complete — a FAILED request
             # charges its wall and its ONE attempt (it is still one
-            # request), the exception propagating untouched.
-            if resps is not None:
-                _seen: set[int] = set()
-                _calls = 0
-                for r in resps:
-                    raw = getattr(r, "raw", None)
-                    if raw is not None:
-                        if id(raw) in _seen:
-                            continue
-                        _seen.add(id(raw))
-                    _calls += 1
-                self._charge(resps, wall, _calls)
-            else:
-                self._ledger.charge(CostRecord(
-                    mechanism="model", wall_ms=wall,
-                    model_calls=1))
+            # request), the exception propagating untouched — so the
+            # charge body is guarded here too (complete's twin: a
+            # ledger fault must not replace the request's own
+            # categorized failure).
+            try:
+                if resps is not None:
+                    _seen: set[int] = set()
+                    _calls = 0
+                    for r in resps:
+                        raw = getattr(r, "raw", None)
+                        if raw is not None:
+                            if id(raw) in _seen:
+                                continue
+                            _seen.add(id(raw))
+                        _calls += 1
+                    self._charge(resps, wall, _calls)
+                else:
+                    self._ledger.charge(CostRecord(
+                        mechanism="model", wall_ms=wall,
+                        model_calls=1))
+            except Exception:  # noqa: BLE001 — accounting never
+                pass           # outranks the call's own verdict
 
     def __getattr__(self, name):
         # a thin pass-through: the wrapper is the client's
