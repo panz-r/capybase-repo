@@ -3509,13 +3509,20 @@ def _linker_definition_evidence(sym: str, side_texts) -> bool:
     return False
 
 
-def _brace_depths(lines: list[str]) -> list[int]:
+def _brace_depths(
+        lines: list[str], language: str | None = "cpp") -> list[int]:
     """Depth AFTER each line (string/comment masked); 0 = outside any
-    block — the file's top level."""
+    block — the file's top level. The module's ONE depth producer:
+    callers deriving a before-line view shift it one
+    (``[0] + depths[:-1]``, the hoist rung's spelling). ``language``
+    selects the mask — the default "cpp" is the historical hard-coded
+    mask; the brace balancer's sanity check passes its caller's so the
+    walk no longer keeps a private masked running depth whose mask
+    could drift from this authority's."""
     depths: list[int] = []
     d = 0
     masked = _mask_strings_and_comments(
-        "\n".join(lines), "cpp") if lines else ""
+        "\n".join(lines), language) if lines else ""
     for ln in masked.split("\n"):
         d += ln.count("{") - ln.count("}")
         depths.append(d)
@@ -4352,14 +4359,14 @@ def _try_balance_braces_iterated(
             # INTEGER (TypeError: 'int' object is not iterable) on the
             # FIRST keyword line any repaired candidate carried, and its
             # current.index(line) was a first-occurrence BYTE index even
-            # absent the crash. A linear running depth over the MASKED
-            # lines (braces inside strings/comments never counted) —
-            # the depth BEFORE each line, as the check always meant.
-            _masked = _mask_strings_and_comments(current, language)
-            _mlines = _masked.split("\n")
-            running_depth = 0
-            for i, (line, mline) in enumerate(
-                    zip(current.split("\n"), _mlines)):
+            # absent the crash. The before-line depths derive from the
+            # module's ONE depth producer (the hoist rung's own
+            # spelling), through this rung's language — the private
+            # masked running walk is gone (its mask could drift from
+            # the authority's hard-coded one).
+            _depths = [0] + _brace_depths(
+                current.split("\n"), language)[:-1]
+            for i, line in enumerate(current.split("\n")):
                 stripped = line.strip()
                 # A line starting with 'if' or 'for' at depth 0 (no
                 # enclosing brace) is a syntax error in C (statements
@@ -4367,9 +4374,8 @@ def _try_balance_braces_iterated(
                 if (stripped.startswith(("if ", "if(", "for ", "for(",
                                           "while ", "while(", "return"))
                         and i > 0):
-                    if running_depth == 0:
+                    if _depths[i] == 0:
                         return None  # bad insertion — revert
-                running_depth += mline.count("{") - mline.count("}")
         return current
     return None
 
