@@ -664,8 +664,9 @@ def derive_missing_obligations(
                 # Import-list refinement: two ``path::{a, b}`` lines with the
                 # same path prefix but different brace items are ADDITIVE (one
                 # adds items to the list), NOT exclusive — even though they
-                # share the anchor. Only treat as exclusive when neither is a
-                # superset of the other (a genuine replacement). This catches
+                # share the anchor. Shared items or a superset relation both
+                # read additive (two lists growing one base list); only
+                # DISJOINT item sets are a genuine replacement. This catches
                 # ``util::{MapErrLayer, Oneshot}`` vs ``util::{BoxCloneService,
                 # MapErrLayer, Oneshot}`` — the second ADDS BoxCloneService.
                 if exclusive and _is_import_list_line(changed):
@@ -673,10 +674,12 @@ def derive_missing_obligations(
                         if _norm(res_line) != norm and _is_import_list_line(res_line):
                             added_items = _import_list_items(changed)
                             cand_items = _import_list_items(res_line)
-                            if added_items and cand_items:
-                                if added_items >= cand_items or cand_items >= added_items:
-                                    exclusive = False  # one is a superset → additive
-                                    break
+                            if added_items and cand_items and (
+                                    added_items & cand_items
+                                    or added_items >= cand_items
+                                    or cand_items >= added_items):
+                                exclusive = False  # shared/superset — additive
+                                break
                 # Derive-attribute refinement: two ``#[derive(...)]`` lines are
                 # usually ADDITIVE (one adds traits to the set), not exclusive.
                 # ``#[derive(Debug, Clone)]`` vs ``#[derive(Debug, Serialize)]``
