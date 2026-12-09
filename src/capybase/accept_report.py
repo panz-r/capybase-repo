@@ -257,6 +257,12 @@ def _validation_lines(validation: Any) -> list[str]:
         # UNKNOWN is not pass (P3-slice): the compile oracle never produced
         # a verdict — reduced-trust acceptance.
         lines.append("- ! syntax NOT CHECKED (unknown — reduced trust)")
+    else:
+        # a fast-verify accept's features carry no syntax record at all —
+        # the same "absence is NOT cleanliness" law as the marker arm
+        # above (acceptance reads missing syntax evidence as reduced
+        # trust); silence here blessed the accept with no evidence line.
+        lines.append("- ! syntax NOT RUN (reduced trust)")
     # Hard-failure count, when non-zero, is worth surfacing (a passed validation
     # has none; a non-zero count means warnings survived).
     hard = getattr(validation, "hard_failures", None) or []

@@ -256,3 +256,32 @@ def test_rr24_73_arrow_bearing_and_cross_side_drops_report_honestly():
                         "def f():\n    val = 1\ndef g():\n    val = 0\n"))
     assert "val = 1" in lines2[0]          # CURRENT's change preserved
     assert lines2[1] == "- preserved REPLAYED: (none — flagged)"
+
+
+def test_report_marks_syntax_never_run_when_features_carry_no_syntax():
+    """A fast-verify accept's features carry no syntax record at all —
+    the three-way syntax arm rendered NOTHING for it, while the marker
+    oracle's arm renders a NOT RUN line for the same absence. Acceptance
+    itself reads missing syntax evidence as reduced trust; the report
+    now says so instead of staying silent."""
+    unit = _unit()
+    cand = _cand("a = 1\nb = 2\nc = 3")
+    validation = VerificationResult(
+        candidate_id="u:c", unit_id="u", passed=True,
+        features={"markers_remaining": 0},
+    )
+    report = build_accept_report([_outcome(unit, cand, validation=validation)],
+                                 tests_passed=True, test_verdict="ok")
+    assert "syntax NOT RUN" in report
+    assert "syntax passed" not in report
+    assert "syntax NOT CHECKED" not in report
+    # the explicit unknown outcome keeps its own, different line
+    validation_unknown = VerificationResult(
+        candidate_id="u:c", unit_id="u", passed=True,
+        features={"syntax_outcome": "unknown"},
+    )
+    report2 = build_accept_report(
+        [_outcome(unit, cand, validation=validation_unknown)],
+        tests_passed=True, test_verdict="ok")
+    assert "syntax NOT CHECKED" in report2
+    assert "syntax NOT RUN" not in report2
