@@ -370,7 +370,11 @@ def test_rr39_30_same_temperature_across_the_knob():
 
 
 # ---------------------------------------------------------------------------
-# RR39-31 — the repair round carries the #f expansion tag (flag-gated)
+# RR39-31 — the repair round and the #f expansion tag. The tag was first
+# ADDED to the repair branch (a repair over factored sides shipped echoed
+# reference lines verbatim); the sides being factored was the defect, and
+# the repair prompt now shows them in full under no tag. The pins live in
+# tests/test_repair_prompt_protocol.py; this one keeps the seat's wiring.
 # ---------------------------------------------------------------------------
 
 def _factored_unit():
@@ -391,11 +395,12 @@ def _factored_unit():
             }})
 
 
-def test_rr39_31_repair_round_carries_the_factored_tag():
-    """A repair round over a factored unit must tag the prompt version
-    with #f (the retry branch's own form) — _candidate_from_response
-    expands @An references ONLY under "#f", so the untagged repair
-    shipped echoed reference lines verbatim into the file."""
+def test_rr39_31_repair_round_carries_no_factored_tag():
+    """A repair round over a factored unit shows the sides in full and
+    carries no #f tag: the prompt asks for the complete corrected text,
+    and _candidate_from_response expands @An references ONLY under "#f" —
+    under that tag it refused the reference-free repair as a protocol
+    violation."""
     from capybase.conflict_model import (
         CandidateResolution, VerificationFailure)
     engine = ResolutionEngine(ModelConfig())
@@ -411,9 +416,8 @@ def test_rr39_31_repair_round_carries_the_factored_tag():
     _prompt, pv, _trims = engine.build_attempt_prompt(
         unit, ResolveContextBuilder().build(unit),
         failures=failures, prev_candidate=prev)
-    assert "#f" in pv, (
-        "the repair round carries the factored tag (pre-fix: the "
-        "answer's @An echoes expanded nowhere)")
+    assert "#f" not in pv, (
+        "the repair round's answer carries no reference to expand")
     assert "repair" in pv
 
 

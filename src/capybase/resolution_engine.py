@@ -467,13 +467,21 @@ def _restore_masked_side_lines(
 
 
 def _prompt_sides(unit: ConflictUnit, *,
-                  code_valid: bool = False) -> tuple[str, str, str]:
+                  code_valid: bool = False,
+                  expand: bool = False) -> tuple[str, str, str]:
     """Return the conflict sides to show in the prompt.
 
     ``code_valid`` (RR38-35): the sides as CODE — the refined (or raw)
     sides with neither the separator projection nor the deferred-comment
     mask, for consumers whose output is spliced into the file (the
     common-span factoring's spans).
+
+    ``expand``: the sides IN FULL — the common-span factoring is not
+    applied — while the separator projection and the deferred-comment
+    mask stand exactly as the resolve prompt shows them. For a prompt
+    that asks for the complete corrected text: that answer carries no
+    @An reference to expand, and a side written as reference lines mixes
+    two answer protocols into one prompt.
 
     Prefers the diff3-minimized sides (``unit.refined_sides``) so the model
     sees the smallest possible conflict window — adjacent non-conflicting lines
@@ -502,7 +510,7 @@ def _prompt_sides(unit: ConflictUnit, *,
     # segments + @An shared-span references; capybase re-expands them
     # verbatim after the parse. The latch forces the full-sides prompt.
     factored = unit.structural_metadata.get("_common_span_factoring")
-    if not code_valid and factored is not None and \
+    if not code_valid and not expand and factored is not None and \
             not unit.structural_metadata.get(
                 "_common_span_protocol_failed"):
         return (factored["rendered_cur"], factored["rendered_base"],
@@ -4060,7 +4068,14 @@ def build_repair_prompt(
         _file_era_t = ""
     _seam_note = _seam_aware_note(
         unit, failures, getattr(candidate, "resolved_text", None))
-    cur_lines, _base_lines, rep_lines = _prompt_sides(unit)
+    # The sides IN FULL: this prompt asks for the complete corrected text
+    # (the attempt tag carries no "#f"), and the previous attempt below is
+    # the stored, post-expansion text. Rendered as @An reference lines, the
+    # sides mixed two answer protocols into one prompt — the natural
+    # repair, the corrected full text, was refused as a protocol
+    # violation. The projection and the comment mask stand as in the
+    # resolve prompt.
+    cur_lines, _base_lines, rep_lines = _prompt_sides(unit, expand=True)
     side_intent = _side_intent_block(unit)
     # Structural context: the block (file structure, unit inventory, change
     # summary) is always shown. The "Required: preserve" DIRECTIVE inside it is
@@ -5480,15 +5495,16 @@ class ResolutionEngine:
                     return prompt, "shattered_repair.v1#size" + (
                         prof_tag or ""), prompt_trims
                 prof_tag = active_profile().tag()
-                # RR39-31: the repair branch carries the #f tag (the
-                # retry branch's own form) — _candidate_from_response
-                # expands @An references ONLY under "#f", so a repair
-                # round over factored sides shipped echoed reference
-                # lines ("@A1 (6 shared lines elided)") verbatim into
-                # the file.
-                pv = PROMPT_REPAIR + (
-                    "#f" if _factoring_active(unit) else "") + (
-                    prof_tag or "")
+                # The repair branch carries NO #f tag: its prompt shows
+                # the sides in full (_prompt_sides(expand=True)) and asks
+                # for the complete corrected text, so the answer carries
+                # no @An reference to expand. Under the tag,
+                # _candidate_from_response required every reference and
+                # refused the reference-free repair as a protocol
+                # violation; without it, a repair rendered over FACTORED
+                # sides shipped echoed reference lines verbatim — the
+                # prompt and the tag now say the same thing.
+                pv = PROMPT_REPAIR + (prof_tag or "")
                 return prompt, pv, prompt_trims
             if failures:
                 pv = PROMPT_RETRY
