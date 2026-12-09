@@ -50,6 +50,30 @@ _LOSSY_BAR = 0.5
 _ADD_ADD_TAKE_CONFIDENCE_BAR = 0.60
 
 
+def _take_probability(probabilities, option: str) -> float:
+    """The chosen option's share of the total reported decision mass —
+    the confidence bar's one input, ONE spelling for both consult
+    seats (the intent-contradiction rewrite and the add/add wholesale
+    take; the law evolved through three findings, each applied at both
+    seats by hand until this helper existed).
+
+    finite_float walls every entry (nan/junk -> 0.0 — the map is the
+    decision model's record, not first-party, and a raw nan would read
+    NaN < bar as False and sail through as confident), and the bar
+    reads the NORMALIZED share, never the chosen option's raw value:
+    per-entry range is enforced upstream but not the SUM, so a server
+    returning {cur: 0.62, rep: 0.62} (sum 1.2, a near-tie) must
+    decline, not pass. A zero/garbage total reads 0.0 — the coin-flip
+    decline. The caller owns the None law: NO probabilities at all
+    keeps the choice-governs path (no confidence signal to check).
+    """
+    from capybase.numeric import finite_float
+    raw = finite_float(probabilities.get(option), default=0.0)
+    total = sum(
+        finite_float(v, default=0.0) for v in probabilities.values())
+    return (raw / total) if total > 0.0 else 0.0
+
+
 def scaffold_floor_bars(accepted) -> tuple[float | None, bool]:
     """(floor_bar, context_merge) — the floor's bar taxonomy.
 
@@ -526,12 +550,7 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
         # model's record, not first-party).
         _probs = payload.get("probabilities") or None
         if _probs is not None:
-            from capybase.numeric import finite_float
-            _raw = finite_float(_probs.get(rewrite), default=0.0)
-            _total = sum(
-                finite_float(v, default=0.0)
-                for v in _probs.values())
-            _p = (_raw / _total) if _total > 0.0 else 0.0
+            _p = _take_probability(_probs, rewrite)
             if _p < _ADD_ADD_TAKE_CONFIDENCE_BAR:
                 payload["action"] = "kept_deterministic_low_confidence"
                 payload["take_probability"] = round(_p, 4)
@@ -735,29 +754,12 @@ def add_add_consult(orch, path, accepted, buffer):
                 # path ran — PASS. Below the bar the take declines to
                 # the default path exactly like an abstention.
                 # probabilities=None keeps the choice-governs law (the
-                # client sent no confidence signal to check).
+                # client sent no confidence signal to check); the share
+                # itself is the shared _take_probability (walled and
+                # normalized — see its docstring for both laws).
                 _probs = payload.get("probabilities") or None
                 if _probs is not None:
-                    # RF-723's law (the RR36 census caught this seat at
-                    # the gate): _probs is the DECISION MODEL's record,
-                    # not first-party — a "nan" probability would read
-                    # NaN < bar as False and sail through as confident
-                    # (the _safe_conf disease). finite_float walls it:
-                    # nan/junk -> 0.0 -> the coin-flip decline.
-                    # RR47-20: the committed law is "0.60 OF THE
-                    # DECISION MASS" — the bar read the CHOSEN
-                    # option's RAW value, and _parse_answer enforces
-                    # per-entry range but not the SUM, so a server
-                    # returning {cur: 0.62, rep: 0.62} (sum 1.2, a
-                    # near-tie) passed as confident. Normalize-then-
-                    # compare: the chosen share of the total reported
-                    # mass rides the bar.
-                    from capybase.numeric import finite_float
-                    _raw = finite_float(_probs.get(opt), default=0.0)
-                    _total = sum(
-                        finite_float(v, default=0.0)
-                        for v in _probs.values())
-                    _p = (_raw / _total) if _total > 0.0 else 0.0
+                    _p = _take_probability(_probs, opt)
                     if _p < _ADD_ADD_TAKE_CONFIDENCE_BAR:
                         payload["action"] = "kept_structural_low_confidence"
                         payload["take_probability"] = round(_p, 4)
