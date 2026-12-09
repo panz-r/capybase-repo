@@ -116,6 +116,7 @@ from capybase.verification import (  # noqa: E402
     _ccache_env,
     _run_shell_tree,
 )
+from capybase.whole_file_sides import FRAGMENT_GUARD_FLOOR  # noqa: E402
 from capybase.worktree_content import worktree_content_sha  # noqa: E402
 
 TESTDATA = Path(__file__).resolve().parent.parent / "extracted-testdata" / "realworld"
@@ -5310,7 +5311,7 @@ def _is_working(r: "CaseResult") -> bool:
         # it). Bars history: 0.90 (side-take calibration), 0.70 (the
         # whole-file compromise), both superseded.
         and (getattr(r, "scaffold_share", None) is None
-             or r.scaffold_share >= 0.70)
+             or r.scaffold_share >= FRAGMENT_GUARD_FLOOR)
     )
 
 

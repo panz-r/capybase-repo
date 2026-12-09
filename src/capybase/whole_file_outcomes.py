@@ -14,7 +14,7 @@ import re
 import tempfile
 
 from capybase.unit_outcomes import UnitOutcome
-from capybase.whole_file_sides import _fragment_share
+from capybase.whole_file_sides import FRAGMENT_GUARD_FLOOR, _fragment_share
 
 class _BetterBufferTracker:
     """FU-RR45R-c (keep-the-better-buffer): the whole-file repair loop's
@@ -140,7 +140,7 @@ def _empty_repair_side_fallback(
                 if _tx.strip() and (
                         _share := _fragment_share(
                             u.original_worktree_text, _tx)
-                ) is not None and _share < 0.70:
+                ) is not None and _share < FRAGMENT_GUARD_FLOOR:
                     return None
 
     votes = {"current": 0, "replayed": 0}

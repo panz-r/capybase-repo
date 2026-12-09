@@ -14,12 +14,21 @@ from capybase.era_votes import _era_vote_conflicts
 from capybase.marker_sides import _resolved_buffer
 from capybase.verification import _braces_balanced
 
+#: The fragment guard's floor: the share of the file's undisputed
+#: scaffold a whole-file-shaped side text must carry. ONE constant for
+#: every admission seat that compares a scaffold share against the bar
+#: (the seats move together — S30-244b lowered all of them at once).
+#: NOT composition_guard's scaffold_floor_bars, which is a different
+#: floor (the scaffold-presence acceptance rung).
+FRAGMENT_GUARD_FLOOR = 0.70
+
+
 def _fragment_share(original_text, side_text):
     """M12-5c: the span-None fragment check — the share of the file's
     undisputed scaffold a whole-file-shaped side text must carry
-    (>= 0.70 to seat — S30-244b lowered it at every seat; None =
-    unjudgeable, allowed). One implementation
-    behind every admission seat."""
+    (>= FRAGMENT_GUARD_FLOOR to seat — S30-244b lowered it at every
+    seat; None = unjudgeable, allowed). One implementation behind
+    every admission seat."""
     try:
         from capybase.merge_intent import scaffold_presence
         return scaffold_presence(original_text or "", side_text or "")
@@ -99,7 +108,7 @@ def _whole_file_side_candidates(
             if unit.marker_span is None and text.strip():
                 _share = _fragment_share(
                     unit.original_worktree_text, text)
-                if _share is not None and _share < 0.70:
+                if _share is not None and _share < FRAGMENT_GUARD_FLOOR:
                     if on_decline is not None:
                         try:
                             on_decline(side, unit, _share)
