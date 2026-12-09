@@ -916,6 +916,30 @@ def test_an_lld_undefined_symbol_line_names_the_merge_when_a_side_defines_it(tmp
         for f in res.hard_failures), [f.message for f in res.hard_failures]
 
 
+def test_a_signature_bearing_symbol_is_blamed_when_a_side_defines_it(tmp_path):
+    """A linker prints an overloaded name WITH its parameter list —
+    ``undefined symbol: bar(int)``. The demangled NAME is the chain; the
+    signature is not part of it. Read with the list, the evidence law
+    found no definition for a function a pristine side defines, and a
+    merge that dropped it was excused as infrastructure (the arm's own
+    regex, before the shared reader, stopped at the parenthesis)."""
+    span = _span_of_markers(_C_FILE_CONFLICT)
+    cfg = ValidationConfig()
+    cfg.cc_build_command = (
+        'echo "ld.lld: error: undefined symbol: bar(int)" >&2; false'
+    )
+    eng = VerificationEngine.default(cfg)
+    res = eng.verify_file(
+        "src/delete.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_CORRECT)],
+        repo_root=str(tmp_path),
+        pristine_side_texts=["int bar(int x) {\n    return x;\n}\n"],
+    )
+    assert not res.passed
+    assert any(
+        "merge-attributable" in f.message and "bar" in f.message
+        for f in res.hard_failures), [f.message for f in res.hard_failures]
+
+
 def test_ccs_undeclared_is_deferred_regardless_of_utf8_locale(monkeypatch):
     """Both ASCII and UTF-8 curly-quote undeclared diagnostics defer, and
     _ccs_syntax_compile pins LC_ALL=C so GCC output does not vary by host

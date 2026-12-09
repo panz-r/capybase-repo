@@ -3488,11 +3488,20 @@ def _linker_definition_evidence(sym: str, side_texts) -> bool:
     NAMESPACE and evidence failed for every three-segment shape).
     The chain regex matches the def line's HEAD (before the body
     brace) — an out-of-line void ns::Foo::bar() { matches; a def
-    line merely CONTAINING the call does not."""
+    line merely CONTAINING the call does not.
+
+    The symbol arrives as the linker prints it, and an overloaded name
+    is printed WITH its parameter list (``bar(int)``,
+    ``ns::bar(int)``, ``Foo::operator()(int)``). The demangled NAME is
+    the chain; the signature is not part of it, so each member is read
+    up to its first parenthesis — with the list kept, no definition
+    matched an overloaded name a pristine side defined, and the merge
+    that dropped it was excused as infrastructure."""
     from capybase.structural_resolver import (
         _extract_definition_names as _eln)
-    parts = sym.split("::")
-    cands = {sym}
+    parts = [member.split("(", 1)[0] for member in sym.split("::")]
+    parts = [member for member in parts if member] or [sym]
+    cands = {"::".join(parts)}
     for lo in range(len(parts)):
         for hi in range(lo + 1, len(parts) + 1):
             cands.add("::".join(parts[lo:hi]))
