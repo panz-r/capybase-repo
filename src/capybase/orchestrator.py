@@ -24536,7 +24536,9 @@ attach_brief_advisory(prompt, _brief, _window)
             # empty store is a session's first retrievals, and one advisory
             # per unit would fill the review bundle's advisory list (its
             # first twenty) with a single sentence.
-            _retr = self.context_builder.retriever
+            # read defensively: a context builder without a retriever (a
+            # stand-in, a configuration without memory) has no status
+            _retr = getattr(self.context_builder, "retriever", None)
             _status = getattr(
                 getattr(_retr, "embedding", _retr),
                 "last_retrieval_status", "")
