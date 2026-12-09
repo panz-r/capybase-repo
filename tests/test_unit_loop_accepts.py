@@ -556,3 +556,70 @@ def test_file_wall_deadline_escalation_routes_through_the_stop_path():
     assert stops, "no stop_decision row: the stop path was bypassed"
     assert stops[0]["budget_exhausted"] is True
     assert stops[0]["eligible"] == ("llm",)
+
+
+# ------------------------------------- the routing shadow's evidence inputs
+
+_EVIDENCE = {"semantic_counterexamples": ["the take dropped the retry guard"]}
+
+
+def test_unit_loop_routing_shadow_carries_the_evidence():
+    """The unit loop's v0 shadow row is computed from the same
+    evidence inputs the row's own state key digests. With a semantic
+    counterexample discovered on the unit, v0's choice from the state
+    is the semantic repair -- not the fallback tier the evidence-blind
+    features produce."""
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    calls = {"verify": 0}
+
+    def _verify(u, c, *a, **k):
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    orch = _loop_orch(journal, verify=_verify, propose=_propose)
+    Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(metadata=_EVIDENCE),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=1)
+    shadows = [p for e, p in journal.events if e == "routing_shadow"]
+    assert shadows, "no routing_shadow row journaled"
+    assert shadows[0]["v0_choice"] == "semantic_repair", shadows[0]
+    assert "counterexample" in shadows[0]["v0_reason"]
+
+
+def test_cascade_seam_routing_shadow_carries_the_evidence():
+    """The cascade seam's v0 shadow row: same contract, same
+    evidence."""
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    orch = object.__new__(Orchestrator)
+    orch.journal = journal
+    orch.step = 1
+    orch._v1_snapshot = None
+    orch.cost_ledger = NS(totals=lambda: {"model_calls": 0})
+    orch._validation_calls = 0
+    orch._step_residual_count = lambda: 0
+    orch._unit_obligation_count = lambda u: 0
+    out = Orchestrator._cascade_mechanism(
+        orch, "structural_resolve", lambda u: None,
+        _rust_marker_unit(metadata=_EVIDENCE))
+    assert out is None                    # the mechanism declined; shadow ran
+    shadows = [p for e, p in journal.events if e == "routing_shadow"]
+    assert shadows, "no routing_shadow row journaled"
+    assert shadows[0]["v0_choice"] == "semantic_repair", shadows[0]
+    assert "counterexample" in shadows[0]["v0_reason"]

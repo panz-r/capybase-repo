@@ -22949,8 +22949,13 @@ attach_brief_advisory(prompt, _brief, _window)
             from capybase.policy_v0 import (
                 policy_v0_choose, routing_features,
                 shadow_payload as _sp)
+            # 2026-12-01: the discovery evidence enters the shadow's
+            # features — the row's own state key digests it, and the
+            # authoritative dispatch reads it; an evidence-blind
+            # shadow held, for one state, a choice computed from
+            # fewer inputs than the state carries.
             v0_choice, v0_reason = policy_v0_choose(
-                routing_features(unit))
+                routing_features(unit, **self._routing_evidence(unit)))
             self.journal.emit(
                 "routing_shadow",
                 _sp(legacy_choice=name, v0_choice=v0_choice,
@@ -24323,8 +24328,12 @@ attach_brief_advisory(prompt, _brief, _window)
             from capybase.policy_v0 import (
                 policy_v0_choose, routing_features,
                 shadow_payload as _sp)
+            # 2026-12-01: the discovery evidence enters the shadow's
+            # features — the row's own state key digests it (the
+            # baseline below fingerprints the same state), so the
+            # shadow and the dispatch compute from the same inputs.
             _v0c, _v0r = policy_v0_choose(
-                routing_features(unit))
+                routing_features(unit, **self._routing_evidence(unit)))
             self.journal.emit(
                 "routing_shadow",
                 _sp(legacy_choice="llm", v0_choice=_v0c,
