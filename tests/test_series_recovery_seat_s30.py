@@ -391,10 +391,12 @@ def test_the_counterfactual_seat_runs_the_probe(tmp_path):
     assert cf[0]["charged"] > 0.0
     assert cf[0]["upgraded_level"] == "NO_KNOWN"
     assert cf[0]["alternative"] == "alt"
-    # the speculation events rode the session journal (the bridge)
+    # the speculation events rode the session journal (the bridge):
+    # the journal's start event at open, then the branch's own two
     kinds = [e.event_type for e in orch.journal.read_events()
              if e.event_type.startswith("speculation_")]
-    assert kinds == ["speculation_branch_attempted",
+    assert kinds == ["speculation_started",
+                     "speculation_branch_attempted",
                      "speculation_discarded"]
 
 
