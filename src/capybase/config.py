@@ -1157,6 +1157,21 @@ class MemoryConfig(BaseModel):
     # misleading example is higher when the model is already fixing a specific
     # error). Applied in addition to the per-retriever min_similarity.
     repair_retrieval_min_similarity: float = 0.55
+
+    @field_validator("repair_retrieval_min_similarity")
+    @classmethod
+    def _repair_retrieval_floor_finite_unit(cls, v: float) -> float:
+        # The embedding floor's wall, mirrored: pydantic admits `nan`/`inf`
+        # in a bare float and TOML 1.0 has both literals, but the floor
+        # rides a bare `score < min_score` gate — `nan` admits every
+        # candidate (the vacuous gate) and `inf` drops every one, both
+        # while appearing configured.
+        import math as _math
+        if not _math.isfinite(v) or v < 0.0 or v > 1.0:
+            raise ValueError(
+                f"repair_retrieval_min_similarity must be a finite value "
+                f"in [0, 1] (got {v!r})")
+        return v
     # Session-level drift detection (behavioral-regression redesign). Advisory
     # only — never blocks a merge. The first-gen detector embedded a prose
     # anchor and cosine-compared it to merged code; cross-modal comparison
