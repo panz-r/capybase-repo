@@ -66,15 +66,21 @@ def test_rr56_01_reuse_arms_run_the_acceptance_protocol():
     exact_reuse's own protocol now: strictness declines -> None + a
     skip record; accepts record on the RETURNED outcome."""
     import hashlib
-    from capybase.edit_patterns import _tokenize_for_pattern
+    from capybase.edit_patterns import (
+        _extract_edit_pattern,
+        _instantiate_pattern,
+    )
     from capybase.memory.shape import shape_for_unit
 
     u = _unit()
     content = ((u.base.text or "") + "\x00" + (u.current.text or "")
                + "\x00" + (u.replayed.text or ""))
     skey = f"{hashlib.sha1(content.encode()).hexdigest()[:16]}:{u.path}"
-    anchor = "\x00".join(_tokenize_for_pattern("x = 1;"))
-    pat = [("var", "num", anchor, "replace")]
+    # the cache's real shape: the extractor's own pattern for a
+    # sibling's edit — a literal substitution (the kind the arm fires
+    # for), whose category anchor the instantiate step matches on
+    pat = _extract_edit_pattern("x = 1;", "x = 1{};")
+    assert _instantiate_pattern("x = 1;", pat) == "x = 1{};"
 
     # strictness declines both arms
     for strict in ("dropped obligation",):
