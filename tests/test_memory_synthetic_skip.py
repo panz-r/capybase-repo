@@ -127,3 +127,53 @@ def test_all_synthetic_family_skips_ordinary_records():
     Orchestrator._record_outcomes_to_memory(fake, res)
     assert fake.memory_store.records == []
     assert len(fake.observations) == 3  # observations still unconditional
+
+
+_SIDE_CUR = (
+    "alpha();\nkeep_one();\ncur_two();\ncur_three();\ncur_four();\n"
+    "cur_five();\n")
+_SIDE_REP = (
+    "alpha();\nkeep_one();\nrep_two();\nrep_three();\nrep_four();\n"
+    "rep_five();\n")
+
+
+def test_side_flip_landing_writes_no_experience_record():
+    """The both-rewrite adjudication's flip lands a whole-file take on a
+    unit copied from the MARKER unit. The landed tuple flows through the
+    landing into the memory writer: the store must not gain a positive
+    merge example whose sides describe a region and whose resolution is
+    the entire side — a later same-shape region conflict on that path
+    would be offered the whole file verbatim."""
+    from types import SimpleNamespace as _NS
+
+    fake = _FakeOrch()
+    fake.git = _NS(repo=Path("."), read_stage_blob=lambda p, s: {
+        2: _SIDE_CUR.encode(), 3: _SIDE_REP.encode()}[s])
+    fake.verification = _NS(verify_file=lambda *a, **k: _NS(
+        passed=True, hard_failures=[], resolved_text=None))
+    fake._adjudicate_whole_side_pick = lambda *a, **k: {
+        "choice": "replayed", "confidence": 0.95,
+        "reason": "both sides rewrote the file; neither supersedes"}
+    marker = ConflictUnit(
+        session_id="s", step_index=1, path="src/both.py",
+        language="python", unit_id="src/both.py:u1",
+        conflict_type="UU", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="alpha();\n"),
+        current=ConflictSide(
+            label="CURRENT_UPSTREAM_SIDE", text=_SIDE_CUR),
+        replayed=ConflictSide(
+            label="REPLAYED_COMMIT_SIDE", text=_SIDE_REP),
+        original_worktree_text="", marker_span=(9, 60),
+    )
+    take_cand = CandidateResolution(
+        candidate_id="src/both.py:u1:llm", unit_id=marker.unit_id,
+        model_name="m", resolved_text=_SIDE_CUR, prompt_version="t")
+    out = Orchestrator._both_rewrite_take_gate(
+        fake, "src/both.py", "python", _SIDE_CUR, [(marker, take_cand)])
+    assert out is not None and out[0] == "flip", out
+    ((wf_unit, wf_cand),) = out[1]
+    res = _result([(wf_unit, wf_cand)])
+    Orchestrator._record_outcomes_to_memory(fake, res)
+    assert fake.memory_store.records == []
+    skips = [p for n, p in fake.journal.events if n == "memory_skip"]
+    assert skips and skips[0]["mechanism"] == "side_collapse_gate"

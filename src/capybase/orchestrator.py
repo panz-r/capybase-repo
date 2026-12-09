@@ -27134,15 +27134,17 @@ attach_brief_advisory(prompt, _brief, _window)
         a synthetic mechanism unit (S28-130): `:true_side_stage` (the
         true-side portfolio's whole-file stage), `:wholesale_winner_floor`
         (the wholesale floor's winner-side unit), `:core` (a deferred-core
-        split fragment). These units enter _resolve_unit with the
-        mechanism's deterministic decision ALREADY made — their LLM loop,
-        when it runs, is the mechanism's own validation/repair stage, and
-        audits must not read them as "LLM without deterministic
-        evidence"."""
+        split fragment), `:side_collapse_gate` (the both-rewrite
+        adjudication's flip and model-merge landings). These units enter
+        _resolve_unit with the mechanism's deterministic decision ALREADY
+        made — their LLM loop, when it runs, is the mechanism's own
+        validation/repair stage, and audits must not read them as "LLM
+        without deterministic evidence"."""
         for suffix, mechanism in (
             (":true_side_stage", "true_side_portfolio"),
             (":wholesale_winner_floor", "wholesale_winner_floor"),
             (":core", "deferred_core_split"),
+            (":side_collapse_gate", "side_collapse_gate"),
         ):
             if unit.unit_id.endswith(suffix):
                 return mechanism
@@ -28769,8 +28771,14 @@ attach_brief_advisory(prompt, _brief, _window)
                         other_text, val = _repaired, _rv
             if val.passed and getattr(val, "resolved_text", None) is None:
                 from capybase.conflict_model import CandidateResolution
+                # A synthetic mechanism id, as every sibling whole-file
+                # unit carries: keeping the marker unit's id (and its
+                # region sides) let the landed outcome ride the
+                # experience store as a positive merge example whose
+                # resolution is the entire side.
                 wf_unit = accepted[0][0].model_copy(
-                    update={"marker_span": None,
+                    update={"unit_id": f"{path}:side_collapse_gate",
+                            "marker_span": None,
                             "unit_kind": "whole_file"})
                 wf_cand = CandidateResolution(
                     candidate_id=f"{path}:side_flip:{other}",
@@ -29118,8 +29126,14 @@ attach_brief_advisory(prompt, _brief, _window)
                 "note": "S30-43: the gate judges, it does not rewrite"})
             return None
         from capybase.conflict_model import CandidateResolution
+        # A synthetic mechanism id, as every sibling whole-file unit
+        # carries (the flip arm above): keeping the marker unit's id
+        # (and its region sides) let the landed outcome ride the
+        # experience store as a positive merge example whose resolution
+        # is the whole merged file.
         wf_unit = accepted[0][0].model_copy(
-            update={"marker_span": None, "unit_kind": "whole_file"})
+            update={"unit_id": f"{path}:side_collapse_gate",
+                    "marker_span": None, "unit_kind": "whole_file"})
         wf_cand = CandidateResolution(
             candidate_id=f"{path}:model_merge:{taken}",
             unit_id=wf_unit.unit_id,
