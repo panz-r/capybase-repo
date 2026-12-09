@@ -68,9 +68,19 @@ def test_rr29_49_e043_keying_is_phase_scoped():
 
 
 def test_rr29_50_micro_patch_strip_is_position_aware():
+    from capybase.orchestrator import _strip_expected
     src = ORCH.read_text()
     assert '_re_mp.sub(r"^\\s*\\d+:\\s?", "", ln)' not in src
-    assert "ln.startswith(_exp)" in src
+    # the per-line compare was lifted into the shared stripper; both
+    # numbered-excerpt repair arms (the region round, the micro patch)
+    # name it
+    assert "ln.startswith(_exp)" not in src
+    assert src.count("_strip_expected(ln, win_start + k + 1)") == 2
+    # line k loses only ITS number: interior "N:" CONTENT lines stay
+    assert _strip_expected("12: def f():", 12) == "def f():"
+    assert _strip_expected("  12:\tdef f():", 12) == "  def f():"
+    assert _strip_expected('13: "404: Not Found"', 13) == '"404: Not Found"'
+    assert _strip_expected("404: Not Found", 13) == "404: Not Found"
 
 
 def test_rr29_53_member_split_computes_parent_meta():
