@@ -81,13 +81,18 @@ def test_rr31_05_linker_attribution_demands_definition_evidence():
 
 def test_rr31_05_arm_consults_the_evidence_law():
     """RR31-05 wiring (fails pre-fix): the arm calls the
-    definition-evidence helper and keeps the demangled-chain
-    capture."""
+    definition-evidence helper for the symbols the shared linker-line
+    reader hands it (the arm's own regex and its demangled-chain
+    capture were replaced by that reader; the evidence law derives the
+    subchains itself, and reads each member without its signature)."""
     src = (REPO / "src/capybase/verification.py").read_text()
-    i = src.index("_re_link.finditer")
+    i = src.index("for _sym in linker_undefined_symbols(ln):")
     seg = src[i - 900:i + 900]
     assert "_linker_definition_evidence(" in seg
-    assert "(?:::\\w+)*" in seg
+    assert "_re_link.finditer" not in src
+    law = src[src.index("def _linker_definition_evidence("):]
+    law = law[:law.index("\ndef ", 1)]
+    assert 'member.split("(", 1)[0]' in law
 
 
 # ---------------------------------------------------------------- 06
