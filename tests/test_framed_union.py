@@ -662,11 +662,14 @@ def test_the_cascade_reaches_the_framed_union_before_the_combination_search():
     seat = source.index('"framed_union", self._try_framed_union, unit')
     search = source.index(
         '"combination_search", self._try_combination_search, unit')
-    fresh_only = source.index('"framed_union", failures)')
+    fresh_only = source.index(
+        '_phase_gate("framed_union", failures, unit)')
     assert fresh_only < seat < search
-    # the gate is the fresh-resolve one alone: no flag follows it
+    # the gate is the fresh-resolve one alone (the cascade's phase
+    # gate): no flag follows it
     assert source[fresh_only:].startswith(
-        '"framed_union", failures):\n            early = self._cascade_mechanism(')
+        '_phase_gate("framed_union", failures, unit):\n'
+        '            early = self._cascade_mechanism(')
 
 
 # ---------------------------------------------------------------------------
