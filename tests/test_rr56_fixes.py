@@ -457,10 +457,15 @@ def test_rf960_identical_units_convey_no_side_preference():
     # (not 2) — below the 2/3 bar, no rescue (3 total units)
     accepted = [mk("same", "same", "same"), mk("rep", "cur", "rep"),
                 mk("same2", "same2", "same2")]
-    out = _try_majority_side_rescue([], accepted, [esc_o])
+    # the rescue takes what its body reads: the accepted units and the
+    # escalated ones (a leading unit list named a capability it had not)
+    import inspect
+    assert list(inspect.signature(_try_majority_side_rescue).parameters) == [
+        "accepted", "escalated"]
+    out = _try_majority_side_rescue(accepted, [esc_o])
     assert out is None, out
     # control: TWO true replayed units of three -> the 2/3 bar holds
     accepted2 = [mk("rep", "cur", "rep"), mk("rep2", "cur2", "rep2"),
                  mk("same", "same", "same")]
-    out2 = _try_majority_side_rescue([], accepted2, [esc_o])
+    out2 = _try_majority_side_rescue(accepted2, [esc_o])
     assert out2 is not None, out2

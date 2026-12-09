@@ -33,7 +33,6 @@ from capybase.verification import _braces_balanced
 from dataclasses import dataclass
 
 def _try_majority_side_rescue(
-    units: list,
     accepted: list[tuple["ConflictUnit", "CandidateResolution"]],
     escalated: list["UnitOutcome"],
 ) -> list[tuple["ConflictUnit", "CandidateResolution"]] | None:

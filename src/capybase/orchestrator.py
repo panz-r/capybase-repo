@@ -11989,7 +11989,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             # unit 1#s0 escalates because the LLM can't avoid duplicate defs).
             # The whole-file build (Phase 2) is the authoritative check.
             if escalated_units and len(accepted) >= 2:
-                _rescued = _try_majority_side_rescue(units, accepted, escalated_units)
+                _rescued = _try_majority_side_rescue(accepted, escalated_units)
                 if _rescued:
                     accepted.extend(_rescued)
                     escalated_units = []
