@@ -20,6 +20,14 @@ from capybase.whole_file_sides import _whole_side_churn
 # named here so the four sites cannot drift apart.
 ADJUDICATION_CONFIDENCE_FLOOR = 0.70
 
+# The confident-neither bar: the confidence above which a whole-side
+# adjudicator's "neither" verdict (it named the woven class — both
+# sides introduced real, non-overlapping work) arms ONE bounded
+# model-merge round. Named beside the floor so its two seats cannot
+# drift apart.
+ADJUDICATION_CONFIDENT_NEITHER_FLOOR = 0.90
+
+
 def _near_one_sided_takeover(
     base_text: str, sides: dict[str, str], *, threshold: int = 30,
 ) -> str | None:

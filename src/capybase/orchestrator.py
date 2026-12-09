@@ -165,6 +165,7 @@ from capybase.takeover import (  # noqa: F401 — compat surface
 # so every existing import and monkeypatch seam keeps working.
 from capybase.adjudication_prompts import (  # noqa: F401 — compat surface
     ADJUDICATION_CONFIDENCE_FLOOR,
+    ADJUDICATION_CONFIDENT_NEITHER_FLOOR,
     _clip_side_diff,
     _delta_evidence_block,
     _flip_dup_eradication,
@@ -28781,7 +28782,8 @@ attach_brief_advisory(prompt, _brief, _window)
             side_failures=side_failures,
             composed_failures=composed_failures)
         outcome = "kept"
-        if adj is None or _safe_conf(adj.get("confidence", 0.0)) < 0.70:
+        if (adj is None or _safe_conf(adj.get("confidence", 0.0))
+                < ADJUDICATION_CONFIDENCE_FLOOR):
             outcome = "kept"  # unadjudicable / low confidence
         elif adj["choice"] == taken:
             outcome = "endorsed"
@@ -28885,7 +28887,8 @@ attach_brief_advisory(prompt, _brief, _window)
             # byte-identical (fail-open — the accept stack stays the
             # authority; the R48 noisy-model lesson keeps the arm
             # opt-in). Unarmed: byte-identical kept_neither.
-            if _safe_conf(adj.get("confidence", 0.0)) >= 0.90:
+            if _safe_conf(adj.get("confidence", 0.0)) \
+                    >= ADJUDICATION_CONFIDENT_NEITHER_FLOOR:
                 _mm = self._both_rewrite_model_merge(
                     path, language, base_text, sides, buffer,
                     taken, adj, accepted, _orig_for_verify)
@@ -30096,7 +30099,8 @@ attach_brief_advisory(prompt, _brief, _window)
             # law): kept-neither, exactly as before.
             _adj = adj_info or {}
             if (_adj.get("choice") == "neither"
-                    and _safe_conf(_adj.get("confidence", 0.0)) >= 0.90):
+                    and _safe_conf(_adj.get("confidence", 0.0))
+                    >= ADJUDICATION_CONFIDENT_NEITHER_FLOOR):
                 _mm = self._both_rewrite_model_merge(
                     path, language, base_text, sides, buffer,
                     "spliced_merge", _adj, accepted or [], original)
