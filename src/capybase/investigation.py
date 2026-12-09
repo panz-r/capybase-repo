@@ -1927,7 +1927,10 @@ class CentralInvestigator:
                     "successor_reentry": len(revision.successor_reentry),
                     "kind_after": state.strategy.kind,
                     "fabric_records": [
-                        _counterexample_record(cx, revision)],
+                        _counterexample_record(
+                            cx, revision,
+                            path=getattr(unit, "path", "") or "",
+                            symbol=getattr(state, "symbol", "") or "")],
                 }, step_index=step, path=getattr(unit, "path", None))
             except Exception:  # noqa: BLE001
                 pass
@@ -1956,12 +1959,17 @@ def _correspondence_record(symbol: str, c: Correspondence) -> dict:
     ).to_dict()
 
 
-def _counterexample_record(cx, revision) -> dict:
+def _counterexample_record(cx, revision, *, path: str = "",
+                           symbol: str = "") -> dict:
     from capybase.evidence_fabric import (
         CLASS_DIRECT_OBSERVATION, EvidenceRecord, EntityRef,
         POLARITY_CONTRADICT)
     return EvidenceRecord(
-        id=f"m15-counterexample-{cx.strategy_kind}-{cx.attempt_no}",
+        # the subject's path and symbol ride the id: two units
+        # revising once under one strategy minted the same id, and the
+        # fabric's ingest keeps the first observation per id
+        id=(f"m15-counterexample-{cx.strategy_kind}-{symbol}-"
+            f"{path}-{cx.attempt_no}"),
         producer="m15-investigator",
         subjects=(EntityRef("diagnostic", cx.strategy_kind),),
         assertion=(f"failed repair ({cx.strategy_kind}) contradicted "

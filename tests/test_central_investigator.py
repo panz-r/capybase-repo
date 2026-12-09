@@ -204,6 +204,27 @@ def test_enclosing_symbol_seed_passes_the_sibling_guards():
 
 # --- fabric-shaped records + no-oracle ------------------------------------------------
 
+def test_counterexample_record_id_names_the_subject():
+    """Two units revising once under one strategy minted the same
+    counterexample record id — the fabric's ingest keeps the FIRST
+    observation per id and silently drops the second. The id carries
+    the subject's path and symbol (the correspondence record's id
+    already names both); the same subject re-observing stays one id."""
+    from types import SimpleNamespace
+
+    from capybase.investigation import _counterexample_record
+    cx = SimpleNamespace(strategy_kind="moved_to_object", attempt_no=1,
+                         failure_signals=["error: x"])
+    rev = SimpleNamespace(changes=[1])
+    a = _counterexample_record(cx, rev, path="src/a/w.cpp", symbol="Foo")
+    b = _counterexample_record(cx, rev, path="src/b/y.cpp", symbol="Bar")
+    assert a["id"] != b["id"]
+    assert "src/a/w.cpp" in a["id"] and "Foo" in a["id"]
+    assert a["id"] == _counterexample_record(
+        cx, rev, path="src/a/w.cpp", symbol="Foo")["id"]
+
+
+
 def test_journal_events_carry_fabric_records(repo):
     journal = _Journal()
     inv = CentralInvestigator(str(repo), _client(PickMoved()),
