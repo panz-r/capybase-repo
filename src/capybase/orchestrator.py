@@ -20452,18 +20452,24 @@ attach_brief_advisory(
                     "deterministic_gcc_fixit")
                 if got is not None:
                     return got
+                # RR57-62: the rung FIRED and the revalidation declined
+                # the candidate — mark it tried like its siblings, or the
+                # unchanged buffer re-invokes gcc and re-derives the same
+                # candidate every round.
+                _tried.add(f"det_gcc_fixit:{_sig}")
             # Duplicate-definition eradication: gcc's "redefinition of X"
             # means the spliced file carries the entity twice (kept the
             # pre-merge copy AND emitted the new one). Supersedes the cc
             # repair's duplicate_entity branch for this class — that one can
             # only drop the header line, orphaning the body.
-            det = _try_duplicate_eradication_repair(
-                failures, original, accepted, fault_idx,
-                journal=lambda _name, _pay: self.journal.emit(
-                    _name, _pay, step_index=self.step, path=path,
-                    unit_id=accepted[fault_idx][0].unit_id
-                    if 0 <= fault_idx < len(accepted) else None),
-            )
+            det = _rung(
+                "det_dup_erad", lambda: _try_duplicate_eradication_repair(
+                    failures, original, accepted, fault_idx,
+                    journal=lambda _name, _pay: self.journal.emit(
+                        _name, _pay, step_index=self.step, path=path,
+                        unit_id=accepted[fault_idx][0].unit_id
+                        if 0 <= fault_idx < len(accepted) else None),
+                ))
             if det is not None:
                 got = self._accept_wf_deterministic_repair(
                     path, det, "det_dup_erad",
@@ -20471,6 +20477,9 @@ attach_brief_advisory(
                     extra={"explanation": det[0][1].explanation})
                 if got is not None:
                     return got
+                # RR57-62: the fired-then-declined marking, as det_gcc_fixit
+                # above and every det_* sibling.
+                _tried.add(f"det_dup_erad:{_sig}")
             # Compiler-diagnostic-driven deterministic repair for C/C++: reads the
             # gcc error message, classifies it, and generates minimal fix
             # hypotheses (missing ';', missing '}', stray char, etc.) at the

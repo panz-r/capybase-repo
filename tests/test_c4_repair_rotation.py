@@ -155,3 +155,126 @@ def test_rr57_62_majority_rescue_decline_is_journaled():
     import inspect
     from capybase import orchestrator as _src
     assert "majority_side_rescue_declined" in inspect.getsource(_src)
+
+
+# ---------------------------------------------------------------------------
+# The accept-decline half of the same law: a rung that FIRES and is
+# declined by the accept's revalidation must mark its key tried, so the
+# next round on the unchanged buffer does not re-derive the candidate.
+# ---------------------------------------------------------------------------
+
+def _declining_gate():
+    from capybase.conflict_model import VerificationResult
+
+    def _decline_verify(*_a, **_k):
+        return VerificationResult(
+            candidate_id="under-test", unit_id="src/f.py:1:0",
+            passed=False, hard_failures=[])
+
+    return SimpleNamespace(verify=_decline_verify,
+                           verify_file=_decline_verify)
+
+
+def _py_dup_unit():
+    from capybase.conflict_model import (
+        CandidateResolution, ConflictSide, ConflictUnit)
+
+    original = "keep_mark = 7\nspare_pad = 0\nspare_pad = 0\n"
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/f.py", language="python",
+        conflict_type="UU", unit_id="src/f.py:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=original),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=original),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=original),
+        original_worktree_text=original, marker_span=(0, 2),
+        structural_metadata={})
+    cand = CandidateResolution(
+        candidate_id="src/f.py:1:0:structural", unit_id="src/f.py:1:0",
+        model_name="structural", prompt_version="structural",
+        resolved_text=original, provenance="deterministic_structural")
+    return [(unit, cand)], original
+
+
+def test_a_gate_declined_eradication_never_re_derives_same_candidate(
+        tmp_path):
+    """The dup-eradication rung fires (the python half: two identical
+    module assignments), the accept's revalidation declines the
+    candidate — the rung must be TRIED for that signature+buffer so the
+    next round does not re-splice, re-derive the same candidate, and
+    decline it again."""
+    orch = _c4_orch(tmp_path)
+    orch.verification = _declining_gate()
+    accepted, original = _py_dup_unit()
+    failures = [SimpleNamespace(
+        validator="dup_definition",
+        message="line 3: variable 'spare_pad' defined more than once",
+        detail={})]
+
+    orch._whole_file_repair(
+        "src/f.py", accepted, original, list(failures),
+        deterministic_only=True)
+    declined = [e for e in orch.journal.events
+                if e[0] == "deterministic_dup_eradication_failed_revalidation"]
+    assert len(declined) == 1, (
+        "the rung must fire once and its candidate be declined once")
+
+    orch._whole_file_repair(
+        "src/f.py", accepted, original, list(failures),
+        deterministic_only=True)
+    declined2 = [e for e in orch.journal.events
+                 if e[0] == "deterministic_dup_eradication_failed_revalidation"]
+    assert len(declined2) == 1, (
+        "the unchanged buffer must not re-derive the declined candidate")
+
+
+def test_a_gate_declined_gcc_fixit_never_re_runs_the_compiler(tmp_path):
+    """The gcc-fixit rung produces a candidate from the compiler's own
+    fix-it hint, the accept's revalidation declines it — the rung must
+    be TRIED for that signature+buffer; the unmarked seat re-invoked
+    gcc on the unchanged buffer every round."""
+    import shutil
+
+    if shutil.which("gcc") is None:
+        import pytest
+        pytest.skip("gcc not available")
+    from capybase.conflict_model import (
+        CandidateResolution, ConflictSide, ConflictUnit)
+
+    orch = _c4_orch(tmp_path)
+    orch.verification = _declining_gate()
+    original = "int pad_tone(void) {\n    return 1\n}\n"
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="src/g.c", language="c",
+        conflict_type="UU", unit_id="src/g.c:1:0",
+        unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text=original),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=original),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=original),
+        original_worktree_text=original, marker_span=(0, 2),
+        structural_metadata={})
+    accepted = [(unit, CandidateResolution(
+        candidate_id="src/g.c:1:0:structural", unit_id="src/g.c:1:0",
+        model_name="structural", prompt_version="structural",
+        resolved_text=original, provenance="deterministic_structural"))]
+    failures = [SimpleNamespace(
+        validator="syntax",
+        message="src/g.c:2:12: error: syntax error before '}' token",
+        detail={})]
+
+    orch._whole_file_repair(
+        "src/g.c", accepted, original, list(failures),
+        deterministic_only=True)
+    declined = [e for e in orch.journal.events
+                if e[0] == "deterministic_gcc_fixit_failed_revalidation"]
+    assert len(declined) == 1, (
+        "the fixit rung must fire once and its candidate be declined once")
+
+    orch._whole_file_repair(
+        "src/g.c", accepted, original, list(failures),
+        deterministic_only=True)
+    declined2 = [e for e in orch.journal.events
+                 if e[0] == "deterministic_gcc_fixit_failed_revalidation"]
+    assert len(declined2) == 1, (
+        "the unchanged buffer must not re-invoke gcc for the declined "
+        "candidate")
