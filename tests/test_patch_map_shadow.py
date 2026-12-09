@@ -142,7 +142,14 @@ def test_shadow_conflict_event_at_conflict_time(
     events = [e for e in _journal_events(report)
               if e.get("event_type") == "patch_map_conflict"]
     assert events, "no patch_map_conflict event at conflict time"
-    ev = events[0]
+    # two producers journal this event for a stop the transport rescue
+    # declines: the rescue's flat summary and the at-conflict shadow's
+    # full report, each under its own filename — the headline metric
+    # reads the shadow's
+    shadow = [e for e in events
+              if not e["payload"]["report"].endswith("-transport.json")]
+    assert len(shadow) == 1, [e["payload"]["report"] for e in events]
+    ev = shadow[0]
     assert ev["payload"]["t_kind"] == "rebased_head"
     assert ev["payload"]["commit"]
     report_file = (Path(report.state_path).parent / "session"
