@@ -1797,7 +1797,6 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
     inner_stmt_start = 0
     # Pending attribute/macro line (#[...] / @decorator) preceding a decl.
     pending_attr_row: int | None = None
-    pending_attr_buf = ""
 
     i = 0
     n = len(src)
@@ -2020,6 +2019,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 buf = ""
                 paren_depth = 0
                 bracket_depth = 0
+                pending_attr_row = None
                 # Skip the rest of this line.
                 nl = src.find("\n", i)
                 i = nl + 1 if nl >= 0 else n
@@ -2125,12 +2125,14 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             # statement continues to its ``;``.
             if brace_depth == 0 and closed_unit:
                 stmt_start_byte = i + 1
+                pending_attr_row = None
             # A ``}`` that closed a container body: the next associated-item
             # statement in the enclosing container (if any) starts after this
             # brace. Only advance when a unit was actually popped (a real scope
             # close), not for an object-literal brace inside a statement.
             if closed_unit and brace_depth > 0:
                 inner_stmt_start = i + 1
+                pending_attr_row = None
             # Wipe the token buffer ONLY when a declaration scope was closed
             # (``closed_unit``). An inline type literal's ``}`` (e.g. Go
             # ``interface{}`` inside a method signature) does NOT close a scope —
@@ -2278,6 +2280,13 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 # `;` is mid-expression; the tracker's own law says
                 # top level only.
                 stmt_start_byte = i + 1
+                # A statement completed: a pending attribute row dies with it.
+                # The row exists so the FOLLOWING braced declaration's span can
+                # start at the attribute — an attribute before a non-brace
+                # statement (`#[cfg(...)]` + `use ...;`) must not span-inflate
+                # the next unrelated fn/struct. Cleared at every statement
+                # boundary: `;`, `}`, marker, import.
+                pending_attr_row = None
             # In-container associated-item detection: a ``;`` inside an open
             # container (impl/trait/mod/extern/interface) may terminate a
             # bodyless declaration — a Rust associated const (``const N: u32;``),
@@ -2318,6 +2327,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                         src, inner_stmt_start, i, units, language, stack, cur_row_at
                     )
                 inner_stmt_start = i + 1
+                pending_attr_row = None
             # Only reset buf and bracket_depth at a REAL statement boundary
             # (brace_depth == 0 AND bracket_depth == 0). A ``;`` inside [T; N]
             # array types (bracket_depth > 0) is a dimension separator, not a
@@ -2339,7 +2349,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
         if ch == "#" and i == line_start and brace_depth == 0:
             attr_line = src[i:src.find("\n", i)] if "\n" in src[i:] else src[i:]
             stripped = attr_line.strip()
-            if stripped.startswith("#[") or stripped.startswith("#!"):
+            if stripped.startswith("#["):
                 # Rust attribute → attach to the following decl (no unit emitted).
                 pending_attr_row = row
                 # A single-line attribute ``#[...]`` (balanced brackets on this
@@ -2351,7 +2361,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 # inside the still-open ``[...]`` advances via the block-comment-
                 # style guard is not applicable, but the closing ``]`` line is a
                 # single-line attribute in its tail, consumed here.
-                if stripped.startswith("#[") and _brackets_balanced(stripped):
+                if _brackets_balanced(stripped):
                     nl = src.find("\n", i)
                     after = (nl + 1) if nl >= 0 else n
                     stmt_start_byte = after
@@ -2367,6 +2377,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 i, row, line_start = _emit_module_stmt_line(src, i, units, row, n)
                 buf = ""
                 stmt_start_byte = i
+                pending_attr_row = None
                 continue
             else:
                 # Other ``#`` line (e.g. a lone shebang or malformed) — consume
@@ -2385,6 +2396,7 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
                 i, row, line_start = _emit_module_stmt_line(src, i, units, row, n)
                 buf = ""
                 stmt_start_byte = i
+                pending_attr_row = None
                 continue
 
         # Field-like declarations at depth 0 without an opening brace: detect on
