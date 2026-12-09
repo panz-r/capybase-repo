@@ -22209,9 +22209,12 @@ attach_brief_advisory(prompt, _brief, _window)
         )
 
     def _adjudicate_raw(self, prompt: str) -> "dict | None":
-        """S30-47: one raw JSON adjudication call (shared shape with
-        _adjudicate_whole_side_pick's parse rules)."""
-        import json as _adj_json
+        """S30-47: one raw JSON adjudication call, parsed through the
+        shared micro parser — the same {choice, confidence, reason}
+        contract its sibling seats read, so one reply meets one
+        extractor (think blocks, fences, prose tolerated everywhere,
+        not just at the siblings)."""
+        from capybase.adapters.parsers import parse_micro_json
 
         try:
             # the region round's store discipline (prompt before the
@@ -22229,15 +22232,14 @@ attach_brief_advisory(prompt, _brief, _window)
             _store_r = getattr(self.journal, "store_response", None)
             if _store_r is not None and keeps_rounds(self.config.journal):
                 _store_r("adjudication", 0, raw or "")
-            # RR39-65: local backends (vLLM/Ollama) wrap structured
-            # output in ```json fences even under json_mode — the bare
-            # loads raised JSONDecodeError, the except returned None,
-            # and the adjudication silently failed into escalation.
-            import re as _adj_re
-            _clean = _adj_re.sub(
-                r"^```(?:json)?\s*|\s*```$", "",
-                raw.strip(), flags=_adj_re.MULTILINE).strip()
-            parsed = _adj_json.loads(_clean)
+            # the fence-shape replies RR39-65 recorded (local backends
+            # wrap structured output even under json_mode) ride the
+            # shared parser's fence walk; the regex re-roll this seat
+            # used before missed think blocks and prose-preamble
+            # replies the siblings accepted.
+            parsed = parse_micro_json(raw)
+            if parsed is None:
+                return None
             return {
                 "choice": str(parsed.get("choice", "")).strip().lower(),
                 "confidence": round(_safe_conf(

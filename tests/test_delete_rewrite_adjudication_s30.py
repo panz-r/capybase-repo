@@ -233,3 +233,23 @@ def test_the_evidence_carries_the_splice_verify_outcome():
     evs = [e.payload for e in orch.journal.read_events()
            if e.event_type == "series_choice_point_retained"]
     assert evs[0]["evidence"]["splice_verified"] is True
+
+
+def test_the_adjudication_parses_a_think_wrapped_reply():
+    """One contract, one parser: the sibling seats read the same
+    {choice, confidence, reason} reply through the tolerant micro
+    parser (think blocks, fences, prose); this seat's fence regex +
+    bare loads read the think-wrapped shape as unparseable and the
+    round fell to the caller's fallback instead of the model's
+    answer."""
+    orch = _orch()
+    orch.resolution_engine = SimpleNamespace(
+        config=SimpleNamespace(max_tokens=512),
+        raw_complete=lambda prompt, **kw: SimpleNamespace(
+            text="<think>the deletion is deliberate upstream work"
+                 "</think>\n"
+                 '{"choice": "Keep_Delete", "confidence": 0.8, '
+                 '"reason": "superseded"}'))
+    adj = orch._adjudicate_raw("decide")
+    assert adj == {"choice": "keep_delete", "confidence": 0.8,
+                   "reason": "superseded"}
