@@ -55,6 +55,34 @@ def test_prompt_lists_every_block_and_the_contract():
     assert "Never write block code" in prompt
 
 
+def test_prompt_states_the_caps_the_parse_enforces():
+    # The prompt's glue caps must be the values the strict parse will
+    # enforce: under a lowered config a prompt-legal answer is a
+    # protocol failure and latches the unit out of the mechanism. The
+    # per-line character cap the parse applies must be stated too — the
+    # prompt never mentioned it.
+    ch = _chunks()
+    prompt = build_splice_prompt("C", "R", ch,
+                                 max_glue_insertions=1, max_glue_lines=1)
+    assert "at most 1 insertions" in prompt
+    assert "at most 1 short literal lines" in prompt
+    assert "120 characters" in prompt
+    # The parse enforces exactly the lowered values the prompt states:
+    # two glue insertions are legal per the default contract and
+    # protocol-fail under this one.
+    two = ('{"order": ["A1", "A2", "R1"], "glue": ['
+           '{"after": "A1", "lines": ["x"]},'
+           '{"after": "R1", "lines": ["y"]}]}')
+    assert parse_splice_answer(two, ch) is not None
+    assert parse_splice_answer(two, ch, max_glue_insertions=1,
+                               max_glue_lines=1) is None
+    # Default construction keeps the long-standing contract text.
+    default = build_splice_prompt("C", "R", ch)
+    assert "at most 4 insertions" in default
+    assert "at most 3 short literal lines" in default
+    assert "120 characters" in default
+
+
 # ---------------------------------------------------------------------------
 # Strict parse
 # ---------------------------------------------------------------------------

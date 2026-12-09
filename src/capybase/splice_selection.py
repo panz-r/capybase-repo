@@ -113,12 +113,18 @@ def build_splice_prompt(
     current_label: str,
     replayed_label: str,
     chunks: list[dict[str, Any]],
+    *,
+    max_glue_insertions: int = _MAX_GLUE_INSERTIONS,
+    max_glue_lines: int = _MAX_GLUE_LINES,
 ) -> str:
     """The ordered-splice prompt: block identities + the strict answer
     contract. The model never regenerates block content — it orders it.
-    S30-119b: the block previews are REPO-DERIVED first lines — each
-    section rides inside the untrusted-source wrap (the P72 doctrine),
-    with the per-line redaction belt at the render."""
+    The glue caps stated here are the SAME parameters the strict parse
+    enforces: a prompt advertising caps the parse does not honour makes
+    a legal-looking answer protocol-fail and latches the unit out of
+    the mechanism. S30-119b: the block previews are REPO-DERIVED first
+    lines — each section rides inside the untrusted-source wrap (the
+    P72 doctrine), with the per-line redaction belt at the render."""
     from capybase.model_probes import (
         UNTRUSTED_BEGIN, UNTRUSTED_END)
     ids = ", ".join(c["id"] for c in chunks)
@@ -136,8 +142,9 @@ def build_splice_prompt(
         '{"order": ["A1", "R1", "A2", "R2"], "glue": [{"after": "A1", "lines": ["short line"]}]}'
         "\n\nRules:\n"
         f"- \"order\" must contain EVERY block id exactly once (any of: {ids}).\n"
-        f"- \"glue\" is optional; at most {_MAX_GLUE_INSERTIONS} insertions, "
-        f"each at most {_MAX_GLUE_LINES} short literal lines, each keyed by "
+        f"- \"glue\" is optional; at most {max_glue_insertions} insertions, "
+        f"each at most {max_glue_lines} short literal lines (each line at most "
+        f"{_MAX_GLUE_LINE_CHARS} characters), each keyed by "
         '"after": <block id> or "start" or "end". Omit "glue" entirely if no '
         "new code is needed.\n"
         "- Never write block code in the answer — the blocks are inserted "
