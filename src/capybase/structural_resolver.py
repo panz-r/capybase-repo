@@ -713,7 +713,8 @@ def _resolve_structurally_core(
     # (flask-0006: a 21-line import cleanup + a 1-line import addition
     # inside the deleted region — deterministic, no invented content).
     if cur_changed and rep_changed:
-        salvaged = _try_insertion_within_deletion(base, current, replayed)
+        salvaged = _try_insertion_within_deletion(
+            base, current, replayed, lang=_lang)
         if salvaged is not None:
             return StructuralResolution(
                 rule="insertion_within_deletion", text=salvaged)
@@ -1228,7 +1229,7 @@ def _base_changed_lines(base: list[str], other: list[str]) -> set[int]:
 
 def _try_insertion_within_deletion(
     base: str, current: str, replayed: str,
-    *, min_deletion_lines: int = 5,
+    *, min_deletion_lines: int = 5, lang: "str | None" = None,
 ) -> str | None:
     """Sprint-22 P4: deterministic salvage for insertion-inside-deletion.
 
@@ -1364,9 +1365,13 @@ def _try_insertion_within_deletion(
         # the union: _binding_names for the ASSIGNMENT class + the
         # declaration keywords (the old six, plus the binding
         # keywords the report named — let/val/fn/type/enum/trait/
-        # interface/impl; class coverage _binding_names lacks)
+        # interface/impl; class coverage _binding_names lacks). The
+        # blankers ride the unit's language: the no-language default
+        # is Family B (`#` comments), so on a C-family unit a
+        # declaration commented out in a /* */ block stayed readable
+        # and minted a phantom binding (over-declines only).
         deleted_names = _binding_names(
-            _bc_p4(_bts_p4(deleted_block))) | set(_re_p4.findall(
+            _bc_p4(_bts_p4(deleted_block), lang)) | set(_re_p4.findall(
             r"(?:def|class|function|struct|import|from|fn|let|val"
             r"|type|enum|trait|interface|impl)\s+([A-Za-z_]\w*)",
             deleted_block))
@@ -1384,7 +1389,7 @@ def _try_insertion_within_deletion(
         # parameters (`self` on every inserted method) are not
         # references to the deleted block's bindings.
         inserted_own = _binding_names(
-            _bc_p4(_bts_p4(inserted_text)))
+            _bc_p4(_bts_p4(inserted_text), lang))
         for name in actually_deleted_names - inserted_own:
             # RR4-21: WORD-BOUNDARY reference check — the raw substring
             # test declined on any textual containment (a deleted 'get'

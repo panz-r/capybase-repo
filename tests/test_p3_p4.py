@@ -111,6 +111,54 @@ def test_dependent_insertion_declines():
     assert ok is not None and "def note" in ok, ok
 
 
+def test_commented_out_deleted_binding_does_not_decline_cpp():
+    """The rule blanked the deleted block and the insertion with NO
+    language — Family B (`#` comments) by default — so on a C-family
+    unit a declaration commented out inside a /* */ block stayed
+    readable and minted a phantom binding; an insertion referencing the
+    name declined as dependent on deleted content (over-decline only:
+    the deflection is visible in the dispatch, where the token rule
+    owns the shape instead). The blankers see the unit's language now;
+    a REAL binding in the deleted block still declines."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+
+    def _cpp_unit(base, cur, rep):
+        return ConflictUnit(
+            session_id="s", step_index=1, path="f.cpp", language="cpp",
+            unit_id="f.cpp:1:0", unit_kind="text_marker_block",
+            base=ConflictSide(label="BASE", text=base),
+            current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=cur),
+            replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=rep),
+            original_worktree_text=base,
+            marker_span=(0, len(base.splitlines())))
+
+    block = ["line_a();", "line_b();", "/*", "cfg = build_cfg();", "*/",
+             "line_e();", "line_f();", "line_g();", "end_marker();"]
+    base = "\n".join(block) + "\n"
+    deleter = "end_marker();\n"          # deletes the block, comment included
+    inserter = "\n".join(
+        block[:-1] + ["use_cfg(cfg);", "end_marker();"]) + "\n"
+    # end-to-end: the salvage (not a later rung) owns the shape
+    unit = _cpp_unit(base, deleter, inserter)
+    result = resolve_structurally(unit)
+    assert result.rule == "insertion_within_deletion", result.rule
+    assert "use_cfg(cfg);" in result.text
+    assert "line_a();" not in result.text   # the deletion is honored
+    # the rule itself resolves the same shape with the unit's language
+    out = _try_insertion_within_deletion(base, deleter, inserter, lang="cpp")
+    assert out is not None and "use_cfg(cfg);" in out
+    # control: a REAL binding in the deleted block still declines
+    block2 = ["line_a();", "line_b();", "cfg = build_cfg();", "line_d();",
+              "line_e();", "line_f();", "line_g();", "line_h();",
+              "end_marker();"]
+    base2 = "\n".join(block2) + "\n"
+    deleter2 = "end_marker();\n"
+    inserter2 = "\n".join(
+        block2[:-1] + ["use_cfg(cfg);", "end_marker();"]) + "\n"
+    assert _try_insertion_within_deletion(
+        base2, deleter2, inserter2, lang="cpp") is None
+
+
 def test_no_deletion_declines():
     """No pure-deletion block on either side — decline."""
     base = "a\nb\nc\nd\ne\n"
