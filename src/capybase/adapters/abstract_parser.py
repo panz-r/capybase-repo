@@ -24,11 +24,12 @@ that), type information (LSP provides it on demand), lossless round-trip (the
 output guides generation/validation, never reconstructs code).
 
 Robustness over correctness: the parser must not fail on malformed or
-partially-merged code. Every ambiguous scope boundary emits ``UNKNOWN_BLOCK``
-rather than raising, and ``parse_confidence`` signals downstream consumers when
-to fall back to LSP. Conflict-marker lines (``<<<<<<<`` / ``=======`` /
-``>>>>>>>``) are scope-boundary signals: close any open unit and emit an
-``UNKNOWN_BLOCK`` for the region. Pure Python, no external dependencies.
+partially-merged code. Every ambiguous scope boundary degrades to a coarse
+kind rather than raising, and ``parse_confidence`` signals downstream
+consumers when to fall back to LSP. Conflict-marker lines (``<<<<<<<`` /
+``=======`` / ``>>>>>>>``) are scope-boundary signals: Family B closes any
+open unit; Family A resets its statement state at a top-level marker (a
+marker inside a body is content). Pure Python, no external dependencies.
 """
 
 from __future__ import annotations
@@ -2009,9 +2010,12 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             # line_start carried the indent, failed the 7-char test, and let
             # the `<`/`=`/`>` characters accumulate into the token buffer.
             if _is_conflict_marker_line(src[i : i + 7]):
-                # Close all open units.
-                while stack:
-                    _close_a_unit(stack.pop(), brace_depth + 1, src, units, stack, language, _line_index)
+                # No units can be open here: the gate requires brace_depth 0,
+                # frames are pushed at open_brace_depth >= 1 and popped the
+                # moment the depth falls below their open depth — the stack is
+                # provably empty, so there is nothing to close (and no
+                # UNKNOWN_BLOCK to emit; the docstring's marker law is Family
+                # B's).
                 # Reset statement state. RR57-37 (D7): the depth
                 # counters and BOTH statement trackers reset with the
                 # buffer — a `foo(1,` before the marker used to leave
