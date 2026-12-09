@@ -763,9 +763,18 @@ def parse_family_b(source: str, language: str | None = "python") -> FileIR:
         # the unit's start). Only the ``def``/``class`` keyword need be on the
         # prior line; the continuation carries the name.
         if pending_backslash:
-            # Strip the trailing backslash from the accumulated text and join.
-            raw = join_buffer + raw.lstrip()
-            pending_backslash = False
+            if _is_conflict_marker_line(raw):
+                # A conflict marker is a hard boundary even mid-join: the
+                # joined text would no longer start with the marker, so the
+                # joined test missed it and open units absorbed the conflict
+                # region (Family A checks markers before accumulating). Drop
+                # the join; the marker branch below does the closing/reset.
+                pending_backslash = False
+                join_buffer = ""
+            else:
+                # Strip the trailing backslash from the accumulated text and join.
+                raw = join_buffer + raw.lstrip()
+                pending_backslash = False
         else:
             join_buffer = ""
             join_start = i
