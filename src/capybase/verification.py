@@ -2616,11 +2616,13 @@ def _decl_def_conflict_scan(msgs: str) -> "tuple[int, str, str] | None":
 
 
 #: RR44-01 (RF-903): tempfile.mkstemp's own name shape — "tmp" + eight
-#: alphanumerics (no underscore; the suffix is the unit's language
-#: extension). Tight enough that a repo file named tmp_parser.c can
-#: never match, loose enough for TMPDIR relocation.
+#: characters of tempfile's random alphabet (letters, digits AND the
+#: underscore — the alphabet carries it, so the class must too; the
+#: suffix is the unit's language extension). Tight enough that a repo
+#: file named tmp_parser.c can never match, loose enough for TMPDIR
+#: relocation.
 _CC_STANDALONE_TMP_RE = re.compile(
-    r"(?:^|[/\\])tmp[A-Za-z0-9]{8}\."
+    r"(?:^|[/\\])tmp[A-Za-z0-9_]{8}\."
     r"(?:c|cc|cpp|cxx|h|hpp|hh|hxx)$", re.IGNORECASE)
 
 

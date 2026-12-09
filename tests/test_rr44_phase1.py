@@ -105,6 +105,18 @@ def test_rr44_01_resolver_normalization_shapes():
     assert _resolve_diag_file("", u) == ""
 
 
+def test_mkstemp_copy_names_with_underscore_match():
+    """tempfile mints its random stem from an alphabet that includes
+    the underscore, and the standalone compiles mint their copies with
+    NamedTemporaryFile — so a name like tmpab1_c1d2.c is a real draw
+    ("tmp" + eight alphabet characters), not an exotic one. Under the
+    underscore-less class the matcher declined the harness's own
+    diagnostic as a foreign file and the decl/def repair rung died on
+    it."""
+    from capybase.verification import _diag_file_matches
+    assert _diag_file_matches("/var/tmp/tmpab1_c1d2.c", "src/x.c") is True
+
+
 def test_rr44_01_foreign_decline_does_not_disarm_blockdedup():
     """Source law (the orchestrator seat): foreign_file_diagnostic
     rides the benign decline tuple — with the matcher normalizing the
