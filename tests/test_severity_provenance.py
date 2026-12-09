@@ -159,9 +159,11 @@ def test_extractor_populates_provenance(conflicted_repo):
 def test_risk_score_incorporates_severity():
     from capybase.risk import _risk_score
 
+    # The spine carries the unit's severity STRING; the numeric
+    # conflict_severity axis is minted later, at outcome recording.
     base = {"syntax_passed": True}
-    low = _risk_score({**base, "conflict_severity": 0.0})
-    high = _risk_score({**base, "conflict_severity": 2.0})
+    low = _risk_score({**base, "severity": "low"})
+    high = _risk_score({**base, "severity": "high"})
     assert high > low, "high-severity conflict must raise the risk score"
     assert high - low == pytest.approx(0.2)
 

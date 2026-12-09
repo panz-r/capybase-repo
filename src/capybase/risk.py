@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from capybase.conflict_model import RiskDecision, VerificationResult
 
+# The severity axis: a ConflictUnit's ``severity`` string graded onto the
+# numeric low=0/med=1/high=2 the recorded features carry. One table for the
+# risk bump and the outcome recording, so the two gradings cannot drift.
+CONFLICT_SEVERITY_WEIGHTS = {"low": 0.0, "medium": 1.0, "high": 2.0}
+
 
 class RiskEngine:
     def __init__(
@@ -536,8 +541,11 @@ def _risk_score(feats: dict) -> float:
     if feats.get("syntax_outcome") == "unknown":
         score += 0.2
     # Pre-resolution conflict severity: high-severity conflicts
-    # (large + definition-touching) get a small risk bump. Encoded low=0/med=1/high=2.
-    severity = feats.get("conflict_severity", 1.0)
-    if isinstance(severity, (int, float)):
-        score += 0.1 * float(severity)  # up to +0.2 for high
+    # (large + definition-touching) get a small risk bump. The feature map
+    # carries the unit's severity STRING (the spine's "severity" key, seeded
+    # before decide() runs) — the numeric conflict_severity is minted later,
+    # at outcome recording, after decide() ran, so reading it here always
+    # took the medium default and the high bump never fired.
+    severity = CONFLICT_SEVERITY_WEIGHTS.get(feats.get("severity"), 1.0)
+    score += 0.1 * severity  # up to +0.2 for high
     return min(1.0, score)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from capybase.conflict_model import ConflictUnit
 from capybase.journal import exc_text
+from capybase.risk import CONFLICT_SEVERITY_WEIGHTS
 from capybase.unit_outcomes import StepResult
 
 class ReportingMixin:
@@ -255,7 +256,7 @@ class ReportingMixin:
         out["conflict_side_chars"] = float(
             len(unit.base.text) + len(unit.current.text) + len(unit.replayed.text)
         )
-        out["conflict_severity"] = {"low": 0.0, "medium": 1.0, "high": 2.0}.get(
+        out["conflict_severity"] = CONFLICT_SEVERITY_WEIGHTS.get(
             unit.severity, 1.0
         )
         span = unit.structural_metadata.get("enclosing_node_span")
