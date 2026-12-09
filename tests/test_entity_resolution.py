@@ -626,7 +626,6 @@ from capybase.adapters.abstract_parser import (  # noqa: E402
     detect_renames_2way,
     entity_body_content,
     split_header_body,
-    RENAME_NAME_SIMILARITY_THRESHOLD,
 )
 
 
@@ -785,8 +784,6 @@ def test_name_similarity_canonical():
     assert name_similarity("loadData", "fetchData") < 1.0
     assert name_similarity("", "x") == 0.0
     assert name_similarity(None, "x") == 0.0
-    # The threshold is exposed for callers that need it.
-    assert RENAME_NAME_SIMILARITY_THRESHOLD == 0.6
 
 
 def test_canonical_core_works_on_structural_units():

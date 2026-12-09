@@ -4300,11 +4300,6 @@ def units_in_container(ir: FileIR, span: tuple[int, int]) -> list[StructuralUnit
 # One body signal, one name-similarity measure, one threshold — shared by all
 # callers (the 3-way diff, the structural resolver, and ``semantic_diff``).
 
-#: Minimum name-similarity (char_ratio) to confirm a body-content rename pair,
-#: OR the body must be substantial (>= this many chars) so two distinct entities
-#: sharing a trivial body (``pass`` / ``return 1``) don't false-pair.
-RENAME_NAME_SIMILARITY_THRESHOLD = 0.6
-
 #: A body-content signal must be at least this long to count as "substantial"
 #: enough to confirm a rename without name similarity (mirrors the prior
 #: ``len(body) >= 8`` guard in the resolver and ``_body_is_substantial``).
@@ -4645,10 +4640,12 @@ def detect_renames_2way(
     duplicate entity.
 
     The body-content match is the strong signal (identical content under a new
-    name is near-certain evidence of a rename); the name-similarity guard is a
-    secondary check so two genuinely-different entities that happen to share a
-    body aren't conflated. Because the content match is exact, even a semantic
-    rename (``loadData``→``fetchData``, low string similarity) is recognized —
+    name is near-certain evidence of a rename); the guard against two
+    genuinely-different entities that happen to share a body is the
+    substantial-body minimum — a body whose normalized content is shorter than
+    ``_RENAME_SUBSTANTIAL_BODY_MIN`` never confirms a pairing, whatever the
+    names. Because the content match is exact, even a semantic rename
+    (``loadData``→``fetchData``, low string similarity) is recognized —
     content-equality is the reliable rename signal.
 
     ``fuzzy_body_threshold`` (when not ``None``) enables a Jaccard fallback: a
@@ -4711,15 +4708,14 @@ def detect_renames_2way(
             side_identities_matched.add(e.identity)
 
     def _confirms_rename(base_match, side_entity, content: str) -> bool:
-        """The name/substantial-body guard: is this a real rename, not a
-        coincidental body-content collision between two distinct entities?
+        """The substantial-body guard: is this body-content collision real
+        evidence of a rename, not two distinct entities sharing a trivial body?
 
-        For substantial bodies (>= ``_RENAME_SUBSTANTIAL_BODY_MIN``): a body-
-        content match is a strong signal — accept even with dissimilar names.
-        For trivial bodies (``}``, ``pass``, < substantial min): reject — two
-        unrelated stubs with similar names shouldn't false-pair on a trivially
-        short body. The name-similarity branch alone is insufficient for trivial
-        bodies because stub functions often have similar names by convention.
+        A body whose normalized content reaches ``_RENAME_SUBSTANTIAL_BODY_MIN``
+        chars confirms the pairing even with dissimilar names. Trivial bodies
+        (``}``, ``pass``, < substantial min) reject — two unrelated stubs
+        shouldn't false-pair on a trivially short body, and no name check
+        separates them.
         """
         if not content:
             return False

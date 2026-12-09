@@ -146,12 +146,6 @@ def _unit_to_entity(unit) -> Entity:
 # ---------------------------------------------------------------------------
 
 
-_DECL_KEYWORDS = (
-    "async def", "def", "class", "fn", "struct", "enum", "trait", "mod",
-    "function", "func",
-)
-
-
 def _skip_type_run(s: str) -> int:
     """End index of the leading TYPE run of ``s`` — an identifier with
     ``::`` scoping and balanced template arguments of any depth
