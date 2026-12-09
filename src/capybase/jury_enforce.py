@@ -427,10 +427,6 @@ class EnforcementRouter:
         if claim.lineage_id not in ctx.ledger_lineage_ids:
             return (f"claim lineage {claim.lineage_id} not in session ledger "
                     f"(stale response from another case)")
-        # 8. The chair's route is itself NOT accept — the chair already decided
-        # against acceptance (a blocking finding exists).
-        if decision.route != "accept":
-            return None  # not an accept candidate; the matrix handles it below
         return None  # acceptance is not blocked
 
     @staticmethod

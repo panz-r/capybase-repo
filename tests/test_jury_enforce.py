@@ -865,3 +865,22 @@ def test_one_serializer_writes_a_jurors_verdict():
     assert cut["explanation"] == "x" * 200
     assert jury_pipeline._juror_verdict_to_dict(v) == cut
     assert jury_pipeline._juror_verdict_to_dict(None) == {"verdict": None}
+
+
+# ---------------------------------------------------------------------------
+# the acceptance denylist carries no dead guard
+# ---------------------------------------------------------------------------
+
+
+def test_acceptance_denylist_counts_no_dead_guard():
+    """(fails pre-fix): the denylist's last item branched on
+    `decision.route != "accept"` and returned None on BOTH arms — a
+    guard that was not there, counted by a method whose docstring calls
+    the denylist exhaustive. route() consults this method for the active
+    routes too (a non-accept chair decision is not a binding failure);
+    the dead branch is gone and the contract — None when acceptance is
+    not blocked — is unchanged."""
+    import inspect
+    src = inspect.getsource(EnforcementRouter._acceptance_blocked)
+    assert 'decision.route != "accept"' not in src
+    assert "return None  # acceptance is not blocked" in src
