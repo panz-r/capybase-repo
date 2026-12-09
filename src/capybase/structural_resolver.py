@@ -600,7 +600,7 @@ def _resolve_structurally_core(
     # whole-file markdown units exceed the endpoint's context and return
     # empty (the sprint-16 empty-response escalations).
     if not _skip_union_rules:
-        _txt_union = _try_text_additive_union(unit, current, base, replayed)
+        _txt_union = _try_text_additive_union(unit, current, replayed)
         if _txt_union is not None:
             return StructuralResolution(rule="text_additive_union", text=_txt_union)
 
@@ -4303,7 +4303,7 @@ def _side_add_del_counts(base_lines, side_lines):
     return added, deleted
 
 
-def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> str | None:
+def _try_text_additive_union(unit, current: str, replayed: str) -> str | None:
     """Non-code files whose both sides overwhelmingly ADDED content: union
     the additions.
 

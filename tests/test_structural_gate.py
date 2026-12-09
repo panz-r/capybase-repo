@@ -59,7 +59,7 @@ def test_braces_balanced_still_applies_to_code():
 # text_additive_union rule (sprint-17 WS2b)
 # ---------------------------------------------------------------------------
 
-def _tadd(path, base, cur, rep, hunk_cur=None, hunk_base=None, hunk_rep=None):
+def _tadd(path, base, cur, rep, hunk_cur=None, hunk_rep=None):
     """Call _try_text_additive_union with whole-file sides and (optionally)
     refined hunk sides — the resolver passes refined sides as current/base/
     replayed and reads whole files off the unit."""
@@ -73,7 +73,6 @@ def _tadd(path, base, cur, rep, hunk_cur=None, hunk_base=None, hunk_rep=None):
     )
     return _try_text_additive_union(
         unit, hunk_cur if hunk_cur is not None else cur,
-        hunk_base if hunk_base is not None else base,
         hunk_rep if hunk_rep is not None else rep)
 
 
@@ -158,7 +157,7 @@ def test_text_union_uses_whole_file_sides_not_block_sides():
             "base": base, "current": cur_file, "replayed": rep_file}},
     )
     from capybase.structural_resolver import _try_text_additive_union
-    got = _try_text_additive_union(unit_with_meta, block_cur, base, block_rep)
+    got = _try_text_additive_union(unit_with_meta, block_cur, block_rep)
     assert got is not None
     assert "- cur fix" in got and "- rep fix" in got
 
@@ -171,4 +170,4 @@ def test_text_union_uses_whole_file_sides_not_block_sides():
         replayed=SimpleNamespace(text=block_rep),
         structural_metadata={},
     )
-    assert _try_text_additive_union(unit_no_meta, block_cur, base, block_rep) is None
+    assert _try_text_additive_union(unit_no_meta, block_cur, block_rep) is None

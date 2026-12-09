@@ -84,7 +84,7 @@ def _tadd(path, base, cur, rep, hunk_cur, hunk_base, hunk_rep):
         structural_metadata={"whole_file_sides": {
             "base": base, "current": cur, "replayed": rep}},
     )
-    return _try_text_additive_union(unit, hunk_cur, hunk_base, hunk_rep)
+    return _try_text_additive_union(unit, hunk_cur, hunk_rep)
 
 
 def test_rr39_11_current_deleted_lines_stay_deleted():
