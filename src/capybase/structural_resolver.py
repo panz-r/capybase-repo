@@ -757,7 +757,13 @@ def _resolve_structurally_core(
         # single most common real-world conflict that line-level merging cannot
         # resolve deterministically. Declines the moment two sides touch the
         # SAME entity (a genuine intra-entity conflict → existing resolvers).
-        merged = _try_entity_disjoint(unit, declines=declines)
+        # The both-sides-deletion census is SUCCESS-ONLY (the channel
+        # promises what an ACCEPTED resolution performed): the entity
+        # walk stages its census beside the merge it returns, and this
+        # dispatch promotes it only past the identifier gate below — a
+        # gate-declined merge journals nothing.
+        staged: list = []
+        merged = _try_entity_disjoint(unit, declines=staged)
         if merged is not None and not _identifier_inconsistent(
                 base, current, replayed, merged,
                 getattr(unit, "language", None)):
@@ -768,6 +774,8 @@ def _resolve_structurally_core(
             # renamed induction var orphaning the body's uses); the
             # gate fires on exactly such texts. Declines fall through
             # to the later rules (the LLM sees both sides).
+            if declines is not None:
+                declines.extend(staged)
             return StructuralResolution(rule="entity_disjoint", text=merged)
 
         # Rule 6b: refactoring-aware composition (RefMerge). Fires
@@ -778,13 +786,16 @@ def _resolve_structurally_core(
         # the renamer's header with the modifier's body preserves BOTH intents.
         # Declines the moment any overlapping pair isn't a clean partition (both
         # modified the body, both renamed differently, a signature change, …).
-        merged = _try_refactoring_aware_merge(unit, declines=declines)
+        staged: list = []
+        merged = _try_refactoring_aware_merge(unit, declines=staged)
         if merged is not None and not _identifier_inconsistent(
                 base, current, replayed, merged,
                 getattr(unit, "language", None)):
             # RR57-11: Rule 6b joins 6 in honoring the identifier
             # gate — an ungated certification here ships the same
             # orphan-carrying mangle the sibling ladders decline.
+            if declines is not None:
+                declines.extend(staged)
             return StructuralResolution(rule="refactoring_aware_merge", text=merged)
 
         # Rule 7: token-level disjoint resolution (Summer, layer 3).
@@ -6006,7 +6017,10 @@ def _deletion_census(declines: "list | None", deleted: set,
     """R31-F1's census, SUCCESS-ONLY (RF-729): called by a strategy at the
     moment it returns a merge, with the deletions THAT merge performed —
     the channel promises what was DONE (it once journaled the pre-
-    corroboration set, before the overlap decline, under the wrong rule)."""
+    corroboration set, before the overlap decline, under the wrong rule).
+    The strategy writes into the channel list its caller handed it; the
+    dispatch hands the entity walks a staging list and promotes it only
+    past the identifier gate, so a gate-declined merge journals nothing."""
     if declines is None:
         return
     for ident in sorted(deleted, key=repr):

@@ -100,6 +100,36 @@ def test_r31f1_both_sides_deleted_census_at_the_seat():
     assert drops[0]["rule"] == "entity_disjoint"
 
 
+def test_census_stays_silent_when_the_identifier_gate_declines():
+    """The both-sides-deletion census is SUCCESS-ONLY: the channel
+    promises what an ACCEPTED resolution performed. The entity walk
+    emitted its census at the moment it returned a merge, but the
+    dispatch's identifier gate can still drop that merge (here the
+    composition orphans the deleted method's caller) — the journal
+    then carried deletions no accepted resolution performed. The
+    dispatch stages the census and promotes it only past the gate;
+    the accepted rule is a LATER one and the channel stays silent
+    about the declined entity merge."""
+    from capybase.structural_resolver import resolve_structurally
+    base = ("class Svc:\n"
+            "    def load(self):\n        return audit(self)\n\n"
+            "    def audit(self):\n        return 3\n")
+    cur = base.replace(
+        "    def audit(self):\n        return 3\n",
+        "    def debug_a(self):\n        return 9\n")
+    rep = base.replace(
+        "    def audit(self):\n        return 3\n",
+        "    def debug_b(self):\n        return 8\n")
+    channel: list = []
+    res = resolve_structurally(_unit(base, cur, rep), declines=channel)
+    # the entity merge was gate-declined: the accepted rule is NOT
+    # entity_disjoint (load still calls the deleted audit)
+    assert not (res.resolved and res.rule == "entity_disjoint")
+    assert not [p for e, p in channel
+                if e == "both_sides_deleted"
+                and p.get("rule") == "entity_disjoint"]
+
+
 def test_r31f1_census_names_only_corroborated_drops(monkeypatch):
     """R31-OBS-2 discipline: the parse-gap shape (the entity present
     in both raw texts, absent from both enumerations) KEEPS the
