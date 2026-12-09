@@ -1958,10 +1958,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         sibling with the same shape was resolved, builds a candidate from its
         text and runs it through verification.
 
-        Same safety model as ``_try_exact_reuse``: the reused candidate runs
-        the full verify gauntlet. A mismatch (the sibling's resolution doesn't
-        fit this unit's context) fails and returns None, falling through to the
-        normal cascade. This is a speed optimization, never a correctness bypass.
+        The fast path: the reused candidate runs ``verify(fast_verify=True)``
+        — the same reduced gauntlet ``_try_step_pattern_reuse`` runs, NOT
+        ``_try_exact_reuse``'s full verify. A mismatch (the sibling's
+        resolution doesn't fit this unit's context) fails and returns None,
+        falling through to the normal cascade. This is a speed optimization,
+        never a correctness bypass.
         """
         cache = getattr(self, "_step_shape_cache", None)
         if not cache:
