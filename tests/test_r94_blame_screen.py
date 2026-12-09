@@ -647,3 +647,79 @@ def test_an_error_the_gate_attributed_to_the_merge_never_skips_the_ladder(
                  if n == "blame_screen"]
     assert screen["outcome"] == "declined"
     assert screen["why"] == "error_attributed_to_merged_path"
+
+
+# ------------------------------------------------- the event slot shape
+
+
+class _SlotJournal:
+    """Records the TOP-LEVEL event slots too — the shape every
+    projection reads (journal.emit puts **fields on the event)."""
+
+    def __init__(self):
+        self.events = []
+
+    def emit(self, etype, payload=None, **fields):
+        self.events.append((etype, payload or {}, fields))
+
+
+def test_step_index_rides_the_event_slot_not_the_payload(monkeypatch):
+    """(fails pre-fix): all three blame seats embedded `step_index` in
+    the payload dict; journal.emit puts event fields on the top-level
+    slot, which is where every other emitter passes them and where the
+    projections (harvest metrics, the routing dataset, the dryrun
+    reader) read them — these events fell to the anonymous dedup
+    keys."""
+    from capybase.blame_screen import blame_ladder_skip
+
+    # site 1: the M skip (the certain band, no wire)
+    orch = _Orch(
+        merged=["src/h.h"], staged={"src/h.h": "int c;"},
+        both_sides={"src/h.h": ("int a;", "int b;")},
+        diag=[SPECIMEN_0495])
+    orch.journal = _SlotJournal()
+    assert blame_ladder_skip(orch, _NoOracleResult(),
+                             orch._both_sides) is not None
+    (event,) = [e for e in orch.journal.events if e[0] == "blame_screen"]
+    assert event[1]["outcome"] == "skip"
+    assert event[2].get("step_index") == 3
+    assert "step_index" not in event[1]
+
+    # site 2: the attributed-error decline
+    orch2 = _Orch(
+        merged=["src/h.h"], staged={"src/h.h": "int c;"},
+        both_sides={"src/h.h": ("int a;", "int b;")},
+        diag=["sqlite3.c:1:1: error: 'opendb_out' undeclared"])
+    orch2.journal = _SlotJournal()
+    orch2._last_attributed_merge_errors = [
+        "sqlite3.c:1:1: error: 'opendb_out' undeclared"]
+    assert blame_ladder_skip(orch2, _NoOracleResult(),
+                             orch2._both_sides) is None
+    (event2,) = orch2.journal.events
+    assert event2[1]["why"] == "error_attributed_to_merged_path"
+    assert event2[2].get("step_index") == 3
+    assert "step_index" not in event2[1]
+
+    # site 3: the D adjudication (the ask declines, the ladder runs)
+    import capybase.decisions as dec
+    client = _Client(_Answer("failure_may_trace_to_merge",
+                             {"failure_may_trace_to_merge": 0.9}))
+    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    orch3 = _Orch(
+        merged=["src/parser/expression/function_expression.h"],
+        staged={"src/parser/expression/function_expression.h":
+                "class FunctionExpression { int IsVolatile; };"},
+        both_sides={"src/parser/expression/function_expression.h": (
+            "class FunctionExpression { int IsVolatile; };",
+            "class FunctionExpression { virtual bool IsVolatile() "
+            "const; };")},
+        diag=[SPECIMEN_0501,
+              "gmake[2]: *** [src/parser/CMakeFiles/x.dir/build.make:1] "
+              "Error 1"])
+    orch3.journal = _SlotJournal()
+    assert blame_ladder_skip(orch3, _NoOracleResult(),
+                             orch3._both_sides) is None
+    ev3 = [e for e in orch3.journal.events if e[0] == "blame_adjudication"]
+    assert ev3 and ev3[0][1]["outcome"] == "ladder_runs"
+    assert ev3[0][2].get("step_index") == 3
+    assert "step_index" not in ev3[0][1]

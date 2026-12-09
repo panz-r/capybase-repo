@@ -244,8 +244,7 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
                 "outcome": "declined",
                 "why": "error_attributed_to_merged_path",
                 "files": [], "symbols": [],
-                "step_index": getattr(orch, "step", None),
-            })
+            }, step_index=getattr(orch, "step", None))
         except Exception:  # noqa: BLE001 — journaling is advisory
             pass
         return None
@@ -259,8 +258,7 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
             "why": verdict["why"],
             "files": verdict["files"][:8],
             "symbols": verdict["symbols"][:12],
-            "step_index": getattr(orch, "step", None),
-        })
+        }, step_index=getattr(orch, "step", None))
     except Exception:  # noqa: BLE001 — journaling is advisory
         pass
     if verdict["skip"]:
@@ -318,8 +316,7 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
             "choice": choice,
             "error": (getattr(outcome, "error", None)
                       if outcome is not None and not outcome.ok else None),
-            "step_index": getattr(orch, "step", None),
-        })
+        }, step_index=getattr(orch, "step", None))
     except Exception:  # noqa: BLE001 — journaling is advisory
         pass
     if choice == "failure_independent_of_merge":
