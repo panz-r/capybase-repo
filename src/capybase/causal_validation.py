@@ -31,11 +31,15 @@ Design invariants (any change violating one is a bug):
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum
+
+# P22's WHAT-ran identity and P24's baseline cache key live ONCE, in
+# fingerprints (EF13's consolidated fingerprint service); this module
+# binds them under the names the evidence and cache code read.
+from capybase.fingerprints import baseline_cache_key, command_fingerprint
 
 
 # ---------------------------------------------------------------------------
@@ -131,14 +135,6 @@ class ValidationEvidence:
         if not self.command_fingerprint:
             object.__setattr__(self, "command_fingerprint",
                                command_fingerprint(self.validator, self.command))
-
-
-def command_fingerprint(validator: str, command: str) -> str:
-    """P22: a stable identity for WHAT ran (the draft's validator
-    configuration + command component of the cache key)."""
-    from capybase.carrier import carrier_key
-    return hashlib.sha256(
-        carrier_key(f"{validator}\x00{command}")).hexdigest()[:16]
 
 
 # ---------------------------------------------------------------------------
@@ -589,30 +585,6 @@ def fingerprint_counts(diags: tuple[Diagnostic, ...] | list[Diagnostic],
     generalized to every validator)."""
     return Counter(DiagnosticFingerprint.of(d, roots)
                    for d in diags)
-
-
-# ---------------------------------------------------------------------------
-# P24: the lazy counterfactual baseline's cache identity
-# ---------------------------------------------------------------------------
-
-def baseline_cache_key(tree_oid: str, validator: str, command: str,
-                       toolchain: str | None,
-                       env: dict[str, str] | None = None) -> str:
-    """The draft's cache identity: target tree + validator config +
-    command + relevant environment + toolchain fingerprint. A different
-    toolchain (or relevant env) MUST miss the cache."""
-    # RR19-05: key and value are SEPARATE parts — the old
-    # 'f"{k}={v}"' collapsed the boundary ('CFLAGS=-DOPT=1' from
-    # both {'CFLAGS': '-DOPT=1'} and {'CFLAGS=-DOPT': '1'}) and
-    # differing environments shared a cache key (a false baseline
-    # hit, P24's MUST-miss broken). NUL never occurs in a real env
-    # name or value (execve semantics), so the \x00 framing is
-    # injective here.
-    from capybase.carrier import carrier_key
-    parts = [tree_oid, validator, command, toolchain or ""]
-    for k in sorted((env or {}).items()):
-        parts.extend((str(k[0]), str(k[1])))
-    return hashlib.sha256(carrier_key("\x00".join(parts))).hexdigest()
 
 
 # ---------------------------------------------------------------------------

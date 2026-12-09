@@ -15,8 +15,12 @@ the state machine, pinned at the pure level.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass, field
+
+# The CANDIDATE STATE identity — the novelty guard's unit — lives once,
+# in fingerprints (EF13's consolidated fingerprint service); this module
+# binds it under the name the loop and the orchestrator read.
+from capybase.fingerprints import candidate_fingerprint
 
 #: Severity weights for the progress key's second component.
 SEVERITY_WEIGHT = {"fatal": 2, "nonfatal": 1}
@@ -258,20 +262,6 @@ def delta_progress_key(delta, *, lineage: "RootLineage | None" = None,
         unresolved_residuals=unresolved_residuals,
         cumulative_scope=cumulative_scope,
         severity_weight=_root_weight(persistent + unrelated))
-
-
-def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
-    """Stable identity of a candidate STATE (sorted, length-framed
-    path+content hash): the novelty guard's unit — the same tree
-    twice is not two tries, and (RR23-36's framing) two DIFFERENT
-    trees are never the same try: flat \\0 joins collapsed file
-    boundaries and collided distinct trees."""
-    blob = "\x00".join(
-        f"{len(p)}:{p}:{len(candidate_texts[p])}:"
-        f"{candidate_texts[p]}"
-        for p in sorted(candidate_texts))
-    from capybase.carrier import carrier_key
-    return hashlib.sha256(carrier_key(blob)).hexdigest()[:16]
 
 
 @dataclass

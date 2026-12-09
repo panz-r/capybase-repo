@@ -80,8 +80,8 @@ def diagnostic_ref_id(line_free_key: tuple) -> str:
 
 def command_fingerprint(validator: str, command: str) -> str:
     """VALIDATOR COMMAND identity (seed 1): sha256(validator \\0
-    command)[:16]. Same formula, byte-identical to
-    causal_validation.command_fingerprint — the pin proves it."""
+    command)[:16]. causal_validation imports this as its
+    command_fingerprint — the pin proves the wiring."""
     from capybase.carrier import carrier_key
     return hashlib.sha256(
         carrier_key(f"{validator}\x00{command}")).hexdigest()[:16]
@@ -92,8 +92,9 @@ def baseline_cache_key(tree_oid: str, validator: str, command: str,
                        env: dict[str, str] | None = None) -> str:
     """BASELINE CACHE identity (seed 2): sha256 over tree_oid,
     validator, command, toolchain, and the SORTED relevant env —
-    full hex. Byte-identical to causal_validation.baseline_cache_key
-    (P24: a different toolchain or relevant env MUST miss)."""
+    full hex. causal_validation imports this as its
+    baseline_cache_key (P24: a different toolchain or relevant env
+    MUST miss)."""
     # RR19-05: key and value are SEPARATE parts — the old
     # 'f"{k}={v}"' collapsed the boundary ('CFLAGS=-DOPT=1' from
     # both {'CFLAGS': '-DOPT=1'} and {'CFLAGS=-DOPT': '1'}) and
@@ -115,8 +116,7 @@ def candidate_fingerprint(candidate_texts: dict[str, str]) -> str:
     flat path\\0content\\0 join collapsed file boundaries —
     {'a': 'b\\0c\\0d'} hashed identically to {'a': 'b', 'c':
     'd'} and the novelty guard discarded a distinct tree as a
-    repeat. Byte-identical to
-    repair_loop.candidate_fingerprint."""
+    repeat. repair_loop imports this as its candidate_fingerprint."""
     from capybase.carrier import carrier_key
     blob = "\x00".join(
         f"{len(p)}:{p}:{len(candidate_texts[p])}:"
