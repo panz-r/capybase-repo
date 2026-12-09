@@ -147,7 +147,7 @@ def test_honor_keeps_a_split_sub_units_insertion(tmp_path):
     subs = units[PATH]
     assert len(subs) == 3 and all("#s" in u.unit_id for u in subs)
     assert all(not (u.current.text or "").strip() for u in subs)
-    orch._empty_side_client = _HonorClient()
+    orch._decision_client = _HonorClient()
 
     accepted = [orch._try_empty_side_fragment(u) for u in subs]
     assert all(out is not None for out in accepted)

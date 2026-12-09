@@ -145,8 +145,8 @@ class _FakeOrch:
 
 def _fake_with_client(outcome, **kw):
     fake = _FakeOrch(**kw)
-    fake._decision_seats_client = _Client(outcome)
-    return fake, fake._decision_seats_client
+    fake._decision_client = _Client(outcome)
+    return fake, fake._decision_client
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +296,7 @@ def test_seatb_error_fails_open_and_answer_is_cached():
         fake, unit, v, RiskDecision(action="retry")) is None
     # the fail-open shape is latched: a later ask never goes to the wire
     client2 = _Client(_outcome("MUTUAL_REWRITE"))
-    fake._decision_seats_client = client2
+    fake._decision_client = client2
     assert Orchestrator._conflict_shape_gate(
         fake, unit, v, RiskDecision(action="retry")) is None
     assert client2.asks == []
@@ -655,7 +655,7 @@ def test_seatb_measured_band_softens_without_the_wire():
     misroute is fixed endpoint-down; the ambiguous band keeps today's
     behavior (no wire, no softening)."""
     fake = _FakeOrch()
-    fake._decision_seats_client = None      # endpoint absent
+    fake._decision_client = None      # endpoint absent
     # the stark shape: softens, zero asks
     unit = _Unit()
     big_base = "\n".join(f"old_{i}();" for i in range(16))
@@ -676,7 +676,7 @@ def test_seatb_measured_band_softens_without_the_wire():
     assert ev[1]["measured"]["base_lines"] == 16
     # the ambiguous shape with no endpoint: no softening, journaled
     fake2 = _FakeOrch()
-    fake2._decision_seats_client = None
+    fake2._decision_client = None
     u2 = _Unit()
     u2.base = _Side(BASE_FN)               # 8 substantive lines — under floor
     u2.refined_sides = (CURRENT_FN, BASE_FN, REPLAYED_FN)

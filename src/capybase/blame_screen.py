@@ -291,11 +291,11 @@ def blame_ladder_skip(orch, result, both_sides) -> "str | None":
     outcome = None
     choice = None
     try:
-        from capybase.decisions import ask_question, build_client
-        client = getattr(orch, "_blame_client", None)
-        if client is None:
-            client = orch._blame_client = build_client(
-                getattr(orch.config, "systemone", None))
+        from capybase.decisions import ask_question
+        # the session's ONE client (the shared budget/cache) — never a
+        # private build (a per-seat client split the session ceiling
+        # and the replay cache sevenfold)
+        client = getattr(orch, "_decision_client", None)
         outcome = ask_question(
             client, question, unit_key=f"blame:step{sig[0]}")
         if (outcome is not None and outcome.ok

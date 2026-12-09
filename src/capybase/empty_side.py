@@ -494,11 +494,7 @@ class EmptySideMixin:
                 allow_none=True,
                 key="empty_side_regional_deletion",
             )
-            client = getattr(self, "_empty_side_client", None)
-            if client is None:
-                from capybase.decisions import build_client
-                client = self._empty_side_client = build_client(
-                    getattr(self.config, "systemone", None))
+            client = getattr(self, "_decision_client", None)
             # S31-FORK-R2 (review): ask_question — the asking path every
             # caller uses — with the PER-UNIT budget key the design
             # registered. (ask_packet hardcodes unit_key="session": a

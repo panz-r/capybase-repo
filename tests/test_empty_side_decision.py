@@ -131,7 +131,7 @@ def _outcome(choice: str | None = None, *, ok: bool = True,
 
 def _drive_full(fake, client, best_j=0.9, **unit_kw):
     unit, base, survivor = _scikit_shape_unit(**unit_kw)
-    fake._empty_side_client = client
+    fake._decision_client = client
     return Orchestrator._empty_side_decision_fork(
         fake, unit, survivor, False, best_j, base, survivor), unit
 
@@ -167,7 +167,7 @@ def test_keep_routes_the_survivor_splice():
     fake = _FakeOrch()
     unit, base, survivor = _scikit_shape_unit()
     client = _Client(_outcome(KEEP))
-    fake._empty_side_client = client
+    fake._decision_client = client
     out = Orchestrator._empty_side_decision_fork(
         fake, unit, survivor, False, 0.9, base, survivor)
     assert out == ("accepted-outcome",)
@@ -206,7 +206,7 @@ def test_not_ready_is_unavailable():
 def test_latch_one_ask_per_unit():
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
-    fake._empty_side_client = client
+    fake._decision_client = client
     unit, base, survivor = _scikit_shape_unit()
     Orchestrator._empty_side_decision_fork(
         fake, unit, survivor, False, 0.9, base, survivor)
@@ -230,7 +230,7 @@ def test_rewrite_shape_declines_the_fork():
     fork declines before any wire."""
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
-    fake._empty_side_client = client
+    fake._decision_client = client
     # an 6-line base whose survivor is a 12-line rewrite (chg > base)
     base = "def a():\n    x = 1\n\ndef b():\n    y = 2\n\n"
     survivor = ("def a():\n    x = 2\n    z = 3\n\ndef b_new():\n"
@@ -253,7 +253,7 @@ def test_growth_shape_declines_the_fork():
     0.42 escalation)."""
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
-    fake._empty_side_client = client
+    fake._decision_client = client
     # a 100-line base whose survivor grew to 130 lines (>=1.2x)
     base = "\n".join(f"line {i}" for i in range(100)) + "\n"
     survivor = base + "\n".join(f"added {i}" for i in range(30)) + "\n"
@@ -269,7 +269,7 @@ def test_growth_shape_declines_the_fork():
     fake2 = _FakeOrch()
     client2 = _Client(_outcome(HONOR))
     unit2, base2, surv2 = _scikit_shape_unit()   # 1380/1379: flat
-    fake2._empty_side_client = client2
+    fake2._decision_client = client2
     out2 = Orchestrator._empty_side_decision_fork(
         fake2, unit2, surv2, False, 0.9, base2, surv2)
     assert out2 == ("accepted-outcome",)
@@ -328,7 +328,7 @@ def test_packet_state_conditional_for_current_deleting():
         structural_metadata={})
     fake = _FakeOrch()
     client = _Client(_outcome(KEEP))
-    fake._empty_side_client = client
+    fake._decision_client = client
     Orchestrator._empty_side_decision_fork(
         fake, unit2, survivor, True, 0.9, base, survivor)
     state = "\n".join(_question_of(client).context)
@@ -341,7 +341,7 @@ def test_criteria_carry_the_actual_numbers_and_effects():
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
     unit, base, survivor = _scikit_shape_unit(changed=8)
-    fake._empty_side_client = client
+    fake._decision_client = client
     Orchestrator._empty_side_decision_fork(
         fake, unit, survivor, False, 0.9, base, survivor)
     q = _question_of(client)
@@ -365,7 +365,7 @@ def test_numbers_only_payload_fits_any_window():
     fake = _FakeOrch()
     client = _Client(_outcome(HONOR))
     unit, base, survivor = _scikit_shape_unit(deleter_lines=10_000)
-    fake._empty_side_client = client
+    fake._decision_client = client
     Orchestrator._empty_side_decision_fork(
         fake, unit, survivor, False, 0.95, base, survivor)
     q = _question_of(client)

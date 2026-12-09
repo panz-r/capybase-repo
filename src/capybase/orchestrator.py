@@ -1249,12 +1249,20 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         from capybase.decisions import build_client
         from capybase.investigation import CentralInvestigator
 
-        # THE reusable request path: the factory yields the
-        # budgeted cached chokepoint, or None (= B-mode) when the
-        # systemone section is absent/not-ready.
+        # THE reusable request path: ONE budgeted cached chokepoint per
+        # session, built here — the Budget (the whole-session ceiling,
+        # the ask wall, the breaker) and the replay cache live on the
+        # CachedClient, so per-seat clients meant seven budgets and a
+        # replay cache per seat: the same wire body asked through two
+        # seats paid the wire twice. Every decision seat borrows this
+        # client (getattr(self, "_decision_client", None)). The factory
+        # yields None (= B-mode) when the systemone section is
+        # absent/not-ready.
+        self._decision_client = build_client(
+            getattr(config, "systemone", None))
         self._m15_investigator = CentralInvestigator(
             str(self.git.repo),
-            build_client(getattr(config, "systemone", None)),
+            self._decision_client,
             journal=getattr(self, "journal", None))
 
         def _investigator(unit):
@@ -2887,15 +2895,12 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         return None  # no source candidate passed; fall through to LLM
 
     def _seats_client(self):
-        """S30-DECISION-SEATS: the shared, lazily-built decision client
-        (the budgeted cached chokepoint; None = the endpoint section is
-        absent/not-ready and every seat fail-opens to today)."""
-        client = getattr(self, "_decision_seats_client", None)
-        if client is None:
-            from capybase.decisions import build_client
-            client = self._decision_seats_client = build_client(
-                getattr(self.config, "systemone", None))
-        return client
+        """S30-DECISION-SEATS: the session's ONE decision client — the
+        budgeted cached chokepoint every seat borrows (None = the
+        endpoint section is absent/not-ready and every seat fail-opens
+        to today). Built once in __init__ beside the investigator's;
+        the seats never build their own."""
+        return getattr(self, "_decision_client", None)
 
     def _conflict_shape_gate(self, unit, validation, decision):
         """S30-DECISION-SEATS B: the conflict-shape gate.
@@ -17072,8 +17077,7 @@ attach_brief_advisory(prompt, _brief, _budget)
         wire_error = None
         question = None
         try:
-            from capybase.decisions import (
-                DecisionQuestion, ask_question, build_client)
+            from capybase.decisions import DecisionQuestion, ask_question
             state = [
                 "fork: a merged file failed its build after the repair "
                 "loop could not clear it; both sides' whole files "
@@ -17163,10 +17167,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 allow_none=True,
                 key="stall_frame_fork",
             )
-            client = getattr(self, "_stall_frame_client", None)
-            if client is None:
-                client = self._stall_frame_client = build_client(
-                    getattr(self.config, "systemone", None))
+            client = getattr(self, "_decision_client", None)
             out = ask_question(client, question, unit_key=f"{path}:stall")
             if (out is not None and out.ok and out.answer is not None
                     and out.answer.choice in question.allowed_answers()):

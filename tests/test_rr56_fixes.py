@@ -143,7 +143,7 @@ def _consult_drive(probs, choice):
         _add_add_consult_tried=set(),
         _step_file_sides={"f.py": {"replayed": "R" * 200}},
         _micro_stage_sides=lambda p: ({"replayed": "R" * 200}, ""),
-        _intent_consult_client=_Client(),
+        _decision_client=_Client(),
     )
     unit = NS(original_worktree_text="l\n" * 50)
     accepted = [(unit, NS(model_name="other", provenance="x"))]

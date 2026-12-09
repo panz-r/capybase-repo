@@ -133,7 +133,7 @@ def _outcome(choice=None, *, ok=True, error=None):
 
 
 def _fork(fake, client=None):
-    fake._stall_frame_client = client
+    fake._decision_client = client
     return Orchestrator._try_stall_frame_fork(fake, fake.result)
 
 

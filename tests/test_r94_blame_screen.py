@@ -295,6 +295,7 @@ def test_m_band_short_circuits_without_wire(residue_orch, monkeypatch):
         raise AssertionError("the certain band never touches the wire")
 
     monkeypatch.setattr(dec, "build_client", _boom)
+    residue_orch._decision_client = _Client(None)
     # Force the certain band: parents and authored carry none of the
     # named symbols.
     residue_orch._both_sides = {"src/h.h": ("int a;", "int b;")}
@@ -310,11 +311,10 @@ def test_m_band_short_circuits_without_wire(residue_orch, monkeypatch):
 
 
 def test_d_skip_on_independent_with_margin(residue_orch, monkeypatch):
-    import capybase.decisions as dec
     client = _Client(_Answer("failure_independent_of_merge",
                              {"failure_independent_of_merge": 0.82,
                               "failure_may_trace_to_merge": 0.18}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    residue_orch._decision_client = client
     from capybase.blame_screen import blame_ladder_skip
     out = blame_ladder_skip(residue_orch, _NoOracleResult(),
                             residue_orch._both_sides)
@@ -334,10 +334,9 @@ def test_d_no_oracle_in_payload(residue_orch, monkeypatch):
     context carries the seam diagnostics, the authored digest, and
     the parent digests — and NOTHING else (an oracle-only canary
     string must be absent)."""
-    import capybase.decisions as dec
     client = _Client(_Answer("failure_may_trace_to_merge",
                              {"failure_may_trace_to_merge": 0.9}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    residue_orch._decision_client = client
     from capybase.blame_screen import blame_ladder_skip
     blame_ladder_skip(residue_orch, _NoOracleResult(),
                       residue_orch._both_sides)
@@ -350,10 +349,9 @@ def test_d_no_oracle_in_payload(residue_orch, monkeypatch):
 
 
 def test_d_decline_runs_ladder(residue_orch, monkeypatch):
-    import capybase.decisions as dec
     client = _Client(_Answer("failure_may_trace_to_merge",
                              {"failure_may_trace_to_merge": 0.91}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    residue_orch._decision_client = client
     from capybase.blame_screen import blame_ladder_skip
     assert blame_ladder_skip(residue_orch, _NoOracleResult(),
                              residue_orch._both_sides) is None
@@ -365,25 +363,23 @@ def test_d_decline_runs_ladder(residue_orch, monkeypatch):
 def test_d_margin_and_transport_decline(residue_orch, monkeypatch):
     """RR56-07: a near-tie never skips; a dead wire fails open —
     both leave the ladder running exactly as today."""
-    import capybase.decisions as dec
     from capybase.blame_screen import blame_ladder_skip
     tie = _Client(_Answer("failure_independent_of_merge",
                           {"failure_independent_of_merge": 0.51,
                            "failure_may_trace_to_merge": 0.49}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: tie)
+    residue_orch._decision_client = tie
     assert blame_ladder_skip(residue_orch, _NoOracleResult(),
                              residue_orch._both_sides) is None
     down = _Client(None, ok=False, error="transport")
-    monkeypatch.setattr(dec, "build_client", lambda cfg: down)
+    residue_orch._decision_client = down
     assert blame_ladder_skip(residue_orch, _NoOracleResult(),
                              residue_orch._both_sides) is None
 
 
 def test_d_latch_asks_once(residue_orch, monkeypatch):
-    import capybase.decisions as dec
     client = _Client(_Answer("failure_may_trace_to_merge",
                              {"failure_may_trace_to_merge": 0.9}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    residue_orch._decision_client = client
     from capybase.blame_screen import blame_ladder_skip
     assert blame_ladder_skip(residue_orch, _NoOracleResult(),
                              residue_orch._both_sides) is None
@@ -430,7 +426,6 @@ def test_r94a_template_chain_d_asks_and_skips(monkeypatch):
     """The full wire on the widened band: M declines, D asks ONE
     question carrying the RAW error line (no symbols to summarize),
     and an independent-with-margin answer skips the ladder."""
-    import capybase.decisions as dec
     orch = _Orch(
         merged=["src/execution/physical_operator.cpp"],
         staged={"src/execution/physical_operator.cpp": "void f();"},
@@ -440,7 +435,7 @@ def test_r94a_template_chain_d_asks_and_skips(monkeypatch):
     client = _Client(_Answer("failure_independent_of_merge",
                              {"failure_independent_of_merge": 0.88,
                               "failure_may_trace_to_merge": 0.12}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    orch._decision_client = client
     from capybase.blame_screen import blame_ladder_skip
     out = blame_ladder_skip(orch, _NoOracleResult(), orch._both_sides)
     assert out is not None and out.startswith("blame adjudicated (D)")
@@ -636,11 +631,10 @@ def test_an_error_the_gate_attributed_to_the_merge_never_skips_the_ladder(
     "independent of the merge"). A line the gate attributed to a merged
     path is a merged-file error whatever path it prints: the screen
     declines, no adjudication is asked, the ladder runs."""
-    import capybase.decisions as dec
     client = _Client(_Answer("failure_independent_of_merge",
                              {"failure_independent_of_merge": 0.9,
                               "failure_may_trace_to_merge": 0.1}))
-    monkeypatch.setattr(dec, "build_client", lambda cfg: client)
+    residue_orch._decision_client = client
     line = ("sqlite3.c:163254:7: error: label 'opendb_out' used but not "
             "defined")
     residue_orch._seam_entry_diagnostics = [line]

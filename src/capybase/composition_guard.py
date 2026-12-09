@@ -487,8 +487,7 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
     ]
     payload = {"check": "intent_contradiction", **facts}
     try:
-        from capybase.decisions import (
-            DecisionQuestion, ask_question, build_client)
+        from capybase.decisions import DecisionQuestion, ask_question
         question = DecisionQuestion(
             text=(
                 "A rebase conflict resolved deterministically to the "
@@ -517,10 +516,7 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
             allow_none=True,
             key="intent_contradiction_wholesale_rewrite",
         )
-        client = getattr(orch, "_intent_consult_client", None)
-        if client is None:
-            client = orch._intent_consult_client = build_client(
-                getattr(orch.config, "systemone", None))
+        client = getattr(orch, "_decision_client", None)
         outcome = ask_question(client, question, unit_key=path)
         payload["asked"] = True
         if (outcome is not None and outcome.ok
@@ -668,8 +664,7 @@ def add_add_consult(orch, path, accepted, buffer):
     payload = {"check": "add_add", **facts,
                "buffer_len": len(buffer or "")}
     try:
-        from capybase.decisions import (
-            DecisionQuestion, ask_question, build_client)
+        from capybase.decisions import DecisionQuestion, ask_question
         from capybase.decision_seats import _digest
         question = DecisionQuestion(
             text=(
@@ -715,10 +710,7 @@ def add_add_consult(orch, path, accepted, buffer):
             allow_none=True,
             key="add_add_wholesale_take",
         )
-        client = getattr(orch, "_add_add_consult_client", None)
-        if client is None:
-            client = orch._add_add_consult_client = build_client(
-                getattr(orch.config, "systemone", None))
+        client = getattr(orch, "_decision_client", None)
         outcome = ask_question(client, question, unit_key=path)
         payload["asked"] = True
         if (outcome is not None and outcome.ok

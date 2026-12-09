@@ -44,7 +44,7 @@ def test_fu702_add_add_wire_error_releases_the_latch():
         _step_file_sides={"f.py": {
             "current": "a\n" * 30, "replayed": "b\n" * 40,
             "base": ""}},
-        _add_add_consult_client=object())
+        _decision_client=object())
     unit = NS(original_worktree_text="x\n" * 50)
     accepted = [(unit, NS(model_name="other", provenance="p"))]
     state = {"calls": 0}
