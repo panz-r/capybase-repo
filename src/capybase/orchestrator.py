@@ -17419,7 +17419,7 @@ attach_brief_advisory(
     def _stash_inject_outcome(self, path, unit_id, symbol) -> None:
         """RR29-65: stash at EVERY symbol_inject_applied exit — S28-260's
         per-inject measurement covered the decllocal rung alone; the
-        five sibling exits (hoist, line_replace, derived_prototype,
+        four sibling exits (hoist, derived_prototype,
         synthesized_declaration, legacy inject) shipped unmeasured,
         and the census read a clean record for the misfire class it
         could not see (RR29-57's hoist among them)."""
