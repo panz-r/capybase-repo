@@ -634,12 +634,28 @@ def materialize_series_context(source_repo, merge_sha: str,
                 # on ln[3:] missed every special path and the
                 # materializer falsely fell back to LEGACY_FLATTENED
                 # (dropping the series ancestry) for exactly the
-                # paths whose names need it most.
-                st = _git(target_repo, "status", "--porcelain", "-z")
-                conflicted = any(
-                    ln[0:2] in ("DD", "AU", "UD", "UA", "DU", "AA",
-                                "UU") and ln[3:] == conflict_path
-                    for ln in st.stdout.split("\0") if ln)
+                # paths whose names need it most. The parsing rides
+                # run_git_bytes with surrogateescape, as the twin
+                # below (RR57-50): the replace-decode runner minted
+                # U+FFFD into a non-UTF-8 name and it never equaled
+                # the case's (surrogateescape) path — the same false
+                # fallback for exactly that class; and the return
+                # code is CHECKED like the twin's (a timed-out
+                # status — rc −1, empty output — read "not
+                # conflicted" too).
+                from capybase.git_backend import run_git_bytes
+                st = run_git_bytes(target_repo,
+                                   "-c", "rerere.enabled=false",
+                                   "status", "--porcelain", "-z",
+                                   env=plumbing_env())
+                conflicted = (
+                    st.returncode == 0 and any(
+                        tok[0:2].decode("ascii", "replace") in (
+                            "DD", "AU", "UD", "UA", "DU", "AA",
+                            "UU")
+                        and tok[3:].decode("utf-8", "surrogateescape")
+                        == conflict_path
+                        for tok in st.stdout.split(b"\0") if tok))
                 if not conflicted:
                     result = MaterializationResult(
                         mode=LEGACY_FLATTENED,

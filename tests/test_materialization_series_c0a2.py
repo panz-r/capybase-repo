@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from capybase.materialization import (
     LEGACY_FLATTENED,
     SERIES_CONTEXT,
@@ -746,3 +748,93 @@ def test_rr25_14_sha256_preserves_target_and_octopus(tmp_path):
         current_text="one\n", replayed_text="two\n")
     assert not check.usable
     assert "octopus" in check.reason
+
+
+def test_a_non_utf8_conflicted_path_is_recognised():
+    """(fails pre-fix): the delete-class gate asked the porcelain
+    status through the replace-decoding runner (_git → run_git): a
+    path whose on-disk name is not clean UTF-8 decodes with U+FFFD
+    and never equals the case's surrogateescape name — `conflicted`
+    read False and the case fell back to the flattened form with the
+    reason "neither markers nor a conflicted status at the anchored
+    path", for exactly the path class the -z form was adopted to
+    serve. The twin below (the sibling-conflicts seat) already
+    parses through run_git_bytes with surrogateescape; this seat does
+    the same, and checks the return code like the twin (a timed-out
+    status — rc −1, empty output — read "not conflicted" too).
+
+    The fixture builds its repo on tmpfs: a ZFS dataset mounted with
+    utf8only rejects a non-UTF-8 name at creation (EILSEQ), so such
+    a repo cannot exist there for any code to misread — the pin runs
+    where the disease can."""
+    import shutil
+    import subprocess as _sp
+    import tempfile
+    raw = b"src/assets/ic\xffon.png"
+    name = os.fsdecode(raw)
+    try:
+        repo = Path(tempfile.mkdtemp(prefix="c0a2-utf8-",
+                                     dir="/dev/shm"))
+    except OSError:
+        pytest.skip("no tmpfs scratch root for a non-UTF-8 name")
+    try:
+        (repo / "src" / "assets").mkdir(parents=True)
+
+        def write_raw(content: bytes) -> None:
+            # a non-UTF-8 name cannot pass a text-mode open (the
+            # path itself strict-encodes); create and write by bytes
+            fd = os.open(os.path.join(os.fsencode(str(repo)), raw),
+                         os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                         0o644)
+            os.write(fd, content)
+            os.close(fd)
+
+        def gitp(*a, ok=True):
+            # BYTES capture — git ECHOES the hostile name in its
+            # messages (the merge conflict notice); the text decoders
+            # strict-decode is exactly the crash class under test
+            r = _sp.run(["git", "-C", str(repo), *a],
+                        capture_output=True)
+            if ok:
+                assert r.returncode == 0, (a, r.stderr)
+            return r
+
+        write_raw(b"orig\n")
+        gitp("init", "-q", "-b", "main")
+        gitp("add", "-A")
+        gitp("-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "base")
+        gitp("checkout", "-q", "-b", "upstream")
+        write_raw(b"guide v2\n")
+        gitp("add", "-A")
+        gitp("-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "u1")
+        gitp("checkout", "-q", "main")
+        gitp("checkout", "-q", "-b", "topic")
+        gitp("rm", "-q", name)
+        gitp("-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "t1 delete")
+        m = gitp("-c", "user.email=t@t", "-c", "user.name=t",
+                 "merge", "--no-edit", "upstream", ok=False)
+        assert m.returncode != 0   # the modify/delete conflict
+        gitp("rm", "-q", name)
+        gitp("-c", "user.email=t@t", "-c", "user.name=t",
+             "commit", "-qm", "resolved")
+        # rev-parse answers ASCII hex — safe to strict-decode for
+        # the str parameter the materializer takes
+        merge_sha = gitp("rev-parse", "HEAD").stdout.decode().strip()
+        check = verify_anchor(
+            repo, merge_sha, case_path=name,
+            current_text="guide v2\n", replayed_text="")
+        assert check.usable is True
+        target = Path(tempfile.mkdtemp(
+            prefix="c0a2-utf8-t-", dir=str(repo.parent))) / "r"
+        result = materialize_series_context(
+            repo, merge_sha, target, conflict_path=name,
+            current_text="guide v2\n", replayed_text="")
+        # pre-fix: LEGACY_FLATTENED — the U+FFFD-mangled status line
+        # never equaled the case's surrogateescape path, so the
+        # materializer read the conflict as absent
+        assert result.mode == SERIES_CONTEXT, (name, result.reason)
+    finally:
+        shutil.rmtree(repo, ignore_errors=True)
