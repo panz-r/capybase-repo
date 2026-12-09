@@ -2003,8 +2003,12 @@ def parse_family_a(source: str, language: str | None = "rust") -> FileIR:
             # Canonical marker classification (parsers.is_marker_line via
             # _is_conflict_marker_line): every marker is exactly 7 chars, so
             # the 7-char line head either IS one of the four markers or the
-            # line isn't a marker.
-            if _is_conflict_marker_line(src[line_start : line_start + 7]):
+            # line isn't a marker. The head is sliced at the FIRST
+            # NON-WHITESPACE byte — the gate above admits an indented marker
+            # (Family B takes the whole line and strips it), and a slice from
+            # line_start carried the indent, failed the 7-char test, and let
+            # the `<`/`=`/`>` characters accumulate into the token buffer.
+            if _is_conflict_marker_line(src[i : i + 7]):
                 # Close all open units.
                 while stack:
                     _close_a_unit(stack.pop(), brace_depth + 1, src, units, stack, language, _line_index)
