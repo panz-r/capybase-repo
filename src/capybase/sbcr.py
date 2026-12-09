@@ -270,15 +270,20 @@ class CombinationResolution:
 
 def _effective_base(unit: ConflictUnit) -> str:
     """The conflict's true base region: the diff3-refined base when the extractor
-    recorded one, else the raw marker base.
+    recorded one, else the whole stage-1 blob.
 
-    The raw ``unit.base.text`` is the text between the ``|||||||`` and ``=======``
-    markers as git wrote them — which can include adjacent context lines that
-    aren't actually part of the conflict's ancestor region. The extractor's
-    ``_refine_with_diff3`` recomputes the minimal conflict base via
-    ``git merge-file``; when available, that is the accurate ancestor region and
-    is what the empty/non-empty scope check should see. Missing keys are treated
-    as "no refinement" (fall back to raw) — refinement is advisory.
+    The raw ``unit.base.text`` is NOT a hunk: extraction binds it to the
+    WHOLE stage-1 blob (the entire merge-base file; the hunk's own
+    ``|||||||``..``=======`` section rides separately in
+    ``marker_base_text``). A whole-file base read against block sides
+    makes an empty/non-empty scope check answer "is the base FILE
+    non-empty" instead of "is this dispute's ancestor region non-empty"
+    — for every conflict the same yes. So the refined base (the
+    extractor's ``_refine_with_diff3`` minimization via ``git
+    merge-file``) is load-bearing here, not merely more accurate: it is
+    the only grain on which the scope check means what its caller asks.
+    Missing keys are treated as "no refinement" (fall back to the whole
+    blob) — refinement is advisory.
     """
     # RR15-47: assignment-bypassed None (pydantic normalizes only at
     # construction) — the advisory refinement falls back to the raw base.
