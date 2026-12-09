@@ -4003,8 +4003,6 @@ def _try_dependency_version_resolution(unit: ConflictUnit) -> str | None:
     if not all(_semver_key(v)[0] == 1
                for v in (cur_v, rep_v, base_v)):
         return None
-    cur_v, cur_q = cur_x
-    rep_v, rep_q = rep_x
 
     # The sides must be IDENTICAL except for the version literal. Normalize by
     # replacing each side's version with a placeholder, then compare tokens.
