@@ -7252,9 +7252,19 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                      "gate": _gate},
                     self.step)
                 return "advanced"
-            self._shadow_emit("patch_map_transport_skipped",
-                              {"commit": stopped,
-                               "reason": "continue_failed"}, self.step)
+            # FU-PH15-6 (b), the plan rescue's twin: the decline must not
+            # LEAK the landing. The constructed text stands staged and the
+            # unmerged stages were cleared above, so the fall-through
+            # gather sees "no conflict units", the resolver never takes
+            # the stop, and the loop continues the rebase over a text no
+            # full gate judged. Restore the conflict byte-exactly.
+            _ok_restore = self._restore_plan_rescue_landing(
+                _snap, list(results))
+            self._shadow_emit(
+                "patch_map_transport_skipped",
+                {"commit": stopped,
+                 "reason": "continue_failed",
+                 "restored": _ok_restore}, self.step)
             return "fall_through"
         self._shadow_emit("patch_map_rescued",
                           {"commit": stopped,

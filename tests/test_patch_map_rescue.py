@@ -121,6 +121,58 @@ def test_rescue_transports_conflict_without_model(tmp_path):
 
 
 
+def test_a_continue_refused_at_the_same_stop_does_not_leak_the_landing(
+        tmp_path, monkeypatch):
+    """Both whole-commit landings restore-first (`checkout HEAD -- path`),
+    which clears the index's unmerged stages before the constructed text is
+    written and staged. The plan rescue undoes its landing when the continue
+    fails at the SAME stop; the transport rescue — the older sibling, and
+    the one that runs first — did not. The fall-through gather then found
+    no unmerged path, the resolver never ran, and the loop continued the
+    rebase over a staged text no full gate had judged."""
+    from types import SimpleNamespace
+
+    import capybase.git_backend as gb
+    from capybase.orchestrator import Orchestrator
+
+    real_continue = gb.GitBackend.continue_rebase_seeded
+    refused = {"n": 0}
+
+    def _refused_once(self, message):
+        refused["n"] += 1
+        if refused["n"] == 1:
+            return SimpleNamespace(ok=False, returncode=1, stdout="",
+                                   stderr="refused by a hook"), False
+        return real_continue(self, message)
+
+    monkeypatch.setattr(gb.GitBackend, "continue_rebase_seeded", _refused_once)
+    seen = {}
+    real_plan = Orchestrator._plan_rescue
+
+    def _spy(self):
+        # the next taker of the stop, after the transport declined it:
+        # what the index holds for it
+        if "unmerged" not in seen and any(
+                e.event_type == "patch_map_transport_skipped"
+                for e in self.journal.read_events()):
+            seen["unmerged"] = [u.path for u in self.git.list_unmerged_paths()]
+        return real_plan(self)
+
+    monkeypatch.setattr(Orchestrator, "_plan_rescue", _spy)
+    repo, _head = _adjacent_conflict_repo(tmp_path, "leaked")
+    client = CountingClient()
+    report = run_candidate_rebase(
+        _config(repo), repo, "main",
+        resolution_engine=ResolutionEngine(_config(repo).model,
+                                           client=client))
+    events = _journal_events(report)
+    skipped = [e["payload"] for e in events
+               if e.get("event_type") == "patch_map_transport_skipped"]
+    assert skipped and skipped[0]["reason"] == "continue_failed"
+    assert seen.get("unmerged") == ["f.py"]
+    assert skipped[0]["restored"] is True
+
+
 def test_cli_flag_sets_the_coarse_switch(monkeypatch):
     """P21's CLI wiring, pinned at the seam: --no-patch-map must arm
     the COARSE env before the mode dispatch — the candidate and the
