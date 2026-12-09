@@ -118,7 +118,11 @@ def test_family_line_axis_gate():
         "list_union.py": 0,
         "import_union.py": 4,   # RR61-01: the dead _replace_line
                                 # carried one; deleted with the census
-        "manifest_union.py": 5,
+        "manifest_union.py": 3,  # the gate and the splice read one
+                                # matcher for a table-scoped array;
+                                # its two keepends walks (the
+                                # occurrence offsets and the context's)
+                                # remain
         # RF-753 (RR38-21): ported to the family axis at allowlist
         # ZERO — the three shapes this module carried are now named
         # so a fourth cannot hide: (1) the keepends byte-offset walk
@@ -127,8 +131,11 @@ def test_family_line_axis_gate():
         # rebuild (file_lines + file_eol — a CRLF subtree shipped
         # all-LF certified APPLIED before the port).
         "keyed_item_union.py": 0,
-        "named_field_union.py": 1,
-        "attribute_meta_union.py": 2,
+        # the other side's walk reads the "\n" axis (the law its own
+        # comment and its keyed-item twin state); ported to ZERO
+        "named_field_union.py": 0,
+        # the other side's walk reads the "\n" axis; one site remains
+        "attribute_meta_union.py": 1,
         "deletion_union.py": 1,
         # RR36-04 (RF-724): the patch_map chain shares ONE axis — the
         # plan grid, materialize, residual triples, the partial
