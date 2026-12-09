@@ -71,6 +71,7 @@ class InteractiveMixin:
             units_by_path = gathered.units_by_path
 
         aborted = False
+        resolved_paths: list[str] = []
         for path, units in units_by_path.items():
             if aborted:
                 break
@@ -145,6 +146,7 @@ class InteractiveMixin:
                                     self._stage_after_edit(path, result)
                                     accepted = []  # don't double-splice
                                     file_consumed = True
+                                    resolved_paths.append(path)
                                     break
                                 continue
                             if choice2 == "paste":
@@ -168,6 +170,7 @@ class InteractiveMixin:
                     if self._interactive_edit_file(path, restore_conflict=restore):
                         self._stage_after_edit(path, result)
                         accepted = []  # file resolved wholesale by direct edit
+                        resolved_paths.append(path)
                         break  # next file
             if aborted or not accepted:
                 continue
@@ -175,6 +178,7 @@ class InteractiveMixin:
             original = accepted[0][0].original_worktree_text
             buffer = _resolved_buffer(original, accepted)
             self._write_and_stage(path, buffer, result, accepted=accepted)
+            resolved_paths.append(path)
 
         if aborted:
             self.out("  aborting rebase as requested")
@@ -200,7 +204,12 @@ class InteractiveMixin:
         result.reason = None
         self.journal.emit(
             "interactive_resolved",
-            {"path": path if not aborted else "", "step": self.step},
+            # the RESOLVED paths — the files the human settled this run
+            # (the old payload carried the loop's LAST key under a dead
+            # `if not aborted` guard: an aborted run returned long
+            # before this emit). The per-unit/per-file emitters keep
+            # their own payload shapes.
+            {"paths": resolved_paths, "step": self.step},
             step_index=self.step,
         )
         return self.run()

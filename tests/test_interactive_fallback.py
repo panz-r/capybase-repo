@@ -385,3 +385,35 @@ def test_rr22_37_none_text_cannot_reach_the_bundle_writer(tmp_path):
     out = write_review_bundle(paths, reason="probe", candidate=cand)
     assert out.exists()
     assert "def x(): pass" in out.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# The run-level interactive_resolved event: the RESOLVED paths.
+# ---------------------------------------------------------------------------
+
+
+def test_run_level_resolved_event_carries_the_resolved_paths(
+        py_repo_before_rebase):
+    """The interactive fallback's RUN-level ``interactive_resolved``
+    event must carry the paths the human resolved — not the loop
+    variable's last key dressed in a dead `if not aborted` guard (an
+    aborted run returns long before the emit). The per-unit and
+    per-file events keep their own payload shapes."""
+    repo = py_repo_before_rebase["repo"]
+    merged = py_repo_before_rebase["merged"]
+    engine = ResolutionEngine(_config(repo).model, client=FailingClient())
+    reader = ScriptedReader(["1", merged])
+    orch = Orchestrator(
+        _config(repo), repo=str(repo), resolution_engine=engine,
+        stdin_reader=reader, out=lambda *_a, **_k: None,
+    )
+    _force_interactive(orch)
+    result = orch.rebase("main")
+    assert not result.escalated, result.reason
+    evs = [e for e in orch.journal.read_events()
+           if e.event_type == "interactive_resolved"]
+    run_level = [e for e in evs if "paths" in e.payload]
+    assert run_level, "no run-level resolved event with paths"
+    assert run_level[-1].payload["paths"] == ["app.py"]
+    # the per-unit/per-file emitters keep their own shapes
+    assert any("mode" in e.payload for e in evs)
