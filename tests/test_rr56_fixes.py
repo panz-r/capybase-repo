@@ -336,8 +336,9 @@ def test_rr56_0709_margin_guards_at_the_fork_wires():
     """RR56-07/09 (structural): both fork wires run boundary_margin_ok
     on SystemOne's answer before enacting a destructive take — the tie
     wire's whole-frame take and the empty-side fork's honor/keep."""
-    src = (_SRC / "orchestrator.py").read_text()
-    # the stall frame fork tie wire
+    # the stall frame fork tie wire (the fork's body lives in
+    # stall_frame_fork; the orchestrator's method is one delegation)
+    src = (_SRC / "stall_frame_fork.py").read_text()
     i = src.index('unit_key=f"{path}:stall"')
     window = src[i:i + 1400]
     assert "boundary_margin_ok" in window

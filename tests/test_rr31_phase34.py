@@ -24,9 +24,13 @@ def test_rr31_32_endorsement_is_path_keyed_across_steps():
     src = (REPO / "src/capybase/orchestrator.py").read_text()
     assert src.count("_decided.add(path)") == 2, src.count(
         "_decided.add(path)")
-    i = src.index("declined_intent_consult_decided")
-    seg = src[i - 400:i]
-    assert "if path in getattr(self" in seg
+    # the fork's decline check sits in the fork's body, which lives in
+    # stall_frame_fork (the orchestrator's method is one delegation; the
+    # body names its object `orch`)
+    fork = (REPO / "src/capybase/stall_frame_fork.py").read_text()
+    i = fork.index("declined_intent_consult_decided")
+    seg = fork[i - 400:i]
+    assert "if path in getattr(orch" in seg
 
 
 

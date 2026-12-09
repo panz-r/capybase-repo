@@ -70,6 +70,7 @@ SPLIT_MODULES = {
     # orchestrator inherits (the stage-5 law); listed so the acyclicity
     # and size pins cover it
     "empty_side": [],
+    "stall_frame_fork": [],
 }
 
 
@@ -410,6 +411,29 @@ def test_three_seats_live_outside_the_orchestrator():
         assert callable(getattr(module, name)), (module.__name__, name)
         src = inspect.getsource(getattr(O.Orchestrator, method))
         assert f"{name}(self," in src and src.count("\n") <= 8, src
+
+
+def test_the_stall_frame_family_lives_outside_the_orchestrator():
+    """The tripwire above is a cap, and the stall frame fork's family had
+    crowded it over. Four seats of one subject — the fork, its multi-file
+    frame probe, the attribution and the side texts they read — live in
+    stall_frame_fork, moved together so the family's calls stay inside
+    one module. Each keeps a delegating method under its old name, so
+    every caller and every test seam is unchanged."""
+    import capybase.stall_frame_fork as fork
+    for name, method in (
+            ("stall_stage_sides", "_stall_stage_sides"),
+            ("stall_attributed_path", "_stall_attributed_path"),
+            ("stall_multi_frame_probe", "_stall_multi_frame_probe"),
+            ("try_stall_frame_fork", "_try_stall_frame_fork")):
+        assert callable(getattr(fork, name)), name
+        src = inspect.getsource(getattr(O.Orchestrator, method))
+        assert f"{name}(self," in src and src.count("\n") <= 8, src
+    # the era seam is routed, not bypassed: the one private name the
+    # family reads resolves through the orchestrator's globals
+    home = (REPO / "src/capybase/stall_frame_fork.py").read_text()
+    assert "_orch_mod._true_stage_sides(" in home
+    assert not re.search(r"(?<![.\w])_true_stage_sides\(", home)
 
 
 def test_new_modules_import_no_orchestrator_at_top_level():

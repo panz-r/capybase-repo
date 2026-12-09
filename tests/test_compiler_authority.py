@@ -491,12 +491,25 @@ def test_rr3_every_merged_paths_consumer_reads_the_union():
     the frame fork, micro-CEGIS, the attribution, and the waiver all
     source merged paths through _step_merged_paths — and the three
     RR3 sites no longer carry a bare result-channel read."""
+    import importlib
     import inspect
+    import re
     from capybase.orchestrator import Orchestrator
+
+    def body_source(name):
+        """The seat's own source — or, where the method is one delegation
+        (its docstring names the home), the body's source in that home."""
+        src = inspect.getsource(getattr(Orchestrator, name))
+        m = re.search(r"\(the body is\s+(\w+)\.(\w+)\)", src)
+        if m is None:
+            return src
+        home = importlib.import_module("capybase." + m.group(1))
+        return inspect.getsource(getattr(home, m.group(2)))
+
     for name in ("_stall_attributed_path", "_try_stall_frame_fork",
                  "_try_micro_cegis", "_attribute_gate_errors",
                  "_indictment_content_independent"):
-        src = inspect.getsource(getattr(Orchestrator, name))
+        src = body_source(name)
         assert "_step_merged_paths(" in src, name
         assert 'list(getattr(result, "units_by_path", {}) or {})' \
             not in src, f"{name} still reads the bare result channel"
