@@ -373,9 +373,14 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
     brace_depth = 0
     paren_depth = 0
     bracket_depth = 0
-    # Namespace transparency: namespaces open a scope whose members surface at
-    # brace_depth 0. Track how many namespace braces we've skipped.
-    namespace_depth = 0
+    # Namespace / extern "C" transparency: these scopes open a brace whose
+    # members surface at brace_depth 0. The stack records WHICH transparent
+    # scope each skipped brace opened, so the closer pops the right one — a
+    # namespace may hold several linkage blocks, and counters tested in a
+    # fixed order closed the wrong scope (the first block's } drained the
+    # namespace count; the second block's open gate failed and its
+    # declarations left the skeleton).
+    transparent_scopes: list[str] = []
     # extern "C" { } tracking (same as C scanner — C++ headers use it too).
     extern_c_depth = 0
     # template<> prefix: when seen, skip the angle-bracket contents before
@@ -442,8 +447,8 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
         # Punctuation.
         if tok.text == "{":
             # Detect namespace Name { — transparent scope, skip the brace.
-            # Works at any namespace_depth (nested namespaces: namespace a {
-            # namespace b { ... } }).
+            # Works at any depth (nested namespaces: namespace a {
+            # namespace b { ... } } — each open pushes the scope stack).
             if (
                 brace_depth == 0
                 and extern_c_depth == 0
@@ -453,7 +458,7 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                     buf, _CPP_NAMESPACE_KEYWORDS,
                     skip=_CPP_NAMESPACE_LEADING)
             ):
-                namespace_depth += 1
+                transparent_scopes.append("namespace")
                 buf = []
                 i += 1
                 continue
@@ -465,7 +470,7 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
             # body content, and the skeleton lost every declaration
             # it held (probe pre-fix: a namespaced extern "C" block
             # extracted ZERO functions). The close-side handler
-            # already nets out (each closer decrements whichever
+            # already nets out (each closer pops whichever
             # transparent scope is open at brace 0).
             if (
                 brace_depth == 0
@@ -481,6 +486,7 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
                     and getattr(prev_tok, "kind", "") == "ident" and prev_tok.text == "extern"
                 ):
                     extern_c_depth = 1
+                    transparent_scopes.append("extern_c")
                     buf = []
                     i += 1
                     continue
@@ -533,13 +539,13 @@ def _extract_cpp_skeleton_from_tokens(tokens: list) -> SkeletonResult:
             continue
 
         if tok.text == "}":
-            # Namespace or extern "C" closing brace.
-            if namespace_depth > 0 and brace_depth == 0:
-                namespace_depth -= 1
-                i += 1
-                continue
-            if extern_c_depth > 0 and brace_depth == 0:
-                extern_c_depth = 0
+            # Namespace or extern "C" closing brace: pop the transparent
+            # scope this brace actually opened (LIFO — a namespace can hold
+            # several linkage blocks, and they nest with namespaces; the old
+            # fixed-order counter tests closed the wrong scope).
+            if transparent_scopes and brace_depth == 0:
+                if transparent_scopes.pop() == "extern_c":
+                    extern_c_depth = 0
                 i += 1
                 continue
             brace_depth = max(0, brace_depth - 1)

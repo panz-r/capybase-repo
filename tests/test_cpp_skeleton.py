@@ -463,3 +463,44 @@ namespace n {
 }
 """).functions
     assert body == ["with_body(int a)"]
+
+
+def test_two_linkage_blocks_in_one_namespace():
+    """A namespace holding TWO extern "C" blocks keeps BOTH blocks'
+    declarations. The closer tested the counters in a fixed order
+    (namespace_depth before extern_c_depth) without recording WHICH
+    transparent scope had opened, so the first block's ``}`` — taken for
+    the namespace's — drained the namespace counter; the second block's
+    open gate (extern_c_depth == 0) then failed, the block read as an
+    opaque brace, and its declarations left the skeleton (probe pre-fix:
+    the two-block namespace yielded one function, the one-block form two)."""
+    two = """
+namespace a {
+    extern "C" {
+        int g(int x);
+    }
+    extern "C" {
+        int h(int y);
+    }
+}
+"""
+    fns = extract_skeleton(two).functions
+    assert fns == ["g(int x)", "h(int y)"], fns
+
+    # control: both declarations in ONE block keep extracting
+    one = """
+namespace a {
+    extern "C" {
+        int g(int x);
+        int h(int y);
+    }
+}
+"""
+    assert extract_skeleton(one).functions == ["g(int x)", "h(int y)"]
+
+    # control: two sequential top-level linkage blocks keep extracting
+    seq = (
+        'extern "C" {\n    int g(int x);\n}\n'
+        'extern "C" {\n    int h(int y);\n}\n'
+    )
+    assert extract_skeleton(seq).functions == ["g(int x)", "h(int y)"]
