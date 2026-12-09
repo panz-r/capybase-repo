@@ -82,6 +82,22 @@ def test_code_prompt_includes_intent_map():
     assert "resolved_text" in prompt
 
 
+def test_projected_sides_carry_the_notice_in_every_two_pass_prompt():
+    """The intent, code, and plan-search prompts render the separator-
+    projected sides when the extractor projected them, so each leads
+    its sides block with the same projection notice the resolve prompt
+    carries — no prompt variant may show projected sides naked (a
+    small model echoes the projection newlines into resolved_text)."""
+    from capybase.resolution_engine import build_plan_search_prompt
+    unit = _unit()
+    unit.structural_metadata["diff3_projected"] = {
+        "current": "    return 0", "base": "    pass", "replayed": "    return 9"}
+    assert "alignment only" in build_intent_prompt(unit, _ctx())
+    intents = {"current_side_intent": [], "replayed_commit_intent": []}
+    assert "alignment only" in build_code_prompt(unit, _ctx(), intents)
+    assert "alignment only" in build_plan_search_prompt(unit, _ctx())
+
+
 # ---------------------------------------------------------------------------
 # Two-pass generation
 # ---------------------------------------------------------------------------

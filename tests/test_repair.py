@@ -86,6 +86,18 @@ def test_repair_prompt_includes_previous_attempt():
     assert "line: 1" in prompt  # structured detail
 
 
+def test_repair_prompt_carries_the_projection_notice():
+    """The repair prompt renders the separator-projected sides like the
+    resolve prompt does, so it leads its sides block with the same
+    projection notice — the repair leg is where a small model is most
+    likely to echo the projection newlines into resolved_text."""
+    unit = _unit()
+    unit.structural_metadata["diff3_projected"] = {
+        "current": "    return 0", "base": "    pass", "replayed": "    return 9"}
+    prompt = build_repair_prompt(unit, _ctx(), _candidate(), _failures())
+    assert "alignment only" in prompt
+
+
 def _multi_hunk_rust_unit():
     """A multi-hunk Rust conflict (struct + impl): base is the full file, the
     sides are narrow conflict-block fragments — the case that triggers the

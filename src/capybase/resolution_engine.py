@@ -604,6 +604,25 @@ def _prompt_sides_display(unit: ConflictUnit) -> tuple[str, str, str]:
     return cur, base, rep
 
 
+def _separator_projection_note(unit: ConflictUnit) -> str:
+    """RR29-68: the honest notice for the separator-projected sides.
+    The projected rendering puts each separator on its own line for
+    alignment; the model must not echo the projection newlines into
+    resolved_text (grammatical but user-visible style corruption of
+    unconflicted code; weak-4B targets echo by default). Every prompt
+    variant that renders the projected sides leads its sides block
+    with this — rendered INTO the sides block header, order-invariant.
+    """
+    if unit.structural_metadata.get("diff3_projected") is not None:
+        return (
+            "NOTE: the conflict sides below are shown with each "
+            "separator on its own line for alignment only. In your "
+            "resolved_text, write normal code formatting — never keep "
+            "a separator on a standalone line.\n\n"
+        )
+    return ""
+
+
 def _base_as_delta(base: str, survivor: str, side_name: str) -> str:
     """β3's renderer: the base as a unified diff against the survivor
     (annotated so the model knows what it is reading and that the
@@ -2083,20 +2102,9 @@ def _resolve_prompt_parts(
     # mirror through it) sees base-as-delta for the one-side-empty
     # class; the parsing callers keep _prompt_sides pure.
     cur_lines, base_lines, rep_lines = _prompt_sides_display(unit)
-    # RR29-68: the honest notice when the sides are separator-
-    # projected (each separator on its own line for alignment) — the
-    # model must not echo the projection newlines into resolved_text
-    # (grammatical but user-visible style corruption of unconflicted
-    # code; weak-4B targets echo by default). Rendered INTO the sides
-    # block header so every prompt variant carries it.
-    _proj_note = ""
-    if unit.structural_metadata.get("diff3_projected") is not None:
-        _proj_note = (
-            "NOTE: the conflict sides below are shown with each "
-            "separator on its own line for alignment only. In your "
-            "resolved_text, write normal code formatting — never keep "
-            "a separator on a standalone line.\n\n"
-        )
+    # RR29-68: the projection notice leads the sides block (see
+    # _separator_projection_note).
+    _proj_note = _separator_projection_note(unit)
     sv = context.structural_view
     enc_sig = sv.get("enclosing_node_signature") if sv else None
     enc_text = sv.get("enclosing_node_text") if sv else None
@@ -4081,6 +4089,9 @@ def build_repair_prompt(
     # violation. The projection and the comment mask stand as in the
     # resolve prompt.
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit, expand=True)
+    # the sides render projected (the repair prompt renders them as the
+    # resolve prompt does) — carry the same projection notice
+    _proj_note = _separator_projection_note(unit)
     side_intent = _side_intent_block(unit)
     # Structural context: the block (file structure, unit inventory, change
     # summary) is always shown. The "Required: preserve" DIRECTIVE inside it is
@@ -4275,7 +4286,7 @@ that were correct; change only what the validator flagged.
 file: {unit.path}
 language: {unit.language or 'unknown'}
 {struct_ctx}{side_intent}
-CURRENT_UPSTREAM_SIDE body:
+{_proj_note}CURRENT_UPSTREAM_SIDE body:
 {cur_lines}
 
 REPLAYED_COMMIT_SIDE body:
@@ -4670,6 +4681,7 @@ def build_intent_prompt(unit: ConflictUnit, context: ContextBundle) -> str:
     the code-generation pass.
     """
     cur_lines, base_lines, rep_lines = _prompt_sides(unit)
+    _proj_note = _separator_projection_note(unit)
     return f"""Analyze this git merge conflict and state what EACH side changed
 relative to the base. Output ONLY a JSON object with two string-list fields.
 Do NOT write code.
@@ -4677,7 +4689,7 @@ Do NOT write code.
 file: {unit.path}
 language: {unit.language or 'unknown'}
 
-CURRENT_UPSTREAM_SIDE (stage 2):
+{_proj_note}CURRENT_UPSTREAM_SIDE (stage 2):
 {cur_lines}
 
 REPLAYED_COMMIT_SIDE (stage 3):
@@ -4715,6 +4727,7 @@ def build_code_prompt(
     cur_intents = intents.get("current_side_intent", [])
     rep_intents = intents.get("replayed_commit_intent", [])
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit)
+    _proj_note = _separator_projection_note(unit)
     sv = context.structural_view
     enc_sig = sv.get("enclosing_node_signature") if sv else None
     structural_anchor = ""
@@ -4745,7 +4758,7 @@ Upstream/current side changed:
 Replayed/local side changed:
 {json.dumps(rep_intents, indent=2)}
 
-{structural_anchor}CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):
+{structural_anchor}{_proj_note}CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):
 {cur_lines}
 
 REPLAYED_COMMIT_SIDE body (exact, including leading spaces):
@@ -4766,6 +4779,7 @@ def build_plan_search_prompt(unit: ConflictUnit, context: ContextBundle) -> str:
     to prompt-variant and temperature-diverse sampling.
     """
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit)
+    _proj_note = _separator_projection_note(unit)
     sv = context.structural_view
     enc_sig = sv.get("enclosing_node_signature") if sv else None
     structural_anchor = ""
@@ -4773,7 +4787,7 @@ def build_plan_search_prompt(unit: ConflictUnit, context: ContextBundle) -> str:
         structural_anchor = f"Merging inside: {enc_sig}\n\n"
     return f"""Analyze ONE git merge conflict and propose DISTINCT resolution plans.
 
-{structural_anchor}CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):
+{structural_anchor}{_proj_note}CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):
 {cur_lines}
 
 REPLAYED_COMMIT_SIDE body (exact, including leading spaces):
