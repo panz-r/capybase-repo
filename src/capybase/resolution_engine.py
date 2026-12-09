@@ -6108,7 +6108,11 @@ class ResolutionEngine:
             unit, context, failures=failures, prev_candidate=prev_candidate,
             pending_recovery=True,
             recovery_reduced_context=(strategy == "reduced_context"))
-        resp = self._one(unit, context, prompt, PROMPT_RECOVERY)
+        # the candidate records the dispatcher's TAGGED version (the
+        # reduced-context / profile tags) — the bare constant would make
+        # a reframe draw and a reduced-context draw indistinguishable
+        # offline
+        resp = self._one(unit, context, prompt, _pv)
         return [resp] if resp is not None else []
 
     def propose_with_consensus(

@@ -114,6 +114,24 @@ def test_propose_recovery_routes_the_strategy():
     assert seen["recovery_reduced_context"] is False  # reframe default
 
 
+def test_propose_recovery_stamps_the_tagged_prompt_version():
+    """The recovery candidate records the prompt version the attempt
+    dispatcher computed (the reduced-context / profile tags), not the
+    bare recovery constant — offline attribution must tell a reframe
+    draw from a reduced-context draw."""
+    import capybase.resolution_engine as re_mod
+    eng = re_mod.ResolutionEngine.__new__(re_mod.ResolutionEngine)
+    eng.build_attempt_prompt = lambda *a, **kw: (
+        ("p", "cegis_recovery_rc.v1", []))
+    seen = {}
+    eng._one = lambda unit, context, prompt, pv: (
+        seen.update(prompt_version=pv) or "c")
+    out = eng.propose_recovery(
+        _unit(), ContextBundle(primary_text="x"), failures=None)
+    assert out == ["c"]
+    assert seen["prompt_version"] == "cegis_recovery_rc.v1"
+
+
 def test_recovery_budget_two_keeps_the_ladder_reachable():
     """The S28-157 ladder needs the second draw: budget 2 grants twice."""
     engine = RiskEngine(max_recovery_retries_per_unit=2, enable_recovery_retry=True)
