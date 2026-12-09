@@ -43,3 +43,15 @@ def test_rr53_13_wrap_control_covers_the_marker_set():
     assert embeds_wrap_delimiter(UNTRUSTED_END)
     assert embeds_wrap_delimiter(UNTRUSTED_BEGIN)
     assert not embeds_wrap_delimiter(">>>>>>> theirs")
+
+
+def test_wrap_control_reads_markers_the_canonical_way():
+    """The control layer's marker test is the canonical line test: an
+    over-long '=' run is an underline (content), and mid-line marker
+    substrings are not markers — neither may refuse sealed content;
+    a real column-0 marker still does."""
+    from capybase.model_probes import embeds_wrap_control
+    assert not embeds_wrap_control("title\n========\nbody")     # underline
+    assert not embeds_wrap_control("x = a <<<<<<< b;")          # mid-line
+    assert embeds_wrap_control("<<<<<<< HEAD")                  # real marker
+    assert embeds_wrap_control("=======\n")                     # exact-7 divider

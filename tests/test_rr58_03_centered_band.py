@@ -54,3 +54,25 @@ def test_rr58_03_no_marker_anchors_on_the_center():
     lines = band.split("\n")
     assert "line_19();" in lines or "line_20();" in lines
     assert "line_0();" not in lines and "line_39();" not in lines
+
+
+# an 8-'=' underline above the real opener: content (an RST/Markdown
+# title underline), not a conflict marker — git writes EXACTLY 7
+UNDERLINE_WINDOW = (
+    [f"consume_pre_{i}();" for i in range(30)]
+    + ["========"]
+    + [f"between_{i}();" for i in range(5)]
+    + ["<<<<<<< HEAD"]
+    + [f"consume_post_{i}();" for i in range(4)]
+)   # 41 lines; underline at index 30, the real opener at index 36
+
+
+def test_the_band_anchors_past_an_underline():
+    """The band's marker test is the canonical one: an 8-'=' underline
+    is content, so the band anchors on the real opener below it. The
+    hand-rolled prefix tuple read the underline as the anchor and
+    centred the band on it — cutting the conflict out of the window."""
+    band = _conflict_centered_band(UNDERLINE_WINDOW, 6)
+    lines = band.split("\n")
+    assert "<<<<<<< HEAD" in lines
+    assert "========" not in lines

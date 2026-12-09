@@ -1623,14 +1623,15 @@ def _conflict_centered_band(plines: list, k: int) -> str:
     ``plines[:_h] + plines[-_t:]`` kept the window's far edges and
     dropped the middle — exactly the collapsed marker plus its
     nearest flanks, the lines the "truncate to the lines nearest the
-    conflict" law demands. Anchors on the first marker-prefixed line
+    conflict" law demands. Anchors on the first marker line — the
+    canonical test, so an 8-'=' underline is content, not the anchor —
     when one survives in the window; else the window's center."""
     if k >= len(plines):
         return "\n".join(plines)
     k = max(1, k)
+    from capybase.adapters.parsers import is_marker_line
     center = next(
-        (i for i, ln in enumerate(plines)
-         if ln.startswith(("<<<<<<<", "|||||||", "=======", ">>>>>>>"))),
+        (i for i, ln in enumerate(plines) if is_marker_line(ln)),
         len(plines) // 2)
     lo = max(0, min(center - k // 2, len(plines) - k))
     hi = lo + k
@@ -2395,6 +2396,7 @@ def _collapse_conflict_blocks(text: str, *, cut: str | None = None) -> str:
     opens with a marker line is not a cut block."""
     if not text:
         return text
+    from capybase.adapters.parsers import is_marker_line
     from capybase.search_expansion import _conflict_interior
     lines = text.split("\n")
 
@@ -2422,9 +2424,9 @@ def _collapse_conflict_blocks(text: str, *, cut: str | None = None) -> str:
             break
         if not inside[i]:
             out.append(ln)
-        elif ln.startswith("<<<<<<<"):
+        elif is_marker_line(ln) == "<<<<<<<":
             out += [ln, _CONFLICT_SHOWN_ABOVE]
-        elif ln.startswith(">>>>>>>"):
+        elif is_marker_line(ln) == ">>>>>>>":
             out.append(ln)
         i += 1
     return "\n".join(out)

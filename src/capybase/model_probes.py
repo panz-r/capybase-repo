@@ -57,5 +57,8 @@ def embeds_wrap_control(text: str) -> bool:
     # |||||||) rode sealed regions verbatim (probed through the real
     # sibling_evidence_block; wrap integrity itself was never breached
     # — the exact END delimiter is embeds_wrap_delimiter's own law).
+    # The marker test is the canonical line test: an over-long '=' run
+    # is an underline and a mid-line substring is not a marker.
+    from capybase.adapters.parsers import is_marker_line
     return embeds_wrap_delimiter(text) or any(
-        m in text for m in ("<<<<<<<", "=======", ">>>>>>>", "|||||||"))
+        is_marker_line(ln) for ln in text.splitlines())

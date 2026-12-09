@@ -200,6 +200,19 @@ def test_parse_replacement_declines_the_unusable():
     assert parse_replacement(json.dumps({"replacement": "...\n"})) is None
 
 
+def test_parse_replacement_declines_the_diff3_base_marker():
+    """The marker refusal reads the canonical marker test: a diff3
+    base-marker line (|||||||) echoed into the replacement is conflict
+    scaffolding and declines, like the other three prefixes do."""
+    assert parse_replacement(json.dumps(
+        {"replacement": "a();\n||||||| merged common ancestors\nb();"}
+    )) is None
+    # a pure-'=' underline is content, not scaffolding — it survives
+    assert parse_replacement(json.dumps(
+        {"replacement": "title\n========\nbody;"}
+    )) == "title\n========\nbody;"
+
+
 def test_repair_lines_keeps_indentation_and_terminator():
     from capybase.arity_repair import _repair_lines
     lines = BUFFER.split("\n")

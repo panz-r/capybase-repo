@@ -302,7 +302,7 @@ def parse_replacement(raw: str) -> str | None:
     """The corrected statement from ``{"replacement": "..."}``; None when the
     reply is not that shape, is empty, or carries conflict markers or an
     elision placeholder (the model summarising instead of writing)."""
-    from capybase.adapters.parsers import parse_micro_json
+    from capybase.adapters.parsers import is_marker_line, parse_micro_json
     try:
         obj = parse_micro_json((raw or "").strip())
     except Exception:  # noqa: BLE001 — an unparseable reply declines
@@ -310,7 +310,7 @@ def parse_replacement(raw: str) -> str | None:
     rep = (obj or {}).get("replacement") if isinstance(obj, dict) else None
     if not isinstance(rep, str) or not rep.strip():
         return None
-    if any(m in rep for m in ("<<<<<<<", "=======", ">>>>>>>")):
+    if any(is_marker_line(ln) for ln in rep.splitlines()):
         return None
     if any(ln.strip() in ("...", "\u2026") for ln in rep.splitlines()):
         return None

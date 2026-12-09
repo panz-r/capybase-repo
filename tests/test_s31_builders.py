@@ -152,6 +152,9 @@ def test_parse_and_apply_contract():
     assert mb.parse_replacements('{"regions": []}') is None
     assert mb.parse_replacements("not json") is None
     assert mb.parse_replacements(good + "\n>>>>>>> R") is None
+    # the marker refusal reads the canonical marker test: a diff3
+    # base-marker echo declines; a pure-'=' underline is content
+    assert mb.parse_replacements(good + "\n||||||| merged common ancestors") is None
     malformed = json.dumps({"regions": [{"no_id": "x"}]})
     assert mb.parse_replacements(malformed) == {}
     # apply: region 1 replaced, region 2 omitted (rides verbatim)

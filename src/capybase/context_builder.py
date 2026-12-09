@@ -617,7 +617,7 @@ Respond with ONLY a JSON object:
         ``{"regions": [{"id", "replacement"}]}`` → ``{id: replacement}``.
         None on an empty, unparseable, or marker-bearing response (the
         caller declines honestly)."""
-        from capybase.adapters.parsers import parse_micro_json
+        from capybase.adapters.parsers import is_marker_line, parse_micro_json
 
         merged = (response_text or "").strip()
         regions = None
@@ -627,8 +627,7 @@ Respond with ONLY a JSON object:
         except Exception:  # noqa: BLE001
             regions = None
         if (not regions
-                or any(m in merged for m in (
-                        "<<<<<<<", "=======", ">>>>>>>"))):
+                or any(is_marker_line(ln) for ln in merged.splitlines())):
             return None
         by_id: dict[int, str] = {}
         for r in regions:
