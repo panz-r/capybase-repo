@@ -209,6 +209,18 @@ class SettingScore:
         )
 
 
+def is_majority_correct(correct: int, total: int) -> bool:
+    """Strict majority: MORE than half of the attempts resolved it.
+
+    THE ONE SPELLING of "majority-correct" for every vote and adopt
+    gate (the replicated evaluator's per-conflict vote and the
+    calibration adopt gates read the same words): an at-least-half
+    reading let an even-size split (3 of 6) count as majority and
+    replace an existing configuration with a coin-flip point.
+    """
+    return correct > total / 2.0
+
+
 def evaluate_setting(
     resolve_one: Callable[[CalibrationConflict, ContextBundle, ModelConfig], tuple[CandidateResolution, VerificationResult | None, float]],
     model_cfg: ModelConfig,
@@ -310,7 +322,7 @@ def evaluate_setting_replicated(
                 rep_detail = cs.detail
         # Majority vote: correct iff > half the reps resolved it correctly.
         agree = rep_correct / n_reps
-        majority_correct = rep_correct > n_reps / 2.0
+        majority_correct = is_majority_correct(rep_correct, n_reps)
         agreement.append(agree)
         # Pass@k / Pass^k accumulators (feedback §7.2):
         # Pass@k = at least 1 of k reps succeeded; Pass^k = all k succeeded.

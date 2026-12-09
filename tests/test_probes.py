@@ -382,6 +382,42 @@ def test_run_calibration_assembles_profile_for_healthy_server():
     assert p.enable_embedding_rag is False  # CalibClient doesn't serve embeddings
 
 
+def test_interrupted_adopt_needs_strict_majority(monkeypatch):
+    """The adopt gate's "majority-correct" must read as MORE than half —
+    the replicated evaluator's own majority vote is strict > half. On
+    an even-size epoch prefix the at-least-half reading adopted a point
+    that resolved exactly half the corpus, replacing the known-good
+    configuration with a coin-flip one."""
+    import capybase.calibration_corpus as corpus_mod
+    import capybase.quality as quality_mod
+    from capybase.quality import ConflictScore, SettingScore
+
+    # An 18-conflict corpus: the fidelity schedule is (6, 12, 18), so
+    # epoch 1 screens on an EVEN prefix of 6.
+    fake_corpus = [(object(), object()) for _ in range(18)]
+    monkeypatch.setattr(corpus_mod, "conflicts_with_context",
+                        lambda *a, **k: list(fake_corpus))
+
+    def _score(n: int) -> SettingScore:
+        return SettingScore(
+            n_correct=n // 2, proxy_sum=0.0, mean_latency_ms=1.0,
+            per_conflict=[ConflictScore(f"c{i}", True, 0.0, 1.0, "")
+                          for i in range(n)])
+
+    def fake_eval(resolve_one, cfg, *, n_reps=1, corpus=None):
+        # exactly HALF of every prefix resolves correctly
+        n = len(corpus) if corpus is not None else len(fake_corpus)
+        if n >= 12:
+            raise KeyboardInterrupt  # the epoch-2 sweep never completes
+        return _score(n)
+
+    monkeypatch.setattr(quality_mod, "evaluate_setting_replicated", fake_eval)
+    report = run_calibration(CalibClient(), _cfg())
+    two_phase = next(r for r in report.results if r.name == "two_phase")
+    assert "not majority-correct" in two_phase.detail, two_phase.detail
+    assert "adopted best-so-far" not in two_phase.detail, two_phase.detail
+
+
 def test_run_calibration_disables_json_mode_when_rejected():
     client = CalibClient(reject_json_mode=True, truncate_below=4096, entropy=0.5)
     report = run_calibration(client, _cfg())

@@ -1281,7 +1281,8 @@ def probe_two_phase(
         DesignPoint, fractional_factorial_2k, rank_factors,
     )
     from capybase.prompt_profile import DEFAULT_PROFILE, PromptProfile, set_active_profile
-    from capybase.quality import evaluate_setting_replicated
+    from capybase.quality import (
+        evaluate_setting_replicated, is_majority_correct)
 
     decisions: list[str] = []
     choices = MechanismChoices()
@@ -1483,7 +1484,7 @@ def probe_two_phase(
             # s27-82: adopt only on MAJORITY correctness — the old rule
             # (n_correct > 0) let a 1-of-5 design point replace the existing
             # config, which may be far better.
-            if best_score.n_correct * 2 >= best_score.total and best_score.n_correct > 0:
+            if is_majority_correct(best_score.n_correct, best_score.total):
                 decoded_kwargs, best_profile = _decode_point(best_point)
                 best_cfg_kwargs.update(decoded_kwargs)
                 decisions.append(
@@ -1535,8 +1536,8 @@ def probe_two_phase(
                 decisions.append(
                     "baseline re-eval interrupted — fast-finalize policy"
                 )
-                if best_score.n_correct * 2 >= best_score.total \
-                        and best_score.n_correct > 0:
+                if is_majority_correct(best_score.n_correct,
+                                       best_score.total):
                     decoded_kwargs, best_profile = _decode_point(best_point)
                     best_cfg_kwargs.update(decoded_kwargs)
                     decisions.append(
