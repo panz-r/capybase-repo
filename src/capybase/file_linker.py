@@ -52,6 +52,24 @@ def deduplicate_imports(
     Returns:
         ``(deduplicated_text, count)`` where count is the number of
         duplicate lines removed (or partial-line edits made).
+
+    TWO DEDUP LAWS, DELIBERATE — the division of labour with
+    verification's ``_dedup_rust_use_statements`` (whose
+    ``_use_stmt_canonical_key`` builds its identity): that sweep works on
+    LOGICAL statements (a multi-line group is one statement) with
+    canonical keys — whitespace collapsed, brace items sorted,
+    attribute/cfg context INSIDE the identity — and collapses subsets.
+    This linker is the spliced-file pass, one law per PHYSICAL line:
+    leaf identity is (path, binding, visibility) (RR24-37), depth 0 only
+    (RR11-48), a cfg attribute above makes the line ineligible (RR39-74),
+    and a line that does not parse is skipped. They disagree by design on
+    ``use a::X;`` against ``use a::{X};`` (the sweep's canonical forms
+    differ, the leaf identity does not — both parse to the same leaf), on
+    multi-line groups (the sweep merges them, the linker never enters a
+    line it cannot parse), and on cfg-prefixed lines (identity there,
+    ineligible here). The linker deletes only what a per-line identity
+    proves on the lines it sees; the whole-file gate judges whatever
+    either law deletes.
     """
     if not text or not text.strip():
         return text, 0
