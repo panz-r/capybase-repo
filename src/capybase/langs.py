@@ -250,7 +250,13 @@ def safety_class_for(provenance: str | None) -> SafetyClass | None:
 
     Prefix-matched (provenances carry suffixes like ':sidepick-current');
     None for model/mixed provenances (the acceptance tiers grade those by
-    evidence, not by class).
+    evidence, not by class) — with two deliberate exceptions: the
+    model-produced micro_patch_repair and llm_whole_file_region (both in
+    LLM_PROVENANCES) grade HEURISTIC, conservative by design. Acceptance
+    reads any provenance with a class as deterministic, so these two ride
+    the deterministic evidence leg while provenance.step_mechanism still
+    classes the stamp "llm"; the acceptance tier is B either way, so
+    nothing rides on the split.
     """
     p = (provenance or "").strip().lower()
     if not p:
