@@ -1183,9 +1183,13 @@ def _try_disjoint_merge(base: str, current: str, replayed: str) -> str | None:
     # other side's changed set, so the sets look disjoint). Without this guard
     # the merge applies the deletion and silently drops the kept line. Decline
     # so the conflict escalates (mirrors ``_accept_deletion``'s modify/delete
-    # guard, which ``disjoint_edits`` otherwise bypassed).
-    cur_deleted = _base_deleted_lines(base_lines, cur_lines)
-    rep_deleted = _base_deleted_lines(base_lines, rep_lines)
+    # guard, which ``disjoint_edits`` otherwise bypassed). The census counts
+    # REMOVED lines, not bare delete opcodes — difflib coalesces "modify line
+    # + delete line" into one REPLACE, and a deletion hidden there is as
+    # silently dropped as a standalone one (the mechanical-reapply rule
+    # reads the same wide predicate).
+    cur_deleted = _base_removed_lines(base_lines, cur_lines)
+    rep_deleted = _base_removed_lines(base_lines, rep_lines)
     # A line current deleted that replayed did NOT touch (kept) → conflict.
     if cur_deleted - rep_base_changed:
         return None
@@ -1592,8 +1596,8 @@ def _has_delete_adjacent_to_other_change(
     neighbor (line±1) is in the other side's changed set. A deletion far from
     any of the other side's changes is safe to apply (a real one-sided delete).
     """
-    cur_deleted = _base_deleted_lines(base, current)
-    rep_deleted = _base_deleted_lines(base, replayed)
+    cur_deleted = _base_removed_lines(base, current)
+    rep_deleted = _base_removed_lines(base, replayed)
     cur_changed = _base_changed_lines(base, current)
     rep_changed = _base_changed_lines(base, replayed)
     n = len(base)

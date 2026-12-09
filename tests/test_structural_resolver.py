@@ -169,6 +169,30 @@ def test_disjoint_edits_adjacent_non_overlapping_lines_merge():
     assert r.text == "a = 2\nb = 2"
 
 
+def test_disjoint_edits_declines_a_deletion_hidden_in_a_replace():
+    """The modify/delete guard counted bare delete opcodes, but difflib
+    coalesces "modify line + delete line" into one multi-line REPLACE —
+    a deletion hidden there was invisible to the guard and the merge
+    silently dropped the line the other side kept (the same blind spot
+    the mechanical-reapply rule's census already covers with the wide
+    removed-lines predicate). The guard counts REMOVED base lines, so
+    the shape declines like its standalone-delete twin; the adjacency
+    guard reads the same predicate."""
+    base = "a\nb\nc\n"
+    current = "a2\nc\n"      # a's modify + b's delete coalesce into one REPLACE
+    replayed = "a\nb\nc2\n"
+    bl = base[:-1].split("\n")
+    cl = current[:-1].split("\n")
+    rl = replayed[:-1].split("\n")
+    from capybase.structural_resolver import (
+        _has_delete_adjacent_to_other_change, _try_disjoint_merge)
+    # the line-level rule must not answer a modify/delete shape with a
+    # silent drop of the line the other side kept
+    assert _try_disjoint_merge(base, current, replayed) is None
+    # the deletion of b sits adjacent to a, which replayed did not touch
+    assert _has_delete_adjacent_to_other_change(bl, cl, rl) is True
+
+
 # ---------------------------------------------------------------------------
 # Fall-through: genuine conflicts stay unresolved
 # ---------------------------------------------------------------------------
@@ -3677,7 +3701,11 @@ def test_rr55_01_law_b_arms_and_escapes():
     assert not sr._identifier_inconsistent(
         base_flags, cur_flags, rep_flags, want_flags, "c")
     res = resolve_structurally(_unit(base_flags, cur_flags, rep_flags))
-    assert res.resolved and res.rule == "disjoint_edits"
+    # the modify/delete guard counts a deletion hidden in a REPLACE
+    # (flag_b's line net-lost inside current's two-line replace), so the
+    # line-level disjoint rule declines this shape and the zealous
+    # composer resolves it — to the same text, the deletion applied
+    assert res.resolved and res.rule == "zealous_merge"
     assert res.text.strip() == want_flags.strip()
 
 
