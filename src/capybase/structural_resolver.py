@@ -4495,10 +4495,11 @@ def _try_directive_union(unit) -> str | None:
     if not shared:
         return None  # no overlap → insertion_union already resolved the disjoint case
     # Walk base, emitting each anchor's own directive block at the
-    # position BOTH sides agreed on. current's distinct first, then
-    # shared (once, at current's anchor), then replayed's distinct —
-    # matches insertion_union's current-before-replayed ordering with
-    # shared collapsed.
+    # position BOTH sides agreed on. RR57-36: current's run rides
+    # VERBATIM — its distinct and shared lines sit exactly where
+    # current put them — then replayed's run follows with its shared
+    # lines suppressed (current's copy already carries them), keeping
+    # insertion_union's current-before-replayed ordering.
     out: list[str] = []
     # RR29-17: the per-anchor emission is valid only when both sides
     # agreed on the anchors. With DIFFERING anchor sets it relocated a
