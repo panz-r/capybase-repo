@@ -318,11 +318,10 @@ min_examples_for_retrieval = 3
 [calibration]
 enabled = false
 model_path = ".rebase-agent/memory/calibration.json"
-# OUTPUT path of `capybase calibrate` (what the CLI writes when no --profile
-# path is given). This is NOT an ambient load path: profiles are applied only
-# through provider configs at run time ("Profile wins" when the provider's
-# profile model name matches [model] model; absent/mismatched = no-op).
-model_profile_path = ".rebase-agent/memory/model_profile.json"
+# Profiles are applied only through provider configs at run time ("Profile
+# wins" when the provider's profile model name matches [model] model;
+# absent/mismatched = no-op). `capybase calibrate` writes its profile to the
+# config dir (pass --profile to name it); there is no ambient load path.
 escalate_threshold = 0.7
 # Consensus entropy above this → escalate (high-entropy splits mean no candidate
 # is trustworthy even if one passed validators). 0=unanimous, 1=max split.
