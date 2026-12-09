@@ -4331,7 +4331,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         apply when present. The persisted vector cache
          is constructed from ``config.memory.vector_cache``
         and resolves its path against the repo root like ``store_path``; a cache
-        construction failure degrades to in-memory (re-embed each run) silently.
+        construction failure degrades to in-memory (re-embed each run) silently,
+        except a forced backend that's unavailable, which is a misconfiguration
+        and emits an advisory instead of degrading without a word.
         """
         from capybase.memory.retriever import EmbeddingRetriever
 
@@ -4365,6 +4367,16 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                     from capybase.memory.vector_index import InMemoryCache
 
                     cache = None if isinstance(c, InMemoryCache) else c
+                except ValueError as exc:
+                    # A forced backend that's unavailable is a misconfiguration,
+                    # not a degraded environment: make_vector_cache raises loudly
+                    # by contract, so say why the run will re-embed every session
+                    # instead of swallowing the reason like any other failure.
+                    self.journal.emit_advisory(
+                        "vector_cache_unavailable",
+                        f"vector_cache={config.memory.vector_cache!r}: {exc}",
+                    )
+                    cache = None
                 except Exception:  # noqa: BLE001 - cache is best-effort
                     cache = None
             return EmbeddingRetriever(
