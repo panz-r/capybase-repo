@@ -929,6 +929,12 @@ def _portfolio_land_pick(orch, path, passers):
     if not hasattr(orch, "_resolved_validated_paths"):
         orch._resolved_validated_paths = set()
     orch._resolved_validated_paths.add(path)
+    # The portfolio take IS the file's resolution — record it in the
+    # accepted map like every sibling landing does: the map still holds
+    # the Phase-1 per-unit pairs this take replaces, and the
+    # reconciliation, the accept report and the memory store would act
+    # on those replaced pairs instead of the landed whole-file take.
+    orch._step_accepted_by_path[path] = _cand_list
     orch.journal.emit(
         "whole_file_portfolio",
         {"side": _side,

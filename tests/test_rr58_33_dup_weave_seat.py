@@ -34,6 +34,7 @@ def _orch(events: list):
     o.journal = NS(emit=lambda name, payload, **kw: events.append(
         (name, payload)))
     o.step = 1
+    o._step_accepted_by_path = {}
     return o
 
 
@@ -137,6 +138,25 @@ def test_rr58_33_the_landing_wiring_end_to_end():
     assert (side2, share2) == ("current", 0.25)
     assert res2.escalated is False and res2.reason == ""
     assert [n for n, _p in events2] == ["whole_file_portfolio"]
+
+
+def test_rr58_33_the_landing_updates_the_accepted_map():
+    """The cross-unit portfolio landing replaces the file's per-unit
+    pairs with a whole-file take — the accepted map must hold the
+    LANDED list, or the reconciliation (and the memory store and the
+    candidate_accepted sweep behind it) act on the per-unit pairs the
+    take replaced. Every sibling landing updates the map; the
+    extracted landing seat keeps the same bookkeeping."""
+    from capybase.orchestrator import _portfolio_land_pick
+
+    CUR_TAKE = "pre();\ncur_line();\npost();\n"
+    passers = [("current", 0.98, [NS(unit_id="c")], CUR_TAKE,
+                NS(passed=True))]
+    events: list = []
+    o = _orch(events)
+    side, share, cands, buf, _val = _portfolio_land_pick(
+        o, "p.cpp", passers)
+    assert o._step_accepted_by_path["p.cpp"] is cands
 
 
 def test_the_weave_runs_whatever_the_config():
