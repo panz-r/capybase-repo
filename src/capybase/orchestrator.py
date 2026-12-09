@@ -9347,6 +9347,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         if not pend or pend.get("path") != path:
             return
         self._pending_inject_outcome = None
+        # The stash is stamped where it is made (_stash_inject_outcome).
+        # Another step's stash holds THAT step's accepted pairs, at that
+        # step's marker spans: never this step's revert target. The step
+        # open clears it (_reset_step_state); this refuses what reaches a
+        # consumer ahead of that.
+        if pend.get("step", self.step) != self.step:
+            return
         sym = pend.get("symbol") or ""
         msgs = [getattr(f, "message", "") or "" for f in (hard_failures or [])]
         persisted = any(
@@ -17417,7 +17424,8 @@ attach_brief_advisory(
             # symbol-shaped error (round-29 review pass).
             return
         self._pending_inject_outcome = {
-            "path": path, "unit_id": unit_id, "symbol": symbol}
+            "path": path, "unit_id": unit_id, "symbol": symbol,
+            "step": self.step}
 
     def _journal_tree_absent_starvation(self, failures, symbol, path):
         """S28-285 (duckdb-0126 case study): telemetry-first arbitration.
@@ -32740,6 +32748,13 @@ attach_brief_advisory(prompt, _brief, _window)
           would escalate it with the old step's frozen-code reason
           without a verdict — and the degraded outcomes stranded by a
           run of it, which belong to that path's run alone.
+        - ``_pending_inject_outcome``: what a worsening symbol inject
+          reverts to — this step's accepted pairs, at this step's marker
+          spans. Its consumer is the next whole-file validation of the
+          path; one that never came (a repair whose result left through
+          another door) left it standing, and a later step's failing
+          validation of the same path could swap its own accepted merge
+          for the previous step's.
 
         Not here, because they are not the step's. The gate's own
         stashes (``_last_gate_cmd``, ``_last_attributed_merge_errors``
@@ -32758,6 +32773,7 @@ attach_brief_advisory(prompt, _brief, _window)
         self._step_conflict_paths = []
         self._jury_blocked_paths = set()
         self._pending_jury_degraded = []
+        self._pending_inject_outcome = None
 
     def _capture_both_sides_for_step(self):
         """FU-PH15-1a: stage-2/stage-3 blobs for this step's unmerged
