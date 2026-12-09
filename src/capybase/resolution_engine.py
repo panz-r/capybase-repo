@@ -1839,7 +1839,14 @@ def _fit_to_budget(
                 # the C++ extractor, the same question every standalone
                 # compile seat asks.
                 from capybase.verification import _speaks_cpp
-                if not _speaks_cpp(unit.language, unit.path, _orig_text):
+                # the path is read with a default: the sniff decides a
+                # header by its suffix, and a unit that carries none is
+                # skeletonized by the language alone — a missing attribute
+                # must not drop the block (the arm is advisory, and its
+                # except would have swallowed the AttributeError)
+                if not _speaks_cpp(unit.language,
+                                   getattr(unit, "path", "") or "",
+                                   _orig_text):
                     from capybase.adapters.c_skeleton import extract_skeleton
                 else:
                     from capybase.adapters.cpp_skeleton import extract_skeleton
