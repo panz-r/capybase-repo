@@ -12,7 +12,8 @@ import re
 from pathlib import Path
 
 from capybase.conflict_model import (
-    CandidateResolution, ConflictSide, ConflictUnit, VerificationResult)
+    CandidateResolution, ConflictSide, ConflictUnit, VerificationResult,
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.session import SessionPaths
 
 
@@ -115,11 +116,11 @@ def _write_review_bundle_impl(
         if unit.language:
             lines.append(f"- language: {unit.language}")
         lines.append("")
-        lines.append("### BASE (common ancestor)")
+        lines.append(f"### {SIDE_LABEL_BASE} (common ancestor)")
         _append_fenced(lines, unit.base.text)
-        lines.append(_annotated_side_header(unit, "CURRENT_UPSTREAM_SIDE", "current"))
+        lines.append(_annotated_side_header(unit, SIDE_LABEL_CURRENT_UPSTREAM, "current"))
         _append_fenced(lines, unit.current.text)
-        lines.append(_annotated_side_header(unit, "REPLAYED_COMMIT_SIDE", "replayed"))
+        lines.append(_annotated_side_header(unit, SIDE_LABEL_REPLAYED, "replayed"))
         _append_fenced(lines, unit.replayed.text)
         lines.append("")
         # Side analysis: one line stating the conflict shape (e.g. "modify/delete:

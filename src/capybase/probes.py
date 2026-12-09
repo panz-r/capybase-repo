@@ -159,7 +159,9 @@ def _resolve_probe_messages() -> list[dict[str, str]]:
     prompt means max_tokens/json_mode/end_to_end all measure the SAME
     parseability that real resolutions require. Shared by all three probes.
     """
-    from capybase.conflict_model import ConflictSide, ConflictUnit, ContextBundle
+    from capybase.conflict_model import (
+        ConflictSide, ConflictUnit, ContextBundle,
+        SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
     from capybase.resolution_engine import build_resolve_prompt
 
     def _side(label: str, text: str) -> ConflictSide:
@@ -171,9 +173,9 @@ def _resolve_probe_messages() -> list[dict[str, str]]:
         path="probe.py",
         language="python",
         unit_id="probe-0",
-        base=_side("BASE", "x = 1"),
-        current=_side("CURRENT_UPSTREAM_SIDE", "x = 2"),
-        replayed=_side("REPLAYED_COMMIT_SIDE", "x = 3"),
+        base=_side(SIDE_LABEL_BASE, "x = 1"),
+        current=_side(SIDE_LABEL_CURRENT_UPSTREAM, "x = 2"),
+        replayed=_side(SIDE_LABEL_REPLAYED, "x = 3"),
         original_worktree_text="x = 1",
     )
     prompt = build_resolve_prompt(unit, ContextBundle(primary_text=""))

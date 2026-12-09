@@ -36,7 +36,9 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass
 
-from capybase.conflict_model import ConflictSide, ConflictUnit, ContextBundle, SideLabel
+from capybase.conflict_model import (
+    ConflictSide, ConflictUnit, ContextBundle, SideLabel,
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 
 
 @dataclass(frozen=True)
@@ -68,9 +70,9 @@ def _unit(unit_id: str, path: str, language: str,
         path=path,
         language=language,
         unit_id=unit_id,
-        base=_side("BASE", base),
-        current=_side("CURRENT_UPSTREAM_SIDE", current),
-        replayed=_side("REPLAYED_COMMIT_SIDE", replayed),
+        base=_side(SIDE_LABEL_BASE, base),
+        current=_side(SIDE_LABEL_CURRENT_UPSTREAM, current),
+        replayed=_side(SIDE_LABEL_REPLAYED, replayed),
         original_worktree_text=original,
     )
 

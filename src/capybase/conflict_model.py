@@ -31,6 +31,27 @@ SideLabel = Literal[
     "CURRENT_UPSTREAM_SIDE",
     "REPLAYED_COMMIT_SIDE",
 ]
+# The labels' one spelling. A typo in a re-typed literal survives a
+# renderer (the bare string is interpolated straight into the prompt)
+# where a ConflictSide constructor would reject it, so every seat names
+# its constant instead of spelling the string again.
+SIDE_LABEL_BASE: SideLabel = "BASE"
+SIDE_LABEL_CURRENT_UPSTREAM: SideLabel = "CURRENT_UPSTREAM_SIDE"
+SIDE_LABEL_REPLAYED: SideLabel = "REPLAYED_COMMIT_SIDE"
+
+# The short side name's label; one spelling for the pick-a-side ternaries.
+_SIDE_BY_NAME = {
+    "base": SIDE_LABEL_BASE,
+    "current": SIDE_LABEL_CURRENT_UPSTREAM,
+    "replayed": SIDE_LABEL_REPLAYED,
+}
+
+
+def _side_label(side: str) -> SideLabel:
+    """The model-facing label of a short side name (base/current/replayed)."""
+    return _SIDE_BY_NAME[side]
+
+
 UnitKind = Literal[
     "text_marker_block",
     "ast_region",

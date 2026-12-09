@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import re
 
+from capybase.conflict_model import _side_label
+
+
 def _era_vote(unit, candidate) -> str | None:
     """S28-312b/316 era-preference: which side's vocabulary does the
     accepted candidate match? Returns "current" | "replayed" | None.
@@ -161,8 +164,7 @@ def _era_consistency_note(votes: list, side: str) -> str:
     """The pre-draw era-consistency line the prompt renders (the note is
     stashed by the orchestrator only when the flag is on)."""
     c, r = votes.count("current"), votes.count("replayed")
-    label = ("CURRENT_UPSTREAM_SIDE" if side == "current"
-             else "REPLAYED_COMMIT_SIDE")
+    label = _side_label(side)
     return (
         f"ERA CONSISTENCY: {max(c, r)} of the {c + r} already-resolved "
         f"units in this file follow the {label}'s API era (vote "
@@ -182,8 +184,7 @@ def _file_era_note(evd: dict) -> str:
     ride along so the model can weigh them (the vote can be wrong:
     redis-0032's vocabulary bias)."""
     side = evd.get("vote")
-    label = ("CURRENT_UPSTREAM_SIDE" if side == "current"
-             else "REPLAYED_COMMIT_SIDE")
+    label = _side_label(side)
     c, r = int(evd.get("cur_hits", 0)), int(evd.get("rep_hits", 0))
     hits = (f"{c} vs {r} current-vs-replayed" if side == "current"
             else f"{r} vs {c} replayed-vs-current")

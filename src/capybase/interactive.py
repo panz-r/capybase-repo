@@ -11,7 +11,9 @@ jury_pipeline pattern, 25f3186e).
 from __future__ import annotations
 
 from capybase.config import Config
-from capybase.conflict_model import CandidateResolution, ConflictUnit
+from capybase.conflict_model import (
+    CandidateResolution, ConflictUnit,
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.marker_sides import _resolved_buffer
 from capybase.unit_outcomes import StepResult, UnitOutcome
 from pathlib import Path
@@ -242,9 +244,9 @@ class InteractiveMixin:
         # Per-side header color: BASE dim (reference), CURRENT cyan, REPLAYED magenta.
         side_header_color = {None: DIM, "current": CYAN, "replayed": MAGENTA}
         for label, side, key in (
-            ("BASE (common ancestor)", unit.base.text, None),
-            ("CURRENT_UPSTREAM_SIDE", unit.current.text, "current"),
-            ("REPLAYED_COMMIT_SIDE", unit.replayed.text, "replayed"),
+            (SIDE_LABEL_BASE + " (common ancestor)", unit.base.text, None),
+            (SIDE_LABEL_CURRENT_UPSTREAM, unit.current.text, "current"),
+            (SIDE_LABEL_REPLAYED, unit.replayed.text, "replayed"),
         ):
             ann = self._side_annotation(md, prov, key) if key else ""
             n = side.count("\n") + 1

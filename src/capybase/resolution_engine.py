@@ -79,6 +79,7 @@ from capybase.conflict_model import (
     TokenBudget,
     VerificationFailure,
     estimate_tokens,
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED,
 )
 from capybase.config import ModelConfig
 
@@ -2783,10 +2784,10 @@ def build_block_capture_prompt(unit: ConflictUnit, context: ContextBundle) -> st
     # on "keep_block"; we show a summary, never the full block.
     if who == "current":
         keeper_text = unit.replayed.text or ""
-        keeper_label = "REPLAYED_COMMIT_SIDE"
+        keeper_label = SIDE_LABEL_REPLAYED
     else:
         keeper_text = unit.current.text or ""
-        keeper_label = "CURRENT_UPSTREAM_SIDE"
+        keeper_label = SIDE_LABEL_CURRENT_UPSTREAM
     keeper_lines = keeper_text.split("\n")
     keeper_n = len(keeper_lines)
 
@@ -5156,9 +5157,9 @@ def build_verifier_reassessment_prompt(
     cur_lines, _base_lines, rep_lines = _prompt_sides(unit, code_valid=True)
     dropped_sides = []
     if not verdict.get("preserves_current", True):
-        dropped_sides.append("CURRENT_UPSTREAM_SIDE")
+        dropped_sides.append(SIDE_LABEL_CURRENT_UPSTREAM)
     if not verdict.get("preserves_replayed", True):
-        dropped_sides.append("REPLAYED_COMMIT_SIDE")
+        dropped_sides.append(SIDE_LABEL_REPLAYED)
     sides_label = " and ".join(dropped_sides) or "a side"
     structural_participated = bool(
         dp is not None and getattr(dp, "structural_participated", True)

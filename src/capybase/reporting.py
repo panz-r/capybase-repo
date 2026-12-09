@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import os
 
-from capybase.conflict_model import ConflictUnit
+from capybase.conflict_model import (
+    ConflictUnit, SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.journal import exc_text
 from capybase.risk import CONFLICT_SEVERITY_WEIGHTS
 from capybase.unit_outcomes import StepResult
@@ -257,9 +258,9 @@ class ReportingMixin:
         s = self.style
         return (
             f"{s(f'\\n=== {unit.unit_id} ({unit.path}, {unit.conflict_type}) ===', BOLD)}\n"
-            f"{s('-- BASE --', DIM)}\n{unit.base.text}\n"
-            f"{s('-- CURRENT_UPSTREAM_SIDE --', CYAN)}\n{unit.current.text}\n"
-            f"{s('-- REPLAYED_COMMIT_SIDE --', MAGENTA)}\n{unit.replayed.text}\n"
+            f"{s('-- ' + SIDE_LABEL_BASE + ' --', DIM)}\n{unit.base.text}\n"
+            f"{s('-- ' + SIDE_LABEL_CURRENT_UPSTREAM + ' --', CYAN)}\n{unit.current.text}\n"
+            f"{s('-- ' + SIDE_LABEL_REPLAYED + ' --', MAGENTA)}\n{unit.replayed.text}\n"
         )
 
     def _merge_resolution_features(

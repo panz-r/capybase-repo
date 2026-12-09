@@ -35,6 +35,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+from capybase.conflict_model import _side_label
 from capybase.diff import line_matcher
 
 SideKind = Literal["unchanged", "added", "deleted", "modified"]
@@ -213,8 +214,8 @@ def direction(base: str, current: str, replayed: str) -> SideDirections:
         # vs unchanged (one side removed base content, the other kept it), so
         # it must outrank the one_unchanged classification below.
         kind = "modify_delete"
-        who = "CURRENT_UPSTREAM_SIDE" if cur_deleted else "REPLAYED_COMMIT_SIDE"
-        other = "REPLAYED_COMMIT_SIDE" if cur_deleted else "CURRENT_UPSTREAM_SIDE"
+        who = _side_label("current" if cur_deleted else "replayed")
+        other = _side_label("replayed" if cur_deleted else "current")
         summary = f"modify/delete: {who} DELETED this block; {other} kept/changed it"
     elif cur_kind == "unchanged" or rep_kind == "unchanged":
         kind = "one_unchanged"

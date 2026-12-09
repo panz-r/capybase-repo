@@ -41,6 +41,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from capybase.conflict_model import (
+    SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.diff import line_matcher
 
 
@@ -418,7 +420,7 @@ def render_obligation_block(obligations: Obligations) -> str:
     max_per_side = 25
     lines: list[str] = []
     if not obligations.current.empty:
-        lines.append("CURRENT_UPSTREAM_SIDE must preserve:")
+        lines.append(f"{SIDE_LABEL_CURRENT_UPSTREAM} must preserve:")
         _cl = obligations.current.summary_lines()
         lines.extend(f"  - {x}" for x in _cl[:max_per_side])
         if len(_cl) > max_per_side:
@@ -426,7 +428,7 @@ def render_obligation_block(obligations: Obligations) -> str:
                 f"  …and {len(_cl) - max_per_side} more (the side body below "
                 f"is authoritative — preserve its intent)")
     if not obligations.replayed.empty:
-        lines.append("REPLAYED_COMMIT_SIDE must preserve:")
+        lines.append(f"{SIDE_LABEL_REPLAYED} must preserve:")
         _rl = obligations.replayed.summary_lines()
         lines.extend(f"  - {x}" for x in _rl[:max_per_side])
         if len(_rl) > max_per_side:

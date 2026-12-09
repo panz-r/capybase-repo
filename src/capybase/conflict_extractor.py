@@ -14,7 +14,9 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from capybase.adapters.parsers import MarkerBlock, parse_marker_blocks
-from capybase.conflict_model import ConflictSide, ConflictUnit
+from capybase.conflict_model import (
+    ConflictSide, ConflictUnit,
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
 from capybase.merge_intent import direction
 from capybase.union_text import newline_lines
 from capybase.git_backend import (
@@ -188,7 +190,7 @@ class ConflictExtractor:
             replayed_oid = unmerged.stages.get(STAGE_REPLAYED)
 
         base_side = ConflictSide(
-            label="BASE", text=base_text, blob_oid=base_oid
+            label=SIDE_LABEL_BASE, text=base_text, blob_oid=base_oid
         )
 
         for idx, block in enumerate(blocks):
@@ -207,12 +209,12 @@ class ConflictExtractor:
                     marker_base_text=block.base_text,
                     base=base_side,
                     current=ConflictSide(
-                        label="CURRENT_UPSTREAM_SIDE",
+                        label=SIDE_LABEL_CURRENT_UPSTREAM,
                         text=block.current_text,
                         blob_oid=current_oid,
                     ),
                     replayed=ConflictSide(
-                        label="REPLAYED_COMMIT_SIDE",
+                        label=SIDE_LABEL_REPLAYED,
                         text=block.replayed_text,
                         blob_oid=replayed_oid,
                     ),
@@ -500,12 +502,12 @@ class ConflictExtractor:
             conflict_type=mode,
             unit_id=_unit_id(path, step_index, 0),
             unit_kind="whole_file",
-            base=ConflictSide(label="BASE", text=base_text, blob_oid=base_oid),
+            base=ConflictSide(label=SIDE_LABEL_BASE, text=base_text, blob_oid=base_oid),
             current=ConflictSide(
-                label="CURRENT_UPSTREAM_SIDE", text=current_text, blob_oid=current_oid
+                label=SIDE_LABEL_CURRENT_UPSTREAM, text=current_text, blob_oid=current_oid
             ),
             replayed=ConflictSide(
-                label="REPLAYED_COMMIT_SIDE", text=replayed_text, blob_oid=replayed_oid
+                label=SIDE_LABEL_REPLAYED, text=replayed_text, blob_oid=replayed_oid
             ),
             original_worktree_text=worktree_text,
             marker_span=None,
@@ -2469,9 +2471,9 @@ def _match_views_to_units(blocks: list, units: list, base_text: str, view) -> li
 def _seen_through(unit, view):
     """The unit's sides as ``view`` renders them: what the view law reads."""
     return SimpleNamespace(
-        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+        current=ConflictSide(label=SIDE_LABEL_CURRENT_UPSTREAM,
                              text=view(unit.current.text or "")),
-        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+        replayed=ConflictSide(label=SIDE_LABEL_REPLAYED,
                               text=view(unit.replayed.text or "")),
     )
 
