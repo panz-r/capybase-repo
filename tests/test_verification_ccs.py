@@ -890,6 +890,32 @@ def test_build_gate_reads_werror_compile_line_from_stdout(tmp_path):
     assert res.features["syntax_passed"] is True
 
 
+def test_an_lld_undefined_symbol_line_names_the_merge_when_a_side_defines_it(tmp_path):
+    """lld — and rust-lld, which links every Rust binary — prints
+    ``undefined symbol: helper``; the arm triggered on the binutils
+    ``undefined reference`` spelling only and extracted with its inline
+    regex, so the line never entered the arm and the attribution the
+    gate computes (a definition a pristine side holds and the merge
+    dropped) was spelled by no seat on that toolchain. The shared
+    reader — the module's ONE WORDING for linker lines, read by every
+    seat that classifies build output — matches both spellings."""
+    span = _span_of_markers(_C_FILE_CONFLICT)
+    cfg = ValidationConfig()
+    cfg.cc_build_command = (
+        'echo "ld.lld: error: undefined symbol: helper" >&2; false'
+    )
+    eng = VerificationEngine.default(cfg)
+    res = eng.verify_file(
+        "src/delete.c", "c", _C_FILE_CONFLICT, [(span, _C_FILE_CORRECT)],
+        repo_root=str(tmp_path),
+        pristine_side_texts=["int helper(int x) {\n    return x;\n}\n"],
+    )
+    assert not res.passed
+    assert any(
+        "merge-attributable" in f.message and "helper" in f.message
+        for f in res.hard_failures), [f.message for f in res.hard_failures]
+
+
 def test_ccs_undeclared_is_deferred_regardless_of_utf8_locale(monkeypatch):
     """Both ASCII and UTF-8 curly-quote undeclared diagnostics defer, and
     _ccs_syntax_compile pins LC_ALL=C so GCC output does not vary by host

@@ -11289,16 +11289,17 @@ class VerificationEngine:
                                             "cmd": (build_cmd or "")[:200],
                                         })
                                 # Distinguish linker errors from compile errors.
-                                # Linker errors (collect2, ld returned, undefined
-                                # reference) are infrastructure failures — the
-                                # model's code compiled fine but the full-project
-                                # link failed due to missing deps/sibling objects.
-                                # These are NOT model defects; treat as a pass so
-                                # the merge isn't rejected on a linker issue the
-                                # model can't control.
+                                # Linker errors (collect2, ld returned, the
+                                # undefined reference/symbol wording) are
+                                # infrastructure failures — the model's code
+                                # compiled fine but the full-project link
+                                # failed due to missing deps/sibling objects.
+                                # These are NOT model defects; treat as a pass
+                                # so the merge isn't rejected on a linker issue
+                                # the model can't control.
                                 elif any(
                                     "collect2" in ln or "ld returned" in ln
-                                    or "undefined reference" in ln
+                                    or linker_undefined_symbols(ln)
                                     for ln in err_lines
                                 ):
                                     # RR29-48: an undefined reference to
@@ -11311,22 +11312,24 @@ class VerificationEngine:
                                     # Never-defined symbols stay infra
                                     # (the missing-deps class the arm
                                     # was built for).
-                                    import re as _re_link
                                     # RR31-05: the evidence bar is a
                                     # DEFINITION in a pristine side —
                                     # see _linker_definition_evidence
                                     # (module level) for the law.
+                                    # The symbols come from the shared
+                                    # reader, not a local spelling: it
+                                    # accepts undefined|unresolved ×
+                                    # reference|symbol across four quote
+                                    # styles (lld and rust-lld print
+                                    # "undefined symbol:" — a line the
+                                    # binutils-only regex never saw).
                                     _drop_syms = set()
-                                    for _m_l in _re_link.finditer(
-                                        r"undefined reference to "
-                                        r"[`']([A-Za-z_]\w*(?:::\w+)*)",
-                                        "\n".join(err_lines),
-                                    ):
-                                        _sym = _m_l.group(1)
-                                        if _linker_definition_evidence(
-                                                _sym,
-                                                pristine_side_texts or ()):
-                                            _drop_syms.add(_sym)
+                                    for ln in err_lines:
+                                        for _sym in linker_undefined_symbols(ln):
+                                            if _linker_definition_evidence(
+                                                    _sym,
+                                                    pristine_side_texts or ()):
+                                                _drop_syms.add(_sym)
                                     if _drop_syms:
                                         syntax_ok = False
                                         msg = (
