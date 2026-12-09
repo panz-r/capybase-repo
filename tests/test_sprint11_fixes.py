@@ -240,3 +240,60 @@ def test_undeclared_identifier_frequent_usage_not_flagged():
     result = _has_undeclared_side_local_identifier(candidate, base, current, replayed)
     # param appears 4 times → frequent → not flagged.
     assert result is None
+
+
+# ---------------------------------------------------------------------------
+# the trial is judged against the answer's own depth too
+# ---------------------------------------------------------------------------
+
+# both sides open a construct the lines after the block close: net +1
+_OPENER_BASE = "    if (a) {\n"
+_OPENER_CUR = "    if (a) {\n        step_one();\n        step_two();\n"
+_OPENER_REP = "    if (a) {\n        step_two();\n"
+
+
+def test_restore_common_lines_restores_into_a_region_that_opens_a_construct():
+    """The trial used to have to be balanced on its own, so a block whose
+    sides open or close a construct never got a restore. It is kept now
+    when it leaves the block at the depth the answer does and no line of
+    it closes what nothing opened."""
+    repaired = _try_restore_common_lines(
+        _OPENER_REP, _OPENER_BASE, _OPENER_CUR, _OPENER_REP, "c")
+    assert repaired is not None
+    assert "step_one();" in repaired and "step_two();" in repaired
+    assert repaired.count("{") == 1 and "}" not in repaired
+
+
+def test_restore_common_lines_judges_the_trial_by_the_sides_not_the_answer():
+    """When the sides disagree on the depth the answer's own is no
+    reference: it may be the slip. Only a trial that balances the region
+    is kept then."""
+    cur = "    if (a) {\n        step();\n"      # +1
+    rep = "    if (a) {\n        step();\n    }\n"  # 0
+    answer = "    if (a) {\n"                     # dropped step(); +1
+    decline = []
+    out = _try_restore_common_lines(answer, "    if (a) {\n", cur, rep, "c",
+                                    decline=decline)
+    assert out is None
+    assert decline == [{"dropped": 1, "unbalanced": 1, "no_position": 0}]
+
+
+def test_restore_common_lines_leaves_a_slipped_answer_alone():
+    """Both sides at 0 and the answer off by a closer (the
+    fmt-history-0009 shape): a line that keeps the answer's depth does
+    not restore — the trial is still declined, and journaled as such."""
+    sides = "void f() {\n    int x = 1;\n    int y = 2;\n}\n"
+    slipped = "void f() {\n    int x = 1;\n}\n}\n"
+    decline = []
+    assert _try_restore_common_lines(slipped, sides, sides, sides, "c",
+                                     decline=decline) is None
+    assert decline == [{"dropped": 1, "unbalanced": 1, "no_position": 0}]
+
+
+def test_restore_common_lines_keeps_restoring_a_dropped_closer():
+    """The own-balance rule as it was: an answer that dropped the closer
+    common to both sides gets it back — the trial balances the region."""
+    sides = "    if (a) {\n        step();\n    }\n    tail();\n"
+    answer = "    if (a) {\n        step();\n    tail();\n"
+    repaired = _try_restore_common_lines(answer, "    tail();\n", sides, sides, "c")
+    assert repaired is not None and "    }\n" in repaired

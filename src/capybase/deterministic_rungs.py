@@ -1851,7 +1851,12 @@ def _try_restore_common_lines(
        the line is a new addition not present in base).
 
     Lines are re-inserted at the best-matched position via LCS context.
-    The result must pass brace-balance check.
+    A trial is kept when it is brace-balanced, or when both sides leave
+    the block at one net depth and the trial leaves it at the same depth
+    with no line of it closing what nothing opened: a region whose sides
+    open or close a construct is never balanced on its own, and it used
+    to get no restore at all. The answer's own depth is no reference —
+    it may be the slip.
 
     Returns the repaired text, or None if no restoration was possible.
 
@@ -1863,7 +1868,24 @@ def _try_restore_common_lines(
     fmt-history-0005 slip); that was the same silent None as nothing
     dropped. Nothing is recorded when nothing was dropped or a line was
     restored."""
+    from capybase.brace_depth import net_brace_depth
     from capybase.verification import _braces_balanced
+
+    # the net depth both sides leave the block at, when they agree on it
+    _cur_depth = net_brace_depth(current_text or "", language)
+    _sides_depth = (
+        _cur_depth
+        if ((current_text or "").strip() and (replayed_text or "").strip()
+            and _cur_depth == net_brace_depth(replayed_text or "", language)
+            and _cur_depth != 0)
+        else None)
+
+    def _trial_keeps_the_depth(trial: str) -> bool:
+        if not _sides_depth:
+            return False
+        if _sides_depth > 0:
+            return _braces_balanced(trial + "\n" + "}" * _sides_depth, language)
+        return _braces_balanced("{" * -_sides_depth + "\n" + trial, language)
 
     cur_set = set((current_text or "").split("\n"))
     rep_set = set((replayed_text or "").split("\n"))
@@ -1951,7 +1973,8 @@ def _try_restore_common_lines(
                 trial = list(cand_now)
                 trial.insert(best_pos, line)
                 candidate_trial = "\n".join(trial)
-                if _braces_balanced(candidate_trial, language):
+                if (_braces_balanced(candidate_trial, language)
+                        or _trial_keeps_the_depth(candidate_trial)):
                     result = candidate_trial
                     break
         if result != "\n".join(cand_now):
