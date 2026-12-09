@@ -357,13 +357,8 @@ class ConflictExtractor:
                 # when present — the same refinement the resolver
                 # prefers; without it both seats read the same raw
                 # texts (whole-file units: already the right grain).
-                _ref = u.refined_sides
-                if _ref is not None:
-                    _cur, _base, _rep = _ref
-                else:
-                    _cur = u.current.text or ""
-                    _base = u.base.text or ""
-                    _rep = u.replayed.text or ""
+                # _unit_side_texts is that accessor, shared.
+                _cur, _base, _rep = _unit_side_texts(u)
                 d = direction(_base, _cur, _rep)
                 u.structural_metadata["merge_direction"] = {
                     "kind": d.kind,
@@ -1958,12 +1953,11 @@ def compute_severity(unit: "ConflictUnit") -> str:
         for k in ("enclosing_node_text", "enclosing_node_signature")
     )
 
-    # Signal 3: both sides changed the SAME base lines (real overlap). Use
-    # histogram diff to map each side's edits onto base line indices; if they
-    # intersect, it's a genuine same-line conflict (harder) vs a disjoint case.
-    cur_changed = _changed_base_line_indices(base, cur)
-    rep_changed = _changed_base_line_indices(base, rep)
-    same_line_overlap = bool(cur_changed & rep_changed)
+    # Signal 3: both sides changed the SAME base lines (real overlap) —
+    # the shared accessor, so the feature spine and this grader agree on
+    # the definition. A genuine same-line conflict is harder than a
+    # disjoint-edits case.
+    same_line_overlap = _same_line_overlap(base, cur, rep)
 
     if large and touches_def:
         return "high"
