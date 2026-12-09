@@ -18008,11 +18008,46 @@ attach_brief_advisory(
                      "arms_net_depth": _d_arms,
                      "region_net_depth": _d_got},
                     step_index=self.step, path=path)
+        # A diagnostic no composed range holds may still be a unit's own:
+        # the compiler names a symbol, and a unit's side carries it
+        # (libuv-history-0011; cross_unit._side_symbol_carriers states
+        # it). When the line named no unit, the one unit that carries it
+        # is the one asked; a failure a side carries is not the context's.
+        _side_carriers: list = []
+        try:
+            from capybase.cross_unit import _side_symbol_carriers
+            _side_carriers = _side_symbol_carriers(
+                failures, accepted,
+                getattr(accepted[0][0], "language", None) if accepted
+                else None)
+        except Exception:  # noqa: BLE001 — attribution is best-effort
+            _side_carriers = []
+        _carried = {id(f) for f, _c, _s in _side_carriers}
+        if fault_idx < 0 and _side_carriers:
+            _owners = set(_side_carriers[0][1])
+            for _f, _c, _s in _side_carriers[1:]:
+                _owners &= set(_c)
+            if len(_owners) == 1:
+                fault_idx = _owners.pop()
+                self.journal.emit(
+                    "repair_symbol_owner",
+                    {"unit": accepted[fault_idx][0].unit_id,
+                     "index": fault_idx,
+                     "failures": len(_side_carriers),
+                     "symbols": sorted({s for _f, _c, syms
+                                        in _side_carriers for s in syms}),
+                     "units_carrying": len({
+                         ui for _f, _c, _s in _side_carriers
+                         for ui in _c})},
+                    step_index=self.step, path=path,
+                    unit_id=accepted[fault_idx][0].unit_id,
+                )
         _context_owned = False
         _oos_lines: list[int] = []
+        _unowned = [f for f in failures if id(f) not in _carried]
         if _composed_ranges and not _depth_owned:
             _context_owned, _oos_lines = _failure_lines_out_of_span(
-                failures, _composed_ranges)
+                _unowned, _composed_ranges)
             if _context_owned:
                 if not hasattr(self, "_context_owned_failure"):
                     self._context_owned_failure: set[str] = set()
@@ -20571,6 +20606,13 @@ attach_brief_advisory(
                     other_ranges=[
                         r for j, r in enumerate(_composed_ranges)
                         if r and j != fault_idx])
+                # what no range holds but this unit's side carries by
+                # symbol rides with what its range holds
+                _rides = [
+                    f for f, _c, _s in _side_carriers
+                    if fault_idx in _c
+                    and not any(f is kept for kept in _seed_subset)]
+                _seed_subset = list(_seed_subset) + _rides
                 if _seed_subset:
                     _seed_base = _seed_subset
                     # RR43-43 (RF-901): the pure-proximal shape (0099's
@@ -20579,15 +20621,16 @@ attach_brief_advisory(
                     # charter ("journaled as proximal so downstream
                     # censuses can split exact from tolerant").
                     if (_seed_stats["split"] or _seed_stats["dropped"]
-                            or _seed_stats["proximal"]):
+                            or _seed_stats["proximal"] or _rides):
                         self.journal.emit(
                             "repair_seed_subset",
                             {"unit": unit.unit_id,
                              "composed_range": list(_fr),
-                             **_seed_stats},
+                             **_seed_stats,
+                             "symbol_carried": len(_rides)},
                             step_index=self.step, path=path,
                         )
-                elif _context_owned:
+                elif _context_owned or _side_carriers:
                     self.journal.emit(
                         "repair_seed_declined",
                         {"reason": "out_of_region_failures",

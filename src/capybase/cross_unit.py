@@ -553,6 +553,56 @@ def _repair_seed_subset(failures, composed_range, other_ranges=None,
     return seed, {"split": n_split, "dropped": n_dropped,
                   "proximal": n_prox}
 
+
+def _side_symbol_carriers(failures, accepted, language):
+    """``[(failure, [unit index, ...], [symbol, ...])]`` for every failure
+    that names a symbol — undeclared, implicitly declared, mismatched —
+    carried by the side of at least one unit of the file.
+
+    A diagnostic's line number is a coordinate of the file it names. The
+    seed reads it against the unit's composed range, which is right for
+    the unit's own file and meaningless for another's: libuv-history-0011's
+    header took only the current side and dropped an enum constant the
+    replayed side adds, its use failed the build in ``loop.c:204``, and
+    the diagnostic was dropped as out of region against the header unit's
+    ``[148, 158]`` — the unit whose side carries the symbol was never
+    asked. What the diagnostic names is in the inputs: the missing symbol
+    and the units' sides. A unit whose side carries it may be the one
+    whose resolution dropped or changed what the symbol needed; a symbol
+    no side carries stays the context's (duckdb-0002: the model protested
+    a symbol "not present in the conflict").
+
+    The symbols are the ones ``parse_missing_symbols`` reads — what the
+    compiler reports missing, never the one it suggests instead. A side
+    carries a symbol when the identifier stands whole in its text.
+    Nothing here says which unit is asked: several carriers leave that
+    undecided."""
+    from capybase.verification import parse_missing_symbols
+
+    out: list = []
+    sides = []
+    for unit, _cand in (accepted or ()):
+        sides.append("\n".join(
+            getattr(getattr(unit, arm, None), "text", "") or ""
+            for arm in ("current", "replayed")))
+    for f in failures or ():
+        texts = [getattr(f, "message", "") or ""]
+        detail = getattr(f, "detail", None)
+        new_errors = detail.get("new_errors") if isinstance(detail, dict) else None
+        if isinstance(new_errors, list):
+            texts += [ne for ne in new_errors if isinstance(ne, str)]
+        symbols = parse_missing_symbols("\n".join(texts), language)
+        if not symbols:
+            continue
+        carriers = [
+            ui for ui, side in enumerate(sides)
+            if any(re.search(rf"\b{re.escape(s)}\b", side) for s in symbols)
+        ]
+        if carriers:
+            out.append((f, carriers, symbols))
+    return out
+
+
 def _arity_pair_note(failures: list, original: str, accepted: list) -> str:
     """S30-180: render BOTH ends of an arity mismatch (the callee's
     definition and the mismatching call site) from the composed buffer,
