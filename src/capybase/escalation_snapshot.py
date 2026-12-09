@@ -285,6 +285,23 @@ class BridgedSpeculationJournal(SpeculationJournal):
         #: ride is incomplete (fail-open OBSERVABLE, within the
         #: constraint that the observation cannot ride the sink)
         self.sink_failures = 0
+        # THE BIRTH EVENT: SPEC_STARTED is in the closed vocabulary and
+        # the module's docstring calls it one of the four kinds, yet no
+        # producer ever emitted it — a journal's first event was always
+        # branch_attempted, so the started/attempted/counterevidence/
+        # discarded arc the vocabulary promises could never be read
+        # back. The bridged journal (the one a session actually has)
+        # mints it ONCE per journal, here at open — directly onto the
+        # source of truth (not through the overridable append: a
+        # subclass that refuses appends must still be constructible),
+        # with the sink ride this class's own best-effort contract.
+        _birth = SpeculationEvent(kind=SPEC_STARTED,
+                                  detail="speculation journal opened")
+        self._events.append(_birth)
+        try:
+            self._sink(_birth)
+        except Exception:  # noqa: BLE001 — the sink never blocks
+            self.sink_failures += 1
 
     def append(self, kind: str, branch_ref: str = "",
                detail: str = "", resources: float = 0.0

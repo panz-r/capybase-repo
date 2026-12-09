@@ -25,6 +25,7 @@ from capybase.escalation_snapshot import (
     BRANCH_ATTEMPTED,
     COUNTEREVIDENCE_FOUND,
     DISCARDED,
+    SPEC_STARTED,
     BridgedSpeculationJournal,
 )
 from capybase.rewind_replay import capture_stopped_state
@@ -128,7 +129,7 @@ def test_unchanged_when_the_alternative_leaves_the_failure_alone(
     # (the generous ceiling only catches a stuck-clock / bogus unit)
     assert 0.0 < out.charged < 60.0, out.charged
     kinds = [e.kind for e in j.events()]
-    assert kinds == [BRANCH_ATTEMPTED, DISCARDED]
+    assert kinds == [SPEC_STARTED, BRANCH_ATTEMPTED, DISCARDED]
 
 
 def test_changed_when_the_alternative_anticipates_the_focal(
@@ -145,7 +146,7 @@ def test_changed_when_the_alternative_anticipates_the_focal(
     assert out.outcome == CHANGED
     assert "vanished" in out.reason
     kinds = [e.kind for e in j.events()]
-    assert kinds == [BRANCH_ATTEMPTED, COUNTEREVIDENCE_FOUND]
+    assert kinds == [SPEC_STARTED, BRANCH_ATTEMPTED, COUNTEREVIDENCE_FOUND]
     assert "vanished" in j.events()[-1].detail
 
 
@@ -193,7 +194,7 @@ def test_not_run_when_an_intermediate_pick_conflicts(tmp_path):
     assert out.outcome == ""
     assert "not run" in out.reason
     kinds = [e.kind for e in j.events()]
-    assert kinds == [BRANCH_ATTEMPTED, DISCARDED]
+    assert kinds == [SPEC_STARTED, BRANCH_ATTEMPTED, DISCARDED]
     assert "intermediate" in j.events()[-1].detail or \
         "prefix" in j.events()[-1].detail or \
         "no counter-evidence" in j.events()[-1].detail
@@ -229,7 +230,7 @@ def test_missing_authoritative_counts_read_not_run(tmp_path):
     assert out.outcome == ""
     assert "incomplete" in out.reason
     assert [e.kind for e in j.events()] == [
-        "branch_attempted", "discarded"]
+        SPEC_STARTED, "branch_attempted", "discarded"]
 
 
 def test_the_attempt_event_names_the_probe_semantics(tmp_path):
@@ -247,7 +248,7 @@ def test_the_attempt_event_names_the_probe_semantics(tmp_path):
         authoritative_state=state,
         authoritative_counts=counts,
         worktree_root=repo.parent / "spec")
-    detail = seen[0].detail
+    detail = seen[1].detail   # [0] is the minted birth event
     assert f"onto {onto[:12]}" in detail
     assert f"origin {t1[:12]}" in detail
     assert "counterfactual probe" in detail
@@ -405,7 +406,7 @@ def test_rr19_08_identical_alternative_declines_not_crashes(tmp_path):
                          "U1\nl2\nl3\nl4X\nl5\n")  # == fork state
     assert out.outcome == ""
     assert "not a distinct alternative" in out.reason
-    assert [e.kind for e in j.events()] == [BRANCH_ATTEMPTED,
+    assert [e.kind for e in j.events()] == [SPEC_STARTED, BRANCH_ATTEMPTED,
                                             DISCARDED]
     # distinct alternatives keep their verdicts (controls)
     out2, _, _ = _run(repo, plan, base, onto, "U1\nl2\nl3\nl4A\nl5\n")

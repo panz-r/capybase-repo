@@ -16,6 +16,7 @@ from capybase.escalation_snapshot import (
     BRANCH_ATTEMPTED,
     COUNTEREVIDENCE_FOUND,
     DISCARDED,
+    SPEC_STARTED,
     BridgedSpeculationJournal,
 )
 from capybase.speculative_branch import (
@@ -69,10 +70,12 @@ def test_the_fork_is_an_isolated_worktree_at_the_origin(tmp_path):
     # main worktree untouched
     assert (Path(b.worktree) / "a.txt").read_text() == "one\n"
     assert (repo / "a.txt").read_text() == "two\n"
-    # the event through the bridge (source of truth + sink)
-    assert [e.kind for e in j.events()] == [BRANCH_ATTEMPTED]
-    assert seen[0].branch_ref == b.ref
-    assert f"origin {origin[:12]}" in seen[0].detail
+    # the event through the bridge (source of truth + sink); the
+    # journal's own minted birth event precedes it
+    assert [e.kind for e in j.events()] == [SPEC_STARTED, BRANCH_ATTEMPTED]
+    assert seen[0].kind == SPEC_STARTED
+    assert seen[1].branch_ref == b.ref
+    assert f"origin {origin[:12]}" in seen[1].detail
 
 
 def test_close_with_evidence_tears_down_clean(tmp_path):
@@ -92,7 +95,7 @@ def test_close_with_evidence_tears_down_clean(tmp_path):
     assert not Path(b.worktree).exists()
     assert not _ref_exists(repo, b.ref)
     kinds = [e.kind for e in j.events()]
-    assert kinds == [BRANCH_ATTEMPTED, COUNTEREVIDENCE_FOUND]
+    assert kinds == [SPEC_STARTED, BRANCH_ATTEMPTED, COUNTEREVIDENCE_FOUND]
     assert j.events()[-1].resources == 1.75   # the REAL tally
     assert "focal pick" in j.events()[-1].detail
 
@@ -159,9 +162,10 @@ def test_a_worktree_failure_refuses_leave_no_trace(tmp_path):
         raise AssertionError("must refuse")
     except RuntimeError as exc:
         assert "worktree" in str(exc)
-    # leave-no-trace: no ref, no branch_attempted event
+    # leave-no-trace: no ref, no fork event (only the journal's
+    # minted birth event)
     assert not _ref_exists(repo, "refs/capybase/spec/sess/0000")
-    assert j.events() == ()
+    assert [e.kind for e in j.events()] == [SPEC_STARTED]
 
 
 def test_a_journal_that_refuses_the_fork_event_leaves_no_trace(tmp_path):
@@ -212,7 +216,9 @@ def test_the_orchestrator_wrappers_end_to_end(tmp_path):
     assert report["worktree_removed"] is True
     namespaced = [e for e in orch.journal.read_events()
                   if e.event_type.startswith("speculation_")]
+    # the minted birth event opened the namespaced ride
     assert [e.event_type for e in namespaced] == [
+        "speculation_started",
         "speculation_branch_attempted",
         "speculation_counterevidence_found"]
     assert namespaced[-1].payload["resources"] == 2.0
@@ -236,7 +242,8 @@ def test_a_double_close_is_refused_loudly(tmp_path):
     except ValueError as exc:
         assert "double-charge" in str(exc)
     assert [e.kind for e in j.events()] == [
-        "branch_attempted", "discarded"]   # exactly one outcome
+        SPEC_STARTED, "branch_attempted",
+        "discarded"]   # exactly one outcome
     assert j.charge_summary()["total"] == 1.0
 
 

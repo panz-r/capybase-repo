@@ -50,13 +50,17 @@ def test_the_bridge_flows_both_ways(tmp_path):
     source of truth) AND the sink (the namespaced session ride)."""
     seen = []
     j = BridgedSpeculationJournal("sess-1", seen.append)
+    # the journal opens with its minted birth event — once per
+    # journal, riding the sink like every event
+    assert [e.kind for e in j.events()] == [SPEC_STARTED]
+    assert len(seen) == 1 and seen[0].kind == SPEC_STARTED
     ev = j.append(SPEC_STARTED, detail="the recovery loop opens")
-    assert j.events() == (ev,)
-    assert seen == [ev]
+    assert j.events()[-1] is ev
+    assert seen[-1] is ev
     ref = j.next_ref()
     ev2 = j.append(BRANCH_ATTEMPTED, branch_ref=ref,
                    detail="on-demand generation", resources=1.5)
-    assert len(j.events()) == 2
+    assert len(j.events()) == 3
     assert seen[-1] is ev2
     assert seen[-1].namespace == "speculation"
 
@@ -77,7 +81,8 @@ def test_the_closed_vocabulary_holds_through_the_bridge(tmp_path):
         raise AssertionError("must raise")
     except ValueError as exc:
         assert "branch_ref is required" in str(exc)
-    assert seen == []                # nothing leaked to the sink
+    # nothing beyond the construction-time birth event leaked
+    assert [e.kind for e in seen] == [SPEC_STARTED]
 
 
 def test_a_crashing_sink_never_blocks(tmp_path):
@@ -90,11 +95,14 @@ def test_a_crashing_sink_never_blocks(tmp_path):
     def boom(ev):
         raise RuntimeError("sink boom")
     j = BridgedSpeculationJournal("sess-1", boom)
-    ev = j.append(SPEC_STARTED, detail="still appended")
-    assert j.events() == (ev,)
+    # the minted birth event's ride failed too — the swallow is
+    # counted from open
     assert j.sink_failures == 1
-    j.append(SPEC_STARTED, detail="and again")
+    ev = j.append(SPEC_STARTED, detail="still appended")
+    assert j.events()[-1] is ev
     assert j.sink_failures == 2
+    j.append(SPEC_STARTED, detail="and again")
+    assert j.sink_failures == 3
 
 
 def test_the_orchestrator_journal_rides_namespaced(tmp_path):
@@ -113,17 +121,43 @@ def test_the_orchestrator_journal_rides_namespaced(tmp_path):
     evs = [(e.event_type, e.payload) for e in
            orch.journal.read_events()
            if e.event_type.startswith("speculation_")]
+    # the birth event opened the ride (minted once per journal),
+    # then the manual start, then the discard
     assert [k for k, _ in evs] == ["speculation_started",
+                                   "speculation_started",
                                    "speculation_discarded"]
     assert evs[0][1] == {"branch_ref": "",
+                         "detail": "speculation journal opened",
+                         "resources": 0.0}
+    assert evs[1][1] == {"branch_ref": "",
                          "detail": "the origin probe",
                          "resources": 0.0}
-    assert evs[1][1]["branch_ref"] == ref
-    assert evs[1][1]["resources"] == 0.75
+    assert evs[2][1]["branch_ref"] == ref
+    assert evs[2][1]["resources"] == 0.75
     # and the charge summary still reads from the source of truth
     assert j1.charge_summary() == {"total": 0.75,
-                                   "discarded": 0.75, "events": 2}
+                                   "discarded": 0.75, "events": 3}
     # the plain journal is untouched (the base class still works)
     plain = SpeculationJournal("other")
     plain.append(SPEC_STARTED)
     assert len(plain.events()) == 1
+
+
+def test_the_journal_opens_with_a_minted_start_event(tmp_path):
+    """SPEC_STARTED is one of the four kinds the module registers, yet
+    no producer could ever emit it — a journal's first event was
+    always branch_attempted, so the started/attempted/counterevidence/
+    discarded arc the vocabulary promises could never be read back.
+    The bridged journal (the one a session actually has) mints it ONCE,
+    at open, riding the sink like every event; appends never mint a
+    second one."""
+    seen = []
+    j = BridgedSpeculationJournal("sess-9", seen.append)
+    assert [e.kind for e in j.events()] == [SPEC_STARTED]
+    assert len(seen) == 1 and seen[0].kind == SPEC_STARTED
+    # once per journal: later appends add events, never another mint
+    j.append(BRANCH_ATTEMPTED, branch_ref=j.next_ref())
+    assert [e.kind for e in j.events()] == [SPEC_STARTED, BRANCH_ATTEMPTED]
+    assert len(seen) == 2
+    # the birth event is charged like any event (0.0) and the arc reads
+    assert j.charge_summary()["events"] == 2
