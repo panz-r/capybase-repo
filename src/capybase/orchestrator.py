@@ -23569,24 +23569,38 @@ attach_brief_advisory(prompt, _brief, _window)
             return getattr(self, method)
         return None
 
-    def _phase_gate(self, name: str, failures) -> bool:
+    def _phase_gate(self, name: str, failures, unit=None) -> bool:
         """M10-3: the CEGIS-phase eligibility — a fresh resolve
         (failures is None) may run the pre-LLM cascade; a retry
         is a different phase. Journals mechanism_considered
         with the concrete reason when the gate blocks; the
-        legacy order and its outcomes are unchanged."""
+        legacy order and its outcomes are unchanged.
+        (2026-12-01: the blocked row names the mechanism by its
+        ATTEMPT spelling — the registry's attempt column, the name
+        the mechanism's own attempts carry — and rides the unit's
+        path/unit_id, so the row is attributable like every other
+        row in this vocabulary. The fn spelling named no attempt.)"""
         if failures is None:
             return True
+        attempt = name
+        for row_name, row_attempt, _switch, _method in _CASCADE:
+            if row_name == name:
+                attempt = row_attempt
+                break
         try:
             from capybase.mechanism_attempt import (
                 REASON_WRONG_PHASE,
                 considered_payload as _cp,
             )
+            fields = {}
+            if unit is not None:
+                fields["path"] = unit.path
+                fields["unit_id"] = unit.unit_id
             self.journal.emit(
                 "mechanism_considered",
-                _cp(mechanism=name,
+                _cp(mechanism=attempt,
                     eligibility=REASON_WRONG_PHASE),
-                step_index=self.step)
+                step_index=self.step, **fields)
         except Exception:  # noqa: BLE001 — best-effort
             pass
         return False
@@ -24040,7 +24054,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # counterexample). Any resolution still runs the full validation pipeline;
         # on failure it falls through to the model, so this can only cut LLM load,
         # never produce a worse merge. Always on (no flag).
-        if self._phase_gate("generated_file_side", failures):
+        if self._phase_gate("generated_file_side", failures, unit):
             # S28-104: build-generated files (arginfo-class codegen output)
             # resolve by churn-winner side-take — BEFORE structural: the
             # file-class signal outranks any structural interpretation of
@@ -24054,13 +24068,13 @@ attach_brief_advisory(prompt, _brief, _window)
         # side is EMPTY, the deterministic option space is {"", other side} —
         # discriminated by the empty side's FILE-level kind. Resolves the
         # (history compressed — the law and its markers stand; see git log)
-        if self._phase_gate("empty_side_fragment", failures):
+        if self._phase_gate("empty_side_fragment", failures, unit):
             early = self._cascade_mechanism(
                 "empty_side_fragment", self._try_empty_side_fragment, unit)
             if early is not None:
                 return early  # accepted via the empty-side rule
 
-        if self._phase_gate("structural_resolve", failures):
+        if self._phase_gate("structural_resolve", failures, unit):
             early = self._cascade_mechanism(
                 "structural_resolve", self._try_structural_resolve, unit)
             if early is not None:
@@ -24070,7 +24084,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # ordered union of both sides' entries (append-only logs). Runs
         # after empty-side; failure falls through, as everywhere here.
         if self._phase_gate(
-                "docs_union", failures) and self._cascade_switch_open(
+                "docs_union", failures, unit) and self._cascade_switch_open(
                 self.config, "docs_union"):
             early = self._cascade_mechanism(
                 "docs_union", self._try_docs_union, unit)
@@ -24083,7 +24097,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # not unioned back (the corpus-measured human policy). Failure
         # falls through, as everywhere here.
         if self._phase_gate(
-                "list_union", failures) and self._cascade_switch_open(
+                "list_union", failures, unit) and self._cascade_switch_open(
                 self.config, "list_union"):
             early = self._cascade_mechanism(
                 "list_union", self._try_list_union, unit)
@@ -24096,7 +24110,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # search: the union it would make of the same halves nests one
         # inside the other's open construct. Only on a FRESH resolve. No
         # flag: the mechanism is always on, as the empty-side rule is.
-        if self._phase_gate("framed_union", failures):
+        if self._phase_gate("framed_union", failures, unit):
             early = self._cascade_mechanism(
                 "framed_union", self._try_framed_union, unit)
             if early is not None:
@@ -24108,7 +24122,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # validated before acceptance, so an invalid combination falls through to
         # the model. Only on a FRESH resolve. No flag: the mechanism is
         # always on, as the framed union before it is.
-        if self._phase_gate("combination_search", failures):
+        if self._phase_gate("combination_search", failures, unit):
             # Difficulty-aware SBCR skip: SBCR is addition-only
             # (empty-base scope), and hard conflicts are overwhelmingly
             # modification conflicts where SBCR's search would decline on scope
@@ -24116,8 +24130,11 @@ attach_brief_advisory(prompt, _brief, _window)
             # the search cost when the band is hard AND routing is on. When
             # routing is off (band unknown), run SBCR as before.
             if self.config.routing.enabled and self._classification_band(unit) == "hard":
+                # 2026-12-01: the decline names the mechanism by its
+                # bracket spelling — the one its attempts carry. The
+                # audit vocabulary reads one name for the search.
                 self._record_decline(
-                    unit, mechanism="sbcr",
+                    unit, mechanism="combination_search",
                     reason="hard conflict (skip addition-only search)")
                 self.journal.emit(
                     "combination_declined",
@@ -24137,7 +24154,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # pattern), but as a PRE-LLM discriminator instead of post-LLM. Only on a
         # FRESH resolve, same as the other pre-LLM layers.
         _side_probe_failures = None
-        if self._phase_gate("test_gated_side", failures):
+        if self._phase_gate("test_gated_side", failures, unit):
             self._last_side_probe_failures = None  # reset before the probe
             early = self._cascade_mechanism(
                 "test_gated_side", self._try_test_gated_side, unit)
@@ -24156,7 +24173,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # escaping corruption). Instead it makes a keep/accept_deletion/needs_human
         # decision and capybase splices the chosen side verbatim. AFTER the other
         # pre-LLM layers decline and BEFORE the LLM loop, on a FRESH resolve only.
-        if self._phase_gate("block_capture", failures):
+        if self._phase_gate("block_capture", failures, unit):
             early = self._cascade_mechanism(
                 "block_capture", self._try_block_capture, unit)
             if early is not None:
@@ -24169,7 +24186,7 @@ attach_brief_advisory(prompt, _brief, _window)
         # source composition compiles, it's a valid merge — no generation
         # artifacts (dropped braces, missing semicolons). Zero LLM calls.
         if self._phase_gate(
-                "source_portfolio", failures) and self._cascade_switch_open(
+                "source_portfolio", failures, unit) and self._cascade_switch_open(
                 self.config, "source_portfolio"):
             early = self._cascade_mechanism(
                 "source_candidate_portfolio", self._try_source_candidate_portfolio, unit)

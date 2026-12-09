@@ -15,10 +15,12 @@ from capybase.orchestrator import Orchestrator
 class _RecJournal:
     def __init__(self):
         self.events = []
+        self.fields = []          # (event, payload, kw) per emit
         self.swallowed = []
 
     def emit(self, event, payload, **kw):
         self.events.append((event, payload))
+        self.fields.append((event, payload, kw))
 
     def emit_swallowed(self, exc, *, seat, path=None, **kw):
         self.swallowed.append((seat, exc))
@@ -623,3 +625,89 @@ def test_cascade_seam_routing_shadow_carries_the_evidence():
     assert shadows, "no routing_shadow row journaled"
     assert shadows[0]["v0_choice"] == "semantic_repair", shadows[0]
     assert "counterexample" in shadows[0]["v0_reason"]
+
+
+# --------------------------------------- the audit vocabulary's one name
+
+def test_wrong_phase_gate_rows_carry_the_attempt_name_and_the_unit():
+    """The wrong-phase mechanism_considered rows carry the attempt
+    spelling the vocabulary's other rows carry, and the unit's
+    attribution. Before the fix the gate row carried the fn spelling
+    — for the portfolio, a name no attempt ever carries — with no
+    path/unit_id: the only unattributable rows in that vocabulary."""
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    calls = {"verify": 0}
+
+    def _verify(u, c, *a, **k):
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    orch = _loop_orch(journal, verify=_verify, propose=_propose)
+    Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=1)
+    rows = [(p, kw) for (e, p, kw) in journal.fields
+            if e == "mechanism_considered"]
+    assert rows, "no wrong-phase gate rows journaled"
+    for payload, kw in rows:
+        assert payload["mechanism"] != "source_portfolio", payload
+        assert kw.get("path") == "src/lib.rs", (payload, kw)
+        assert kw.get("unit_id") == "src/lib.rs:u1", (payload, kw)
+    assert any(p["mechanism"] == "source_candidate_portfolio"
+               for p, _kw in rows), [p for p, _k in rows]
+
+
+def test_the_search_declines_under_its_bracket_name():
+    """The hard-conflict skip decline names the mechanism the way its
+    bracket does. Before the fix the decline row carried one name
+    while every attempt row for the same mechanism carried the other
+    — one mechanism, two names in the audit."""
+    journal = _RecJournal()
+    recorded = recorded_for(journal)
+    del recorded[:]
+    calls = {"verify": 0}
+
+    def _verify(u, c, *a, **k):
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    from capybase.conflict_model import CandidateResolution
+    cand = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v", resolved_text="fn compute() {\n    let v = 1\n")
+
+    def _propose(u, ctx, **k):
+        return [cand]
+
+    orch = _loop_orch(journal, verify=_verify, propose=_propose)
+    orch._cascade_mechanism = lambda name, fn, unit: None
+    orch._route_first = lambda unit: None
+    orch.config.routing.enabled = True
+    orch._classification_band = lambda u: "hard"
+    Orchestrator._resolve_unit_core_inner(
+        orch, _rust_marker_unit(), seed_failures=None,
+        wall_deadline=None, max_retries=1)
+    declines = [(p, kw) for (e, p, kw) in journal.fields
+                if e == "combination_declined"]
+    assert declines, "the hard-band skip decline did not run"
+    assert any(k.get("mechanism") == "combination_search"
+               for _p, k in recorded), [(k.get("mechanism"),)
+                                        for _a, k in recorded]
