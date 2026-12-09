@@ -1077,6 +1077,19 @@ class MemoryConfig(BaseModel):
     # retriever is used only when the endpoint actually supports embeddings
     # (capybase calibrate detects this); otherwise it falls back to BM25.
     retriever: str = "lexical"
+
+    @field_validator("retriever")
+    @classmethod
+    def _retriever_known_choice(cls, v: str) -> str:
+        # The retriever builder answers "embedding" and "hybrid"
+        # specially and hands EVERY other value to the lexical
+        # retriever — a typo silently degraded RAG to BM25. Refuse the
+        # unknown choice at load (the unknown --task precedent).
+        if v not in ("lexical", "embedding", "hybrid"):
+            raise ValueError(
+                f"memory.retriever must be one of 'lexical', 'embedding', "
+                f"'hybrid' (got {v!r})")
+        return v
     # The embedding model name to send to /v1/embeddings (distinct from the
     # completion model on a server serving both). Leave empty to reuse the
     # completion model name; calibrate records the working model in the profile.

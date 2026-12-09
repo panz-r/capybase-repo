@@ -231,3 +231,24 @@ def test_removed_v1_gates_absent_from_template():
         assert ghost not in text, (
             f"v1 gate key {ghost!r} reappeared in the template — the gate "
             "lives in [features] now")
+
+
+def test_unknown_memory_retriever_value_is_refused_at_load(tmp_path):
+    """memory.retriever is a closed choice ("lexical" | "embedding" |
+    "hybrid"); the retriever builder answered every OTHER value with the
+    lexical retriever, so a typo silently degraded RAG to BM25. The
+    unknown choice is refused at load instead (the unknown --task
+    precedent), and the three real values still load."""
+    with pytest.raises(ValueError, match="memory.retriever"):
+        _write_and_load(tmp_path, """
+[memory]
+enabled = true
+retriever = "embeeding"
+""")
+    for good in ("lexical", "embedding", "hybrid"):
+        cfg = _write_and_load(tmp_path, f"""
+[memory]
+enabled = true
+retriever = "{good}"
+""")
+        assert cfg.memory.retriever == good
