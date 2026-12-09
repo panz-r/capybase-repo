@@ -2384,6 +2384,26 @@ _CCS_SEMANTIC_RE = re.compile(
     "|".join(re.escape(p) for p in _CCS_SEMANTIC_PATTERNS), re.IGNORECASE
 )
 
+#: The standalone-artifact subset — the members that are false positives
+#: of compiling a fragment WITHOUT its translation unit (missing project
+#: headers, project-internal types, overload resolution). Named once
+#: beside the master table: the strict mode (a source-portfolio
+#: candidate) filters exactly this subset, so the next artifact pattern
+#: the master table learns is picked up by editing it here and nowhere
+#: else. The complement ("undeclared identifier", "was not declared",
+#: "has not been declared", "cannot convert", "is not a member of",
+#: "no member named") stays out: for such a candidate those are REAL
+#: errors — the side's code does not fit the merged context.
+_CCS_STANDALONE_ARTIFACT_PATTERNS = (
+    "unknown type name",      # project typedef in sibling header
+    "does not name a type",   # same (clang wording)
+    "fatal error",            # missing #include
+    "no such file or directory",
+    "incomplete type",        # forward-declared type
+    "no matching function",   # overload resolution (needs full TU)
+    "suggest an alternative", # clang "did you mean?"
+)
+
 
 # GCC/clang parse-error categories that a deterministic repair beam can target.
 # Each maps a substring of the gcc error message to a category that determines
@@ -6606,16 +6626,10 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
             # genuine standalone-compilation false positives (missing
             # project headers, unknown project-internal types). DO filter
             # these so a valid portfolio candidate isn't rejected just
-            # because standalone gcc can't see sibling headers.
-            for pattern in (
-                "unknown type name",      # project typedef in sibling header
-                "does not name a type",   # same (clang wording)
-                "fatal error",            # missing #include
-                "no such file or directory",
-                "incomplete type",        # forward-declared type
-                "no matching function",   # overload resolution (needs full TU)
-                "suggest an alternative", # clang "did you mean?"
-            ):
+            # because standalone gcc can't see sibling headers. The
+            # subset is named beside the master semantic table it belongs
+            # to, so the two cannot drift apart silently.
+            for pattern in _CCS_STANDALONE_ARTIFACT_PATTERNS:
                 if pattern in msg:
                     return True
             # "undeclared identifier", "was not declared", "has not been
