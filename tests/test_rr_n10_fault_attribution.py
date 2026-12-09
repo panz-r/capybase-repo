@@ -147,7 +147,8 @@ class _FakeOrch:
 
     def _whole_file_repair(self, path, accepted, original, failures, **kw):
         self._repair_calls.append(
-            {"path": path, "failures": list(failures or [])})
+            {"path": path, "failures": list(failures or []),
+             "wall_deadline": kw.get("wall_deadline")})
         return accepted          # a rescue-shaped outcome (not None)
 
 
@@ -179,3 +180,16 @@ def test_rr_n10_post_stop_round_collects_real_failures():
     # the latch holds: a second round does not re-ask
     orch._try_post_stop_model_round("src/f.c", accepted, _ORIG)
     assert len(orch._repair_calls) == 1
+
+
+def test_post_stop_round_threads_the_wall_deadline():
+    """The carried wall deadline reaches _whole_file_repair, the same
+    thread the zero-resolution sibling runs: without it this
+    exhaustion-tail door can spend past the wall."""
+    orch = _FakeOrch()
+    u = _mk_unit(span=(1, 5))
+    accepted = [(u, _cand("B"))]
+    orch._try_post_stop_model_round("src/f.c", accepted, _ORIG,
+                                    wall_deadline=1234.5)
+    assert len(orch._repair_calls) == 1
+    assert orch._repair_calls[0]["wall_deadline"] == 1234.5

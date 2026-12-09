@@ -455,3 +455,45 @@ def test_statement_extent_stops_at_block_open_and_preserves_non_semicolon_end():
     assert _repair_lines(call, "if (foo(1, 0) == 2) {", lines) == [
         "    if (foo(1, 0) == 2) {"
     ]
+
+
+# ---------------------------------------------------------------------------
+# the orchestrator door: the carried wall deadline gates the model legs
+# ---------------------------------------------------------------------------
+
+
+def test_the_door_declines_past_the_wall_deadline_before_the_rung(monkeypatch):
+    """The exhaustion-tail door refuses to open past the carried wall
+    deadline: the rung (whose prompt/reply legs call the model) is never
+    entered, and the decline is journaled under the rung's own event."""
+    import capybase.orchestrator as om
+    import capybase.arity_repair as ar
+
+    asked: list = []
+    monkeypatch.setattr(ar, "try_arity_repair",
+                        lambda *a, **k: asked.append(1) or None)
+    orch = NS(step=1, journal=_Journal(), _wall_active_now=lambda: 100.0)
+    om.Orchestrator._try_arity_repair(
+        orch, PATH, "c", BUFFER, [_unit()], [], BUFFER, None, None,
+        wall_deadline=50.0)
+    assert asked == []
+    ev = _events(orch, DECLINED)
+    assert ev and ev[0]["reason"] == "wall_deadline_exhausted"
+    assert ev[0]["stage"] == "entry"
+
+
+def test_the_door_still_opens_when_the_wall_is_live(monkeypatch):
+    """A live deadline never blocks the door: the rung is entered (the
+    deadline must gate, not disable)."""
+    import capybase.orchestrator as om
+    import capybase.arity_repair as ar
+
+    asked: list = []
+    monkeypatch.setattr(ar, "try_arity_repair",
+                        lambda *a, **k: asked.append(1) or None)
+    orch = NS(step=1, journal=_Journal(), _wall_active_now=lambda: 10.0)
+    om.Orchestrator._try_arity_repair(
+        orch, PATH, "c", BUFFER, [_unit()], [], BUFFER, None, None,
+        wall_deadline=50.0)
+    assert asked == [1]
+    assert _events(orch, DECLINED) == []

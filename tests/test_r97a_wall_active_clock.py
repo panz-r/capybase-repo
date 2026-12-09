@@ -108,9 +108,9 @@ def test_r97a_source_every_wall_comparison_reads_the_active_clock():
     src = _SRC.read_text(encoding="utf-8")
     assert not re.findall(
         r"[a-z_]*monotonic\(\)\s*[><]=?\s*wall_deadline", src)
-    # the five deadline checks + three 120s guardrails
+    # the six deadline checks + three 120s guardrails
     assert len(re.findall(
-        r"self\._wall_active_now\(\)\s*[><]=?\s*wall_deadline", src)) == 8
+        r"self\._wall_active_now\(\)\s*[><]=?\s*wall_deadline", src)) == 9
     # the per-file reset, and the subscriber wires exactly once
     head = src.index("_file_wall_deadline = (")
     tail = src.index("Resolve ALL units", head)

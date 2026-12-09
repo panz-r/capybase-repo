@@ -11714,10 +11714,22 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             step_index=self.step, path=path)
 
     def _try_arity_repair(self, path, language, original, units, accepted,
-                          buffer, file_validation, composed_ranges):
+                          buffer, file_validation, composed_ranges,
+                          wall_deadline=None):
         """A compiler-named argument-count mismatch on a call outside every
         unit: arity_repair.py derives the broken call and asks for that
         statement alone; the whole-file gate judges."""
+        # The deadline check the house pattern requires around exhaustion-
+        # tail model calls: the rung's prompt/reply legs must not open
+        # past the file's wall.
+        if wall_deadline is not None:
+            if self._wall_active_now() >= wall_deadline:
+                self.journal.emit(
+                    "arity_repair_declined",
+                    {"path": path, "stage": "entry",
+                     "reason": "wall_deadline_exhausted"},
+                    step_index=self.step, path=path)
+                return None
         from capybase.arity_repair import try_arity_repair
         return try_arity_repair(
             self, path, language, original, units, accepted, buffer,
@@ -12012,7 +12024,8 @@ attach_brief_advisory(prompt, _brief, _budget)
         return True, {"gate_reason": "composition_unreliable",
                       "solve_rate": round(sr, 3), "n": n}
 
-    def _try_post_stop_model_round(self, path, accepted, original):
+    def _try_post_stop_model_round(self, path, accepted, original,
+                                   wall_deadline=None):
         """S31-C1 (0124's sighting — the solve-rate policy completed):
         ONE model-armed whole-file repair before the scaffold floor's
         honest escalation stands.
@@ -12071,7 +12084,7 @@ attach_brief_advisory(prompt, _brief, _budget)
                 _ps_failures = []
             outcome = self._whole_file_repair(
                 path, accepted, original, _ps_failures,
-                deterministic_only=False)
+                deterministic_only=False, wall_deadline=wall_deadline)
         except Exception as exc:  # noqa: BLE001 — the round must never break
             # the honest escalation; the note says why it declined
             outcome = None
@@ -12323,6 +12336,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                 if _file_wall_budget > 0 else None
             )
             self._file_wall_build_seconds = 0.0
+            # carried for seats the per-file loop calls (same carry as the
+            # meter above; the scaffold floor's post-stop round reads it)
+            self._file_wall_deadline = _file_wall_deadline
             if not getattr(self, "_file_wall_subscribed", False):
                 self._file_wall_subscribed = True
                 try:
@@ -12973,6 +12989,9 @@ attach_brief_advisory(prompt, _brief, _budget)
                 if _file_wall_budget > 0 else None
             )
             self._file_wall_build_seconds = 0.0
+            # carried for seats the per-file loop calls (same carry as the
+            # meter above; the scaffold floor's post-stop round reads it)
+            self._file_wall_deadline = _file_wall_deadline
             # Refresh the unit-count-aware budget for THIS file (Phase 2 has its
             # own per-file loop, so self._file_max_retries from Phase 1's last
             # file would be stale here). RR-N-31: the SAME knee law as Phase 1
@@ -15097,7 +15116,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     path, language, original, units, accepted,
                                     buffer, file_validation,
                                     _composed_ranges_for(
-                                        original, accepted))
+                                        original, accepted),
+                                    wall_deadline=_file_wall_deadline)
                             except Exception as exc:  # noqa: BLE001 — never
                                 # breaks; the note says why the door declined
                                 _cm = None
@@ -27619,7 +27639,9 @@ attach_brief_advisory(prompt, _brief, _window)
                                 or "")
                 try:
                     _ps = self._try_post_stop_model_round(
-                        path, accepted, _ps_original)
+                        path, accepted, _ps_original,
+                        wall_deadline=getattr(self, "_file_wall_deadline",
+                                              None))
                 except Exception:  # noqa: BLE001 — never break the floor
                     _ps = None
                 if _ps is not None:
