@@ -47,8 +47,9 @@ class RiskEngine:
         # never confidence-escalate (the conservative default).
         self.critic_confidence_escalate_threshold = critic_confidence_escalate_threshold
         # Recovery retry budget for model self-refusals (needs_human). A model
-        # that says "I can't" gets one retry with a reframed prompt before
-        # escalating — a struggling model often succeeds with better scaffolding.
+        # that says "I can't" gets up to two recovery retries with a reframed
+        # prompt before escalating — a struggling model often succeeds with
+        # better scaffolding.
         # The orchestrator tracks these in a separate counter so they can't
         # starve syntactic/critic retries. Disabled by enable_recovery_retry=False.
         self.max_recovery_retries_per_unit = max_recovery_retries_per_unit
@@ -220,8 +221,8 @@ class RiskEngine:
         # same reframed recovery prompt the needs_human path uses
         # (build_recovery_prompt: escape hatch stripped, highly constrained
         # output contract) — the SAME separate budget and switch, so it is
-        # bounded exactly once per unit by default and escalates unchanged
-        # when the reframed ask also comes back empty.
+        # bounded by the same recovery budget (two per unit by default) and
+        # escalates unchanged when the reframed asks also come back empty.
         # Scope: CONTENT empties only (parse_failed / no failure kind).
         # Transport failures (request_failed, truncated) also produce
         # empty candidates, but there was no content to reframe — a
@@ -264,11 +265,12 @@ class RiskEngine:
 
         # --- recovery retry for model self-refusals (needs_human) ---
         # Before the absolute escalate: a model that self-reported needs_human
-        # gets ONE retry with a reframed prompt (build_recovery_prompt). A
-        # struggling model often succeeds with better scaffolding; a model that
-        # refuses twice is genuinely stuck. The orchestrator detects the
-        # recovery-retry reason marker and selects the recovery prompt. Bounded
-        # by max_recovery_retries_per_unit (default 1); disabled by
+        # gets up to TWO recovery retries with a reframed prompt
+        # (build_recovery_prompt). A struggling model often succeeds with
+        # better scaffolding; a model that refuses three times is genuinely
+        # stuck. The orchestrator detects the recovery-retry reason marker and
+        # selects the recovery prompt. Bounded by
+        # max_recovery_retries_per_unit (default 2); disabled by
         # enable_recovery_retry=False. Uses a SEPARATE counter so it can't starve
         # the syntactic or critic budgets.
         if (
