@@ -155,6 +155,13 @@ def test_parse_and_apply_contract():
     # the marker refusal reads the canonical marker test: a diff3
     # base-marker echo declines; a pure-'=' underline is content
     assert mb.parse_replacements(good + "\n||||||| merged common ancestors") is None
+    # ... and inside a replacement: the reply is one JSON line, so an
+    # echoed marker rides escaped where the reply's line test cannot
+    # see it, and the splice would carry it into the buffer
+    def _reply(replacement):
+        return json.dumps({"regions": [{"id": 1, "replacement": replacement}]})
+    assert mb.parse_replacements(_reply("a;\n<<<<<<< HEAD\nb();\n")) is None
+    assert mb.parse_replacements(_reply("a;\n||||||| base\nb();\n")) is None
     malformed = json.dumps({"regions": [{"no_id": "x"}]})
     assert mb.parse_replacements(malformed) == {}
     # apply: region 1 replaced, region 2 omitted (rides verbatim)

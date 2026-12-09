@@ -635,6 +635,16 @@ Respond with ONLY a JSON object:
                 by_id[int(r.get("id"))] = r.get("replacement") or ""
             except Exception:  # noqa: BLE001 — malformed entry
                 continue
+        # The marker test on the REPLACEMENTS' own lines too: the reply
+        # is one JSON line, so a marker a replacement echoes rides
+        # escaped inside that line, where the reply's line test cannot
+        # see it — and the splice would carry it into the buffer (the
+        # arity repair's reply guard reads its unescaped replacement
+        # the same way).
+        if any(is_marker_line(ln)
+               for v in by_id.values() if isinstance(v, str)
+               for ln in v.splitlines()):
+            return None
         # an (possibly empty) dict, never None for the parseable class —
         # the caller distinguishes the unparseable decline (None) from the
         # malformed-ids decline ({}), exactly as the inlined code did.
