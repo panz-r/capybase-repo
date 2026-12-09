@@ -86,9 +86,13 @@ class ScoreDistribution:
 class EmbeddingCalibration:
     """The result of a calibration run.
 
-    ``min_similarity`` is the applied threshold (what the retriever should use) —
-    kept equal to ``red_threshold`` for backward-compat (the retriever floor is
-    unchanged in meaning). ``quantile_gap`` / ``related_p10`` / ``unrelated_p90``
+    ``min_similarity`` is the RAW-cosine floor — the retriever applies it
+    only when no isotonic fit is attached (the pre-calibration meaning,
+    unchanged). With a fit attached, the retriever instead filters the
+    CALIBRATED scores against ``red_threshold`` (derived on the calibrated
+    scale below): two different scales, not aliases — a fit changes which
+    field the floor comes from, and the two are never kept equal.
+    ``quantile_gap`` / ``related_p10`` / ``unrelated_p90``
     are the three estimates; the report shows all three for transparency.
 
     ``isotonic_points`` is the fitted score-calibration transform:
