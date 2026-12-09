@@ -21747,11 +21747,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 from capybase.block_insertion import propose_block_insertion
                 _run_primitive(propose_block_insertion, "block_insertion",
                                language=lang or "rust",
-                               needs_other=True, base_text=base_text)
+                               needs_other=True)
             if lang == "toml":
                 from capybase.manifest_union import propose_manifest_union
                 _run_primitive(propose_manifest_union, "manifest_union",
-                               needs_other=True, base_text=base_text)
+                               needs_other=True)
 
             if edited_text != cand.resolved_text:
                 cand = cand.model_copy(update={

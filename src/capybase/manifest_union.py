@@ -483,7 +483,7 @@ def _manifest_codec():
 
 def propose_manifest_union(
     resolved_text: str, missing_obligations: list,
-    *, base_text: str = "", other_side_text: str = "",
+    *, other_side_text: str = "",
 ) -> ImportUnionResult:
     """Propose a deterministic TOML manifest-union edit.
 
@@ -502,7 +502,6 @@ def propose_manifest_union(
     Args:
         resolved_text: the candidate's current resolved_text.
         missing_obligations: ``BranchObligation`` records.
-        base_text: the base hunk text.
         other_side_text: the dropped side's text (for context).
 
     Returns an :class:`ImportUnionResult`. Never raises.

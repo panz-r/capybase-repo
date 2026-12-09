@@ -38,7 +38,7 @@ class TestProposeBlockInsertion:
         other_side = "let a = 1;\nlet b = 2;\nlet extra = 99;\nlet c = 3;\n"
         missing = [_add_ob("let b = 2;"), _add_ob("let extra = 99;")]
         r = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_APPLIED
@@ -53,7 +53,7 @@ class TestProposeBlockInsertion:
         other_side = "let a = 1;\nlet b = 2;\nlet c = 3;\n"
         missing = [_add_ob("let b = 2;")]
         r = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_AMBIGUOUS
@@ -66,7 +66,7 @@ class TestProposeBlockInsertion:
         other_side = "let a = 1;\nlet b = 2;\nlet c = 3;\nlet d = 4;\n"
         missing = [_add_ob("let b = 2;"), _add_ob("let d = 4;")]  # non-contiguous
         r = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_AMBIGUOUS
@@ -77,12 +77,12 @@ class TestProposeBlockInsertion:
         other_side = "let a = 1;\nlet b = 2;\nlet c = 3;\n"
         missing = [_add_ob("let b = 2;")]
         r1 = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r1.status == STATUS_APPLIED
         r2 = propose_block_insertion(
-            r1.text, missing, base_text="let a = 1;\nlet c = 3;\n",
+            r1.text, missing,
             other_side_text=other_side,
         )
         assert r2.status == STATUS_NOT_APPLICABLE
@@ -93,7 +93,7 @@ class TestProposeBlockInsertion:
         other_side = "let a = 1;\nuse std::sync::Arc;\nlet c = 3;\n"
         missing = [_add_ob("use std::sync::Arc;")]
         r = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_NOT_APPLICABLE
@@ -107,7 +107,7 @@ class TestProposeBlockInsertion:
             side="replayed", operation="added", exclusive=True,
         )]
         r = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_NOT_APPLICABLE
@@ -125,7 +125,7 @@ class TestProposeBlockInsertion:
         other_side = "fn main() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n"
         missing = [_add_ob("    let b = 2;")]
         r = propose_block_insertion(
-            resolved, missing, base_text="fn main() {\n    let a = 1;\n    let c = 3;\n}\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_APPLIED
@@ -136,7 +136,7 @@ class TestProposeBlockInsertion:
         other_side = "let a = 1;\nlet b = 2;\nlet c = 3;\n"
         missing = [_add_ob("let b = 2;")]
         r = propose_block_insertion(
-            resolved, missing, base_text="let a = 1;\nlet c = 3;\n",
+            resolved, missing,
             other_side_text=other_side,
         )
         assert r.status == STATUS_APPLIED
@@ -184,7 +184,7 @@ class TestRrN58:
                  "let c = 3;\n")
         r = propose_block_insertion(
             resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
-            base_text=resolved, other_side_text=other)
+            other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text.index("let a") < r.text.index("let b") \
             < r.text.index("let extra") < r.text.index("let c")
@@ -197,7 +197,7 @@ class TestRrN58:
                  "let c = 3;\n")
         r = propose_block_insertion(
             resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
-            base_text=resolved, other_side_text=other)
+            other_side_text=other)
         assert r.status == STATUS_APPLIED
 
     def test_block_at_start_of_other_side_inserts_at_top(self):
@@ -209,7 +209,7 @@ class TestRrN58:
         other = "let b = 2;\nlet extra = 99;\nuse x;\n"
         r = propose_block_insertion(
             resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
-            base_text=resolved, other_side_text=other)
+            other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text.splitlines()[0] == "let b = 2;"
         assert r.text.splitlines()[-1] == "use x;"
@@ -223,7 +223,7 @@ class TestRrN58:
                  "let c = 3;\n")
         r = propose_block_insertion(
             resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
-            base_text=resolved, other_side_text=other)
+            other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text.index("let a") < r.text.index("let b")
 
@@ -241,7 +241,7 @@ class TestRrN58:
                  "fn tail() {\n    let y;\n}\n")
         r = propose_block_insertion(
             cand, [_add_ob("    BLOCK1;")],
-            base_text=cand, other_side_text=other)
+            other_side_text=other)
         assert r.status == STATUS_APPLIED
         lines = r.text.splitlines()
         i = lines.index("    BLOCK1;")
@@ -256,7 +256,7 @@ class TestRrN58:
                  "let c = 3;\n")
         r = propose_block_insertion(
             resolved, [_add_ob("let b = 2;"), _add_ob("let extra = 99;")],
-            base_text=resolved, other_side_text=other)
+            other_side_text=other)
         assert r.status == STATUS_AMBIGUOUS
 
 
@@ -273,7 +273,7 @@ def test_rr10_44_verbatim_block_preserves_drops_and_closers():
                   "    do_y();\n}\nint c = 3;\n")
     missing = [_add_ob("if (cond) {"), _add_ob("    do_x();"),
                _add_ob("} else {"), _add_ob("    do_y();")]
-    r = propose_block_insertion(resolved, missing, base_text=resolved,
+    r = propose_block_insertion(resolved, missing,
                                 other_side_text=other_side)
     assert r.status == STATUS_APPLIED, r.certificate
     assert r.text == other_side          # byte-identical transplant
@@ -281,7 +281,7 @@ def test_rr10_44_verbatim_block_preserves_drops_and_closers():
     other2 = "int a = 1;\ncase 1:\ncase 2:\ncase 3:\ncase 4:\n    break;\nint c = 3;\n"
     m2 = [_add_ob("case 1:"), _add_ob("case 2:"), _add_ob("case 3:"),
           _add_ob("case 4:"), _add_ob("    break;")]
-    r2 = propose_block_insertion(resolved, m2, base_text=resolved,
+    r2 = propose_block_insertion(resolved, m2,
                                  other_side_text=other2)
     assert r2.status == STATUS_APPLIED, r2.certificate
     assert r2.text.count("case") == 4
@@ -300,7 +300,6 @@ class TestRR16_14:
         other = "let a = 1;\nlet c = 3;\nlet z = 9;\n"
         r = propose_block_insertion(
             resolved, [_add_ob("let z = 9;")],
-            base_text="let a = 1;\nlet c = 3;",
             other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text.endswith("let c = 3;\nlet z = 9;\n")
@@ -313,7 +312,6 @@ class TestRR16_14:
         other = "let a = 1;\nlet b = 2;\nlet c = 3;\n"
         r = propose_block_insertion(
             resolved, [_add_ob("let b = 2;")],
-            base_text="let a = 1;\nlet c = 3;\n",
             other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text == "let a = 1;\nlet b = 2;\nlet c = 3;\n"
@@ -334,14 +332,14 @@ def test_rr18_37_trivial_brace_anchor_pairs_decline():
              "    fn new_method() {\n        BLOCK1;\n    }\n}\n")
     obs = [_add_ob("    fn new_method() {"),
            _add_ob("        BLOCK1;"), _add_ob("    }")]
-    r = propose_block_insertion(cand, obs, base_text=cand,
+    r = propose_block_insertion(cand, obs,
                                 other_side_text=other)
     assert r.status == STATUS_AMBIGUOUS
     assert "trivial brace anchors" in (r.certificate or {})["reason"]
     # the single-pair shape stays mechanical: one before-occurrence
     # + one after-occurrence is UNambiguous, nearest-pair is exact
     cand2 = ("impl Foo {\n    fn a() {\n    }\n    // note\n}\n")
-    r2 = propose_block_insertion(cand2, obs, base_text=cand2,
+    r2 = propose_block_insertion(cand2, obs,
                                  other_side_text=other)
     assert r2.status == STATUS_APPLIED
     lines = r2.text.splitlines()
@@ -364,14 +362,14 @@ def test_rr18_38_brace_mask_uses_the_real_comment_language():
                   "    do_x();\n} else {\n    do_y();\n}\nint c = 3;\n")
     missing = [_add_ob("if (cond) {"), _add_ob("    do_x();"),
                _add_ob("} else {"), _add_ob("    do_y();")]
-    r = propose_block_insertion(resolved, missing, base_text=resolved,
+    r = propose_block_insertion(resolved, missing,
                                 other_side_text=other_side)
     assert r.status == STATUS_APPLIED, r.certificate
     assert r.text == other_side  # byte-identical transplant
     # a GENUINELY unbalanced block still blocks (the gate's purpose)
     other_bad = "int a = 1;\nif (cond) {\n    do_x();\nint c = 3;\n"
     m2 = [_add_ob("if (cond) {"), _add_ob("    do_x();")]
-    r2 = propose_block_insertion(resolved, m2, base_text=resolved,
+    r2 = propose_block_insertion(resolved, m2,
                                  other_side_text=other_bad)
     assert r2.status == STATUS_BLOCKED
 
@@ -515,7 +513,7 @@ def test_rr24_42_transplanted_block_takes_the_candidates_convention():
     # victim: CRLF candidate — every line CRLF after the transplant
     res = propose_block_insertion(
         "fn foo() {\r\n    let a = 1;\r\n    let z = 9;\r\n}\r\n",
-        obs, base_text="fn foo() {\r\n    let a = 1;\r\n    let z = 9;\r\n}\r\n",
+        obs,
         other_side_text=("fn foo() {\r\n    let a = 1;\r\n    let b = 2;\r\n"
                          "    let c = 3;\r\n    let z = 9;\r\n}\r\n"),
         language="rust")
@@ -526,7 +524,7 @@ def test_rr24_42_transplanted_block_takes_the_candidates_convention():
     # LF control: byte-identical to today's render
     res2 = propose_block_insertion(
         "fn foo() {\n    let a = 1;\n    let z = 9;\n}\n",
-        obs, base_text="fn foo() {\n    let a = 1;\n    let z = 9;\n}\n",
+        obs,
         other_side_text=("fn foo() {\n    let a = 1;\n    let b = 2;\n"
                          "    let c = 3;\n    let z = 9;\n}\n"),
         language="rust")
@@ -536,7 +534,7 @@ def test_rr24_42_transplanted_block_takes_the_candidates_convention():
     # RR16-14's bare-last-line candidate still splices (LF shape)
     res3 = propose_block_insertion(
         "fn foo() {\n    let a = 1;\n    let z = 9;\n}",
-        obs, base_text="fn foo() {\n    let a = 1;\n    let z = 9;\n}\n",
+        obs,
         other_side_text=("fn foo() {\n    let a = 1;\n    let b = 2;\n"
                          "    let c = 3;\n    let z = 9;\n}\n"),
         language="rust")
@@ -557,7 +555,6 @@ def test_a_page_separator_inside_a_comment_does_not_shift_the_masked_block():
     r = propose_block_insertion(
         "fn main() {\n    init();\n}\n",
         [_add_ob("    if cfg::debug() {"), _add_ob("        dump_state();")],
-        base_text="fn main() {\n    init();\n}\n",
         other_side_text=(
             "fn main() {\n    /* page\x0cbreak */\n    init();\n"
             "    if cfg::debug() {\n        dump_state();\n    }\n}\n"))

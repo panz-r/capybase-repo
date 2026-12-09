@@ -274,7 +274,6 @@ class TestRR39_92BlockInsertionCommentBrace:
                  "}\n")
         r = propose_block_insertion(
             resolved, [_ob("    run_core();"), _ob("    finish();")],
-            base_text="fn work() {\n    setup();\n}\n",
             other_side_text=other, language="rust")
         assert r.status == STATUS_APPLIED
         # the comment's own `{` rides verbatim; the fn's single
@@ -295,7 +294,6 @@ class TestRR39_92BlockInsertionCommentBrace:
                  "}\n")
         r = propose_block_insertion(
             resolved, [_ob("    run_core();")],
-            base_text="fn work() {\n    setup();\n}\n",
             other_side_text=other, language="rust")
         assert r.status == STATUS_APPLIED
         assert r.text.count("}") == 1

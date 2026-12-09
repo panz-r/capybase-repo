@@ -235,7 +235,7 @@ class TestRR16_20:
                  '[dependencies]\ntokio = "1.0"\n\n'
                  '[dev-dependencies]\ntokio = "1.0"\ntempfile = "3.0"\n')
         r = propose_manifest_union(cand, [_ob('tempfile = "3.0"')],
-                                   base_text=cand, other_side_text=other)
+                                   other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text.index("tempfile") > r.text.index("[dev-dependencies]")
 
@@ -250,13 +250,12 @@ class TestRR16_20:
                 '[dependencies]\ntokio = "1.0"\n')
         other = cand + 'tempfile = "3.0"\n'
         r = propose_manifest_union(cand, [_ob('tempfile = "3.0"')],
-                                   base_text=cand, other_side_text=other)
+                                   other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert 'Library [alpha' in r.text
         # control: a GENUINE structural imbalance still blocks
         bad = '[dependencies]\ntokio = [ "1.0"\n'
         r2 = propose_manifest_union(bad, [_ob('tempfile = "3.0"')],
-                                    base_text=bad,
                                     other_side_text=bad + 'x = "1"\n')
         assert r2.status != STATUS_APPLIED  # refused (BLOCKED or
         # NOT_APPLICABLE — the engine's decline layer for the shape)
@@ -269,7 +268,7 @@ class TestRR16_20:
         cand = '[dependencies]\ntokio = "1.0"'      # no trailing \n
         other = '[dependencies]\ntokio = "1.0"\ntempfile = "3.0"\n'
         r = propose_manifest_union(cand, [_ob('tempfile = "3.0"')],
-                                   base_text=cand, other_side_text=other)
+                                   other_side_text=other)
         assert r.status == STATUS_APPLIED
         assert r.text.endswith('tokio = "1.0"\ntempfile = "3.0"\n')
         assert '"1.0"tempfile' not in r.text

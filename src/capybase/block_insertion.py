@@ -50,7 +50,7 @@ def _is_import_line(line: str) -> bool:
 
 def propose_block_insertion(
     resolved_text: str, missing_obligations: list,
-    *, base_text: str = "", other_side_text: str = "",
+    *, other_side_text: str = "",
     language: str = "rust",
 ) -> ImportUnionResult:
     """Propose a deterministic block transplant into a merge candidate.
@@ -62,10 +62,9 @@ def propose_block_insertion(
             EXECUTABLE obligations that are NOT import lines are candidates.
             Import lines are left to import_union; exclusive choices are left
             to the model.
-        base_text: the base hunk text (for deriving anchor lines). When empty,
-            anchors can't be computed → NOT_APPLICABLE.
         other_side_text: the dropped side's full hunk text (for locating the
-            block in context). When empty, we work from the obligations alone.
+            block in context). When empty, anchors can't be computed →
+            NOT_APPLICABLE.
         language: selects the brace-mask comment style (RR18-38: the
             default-less call masked with python '# ' rules, so a
             ``// format!('{}', x)`` comment's braces counted as code and
