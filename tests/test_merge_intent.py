@@ -285,15 +285,49 @@ def test_rr21_50_scaffold_uses_the_canonical_marker_spans():
             ">>>>>>> branch\n"
             "Undisputed trailing\n")
     assert conflict_scaffold_lines(text) == [
-        "Undisputed preamble", "Undisputed trailing"]
+        "Undisputed preamble", "Undisputed trailing", ""]
     # controls: no hunks — everything is scaffold; a plain conflict
-    # unchanged; an RST underline in UNDISPUTED text stays scaffold
+    # unchanged; an RST underline in UNDISPUTED text stays scaffold.
+    # The trailing "" is the split("\n") grid's phantom cell after the
+    # final newline (the axis the marker spans themselves speak).
     assert conflict_scaffold_lines("a\nb\nc") == ["a", "b", "c"]
     assert conflict_scaffold_lines(
         "pre\n<<<<<<< H\ncur\n=======\nrep\n>>>>>>> b\npost\n") == \
-        ["pre", "post"]
+        ["pre", "post", ""]
     assert conflict_scaffold_lines("Title\n=====\nbody\n") == \
-        ["Title", "=====", "body"]
+        ["Title", "=====", "body", ""]
+
+
+def test_scaffold_seats_number_lines_on_the_marker_span_grid():
+    """(fails pre-fix): the marker parser numbers its hunk spans on the
+    ``split("\\n")`` grid, while the scaffold seats enumerated
+    ``splitlines()`` — which also tears at a form feed, a vertical tab,
+    a lone CR and the Unicode line separators. A form feed riding inside
+    a scaffold line ABOVE the hunk shifted every later index, so the
+    hunk exclusion cut a real scaffold line out of the list and let the
+    hunk's own dispute lines through as 'undisputed' bytes — the class
+    the composition guard's wholesale builder already fixed by splicing
+    on the marker-span axis."""
+    from capybase.merge_intent import (
+        conflict_excess_share,
+        conflict_scaffold_lines,
+        _relevant_scaffold_lines,
+    )
+    text = ("alpha\n"
+            "\x0cbeta\n"               # one line on the \n grid
+            "<<<<<<< a\n"
+            "A1\n"
+            "=======\n"
+            "B1\n"
+            ">>>>>>> b\n"
+            "omega\n")
+    scaffold = conflict_scaffold_lines(text)
+    assert scaffold == ["alpha", "\x0cbeta", "omega", ""]
+    relevant = _relevant_scaffold_lines(text)
+    assert relevant == ["alpha", "\x0cbeta", "omega", ""]
+    # the excess metric shares the seat: the scaffold set must hold the
+    # real line, so 'beta' in the output is NOT alien content
+    assert conflict_excess_share(text, "beta\nA1\n") == 0.0
 
 
 def test_rr26_19_substantive_base_appends_are_modifications_and_nan_blinds_no_more():

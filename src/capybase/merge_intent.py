@@ -1158,7 +1158,12 @@ def conflict_scaffold_lines(conflict_text: str) -> list[str]:
         spans = [b.span for b in parse_marker_blocks(conflict_text)]
     except Exception:  # noqa: BLE001 — odd/nested markers: no spans
         spans = []
-    lines = conflict_text.splitlines()
+    # THE LINE GRID (the composition guard's wholesale-builder law): the
+    # parser's spans are split("\n") indices; splitlines() also tears at
+    # a form feed, a vertical tab, a lone CR and the Unicode separators,
+    # so a form feed above the hunk shifted every later index and the
+    # wrong cells were certified as undisputed scaffold.
+    lines = conflict_text.split("\n")
     hunk_indices = {i for start, end in spans
                     for i in range(start, end + 1)}
     return [ln for i, ln in enumerate(lines)
@@ -1188,7 +1193,10 @@ def _relevant_scaffold_lines(conflict_text: str,
         spans = []
     if not spans:
         return []
-    lines = conflict_text.splitlines()
+    # THE LINE GRID: hunk spans are split("\n") indices — number the
+    # lines on the same axis (splitlines() tears at form feed and the
+    # wide boundaries and disagrees with the parser).
+    lines = conflict_text.split("\n")
     n = len(lines)
     regions: list[list[int]] = []
     for start, end in spans:
@@ -1272,7 +1280,10 @@ def conflict_excess_share(conflict_text: str,
                 for ln in (side or "").splitlines():
                     if ln.strip():
                         union.add(ln.strip())
-        for i, ln in enumerate((conflict_text or "").splitlines()):
+        # THE LINE GRID: hunk_idx is the parser's split("\n") axis —
+        # enumerate the same grid, not splitlines()' (it tears at a
+        # form feed above the hunk and shifts every later index).
+        for i, ln in enumerate((conflict_text or "").split("\n")):
             if i not in hunk_idx and ln.strip():
                 scaffold.add(ln.strip())
     except Exception:  # noqa: BLE001 — advisory metric
