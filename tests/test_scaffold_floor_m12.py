@@ -474,13 +474,13 @@ def test_s30243_the_windowed_law_and_bulk_invariance():
         r"scaffold_share.*is None\n\s*or r\.scaffold_share "
         r">= FRAGMENT_GUARD_FLOOR",
         h), "the harness guard is not on the fragment floor constant"
-    assert o.count("_share < FRAGMENT_GUARD_FLOOR:") == 2, (
-        "the extracted seats are not on the fragment floor constant")
-    # The two class-file seats inside the orchestrator still spell the
-    # bar literally — they take FRAGMENT_GUARD_FLOOR when their file's
-    # swap lands; counted here so a drift breaks a test either way.
-    assert o.count("_share < 0.70:") == 2, (
-        "the orchestrator seats moved without their swap landing")
+    # every seat is on the fragment floor constant — the two class-file
+    # seats inside the orchestrator included, which spelled the bar
+    # literally until their swap landed
+    assert o.count("_share < FRAGMENT_GUARD_FLOOR:") == 4, (
+        "a seat is not on the fragment floor constant")
+    assert o.count("_share < 0.70:") == 0, (
+        "a seat spells the bar literally")
     from capybase.whole_file_sides import FRAGMENT_GUARD_FLOOR
     assert FRAGMENT_GUARD_FLOOR == 0.70, "the fragment floor moved"
     assert re.search(r"else 0\.70\)", g), "the acceptance floor is not 0.70"

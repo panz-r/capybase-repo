@@ -197,6 +197,7 @@ from capybase.merge_intent import churn_near_tie
 # RF-811 (whole_file_sides): moved verbatim to capybase.whole_file_sides; re-imported here
 # so every existing import and monkeypatch seam keeps working.
 from capybase.whole_file_sides import (  # noqa: F401 — compat surface
+    FRAGMENT_GUARD_FLOOR,
     _emit_wf_side_decline,
     _fragment_share,
     _lost_both_sides_lines,
@@ -20919,7 +20920,7 @@ attach_brief_advisory(prompt, _brief, _window)
             if unit.marker_span is None and (
                     _share := _fragment_share(
                         unit.original_worktree_text, text)
-            ) is not None and _share < 0.70:
+            ) is not None and _share < FRAGMENT_GUARD_FLOOR:
                 _emit_wf_side_decline(
                     self.journal, self.step, unit.path, side, unit, _share)
                 continue
@@ -20979,7 +20980,7 @@ attach_brief_advisory(prompt, _brief, _window)
                     _share = _fragment_share(
                         unit.original_worktree_text
                         or _base_p2 or "", _side_text)
-                    if _share is not None and _share < 0.70:
+                    if _share is not None and _share < FRAGMENT_GUARD_FLOOR:
                         _emit_wf_side_decline(
                             self.journal, self.step, unit.path,
                             _side_name, unit, _share)
