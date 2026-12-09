@@ -654,8 +654,7 @@ class InvestigationLoop:
             return None
         try:
             from capybase.decisions import (
-                CLAIM_VERSION, ComponentClaim, DecisionQuestion,
-                SourceAnchor)
+                CLAIM_VERSION, ComponentClaim, SourceAnchor)
             # the chosen site's region from the worktree (±3 lines)
             region: list[str] = []
             try:

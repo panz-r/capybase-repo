@@ -34,7 +34,6 @@ def f1_tier2_prompt(
     semantic signal needed for the subsumption judgment.
     """
     import difflib
-    import re
 
     # Compute the diff between current and replayed
     diff_lines = list(difflib.unified_diff(

@@ -279,7 +279,6 @@ def _git_bounded(argv, *, cwd, timeout=60, env=None, text=False,
     output (the -z porcelain laws), and an expiry reads as a failed
     probe (returncode -9 after the group kill), so every caller's own
     failure vocabulary stays the authority."""
-    from capybase.process_hygiene import _run_bounded
     proc, _expired = _run_bounded(
         argv, timeout=timeout, cwd=str(cwd), env=env, text=text,
         input=input)

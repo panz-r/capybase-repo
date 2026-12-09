@@ -51,7 +51,6 @@ class SharedBuilderCore:
         """The prompt budget for a site: context_window − completion_reserve
         (delegated to TokenBudget.from_config so an explicit 0 reserve is
         preserved and both homes share one arithmetic)."""
-        from capybase.conflict_model import TokenBudget
         return TokenBudget.from_config(model_config).available
 
     @staticmethod
@@ -160,7 +159,6 @@ class SharedBuilderCore:
                         return int(m.group(1))
                     except ValueError:
                         pass
-        import re
         # RR57-91: the COORDINATE arms outrank the prose arm — a
         # message carrying both (probed: prose "line 41" beside a
         # `:42:10:` coordinate) fed every consumer the WRONG line;

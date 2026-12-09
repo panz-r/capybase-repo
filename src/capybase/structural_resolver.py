@@ -429,7 +429,6 @@ def _try_lint_vs_refactor(
         deliberately declined to force the LLM judgment. REPLACES are
         the token substitutions lint exists to certify (same lines,
         new tokens); only net line deletions disqualify."""
-        from capybase.diff import line_matcher
         _b, _s = base.splitlines(), side.splitlines()
         return any(
             any(l.strip() for l in _b[i1:i2])
@@ -1067,7 +1066,6 @@ def _accept_deletion(base: str, current: str, replayed: str) -> str | None:
     # SAFE_STOP (protobuf-0053: current changed _WIN32→_MSC_VER, replayed
     # deleted the whole 23-line include block).
     if keeper_kind == "modified":
-        from capybase.diff import line_matcher
         _base_l = base.splitlines()
         _keep_l = keeper.splitlines()
         _n_changed = sum(
@@ -3343,7 +3341,6 @@ _TEXT_VALUE_MAX_LINES = 8
 #: Code languages where the prose rule must NOT fire (a ``x = 1`` value bump in
 #: a .py file is a real assignment, not prose). Markdown/text/yaml/toml/None
 #: (unknown) qualify for the prose rule.
-from capybase.langs import any_of as _lang_any_of
 
 _CODE_LANGUAGES_FOR_TEXT_RULE = _lang_any_of(
     "python", "rust", "javascript", "typescript", "go", "java",
@@ -4560,7 +4557,6 @@ def _extract_definition_names(lines: list[str]) -> dict[str, str]:
     signature line. Used by the convergent-add guard to detect "both sides
     added a function with the same name but different signatures."
     """
-    import re
 
     names: dict[str, str] = {}
     # Match: identifier immediately followed by ``(`` with parameters, ending
@@ -4875,7 +4871,6 @@ def _find_single_list(text: str):
     tuple subscript) — a wrong merge that's valid Python and can slip through.
     A list literal's ``[`` follows ``=`` / whitespace / ``(`` / ``,`` / start.
     """
-    import re
 
     # RR29-04: the SOLE bracket is located on the MASKED copy — the
     # old RAW search found the bracket inside a string literal
@@ -4957,7 +4952,6 @@ def _find_single_dict(text: str):
     the text between the braces. ``open_off`` / ``close_off`` are the byte
     offsets of the ``{`` and just after the ``}``.
     """
-    import re
 
     # RR29-04: masked location, the list twin's law — a brace pair
     # inside a string literal is content, never a dict.

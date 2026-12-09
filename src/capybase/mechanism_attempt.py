@@ -112,7 +112,6 @@ def sides_digest(unit) -> str:
     collapsed to '-.-.-' (content-blind fingerprints; the
     sides MUST enter or M10-2's identical-state law is
     vacuous)."""
-    import hashlib
 
     def _digest(text):
         # RR60-04: surrogatepass — the R66-IC1 injective-on-text hash

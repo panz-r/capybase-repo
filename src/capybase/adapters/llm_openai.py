@@ -848,7 +848,6 @@ def _try_parse_complete(text: str) -> tuple[dict, list[str]]:
     (bare-JSON streaming answers). Both guards only make the termination
     MORE conservative — the worst case is reading a little more stream.
     """
-    import json
 
     # (a) strip CLOSED think blocks; bail on an UNCLOSED one.
     stripped = text

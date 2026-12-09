@@ -284,7 +284,6 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
     claim may read ESTABLISHED with the contradiction attached and
     countable, and the domain still stops). Same evidence, the
     domain's own authority threshold."""
-    from capybase.evidence_fabric import POLARITY_CONTRADICT
     # the id readers below match the minted ids' session axis (the
     # candidate ref's stable_id — the same namespace adapt_acceptance
     # prefixes every record with)

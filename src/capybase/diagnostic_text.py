@@ -25,7 +25,6 @@ def _normalize_failure_message(message: "str | None") -> str:
       "line 142: function 'foo' defined more than once (at lines 142, 160)"
       → "line N: function 'foo' defined more than once (at lines N, N)"
     """
-    import re
     # RR40-24: a None message (a failure object with the field unset)
     # reached re.sub as TypeError — the crash converted an ordinary
     # validation failure into a process crash.
@@ -42,7 +41,6 @@ def _error_class(message: str) -> str:
     the error class in the signature distinguishes these:
       syntax vs semantic vs type vs symbol vs marker vs build
     """
-    import re
     # RR40-24 (review): a truthy NON-str message (int/tuple/dict) crashed
     # on .lower() — the same validation-failure-becomes-crash class
     msg = str(message or "").lower()

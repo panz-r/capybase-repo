@@ -1482,7 +1482,6 @@ class DependencyPreservationValidator:
         )
 
     def _abs_globs(self) -> list[str]:
-        import os
 
         if not self.slice_repo_root:
             return self.slice_search_globs
@@ -4548,8 +4547,7 @@ def splice_level_delimiter_repair(
     shape = delimiter_failure_shape(messages)
     if shape is None or not resolved_text.strip() or marker_span is None:
         return None
-    from capybase.adapters.parsers import (
-        _resolved_splice_lines, splice_resolution)
+    from capybase.adapters.parsers import _resolved_splice_lines
 
     try:
         spliced = splice_resolution(
@@ -7179,7 +7177,6 @@ def reduce_cascade_errors(errors: list[str], *, max_root_causes: int = 3) -> lis
     if len(errors) <= max_root_causes:
         return errors
     # Extract error codes from the error messages (e.g. "E0432: ...").
-    import re
     code_re = re.compile(r"\b(E\d{4})\b")
     seen_codes: set[str] = set()
     root_causes: list[str] = []
@@ -13170,7 +13167,6 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
     The Rust case never touches the filesystem for a test file (cargo resolves
     modules), so it returns a target even though no ``tests/`` entry exists.
     """
-    from pathlib import Path
 
     p = Path(path)
     if p.suffix == ".py":

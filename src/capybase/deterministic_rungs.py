@@ -52,7 +52,6 @@ def _try_majority_side_rescue(
 
     Returns a list of (unit, candidate) for the rescued units, or None.
     """
-    from capybase.conflict_model import CandidateResolution
     total = len(accepted) + len(escalated)
     if total < 3 or len(accepted) < 2:
         return None
@@ -138,7 +137,6 @@ def _try_deterministic_brace_repair(
     returns its resolved_text verbatim (no re-splicing).
     """
     from capybase.verification import _brace_imbalance_line, _try_balance_braces
-    from capybase.conflict_model import CandidateResolution
 
     # Only engage on the brace-coherence failure shape.
     is_brace_failure = any(
@@ -734,7 +732,6 @@ def _try_deterministic_preprocessor_repair(
     from capybase.verification import (
         _preprocessor_imbalance_line, _try_balance_preprocessor,
     )
-    from capybase.conflict_model import CandidateResolution
 
     # Only engage on a preprocessor-coherence failure shape.
     is_pp_failure = any(
@@ -986,11 +983,8 @@ def _try_deterministic_cc_repair(
     ``_try_deterministic_brace_repair``), or ``None`` to defer to the LLM.
     """
     from capybase.verification import (
-        _braces_balanced,
-        _classify_ccs_parse_error,
-        _parse_cc_error_line,
+        _classify_ccs_parse_error, _parse_cc_error_line,
     )
-    from capybase.conflict_model import CandidateResolution
 
     # Gate: a classifiable parse error first, then the language law —
     # R69-IC1: C/C++ keeps every category; rust admits ONLY
@@ -1482,7 +1476,6 @@ def _try_duplicate_eradication_repair(
     ``journal`` callback (the gcc-fixit precedent) — the reasons are
     M12-2's negative entries.
     """
-    from capybase.verification import _braces_balanced
     from capybase.conflict_model import CandidateResolution as _CR
 
     def _decl(reason: str):
@@ -1879,7 +1872,6 @@ def _try_restore_common_lines(
     dropped. Nothing is recorded when nothing was dropped or a line was
     restored."""
     from capybase.brace_depth import net_brace_depth
-    from capybase.verification import _braces_balanced
 
     # the net depth both sides leave the block at, when they agree on it
     _cur_depth = net_brace_depth(current_text or "", language)
@@ -2104,11 +2096,7 @@ def _try_side_consistency_repair(
     Returns a replacement ``accepted`` list (same whole-file-unit pattern as
     the other deterministic repairs), or ``None`` to defer to the LLM.
     """
-    from capybase.verification import (
-        _braces_balanced,
-        _parse_cc_error_line,
-    )
-    from capybase.conflict_model import CandidateResolution
+    from capybase.verification import _parse_cc_error_line
 
     if fault_idx < 0 or fault_idx >= len(accepted):
         return None
@@ -2329,8 +2317,6 @@ def _try_side_consensus_repair(
 
     Returns a replacement ``accepted`` list, or ``None`` to defer to the LLM.
     """
-    from capybase.verification import _braces_balanced
-    from capybase.conflict_model import CandidateResolution
 
     if fault_idx < 0 or fault_idx >= len(accepted):
         return None
@@ -2493,7 +2479,6 @@ def _try_deterministic_prefix_dedup(
     marker span shares a statement head with the resolved_text's first (or
     last) line, AND stripping produces a brace-balanced result.
     """
-    from capybase.conflict_model import CandidateResolution
     from capybase.verification import _brace_imbalance_line
 
     # Engagement gate: the cargo error signatures of prefix collision.

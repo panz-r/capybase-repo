@@ -87,7 +87,6 @@ def _try_coordinated_side_swap(
     """
     if len(accepted) < 2:
         return None  # single unit — no cross-unit dependency possible
-    from capybase.conflict_model import CandidateResolution
     provs = [getattr(c, "provenance", "") or "" for _, c in accepted]
     all_current = all(p == "deterministic_source_current_only" for p in provs)
     all_replayed = all(p == "deterministic_source_replayed_only" for p in provs)
@@ -732,7 +731,6 @@ def _splice_context_snippet(
             break
     if line is None:
         # Fall back to regex on the message.
-        import re
 
         for f in failures:
             m = re.search(r"line\s+(\d+)", getattr(f, "message", "") or "")

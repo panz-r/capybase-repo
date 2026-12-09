@@ -643,7 +643,6 @@ def _invalidate_pycache(repo_root: "str | Path", path: str) -> None:
     if not path.endswith(".py"):
         return
     try:
-        from pathlib import Path
         import shutil
 
         d = Path(repo_root) / Path(path).parent / "__pycache__"
@@ -864,8 +863,6 @@ def _portfolio_dup_weave(orch, path, language, original, cand_list, val):
     0.041-share skeleton because no seat fed the duplicate to the rung
     built for it. Returns (repaired_buf, repaired_val) or None (the
     decline stands, exactly as before)."""
-    from capybase.deterministic_rungs import (
-        _try_duplicate_eradication_repair)
     from capybase.marker_sides import _resolved_buffer as _rb
     try:
         repaired = _try_duplicate_eradication_repair(
@@ -3030,7 +3027,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                               journal_payload,
                               step_index=self.step, path=unit.path,
                               unit_id=unit.unit_id)
-            from capybase.conflict_model import RiskDecision
             return RiskDecision(
                 action="accept",
                 reasons=[
@@ -5973,8 +5969,6 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         import shutil
         import subprocess
         import tempfile
-
-        from capybase.git_backend import GitBackend
 
         objects, _index = self._semantic_git_dirs()
         if objects is None:
@@ -16161,7 +16155,6 @@ attach_brief_advisory(
         buffer is wrapped as a synthetic whole-file unit and re-validated
         by the caller's normal gate. Returns the [(unit, cand)] list or
         None to decline. Nothing is invented: exact side lines only."""
-        from capybase.conflict_model import CandidateResolution
         from capybase.verification import (
             find_symbol_declaration_lines,
             inject_symbol_declaration,
@@ -19504,7 +19497,6 @@ attach_brief_advisory(
         import re as _re_wf
         import time as _time_wf
         from capybase.conflict_model import CandidateResolution as _CR
-        from capybase.verification import _braces_balanced
 
         if wall_deadline is not None and self._wall_active_now() > wall_deadline:
             return None
@@ -19788,9 +19780,7 @@ attach_brief_advisory(
         """
         import re as _re_mp
         import time as _time_mp
-        from capybase.conflict_model import CandidateResolution as _CR, \
-            estimate_tokens
-        from capybase.verification import _braces_balanced
+        from capybase.conflict_model import CandidateResolution as _CR
 
         if wall_deadline is not None and self._wall_active_now() > wall_deadline:
             return None
@@ -20432,7 +20422,6 @@ attach_brief_advisory(prompt, _brief, _window)
             # — nothing changed, and the round still journals its end
             _decline("reassemble_no_op")
             return None
-        from capybase.conflict_model import CandidateResolution
         out = CandidateResolution(
             candidate_id=f"{unit.unit_id}:decomposed:{len(merged)}",
             unit_id=unit.unit_id,
@@ -20575,7 +20564,6 @@ attach_brief_advisory(prompt, _brief, _window)
                 or _safe_conf(adj.get("confidence", 0.0))
                 < ADJUDICATION_CONFIDENCE_FLOOR):
             return None
-        from capybase.conflict_model import CandidateResolution
         choice = str(adj.get("choice", "")).strip().lower()
         if choice == "keep_delete":
             return CandidateResolution(
@@ -27524,7 +27512,6 @@ attach_brief_advisory(prompt, _brief, _window)
                             _rv, "resolved_text", None) is None:
                         other_text, val = _repaired, _rv
             if val.passed and getattr(val, "resolved_text", None) is None:
-                from capybase.conflict_model import CandidateResolution
                 # A synthetic mechanism id, as every sibling whole-file
                 # unit carries: keeping the marker unit's id (and its
                 # region sides) let the landed outcome ride the
@@ -27881,7 +27868,6 @@ attach_brief_advisory(prompt, _brief, _window)
             _decline("verifier_mutation", {
                 "note": "S30-43: the gate judges, it does not rewrite"})
             return None
-        from capybase.conflict_model import CandidateResolution
         # A synthetic mechanism id, as every sibling whole-file unit
         # carries (the flip arm above): keeping the marker unit's id
         # (and its region sides) let the landed outcome ride the
@@ -29443,7 +29429,6 @@ attach_brief_advisory(prompt, _brief, _window)
         regression there gets ONE confirmation run before it may arm
         the causal authority (a single flaky test must never acquire
         authoritative regression status)."""
-        import re
         import shlex
 
         c = (cmd or "").strip()

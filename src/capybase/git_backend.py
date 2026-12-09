@@ -1556,7 +1556,6 @@ class GitBackend:
             )
             if not res.ok:
                 return ""
-            import subprocess
             # Bound the patch-id subprocess too (it reads the full diff output);
             # a pathological commit produces a huge diff that could otherwise stall.
             pid = subprocess.run(

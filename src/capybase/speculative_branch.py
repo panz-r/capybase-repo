@@ -197,7 +197,6 @@ def close_speculative_branch(repo, spec_journal, branch, *,
         # rmtree the path (a no-op when git succeeded), THEN prune —
         # prune only clears the admin entry once the directory is
         # gone from disk.
-        import shutil
         shutil.rmtree(branch.worktree, ignore_errors=True)
         if wt_rm.returncode != 0:
             # the belt: a stale ADMIN entry (its directory already

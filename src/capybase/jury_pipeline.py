@@ -1252,10 +1252,6 @@ class JuryPipelineMixin:
         below filters for human_review routes (the exhaustion bundle used
         to read "0 claim(s)" with empty reasons — a misleading artifact).
         """
-        try:
-            from capybase.escalation import write_review_bundle
-        except ImportError:
-            return
         if reason_override:
             try:
                 write_review_bundle(

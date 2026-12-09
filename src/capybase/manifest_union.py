@@ -385,9 +385,7 @@ def _manifest_codec():
             # never checked nesting; TOML is # -commented (the lexer's
             # Family B default), so string/comment content is blanked
             # first and the structural tables carry the count.
-            from capybase.brace_utils import (
-                _mask_strings_and_comments, brackets_balanced,
-            )
+            from capybase.brace_utils import _mask_strings_and_comments
             return brackets_balanced(
                 _mask_strings_and_comments(text))
 

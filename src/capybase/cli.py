@@ -1142,7 +1142,6 @@ def _run_check(
     real client is built.
     """
     import shutil
-    from pathlib import Path
 
     from capybase.git_backend import GitBackend
     from capybase.preflight import run_rebase_preflight
@@ -1361,7 +1360,7 @@ def _config_key_index() -> dict[str, tuple[str, str]]:
     fields (the schema-v2 toml section split).
     """
     from capybase.config import (
-        Config, FUTURE_EXPERIMENTAL_FIELDS, FUTURE_MECHANISMS_FIELDS,
+        FUTURE_EXPERIMENTAL_FIELDS, FUTURE_MECHANISMS_FIELDS,
     )
     index: dict[str, tuple[str, str]] = {}
     root = Config()

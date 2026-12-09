@@ -1750,7 +1750,7 @@ def _synthesize_code_reopen_requests(
     if not frontier or not last_feedback:
         return []
     try:
-        from capybase.adapters.comment_classifier import classify_comment_trust, CommentClass
+        from capybase.adapters.comment_classifier import classify_comment_trust
     except ImportError:
         return []
     # The lineage_ids the verifiers rejected.

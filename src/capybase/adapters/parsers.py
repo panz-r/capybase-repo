@@ -646,7 +646,6 @@ def _escape_code_quotes(raw: str) -> str:
     """
     if not raw or '"' not in raw:
         return raw
-    import re
 
     fields = "|".join(_CODE_FIELD_NAMES)
     pattern = re.compile(

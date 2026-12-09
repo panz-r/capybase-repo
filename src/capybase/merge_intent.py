@@ -625,7 +625,6 @@ def union_base_slice(region_base: str, region_survivor: str,
     (every line of the sub-unit is new). The first exact occurrence of the
     slice is taken. ``region_base`` itself when the text is not a strict
     slice of the survivor (the whole region, or not found)."""
-    from capybase.diff import line_matcher
 
     surv = region_survivor.split("\n")
     sub = sub_survivor.split("\n")

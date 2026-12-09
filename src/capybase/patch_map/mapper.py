@@ -148,7 +148,6 @@ def shadow_report_for_commit(
     import json as _json
     from dataclasses import asdict
 
-    from capybase.patch_map.classifier import classify_group
     from capybase.patch_map.eligibility import (
         EligibilityKind,
         classify_eligibility,

@@ -155,3 +155,86 @@ def test_the_names_nothing_loads_are_the_named_ones():
     assert unloaded == UNLOADED_NAMES, (
         f"unloaded and unnamed: {sorted(unloaded - UNLOADED_NAMES)}; "
         f"named but loaded or gone: {sorted(UNLOADED_NAMES - unloaded)}")
+
+
+# ---------------------------------------------------------------------------
+# The import census: one binding time per name.
+# ---------------------------------------------------------------------------
+
+def _imported_pairs(stmt: ast.stmt) -> list[tuple[str, str]]:
+    """(bound name, imported target) for an Import/ImportFrom."""
+    out: list[tuple[str, str]] = []
+    if isinstance(stmt, ast.Import):
+        for alias in stmt.names:
+            out.append((alias.asname or alias.name.split(".")[0], alias.name))
+    elif isinstance(stmt, ast.ImportFrom):
+        for alias in stmt.names:
+            if alias.name == "*":
+                continue
+            target = f"{stmt.module}.{alias.name}" if stmt.module else alias.name
+            out.append((alias.asname or alias.name, target))
+    return out
+
+
+def _scoped_statements(tree: ast.Module):
+    """Every statement with whether a function or lambda encloses it.
+
+    A class body alone does not count as enclosing: a bare import there
+    binds on the class, not in the module namespace."""
+    def walk(node, in_function, in_class):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                  ast.Lambda)):
+                yield from walk(child, True, in_class)
+            elif isinstance(child, ast.ClassDef):
+                yield from walk(child, in_function, True)
+            else:
+                yield child, in_function, in_class
+                yield from walk(child, in_function, in_class)
+    yield from walk(tree, False, False)
+
+
+def _double_bound_names() -> tuple[list[str], list[str]]:
+    """Names with two binding times in one package module.
+
+    A function-level import of a name the module already binds at module
+    level is either a redundant statement or a late-binding seam the
+    module-level import defeats; either way the name has two binding
+    times. The same holds for a module that imports one target twice at
+    module level (two spellings of one name)."""
+    dups: list[str] = []
+    reimports: list[str] = []
+    for path, tree in _trees().items():
+        if not path.is_relative_to(_PKG):
+            continue
+        rel = path.relative_to(_PKG)
+        module_level: dict[str, str] = {}
+        for stmt, in_function, in_class in _scoped_statements(tree):
+            if not isinstance(stmt, (ast.Import, ast.ImportFrom)):
+                continue
+            for name, target in _imported_pairs(stmt):
+                if in_function:
+                    if name in module_level:
+                        reimports.append(
+                            f"{rel}:{stmt.lineno} re-imports {name} "
+                            f"(module level binds it from "
+                            f"{module_level[name]})")
+                elif not in_class:
+                    if module_level.get(name) == target:
+                        dups.append(
+                            f"{rel}:{stmt.lineno} binds {name} from "
+                            f"{target} again (first bound at module "
+                            f"level earlier in the module)")
+                    module_level.setdefault(name, target)
+    return dups, reimports
+
+
+def test_no_name_has_two_binding_times():
+    """A name is imported once per module. A function-level statement
+    never imports a name its module already binds at module level, and
+    no module binds one name from one target twice — the tree cannot
+    drift back to a second spelling of either shape."""
+    dups, reimports = _double_bound_names()
+    assert not dups and not reimports, (
+        f"module-level duplicate imports: {dups}; "
+        f"function-level imports of module-bound names: {reimports}")

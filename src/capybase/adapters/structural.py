@@ -1248,7 +1248,6 @@ def _header_sans_name(entity: Entity, language: str | None = None) -> str:
     header, _ = _split_header_body(entity, language)
     if entity.name and entity.name in header:
         # Remove the bare name token (word-boundary safe) to neutralize the rename.
-        import re
 
         return re.sub(rf"\b{re.escape(entity.name)}\b", "", header)
     return header
