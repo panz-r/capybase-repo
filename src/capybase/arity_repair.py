@@ -85,9 +85,13 @@ def arity_diagnostic(failures: list) -> tuple[str, int, int, str] | None:
 
 
 def _diag_line(message: str) -> int | None:
-    """The 1-based line a ``file:line:col: error:`` diagnostic points at."""
-    m = re.search(r":(\d+):\d+:\s*(?:fatal )?error:", message)
-    return int(m.group(1)) if m else None
+    """The 1-based line the diagnostic points at, read by the one
+    error-line parser the rest of the code uses — gcc/clang's
+    ``file:line:col: error:`` shape, and rustc's ``--> path:line:col``
+    arrow, which is the wording ``_ARITY_DIAG_RE`` parses but which a
+    gcc-only regex could never see."""
+    from capybase.verification import _parse_cc_error_line
+    return _parse_cc_error_line(message)
 
 
 def _statement_extent(lines: list[str], start: int, limit: int = 8) -> tuple[int, int]:

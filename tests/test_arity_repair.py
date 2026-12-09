@@ -137,6 +137,22 @@ def test_the_diagnostic_names_function_and_both_counts_in_each_wording():
     assert got[:3] == ("resolve_prop", 4, 3) and got[3] == MSG
 
 
+def test_diag_line_reads_the_arrow_line_the_arity_wording_travels_with():
+    """rustc carries the location after an arrow (``--> path:line:col``),
+    not gcc's ``file:line:col: error:`` prefix. The arity wording the rung
+    parses is rustc's too, so on exactly that wording the derived line
+    must come from the arrow form — or the composed-range ownership
+    decline and the near-line call filter run blind while the rung is
+    live."""
+    from capybase.arity_repair import _diag_line
+    rust = ("error[E0061]: this function takes 2 arguments but 3 arguments "
+            "were supplied\n--> src/main.rs:42:15\n")
+    assert _diag_line(rust) == 42
+    # gcc's shape still reads; a message with no position stays None
+    assert _diag_line(MSG) == 30
+    assert _diag_line("error: cc failed with no position") is None
+
+
 def test_the_broken_call_is_the_one_with_the_diagnostic_count():
     call = broken_call(BUFFER, "resolve_prop", 4, 3, 30)
     assert call["first"] == 29 and call["last"] == 30
