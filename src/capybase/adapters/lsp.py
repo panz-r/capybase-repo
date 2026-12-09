@@ -463,7 +463,11 @@ def _parse_rust_analyzer_output(stdout: str, tmp_path: str) -> list[Diagnostic]:
     available.
     """
     diags: list[Diagnostic] = []
-    for line in stdout.splitlines():
+    # Verdict-gate readers split on "\n" ONLY (the cargo reader's law):
+    # splitlines() also tears at U+2028/\x0c, and a diagnostic message
+    # carrying a wide boundary breaks mid-message — the tail fragment
+    # carries no path prefix of its own and is dropped silently.
+    for line in stdout.split("\n"):
         line = line.strip()
         if not line or tmp_path not in line:
             continue

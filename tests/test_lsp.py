@@ -327,6 +327,28 @@ def test_parse_cargo_messages_handles_null_code():
     assert "aborting" in diags[0].message
 
 
+def test_rust_analyzer_reader_keeps_a_wide_boundary_message_whole():
+    # The cargo JSON reader's law is this module's law: verdict-gate
+    # readers split on "\n" ONLY — splitlines() also tears at U+2028/\x0c.
+    # A diagnostic message carrying a wide boundary must not break
+    # mid-message: the tail fragment carries no path prefix of its own,
+    # so a torn tail is dropped silently and the message ends at the
+    # boundary.
+    from capybase.adapters.lsp import _parse_rust_analyzer_output
+
+    stdout = "\n".join([
+        "src/lib.rs:4:7: error: unresolved name `W`\u2028expected a value here",
+        "src/lib.rs:9:3: warning: unused import",
+    ])
+    diags = _parse_rust_analyzer_output(stdout, "src/lib.rs")
+    assert len(diags) == 2
+    err, warn = diags
+    assert err.severity == "error"
+    assert err.line == 3 and err.column == 6
+    assert err.message == "unresolved name `W`\u2028expected a value here"
+    assert warn.message == "unused import"
+
+
 def test_rust_analyzer_runner_missing_cargo_reports_unchecked(tmp_path, monkeypatch):
     # When cargo is absent (and no rust-analyzer fallback), the runner reports
     # checked=False rather than raising.
