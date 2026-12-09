@@ -107,3 +107,32 @@ def test_rr_f08_build_failure_interlude_neither_stops_nor_skips(
         "the repaired buffer must RE-RUN the Phase-2 build "
         f"(ran {build_calls['n']} times)")
     assert not result.escalated, result.reason
+
+
+def test_an_inconclusive_build_leaves_the_passed_merge_alone(conflicted_repo):
+    """The once-per-loop build fails with NO error line (a kill, a signal,
+    a bare driver exit): not a merge defect and nothing to feed the repair
+    loop. The branch fell through with the PASSING verify still in hand,
+    walked past every door guarded by `not passed`, and reached the repair
+    with an empty failure list — which declined, and whose side fallback
+    then replaced every unit whose text differed from the file's current
+    side, on a file the gate had just passed. The branch leaves the loop
+    as its two siblings do; the pre-continue gate still reports the
+    build."""
+    repo = conflicted_repo["repo"]
+    good = "def greet():\n    return 'merged'\n"
+    engine = _CountingEngine([_cand(good, cid="good")])
+    orch = _orchestrator(repo, engine)
+
+    def _fake_raw(cmd, *args, **kwargs):
+        if cmd == "P2BUILD":
+            return False, "make: *** [Makefile:10: all] Terminated"
+        return True, ""
+
+    orch._resolve_per_file_build = lambda path: "P2BUILD"
+    orch._run_raw_test = _fake_raw
+    orch.run()
+    events = _events(orch)
+    assert [p for e, p in events if e == "phase2_build_inconclusive"]
+    assert not [1 for e, _p in events if e == "repair_side_fallback"]
+    assert (repo / "app.py").read_text() == good

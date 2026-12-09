@@ -13632,13 +13632,21 @@ attach_brief_advisory(prompt, _brief, _budget)
                                     # OOM-kill / infra noise. Not a merge
                                     # defect and nothing to feed the repair
                                     # loop — treat as N/A (the pre_continue
-                                    # gate still reports it).
+                                    # gate still reports it). Leaving the
+                                    # loop keeps the passing verify: the
+                                    # verify passed, and falling through
+                                    # walked past every door guarded by
+                                    # `not passed` into a repair with an
+                                    # empty failure list, whose side
+                                    # fallback replaced a file the gate had
+                                    # just accepted.
                                     self.journal.emit(
                                         "phase2_build_inconclusive",
                                         {"command": _build_cmd,
                                          "output_tail": (_build_output or "")[-200:]},
                                         step_index=self.step, path=path,
                                     )
+                                    break
                                 elif not _build_ok:
                                     # Build failed — classify the error lines
                                     # first: a pre-existing SIBLING-file error
