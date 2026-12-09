@@ -414,16 +414,25 @@ def _try_abort_capybase_rebase(git: GitBackend, repo: Path) -> str:
     return session_id
 
 
-#: The git abort command per in-progress operation label. Used ONLY by
-#: the explicit --abort-in-progress escape hatch (the operator asserts
-#: the state is disposable); attribution-based aborts are rebase-only.
-_ABORT_COMMANDS = {
+#: The git abort command per in-progress operation label — the ONE
+#: table. Used by the explicit --abort-in-progress escape hatch (the
+#: operator asserts the state is disposable; attribution-based aborts
+#: are rebase-only) and by the preflight's "finish or abort it first"
+#: hint (abort_hint), so the two cannot drift: bisect has no --abort,
+#: its exit is `git bisect reset`.
+ABORT_COMMANDS = {
     "rebase": ["rebase", "--abort"],
     "merge": ["merge", "--abort"],
     "cherry-pick": ["cherry-pick", "--abort"],
     "revert": ["revert", "--abort"],
     "bisect": ["bisect", "reset"],
 }
+
+
+def abort_hint(op: str) -> str:
+    """The human spelling of an in-progress operation's abort command
+    (the preflight's refusal detail names it verbatim)."""
+    return "`git " + " ".join(ABORT_COMMANDS.get(op, [op, "--abort"])) + "`"
 
 
 def clean_capybase_state(
@@ -491,7 +500,7 @@ def clean_capybase_state(
                 report.aborted_session = session
                 op = None
         if op and abort_in_progress and not dry_run:
-            cmd = _ABORT_COMMANDS.get(op)
+            cmd = ABORT_COMMANDS.get(op)
             if cmd:
                 r = subprocess.run(
                     ["git", "-C", str(repo), *cmd],

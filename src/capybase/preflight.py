@@ -113,6 +113,14 @@ def _check_git_version(git: "GitBackend") -> PreflightCheck:
     return PreflightCheck(name="git-version", ok=ok, blocking=True, detail=detail)
 
 
+def _abort_hint(op: str) -> str:
+    """The op's abort command, from cleanup's ONE table (the spelling
+    the --abort-in-progress escape hatch actually runs) — bisect has
+    no --abort; its exit is `git bisect reset`."""
+    from capybase.cleanup import abort_hint
+    return abort_hint(op)
+
+
 def _check_no_op_in_progress(git: "GitBackend") -> PreflightCheck:
     op = git.operation_in_progress()
     if op is None:
@@ -124,7 +132,7 @@ def _check_no_op_in_progress(git: "GitBackend") -> PreflightCheck:
         name="no-op-in-progress", ok=False, blocking=True,
         detail=(
             f"a {op} is already in progress; finish or abort it first "
-            f"(e.g. `git {op} --abort` or complete the operation)"
+            f"(e.g. {_abort_hint(op)} or complete the operation)"
         ),
     )
 
