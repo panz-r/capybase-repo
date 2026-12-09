@@ -467,3 +467,19 @@ def test_rescue_summary_writes_its_own_filename(tmp_path, monkeypatch):
     assert "counts_by_kind" in full_data       # the shadow's full schema
     assert "files" in t_data and "counts_by_kind" not in t_data
     assert payload["report"].endswith(f"conflict-{oid12}-transport.json")
+
+
+def test_rescue_summary_counts_carry_mapping_kinds(tmp_path, monkeypatch):
+    """The rescue's patch_map summary promises MAPPING-kind counts under
+    "counts" (its own journal event carries the bundle's kinds;
+    PlannedChange carries eligibility, not MappingKind — the two
+    domains stay separate). Writing the plan's eligibility counts under
+    BOTH keys hands a reader eligibility values where the schema
+    promises mapping kinds."""
+    report, payload = _value_conflict_flagged(
+        tmp_path, "r-summary-kinds", monkeypatch)
+    summary = (Path(report.state_path).parent / "session" / payload["report"])
+    data = json.loads(summary.read_text())
+    kinds = {k.value for k in MappingKind}
+    assert data["counts"], data
+    assert set(data["counts"]) <= kinds, data["counts"]

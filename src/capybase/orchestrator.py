@@ -7217,7 +7217,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / f"conflict-{stopped[:12]}-transport.json").write_text(
             _json.dumps({"commit": stopped, "head": head,
-                         "counts": plan.counts(),
+                         # the MAPPING-kind counts, matching the event
+                         # above and the shadow report's schema — the
+                         # plan's own counts are ELIGIBILITY values and
+                         # ride under eligibility_counts only
+                         "counts": kind_counts,
                          "eligibility_counts": plan.counts(),
                          "files": [{"path": fp.path,
                                     "changes": [
