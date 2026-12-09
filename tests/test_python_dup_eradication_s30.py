@@ -167,6 +167,24 @@ def test_rung_identical_echo_drops_the_second():
     assert out[0][1].resolved_text.count("transformed =") == 1
 
 
+def test_rung_marker_guard_reads_the_canonical_marker_test():
+    """The repaired buffer's marker guard asks the canonical line test. A
+    longer same-character run is a banner, not a marker (the exact-7
+    law), so content carrying one no longer declines the repair as
+    marker-bearing. (A real marker line cannot reach the guard on the
+    Python side — the parse rail declines the assembly first; the C
+    side's pin is tests/test_sprint18_micro_repair.py's.)"""
+    original = ORIGINAL.replace(
+        "import numpy as np\n",
+        "import numpy as np\n# <<<<<<<< a divider, not a marker\n")
+    assembly = original.replace(
+        "transformed = np.asarray(X)\n",
+        "transformed = np.asarray(X)\ntransformed = np.asarray(X)\n")
+    out, journal = _rung(assembly, original=original)
+    assert out is not None, journal          # pre-fix: markers_in_repaired
+    assert "identical duplicate" in out[0][1].explanation
+
+
 def test_rung_true_divergence_declines_and_journals():
     """NEITHER region verbatim in the original (both fresh, both
     different) — an overload or genuine divergence is the LLM's call."""

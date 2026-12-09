@@ -154,6 +154,28 @@ def test_eradication_removes_identical_duplicate():
     assert out[0][1].provenance == "deterministic_dup_eradication"
 
 
+def test_eradication_marker_guard_reads_the_canonical_marker_test():
+    """The repaired buffer's marker guard asks the canonical line test:
+    a marker line another unit left in the file — the opener, the
+    closer AND the diff3 base marker the hand-rolled pair did not know —
+    declines the repair, before any candidate is built from a buffer
+    that is not a resolved file."""
+    from capybase.orchestrator import _try_duplicate_eradication_repair
+    helper = "int helper(int x) {\n    return x + 1;\n}"
+    for marker in ("<<<<<<< HEAD", ">>>>>>> topic",
+                   "||||||| merged common ancestors"):
+        base = marker + "\n" + helper + "\n"
+        unit = _cpp_unit(base, helper, helper, marker_span=(1, 3))
+        cand = _cand(unit, helper + "\n" + helper)
+        journal = []
+        out = _try_duplicate_eradication_repair(
+            [_redef_failure(5, "helper")], base, [(unit, cand)], 0,
+            journal=lambda n, p: journal.append((n, p)))
+        assert out is None, (marker, out)
+        assert ("dup_eradication_declined",
+                {"reason": "markers_in_repaired"}) in journal, (marker, journal)
+
+
 def test_eradication_removes_the_pre_merge_copy_not_the_new_definition():
     from capybase.orchestrator import _try_duplicate_eradication_repair, \
         _resolved_buffer

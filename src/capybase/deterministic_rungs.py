@@ -1605,7 +1605,13 @@ def _try_duplicate_eradication_repair(
         return _decl("semantic_divergence")
     new_lines = lines[:victim[0]] + lines[victim[1] + 1:]
     repaired = "\n".join(new_lines)
-    if "<<<<<<<" in repaired or ">>>>>>>" in repaired:
+    # The canonical marker test, per line (the exact-7 law): a longer
+    # same-character run is a banner — content, it declines nothing — and
+    # the diff3 base marker, which the hand-rolled pair did not know,
+    # declines with the opener and the closer.
+    from capybase.adapters.parsers import is_marker_line
+    if any(is_marker_line(ln) in ("<<<<<<<", "|||||||", ">>>>>>>")
+           for ln in repaired.splitlines()):
         return _decl("markers_in_repaired")
     if _is_py:
         # The python rail is the parse itself — a removed region that
