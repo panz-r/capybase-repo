@@ -148,7 +148,11 @@ def _field_codec():
                 return None
             if not context:
                 return None
-            other_lines = context.splitlines()
+            # the "\n" axis ONLY (the module's line law below):
+            # splitlines() also breaks on \x0b/\x0c/\x85/\u2028, so a
+            # wide-boundary byte inside a line comment tears it and
+            # resurrects the tail as a LIVE line the walk can bind
+            other_lines = context.split("\n")
             # RR13-16: EXACT-LINE match first — the bare field NAME
             # bound the FIRST struct carrying that name (Header.id
             # hijacked Entry's id: String obligation: the walk bound

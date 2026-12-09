@@ -418,7 +418,10 @@ def _manifest_codec():
         # missing line in the other side), insert after it.
         if not context:
             return None
-        other_lines = context.splitlines()
+        # the family's "\n" axis — splitlines() also breaks on
+        # \x0b/\x0c/\x85/\u2028 and would split a wide-boundary
+        # byte inside a comment into a phantom second line
+        other_lines = context.split("\n")
         item_stripped = item.strip()
         anchor_idx = None
         for i, ol in enumerate(other_lines):

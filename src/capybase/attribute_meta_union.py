@@ -286,7 +286,10 @@ def _anchor_target_index(lines, missing_line, context, is_site,
         return None
     if not context or not context.strip():
         return site_indices[0] if len(site_indices) == 1 else None
-    ctx_lines = context.splitlines()
+    # the family's "\n" axis — splitlines() also breaks on
+    # \x0b/\x0c/\x85/\u2028, so a wide-boundary byte inside a line
+    # comment tears it and the tail rises as a live anchor line
+    ctx_lines = context.split("\n")
     norm = " ".join(missing_line.split())
     ctx_norm = [" ".join(x.split()) for x in ctx_lines]
     # RR18-50: EVERY context occurrence of the missing line anchors —
