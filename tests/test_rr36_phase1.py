@@ -237,7 +237,12 @@ def test_rf727_language_gates_compare_canonical_spellings():
         body = src.split(canonical_entries[rel], 1)[1][:2500]
         assert "canonical_language(" in body, rel
     eng = (root / "resolution_engine.py").read_text()
-    assert 'canonical_language(unit.language) == "c"' in eng
+    # the skeleton seat: the family gate (is_c_family) and the compile
+    # seat's C++ question (_speaks_cpp, is_cpp) compare canonical
+    # spellings; the raw `== "c"` the seat used to spell is gone
+    assert 'canonical_language(unit.language) == "c"' not in eng
+    assert "is_c_family(unit.language)" in eng
+    assert "_speaks_cpp(unit.language," in eng
 
 
 _DECO = [
