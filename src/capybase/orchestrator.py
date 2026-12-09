@@ -3978,6 +3978,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id,
             )
             return None
+        # the store discipline's response half (the prompt half is
+        # above): what the model answered stays with what it was shown.
+        if keeps_rounds(self.config.journal):
+            self.journal.store_response(
+                unit.unit_id, 0, getattr(resp, "text", "") or "")
         parsed = parse_splice_answer(
             resp.text, chunks,
             max_glue_insertions=fut.splice_max_glue_insertions,
@@ -21299,11 +21304,22 @@ attach_brief_advisory(
 attach_brief_advisory(prompt, _brief, _window)
             except Exception:  # noqa: BLE001 — advisory, never fatal
                 pass
+        # R36-F1's store discipline (prompt before the call, response
+        # after — the region round states it as the law of every seat):
+        # an accepted micro patch that shipped could not be checked
+        # against what the model was shown.
+        _mp_unit_id = getattr(accepted[0][0], "unit_id", "") or path
+        _store = getattr(self.journal, "store_prompt", None)
+        if _store is not None and keeps_rounds(self.config.journal):
+            _store(_mp_unit_id, 0, prompt)
         try:
             resp = self.resolution_engine.raw_complete(prompt, json_mode=True)
         except Exception:  # noqa: BLE001 - endpoint failure → escalate
             return None
         raw = (getattr(resp, "text", "") or "").strip()
+        _store_r = getattr(self.journal, "store_response", None)
+        if _store_r is not None and keeps_rounds(self.config.journal):
+            _store_r(_mp_unit_id, 0, raw or "")
         if not raw:
             return None
         patched_excerpt = None
@@ -22190,11 +22206,21 @@ attach_brief_advisory(prompt, _brief, _window)
         import json as _adj_json
 
         try:
+            # the region round's store discipline (prompt before the
+            # call, response after) at this seat too. No unit is in
+            # scope — several callers share the ask — so the round
+            # stores under a stable seat stem.
+            _store = getattr(self.journal, "store_prompt", None)
+            if _store is not None and keeps_rounds(self.config.journal):
+                _store("adjudication", 0, prompt)
             resp = self.resolution_engine.raw_complete(
                 prompt, json_mode=True,
                 max_tokens=max(
                     2048, self.resolution_engine.config.max_tokens))
             raw = resp.text if hasattr(resp, "text") else str(resp)
+            _store_r = getattr(self.journal, "store_response", None)
+            if _store_r is not None and keeps_rounds(self.config.journal):
+                _store_r("adjudication", 0, raw or "")
             # RR39-65: local backends (vLLM/Ollama) wrap structured
             # output in ```json fences even under json_mode — the bare
             # loads raised JSONDecodeError, the except returned None,
@@ -22227,10 +22253,20 @@ attach_brief_advisory(prompt, _brief, _window)
             f"CURRENT (upstream):\n```{lang}\n{cur_bodies}\n```\n\n"
             f"REPLAYED (the commit being applied):\n```{lang}\n"
             f"{rep_bodies}\n```")
+        # the region round's store discipline (prompt before the call,
+        # response after) at this seat too — a reassembly that shipped
+        # could not be checked against what the model was shown.
+        _store = getattr(self.journal, "store_prompt", None)
+        if _store is not None and keeps_rounds(self.config.journal):
+            _store(unit.unit_id, 0, prompt)
         resp = self.resolution_engine.raw_complete(
             prompt, json_mode=False,
             max_tokens=max(
                 2048, self.resolution_engine.config.max_tokens))
+        _store_r = getattr(self.journal, "store_response", None)
+        if _store_r is not None and keeps_rounds(self.config.journal):
+            _store_r(unit.unit_id, 0,
+                     (getattr(resp, "text", "") or ""))
         # RR57-40 (the truncation face): a reply cut mid-merge leaves
         # the ECHOED-INPUT fence as the last complete one — the parse
         # would return an input side's body verbatim, reassemble would
