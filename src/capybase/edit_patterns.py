@@ -267,15 +267,24 @@ def _extract_edit_pattern(base: str, resolved: str) -> list[tuple[str, str, str,
     op_type)`` tuples — one per non-equal opcode in the token diff — or None
     when the pattern is empty or too complex (>10 ops).
 
-    * ``base_raw`` carries the raw base tokens for anchor matching.
-    * ``op_type`` is ``"replace"`` (default), ``"insert"``, or ``"delete"``.
+    * ``base_category_seq`` is the category sequence the sibling must match,
+      ``\\x00``-separated: the base span the op consumes (replace/delete), or
+      the single anchor token's category (insert). Matching runs on
+      categories, not on the donor's raw tokens — the reuse is
+      identifier-insensitive, which is what ``_token_category`` exists for.
+    * ``base_raw`` carries the donor's raw tokens for the same span, as a
+      record of what the edit touched.
+    * ``op_type`` is ``"replace"`` (default), ``"insert"``, ``"insert_after"``,
+      or ``"delete"``.
 
     For **insert** opcodes (where nothing was removed from base), the anchor
-    is set to the **next base token after the insertion point** — the token
-    the insertion goes *before*. This lets pure-insertion patterns (e.g.
+    is the **next base token after the insertion point** — the token the
+    insertion goes *before*. This lets pure-insertion patterns (e.g.
     ``Type x;`` → ``Type x{};``, which inserts ``{}`` before ``;``) be
-    instantiated on sibling units. Previously, insert opcodes produced an
-    empty anchor and were silently skipped.
+    instantiated on sibling units. An insertion at the very END of the base
+    has no next token — the anchor is the LAST base token and the op records
+    ``insert_after`` (an empty anchor is skipped by the instantiate step, so
+    a tail-insert pattern could never apply).
     """
     from capybase.diff import line_matcher
     bt = _tokenize_for_pattern(base)
@@ -290,15 +299,22 @@ def _extract_edit_pattern(base: str, resolved: str) -> list[tuple[str, str, str,
             # Insert: nothing removed from base. Anchor = the base token
             # right AFTER the insertion point (the token the inserted content
             # goes before). Critical for nlohmann-0019 shape (insert "{}"
-            # before ";").
-            anchor_tok = bt[i1] if i1 < len(bt) else ""
-            pattern.append(("", repl_cats, anchor_tok, "insert"))
+            # before ";"). At the very end of the base there is no next
+            # token: anchor on the LAST base token and record insert_after.
+            if i1 < len(bt):
+                anchor_tok, op_type = bt[i1], "insert"
+            elif bt:
+                anchor_tok, op_type = bt[-1], "insert_after"
+            else:
+                anchor_tok, op_type = "", "insert"
+            pattern.append((_token_category(anchor_tok), repl_cats,
+                            anchor_tok, op_type))
         elif tag == "delete":
-            base_cats = "".join(_token_category(t) for t in bt[i1:i2])
+            base_cats = "\x00".join(_token_category(t) for t in bt[i1:i2])
             base_raw = "\x00".join(bt[i1:i2])
             pattern.append((base_cats, "", base_raw, "delete"))
         else:  # replace
-            base_cats = "".join(_token_category(t) for t in bt[i1:i2])
+            base_cats = "\x00".join(_token_category(t) for t in bt[i1:i2])
             base_raw = "\x00".join(bt[i1:i2])
             pattern.append((base_cats, repl_cats, base_raw, "replace"))
     if not pattern or len(pattern) > 10:
@@ -323,52 +339,64 @@ def _instantiate_pattern(
 ) -> str | None:
     """Apply a normalized edit pattern to a sibling's base text.
 
-    Walks the pattern's ops: for each, finds the raw base anchor in the
-    sibling's tokens. If found unambiguously, applies the edit (replace,
-    insert, or delete). If ambiguous (anchor appears multiple times) or
-    not found, skips the op.
+    Walks the pattern's ops: for each, matches the op's category sequence
+    against the sibling's token categories — the same normalization the
+    extractor produced, so a sibling with different identifiers or values
+    still matches. If found unambiguously, applies the edit (replace,
+    insert, or delete). If ambiguous (the sequence appears multiple times)
+    or not found, skips the op.
 
-    Supports three op types (4th tuple element; legacy 3-tuples default to
+    Supports four op types (4th tuple element; legacy 3-tuples default to
     ``"replace"``):
-    * ``"replace"``: replace the anchor tokens with the resolved tokens.
-    * ``"insert"``: insert the resolved tokens BEFORE the anchor token.
-    * ``"delete"``: remove the anchor tokens.
+    * ``"replace"``: replace the matched tokens with the resolved tokens.
+    * ``"insert"``: insert the resolved tokens BEFORE the matched token.
+    * ``"insert_after"``: insert the resolved tokens AFTER the matched
+      token (a tail insert, anchored on the base's last token).
+    * ``"delete"``: remove the matched tokens.
 
     Returns the instantiated resolved text, or None if no ops could be applied.
     """
     bt = _tokenize_for_pattern(base)
     applied = list(bt)
+    cats = [_token_category(t) for t in bt]
     any_applied = False
     for entry in pattern:
         # Support both 3-tuple (legacy) and 4-tuple patterns.
         if len(entry) == 4:
-            _base_cats, repl_cats, base_raw, op_type = entry
+            base_cats, repl_cats, base_raw, op_type = entry
         else:
-            _base_cats, repl_cats, base_raw = entry
+            base_cats, repl_cats, base_raw = entry
             op_type = "replace"
-        anchor_toks = base_raw.split("\x00") if base_raw else []
-        if not anchor_toks:
+        anchor_seq = base_cats.split("\x00") if base_cats else []
+        if not anchor_seq:
             continue
-        idx = _find_subsequence_simple(applied, anchor_toks)
+        idx = _find_subsequence_simple(cats, anchor_seq)
         if idx < 0:
             continue
-        # Ambiguity guard: skip if the anchor appears again after the match.
-        next_idx = _find_subsequence_simple(applied[idx + len(anchor_toks):], anchor_toks)
+        # Ambiguity guard: skip if the sequence appears again after the match.
+        next_idx = _find_subsequence_simple(cats[idx + len(anchor_seq):], anchor_seq)
         if next_idx >= 0:
             continue
         if op_type == "delete":
-            del applied[idx:idx + len(anchor_toks)]
+            del applied[idx:idx + len(anchor_seq)]
+            del cats[idx:idx + len(anchor_seq)]
             any_applied = True
             continue
         # Build the replacement/insertion tokens from the category sequence.
-        repl_toks = _category_seq_to_tokens(repl_cats, anchor_toks)
+        repl_toks = _category_seq_to_tokens(repl_cats, base_raw.split("\x00") if base_raw else [])
         if repl_toks is None:
             continue  # can't instantiate — has IDENT/NUM we can't resolve
+        repl_cats_list = [_token_category(t) for t in repl_toks]
         if op_type == "insert":
             # Insert BEFORE the anchor (don't consume the anchor).
             applied[idx:idx] = repl_toks
+            cats[idx:idx] = repl_cats_list
+        elif op_type == "insert_after":
+            applied[idx + len(anchor_seq):idx + len(anchor_seq)] = repl_toks
+            cats[idx + len(anchor_seq):idx + len(anchor_seq)] = repl_cats_list
         else:  # replace
-            applied[idx:idx + len(anchor_toks)] = repl_toks
+            applied[idx:idx + len(anchor_seq)] = repl_toks
+            cats[idx:idx + len(anchor_seq)] = repl_cats_list
         any_applied = True
     if not any_applied:
         return None
@@ -397,8 +425,11 @@ def _category_seq_to_tokens(
     """
     # If the pattern contains IDENT or NUM, we can't instantiate it — those
     # would need the sibling's specific identifier, which we don't know how
-    # to place without full structural matching.
-    if "IDENT" in cats or "NUM" in cats:
+    # to place without full structural matching. The WS marker is the same
+    # unrecoverable class: the category is the WORD "WS", not the whitespace
+    # it stands for, and instantiating it would inject that word into the
+    # sibling's text.
+    if "IDENT" in cats or "NUM" in cats or "WS" in cats:
         return None
     # All-literal pattern: split by WS boundaries. The category string for
     # literals is the raw text (e.g. "{};" or "&&"). Re-tokenize it to get

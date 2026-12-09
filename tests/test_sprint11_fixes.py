@@ -100,6 +100,33 @@ def test_pattern_reuse_does_not_substitute_identifiers():
         )
 
 
+def test_pattern_anchors_on_categories_not_donor_tokens():
+    """The pattern's base side is the category-normalized sequence the
+    extractor produces; anchoring on the donor's RAW tokens made the reuse
+    literal-only — a sibling with different names or values never matched.
+    The donor dropped `` + 1``; the sibling's `` + 2`` must drop the same
+    way (identifier- and number-insensitive reuse)."""
+    base = "    count = alpha + 1;"
+    resolved = "    count = alpha;"
+    pat = _extract_edit_pattern(base, resolved)
+    assert pat is not None
+    inst = _instantiate_pattern("    total = x + 2;", pat)
+    assert inst == "    total = x;"
+
+
+def test_tail_insert_anchors_on_the_last_base_token():
+    """An insertion after the last base token used to be emitted with an
+    empty anchor, which the instantiate step skips — the pattern could
+    never apply. The donor appended the statement's ``;``; the sibling
+    missing one gets it."""
+    base = "v = 1"
+    resolved = "v = 1;"
+    pat = _extract_edit_pattern(base, resolved)
+    assert pat is not None
+    inst = _instantiate_pattern("w = 2", pat)
+    assert inst == "w = 2;"
+
+
 def test_legacy_3tuple_patterns_still_work():
     """Old-format 3-tuple patterns (without op_type) must still work via
     the backward-compatibility path in _instantiate_pattern."""
