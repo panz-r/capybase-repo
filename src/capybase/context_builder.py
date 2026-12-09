@@ -837,11 +837,6 @@ class ResolveContextBuilder:
             if getattr(unit, "current", None) is not None else ""
         replayed_text = getattr(unit.replayed, "text", None) or "" \
             if getattr(unit, "replayed", None) is not None else ""
-        side_summaries = {
-            "base": _head(base_text),
-            "current": _head(current_text),
-            "replayed": _head(replayed_text),
-        }
         structural_view: dict[str, object] = {}
         if siblings:
             structural_view["sibling_conflict_count"] = len(siblings)
@@ -896,13 +891,11 @@ class ResolveContextBuilder:
         # here covers the primary context window (the enclosing-node view or
         # the line window). Zero overhead when no deferred comments are present.
         high_trust_constraints: list[str] = []
-        masked_primary = primary  # default: unmasked (when masking is off)
         if self.mask_deferred_comments:
             try:
                 from capybase.adapters.string_lexer import mask_deferable_comments
                 from capybase.adapters.comment_classifier import classify_comment_trust
                 primary, deferred_spans = mask_deferable_comments(primary, unit.language)
-                masked_primary = primary  # the masked view the code model sees
                 # Selective reveal (J1/J2, design §4): collect the high-trust
                 # deferred comments (invariant-bearing) for the repair prompt.
                 # The masker blanked them; we surface their TEXT (encoded as
@@ -1023,7 +1016,6 @@ class ResolveContextBuilder:
                 investigation_text = ""
         return ContextBundle(
             primary_text=primary,
-            side_summaries=side_summaries,
             related_snippets=related,
             retrieved_examples=retrieved,
             repair_retrieved_examples=repair_retrieved,
@@ -1036,7 +1028,6 @@ class ResolveContextBuilder:
             commit_intent_block=commit_intent_text,
             investigation_brief=investigation_text,
             high_trust_constraints=high_trust_constraints,
-            masked_primary=masked_primary,
         )
 
     def _build_commit_intent_block(self, unit: ConflictUnit) -> str:
@@ -1357,11 +1348,6 @@ def _clamp_high(
         if s_start > block_end and s_start <= hi:
             hi = min(hi, s_start - 1)
     return hi
-
-
-def _head(text: str, n: int = 200) -> str:
-    text = text.strip()
-    return text if len(text) <= n else text[:n] + " …"
 
 
 def canonicalize_context(text: str, language: str | None = None) -> str:

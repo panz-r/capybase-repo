@@ -173,7 +173,7 @@ def test_rr20_77_duck_typed_sides_build_the_same_way():
     doctrine (model_construct/mutation skip the guarantees — this
     suite itself feeds SimpleNamespace sides through build), and the
     three side reads were the one unguarded leg of that seam: a
-    model_construct unit with base=None crashed at the summaries,
+    model_construct unit with base=None crashed at the side reads,
     and a retriever-bearing builder crashed at the query join."""
     from types import SimpleNamespace as NS
     # leg 1: base=None through the RR15-32 seam (model_construct)
@@ -187,8 +187,7 @@ def test_rr20_77_duck_typed_sides_build_the_same_way():
         session_id="s", step_index=0, unit_id="u0",
     )
     bundle = ResolveContextBuilder().build(u)
-    assert bundle.side_summaries["base"] == ""
-    assert bundle.side_summaries["current"].startswith("cur")
+    assert isinstance(bundle.primary_text, str)
     # leg 2: a side object with NO text attribute at all
     u2 = ConflictUnit.model_construct(
         path="a.py", language="python", unit_kind="hunk",
@@ -200,7 +199,7 @@ def test_rr20_77_duck_typed_sides_build_the_same_way():
         session_id="s", step_index=0, unit_id="u1",
     )
     b2 = ResolveContextBuilder().build(u2)
-    assert b2.side_summaries["base"] == ""
+    assert isinstance(b2.primary_text, str)
     # control: the legal AA shape (validated, EMPTY base text) is
     # unchanged — identity on every production unit
     from capybase.conflict_model import ConflictSide
@@ -215,9 +214,7 @@ def test_rr20_77_duck_typed_sides_build_the_same_way():
         unit_id="u2", conflict_type="AA",
     )
     b3 = ResolveContextBuilder().build(aa)
-    assert b3.side_summaries == {"base": "",
-                                 "current": '{"a": 1}',
-                                 "replayed": '{"b": 2}'}
+    assert isinstance(b3.primary_text, str)
     # the model invariant that makes production units safe (frozen)
     import pytest as _pytest
     from pydantic import ValidationError

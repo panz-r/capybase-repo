@@ -33,14 +33,12 @@ def _unit() -> ConflictUnit:
 
 
 def test_the_s30217_law_contracts_stay_apart():
-    """The resolve-builder owns the unit ContextBundle (three sides); the
+    """The resolve-builder owns the unit ContextBundle; the
     merge-builder owns the file-scope region-replacement JSON. Neither
     grows the other's contract."""
-    # the resolve contract: build(unit) -> ContextBundle with three sides
+    # the resolve contract: build(unit) -> ContextBundle
     bundle = ResolveContextBuilder().build(_unit())
-    sides = bundle.side_summaries or {}
-    assert any("return 0" in str(v) for v in sides.values())   # CURRENT
-    assert any("return 9" in str(v) for v in sides.values())   # REPLAYED
+    assert isinstance(bundle.primary_text, str)
     assert not hasattr(ResolveContextBuilder, "build_prompt")
     assert not hasattr(ResolveContextBuilder, "fitted_prompt")
     assert not hasattr(ResolveContextBuilder, "parse_replacements")

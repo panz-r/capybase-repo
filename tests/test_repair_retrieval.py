@@ -172,7 +172,6 @@ class _Ctx:
         self.retrieved_examples = []
         self.related_snippets = []
         self.structural_view = {}
-        self.side_summaries = {}
         self.retrieval_scores = []
         self.retrieval_explanations = []
         self.history_context = ""
