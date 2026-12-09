@@ -220,3 +220,16 @@ def test_rr20_77_duck_typed_sides_build_the_same_way():
     from pydantic import ValidationError
     with _pytest.raises(ValidationError):
         ConflictSide(label="BASE", text=None)
+
+
+def test_the_bundle_declares_no_field_nothing_reads():
+    """Two ContextBundle fields were computed on every build for a reader
+    that did not exist — ``side_summaries`` re-derived the three side
+    texts the builder had just read, and ``masked_primary`` was assigned
+    the same object as ``primary`` on both paths of the mask guard, so it
+    could never differ from it. Both stopped being computed; a field
+    that stays declared invites its next writer, so both leave the
+    model."""
+    from capybase.conflict_model import ContextBundle
+    assert "side_summaries" not in ContextBundle.model_fields
+    assert "masked_primary" not in ContextBundle.model_fields
