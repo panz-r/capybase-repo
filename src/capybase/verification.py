@@ -4533,7 +4533,6 @@ def splice_level_delimiter_repair(
         # and declined); the position-correct edit is the REGION END. Only
         # the deficit>0 shape (missing #endif); deletions stay with the
         # existing balancer's directive-only path.
-        from capybase.verification import _mask_strings_and_comments
         _masked = _mask_strings_and_comments(spliced, "c")
         _masked_lines = _masked.split("\n")
         _def = _directive_depth(_masked_lines)
@@ -5069,7 +5068,6 @@ def _try_eradicate_duplicate_definitions(text, error_msg, language):
         return None
     try:
         from capybase.adapters import structural
-        from capybase.verification import _mask_strings_and_comments
     except Exception:  # noqa: BLE001
         return None
     if not structural.is_available(language):
