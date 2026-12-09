@@ -3086,7 +3086,7 @@ PARTIAL_DISJOINT_MAX_OVERLAP = 5
 def _try_partial_disjoint_merge(
     base: str, current: str, replayed: str,
     lang: "str | None" = None,
-) -> str | None:
+) -> "str | StructuralResolution | None":
     """Resolve a conflict with a small overlap core + disjoint tails.
 
     RR51-13 (RF-948): ``lang`` threads into EVERY _normalize call the
