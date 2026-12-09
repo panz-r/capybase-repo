@@ -368,7 +368,7 @@ def test_collapse_guard_escalates_on_keep_verdict(tmp_path: Path):
     assert "side collapse" in res.reason and "current" in res.reason
     events = [e.event_type for e in orch.journal.read_events()]
     assert "side_collapse_probe" in events
-    assert "side_collapse_adjudication" in events
+    assert "side_collapse_adjudicated" in events
 
 
 def test_collapse_guard_accepts_on_superseded_verdict(tmp_path: Path):
@@ -1033,7 +1033,12 @@ def test_collapse_guard_accepts_designed_source_takes(tmp_path: Path):
     assert not fired
     events = [e.event_type for e in orch.journal.read_events()]
     assert "side_collapse_designed" in events
-    assert "side_collapse_adjudication" not in events  # no model call
+    # one event name for the family's two seats — the COLLAPSE CHECK
+    # must not have adjudicated here (the designed-take exemption); the
+    # take gate's own kept-outcome event may carry the family name.
+    adjudicated = [e.payload for e in orch.journal.read_events()
+                   if e.event_type == "side_collapse_adjudicated"]
+    assert all(p.get("seat") != "collapse_check" for p in adjudicated)
 
 
 def test_collapse_guard_still_fires_for_model_candidates(tmp_path: Path):

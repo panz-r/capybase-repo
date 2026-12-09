@@ -443,3 +443,51 @@ def test_endorsements_and_neithers_retain_nothing(monkeypatch):
     orch2.verification = _Ver()
     _gate(orch2, CUR)
     assert getattr(orch2.journal, "series_choice_points", None) is None
+
+
+def test_the_collapse_seats_share_one_adjudication_event_name(monkeypatch):
+    """The both-rewrite take gate and the collapse check are two seats
+    of ONE decision family: they journal ONE event name, and the
+    payload names the seat — a reader of the family does not track two
+    near-identical names."""
+    # the take-gate seat (an endorsed take)
+    orch = _orch()
+    monkeypatch.setattr(
+        orch_mod, "_true_stage_sides",
+        lambda git, path: orch._true_sides(path))
+    orch.resolution_engine = _Engine({"choice": "current",
+                                      "confidence": 0.9, "reason": "right"})
+    orch.verification = _Ver()
+    assert _gate(orch, CUR) is None
+    evs = [e.payload for e in orch.journal.read_events()
+           if e.event_type == "side_collapse_adjudicated"]
+    assert evs and evs[0]["seat"] == "both_rewrite_take_gate"
+    assert evs[0]["outcome"] == "endorsed"
+
+    # the collapse-check seat (a detected one-side drop, adjudicated
+    # superseded — the silent-accept arm)
+    base = "\n".join(f"orig_{i} = {i}" for i in range(40)) + "\n"
+    cur = ("\n".join(f"cur_{i} = {i}" for i in range(30)) + "\n"
+           + "\n".join(f"orig_{i} = {i}" for i in range(30, 40)) + "\n")
+    rep = ("\n".join(f"rep_{i} = {i}" for i in range(30)) + "\n"
+           + "\n".join(f"orig_{i} = {i}" for i in range(30, 40)) + "\n")
+    o2 = _orch()
+    o2._true_sides = lambda p: ({"current": cur, "replayed": rep}, base)
+    monkeypatch.setattr(
+        orch_mod, "_true_stage_sides",
+        lambda git, path: o2._true_sides(path))
+    o2._adjudicate_subsumption = lambda *a, **k: {
+        "verdict": "superseded", "confidence": 0.95, "reason": "replay"}
+    unit = _unit()
+    cand = CandidateResolution(
+        candidate_id="m.txt:plain", unit_id=unit.unit_id, model_name="m",
+        resolved_text=rep, prompt_version="t", provenance="plain_llm")
+    from capybase.orchestrator import StepResult
+    res = StepResult(step_index=1)
+    fired = o2._check_side_collapse(
+        "m.txt", "python", [unit], rep, res, accepted=[(unit, cand)])
+    assert fired is False
+    evs2 = [e.payload for e in o2.journal.read_events()
+            if e.event_type == "side_collapse_adjudicated"]
+    assert evs2 and evs2[0]["seat"] == "collapse_check"
+    assert evs2[0]["collapsed_to"] == "replayed"

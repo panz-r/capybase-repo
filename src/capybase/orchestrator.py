@@ -28868,7 +28868,8 @@ attach_brief_advisory(prompt, _brief, _window)
             outcome = "kept_neither"
         self.journal.emit(
             "side_collapse_adjudicated",
-            {"shape": "both_rewrite", "taken": taken,
+            {"seat": "both_rewrite_take_gate",
+             "shape": "both_rewrite", "taken": taken,
              "churn_ratio": round(ctx["churn_ratio"], 3),
              "adjudication": adj, "outcome": outcome},
             step_index=self.step, path=path)
@@ -29297,9 +29298,13 @@ attach_brief_advisory(prompt, _brief, _window)
         )
         adj = self._adjudicate_subsumption(
             path, language, base_text, sides, det["collapsed_to"])
+        # ONE name for the family's two adjudication seats; the payload
+        # names the seat (the both-rewrite take gate journals the same
+        # event with seat "both_rewrite_take_gate").
         self.journal.emit(
-            "side_collapse_adjudication",
-            {"collapsed_to": det["collapsed_to"], "adjudication": adj},
+            "side_collapse_adjudicated",
+            {"seat": "collapse_check",
+             "collapsed_to": det["collapsed_to"], "adjudication": adj},
             step_index=self.step, path=path,
         )
         # Conservative direction, mirroring the takeover's own gating: accept
