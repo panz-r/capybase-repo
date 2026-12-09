@@ -1193,7 +1193,31 @@ class GitBackend:
                 full.unlink()
             full.symlink_to(os.fsdecode(data))
             return
-        full.write_bytes(data)
+        # the artifact-write law (atomic_io's spelling): pid-tagged
+        # tmp + os.replace with a failed-write cleanup — the old
+        # in-place write_bytes left a TRUNCATED resolved file in the
+        # worktree of a stopped rebase when a crash or ENOSPC landed
+        # mid-write. The mode-preserving leg carries across the
+        # replace: a fresh inode would silently drop the on-disk
+        # mode that write_bytes preserved by truncating in place.
+        tmp = full.with_name(f"{full.name}.tmp.{os.getpid()}")
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            if existed and full.exists() and not full.is_symlink():
+                try:
+                    os.chmod(tmp, os.stat(full).st_mode & 0o777)
+                except OSError:
+                    pass
+            os.replace(tmp, full)
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass   # a rival's replace already took it
         if stage_mode == "100755":
             full.chmod(0o755)
 
