@@ -54,12 +54,19 @@ def test_from_replay_plan_shapes_the_example():
     assert record.files == ("f.py",)
     assert record.rewrites == ()      # a transport: honestly empty
     assert record.rounds == 0         # discharged pre-resolver
-    assert record.candidate_fingerprint == "c0"
+    assert record.stopped_oid == "c0"
+    assert record.candidate_fingerprint == ""   # no candidate: a transport
     assert record.problem_evidence[0] == "provider: provider-alpha"
     # the round trip through the store (P74's consumption bar)
     d = record.to_dict()
     back = RepairExperience.from_dict(d)
     assert back is not None and back.plan_id == record.plan_id
+    assert back.stopped_oid == "c0"
+    # a record stored before the stopped commit had its own key loads
+    # with none (nothing read the old spelling as an identity)
+    d["outcome"].pop("stopped_oid")
+    older = RepairExperience.from_dict(d)
+    assert older is not None and older.stopped_oid == ""
     assert back.provenance == PROVENANCE_DETERMINISTIC_PROVEN
 
 

@@ -68,7 +68,13 @@ class RepairExperience:
     files: tuple[str, ...]
     rewrites: tuple[tuple[str, str], ...]
     rounds: int
+    # Two identities, two names. ``candidate_fingerprint`` is the content
+    # hash of the candidate texts (the causal repair's record); the
+    # replay-planner's record is about the stopped commit, and carries its
+    # OID under its own name. One field for both made a join of the two
+    # answers garbage.
     candidate_fingerprint: str = ""
+    stopped_oid: str = ""
     created_at: str = ""
     schema_version: int = SCHEMA_VERSION
     obligations: tuple[str, ...] = field(default_factory=tuple)
@@ -92,7 +98,8 @@ class RepairExperience:
                      "evidence_obligations": list(self.obligations)},
             "outcome": {"rounds": self.rounds,
                         "candidate_fingerprint":
-                            self.candidate_fingerprint},
+                            self.candidate_fingerprint,
+                        "stopped_oid": self.stopped_oid},
             "created_at": self.created_at,
         }
 
@@ -156,7 +163,7 @@ class RepairExperience:
             files=tuple(sorted({op.file for op
                                 in plan.operations})),
             rounds=0,          # discharged pre-resolver — no rounds
-            candidate_fingerprint=stopped_oid,
+            stopped_oid=stopped_oid,
             obligations=tuple(sorted(plan.obligation_states)))
 
     @classmethod
@@ -239,6 +246,9 @@ class RepairExperience:
                 rounds=int(outcome.get("rounds") or 0),
                 candidate_fingerprint=str(
                     outcome.get("candidate_fingerprint") or ""),
+                # a record written before the two names split carries no
+                # stopped_oid key: it loads with none, as before
+                stopped_oid=str(outcome.get("stopped_oid") or ""),
                 created_at=str(d.get("created_at") or ""),
                 schema_version=int(d.get("schema_version")
                                    or SCHEMA_VERSION),
