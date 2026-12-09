@@ -33,7 +33,7 @@ from capybase.import_union import (
     STATUS_APPLIED, STATUS_NOT_APPLICABLE, STATUS_BLOCKED, STATUS_AMBIGUOUS,
     RISK_TIER_A,
 )
-from capybase.union_text import file_lines
+from capybase.union_text import file_eol, file_lines
 
 
 def _normalize(line: str) -> str:
@@ -329,7 +329,7 @@ def propose_block_insertion(
         # "\n" pad injected mixed endings into a CRLF file (4 CRLF
         # lines + 2 bare LF lines from one transplant; safecrlf
         # rejects the staged file).
-        nl = "\r\n" if "\r\n" in resolved_text else "\n"
+        nl = file_eol(resolved_text)
         block_lines = other_lines[block_start:block_end + 1]
         block_with_endings = "".join(
             (line if line.endswith(nl) else line + nl)
