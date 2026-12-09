@@ -160,6 +160,14 @@ def language_for(path: str) -> str:
         PurePosixPath(path).suffix.lower(), "text")
 
 
+def diagnostic_node_key(i: int, d) -> str:
+    """The diagnostic node's key — ONE spelling for the producer below
+    and the orchestrator's cluster lookups, which must agree byte for
+    byte: a miss returns None from extract_repair_cluster and the
+    causal loop declines "no repair application" on every round."""
+    return f"D{i}:{(d.path or '?')}:{(d.symbol or '')[:40]}"
+
+
 def _entities(text: str, language: str):
     """The file's coarse definitions (Entity list or None). Reuses the
     structural adapter's enumeration — deliberately not a new parser."""
@@ -656,7 +664,7 @@ def build_repair_graph(*, candidate_texts: dict[str, str],
             g.add_edge(EDGE_MAPPED_FROM, rn, g.nodes[(NODE_FILE, path)],
                        provenance=f"residual mapped to {path}")
     for i, d in enumerate(new_diagnostics):
-        key = f"D{i}:{(d.path or '?')}:{(d.symbol or '')[:40]}"
+        key = diagnostic_node_key(i, d)
         dn = g.add_node(NODE_DIAGNOSTIC, key)
         if d.path and (NODE_FILE, d.path) in g.nodes:
             g.add_edge(EDGE_OCCURS_IN, dn, g.nodes[(NODE_FILE, d.path)],

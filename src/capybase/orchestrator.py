@@ -31282,8 +31282,8 @@ attach_brief_advisory(prompt, _brief, _window)
                         target_texts[pth] = (blob or b"").decode(
                             "utf-8", "surrogateescape")
                 from capybase.repair_graph import (
-                    TIER_INCLUDES, build_repair_graph, edits_from_diffs,
-                    extract_repair_cluster)
+                    TIER_INCLUDES, build_repair_graph, diagnostic_node_key,
+                    edits_from_diffs, extract_repair_cluster)
                 from capybase.cluster_repair import attempt_cluster_repairs
 
                 edits = edits_from_diffs(target_texts, cand_texts)
@@ -31301,8 +31301,7 @@ attach_brief_advisory(prompt, _brief, _window)
                 from capybase.coalesce import coalesce_roots
                 keyed = []
                 for i, d in enumerate(roots):
-                    key = (f"D{i}:{d.path or '?'}:"
-                           f"{(d.symbol or '')[:40]}")
+                    key = diagnostic_node_key(i, d)
                     cl = extract_repair_cluster(
                         graph, key, candidate_texts=cand_texts)
                     # P65: stop expanding once the repair problem is
@@ -31486,8 +31485,8 @@ attach_brief_advisory(prompt, _brief, _window)
                 # comparable from here on.
                 from capybase.cluster_repair import (
                     build_repair_plan, verify_plan)
-                root_keys = [f"D{i}:{d.path or '?'}:"
-                             f"{(d.symbol or '')[:40]}"
+                from capybase.repair_graph import diagnostic_node_key
+                root_keys = [diagnostic_node_key(i, d)
                              for i, d in enumerate(roots)]
                 plan = build_repair_plan(
                     applications,
