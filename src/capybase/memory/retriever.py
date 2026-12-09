@@ -399,8 +399,14 @@ class EmbeddingRetriever:
         self.min_similarity = float(min_similarity)
         # RR58-19 (RF-975 leg d): the abstain-vs-empty telemetry —
         # "" (never called), "ok: k=K", or "abstained: corpus=N /
-        # unreadable=1 / floor_dropped=D".
+        # unreadable=1 / floor_dropped=D / build_failed=1". A corpus
+        # build failure is carried in the status so a dead embedding
+        # endpoint over a non-empty store does not read as ``corpus=0``.
         self.last_retrieval_status: str = ""
+        # True when the last _build's corpus embed raised (nothing could
+        # be embedded at all); retrieve_scored turns the status's
+        # ``corpus=0`` into an explicit build failure.
+        self._build_failed = False
         # An optional EmbeddingCalibration (typed loose to avoid the import cycle
         # with embeddings_calibration). When present and carrying an isotonic fit,
         # retrieve_scored applies the transform to each raw cosine BEFORE the
@@ -431,6 +437,7 @@ class EmbeddingRetriever:
         """
         accepted = self.store.accepted()
         self._accepted = accepted
+        self._build_failed = False
         if not accepted:
             self._vectors = []
             return
@@ -481,6 +488,7 @@ class EmbeddingRetriever:
         except Exception:  # noqa: BLE001 - degrade to no few-shot on any embed failure
             self._accepted = []
             self._vectors = []
+            self._build_failed = True
 
     def retrieve_scored(
         self, query: str, *, k: int = 3, language: str | None = None,
@@ -508,8 +516,9 @@ class EmbeddingRetriever:
         # beside the result for the orchestrator's journal seat.
         self.last_retrieval_status = ""
         if not self._accepted or not self._vectors:
+            _failed = " / build_failed=1" if self._build_failed else ""
             self.last_retrieval_status = (
-                f"abstained: corpus={len(self._accepted or [])}")
+                f"abstained: corpus={len(self._accepted or [])}{_failed}")
             return []
         try:
             q_vec = self.client.embed(query)  # type: ignore[attr-defined]

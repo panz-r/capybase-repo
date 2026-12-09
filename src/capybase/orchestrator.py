@@ -24353,6 +24353,31 @@ attach_brief_advisory(prompt, _brief, _window)
                     f"retrieval failed: {self.context_builder.last_retrieval_error}",
                     path=unit.path, unit_id=unit.unit_id,
                 )
+            # The embedding retriever's abstain-vs-empty telemetry rode beside
+            # the result with no reader; the status is journaled at the same
+            # seat as the retrieval-error advisory, once per retrieval, so a
+            # dead embedding endpoint (the corpus build failed) is not
+            # silently read as an empty store. A hybrid carries the status on
+            # its embedding leg; the lexical retriever carries none, and "ok"
+            # is not journaled. Only a FAILED build is advisory material: an
+            # empty store is a session's first retrievals, and one advisory
+            # per unit would fill the review bundle's advisory list (its
+            # first twenty) with a single sentence.
+            _retr = self.context_builder.retriever
+            _status = getattr(
+                getattr(_retr, "embedding", _retr),
+                "last_retrieval_status", "")
+            if _status.startswith("abstained"):
+                self.journal.emit(
+                    "retrieval_status", {"status": _status},
+                    step_index=self.step, path=unit.path,
+                    unit_id=unit.unit_id,
+                )
+                if "build_failed=1" in _status:
+                    self.journal.emit_advisory(
+                        "retrieval_abstained", _status,
+                        path=unit.path, unit_id=unit.unit_id,
+                    )
             # Surface the retrieval explanations onto the outcome (#9 step 5) so
             # the accept report can show why each few-shot example was chosen.
             outcome.retrieval_explanations = list(context.retrieval_explanations)
