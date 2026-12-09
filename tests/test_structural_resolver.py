@@ -761,6 +761,31 @@ def test_insertion_union_explosion_guard_ignores_braces():
 # ---------------------------------------------------------------------------
 
 
+def test_normalize_cpp_lint_membership_is_the_family_predicate():
+    """The alternative-token substitution fires on exactly the C-family
+    membership the langs module names — not a hand-spelled superset. Header
+    suffixes the language map never produces ("h", "hpp", "cxx", "hxx") must
+    normalize like any other non-C-family language: tokenization only."""
+    from capybase.structural_resolver import _normalize_cpp_lint
+    # A header suffix the hand tuple accepted but no unit language carries:
+    # no substitution (the tokens keep their spelling).
+    assert _normalize_cpp_lint("if (a and b) return;", "h") == \
+        "if ( a and b ) return ;"
+    assert _normalize_cpp_lint("if (a and b) return;", "hpp") == \
+        "if ( a and b ) return ;"
+    # The family itself and its canonical alias keep the substitution
+    # (the tokenizer splits "&&" into two tokens).
+    assert _normalize_cpp_lint("if (a and b) return;", "cpp") == \
+        "if ( a & & b ) return ;"
+    assert _normalize_cpp_lint("if (a and b) return;", "cc") == \
+        "if ( a & & b ) return ;"
+    assert _normalize_cpp_lint("if (a and b) return;", "c") == \
+        "if ( a & & b ) return ;"
+    # Unknown/None stays substitution-free.
+    assert _normalize_cpp_lint("if (a and b) return;", None) == \
+        "if ( a and b ) return ;"
+
+
 def test_lint_vs_refactor_takes_semantic_side():
     """When current is purely lint (and→&&, whitespace) and replayed is a
     real refactor, take the replayed side verbatim."""

@@ -281,7 +281,10 @@ def _normalize_cpp_lint(text: str, lang: str | None = None) -> str:
     """
     if not text:
         return ""
-    if lang and lang.lower() in ("cpp", "c++", "c", "h", "hpp", "cc", "cxx", "hxx"):
+    # The C-family membership is langs.is_c_family's to name — a hand tuple
+    # here grew suffix spellings ("h", "hpp", "cxx", "hxx") the language map
+    # never produces, and normalization is the C/C++-only substitution.
+    if is_c_family(lang):
         text = _CPP_ALT_TOKEN_RE.sub(
             lambda m: _CPP_ALT_TOKEN_MAP[m.group(1)], text)
     return " ".join(_LINT_TOKEN_RE.findall(text))
