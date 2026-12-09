@@ -103,12 +103,11 @@ def _run_merge_file(
             theirs_p.write_text(theirs_text, encoding="utf-8",
                                 errors="surrogateescape")
             # -p prints to stdout; --diff3 includes the base section; -q
-            # suppresses the "CONFLICT" stderr message. Exit 0 = no
-            # conflict, 1 = conflict, >1 = error. ``-c diff.algorithm=``
-            # selects the xdiff backend used for the base↔ours/base↔theirs
-            # alignment. Note ``-c`` and its value are separate argv
-            # elements (no shell) — combining them into one arg makes git
-            # reject it as an "unknown option".
+            # suppresses the "CONFLICT" stderr message. ``-c
+            # diff.algorithm=`` selects the xdiff backend used for the
+            # base↔ours/base↔theirs alignment. Note ``-c`` and its value
+            # are separate argv elements (no shell) — combining them into
+            # one arg makes git reject it as an "unknown option".
             args: list[str] = []
             if algorithm:
                 args.extend(["-c", f"diff.algorithm={algorithm}"])
@@ -156,14 +155,17 @@ def merge_file_union(
 ) -> str | None:
     """Run ``git merge-file -p --union`` through the single shared runner.
 
-    Returns merged text on rc 0 or 1, else None."""
+    Returns merged text on any valid merge exit (rc 0-127 — the runner's
+    contract; git exits with the NUMBER of conflicts found, and --union
+    still emits merged text for a multi-conflict whole-file merge), else
+    None."""
     res = _run_merge_file(
         base_text, ours_text, theirs_text, None, union=True, timeout=timeout,
     )
     if res is None:
         return None
     rc, out, _labels = res
-    return out if rc in (0, 1) and out else None
+    return out if 0 <= rc <= 127 and out else None
 
 
 def merge_file_diff3(

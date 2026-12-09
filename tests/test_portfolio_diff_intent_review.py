@@ -19,6 +19,34 @@ def test_merge_file_union_roundtrips_surrogateescape_carriers():
     assert "caf\udcff_theirs" in out
 
 
+def test_merge_file_union_accepts_any_valid_conflict_count(monkeypatch):
+    """The shared runner's contract: git merge-file exits 0 on a clean
+    merge and 1-127 with the NUMBER of conflicts found (anything else is
+    an error → None). merge_file_union gated on rc 0 or 1 alone, so a
+    whole-file union merge whose exit carries a conflict count above 1
+    had its merged text refused as if the runner had failed — though
+    --union produced it, and the sibling merge_file_diff3 already
+    accepts the full valid range. (This git's --union exits 0 even on
+    conflicted content, so the pin exercises the gate through the
+    runner's documented exit domain, not a live count.)"""
+    from capybase.adapters import git_diff3
+
+    def _two_conflicts(*_a, **_k):
+        return 2, "A_ours\nA_theirs\n", ["o", "b", "t"]
+
+    monkeypatch.setattr(git_diff3, "_run_merge_file", _two_conflicts)
+    assert git_diff3.merge_file_union("b\n", "o\n", "t\n") == \
+        "A_ours\nA_theirs\n"
+    # an exit outside the valid conflict domain still refuses
+    monkeypatch.setattr(git_diff3, "_run_merge_file",
+                        lambda *_a, **_k: (200, "x", ["o", "b", "t"]))
+    assert git_diff3.merge_file_union("b\n", "o\n", "t\n") is None
+    # a runner failure still refuses
+    monkeypatch.setattr(git_diff3, "_run_merge_file",
+                        lambda *_a, **_k: None)
+    assert git_diff3.merge_file_union("b\n", "o\n", "t\n") is None
+
+
 def test_histogram_matcher_guards_pair_sum_on_pathological_repeated_lines():
     """20,000 lines with 10,000 identical '}' lines has 100M cross-product
     pairs and used to OOM at 7 GB despite being under the 30k-line guard.
