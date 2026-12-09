@@ -394,3 +394,26 @@ def test_honor_journals_only_after_the_union_holds():
     assert out is None
     assert fake._accepts == []
     assert fake.journal.events == []   # never an honor for a declined unit
+
+
+def test_declined_rewrite_payload_carries_the_survivor_lines():
+    """(fails pre-fix): the rewrite-decline decision event omitted
+    `survivor_lines`, the one payload key its four siblings (the growth
+    decline, honor, keep, abstain/unavailable) all carry about the same
+    region — `survivor_lines` is computed and in scope at the seat."""
+    fake = _FakeOrch()
+    client = _Client(_outcome(HONOR))
+    fake._empty_side_client = client
+    # an 8-line base whose survivor is a 14-line rewrite (chg > base)
+    base = "def a():\n    x = 1\n\ndef b():\n    y = 2\n\n"
+    survivor = ("def a():\n    x = 2\n    z = 3\n\ndef b_new():\n"
+                "    y = 3\n    w = 4\n\ndef c():\n    v = 5\n\n")
+    unit, _, _ = _scikit_shape_unit()
+    out = Orchestrator._empty_side_decision_fork(
+        fake, unit, survivor, False, 0.9, base, survivor)
+    assert out is None
+    assert client.asks == []            # declined BEFORE the wire
+    (name, payload), = fake.journal.events
+    assert payload["outcome"] == "declined_rewrite"
+    assert payload["survivor_lines"] == len(survivor.splitlines())
+    assert payload["survivor_lines"] > payload["base_lines"]

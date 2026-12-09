@@ -362,6 +362,7 @@ class EmptySideMixin:
             self.journal.emit(
                 "empty_side_decision",
                 {"outcome": "declined_rewrite",
+                 "survivor_lines": ev["survivor_lines"],
                  "changed_lines": ev["changed"],
                  "base_lines": ev["base_lines"],
                  "best_j": round(best_j or 0.0, 3),
