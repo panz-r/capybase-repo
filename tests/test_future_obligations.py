@@ -396,3 +396,18 @@ def test_rr24_31_imported_names_count_as_kept():
         "use std::collections::HashMap;\nfn q() { }\n")
     # python star import is not a name
     assert "*" not in _defined_symbols("from m import *\n")
+
+
+def test_a_definition_head_in_the_future_commit_is_not_a_dependency():
+    """``is this a definition`` carries the one shared keyword family: a
+    future commit's own ``interface Repo {`` defines Repo. The narrow
+    local list (no interface/type/function/func) read that head as an
+    external dependency and over-derived a survival obligation for a
+    symbol the commit itself provides."""
+    from capybase.future_obligations import _references_in_added
+    added = "interface Repo {\n    fn fetch(&self) -> bool;\n}\n"
+    assert _references_in_added(added, {"Repo"}) == set()
+    # a use that is not a definition head still derives the obligation,
+    # and this site's own `let` addition still marks its binding
+    assert _references_in_added(
+        "let r = Repo::new();\n", {"Repo"}) == {"Repo"}

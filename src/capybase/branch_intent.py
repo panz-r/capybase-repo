@@ -50,8 +50,19 @@ _PREFIX = r"(?:(?:pub(?:\s*\([^)]*\))?|async|export(?:\s+default)?)\s+)*"
 #: own first PoC line `export function f()` still missed without
 #: it — `func` cannot match `function`, no \s+ follows the `func`
 #: inside it) and the interface/type definition forms join the
-#: RR16-04 set.
-_KEYWORDS = r"fn|function|func|def|struct|enum|trait|class|const|static|interface|type"
+#: RR16-04 set. ONE TUPLE, the "is this a definition" family the
+#: other readers import (future obligations' self-definition scan,
+#: change accounting's item-head check), with per-module additions
+#: where a site means something narrower — a second spelling per
+#: module drifted (the future-obligations copy missed interface/
+#: type/function/func, so a future commit's own ``interface Repo {``
+#: read as an external dependency and over-derived survival
+#: obligations).
+_DEF_KEYWORDS: tuple[str, ...] = (
+    "fn", "function", "func", "def", "struct", "enum", "trait",
+    "class", "const", "static", "interface", "type",
+)
+_KEYWORDS = "|".join(_DEF_KEYWORDS)
 # Definitions introduced/removed by a patch (def/fn/struct/class/etc.).
 _DEF_RE = re.compile(
     r"^\s*" + _PREFIX + r"(?:" + _KEYWORDS + r")\s+"

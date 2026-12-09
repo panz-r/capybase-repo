@@ -33,6 +33,9 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+# the one "is this a definition" keyword family (see _DEF_RE below)
+from capybase.branch_intent import _DEF_KEYWORDS
+
 if TYPE_CHECKING:
     from capybase.history import ReplayCommit
 
@@ -120,9 +123,16 @@ _IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 
 # Definitions introduced BY the future commit (so we can exclude self-definitions
 # from the "expects to exist" set — a future commit defining its own helper
-# doesn't depend on our resolution for it).
+# doesn't depend on our resolution for it). The keyword family is the one
+# shared tuple (branch_intent._DEF_KEYWORDS) plus this site's own `let`
+# addition — the private copy missed interface/type/function/func, and a
+# future commit's own `interface Repo {` then read as an external
+# dependency, over-deriving a survival obligation for a symbol the commit
+# itself provides.
 _DEF_RE = re.compile(
-    r"^\s*(?:pub\s+|async\s+)*(?:fn|def|struct|enum|trait|class|const|static|let)\s+"
+    r"^\s*(?:pub\s+|async\s+)*(?:"
+    + "|".join(_DEF_KEYWORDS + ("let",))
+    + r")\s+"
     r"([A-Za-z_][A-Za-z0-9_]*)"
 )
 # Imports a future commit adds: ``from x import y`` / ``import x.y as z`` /
