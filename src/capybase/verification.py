@@ -6399,7 +6399,10 @@ class CcsSyntaxValidator(_StandaloneSyntaxValidator):
         return None
 
     def _resolve_compiler(self, cfg: object) -> str | None:
-        _cpp_lang = self._is_cpp  # set in _compile via the ctx language
+        # stashed in verify from the ctx language — BEFORE super().verify,
+        # which matters: the base resolves the compiler first, so a stash
+        # inside _compile would read the default (C) for every unit
+        _cpp_lang = self._is_cpp
         cc_default = "g++" if _cpp_lang else "gcc"
         return _resolve_tool(getattr(cfg, "cxx_path" if _cpp_lang else "cc_path", cc_default))
 
