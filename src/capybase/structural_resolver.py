@@ -2912,13 +2912,12 @@ def _try_lint_transform(base: str, current: str, replayed: str) -> str | None:
                 return result
 
     # Path 2: frequency-based detection — handles large conflicts where
-    # _is_mechanical_side rejects both sides (too many ops).
-    # Use a RAW (un-normalized) diff here: a diff through _norm_tokens maps
-    # and→&&, making lint transforms invisible.
-    cur_raw_ops = _raw_token_change_ops(bt, ct)
-    rep_raw_ops = _raw_token_change_ops(bt, rt)
-    cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops, bt)
-    rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops, bt)
+    # _is_mechanical_side rejects both sides (too many ops). The ops are
+    # already RAW (the RR13-03 helper: a diff through _norm_tokens maps
+    # and→&&, making lint transforms invisible) — the same table feeds
+    # both paths, no second diff.
+    cur_transforms = _detect_lint_transforms_from_ops(cur_ops, bt)
+    rep_transforms = _detect_lint_transforms_from_ops(rep_ops, bt)
     # Count how many times each transform appears
     from collections import Counter
     cur_counts = Counter(cur_transforms)
@@ -2963,16 +2962,8 @@ def _try_file_level_lint(
     bt = _tokenize_with_macros(base)
     ct = _tokenize_with_macros(current)
     rt = _tokenize_with_macros(replayed)
-    from capybase.diff import line_matcher as _lm_fl
-    def _raw_ops(base_toks, other_toks):
-        ops_r = []
-        m = _lm_fl(base_toks, other_toks)
-        for tag, i1, i2, j1, j2 in m.get_opcodes():
-            if tag != "equal":
-                ops_r.append((i1, i2, other_toks[j1:j2]))
-        return ops_r
-    cur_raw_ops = _raw_ops(bt, ct)
-    rep_raw_ops = _raw_ops(bt, rt)
+    cur_raw_ops = _raw_token_change_ops(bt, ct)
+    rep_raw_ops = _raw_token_change_ops(bt, rt)
     cur_transforms = _detect_lint_transforms_from_ops(cur_raw_ops, bt)
     rep_transforms = _detect_lint_transforms_from_ops(rep_raw_ops, bt)
     cur_set = set(t for t in cur_transforms if t in file_transforms)
@@ -3016,15 +3007,6 @@ def detect_file_level_lint_transforms(units) -> list[tuple[str, str]]:
     Returns a deduplicated list of (old, new) transform pairs.
     """
     from collections import Counter
-    from capybase.diff import line_matcher as _lm_fld
-
-    def _raw_ops(base_toks, other_toks):
-        ops_r = []
-        m = _lm_fld(base_toks, other_toks)
-        for tag, i1, i2, j1, j2 in m.get_opcodes():
-            if tag != "equal":
-                ops_r.append((i1, i2, other_toks[j1:j2]))
-        return ops_r
 
     transform_counts: Counter[tuple[str, str]] = Counter()
     for unit in units:
@@ -3038,8 +3020,8 @@ def detect_file_level_lint_transforms(units) -> list[tuple[str, str]]:
         bt = _tokenize_with_macros(base)
         ct = _tokenize_with_macros(current)
         rt = _tokenize_with_macros(replayed)
-        cur_raw_ops = _raw_ops(bt, ct)
-        rep_raw_ops = _raw_ops(bt, rt)
+        cur_raw_ops = _raw_token_change_ops(bt, ct)
+        rep_raw_ops = _raw_token_change_ops(bt, rt)
         # RR39-12: the aggregator joins RR29-72's corroboration law —
         # the base tokens ride BOTH legs (the law's own docstring:
         # matching the replacement alone let "a single unrelated edit
