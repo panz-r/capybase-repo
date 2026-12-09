@@ -27129,7 +27129,10 @@ attach_brief_advisory(prompt, _brief, _window)
             step_index=self.step, path=path)
         return True
 
-    def _synthetic_unit_mechanism(self, unit: ConflictUnit) -> str | None:
+    def _synthetic_unit_mechanism(
+        self, unit: ConflictUnit,
+        candidate: "CandidateResolution | None" = None,
+    ) -> str | None:
         """The deterministic mechanism that BUILT this unit, when the unit is
         a synthetic mechanism unit (S28-130): `:true_side_stage` (the
         true-side portfolio's whole-file stage), `:wholesale_winner_floor`
@@ -27139,7 +27142,26 @@ attach_brief_advisory(prompt, _brief, _window)
         _resolve_unit with the mechanism's deterministic decision ALREADY
         made — their LLM loop, when it runs, is the mechanism's own
         validation/repair stage, and audits must not read them as "LLM
-        without deterministic evidence"."""
+        without deterministic evidence".
+
+        When the accepted candidate is at hand the mechanism is derived
+        from its model_name — each synthetic whole-file rung stamps a
+        distinct one. The id-suffix map below is the fallback for the
+        unit-only readers and escalated outcomes: rungs SHARE suffixes
+        (three rungs mint `:true_side_stage`) and the deletion-respect
+        arms mint suffixes the map does not list, so the map alone both
+        mis-attributes and misses."""
+        # The candidate's own attribution, per rung.
+        by_model_name = frozenset({
+            "true_side_portfolio", "whole_side_repair",
+            "side_takeover_rescue", "deletion_respect_swap",
+            "deletion_respect_prune", "wholesale_winner_floor",
+            "side_collapse_gate",
+        })
+        if candidate is not None:
+            name = getattr(candidate, "model_name", None)
+            if name in by_model_name:
+                return name
         for suffix, mechanism in (
             (":true_side_stage", "true_side_portfolio"),
             (":wholesale_winner_floor", "wholesale_winner_floor"),
@@ -27438,7 +27460,7 @@ attach_brief_advisory(prompt, _brief, _window)
             # The superseded-skip precedent applies: never merge examples.
             # The conflict observation above still counts them (its
             # every-outcome contract).
-            _mech = self._synthetic_unit_mechanism(unit)
+            _mech = self._synthetic_unit_mechanism(unit, accepted)
             if _mech is not None:
                 self.journal.emit(
                     "memory_skip",

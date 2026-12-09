@@ -129,6 +129,39 @@ def test_all_synthetic_family_skips_ordinary_records():
     assert len(fake.observations) == 3  # observations still unconditional
 
 
+def test_shared_stage_suffix_reports_the_candidates_mechanism():
+    """Three rungs mint the SAME whole-file stage id (the true-side
+    portfolio, the whole-side repair rung, the side-takeover rescue) —
+    the memory skip must name the rung that actually built the unit
+    (the candidate's model_name), not the portfolio's."""
+    fake = _FakeOrch()
+    unit = _unit("src/a.rs:true_side_stage")
+    cand = CandidateResolution(
+        candidate_id="src/a.rs:true_side_stage:current",
+        unit_id=unit.unit_id, model_name="whole_side_repair",
+        prompt_version="whole_side_repair.v1", resolved_text="x\n",
+        provenance="deterministic_source_current_only_stage")
+    Orchestrator._record_outcomes_to_memory(fake, _result([(unit, cand)]))
+    assert fake.memory_store.records == []
+    skips = [p for n, p in fake.journal.events if n == "memory_skip"]
+    assert skips and skips[0]["mechanism"] == "whole_side_repair"
+
+
+def test_synthetic_suffix_outside_the_id_map_still_skips_memory():
+    """The deletion-respect arms mint whole-file stage ids the id map
+    does not list; their accepted outcomes must still never ride the
+    store as positive merge examples (region sides, file resolution)."""
+    fake = _FakeOrch()
+    unit = _unit("src/a.rs:deletion_respect_swap")
+    cand = CandidateResolution(
+        candidate_id="src/a.rs:deletion_respect_swap:current",
+        unit_id=unit.unit_id, model_name="deletion_respect_swap",
+        prompt_version="deletion_respect_swap.v1", resolved_text="x\n",
+        provenance="deterministic_source_current_only")
+    Orchestrator._record_outcomes_to_memory(fake, _result([(unit, cand)]))
+    assert fake.memory_store.records == []
+
+
 _SIDE_CUR = (
     "alpha();\nkeep_one();\ncur_two();\ncur_three();\ncur_four();\n"
     "cur_five();\n")
