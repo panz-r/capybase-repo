@@ -3980,8 +3980,13 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         if chunks is None:
             return None
 
-        prompt = build_splice_prompt("CURRENT_UPSTREAM", "REPLAYED_COMMIT",
-                                     chunks)
+        # the prompt states the caps the strict parse below enforces —
+        # the configuration's own values, so a lowered cap cannot turn
+        # the model's legal-looking answer into a protocol failure
+        prompt = build_splice_prompt(
+            "CURRENT_UPSTREAM", "REPLAYED_COMMIT", chunks,
+            max_glue_insertions=fut.splice_max_glue_insertions,
+            max_glue_lines=fut.splice_max_glue_lines)
         if keeps_rounds(getattr(getattr(self, "config", None), "journal", None)):
             self.journal.store_prompt(unit.unit_id, 0, prompt)
         try:

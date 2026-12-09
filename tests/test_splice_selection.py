@@ -83,6 +83,40 @@ def test_prompt_states_the_caps_the_parse_enforces():
     assert "120 characters" in default
 
 
+def test_the_splice_seat_states_the_caps_its_parse_enforces():
+    """The ordered-splice seat passes the configuration's glue caps to
+    the prompt it sends — the same values its strict parse enforces.
+    Built from the defaults instead, a lowered configuration made the
+    model's legal-looking answer a protocol failure and latched the
+    unit out of the mechanism."""
+    from types import SimpleNamespace as NS
+
+    from capybase.orchestrator import Orchestrator
+    seen: list[str] = []
+
+    def _reply(prompt, **_kw):
+        seen.append(prompt)
+        return NS(text="no order here", finish_reason="stop")
+
+    orch = Orchestrator.__new__(Orchestrator)
+    orch.step = 1
+    orch.journal = NS(store_prompt=lambda *_a: None,
+                      store_response=lambda *_a: None,
+                      emit=lambda *_a, **_k: None)
+    orch.resolution_engine = NS(raw_complete=_reply)
+    orch.config = NS(future=NS(
+        splice_fitness_low=0.0, sbcr_floor=1.0, splice_max_chunks=16,
+        splice_max_glue_insertions=1, splice_max_glue_lines=1))
+    unit = NS(current=NS(text="a1\na2\n\na3\n"),
+              replayed=NS(text="r1\nr2\n"),
+              structural_metadata={"_sbcr_fitness": 0.5},
+              unit_id="u", path="f.py")
+    assert orch._try_ordered_splice(unit) is None   # the reply is no order
+    assert len(seen) == 1
+    assert "at most 1 insertions" in seen[0]
+    assert "at most 1 short literal lines" in seen[0]
+
+
 # ---------------------------------------------------------------------------
 # Strict parse
 # ---------------------------------------------------------------------------
