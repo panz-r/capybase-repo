@@ -24,7 +24,10 @@ def test_every_seat_asks_that_function():
         reads = [n for n in ast.walk(ast.parse(inspect.getsource(mod)))
                  if isinstance(n, ast.Attribute) and n.attr == "store_prompts"]
         assert reads == [], mod.__name__
-    # the splice prompt, the block-capture prompt, the whole-file ask's
-    # prompt and reply, the unit loop's flag; and the rungs' shared record
-    assert inspect.getsource(orchestrator).count("keeps_rounds(") == 5
+    # the splice prompt and reply, the block-capture prompt, the unit
+    # loop's flag, and — since the four model rounds persist their
+    # asks — the region round's, the micro patch's, the adjudication's
+    # and the component merge's prompt and response stores (eight);
+    # and the rungs' shared record
+    assert inspect.getsource(orchestrator).count("keeps_rounds(") == 12
     assert "keeps_rounds(" in inspect.getsource(reopen_common)
