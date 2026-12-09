@@ -142,6 +142,27 @@ def test_terminal_arms_decline_on_non_string_failures(monkeypatch):
     assert declined and declined[0]["reason"] == "not_string_failure"
 
 
+def test_decline_payload_reads_the_failures_detected_line(monkeypatch):
+    """The decline tokens are bare words that never carry a line, so the
+    decline payload's detected_line must be read from the failures — the
+    same "detected at line N" message the rung itself parses."""
+    orch = _orchestrator(gate_passed=True)
+    substrate, _ = _near_miss_substrate()
+    import capybase.orchestrator as om
+
+    def _fake_arm(failures, original, acc, idx):
+        return None, "no_imbalance"
+
+    monkeypatch.setattr(om, "_try_deterministic_pystring_repair", _fake_arm)
+    out = orch._terminal_path_arms("sklearn/svm/classes.py", substrate,
+                                   [_PYSTR_FAIL])
+    assert out is None
+    declined = [p for et, p in orch.journal.events
+                if et == "terminal_arms_declined"]
+    assert declined and declined[0]["reason"] == "no_imbalance"
+    assert declined[0]["detected_line"] == 2
+
+
 def test_terminal_arms_decline_when_the_gate_rejects(monkeypatch):
     """The rescue must re-validate: a gate-rejected arm output never
     lands."""

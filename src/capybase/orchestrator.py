@@ -9296,13 +9296,21 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 return det
         else:
             # S28-288(b): the decline payload carries the detected line —
-            # the analysis data 0052's gap study was blocked on twice.
+            # 0052's gap study was blocked on twice. The decline tokens
+            # are bare words, so read the line from the failures the way
+            # the rung does.
             import re as _re_ta
-            _ta_m = _re_ta.search(r"line (\d+)", str(diag))
+            _ta_line = None
+            for _ta_f in failures:
+                _ta_m = _re_ta.search(r"detected at line (\d+)",
+                                      getattr(_ta_f, "message", "") or "")
+                if _ta_m:
+                    _ta_line = int(_ta_m.group(1))
+                    break
             self.journal.emit(
                 "terminal_arms_declined",
                 {"path": path, "arm": "pystring", "reason": diag,
-                 "detected_line": int(_ta_m.group(1)) if _ta_m else None},
+                 "detected_line": _ta_line},
                 step_index=self.step, path=path,
             )
         # rung 2: the boundary-glue arm — the cross-unit docstring-glue
