@@ -207,7 +207,7 @@ def fold_contributions(roots) -> dict:
             seen_dirs.add(journal.parent)
             attempts, acceptances = [], []
             counterfactuals = []
-            kinds = set()
+            events = []
             # RR23-14: refused/vanished reads count unreadable
             # (the tolerant-reader doctrine this fold names), never
             # crash the label pass. RR42-07: the PHYSICAL line grid
@@ -229,7 +229,7 @@ def fold_contributions(roots) -> dict:
                     unreadable += 1
                     continue
                 et = ev.get("event_type", "")
-                kinds.add(et)
+                events.append(ev)
                 if et == "mechanism_attempt":
                     p = ev.get("payload") or {}
                     attempts.append({**p,
@@ -255,9 +255,10 @@ def fold_contributions(roots) -> dict:
                         **(ev.get("payload") or {}),
                         "unit_id": ev.get("unit_id"),
                         "path": ev.get("path")})
-            final = ("escalated" if "escalated" in kinds
-                     else "completed" if "session_completed"
-                     in kinds else "unknown")
+            # the session's final result is routing_dataset's
+            # derivation (_final_result), not a re-spelling beside it
+            from capybase.routing_dataset import _final_result
+            final = _final_result(events)
             if final == "unknown":
                 # a torn journal's counterfactual is also
                 # unknowable — unknown, never laundered
