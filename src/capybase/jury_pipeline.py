@@ -1215,13 +1215,15 @@ class JuryPipelineMixin:
                 return outcome.buffer, outcome
             # Did the seeds get addressed? If the new failures differ from the
             # seeds, progress was made; loop again. If they're identical, stop
-            # (repeated counterexample → human_review).
+            # (repeated counterexample → human_review). The comparison is on
+            # the lineage_id sets both sides carry: the seeds are minted as
+            # JURY_<category> while the loop's feedback kinds are the
+            # verifiers' vocabulary, so a kind comparison could never hold
+            # and every exhausted objection re-ran the full budget.
             new_fb = outcome.last_feedback
-            if new_fb and seeds and all(
-                getattr(nf, "kind", "") == getattr(s, "kind", "")
-                and getattr(nf, "lineage_id", "") == getattr(s, "lineage_id", "")
-                for nf, s in zip(new_fb, seeds)
-            ):
+            new_ids = {getattr(nf, "lineage_id", "") for nf in new_fb}
+            seed_ids = {getattr(s, "lineage_id", "") for s in seeds}
+            if new_fb and seeds and new_ids == seed_ids:
                 # Repeated counterexample — no progress.
                 self.journal.emit(
                     "jury_comment_cegis_exhausted",

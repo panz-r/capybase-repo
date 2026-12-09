@@ -292,3 +292,83 @@ def test_rr_n61_the_jury_latch_is_cleared_by_the_next_resolve_step():
 
     # The latch did not survive the step boundary.
     assert orch._jury_blocked_paths == set()
+
+
+# ---------------------------------------------------------------------------
+# the repeated-counterexample early-stop: the seeds are minted as
+# JURY_<category>, the loop's feedback kinds are the verifiers'
+# vocabulary — the stop compares the lineage_id sets both sides carry.
+# ---------------------------------------------------------------------------
+
+
+def test_reloop_repeated_counterexample_stops_on_lineage_not_kind():
+    """(fails pre-fix): the early-stop compared each new failure's
+    `kind` with the seed's — two disjoint vocabularies (JURY_CONTRADICTED
+    vs STALE_IDENTIFIER), so it could never hold: every exhausted
+    objection re-ran the full budget (a full comment pass with a model
+    call each) and the journal's "repeated identical counterexample"
+    reason could not be emitted."""
+    from capybase.comment_verifiers import CommentFailure, STALE_IDENTIFIER
+
+    class _ReloopOrch:
+        step = 1
+
+        def __init__(self):
+            self.journal = _Journal()
+            self.pass_calls = 0
+
+        def _run_comment_pass(self, path, buffer, accepted, original,
+                              units, language, seeds=None):
+            self.pass_calls += 1
+            return SimpleNamespace(
+                succeeded=False, buffer=buffer + "~",
+                last_feedback=[CommentFailure(
+                    kind=STALE_IDENTIFIER, lineage_id="LC1",
+                    message="the verifier's own vocabulary")])
+
+    orch = _ReloopOrch()
+    seeds = [CommentFailure(
+        kind="JURY_CONTRADICTED", lineage_id="LC1",
+        message="the jury's counterexample")]
+    out = Orchestrator._jury_driven_comment_reloop(
+        orch, "f.py", "BUF", [], [], "python", "orig", seeds, budget=3)
+    assert out == (None, None)
+    assert orch.pass_calls == 1   # one repeated objection, one pass
+    (payload,) = [p for n, p in orch.journal.events
+                  if n == "jury_comment_cegis_exhausted"]
+    assert payload["reason"] == "repeated identical counterexample"
+
+
+def test_reloop_still_runs_the_budget_when_the_lineages_differ():
+    """The control: genuinely new objections (different lineages) are
+    progress — the loop runs its budget and reports exhaustion."""
+    from capybase.comment_verifiers import CommentFailure, STALE_IDENTIFIER
+
+    class _ReloopOrch:
+        step = 1
+
+        def __init__(self):
+            self.journal = _Journal()
+            self.pass_calls = 0
+
+        def _run_comment_pass(self, path, buffer, accepted, original,
+                              units, language, seeds=None):
+            self.pass_calls += 1
+            return SimpleNamespace(
+                succeeded=False, buffer=buffer + "~",
+                last_feedback=[CommentFailure(
+                    kind=STALE_IDENTIFIER,
+                    lineage_id=f"LC{self.pass_calls + 1}",
+                    message="a new lineage disputes each round")])
+
+    orch = _ReloopOrch()
+    seeds = [CommentFailure(
+        kind="JURY_CONTRADICTED", lineage_id="LC1",
+        message="the jury's counterexample")]
+    out = Orchestrator._jury_driven_comment_reloop(
+        orch, "f.py", "BUF", [], [], "python", "orig", seeds, budget=3)
+    assert out == (None, None)
+    assert orch.pass_calls == 3
+    (payload,) = [p for n, p in orch.journal.events
+                  if n == "jury_comment_cegis_exhausted"]
+    assert payload["reason"] == "budget exhausted"
