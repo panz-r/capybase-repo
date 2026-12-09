@@ -728,9 +728,18 @@ def _record(gitdir: Path, rel: str, sha: str) -> None:
         data = {}
     data.setdefault("populated", {})[rel] = sha
     tmp = marker.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True),
-                   encoding="utf-8")
-    os.replace(tmp, marker)
+    try:
+        tmp.write_text(json.dumps(data, indent=1, sort_keys=True),
+                       encoding="utf-8")
+        os.replace(tmp, marker)
+    finally:
+        # the artifact law's cleanup leg: a failed write must not
+        # litter the fixed .tmp name for the next run to trip on
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass   # a rival's replace already took it; nothing ours
 
 
 def _nested(cache: Path, sha: str, prefix: str, url: str) -> list[Gitlink]:

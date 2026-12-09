@@ -251,14 +251,23 @@ def _write_review_bundle_impl(
     # half-written artifact indistinguishable from a complete one).
     import os as _os_atomic
     _tmp = out.with_name(out.name + ".partial")
-    # RR60-04: the bundle embeds the conflict sides verbatim —
-    # carriers for non-UTF-8 files; the strict write lost the
-    # HUMAN-REVIEW deliverable for exactly the files a human
-    # most needs to see (contained by the never-raises wrapper,
-    # silently).
-    _tmp.write_bytes("\n".join(lines).encode(
-        "utf-8", "surrogateescape"))
-    _os_atomic.replace(_tmp, out)
+    try:
+        # RR60-04: the bundle embeds the conflict sides verbatim —
+        # carriers for non-UTF-8 files; the strict write lost the
+        # HUMAN-REVIEW deliverable for exactly the files a human
+        # most needs to see (contained by the never-raises wrapper,
+        # silently).
+        _tmp.write_bytes("\n".join(lines).encode(
+            "utf-8", "surrogateescape"))
+        _os_atomic.replace(_tmp, out)
+    finally:
+        # the artifact law's cleanup leg: a failed write must not
+        # litter the fixed .partial name for the next run to trip on
+        if _tmp.exists():
+            try:
+                _tmp.unlink()
+            except OSError:
+                pass   # a rival's replace already took it; nothing ours
     return out
 
 

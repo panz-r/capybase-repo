@@ -10,10 +10,34 @@ jury_pipeline pattern, 25f3186e).
 
 from __future__ import annotations
 
+import os
+
 from capybase.conflict_model import ConflictUnit
 from capybase.journal import exc_text
 from capybase.risk import CONFLICT_SEVERITY_WEIGHTS
 from capybase.unit_outcomes import StepResult
+
+
+def _atomic_write_text(path, text: str) -> None:
+    """atomic_write_json's text twin — the artifact law: a pid-tagged
+    tmp + os.replace with a finally-cleanup of the partial tmp. The
+    accept report is appended one section per step; a bare in-place
+    write torn by a crash or ENOSPC would destroy every EARLIER
+    step's section along with the new one."""
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass   # a rival's replace already took it; nothing ours
+
 
 class ReportingMixin:
     def _ok(self, text: str) -> str:
@@ -178,11 +202,15 @@ class ReportingMixin:
             report = self.paths.final / "accept-report.md"
             header = f"## step {result.step_index}\n\n"
             # Append (one section per step); create on first write.
+            # Atomic (tmp + replace): the report is the run's whole
+            # acceptance audit — a torn in-place write would destroy
+            # every earlier step's section, not just this one's.
             if report.exists():
                 existing = report.read_text(encoding="utf-8")
-                report.write_text(existing.rstrip("\n") + "\n\n" + header + body, encoding="utf-8")
+                text = existing.rstrip("\n") + "\n\n" + header + body
             else:
-                report.write_text("# capybase accept report\n\n" + header + body, encoding="utf-8")
+                text = "# capybase accept report\n\n" + header + body
+            _atomic_write_text(report, text)
             self.journal.emit(
                 "accept_report_written",
                 {"path": str(report.relative_to(self.paths.repo_root)),
