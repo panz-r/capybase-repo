@@ -36,9 +36,7 @@ under a different tool version is a new pass.
 from __future__ import annotations
 
 from capybase.acceptance import (
-    AUTO_APPLY,
-    PROPOSE_FOR_REVIEW,
-    STOP,
+    TIER_DECISIONS,
     UnitEvidence,
     evidence_envelope,
     unit_evidence,
@@ -283,10 +281,10 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
         key = unit_claim_key(u, candidate_ref)
         state = fabric.claim_state(key)
         if state in ("REFUTED", "CONTESTED"):
-            return TIER_C, STOP
+            return TIER_C, TIER_DECISIONS[TIER_C]
         if any(r.polarity == POLARITY_CONTRADICT
                for r in fabric.evidence_for(key)):
-            return TIER_C, STOP
+            return TIER_C, TIER_DECISIONS[TIER_C]
     # RR16-17: ESTABLISHED alone is NOT Tier A — the authoritative
     # policy (acceptance.py) demands D0/D1: deterministic AND safety in
     # (exact, structural). A model-assisted unit whose syntax oracle
@@ -324,8 +322,8 @@ def fabric_tier(fabric: Fabric, unit_ids, candidate_ref) \
                 tier_a = False
                 break
         if tier_a:
-            return TIER_A, AUTO_APPLY
-    return TIER_B, PROPOSE_FOR_REVIEW
+            return TIER_A, TIER_DECISIONS[TIER_A]
+    return TIER_B, TIER_DECISIONS[TIER_B]
 
 
 def shadow_parity(policy, fabric: Fabric, unit_ids,

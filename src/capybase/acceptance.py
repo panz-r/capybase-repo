@@ -41,6 +41,11 @@ AUTO_APPLY = "AUTO_APPLY"
 PROPOSE_FOR_REVIEW = "PROPOSE_FOR_REVIEW"
 STOP = "STOP"
 
+#: The tier-to-decision pair table — THE one spelling. The fabric's
+#: tier re-derivation and the series promotion gate import it instead
+#: of re-spelling their own dict beside this vocabulary.
+TIER_DECISIONS = {"A": AUTO_APPLY, "B": PROPOSE_FOR_REVIEW, "C": STOP}
+
 
 def _safety_class(outcome) -> "SafetyClass | None":
     """The mechanism's D-class (reuse-design stage 1): reproducibility is

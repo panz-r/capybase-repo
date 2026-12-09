@@ -664,8 +664,9 @@ def run_candidate_rebase(
         # policy is journaled as acceptance_trust events; aggregate them —
         # any STOP dominates, then any PROPOSE_FOR_REVIEW, else AUTO_APPLY.
         _tiers: dict[str, list[str]] = {"A": [], "B": [], "C": []}
-        _decisions = {"A": "AUTO_APPLY", "B": "PROPOSE_FOR_REVIEW",
-                      "C": "STOP"}
+        # TIER_DECISIONS, not a local re-spelling: the pair table lives
+        # beside the decision vocabulary it pairs (acceptance.py).
+        from capybase.acceptance import TIER_DECISIONS
         # RR32-06 (RF-698): project from THE canonical tolerant reader
         # (iter_journal_events, the EF-M one-iterator law) — the
         # hand-rolled loop caught only JSONDecodeError (a torn line
@@ -687,7 +688,7 @@ def run_candidate_rebase(
         report.policy_tier = ("C" if _tiers["C"]
                               else "B" if _tiers["B"]
                               else "A" if _tiers["A"] else "B")
-        report.policy_decision = _decisions[report.policy_tier]
+        report.policy_decision = TIER_DECISIONS[report.policy_tier]
         report.policy_reasons = [
             r for r in (_tiers["C"] + _tiers["B"]) if r][:4]
         state["policy"] = {
