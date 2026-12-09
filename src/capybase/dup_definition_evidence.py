@@ -12,6 +12,12 @@ from __future__ import annotations
 
 from capybase.conflict_model import CandidateResolution, ConflictUnit, VerificationFailure, VerificationResult
 from capybase.langs import any_of as _lang_any_of
+# The duplicate-definition vocabulary, derived from the eradicator's own
+# diagnostic table (verification._DUP_DEF_DIAG_PATTERNS) plus the overload
+# collision phrase — ONE table both seats read. A private copy here let
+# three of the eradicator's five phrases enrich nothing: the failure was
+# diagnosed but the model retried it with no existing-definition context.
+from capybase.verification import _DUP_DEF_ENRICHMENT_MARKERS as _DUP_DEF_MARKERS
 import re
 
 def _dropped_units_for(
@@ -114,11 +120,6 @@ def _soft_warning_failures(
         ))
     return out
 
-# Compiler-error substrings that signal a duplicate-definition failure. When gcc
-# emits one of these, the root cause is almost always a function/method defined
-# BOTH inside the candidate's merge AND elsewhere in the file (the conflict
-# region is a duplicate of code 10K lines away the model can't see).
-_DUP_DEF_MARKERS = ("cannot be overloaded", "redefinition", "redeclared")
 
 def _rest_definition_evidence(name_lines: dict[str, str]) -> set[str]:
     """RR29-31/32: the rest-of-file names that count as DUPLICATE

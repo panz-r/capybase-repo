@@ -5048,6 +5048,17 @@ _DUP_DEF_DIAG_PATTERNS = (
     "already defined", "is defined multiple times",
 )
 
+#: The enrichment pass's vocabulary: every diagnostic the eradicator
+#: fires on, plus the overload collision ("cannot be overloaded" —
+#: gcc's shape when a candidate re-defines an existing overload set).
+#: ONE table both seats read; the enricher's separate three-phrase
+#: copy let three of the eradicator's five phrases enrich nothing, so
+#: a failure the eradicator had diagnosed was retried without the
+#: existing-definition context its siblings carried.
+_DUP_DEF_ENRICHMENT_MARKERS = _DUP_DEF_DIAG_PATTERNS + (
+    "cannot be overloaded",
+)
+
 
 def _dup_def_diagnostic(msg: object) -> str | None:
     """The first duplicate-definition phrase in ``msg``, or None."""

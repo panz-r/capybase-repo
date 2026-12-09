@@ -167,6 +167,35 @@ def test_rr29_62_enrichment_cites_the_outside_definition():
     assert int(m.group(1)) == 8, m.group(1)   # the REST copy, not line 2
 
 
+def test_the_aggregate_defined_more_than_once_failure_is_enriched():
+    """The enricher matched a private three-phrase vocabulary while the
+    eradicator acted on a five-phrase diagnostic table: three of the
+    eradicator's phrases matched no marker, so a failure the eradicator
+    fired on enriched nothing — the model retried a diagnosed duplicate
+    with no existing-definition context while the gcc-phrased sibling
+    failure got one. The shared table plus the overload phrase decides
+    both."""
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    from capybase.dup_definition_evidence import (
+        _enrich_duplicate_definition_failures)
+    orig = ("<<<<<<<\nvoid helper(void) {\n    return 0;\n}\n=======\n"
+            ">>>>>>>\n\nvoid helper(void) {\n    return 1;\n}\n")
+    unit = ConflictUnit(
+        session_id="s", step_index=1, path="m.c", language="c",
+        unit_id="m.c:1:0", marker_span=(0, 5),
+        base=ConflictSide(label="BASE", text="void h(void) {}\n"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE",
+                             text="void h(void) {}\n"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE",
+                              text="void h(void) {}\n"),
+        original_worktree_text=orig)
+    cand = NS(resolved_text="void helper(void) {\n    return 2;\n}\n")
+    fail = NS(message="m.c:9:5: error: 'helper' defined more than once")
+    _enrich_duplicate_definition_failures(
+        unit, cand, NS(passed=False, hard_failures=[fail]))
+    assert "NOTE" in fail.message and "helper" in fail.message, fail.message
+
+
 def test_rr29_63_prune_is_multiset():
     """MOVED LAW (TRIAL-R39): the multiset form ("each line once,
     wherever it occurs") was itself the clickhouse-0013 defect — it
