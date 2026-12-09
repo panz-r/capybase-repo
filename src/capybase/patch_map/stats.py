@@ -18,11 +18,16 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from capybase.patch_map.types import MappingKind
+
 #: The kinds that make a conflicted commit "uniquely locatable" — a
 #: LOCATABILITY measure, not transport authority (S29-190's hard rule:
 #: eligibility is a separate domain). The transport-eligible statistic
-#: is the second gate, fed by P8's eligibility_counts.
-UNIQUELY_LOCATABLE = frozenset({"exact", "two_sided_anchor"})
+#: is the second gate, fed by P8's eligibility_counts. Derived from the
+#: enum's values: eligibility.py holds the same kinds as members, and a
+#: hand-copied string set could drift from it unseen.
+UNIQUELY_LOCATABLE = frozenset({MappingKind.EXACT.value,
+                                MappingKind.TWO_SIDED_ANCHOR.value})
 
 
 @dataclass
