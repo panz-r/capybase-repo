@@ -174,8 +174,15 @@ def normalize_path(path: str | None, roots: tuple[str, ...] = ()) -> str | None:
     import posixpath
 
     p = path.replace("\\", "/").strip()
-    for root in roots:
-        r = root.replace("\\", "/").rstrip("/") + "/"
+    # The roots compete for the LONGEST matching prefix, not the
+    # caller's order: the causal baseline's worktree is created INSIDE
+    # the repo, so a path under it starts with both roots, and a
+    # first-match strip at the repo root left the worktree chain in the
+    # baseline's path while the candidate's own path stripped clean —
+    # one defect seen on both sides never fingerprinted equal.
+    for r in sorted(
+            (root.replace("\\", "/").rstrip("/") + "/" for root in roots),
+            key=len, reverse=True):
         if p.startswith(r):
             p = p[len(r):]
             break

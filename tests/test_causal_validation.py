@@ -271,6 +271,29 @@ def test_cross_worktree_absolute_paths_compare_equal():
     assert DiagnosticFingerprint.of(d_cand) == DiagnosticFingerprint.of(d_base)
 
 
+def test_baseline_worktree_inside_the_repo_strips_to_the_source_path():
+    """The causal baseline's worktree is created INSIDE the repo
+    (<repo>/.rebase-agent/causal-wt/<s>/capybase-causal-*), so a path
+    under it starts with BOTH roots — and a first-match strip stopped
+    at the repo root, leaving the worktree chain in the path while the
+    candidate's own path stripped clean. One defect seen on both sides
+    then never matched: the candidate diagnostic read NEW, a FAIL/FAIL
+    pair was branded a regression. The roots compete for the LONGEST
+    prefix, not the caller's order."""
+    repo = "/work/demo"
+    wt = repo + "/.rebase-agent/causal-wt/s1/capybase-causal-k9"
+    roots = (repo, wt)
+    assert normalize_path(wt + "/src/x.cpp", roots) == "src/x.cpp"
+    # the candidate's own absolute path strips as before
+    assert normalize_path(repo + "/src/x.cpp", roots) == "src/x.cpp"
+    # and the two materializations of one defect fingerprint equal
+    a = DiagnosticFingerprint.of(
+        gcc("boom", path=wt + "/src/x.cpp"), roots)
+    b = DiagnosticFingerprint.of(
+        gcc("boom", path=repo + "/src/x.cpp"), roots)
+    assert a == b
+
+
 def test_message_normalization_strips_position_and_tmp():
     assert normalize_message("src/a.cpp:417:9: error: boom") == "error: boom"
     assert normalize_message("/tmp/x1.cpp:2:5: error: boom") == "error: boom"
