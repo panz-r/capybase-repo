@@ -23533,6 +23533,25 @@ attach_brief_advisory(prompt, _brief, _window)
             path=getattr(unit, "path", None),
             unit_id=getattr(unit, "unit_id", None))
 
+    def _cascade_switch_open(self, config, name: str) -> bool:
+        """The registry row's enabling switch, read from _CASCADE —
+        the one place a mechanism's switch lives. True when the
+        mechanism has no switch, or its section.attr holds a truthy
+        value (the row's default when absent). The Phase-1 ladder
+        gates through this so a flipped default in the table moves
+        every reader together (2026-12-01: the ladder used to
+        re-state the row's (section, attr, default) by hand at each
+        seat, and a flipped table default would have left the ladder
+        on the old value)."""
+        for row_name, _attempt, switch, _method in _CASCADE:
+            if row_name != name:
+                continue
+            if switch is None:
+                return True
+            section, attr, default = switch
+            return bool(getattr(getattr(config, section), attr, default))
+        return True
+
     def _v0_cascade_fn(self, choice: str):
         """v0's choice -> its cascade mechanism fn, NONE for a
         choice that is not an invocable cascade mechanism AT
@@ -24050,8 +24069,9 @@ attach_brief_advisory(prompt, _brief, _window)
         # Docs-union (S27-08): changelog-shaped conflicts resolve to the
         # ordered union of both sides' entries (append-only logs). Runs
         # after empty-side; failure falls through, as everywhere here.
-        if self._phase_gate("docs_union", failures) and getattr(
-                self.config.future, "enable_docs_union", True):
+        if self._phase_gate(
+                "docs_union", failures) and self._cascade_switch_open(
+                self.config, "docs_union"):
             early = self._cascade_mechanism(
                 "docs_union", self._try_docs_union, unit)
             if early is not None:
@@ -24062,8 +24082,9 @@ attach_brief_advisory(prompt, _brief, _window)
         # the replayed side's additions — the target's dedups are respected,
         # not unioned back (the corpus-measured human policy). Failure
         # falls through, as everywhere here.
-        if self._phase_gate("list_union", failures) and getattr(
-                self.config.future, "enable_list_union", True):
+        if self._phase_gate(
+                "list_union", failures) and self._cascade_switch_open(
+                self.config, "list_union"):
             early = self._cascade_mechanism(
                 "list_union", self._try_list_union, unit)
             if early is not None:
@@ -24147,7 +24168,9 @@ attach_brief_advisory(prompt, _brief, _window)
         # merge resolutions contain only lines from the input sides. When a
         # source composition compiles, it's a valid merge — no generation
         # artifacts (dropped braces, missing semicolons). Zero LLM calls.
-        if self._phase_gate("source_portfolio", failures) and getattr(self.config.future, "enable_source_portfolio", True):
+        if self._phase_gate(
+                "source_portfolio", failures) and self._cascade_switch_open(
+                self.config, "source_portfolio"):
             early = self._cascade_mechanism(
                 "source_candidate_portfolio", self._try_source_candidate_portfolio, unit)
             if early is not None:
