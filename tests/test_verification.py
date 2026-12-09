@@ -339,6 +339,31 @@ def test_syntax_check_python():
     assert fres.passed, fres.hard_failures
 
 
+def test_a_timed_out_py_compile_is_unknown_never_a_pass(monkeypatch):
+    # The oracle that never finished must not look like one that passed.
+    # On expiry _py_compile_run answers None and both Python views
+    # mapped that to "no error": the file gate stamped syntax_checked
+    # True with no failure for a check that did not run, and a repair
+    # seat accepting on the boolean would take an edit on an oracle
+    # that never ran. The rust face answers UNKNOWN for the same shape
+    # (UNKNOWN is not pass); the Python face gives that answer now too.
+    import capybase.verification as _V
+
+    def _never_finishes(source):
+        return None
+
+    monkeypatch.setattr(_V, "_py_compile_run", _never_finishes)
+    worktree = (
+        "def f():\n<<<<<<< H\n    return 1\n=======\n    return 2"
+        "\n>>>>>>> b\n"
+    )
+    fres = _engine().verify_file(
+        "app.py", "python", worktree, [((1, 5), "    return 3")])
+    assert fres.features.get("syntax_outcome") == "unknown"
+    assert not any(f.validator == "syntax" for f in fres.hard_failures)
+    assert fres.features.get("syntax_passed") is not True
+
+
 def test_verify_file_clean_multi_unit():
     """A two-hunk Python file, both resolved: whole file compiles, no markers."""
     # Two functions each with a one-line conflict, separated by a blank line.

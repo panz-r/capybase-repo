@@ -4612,14 +4612,20 @@ def splice_level_delimiter_repair(
                 sp_lines.insert(bridge_at, delim)
                 candidate = "\n".join(sp_lines) + (
                     "\n" if spliced.endswith("\n") else "")
-                if candidate != spliced and _compile_python(candidate)[0]:
+                # an oracle that timed out is not a clean compile — the
+                # undecidable message declines the adoption
+                _ok, _msg = _compile_python(candidate)
+                if (candidate != spliced and _ok
+                        and _msg != _PY_COMPILE_UNDECIDABLE):
                     repaired = candidate
         if repaired is None and detected is not None:
             sp_lines = spliced.split("\n")
             if 1 <= detected <= len(sp_lines):
                 sp_lines.insert(detected, '"""')
                 candidate = "\n".join(sp_lines)
-                if candidate != spliced and _compile_python(candidate)[0]:
+                _ok, _msg = _compile_python(candidate)
+                if (candidate != spliced and _ok
+                        and _msg != _PY_COMPILE_UNDECIDABLE):
                     repaired = candidate
         if repaired is None and _py_string_imbalance(spliced) is not None:
             repaired = _try_close_unterminated_string(
@@ -6942,10 +6948,16 @@ def _py_compile_run(source: str) -> subprocess.CompletedProcess | None:
         Path(tmp_path).unlink(missing_ok=True)
 
 
+#: The timed-out oracle's message — the one signal that the run never
+#: finished (a caller that accepts on the boolean alone would read it
+#: as "no error"; the rust face sniffs its own message the same way).
+_PY_COMPILE_UNDECIDABLE = "py_compile timed out (undecidable)"
+
+
 def _compile_python(source: str) -> tuple[bool, str]:
     proc = _py_compile_run(source)
     if proc is None:
-        return True, "py_compile timed out (undecidable)"
+        return True, _PY_COMPILE_UNDECIDABLE
     if proc.returncode == 0:
         return True, "py_compile ok"
     # S28-329(a): carry the diagnostic's line number into the message —
@@ -6969,9 +6981,12 @@ def _py_compile_errors(source: str) -> list[str]:
     Empty when the source compiles. Used by the no-worse-than-before delta for
     Python: the merge is rejected only when it introduces a syntax error the
     blanked baseline didn't have, not for a pre-existing one in the conflict.
+    None when the run never finished (undecidable — never "no error").
     """
     proc = _py_compile_run(source)
-    if proc is None or proc.returncode == 0:
+    if proc is None:
+        return None
+    if proc.returncode == 0:
         return []
     # py_compile emits '  File "<path>", line N' + 'SyntaxError: ...'. Keep the
     # diagnostic-bearing lines (Error/Warning) for the delta key — the File/
@@ -10662,37 +10677,49 @@ class VerificationEngine:
         _cc_syntax_unknown = False
         _rs_syntax_unknown = False   # RR39-22: the rust face
         if language == "python":
-            syntax_checked = True
-            # No-worse-than-before delta (#7): compare the candidate's py_compile
-            # errors against the blanked-baseline's, so a merge is rejected only
-            # for a syntax error IT introduces — not a pre-existing one outside
-            # the conflict region. The delta is ONLY trusted when the baseline
-            # compiles cleanly: if the blanked conflict itself has errors (e.g.
-            # two top-level ``return`` statements from juxtaposed sides — the
-            # cross-unit case), we can't tell pre-existing from merge-introduced,
-            # so we fall back to the strict floor (any candidate error fails).
             after_errs = _py_compile_errors(whole)
             baseline_errs = (
                 _py_compile_errors(_blank_markers(original, "python"))
                 if contains_markers(original) else []
             )
-            if baseline_errs:
-                # Baseline itself is broken → can't delta safely → strict floor.
-                new_errs = after_errs
+            if after_errs is None or baseline_errs is None:
+                # UNKNOWN is not pass (the rust face's answer to the same
+                # shape): the oracle never finished, and mapping that to
+                # "no error" stamped a pass nothing produced — a repair
+                # seat accepting on the boolean would take an edit on an
+                # oracle that never ran. Abstain from the delta.
+                syntax_checked = False
+                features.pop("syntax_passed", None)
+                features["syntax_outcome"] = "unknown"
             else:
-                new_errs = compute_diagnostic_delta(baseline_errs, after_errs)
-            syntax_ok = not new_errs
-            features["syntax_new_error_count"] = len(new_errs)
-            if new_errs and self.config.require_syntax_if_supported:
-                hard.append(
-                    VerificationFailure(
-                        validator="syntax",
-                        severity="error",
-                        message=f"py_compile: {len(new_errs)} new error(s): "
-                        + "; ".join(new_errs[:3]),
-                        detail={"new_errors": new_errs[:5]},
+                syntax_checked = True
+                # No-worse-than-before delta (#7): compare the candidate's
+                # py_compile errors against the blanked-baseline's, so a merge
+                # is rejected only for a syntax error IT introduces — not a
+                # pre-existing one outside the conflict region. The delta is
+                # ONLY trusted when the baseline compiles cleanly: if the
+                # blanked conflict itself has errors (e.g. two top-level
+                # ``return`` statements from juxtaposed sides — the
+                # cross-unit case), we can't tell pre-existing from
+                # merge-introduced, so we fall back to the strict floor (any
+                # candidate error fails).
+                if baseline_errs:
+                    # Baseline itself is broken → can't delta safely → strict floor.
+                    new_errs = after_errs
+                else:
+                    new_errs = compute_diagnostic_delta(baseline_errs, after_errs)
+                syntax_ok = not new_errs
+                features["syntax_new_error_count"] = len(new_errs)
+                if new_errs and self.config.require_syntax_if_supported:
+                    hard.append(
+                        VerificationFailure(
+                            validator="syntax",
+                            severity="error",
+                            message=f"py_compile: {len(new_errs)} new error(s): "
+                            + "; ".join(new_errs[:3]),
+                            detail={"new_errors": new_errs[:5]},
+                        )
                     )
-                )
         elif language == "rust":
             # Rust verification is crate-aware, not file-isolated. Standalone
             # ``rustc`` on a single file can't resolve ``crate::`` / ``super::``
