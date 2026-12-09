@@ -459,3 +459,30 @@ def test_rr25_35_near_symmetric_declines_and_scoped_verdicts():
     cc2.set_compiling_sides({"current": True, "base": True})
     got4 = cc2.engage(same_ctx)
     assert got4 is not None and got4.metadata["side"] == "current"
+
+
+# ---------------------------------------------------------------------------
+# the orchestrator's Phase-A bracket: two switches in, both back out
+# ---------------------------------------------------------------------------
+
+def test_phase_a_bracket_restores_both_switches():
+    """The Phase-A bracket flips TWO switches — tier-1 enabled for its one
+    execute, tier-2 latched off — and its finally must restore both. If
+    Phase A raises, a tier-1 left enabled preempts every later
+    re-execution (pipe.execute returns on first engagement): the tier-2
+    ballot and the churn fallback would never be consulted. The bracket
+    sits inline in the step loop, so the pin reads the bracket itself
+    (the wall-clock source-pin pattern)."""
+    import re as _re
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "src" / "capybase"
+           / "orchestrator.py").read_text(encoding="utf-8")
+    seat = src.index("self._f1_tier1_mech.enabled = True")
+    region = src[seat:seat + 4000]
+    exec_call = region.index("_pipe.execute(")
+    fin = region.index("finally:", exec_call)
+    tail = region[fin:fin + 700]
+    assert "self._f1_tier1_mech.enabled = False" in tail
+    assert "self._f1_tier2_mech.enabled = True" in tail
+    assert _re.search(r"enabled = True[\s\S]*?_f1_tier2_mech\.enabled"
+                      r" = False[\s\S]*?_pipe\.execute", region)

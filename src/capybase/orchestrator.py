@@ -14577,6 +14577,14 @@ attach_brief_advisory(prompt, _brief, _budget)
                                             Stage.POST_REPAIR_EXHAUSTION,
                                             _pipe_ctx)
                                     finally:
+                                        # BOTH switches come back: a tier-1
+                                        # left enabled past a raising Phase A
+                                        # would engage first on every later
+                                        # re-execution (execute returns on
+                                        # first engagement) and preempt the
+                                        # tier-2 ballot and the churn
+                                        # fallback.
+                                        self._f1_tier1_mech.enabled = False
                                         self._f1_tier2_mech.enabled = True
                                     _f1_text = ""
                                     if (_f1_result is not None
