@@ -888,8 +888,9 @@ def _walk_string_comment_states(
       single-line strings never span).
 
     The walk carries the FULL canonical state machine: nested Rust block
-    comments, f-string interpolation braces, raw-string hash counts, C++
-    raw delimiters, lifetimes vs char literals.
+    comments, raw-string hash counts, C++ raw delimiters, lifetimes vs
+    char literals. (F-string interpolation braces are the blanking scan's
+    own state — ``_blank_strings_and_comments_scan`` — not this walk's.)
     """
     if lang:  # RR36-09: the nested-block gate below compares canonical
         from capybase.langs import canonical_language
@@ -1047,22 +1048,6 @@ def _walk_string_comment_states(
                     st.in_str = None
                     i += 3
                     continue
-                i += 1
-                continue
-            i += 1
-            continue
-
-        # Inside f-string interpolation — skip (code inside {}).
-        if st.in_fstring_interp is not None and st.fstring_depth > 0:
-            if ch == "{":
-                st.fstring_depth += 1
-                i += 1
-                continue
-            if ch == "}":
-                st.fstring_depth -= 1
-                if st.fstring_depth == 0:
-                    st.in_str = st.in_fstring_interp
-                    st.in_fstring_interp = None
                 i += 1
                 continue
             i += 1
