@@ -266,7 +266,6 @@ def _try_whole_file_portfolio(
     journal=None,
     step_index: int = 0,
     path: str = "",
-    force: bool = False,
     true_sides: tuple[dict[str, str], str] | None = None,
     retain_choice_points: bool = False,
     replay_item: str = "",
@@ -359,7 +358,7 @@ def _try_whole_file_portfolio(
              "sides_source": _sides_source},
             step_index=step_index, path=path,
         )
-    if _ic_per >= 0.80 and not force:
+    if _ic_per >= 0.80:
         return None  # per-unit result already good — skip
 
     _lang = getattr(units[0], "language", None) if units else None
@@ -407,7 +406,7 @@ def _try_whole_file_portfolio(
     # mis-scores rewrites, the asymmetric band's own caveat above),
     # leaving the rewrite's out-of-region uses of its new struct
     # undeclared. Coverage cannot see that; the era vote did.
-    if _era_vote_conflicts(era_vote, _side) and not force:
+    if _era_vote_conflicts(era_vote, _side):
         from capybase.era_votes import _era_vote_decisive
         from capybase.merge_intent import midband_subsumption_gates
 
@@ -648,6 +647,11 @@ def _repair_lost_both_sides_lines(cur: bytes, rep: bytes,
     Fail-open per line: ambiguous or context-less losses stay lost and
     ride the residual loss event. Returns (buffer, records) with one
     record per insert ({"line", "prev", "next", "via"}).
+
+    ``max_lines`` is the budget both repair passes share (the per-line
+    pass and the consecutive-run pass below count records against the
+    same cap); it is the law of this repair, not a caller control — no
+    call site passes it.
     """
     if len(buf) > 50 * 1024 * 1024 or len(cur) > 50 * 1024 * 1024 \
             or len(rep) > 50 * 1024 * 1024:
