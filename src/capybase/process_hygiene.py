@@ -27,6 +27,7 @@ budget. Best-effort — never raises, never blocks the caller.
 from __future__ import annotations
 
 import os
+import selectors
 import signal
 import subprocess
 import time
@@ -231,8 +232,173 @@ def kill_stale_build_processes() -> int:
     return killed
 
 
+#: R34-F1: per-stream capture ceiling for the capped reader (bytes).
+_CAPTURE_CAP_BYTES = 64 * 1024 * 1024
+
+
+def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
+                       input=None):
+    """R34-F1/F1b (R35-shared): byte-level, capture-capped, deadline-
+    correct read of BOTH pipes — the ONE reader (moved beside the
+    bounded runner it serves; verification.capped_communicate and the
+    test-runner seats delegate here).
+
+    R34-F1: BOUNDED CAPTURE. communicate() buffers a child's
+    output without limit; a runaway child that streams a firehose
+    (php-0102's configure re-exec loop spewed GBs at ~1.4GB/s —
+    the harness OOM'd at 22-26GB twice, taking the desktop
+    session's processes with it) kills the HOST before any
+    timeout can engage. Cap each stream at _CAPTURE_CAP_BYTES
+    (far above any legitimate build's diagnostics; downstream
+    consumers bound their tails at 300 chars and parse the HEAD),
+    then keep reading and DISCARDING so the child never blocks
+    and the existing timeout/killpg contract alone decides when
+    a runaway dies. The marker names the truncation for the
+    census. R34-F1b: the read is BYTE-LEVEL os.read — a
+    TEXT-mode read(N) blocks until N characters arrive, so a
+    slow-TRICKLE child (php's configure re-exec loop emits slowly)
+    parked the reader inside read() past every deadline and the
+    walls never fired (the php-0102 certificates' 2287s walls);
+    os.read after select-readable returns PARTIAL data
+    immediately and the deadline is re-checked every chunk.
+
+    ``text`` names the caller's Popen mode: str returns decode
+    replace (never a raw-byte strict-decode crash), bytes returns
+    pass through undecoded. ``input`` rides the read the way the
+    stdlib's own communicate feeds stdin — writable-selected,
+    chunked os.write — so a large stdin can never deadlock a
+    child that fills its pipes without reading."""
+    try:
+        proc.stdout.fileno()
+        proc.stderr.fileno()
+    except (AttributeError, ValueError, OSError):
+        # non-pipe procs (the runner tests' fakes, or a DEVNULL
+        # slot): the legacy bounded-timeout communicate path — the
+        # capture caps apply only to real pipes.
+        _remaining = (None if deadline is None
+                      else deadline - time.monotonic())
+        if _remaining is not None and _remaining <= 0:
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        if input is not None:
+            out, err = proc.communicate(
+                timeout=_remaining if _remaining is not None else None,
+                input=input)
+        else:
+            out, err = proc.communicate(
+                timeout=_remaining if _remaining is not None else None)
+        _empty = "" if text else b""
+        return out or _empty, err or _empty
+    bufs = {proc.stdout: [], proc.stderr: []}
+    trunc = {proc.stdout: 0, proc.stderr: 0}
+    feed = input
+    if isinstance(feed, str):
+        feed = feed.encode("utf-8")
+    feed_pos = 0
+
+    def _close_stdin():
+        # the feed is done (or the wall fires mid-feed): close the
+        # writer so the kill leaves no parent-held fd behind — through
+        # the wrapper (flush-then-close), never a raw os.close, or the
+        # buffered writer's GC flush trips on the dead fd
+        nonlocal feed_pos
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            proc.stdin = None
+        feed_pos = len(feed or b"")
+
+    def _render(stream):
+        out_b = b"".join(bufs.get(stream) or [])
+        t = trunc.get(stream, 0)
+        if text:
+            out_s = out_b.decode("utf-8", errors="replace")
+            if t:
+                out_s += (f"\n[... capture truncated, "
+                          f"{t} bytes discarded ...]\n")
+            return out_s
+        if t:
+            out_b += (f"\n[... capture truncated, "
+                      f"{t} bytes discarded ...]\n").encode()
+        return out_b
+
+    drained_total = [0]
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ)
+    sel.register(proc.stderr, selectors.EVENT_READ)
+    stdin_key = None
+    if feed is not None:
+        try:
+            proc.stdin.fileno()
+            stdin_key = sel.register(proc.stdin, selectors.EVENT_WRITE)
+        except (AttributeError, ValueError, OSError):
+            stdin_key = None
+    open_streams = 2
+    while open_streams:
+        remaining = (None if deadline is None
+                     else deadline - time.monotonic())
+        if remaining is not None and remaining <= 0:
+            if stdin_key is not None:
+                _close_stdin()
+            # RR28-21: subprocess.run's contract attaches the output
+            # captured SO FAR — the accumulated head (up to the cap,
+            # with the same truncation-marker rendering the return
+            # path uses), never a bare raise that drops the buffers
+            # on the floor (every wall-killed prepare lost the
+            # configure output that explains the wall).
+            raise subprocess.TimeoutExpired(
+                cmd, timeout, output=_render(proc.stdout),
+                stderr=_render(proc.stderr))
+        for key, _mask in sel.select(
+                timeout=max(0.05, remaining)
+                if remaining is not None else None):
+            stream = key.fileobj
+            if stream is proc.stdin:
+                # the stdin feed: chunked writes, only while the
+                # pipe takes them (select-writable), then EOF
+                chunk = feed[feed_pos:feed_pos + 32768]
+                if chunk:
+                    feed_pos += os.write(stream.fileno(), chunk)
+                if feed_pos >= len(feed):
+                    sel.unregister(stream)
+                    _close_stdin()
+                    stdin_key = None
+                continue
+            # R35b: 1MB reads (16x fewer transient objects) — the 64KB
+            # churn over minutes of GB/s firehose grew glibc arenas the
+            # allocator never returns (the post-R35 certificate still
+            # hit the 16G cap WITH bounded capture); and every 256MB
+            # drained, malloc_trim(0) hands freed arenas back to the OS.
+            chunk = os.read(stream.fileno(), 1 << 20)
+            if not chunk:
+                sel.unregister(stream)
+                open_streams -= 1
+                continue
+            drained_total[0] += len(chunk)
+            if drained_total[0] >= (256 << 20):
+                drained_total[0] = 0
+                try:
+                    import ctypes
+                    ctypes.CDLL("libc.so.6").malloc_trim(0)
+                except Exception:  # noqa: BLE001 — advisory
+                    pass
+            kept = sum(len(b) for b in bufs[stream])
+            if kept < _CAPTURE_CAP_BYTES:
+                bufs[stream].append(
+                    chunk[:_CAPTURE_CAP_BYTES - kept])
+                trunc[stream] += max(
+                    0, len(chunk) - (_CAPTURE_CAP_BYTES - kept))
+            else:
+                trunc[stream] += len(chunk)
+    if stdin_key is not None:
+        _close_stdin()
+    return _render(proc.stdout), _render(proc.stderr)
+
+
 def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
-                 env=None, text=True, input=None):
+                 env=None, text=True, input=None,
+                 stdout=subprocess.PIPE):
     """RR57-78: the runner-wide bounded subprocess — start_new_session
     + killpg on expiry. subprocess.run CANNOT recover from a timeout
     whose grandchildren hold the captured pipes (its internal
@@ -243,25 +409,53 @@ def _run_bounded(argv, *, timeout, cwd, stdin=subprocess.DEVNULL,
     pipes are read. Returns the CompletedProcess and a flag that is True
     when the run was killed at its ceiling; a caller reads the flag and
     refuses on it, since the killed run's output is no verdict. The
-    caller's FileNotFoundError/UnicodeError handling is unchanged."""
-    import signal
+    caller's FileNotFoundError/UnicodeError handling is unchanged.
+
+    The capture rides capped_communicate (this module — the reader
+    _run_shell_tree reads): each stream is held at _CAPTURE_CAP_BYTES
+    and the overflow DISCARDED, so a firehose child cannot grow the
+    parent past the cap while the wall runs. ``stdout`` passes
+    through (the git backend's stdout_devnull wall arm keeps its
+    DEVNULL; the reader's legacy path covers it)."""
     proc = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        argv, stdout=stdout, stderr=subprocess.PIPE,
         text=text, start_new_session=True, cwd=cwd,
         stdin=subprocess.PIPE if input is not None else stdin,
         env=env)
+    deadline = None if timeout is None else time.monotonic() + timeout
     try:
-        out, err = proc.communicate(timeout=timeout, input=input)
-    except subprocess.TimeoutExpired:
+        out, err = capped_communicate(
+            proc, argv, timeout, deadline, text=text, input=input)
+        try:
+            proc.wait(timeout=(None if deadline is None
+                               else deadline - time.monotonic()))
+        except subprocess.TimeoutExpired as _wait_exc:
+            # the pipes closed but the process lingers (a child that
+            # sheds its output and keeps running): the wall still
+            # fires, with the captured head riding the raise
+            _wait_exc.stdout = out
+            _wait_exc.stderr = err
+            raise
+    except subprocess.TimeoutExpired as exc:
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except Exception:  # noqa: BLE001 — the group may be gone
             proc.kill()
+        # RR28-21: the pre-kill HEAD (attached at the raise) and the
+        # post-kill drain are the same pipes in temporal order —
+        # append, never replace; and a drain that itself times out
+        # keeps the head (the old code nulled both).
+        _head_out, _head_err = exc.stdout, exc.stderr
+        _empty = "" if text else b""
         try:
-            out, err = proc.communicate(timeout=10)
+            _d_out, _d_err = capped_communicate(
+                proc, argv, timeout, time.monotonic() + 10, text=text)
+            out = (_head_out or _empty) + (_d_out or _empty)
+            err = (_head_err or _empty) + (_d_err or _empty)
         except subprocess.TimeoutExpired:
-            out = "" if text else b""
-            err = "" if text else b""
+            out = _head_out if _head_out is not None else _empty
+            err = _head_err if _head_err is not None else _empty
+        proc.wait()
         return subprocess.CompletedProcess(
             argv, proc.returncode, stdout=out, stderr=err), True
     return subprocess.CompletedProcess(

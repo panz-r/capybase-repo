@@ -8177,113 +8177,21 @@ def _ccache_env(shim_dir: Path | None = None) -> dict[str, str]:
 
 def capped_communicate(proc, cmd, timeout, deadline):
     """R34-F1/F1b (R35-shared): byte-level, capture-capped, deadline-
-    correct read of BOTH pipes (see the law text inside)."""
-    import os as _rst_os
-    import selectors
-    import time as _rst_time
-    # R34-F1: BOUNDED CAPTURE. communicate() buffers a child's
-    # output without limit; a runaway child that streams a firehose
-    # (php-0102's configure re-exec loop spewed GBs at ~1.4GB/s —
-    # the harness OOM'd at 22-26GB twice, taking the desktop
-    # session's processes with it) kills the HOST before any
-    # timeout can engage. Cap each stream at _CAPTURE_CAP_BYTES
-    # (far above any legitimate build's diagnostics; downstream
-    # consumers bound their tails at 300 chars and parse the HEAD),
-    # then keep reading and DISCARDING so the child never blocks
-    # and the existing timeout/killpg contract alone decides when
-    # a runaway dies. The marker names the truncation for the
-    # census. R34-F1b: the read is BYTE-LEVEL os.read — a
-    # TEXT-mode read(N) blocks until N characters arrive, so a
-    # slow-TRICKLE child (php's configure re-exec loop emits slowly)
-    # parked the reader inside read() past every deadline and the
-    # walls never fired (the php-0102 certificates' 2287s walls);
-    # os.read after select-readable returns PARTIAL data
-    # immediately and the deadline is re-checked every chunk.
-    try:
-        proc.stdout.fileno()
-        proc.stderr.fileno()
-    except (AttributeError, ValueError, OSError):
-        # non-pipe procs (the runner tests' fakes): the legacy
-        # bounded-timeout communicate path — the capture caps apply
-        # only to real pipes.
-        _remaining = (None if deadline is None
-                      else deadline - _rst_time.monotonic())
-        if _remaining is not None and _remaining <= 0:
-            raise subprocess.TimeoutExpired(cmd, timeout)
-        out, err = proc.communicate(
-            timeout=_remaining if _remaining is not None else None)
-        return out or "", err or ""
-    bufs = {proc.stdout: [], proc.stderr: []}
-    trunc = {proc.stdout: 0, proc.stderr: 0}
+    correct read of BOTH pipes (the law text lives at the reader).
 
-    def _render(stream) -> str:
-        out_s = b"".join(bufs[stream]).decode("utf-8", errors="replace")
-        if trunc[stream]:
-            out_s += (f"\n[... capture truncated, "
-                      f"{trunc[stream]} bytes discarded ...]\n")
-        return out_s
-
-    drained_total = [0]
-    sel = selectors.DefaultSelector()
-    sel.register(proc.stdout, selectors.EVENT_READ)
-    sel.register(proc.stderr, selectors.EVENT_READ)
-    open_streams = 2
-    while open_streams:
-        remaining = (None if deadline is None
-                     else deadline - _rst_time.monotonic())
-        if remaining is not None and remaining <= 0:
-            # RR28-21: subprocess.run's contract attaches the output
-            # captured SO FAR — the accumulated head (up to the cap,
-            # with the same truncation-marker rendering the return
-            # path uses), never a bare raise that drops the buffers
-            # on the floor (every wall-killed prepare lost the
-            # configure output that explains the wall).
-            raise subprocess.TimeoutExpired(
-                cmd, timeout, output=_render(proc.stdout),
-                stderr=_render(proc.stderr))
-        for key, _mask in sel.select(
-                timeout=max(0.05, remaining)
-                if remaining is not None else None):
-            stream = key.fileobj
-            # R35b: 1MB reads (16x fewer transient objects) — the 64KB
-            # churn over minutes of GB/s firehose grew glibc arenas the
-            # allocator never returns (the post-R35 certificate still
-            # hit the 16G cap WITH bounded capture); and every 256MB
-            # drained, malloc_trim(0) hands freed arenas back to the OS.
-            chunk = _rst_os.read(stream.fileno(), 1 << 20)
-            if not chunk:
-                sel.unregister(stream)
-                open_streams -= 1
-                continue
-            drained_total[0] += len(chunk)
-            if drained_total[0] >= (256 << 20):
-                drained_total[0] = 0
-                try:
-                    import ctypes
-                    ctypes.CDLL("libc.so.6").malloc_trim(0)
-                except Exception:  # noqa: BLE001 — advisory
-                    pass
-            kept = sum(len(b) for b in bufs[stream])
-            if kept < _CAPTURE_CAP_BYTES:
-                bufs[stream].append(
-                    chunk[:_CAPTURE_CAP_BYTES - kept])
-                trunc[stream] += max(
-                    0, len(chunk) - (_CAPTURE_CAP_BYTES - kept))
-            else:
-                trunc[stream] += len(chunk)
-    out = b"".join(bufs[proc.stdout]).decode(
-        "utf-8", errors="replace")
-    err = b"".join(bufs[proc.stderr]).decode(
-        "utf-8", errors="replace")
-    if trunc[proc.stdout]:
-        out += f"\n[... capture truncated, {trunc[proc.stdout]} bytes discarded ...]\n"
-    if trunc[proc.stderr]:
-        err += f"\n[... capture truncated, {trunc[proc.stderr]} bytes discarded ...]\n"
-    return out, err
+    ONE reader: the implementation moved beside the bounded runner it
+    serves (process_hygiene.capped_communicate — the 12-07 refactor
+    put the runner there); this module name stays for its importers
+    (the test runner's seats) and for _run_shell_tree, which reads
+    through it unchanged."""
+    from capybase.process_hygiene import capped_communicate as _capped
+    return _capped(proc, cmd, timeout, deadline)
 
 
-#: R34-F1: per-stream capture ceiling for _run_shell_tree (bytes).
-_CAPTURE_CAP_BYTES = 64 * 1024 * 1024
+#: R34-F1: per-stream capture ceiling for _run_shell_tree (bytes) —
+#: ONE definition, beside the capped reader (process_hygiene); the
+#: module name stays for the cap tests' imports.
+from capybase.process_hygiene import _CAPTURE_CAP_BYTES  # noqa: E402
 
 
 def _run_shell_tree(

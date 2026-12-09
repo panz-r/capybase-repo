@@ -293,6 +293,40 @@ def test_r35_the_session_gate_runner_is_capture_bounded(tmp_path):
     assert run.returncode == 0
 
 
+def test_bounded_runner_capture_is_bounded_under_a_firehose_child(tmp_path):
+    """The bounded runner's capture was plain communicate(): a child
+    streaming a firehose grew the parent without limit until the wall
+    or the OOM killer ended it — the same disease the capped reader
+    was built to close for _run_shell_tree (the double-OOM class).
+    The runner reads through that reader: each stream held at
+    _CAPTURE_CAP_BYTES, the overflow DISCARDED so the child never
+    blocks, the truncation stamped, the head kept — and the call
+    returns. The length and the truncation stamp are the proof; the
+    spew is bounded just past the cap so even the pre-fix run stays
+    safe to execute under a memory-capped scope."""
+    import sys as _sys
+    from capybase.process_hygiene import _run_bounded
+    from capybase.verification import _CAPTURE_CAP_BYTES
+    spew = tmp_path / "spew.py"
+    spew.write_text(
+        "import sys\n"
+        "for _ in range(1_100):\n"
+        "    sys.stdout.write('x' * 65_536)\n"
+        "    sys.stderr.write('y' * 65_536)\n")  # ~72MB per stream —
+    # past the 64MiB cap (the discard engages) but far under what the
+    # UNBOUNDED reader of a pre-fix run could safely buffer inside a
+    # memory-capped test scope; the sibling _run_shell_tree test
+    # spews ~500MB/stream against the capped reader
+    proc, expired = _run_bounded(
+        [_sys.executable, str(spew)], timeout=60, cwd=str(tmp_path))
+    assert expired is False
+    assert proc.returncode == 0
+    assert len(proc.stdout) <= _CAPTURE_CAP_BYTES + 200
+    assert "capture truncated" in proc.stdout
+    assert "capture truncated" in proc.stderr
+    assert proc.stdout.startswith("x" * 64)      # the HEAD survives
+
+
 def test_r35_the_runner_wall_fires_on_a_trickle(tmp_path):
     """The same runner's wall: a slow-trickle child under a 2s runner
     timeout must read the timeout path promptly (R34-F1b's class in
