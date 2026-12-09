@@ -163,3 +163,33 @@ def test_r35f1_already_taken_side_is_a_no_op(tmp_path, monkeypatch):
     evs = _events(orch, "add_add_consult_declined")
     assert len(evs) == 1 and evs[0]["action"] == "already_current"
     assert (Path(orch.git.repo) / "new.py").read_text() == CUR_FILE
+
+
+def test_add_add_consult_exempts_any_model_made_candidate(tmp_path):
+    """(fails pre-fix): the consult still ran the bare model test its
+    two sibling seats dropped — model_name == the configured id, or a
+    provenance in ("model_context_merge", "model_arity_repair"). A
+    candidate from any OTHER LLM mechanism — here a micro_patch_repair
+    patch holding the units, provenance stamped, model_name its own —
+    passed the exclusion, the consult asked, and a confident
+    take_current_file / take_replayed_file would wipe the model's
+    build-passed weave with one side's wholesale construction. The
+    module-level _model_made law (the configured id OR any LLM
+    provenance, base-decomposed) is the exemption, as at the
+    composition-fallback and intent-contradiction seats."""
+    from capybase.composition_guard import add_add_consult
+    from capybase.orchestrator import CandidateResolution
+
+    unit, _ = _add_add_world()
+    cand = CandidateResolution(
+        candidate_id="c1", unit_id=unit.unit_id, model_name="patcher",
+        provenance="micro_patch_repair", prompt_version="v",
+        resolved_text=STRUCTURAL)
+    orch = _orch(tmp_path, "addadd-model-law")
+    _stash(orch)
+
+    out = add_add_consult(orch, "new.py", [(unit, cand)], STRUCTURAL)
+    assert out is None
+    # the fire gate stands before the door: the consult is not consumed
+    assert not getattr(orch, "_add_add_consult_tried", None) or \
+        not orch._add_add_consult_tried.register("new.py")

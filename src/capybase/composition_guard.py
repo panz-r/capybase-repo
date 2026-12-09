@@ -623,19 +623,20 @@ def add_add_consult(orch, path, accepted, buffer):
     facts = add_add_due(sides)
     if facts is None:
         return None
-    # RR30-30: the R32-F2 template's model-seat exclusion, cloned —
-    # a model candidate (model_name == the configured model id) or a
-    # model_context_merge landing means the model seat was already
+    # RR30-30: the R32-F2 template's model-seat exclusion, cloned — a
+    # model-produced candidate means the model seat was already
     # consulted, and the consult's evidence-poorer wholesale take must
     # not override the model's build-passed weave (confidence-is-
     # never-authority: the first, evidence-richer seat stands). The
-    # template states the law at its own fire gate; this consult
-    # cloned every other leg but this one.
+    # module-level _model_made law is the test (the configured id OR
+    # any LLM provenance, base-decomposed): this seat's first spelling
+    # — the bare id test plus two hand-listed provenances — let every
+    # other LLM mechanism through (a micro_patch_repair patch, an
+    # llm_whole_file_region merge, a decorated stamp could all be
+    # replaced by the take), exactly the class RR58-43 closed at the
+    # two sibling seats.
     _model_id = str(getattr(orch.config.model, "model", "") or "")
-    if any(str(getattr(c, "model_name", "") or "") == _model_id
-           or str(getattr(c, "provenance", "") or "")
-           in ("model_context_merge", "model_arity_repair")
-           for _u, c in (accepted or [])):
+    if any(_model_made(c, _model_id) for _u, c in (accepted or [])):
         return None
     tried = getattr(orch, "_add_add_consult_tried", None)
     if tried is None:
