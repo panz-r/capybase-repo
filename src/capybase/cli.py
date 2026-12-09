@@ -168,8 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
              "model-assisted resolutions without full independent "
              "evidence — and promotion refuses without this)",
     )
+    # A global flag: SUPPRESS keeps the subparser's default from overwriting
+    # the value parsed before the subcommand (argparse copies the subparser's
+    # namespace over the parent's, defaults included).
     promo_p.add_argument(
-        "--repo", default=".",
+        "--repo", default=argparse.SUPPRESS,
         help="repository to promote in (default: current directory)",
     )
     pub_p = sub.add_parser(
@@ -192,7 +195,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pub_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                        help="rehearse the lease push without transferring")
-    pub_p.add_argument("--repo", default=".", help="repository (default: .)")
+    pub_p.add_argument("--repo", default=argparse.SUPPRESS,
+                       help="repository (default: .)")
     cl_p = sub.add_parser(
         "clean",
         help="remove ALL unpromoted capybase state, leaving no trace: "
@@ -210,7 +214,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="assert an in-progress git operation is disposable residue "
              "(un-attributable crash state, or sentinels inherited by a "
              "copied directory) and abort it before cleaning")
-    cl_p.add_argument("--repo", default=".", help="repository (default: .)")
+    cl_p.add_argument("--repo", default=argparse.SUPPRESS,
+                      help="repository (default: .)")
     rb_p = sub.add_parser(
         "rebase",
         help="own the entire rebase: start it, resolve conflicts, finish",
