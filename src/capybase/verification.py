@@ -2668,10 +2668,14 @@ def _diag_file_matches(diag_file: str, unit_path: str) -> bool:
     or absolute); no file evidence on either side cannot disqualify.
     RR44-01 (RF-903): the diagnostic's file is first normalized through
     ``_resolve_diag_file`` — the harness's own placeholder, prose-wrap,
-    and standalone-copy shapes resolve to the unit BY CONSTRUCTION."""
+    and standalone-copy shapes resolve to the unit BY CONSTRUCTION.
+    Case-folded like the family's other path matchers (_cc_parent_parts,
+    _cc_attribution, find_replacement_line's basename): compilers
+    normalize path case on some toolchains, and a case-differing
+    spelling of the unit's own file must not read as foreign."""
     a = _resolve_diag_file(diag_file or "", unit_path or "").replace(
-        "\\", "/")
-    b = (unit_path or "").replace("\\", "/")
+        "\\", "/").lower()
+    b = (unit_path or "").replace("\\", "/").lower()
     if a.startswith("./"):
         a = a[2:]
     if b.startswith("./"):
