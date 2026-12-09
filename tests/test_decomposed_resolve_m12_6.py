@@ -248,3 +248,99 @@ def test_rr17_41_a_replayed_overload_edit_counts_one_sided():
     # overload's current bytes — survives reassembly untouched
     comps = decompose_unit(cur, cur, CPP)
     assert reassemble(cur, comps, {}) == cur
+
+
+# ---------------------------------------------------------------------------
+# The rung's terminal lines: every exit after the engaged event goes
+# through the decline journal (an engaged mechanism with no terminal
+# line reads as a hang in the record).
+# ---------------------------------------------------------------------------
+
+def _big_unit():
+    from types import SimpleNamespace as NS
+
+    fill = "".join(
+        f"int filler_{i}() {{ return {i}; }}\n" for i in range(200))
+    cur = CUR + fill
+    rep = REP + fill
+    unit = NS(path="m.cpp", language="cpp", unit_id="m.cpp:1:0",
+              current=NS(text=cur), replayed=NS(text=rep))
+    return unit, cur, rep
+
+
+def _dr_orch(tmp_path, engine):
+    import tempfile
+    from pathlib import Path
+
+    from capybase.config import Config
+    from capybase.orchestrator import Orchestrator
+    from tests.conftest import git
+
+    repo = Path(tempfile.mkdtemp(prefix="dr-")) / "r"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "k.txt").write_text("x\n")
+    git(repo, "add", "-A")
+    git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+        "commit", "-qm", "b")
+    cfg = Config()
+    cfg.model.model = "fake"
+    cfg.journal.store_validations = False
+    return Orchestrator(cfg, repo=str(repo), resolution_engine=engine)
+
+
+def _kinds(orch):
+    return [(e.event_type, e.payload) for e in orch.journal.read_events()]
+
+
+def test_engaged_with_no_merge_declines_by_name(tmp_path):
+    """Every component ask fails (no endpoint) — the residual law keeps
+    the pieces, the rung declines. The record must carry the terminal
+    line: an engaged mechanism whose round ends in silence reads as a
+    hang, and the funnel's decline counts miss the round entirely."""
+    import types
+
+    unit, _cur, _rep = _big_unit()
+    orch = _dr_orch(tmp_path, engine=None)  # asks raise -> residual
+    out = orch._try_decomposed_resolve(unit, types.SimpleNamespace())
+    assert out is None
+    kinds = _kinds(orch)
+    assert any(k == "decomposed_resolve_engaged" for k, _p in kinds)
+    declined = [p for k, p in kinds
+                if k == "decomposed_resolve_declined"]
+    assert any(p.get("reason") == "no_component_merged"
+               for p in declined), kinds
+
+
+def test_a_reassembly_no_op_declines_by_name(tmp_path):
+    """A merged body that byte-equals the component's current range
+    reassembles to the current frame — nothing changed, no candidate.
+    The round still owes its terminal line (the same record law)."""
+    import types
+
+    from capybase.oversized import decompose_unit
+
+    unit, cur, rep = _big_unit()
+    orch = _dr_orch(tmp_path, engine=object())
+    comps = decompose_unit(cur, rep, CPP)
+    bodies = {}
+    for c in comps:
+        if c.identical or not c.spliceable or not c.current:
+            continue
+        start = min(r.span[0] for r in c.current)
+        end = max(r.span[1] for r in c.current)
+        bodies[",".join(c.entities)] = cur[start:end]
+    assert bodies, "the fixture must leave at least one billable body"
+    orch._component_merge_ask = (
+        lambda u, key, cur_bodies, rep_bodies: bodies[key])
+    out = orch._try_decomposed_resolve(unit, types.SimpleNamespace())
+    assert out is None
+    kinds = _kinds(orch)
+    assert any(k == "decomposed_resolve_engaged" for k, _p in kinds)
+    merged_events = [p for k, p in kinds
+                     if k == "decomposed_component_merged"]
+    assert merged_events, "the fixture must merge at least one component"
+    declined = [p for k, p in kinds
+                if k == "decomposed_resolve_declined"]
+    assert any(p.get("reason") == "reassemble_no_op" for p in declined), (
+        kinds)

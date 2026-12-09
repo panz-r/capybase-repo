@@ -21861,9 +21861,17 @@ attach_brief_advisory(prompt, _brief, _window)
                     step_index=self.step, path=unit.path,
                     unit_id=unit.unit_id)
         if not merged:
+            # every billable component stayed residual — the engaged
+            # record owes its terminal line like every other exit
+            # (the rung sits outside the cascade bracket, so this
+            # decline event is its only attribution)
+            _decline("no_component_merged")
             return None
         assembled = reassemble(cur, comps, merged)
         if assembled == cur:
+            # the merges reassembled to the current frame byte-for-byte
+            # — nothing changed, and the round still journals its end
+            _decline("reassemble_no_op")
             return None
         from capybase.conflict_model import CandidateResolution
         out = CandidateResolution(
