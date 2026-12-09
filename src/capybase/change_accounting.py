@@ -364,6 +364,22 @@ def _anchor_of(line: str) -> str:
 
 _ITEM_DEF_RE = None  # compiled lazily to avoid import cost at module load
 
+# the one "is this a definition" keyword family (branch_intent._DEF_KEYWORDS):
+# a second spelling per module had drifted — the family knew interface,
+# function and func while this check did not, so a TypeScript interface, a TS
+# function or a Go func head was a STATEMENT here, and in
+# _audit_hunk_transformations a sibling definition sharing its compound
+# suffix read as a rename (the rename-exclusivity guard fired against clean
+# sibling definitions — the Rust shape of that defect, EXTEND-85).
+from capybase.branch_intent import _DEF_KEYWORDS
+
+#: The keyword-only leg's alternation: the family MINUS its two Python
+#: heads (the Python leg below asks for the name the head defines — a bare
+#: ``class`` is not a head) plus this module's own Rust additions.
+_ITEM_HEAD_KEYWORDS = "|".join(
+    k for k in (*_DEF_KEYWORDS, "impl", "mod", "macro_rules!")
+    if k not in ("def", "class"))
+
 
 def _is_item_definition(line: str) -> bool:
     """True for a Rust/C/Python item DEFINITION head (fn/struct/enum/
@@ -382,7 +398,7 @@ def _is_item_definition(line: str) -> bool:
     return bool(_re.match(
         r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:pub\s+)?"
         r"(?:async\s+|unsafe\s+|extern(?:\s+\"[^\"]+\")?\s+)*"
-        r"(?:fn|struct|enum|trait|impl|mod|const|static|type|macro_rules!)\b",
+        r"(?:" + _ITEM_HEAD_KEYWORDS + r")\b",
         s)
         or _re.match(r"^\s*(?:async\s+)?def\s+\w+|^\s*class\s+\w+", s))
 

@@ -817,6 +817,30 @@ def test_rr21_39_bare_extern_fn_is_an_item_definition():
     assert _is_item_definition("extern crate serde;") is False
 
 
+def test_item_definition_reads_the_one_keyword_family():
+    """The item-head check reads the one definition-keyword family
+    (branch_intent._DEF_KEYWORDS) beside its own Rust additions. A
+    second spelling per module had drifted: the family knew interface,
+    function and func while this check did not, so a TypeScript
+    interface, a TS function or a Go func head was a STATEMENT here —
+    and in _audit_hunk_transformations a changed statement whose
+    compound suffix a sibling shares reads as a rename, and the
+    rename-exclusivity guard fires against clean sibling definitions
+    (the Rust shape of the same defect, EXTEND-85)."""
+    from capybase.change_accounting import _is_item_definition
+    assert _is_item_definition("interface Repo {") is True
+    assert _is_item_definition("function parse(input) {") is True
+    assert _is_item_definition("func (s *Server) Start() {") is True
+    # the site's own additions stay
+    assert _is_item_definition("impl Repo for File {") is True
+    assert _is_item_definition("mod tests {") is True
+    # Python keeps its own law here: a head names what it defines
+    assert _is_item_definition("class") is False
+    assert _is_item_definition("def") is False
+    assert _is_item_definition("class Repo:") is True
+    assert _is_item_definition("async def load():") is True
+
+
 def test_rr22_03_scoped_visibility_never_collapses_onto_pub():
     """RR22-03 (fails pre-fix, all shapes live-confirmed): _ANCHOR_RE's
     modifier head was (?:pub\\s+)? — 'pub(' failed it, the optional
