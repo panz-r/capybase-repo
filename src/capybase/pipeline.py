@@ -30,6 +30,11 @@ import enum
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
+# the routing phase's one spelling (routing_features declares it so an
+# offline learner cannot mis-pair); this stage's value is that string,
+# not a re-spelling of it
+from capybase.routing_features import POST_CANDIDATE as _POST_CANDIDATE
+
 
 # ---------------------------------------------------------------------------
 # Stages: the ordered sequence of the failure path
@@ -42,7 +47,7 @@ class Stage(enum.Enum):
     PRE_RESOLVE = "pre_resolve"
 
     # After the model produces candidates
-    POST_CANDIDATE = "post_candidate"
+    POST_CANDIDATE = _POST_CANDIDATE
 
     # After validation of a candidate (pass or fail)
     POST_VALIDATE = "post_validate"

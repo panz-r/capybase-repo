@@ -56,11 +56,14 @@ from pathlib import Path
 from capybase.routing_dataset import (
     safe_mtime as _safe_mtime,
 )
+# the phase constant is routing_features' — declared once and named so
+# an offline learner cannot mis-pair; not a re-spelling beside the
+# harvest universe vocabulary
+from capybase.routing_features import POST_CANDIDATE
 
 #: the universe vocabulary
 PRE_CASCADE = "pre_cascade"
 CASCADE = "cascade"
-POST_CANDIDATE = "post_candidate"
 
 #: the early-resolution signals (rescues + the whole-file
 #: portfolio accept — a rescue SHADOW alone is a look, not a
