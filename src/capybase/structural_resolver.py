@@ -251,10 +251,10 @@ _CPP_ALT_TOKEN_MAP: dict[str, str] = {
     "bitand": "&", "bitor": "|", "xor": "^", "compl": "~",
     "and_eq": "&=", "or_eq": "|=", "xor_eq": "^=",
 }
-_CPP_ALT_TOKEN_RE = __import__("re").compile(
+_CPP_ALT_TOKEN_RE = re.compile(
     r"\b(" + "|".join(_CPP_ALT_TOKEN_MAP) + r")\b"
 )
-_LINT_TOKEN_RE = __import__("re").compile(r"\w+|[^\w\s]")
+_LINT_TOKEN_RE = re.compile(r"\w+|[^\w\s]")
 
 #: The lint-frequency gate: a transform seen this many times in ONE side's
 #: diff makes that side the lint pass. Two rungs apply the same test — the
@@ -1640,7 +1640,7 @@ TOKEN_DISJOINT_MAX_LINES = 500
 # (tokenize → detokenize) is lossless and the merged text reconstructs exactly.
 # This is what lets the rule reassemble a line from its edited tokens without
 # dropping punctuation or whitespace.
-_TOKEN_RE = __import__("re").compile(r"[A-Za-z_]+|[0-9]+|\s+|[^\sA-Za-z0-9]+")
+_TOKEN_RE = re.compile(r"[A-Za-z_]+|[0-9]+|\s+|[^\sA-Za-z0-9]+")
 
 
 def _tokenize(text: str) -> list[str]:
@@ -1690,7 +1690,7 @@ def _norm_tokens(toks: list[str]) -> list[str]:
 
 # Macro-atomic tokenization: detect ALL-CAPS macro invocations and treat each
 # as a single atomic token so token_disjoint can't interleave inside it.
-_MACRO_NAME_RE = __import__("re").compile(r"^([A-Z_][A-Z_0-9]*)\s*$")
+_MACRO_NAME_RE = re.compile(r"^([A-Z_][A-Z_0-9]*)\s*$")
 
 
 def _tokenize_with_macros(text: str) -> list[str]:
@@ -4425,7 +4425,7 @@ def _try_text_additive_union(unit, current: str, base: str, replayed: str) -> st
 # C/C++ preprocessor directives eligible for directive_union. Only the ADDITIVE
 # directives (#include, #define, #pragma, #undef) — NOT conditional directives
 # (#ifdef/#if/#else/#endif), which form a tree structure that needs parsing.
-_DIRECTIVE_RE = __import__("re").compile(
+_DIRECTIVE_RE = re.compile(
     r"^\s*#\s*(include|define|pragma|undef)\b"
 )
 
@@ -6681,9 +6681,7 @@ def _container_trailer(
 # S28-150: rename-family engagement telemetry
 # ---------------------------------------------------------------------------
 
-import re as _re_s150
-
-_IDENT_TOKEN_RE = _re_s150.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_IDENT_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _line_identifier_only(a: str, b: str) -> bool:
