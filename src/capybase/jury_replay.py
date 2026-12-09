@@ -30,7 +30,6 @@ The CLI entry point is :mod:`scripts.replay_jury`.
 
 from __future__ import annotations
 
-import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -214,10 +213,9 @@ def _build_full_ledger(
 
 def _compute_fingerprint(frozen_code_path: Path, lang: str = "python") -> str:
     """Recompute the executable-token fingerprint from the frozen code file."""
-    from capybase.carrier import carrier_key
+    from capybase.comment_reconciler import frozen_fingerprint
     code = frozen_code_path.read_text(encoding="utf-8", errors="surrogateescape")
-    tokens = _executable_tokens(code, lang)
-    return hashlib.sha256(carrier_key(tokens)).hexdigest()[:16]
+    return frozen_fingerprint(code, lang)
 
 
 def _detect_lang(code: str) -> str:

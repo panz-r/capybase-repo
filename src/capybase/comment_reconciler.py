@@ -568,6 +568,19 @@ def _executable_tokens(text: str, lang: str | None) -> str:
     return " ".join(blanked.replace("_", " ").split())
 
 
+def frozen_fingerprint(text: str, lang: str | None) -> str:
+    """The executable-token fingerprint — ONE spelling for the FR1b
+    trace, the enforce context (jury_pipeline) and the replay's
+    recomputation (jury_replay), so one flight record cannot carry two
+    hashes of one token stream. surrogatepass: the frozen stream can
+    carry surrogates inside unicode identifiers (RR61-05's companion),
+    and the digest is total + injective on any str."""
+    import hashlib
+    tokens = _executable_tokens(text, lang)
+    return hashlib.sha256(
+        tokens.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
 class ApplyError(Exception):
     """The comment plan could not be applied safely (executable code changed)."""
 
@@ -1546,13 +1559,13 @@ def run_comment_cegis(
         # FR1b: capture the frozen executable-token fingerprint (the replay key).
         try:
             frozen_fp = _executable_tokens(current_buffer, lang)
-            import hashlib as _hashlib
             # RR61-05's companion: the fingerprint surrogatepass — the
             # frozen token stream can carry surrogates inside
             # unicode identifiers; the advisory try then never
-            # swallows the FR1b trace entry for carrier files.
-            fp_hash = _hashlib.sha256(frozen_fp.encode(
-                "utf-8", "surrogatepass")).hexdigest()[:16]
+            # swallows the FR1b trace entry for carrier files. One
+            # spelling with the pipeline's enforce context and the
+            # replay's recomputation (frozen_fingerprint).
+            fp_hash = frozen_fingerprint(current_buffer, lang)
             trace.append({"boundary": f"attempt_{attempt}", "kind": "fingerprint",
                           "content": _json.dumps(
                               {"fingerprint": fp_hash,
@@ -1797,4 +1810,5 @@ __all__ = [
     "render_reconciliation_report",
     "ReconcileOutcome",
     "run_comment_cegis",
+    "frozen_fingerprint",
 ]

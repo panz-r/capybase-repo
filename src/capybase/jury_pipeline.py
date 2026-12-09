@@ -683,12 +683,8 @@ class JuryPipelineMixin:
         if mode == "enforce":
             try:
                 from capybase.jury_enforce import EnforcementRouter, EnforcementContext
-                from capybase.comment_reconciler import _executable_tokens
-                import hashlib as _hashlib
-                from capybase.carrier import carrier_key
-                frozen_fp = _hashlib.sha256(
-                    carrier_key(_executable_tokens(frozen_code, lang))
-                ).hexdigest()[:16]
+                from capybase.comment_reconciler import frozen_fingerprint
+                frozen_fp = frozen_fingerprint(frozen_code, lang)
                 enable_reopen = getattr(
                     self.config.future, "enable_jury_code_reopen", False)
                 enforce_router = EnforcementRouter(enable_code_reopen=enable_reopen)
