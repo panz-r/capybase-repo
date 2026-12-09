@@ -97,7 +97,14 @@ def detect_family(language: str | None, path: str | None = None) -> str | None:
     Language name wins over path extension. Returns ``None`` when neither yields
     a known family — callers treat that as "no structural signal, degrade."
     """
-    lang = (language or "").strip().lower()
+    # Canonicalize BEFORE the family lookup: the family map is keyed on
+    # the catalog's names and aliases, while langs.py's alias map knows
+    # spellings the catalog does not ("cc" → cpp, the standard .cc
+    # suffix) — unparsed, detect_family("cc") answered None and
+    # parse_file returned None at its gate while is_c_family("cc") was
+    # already true.
+    from capybase.langs import canonical_language
+    lang = canonical_language((language or "").strip().lower())
     if lang and lang in _LANG_FAMILY:
         return _LANG_FAMILY[lang]
     if path:

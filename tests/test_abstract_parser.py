@@ -108,6 +108,21 @@ def test_parse_file_dispatches_on_language_then_path():
     assert ir is not None and ir.family == ap.FAMILY_A
 
 
+def test_cc_reads_as_cpp_at_the_family_gate():
+    """langs.CANONICAL_ALIASES resolves "cc" to cpp (the standard .cc
+    source suffix), so is_c_family("cc") is true and the C++ keyword
+    set applies — but the family map here is keyed on the CATALOG's
+    names and aliases, which has no "cc". detect_family("cc") answered
+    None and parse_file returned None at its family gate, BEFORE the
+    entry canonicalization ran: the structural gates declined a
+    spelling the canonical alias map accepts. Canonicalization must
+    precede the family lookup."""
+    assert ap.detect_family("cc") == ap.FAMILY_A
+    ir = ap.parse_file("int f() {\n    return 0;\n}\n", language="cc")
+    assert ir is not None and ir.family == ap.FAMILY_A
+    assert ir.language == "cpp"
+
+
 # ---------------------------------------------------------------------------
 # Family B (Python)
 # ---------------------------------------------------------------------------
