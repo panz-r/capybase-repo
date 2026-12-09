@@ -5295,17 +5295,20 @@ def _try_cross_file_includes(whole: str, error_msg: str,
     definition, nothing to insert)."""
     if not repo_root:
         return None
-    import re as _rx
-    sym = ""
-    for shape in (
-            r"'(\w+)' was not declared in this scope",
-            r"use of undeclared identifier '(\w+)'",
-            r"'(\w+)' does not name a type",
-            r"unknown type name '(\w+)'"):
-        m = _rx.search(shape, error_msg or "")
-        if m:
-            sym = m.group(1)
-            break
+    # The symbol comes from the shared missing-symbol table: it matches
+    # both quote eras (gcc/clang print CURLY quotes under a UTF-8
+    # locale — "both spellings match, or none"), so the rung no longer
+    # declines on one era. The clang undeclared-identifier phrase stays
+    # this rung's own alternative beside the table (the table carries
+    # gcc's "'foo' undeclared" only), spelled for both eras like every
+    # sibling matcher in this file.
+    _syms = parse_missing_symbols(error_msg or "", "c")
+    sym = _syms[0] if _syms else ""
+    if not sym:
+        m = re.search(
+            r"use of undeclared identifier ['\u2018]?(\w+)['\u2019]?",
+            error_msg or "")
+        sym = m.group(1) if m else ""
     if not sym:
         return None
     from capybase.member_lookup import (

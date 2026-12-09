@@ -322,6 +322,40 @@ def test_the_cross_file_rung_fires_and_declines(tmp_path):
         whole2, err, repo, "main.cpp") is None
 
 
+def test_the_include_rung_reads_the_curly_quote_era(tmp_path):
+    """gcc and clang under a UTF-8 locale quote the symbol with U+2018/
+    U+2019: ‘foo’ was not declared in this scope. The rung's inline
+    shapes hard-coded the ASCII quote, so no shape matched, the symbol
+    stayed empty and the rung declined on one quote era — the same file
+    handles the era three times elsewhere ("both spellings match, or
+    none"). The symbol comes from the shared missing-symbol table, which
+    matches both eras; the clang undeclared-identifier phrase stays this
+    rung's own alternative beside the table (the table carries gcc's
+    "'foo' undeclared" only), spelled for both eras."""
+    from capybase.verification import _try_cross_file_includes
+    repo = _repo(tmp_path)
+    (repo / "widget.h").write_text(
+        "class GetParseResult {\npublic:\n    int run();\n};\n")
+    (repo / "main.cpp").write_text(
+        "#include \"other.h\"\n"
+        "auto q = GetParseResult();\n")
+    _git(repo, "add", "-A")
+    _git(repo, "-c", "user.email=t@t", "-c", "user.name=t",
+         "commit", "-qm", "c")
+    whole = '#include "other.h"\n' \
+            'auto q = GetParseResult();\n'
+    curly = ("main.cpp:2:11: error: \u2018GetParseResult\u2019 was not "
+             "declared in this scope")
+    out = _try_cross_file_includes(whole, curly, repo, "main.cpp")
+    assert out is not None
+    assert '#include "widget.h"' in out
+    # the clang phrase fires in the curly era too
+    curly_clang = ("main.cpp:2:11: error: use of undeclared identifier "
+                   "\u2018GetParseResult\u2019")
+    assert _try_cross_file_includes(
+        whole, curly_clang, repo, "main.cpp") == out
+
+
 def test_the_worktree_lookup_mode(tmp_path):
     """locate_member(sha='') greps the WORKTREE (the ladder's live
     mode — the built prefix is checked out); the rev form pins
