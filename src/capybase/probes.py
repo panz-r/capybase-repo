@@ -1462,11 +1462,21 @@ def probe_two_phase(
 
     # --- Finalize: adopt best-so-far if it beats the existing baseline ---
     best = tracker.best_so_far
+    # The seed is the BASE config's mechanism fields — the baseline the
+    # probe measured ("decides fresh from the TOML-known-good
+    # baseline"), not fresh defaults. Only an ADOPTED point rewrites
+    # these; every keep path (tie, baseline wins, phase-1 only,
+    # interrupt) records the seed into the profile, and apply_profile
+    # overlays every knob onto the TOML at run time — a default-seeded
+    # profile silently downgraded a tuned config (samples=3 read back
+    # as 1, two_pass=true as false) on exactly the runs that decided
+    # nothing.
     best_cfg_kwargs = {
-        "samples": choices.samples, "two_pass": choices.two_pass,
-        "plan_search": choices.plan_search, "prompt_variants": choices.prompt_variants,
-        "diverse_sampling": choices.diverse_sampling,
-        "enable_self_consistency": choices.enable_self_consistency,
+        "samples": model_cfg.samples, "two_pass": model_cfg.two_pass,
+        "plan_search": model_cfg.plan_search,
+        "prompt_variants": model_cfg.prompt_variants,
+        "diverse_sampling": model_cfg.diverse_sampling,
+        "enable_self_consistency": model_cfg.enable_self_consistency,
     }
     best_profile = winner_profile
 

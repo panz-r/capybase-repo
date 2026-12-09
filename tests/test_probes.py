@@ -418,6 +418,28 @@ def test_interrupted_adopt_needs_strict_majority(monkeypatch):
     assert "adopted best-so-far" not in two_phase.detail, two_phase.detail
 
 
+def test_calibration_keep_records_the_base_config_not_defaults(monkeypatch):
+    """A calibration that KEEPS the existing configuration must record
+    the base config's own mechanism fields into the profile — the
+    baseline the probe measured. The seed was a fresh all-defaults
+    choices object, and on every keep path (tie, baseline wins,
+    phase-1 only) nothing updated it: the profile then overrode the
+    TOML with the defaults at every later run (samples=3 read back as
+    1, two_pass=true as false), because apply_profile overlays every
+    knob the profile carries. "Decides fresh from the TOML-known-good
+    baseline" means the baseline's values survive, not the defaults."""
+    import capybase.prompt_profile as pp
+
+    pp.set_active_profile(None)
+    # A tuned base config; the fake client resolves nothing, so no
+    # design point beats the baseline and the run keeps it.
+    cfg = ModelConfig(model="vibethink", samples=3, two_pass=True)
+    report = run_calibration(CalibClient(), cfg)
+    assert report.profile.samples == 3, report.profile.samples
+    assert report.profile.two_pass is True, report.profile.two_pass
+    pp.set_active_profile(None)
+
+
 def test_run_calibration_disables_json_mode_when_rejected():
     client = CalibClient(reject_json_mode=True, truncate_below=4096, entropy=0.5)
     report = run_calibration(client, _cfg())
