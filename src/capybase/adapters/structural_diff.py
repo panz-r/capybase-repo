@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from capybase.adapters.abstract_parser import (
+    KIND_MODULE_STMT,
     KIND_UNKNOWN,
     StructuralUnit,
     _fingerprint_has_content,
@@ -310,10 +311,18 @@ def compute_structural_diff_3way(
     # (e.g. Java/C++/Python method overloads, re-definitions) would collide
     # silently in the identity-keyed dicts below, dropping all but one — a
     # missed-conflict data-loss bug. Decline so the caller escalates to the LLM.
+    # MODULE_STMT is exempt: a repeated import is legal source (an
+    # include-guarded header carries the same #include twice), and module
+    # statements are not definition-typed entities — every other consumer of
+    # the unit walk excludes them; only definitions lose data when an
+    # identity collapses.
     if (
-        has_duplicate_identities(base_units)
-        or has_duplicate_identities(left_units)
-        or has_duplicate_identities(right_units)
+        has_duplicate_identities(
+            [u for u in base_units if u.kind != KIND_MODULE_STMT])
+        or has_duplicate_identities(
+            [u for u in left_units if u.kind != KIND_MODULE_STMT])
+        or has_duplicate_identities(
+            [u for u in right_units if u.kind != KIND_MODULE_STMT])
     ):
         return None
 
