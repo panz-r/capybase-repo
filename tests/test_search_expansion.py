@@ -411,3 +411,24 @@ def test_the_definition_head_is_one_reading_for_both_scans():
         assert head(text, "compute", text) is False, text
     src = inspect.getsource(SearchExpander)
     assert src.count(r"(?:{_RET_TYPE_CHUNK}|\w[\w:<>,\s]*::)") == 1
+
+
+def test_scan_skips_oversize_and_binary_files(tmp_path):
+    """The tree scan read every text-suffixed file whole with no size
+    guard — a generated parser (the .cc/.hpp extensions admit them) or
+    a binary blob with a text suffix was read whole on every walk. The
+    evidence gatherer's per-file byte cap and NUL check are the shared
+    bound: files past either are not candidate material and their
+    matches do not surface."""
+    from capybase.search_expansion import SearchExpander
+    from capybase.subsumption_evidence import TREE_MAX_FILE_BYTES
+    big = tmp_path / "gen.cc"
+    big.write_text("// generated\n" * (TREE_MAX_FILE_BYTES // 12 + 1)
+                   + "target();\n")
+    (tmp_path / "hand.cc").write_text("target();\n")
+    (tmp_path / "blob.hpp").write_bytes(b"\0\0\0binary" + b"target();\n")
+    hits = [p.name for p, _l, _t, _r in
+            SearchExpander(str(tmp_path))._scan(r"target")]
+    assert "hand.cc" in hits
+    assert "gen.cc" not in hits
+    assert "blob.hpp" not in hits

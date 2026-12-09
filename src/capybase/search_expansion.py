@@ -157,10 +157,21 @@ class SearchExpander:
                     yield p
 
     def _scan(self, pattern: str) -> list[tuple[Path, int, str, str]]:
+        from capybase.subsumption_evidence import TREE_MAX_FILE_BYTES
         rx = re.compile(pattern)
         out = []
         for p in self._iter_files():
             try:
+                # The evidence gatherer's per-file bound: a generated
+                # parser (the C++ suffixes admit them) or a binary blob
+                # with a text suffix was read WHOLE on every walk —
+                # past the byte cap or carrying a NUL early it is not
+                # candidate material.
+                if p.stat().st_size > TREE_MAX_FILE_BYTES:
+                    continue
+                with open(p, "rb") as fh:
+                    if b"\0" in fh.read(8000):
+                        continue
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
