@@ -279,13 +279,14 @@ class LoopState:
     max_rounds: int = DEFAULT_MAX_ROUNDS
     rounds: int = 0
     seen: set[str] = field(default_factory=set)
-    best_key: tuple | None = None
 
     def record(self, fingerprint: str, key: tuple) -> None:
         self.rounds += 1
         self.seen.add(fingerprint)
-        if self.best_key is None or key < self.best_key:
-            self.best_key = key
+        # ``key`` rides for the caller's post_repair_verdict comparison
+        # (the strict-improvement gate decides there, on the keys it
+        # holds); LoopState keeps no best-so-far of its own — nothing
+        # ever read one.
 
     def verdict(self, fingerprint: str,
                 applications: int) -> str:
