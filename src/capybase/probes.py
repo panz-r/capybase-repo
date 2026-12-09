@@ -1988,8 +1988,8 @@ def run_calibration(
                 "floor); preserved config recorded — a larger "
                 "corpus re-enables selection")
         else:
-            notes.append("no mechanism beat the single-sample "
-                         "baseline; all left off")
+            _note("no mechanism beat the single-sample "
+                  "baseline; all left off")
 
     avg_ms = sum(latencies) / len(latencies) if latencies else 0.0
     from capybase.calibration_profile import PromptProfileSection
