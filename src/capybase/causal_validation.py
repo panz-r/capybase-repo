@@ -690,11 +690,13 @@ def _baseline_diagnostics(baseline: ValidationEvidence | None) -> tuple[Diagnost
 
 
 def _root_diags(diags) -> tuple:
-    """RR29-03: ROLE_ROOT diagnostics only — derivatives (rustc/cargo
-    trailing summaries) never participate in the delta arithmetic:
-    their messages embed the error COUNT, so an improving candidate
-    (2 errors -> 1) manufactured a NEW diagnostic fingerprint and
-    read as CANDIDATE_REGRESSION on strict improvement."""
+    """RR29-03: non-derivative diagnostics (ROLE_ROOT plus the
+    unclassified — a line with no attributable role must still count) —
+    derivatives (rustc/cargo trailing summaries) never participate in
+    the delta arithmetic: their messages embed the error COUNT, so an
+    improving candidate (2 errors -> 1) manufactured a NEW diagnostic
+    fingerprint and read as CANDIDATE_REGRESSION on strict
+    improvement."""
     return tuple(d for d in (diags or ())
                  if getattr(d, "role", None) != ROLE_DERIVATIVE)
 
@@ -935,12 +937,13 @@ def classify_delta(baseline: ValidationEvidence | None,
         # pass. Tree-own requires UNREACHED proof; without it the
         # unowned NEW diagnostic stays in the conclusion's evidence.
 
-    # RR29-03: the CONCLUSION keys on ROOT fingerprints only — the
-    # audit fields above (new_diagnostics, the families with their
-    # riding derivatives) keep everything, but a purely-DERIVATIVE new
-    # fingerprint (rustc's trailing "aborting due to N" — the message
-    # embeds the error COUNT, so an improving candidate 2->1 always
-    # mints one) must never brand the candidate a regression.
+    # RR29-03: the CONCLUSION keys on non-derivative fingerprints only
+    # (ROOT plus the unclassified) — the audit fields above
+    # (new_diagnostics, the families with their riding derivatives)
+    # keep everything, but a purely-DERIVATIVE new fingerprint
+    # (rustc's trailing "aborting due to N" — the message embeds the
+    # error COUNT, so an improving candidate 2->1 always mints one)
+    # must never brand the candidate a regression.
     _cand_root_fps = {DiagnosticFingerprint.of(d, roots)
                       for d in _root_diags(candidate.diagnostics)}
     if any(dd.relation in (Relation.NEW, Relation.ESCALATED)
