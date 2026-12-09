@@ -84,7 +84,7 @@ from capybase.config import ModelConfig
 
 _log = logging.getLogger("capybase.resolution")
 from capybase.consensus import ConsensusReport, rank_by_consensus
-from capybase.langs import canonical_language, has_structural_tooling, is_c_family
+from capybase.langs import has_structural_tooling, is_c_family
 from capybase.numeric import finite_float
 
 PROMPT_RESOLVE = "resolve_text_block.v6"
@@ -1823,8 +1823,15 @@ def _fit_to_budget(
         else:
             try:
                 # RR36-09 (RF-727 amended): canonical, like is_c_family
-                # above — a raw "C" routed a C file to the C++ scanner
-                if canonical_language(unit.language) == "c":
+                # above — a raw "C" routed a C file to the C++ scanner.
+                # RR40-10: the language string alone is not the answer —
+                # a .h classified "c" whose masked text speaks C++
+                # (classes, namespaces, templates, which the C
+                # extractor's docstring disclaims) is skeletonized by
+                # the C++ extractor, the same question every standalone
+                # compile seat asks.
+                from capybase.verification import _speaks_cpp
+                if not _speaks_cpp(unit.language, unit.path, _orig_text):
                     from capybase.adapters.c_skeleton import extract_skeleton
                 else:
                     from capybase.adapters.cpp_skeleton import extract_skeleton

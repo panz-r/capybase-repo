@@ -256,3 +256,42 @@ def test_obligations_in_prompt_render_before_sides():
     )
     parts = _resolve_prompt_parts(_unit(), bundle, budget=None)
     assert "keep helper" in parts["data"]
+
+
+# ---------------------------------------------------------------------------
+# The oversized-C/C++ skeleton's extractor choice (RR40-10's question)
+# ---------------------------------------------------------------------------
+
+def _big_c_family_unit(path: str, language: str, text: str) -> ConflictUnit:
+    return ConflictUnit(
+        session_id="s", step_index=1, path=path, language=language,
+        conflict_type="UU", unit_id="u", unit_kind="text_marker_block",
+        base=ConflictSide(label="BASE", text="b"),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text="c"),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text="r"),
+        original_worktree_text=text, marker_span=(0, 1),
+    )
+
+
+def test_the_header_that_speaks_cpp_gets_the_cpp_skeleton():
+    """A .h header classified "c" whose text speaks C++ is skeletonized
+    by the C++ extractor — the same question every standalone compile
+    seat asks — not by the C extractor, whose docstring says it does
+    not handle classes, namespaces or templates."""
+    pad = "\n".join(f"int pad_fn_{i}(int a) {{ return a; }}" for i in range(200))
+    text = ("namespace n {\nclass Widget {\npublic:\n"
+            "    void draw(int scale);\n};\n}\n" + pad + "\n")
+    u = _big_c_family_unit("inc/big.h", "c", text)
+    _a, _s, _d, _f, _p, _h, _o, _i, _n, _t, sk = _fit_to_budget(
+        budget=None, intro="i", contract="c", rules="r",
+        sides_text="sides", structural_anchor="", siblings_block="",
+        deps="", few_shot="", primary_text="", unit=u)
+    assert "Widget::draw(int scale)" in sk
+    # a true C file keeps its (C-extractor) skeleton
+    c_text = pad + "\nint plain_fn(int a) { return a; }\n"
+    u2 = _big_c_family_unit("src/big.c", "c", c_text)
+    _a, _s, _d, _f, _p, _h, _o, _i, _n, _t, sk2 = _fit_to_budget(
+        budget=None, intro="i", contract="c", rules="r",
+        sides_text="sides", structural_anchor="", siblings_block="",
+        deps="", few_shot="", primary_text="", unit=u2)
+    assert sk2 != ""
