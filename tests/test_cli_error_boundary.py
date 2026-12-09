@@ -74,3 +74,35 @@ def test_a_toml_that_does_not_parse_is_one_clean_line_and_rc_2(
     err = capsys.readouterr().err
     assert "capybase: error: invalid capybase config" in err
     assert "Traceback" not in err
+
+
+@pytest.mark.parametrize("argv, seam", [
+    (["promote", "--checkout"],
+     ("capybase.candidate_ref", "promote_candidate")),
+    (["publish"], ("capybase.candidate_ref", "publish_candidate")),
+])
+def test_a_git_error_from_promote_or_publish_is_one_clean_line_and_rc_2(
+        tmp_path, monkeypatch, capsys, argv, seam):
+    """The promote/publish seats do real git plumbing (a worktree
+    cleanliness probe, a ref update) and a held index.lock raises
+    GitError out of them. The clean sibling wraps the call in the
+    house boundary — one line, rc 2 (the refusal code) — because a
+    raw traceback exits 1, the code the CLI uses for a refusal; the
+    same wrapper belongs on every command that drives git."""
+    from capybase import cli
+    from capybase.git_backend import GitError
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+
+    def _refuses(*_a, **_k):
+        raise GitError("cannot check the worktree: index.lock held")
+
+    import capybase.candidate_ref as cr
+    monkeypatch.setattr(cr, seam[1], _refuses)
+    rc = cli.main(["--quiet", "--repo", str(repo), *argv])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "index.lock held" in err
+    assert "Traceback" not in err

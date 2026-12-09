@@ -2110,16 +2110,30 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "promote":
         from capybase.candidate_ref import promote_candidate
-        result = promote_candidate(
-            args.repo, state_path=args.state, checkout=args.checkout,
-            keep_ref=args.keep_ref, approve=args.approve)
+        from capybase.git_backend import GitError
+        try:
+            result = promote_candidate(
+                args.repo, state_path=args.state, checkout=args.checkout,
+                keep_ref=args.keep_ref, approve=args.approve)
+        except GitError as exc:
+            # The clean sibling's boundary: promote does real git
+            # plumbing (a worktree-cleanliness probe, the ref update)
+            # and a held index.lock raises — a raw traceback would
+            # exit 1, the code the CLI uses for a refusal.
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
         print(result.summary())
         return 0 if result.promoted else 1
     if args.command == "publish":
         from capybase.candidate_ref import publish_candidate
-        result = publish_candidate(
-            args.repo, state_path=args.state, remote=args.remote,
-            approve=args.approve, dry_run=args.dry_run)
+        from capybase.git_backend import GitError
+        try:
+            result = publish_candidate(
+                args.repo, state_path=args.state, remote=args.remote,
+                approve=args.approve, dry_run=args.dry_run)
+        except GitError as exc:
+            print(f"error: {exc}", file=sys.stderr)  # promote's twin
+            return 2
         print(result.summary())
         return 0 if result.published else 1
     if args.command == "clean":
