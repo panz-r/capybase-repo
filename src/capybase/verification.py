@@ -3976,6 +3976,19 @@ def _dedup_rust_use_statements(text: str) -> str | None:
       sea-orm oracle has two ``pub use crate::{...}`` groups distinguished
       ONLY by cfg feature — cfg-distinct groups never collide.
 
+    ONE OF TWO DEDUP LAWS, DELIBERATE — the mirror of the note at
+    file_linker.deduplicate_imports. This sweep is the whole-file
+    candidate pass, the law above: one law per LOGICAL statement, the
+    canonical key built by ``_use_stmt_canonical_key``. The linker is
+    the spliced-file pass, one law per PHYSICAL line — leaf identity is
+    (path, binding, visibility), depth 0 only, a cfg attribute above
+    makes the line ineligible, and a line that does not parse is
+    skipped. The two disagree by design on ``use a::X;`` against
+    ``use a::{X};`` (the canonical forms differ, the leaf identity does
+    not), on multi-line groups (merged here, never entered there) and
+    on cfg-prefixed lines (context here, ineligible there). The
+    whole-file gate judges whatever either law deletes.
+
     Returns the deduped text, or None when nothing changed.
     """
     if not text:
