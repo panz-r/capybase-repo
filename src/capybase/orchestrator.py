@@ -15762,6 +15762,24 @@ attach_brief_advisory(prompt, _brief, _budget)
         )
         return pre_comment_buffer
 
+    def _stage_shipped_paths(self, paths) -> "list[tuple[str, str]]":
+        """Stage repaired paths so ``git rebase --continue`` commits them.
+
+        Returns the paths that could not be staged, each with its error's
+        text. Such a path is in the index with its PRE-repair text while
+        the worktree holds the repair, and the continue commits the
+        index: a seat that ships it anyway sends the unrepaired file out
+        with the run recording a success. Every caller declines on a
+        non-empty answer.
+        """
+        failed = []
+        for p in paths:
+            try:
+                self.git.stage_paths([p])
+            except Exception as exc:  # noqa: BLE001 — named; the caller declines
+                failed.append((p, exc_text(exc, 160)))
+        return failed
+
     def _micro_re_gate(self, result, *, stage: bool = True) -> bool:
         """Re-run the SAME pre_continue gate after a micro-patch.
 
@@ -15771,7 +15789,9 @@ attach_brief_advisory(prompt, _brief, _budget)
         (defect review 2026-08-20: Phase 2 already staged the pre-patch
         buffer; ``git rebase --continue`` commits the INDEX, so an
         unstaged patch would be silently dropped while the gate had
-        validated the worktree — a wrong merge shipped as success).
+        validated the worktree — a wrong merge shipped as success). A
+        path that could not be staged fails the seat — the event names
+        it under ``unstaged`` — and every caller rolls its patch back.
 
         RR-F-04: ``stage=False`` is the READ-ONLY probe flavor — the
         feasibility probes write a side's whole file to judge it, and a
@@ -15797,16 +15817,21 @@ attach_brief_advisory(prompt, _brief, _budget)
         if ok and stage:
             # Stage every patched merged path so the continue commits the
             # repaired buffer, not the pre-patch splice.
-            staged = list(self._micro_patched_paths or [])
-            for p in staged:
-                try:
-                    self.git.stage_paths([p])
-                except Exception:  # noqa: BLE001 — staging is best-effort
-                    pass
+            wanted = list(self._micro_patched_paths or [])
+            failed = self._stage_shipped_paths(wanted)
+            unstaged = [{"path": p, "error": e} for p, e in failed]
             self.journal.emit(
                 "micro_cegis_succeeded",
-                {"staged": staged},
+                {"staged": [p for p in wanted if p not in {f[0] for f in failed}],
+                 **({"unstaged": unstaged} if unstaged else {})},
                 step_index=self.step)
+            if failed:
+                # The unstaged paths are in the index with their PRE-patch
+                # text. The seat fails: every caller rolls its patch back
+                # and restores the gate verdict. The list keeps exactly
+                # them, for the callers' own cleanup to take off.
+                self._micro_patched_paths = [p for p, _e in failed]
+                return False
             self._micro_patched_paths = []
         return ok
 
@@ -16595,6 +16620,7 @@ attach_brief_advisory(prompt, _brief, _budget)
             return _decline("no_applicable_edits",
                             warnings=(warnings or [])[:3])
         ok = False
+        _stage_error = None   # the staging failure's text, when there was one
         # What the gate said about the pre-round tree. The round's re-gate
         # judges the repaired buffer; when that fails, the buffer goes back
         # and the verdict goes back with it: what stands after the round
@@ -16615,15 +16641,22 @@ attach_brief_advisory(prompt, _brief, _budget)
                 except Exception:  # noqa: BLE001 — a broken check declines
                     ok = False
                 if ok:
-                    try:
-                        self.git.stage_paths([path])
-                    except Exception:  # noqa: BLE001 — staging best-effort
-                        pass
-                    # RR-F-04: the ship consumes the list entry (the real
-                    # gate's own staged-success clear, mirrored here — this
-                    # flavor bypasses _micro_re_gate).
-                    if path in self._micro_patched_paths:
-                        self._micro_patched_paths.remove(path)
+                    _failed = self._stage_shipped_paths([path])
+                    if _failed:
+                        # The path is in the index with its PRE-round text
+                        # while the worktree holds the repair. The ship
+                        # commits the index: a success here would send the
+                        # unrepaired file out. The round declines; the
+                        # finally below puts the buffer and the gate
+                        # verdict back.
+                        ok = False
+                        _stage_error = _failed[0][1]
+                    else:
+                        # RR-F-04: the ship consumes the list entry (the
+                        # real gate's own staged-success clear, mirrored
+                        # here — this flavor bypasses _micro_re_gate).
+                        if path in self._micro_patched_paths:
+                            self._micro_patched_paths.remove(path)
             else:
                 try:
                     ok = bool(self._micro_re_gate(result))
@@ -16645,6 +16678,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                     self._micro_patched_paths.remove(path)
                 gate_restore(self, _gate_stash_entry)
         if not ok:
+            if _stage_error is not None:
+                return _decline("stage_failed", error=_stage_error)
             return _decline("regate_failed")
         self.journal.emit(
             "context_fault_round",
@@ -31609,11 +31644,23 @@ attach_brief_advisory(prompt, _brief, _window)
                             "utf-8", "surrogateescape"))  # RR57-90
                 _causal_applied_files.update(
                     a.file for a in plan.operations)
-                try:
-                    self.git.stage_paths(
-                        [a.file for a in plan.operations])
-                except Exception:  # noqa: BLE001 — staging best-effort
-                    pass
+                _staged_failed = self._stage_shipped_paths(
+                    [a.file for a in plan.operations])
+                if _staged_failed:
+                    # An operation whose staging failed is in the index
+                    # with its PRE-repair text while the worktree holds the
+                    # repair, and the continue commits the index: a success
+                    # here would ship the unrepaired file. The round
+                    # declines and the files go back.
+                    _restore_initial_if_applied()
+                    self.journal.emit(
+                        "causal_repair_declined",
+                        {"round": state.rounds + 1,
+                         "reason": "staging failed",
+                         "unstaged": [{"path": p, "error": e}
+                                      for p, e in _staged_failed]},
+                        step_index=self.step)
+                    return False
                 self.journal.emit(
                     "causal_repair_round",
                     {"round": state.rounds + 1,

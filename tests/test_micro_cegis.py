@@ -148,9 +148,13 @@ class _FakeGit:
     def __init__(self, repo: Path, stages: dict[int, str]):
         self.repo = str(repo)
         self._stages = stages
+        self.staged: list[str] = []
 
     def read_stage_blob(self, path: str, stage: int) -> bytes:
         return self._stages[stage].encode()
+
+    def stage_paths(self, paths):
+        self.staged.extend(paths)
 
 
 def _micro_orch(tmp_path, *, engine=None, flag=True, gate_results=None):
@@ -253,6 +257,7 @@ def test_micro_cegis_duplicate_stage_fires_deterministically(tmp_path):
         "/r2/src/dup.cc:3:5: error: redefinition of 'helper'"]
     assert orch._try_micro_cegis(result) is True
     assert written["src/dup.cc"].count("int helper(") == 1
+    assert orch.git.staged == ["src/dup.cc"]   # the repair is staged to ship
     kinds = [e for e in orch.journal.events if e[0] == "micro_cegis_patch"]
     assert kinds and kinds[0][1]["kind"] == "duplicate_delete"
 

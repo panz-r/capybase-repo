@@ -56,6 +56,9 @@ class _Result:
 
 class _FakeOrch:
     step = 1
+    # The round stages through the real helper (a refused staging declines
+    # the round); it reads this object's git.
+    _stage_shipped_paths = Orchestrator._stage_shipped_paths
 
     def __init__(self, *, flag=True, signal=True):
         self.config = Config()
@@ -290,6 +293,31 @@ def test_custom_revalidate_failure_restores():
     assert fake.path not in (fake._micro_patched_paths or [])
     evs = _ev(fake)
     assert evs[-1]["outcome"] == "regate_failed"
+
+
+def test_a_failed_staging_declines_the_round_and_restores_the_buffer():
+    """The ship commits the INDEX. A path whose staging failed is in the
+    index with its PRE-round text while the worktree holds the repair: a
+    success here would ship the unrepaired file with the run recording
+    the repair."""
+    fake = _FakeOrch()
+    fake.engine.response = GOOD_EDITS
+
+    def _refuse(paths):
+        raise RuntimeError("index.lock exists")
+
+    fake.git.stage_paths = _refuse
+
+    def _rv(text):
+        return text.count("int dup_fn") == 1
+
+    assert Orchestrator._try_context_fault_round(
+        fake, _Result(units_by_path={}), revalidate=_rv) is False
+    assert (fake.repo / fake.path).read_text() == fake.buffer
+    assert fake.path not in (fake._micro_patched_paths or [])
+    evs = _ev(fake)
+    assert evs[-1]["outcome"] == "stage_failed"
+    assert "index.lock" in evs[-1]["error"]
 
 
 def test_splice_fault_attribution_routes_edges_to_the_round():
