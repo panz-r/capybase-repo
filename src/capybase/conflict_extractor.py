@@ -533,49 +533,6 @@ class ConflictExtractor:
         self._enrich_merge_direction(units)
         return units
 
-    # Convenience: extract across every unmerged path, classifying along the
-    # way. Returns (units_by_path, skipped) where skipped holds paths that are
-    # not supported (binary, unknown mode, no markers).
-    def extract_all(
-        self,
-        step_index: int,
-        session_id: str,
-        *,
-        supported_types: set[str],
-    ) -> tuple[dict[str, list[ConflictUnit]], list["SkippedPath"]]:
-        skipped: list[SkippedPath] = []
-        units_by_path: dict[str, list[ConflictUnit]] = {}
-        unmerged = self.git.list_unmerged_paths()
-        for entry in unmerged:
-            if entry.mode not in supported_types:
-                skipped.append(
-                    SkippedPath(entry.path, f"unsupported conflict mode {entry.mode}")
-                )
-                continue
-            if not self._is_text_path(entry.path):
-                skipped.append(SkippedPath(entry.path, "non-text file"))
-                continue
-            try:
-                units = self.extract_file_units(
-                    entry.path, step_index, session_id, unmerged=entry
-                )
-            except Exception as exc:  # noqa: BLE001 - surface as skip reason
-                skipped.append(SkippedPath(entry.path, f"extraction error: {exc}"))
-                continue
-            if not units:
-                skipped.append(
-                    SkippedPath(entry.path, "unmerged but no marker blocks")
-                )
-            else:
-                units_by_path[entry.path] = units
-        return units_by_path, skipped
-
-    def _is_text_path(self, path: str) -> bool:
-        # RR15-25's law, centralized in looks_like_text_via_stages
-        # (RR20-68 split the shared helper out when the policy gate
-        # needed the identical fallback).
-        return looks_like_text_via_stages(self.git, path)
-
 
 class SkippedPath:
     """A conflicted path capybase will not attempt (with a reason)."""

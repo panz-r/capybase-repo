@@ -142,8 +142,8 @@ def test_honor_keeps_a_split_sub_units_insertion(tmp_path):
         main_commits=[CommitEdit("main", {PATH: case["current"]})],
         stop_early=True)
     orch = _orch(repo)
-    units, _ = orch.extractor.extract_all(
-        1, "s", supported_types={"UU", "AA", "AU", "UA", "DU", "UD"})
+    from tests.conftest import gather_units_via_policy
+    units = gather_units_via_policy(orch, 1, "s")
     subs = units[PATH]
     assert len(subs) == 3 and all("#s" in u.unit_id for u in subs)
     assert all(not (u.current.text or "").strip() for u in subs)

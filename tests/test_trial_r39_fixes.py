@@ -451,8 +451,8 @@ def _case_repo(tmp_path: Path, case: dict):
         main_commits=[CommitEdit("main", {PATH: case["current"]})],
         stop_early=True)
     orch = _orch(repo)
-    units, _ = orch.extractor.extract_all(
-        1, "s", supported_types={"UU", "AA", "AU", "UA", "DU", "UD"})
+    from tests.conftest import gather_units_via_policy
+    units = gather_units_via_policy(orch, 1, "s")
     return orch, units[PATH]
 
 

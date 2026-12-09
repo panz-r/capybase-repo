@@ -17,6 +17,19 @@ from corpus._gitshim import git
 from capybase.git_backend import GitBackend
 
 
+def gather_units_via_policy(orch, step_index: int, session_id: str) -> dict:
+    """The live gather loop, as the orchestrator runs it: policy.classify
+    over the unmerged set, then extract_file_units per supported path.
+    Returns {path: units} for the paths that yielded marker blocks."""
+    decision = orch.policy.classify(orch.git.list_unmerged_paths())
+    units: dict = {}
+    for entry in decision.supported:
+        got = orch.extractor.extract_file_units(
+            entry.path, step_index, session_id, unmerged=entry)
+        if got:
+            units[entry.path] = got
+    return units
+
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:

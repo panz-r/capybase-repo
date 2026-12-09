@@ -21,15 +21,21 @@ def test_extract_units(conflicted_repo):
     assert "<<<<<<<" in u.original_worktree_text
 
 
-def test_extract_all_classifies(conflicted_repo):
+def test_policy_gather_yields_the_unit(conflicted_repo):
+    """The live gather loop: policy.classify admits the UU path, and the
+    marker path extracts its unit from the policy-supported entry."""
+    from capybase.policy import Policy
+
     git = GitBackend(conflicted_repo["repo"])
+    policy = Policy(git, supported_file_kinds={"text"})
+    decision = policy.classify(git.list_unmerged_paths())
+    assert decision.skipped == []
+    assert [e.path for e in decision.supported] == ["app.py"]
     ex = ConflictExtractor(git)
-    units_by_path, skipped = ex.extract_all(
-        1, "s1", supported_types={"UU"}
-    )
-    assert skipped == []
-    assert "app.py" in units_by_path
-    assert len(units_by_path["app.py"]) == 1
+    units = ex.extract_file_units(
+        "app.py", step_index=1, session_id="s1",
+        unmerged=decision.supported[0])
+    assert len(units) == 1
 
 
 def test_detect_language():
@@ -471,16 +477,16 @@ def test_rr15_11_merge_recomputes_context_chars():
 def test_rr15_25_absent_worktree_classifies_via_stage_blobs(tmp_path):
     """RR15-25 (fails pre-fix): an asymmetric modify/delete conflict
     can leave the worktree WITHOUT the file (the deleting side
-    unlinked it) — _is_text_path caught the FileNotFoundError as
-    'non-text file' and extract_all SKIPPED a live conflict under a
-    false label; direct extract_file_units crashed unhandled. The
-    classification falls back to the index's STAGE BLOBS (any stage;
-    asymmetric conflicts legitimately lack one side's stage), and the
-    whole-file unit's worktree view falls back to the surviving
-    side's text."""
+    unlinked it) — a worktree-only text check caught the
+    FileNotFoundError as 'non-text file' and the gather SKIPPED a live
+    conflict under a false label; direct extract_file_units crashed
+    unhandled. The classification falls back to the index's STAGE BLOBS
+    (any stage; asymmetric conflicts legitimately lack one side's
+    stage), and the whole-file unit's worktree view falls back to the
+    surviving side's text."""
     import subprocess
     from capybase.git_backend import GitBackend
-    from capybase.conflict_extractor import ConflictExtractor
+    from capybase.conflict_extractor import looks_like_text_via_stages
     repo = tmp_path / "r"
     repo.mkdir()
 
@@ -500,16 +506,15 @@ def test_rr15_25_absent_worktree_classifies_via_stage_blobs(tmp_path):
     g(*env, "commit", "-qm", "delete on main")
     g("merge", "topic")
     (repo / "f.txt").unlink()          # the absent-worktree shape
-    ex = ConflictExtractor.__new__(ConflictExtractor)
-    ex.git = GitBackend(repo)
-    assert ex._is_text_path("f.txt") is True
+    backend = GitBackend(repo)
+    assert looks_like_text_via_stages(backend, "f.txt") is True
     # control: a genuinely binary stage blob still declines
     # (RR47-42: the announced assert targeted the ABSENT path — the
     # staged g.bin was never read; the real control asserted now)
     (repo / "g.bin").write_bytes(b"\x00\x01\x02bin")
     g("add", "g.bin")
-    assert ex._is_text_path("g.bin") is False
-    assert ex._is_text_path("nonexistent-absent.txt") is False
+    assert looks_like_text_via_stages(backend, "g.bin") is False
+    assert looks_like_text_via_stages(backend, "nonexistent-absent.txt") is False
 
 
 def test_rr15_26_latin1_requires_printable_ratio():
