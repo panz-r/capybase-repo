@@ -230,8 +230,7 @@ def classify_change(
                 if a is not None and a.duplicate_count > 1]
         reject = (f"weak anchor(s): {', '.join(weak)}"
                   if weak else "anchors out of order")
-    elif not source_lines and hc.op is ChangeOp.INSERT \
-            and target_lines is not None:
+    elif not source_lines and hc.op is ChangeOp.INSERT:
         # an empty source file present in T: the insertion point is the
         # file's single position — the boundary IS the anchor
         kind = MappingKind.ONE_SIDED_ANCHOR
