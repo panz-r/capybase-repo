@@ -1780,17 +1780,24 @@ def _fit_to_budget(
 
     The essential content (``intro``, ``contract``, ``rules`` — the fixed JSON
     schema boilerplate — and ``sides_text`` — the three conflict sides) is NEVER
-    trimmed. The augmentations are trimmed in priority order (lowest-value
-    first) until the assembled prompt fits the budget's ``available`` tokens, or
-    all augmentations are exhausted:
+    trimmed. A comment/blank-run compaction pass runs over the large context
+    sections before the cascade. The drop steps, lowest-value first (the
+    numbers are the body's own):
 
-    1. ``history`` (replay-position facts) — dropped wholesale. [lowest priority]
-    2. ``primary_text`` (surrounding file context) — truncated, 1-line floor.
+    1. ``history`` — TAIL first (replay position + the replaying commit's
+       subject retained); the retained essence itself drops at step 9.
+    2. ``primary_text`` (surrounding file context) — truncated to the
+       conflict-centred band, 1-line floor.
     3. ``few_shot`` (similar-past-merge examples) — dropped wholesale.
     4. ``deps`` (cross-file dependency snippets) — dropped wholesale.
     5. ``siblings_block`` — dropped.
     6. ``structural_anchor`` (the enclosing AST node text) — dropped.
-    7. ``obligations`` (future obligations + branch intent) — dropped LAST.
+    6.5 ``commit_intent`` (the replaying commit's own hunks for this file) —
+        dropped; conflict-specific, so it outlives deps/siblings.
+    7. ``near_miss`` (the rejected deterministic draft) — dropped whole;
+       hard obligations still outlive it.
+    8. ``obligations`` (future obligations + branch intent) — dropped.
+    9. ``history`` essence (what step 1 retained) — the LAST resort.
 
     This ordering (#idea 9) ensures history-critical information (what later
     commits expect of the resolution) survives trimming before generic context
@@ -1798,7 +1805,8 @@ def _fit_to_budget(
     noise, so the highest-value signal stays longest.
 
     Returns ``(anchor, siblings, deps, few_shot, primary_text, history,
-    obligations, trims, skeleton_block)``. The ``skeleton_block`` is the file
+    obligations, commit_intent, near_miss, trims, skeleton_block)``. The
+    ``skeleton_block`` is the file
     skeleton (global entity names) for oversized C/C++ files, or ``""`` for
     small files / other languages / when extraction fails. It is protected
     through the trim cascade — it is the highest-value augmentation when the
@@ -2045,9 +2053,9 @@ def _fit_to_budget(
     if _aug_tokens() > available_for_augmentation and nm:
         nm = ""
         trims.append({"section": "near_miss", "detail": "dropped rejected deterministic draft (budget)"})
-    # 8. Drop obligations LAST (#idea 9) — history-critical info (what later
+    # 8. Drop obligations (#idea 9) — history-critical info (what later
     #    commits expect of the resolution) survives trimming before generic
-    #    context. This is the highest-priority augmentation.
+    #    context. Only the history essence (step 9) drops after it.
     if _aug_tokens() > available_for_augmentation and obls:
         obls = ""
         trims.append({"section": "obligations", "detail": "dropped future obligations + branch intent"})
