@@ -28,10 +28,15 @@ THE ADAPTER: to_diagnostic() projects the counterexample onto
 the causal subsystem's Diagnostic — tool 'semantic-probe',
 failure_class 'behavior_divergence:<class>', ROLE_ROOT (a
 counterexample IS a root repair objective; derivatives are
-build-driver fallout, a different thing) — so build_families and
-everything downstream consumes it UNCHANGED. The projection is
-a VIEW: the counterexample remains the source of truth, the
-diagnostic is what the existing machinery reads.
+build-driver fallout, a different thing) — shaped so
+build_families and everything downstream could consume it
+UNCHANGED. UNWIRED TODAY: no production path calls the
+projection (to_diagnostic, to_cluster, diagnostic_key) — the
+one production consumer of counterexamples uses them as
+shadow-verdict witnesses; the projection's callers are tests.
+The projection is a VIEW: the counterexample remains the
+source of truth, the diagnostic is what the existing
+machinery WOULD read.
 
 THE ID is content-derived (the probe identity + the class + the
 divergent behaviors + the obligation ids, hashed) — the same
@@ -300,15 +305,17 @@ class Counterexample:
         )
 
     def to_diagnostic(self) -> Diagnostic:
-        """The projection onto the causal subsystem's IR, so the
-        existing attribution -> family -> cluster machinery
-        consumes a behavioral failure EXACTLY as it consumes a
-        compiler diagnostic — unchanged. tool 'semantic-probe'
-        (honest: it is not pytest, and it is not rustc);
-        ROLE_ROOT (a counterexample is a root repair objective);
-        failure_class carries the class so downstream filters can
-        tell a replay-only loss from a both-agree regression. A
-        VIEW: the counterexample stays the source of truth."""
+        """The projection onto the causal subsystem's IR, shaped so
+        the existing attribution -> family -> cluster machinery
+        could consume a behavioral failure EXACTLY as it consumes a
+        compiler diagnostic — unchanged. UNWIRED: no production
+        path calls this yet (the callers are tests). tool
+        'semantic-probe' (honest: it is not pytest, and it is not
+        rustc); ROLE_ROOT (a counterexample is a root repair
+        objective); failure_class carries the class so downstream
+        filters can tell a replay-only loss from a both-agree
+        regression. A VIEW: the counterexample stays the source of
+        truth."""
         entities = ", ".join(self.involved_entities)
         # RR26-05: the symbol is the first NON-EMPTY entity — an
         # involved_entities=("",) stuffed an empty symbol and the
@@ -337,10 +344,11 @@ class Counterexample:
         """The cluster/graph diagnostic key for this
         counterexample's projection, in attempt_cluster_repairs'
         stable convention (D{index}:{path or '?'}:{symbol[:40]}).
-        ``index`` is the position the caller places the
-        counterexample's Diagnostic at in the merged diagnostics
-        list — the counterexample is the source of truth, the
-        key is what the existing machinery matches on."""
+        UNWIRED: no production path calls this yet. ``index`` is
+        the position the caller places the counterexample's
+        Diagnostic at in the merged diagnostics list — the
+        counterexample is the source of truth, the key is what
+        the existing machinery WOULD match on."""
         if isinstance(index, bool) or not isinstance(index, int) \
                 or index < 0:
             raise ValueError(
@@ -358,14 +366,14 @@ class Counterexample:
         the changed function's material (the caller's files —
         the ReplayPlan operation's file, the correspondence's
         sites, the evolution's migrated call sites — each with
-        its WHY and snippet) become the RepairCluster the
-        P32-P40 machinery consumes through
-        attempt_cluster_repairs, exactly as a compiler
-        diagnostic's cluster does. ``edits`` are the
-        likely-causing CandidateEdits (the attribution's);
-        ``obligations`` default to the counterexample's own
-        violated set (they ride); ``residuals`` the semantic
-        residuals beside them."""
+        its WHY and snippet) become the RepairCluster shaped for
+        the P32-P40 machinery through attempt_cluster_repairs,
+        exactly as a compiler diagnostic's cluster. UNWIRED: no
+        production path calls this yet (the callers are tests).
+        ``edits`` are the likely-causing CandidateEdits (the
+        attribution's); ``obligations`` default to the
+        counterexample's own violated set (they ride);
+        ``residuals`` the semantic residuals beside them."""
         from capybase.repair_graph import ClusterFile, \
             RepairCluster
         cluster_files = []
