@@ -81,6 +81,21 @@ def test_imbalance_ratio_inf_when_a_side_empty():
     assert math.isfinite(r) and r == IMBALANCE_EMPTY_SIDE > 3.0
 
 
+def test_balance_and_imbalance_ratio_measure_one_grain():
+    """One vector, one grain: imbalance_ratio derives from the
+    diff3-refined triple (the side accessor's law), while balance re-read
+    the RAW marker sides. A refined hunk narrower than its marker block
+    recorded two different answers to 'how imbalanced is this conflict'
+    side by side in one feature dict."""
+    # Raw marker sides: current 4 lines vs replayed 1 (imbalanced);
+    # the refined hunk the consumers actually route on: 1 vs 1 (balanced).
+    u = _unit("x", "a\nb\nc\nd\n", "e\n",
+              diff3_refined={"current": "k\n", "base": "j\n",
+                             "replayed": "m\n"})
+    f = conflict_features(u)
+    assert f["balance"] == f["imbalance_ratio"] == 1.0
+
+
 def test_touches_definition_from_enclosing_symbol():
     u = _unit("x", "y", "z")
     u.enclosing_symbol = "def greet():"

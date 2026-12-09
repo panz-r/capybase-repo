@@ -1990,10 +1990,8 @@ def conflict_features(unit: ConflictUnit) -> dict[str, float | int | str | bool]
     (``structural_metadata["conflict_features"]``) and surfaced into every
     ``VerificationResult.features``, so downstream consumers read one spine
     instead of each recomputing ad-hoc signals. It reuses the exact computations
-    already in ``compute_severity`` and ``sbcr.balance`` — no new heuristics.
+    already in ``compute_severity`` — no new heuristics.
     """
-    from capybase.sbcr import balance as _balance
-
     # RR39-43: the hunk grain (the accessor's law)
     _cur_t, _base_t, _rep_t = _unit_side_texts(unit)
     base = _base_t.splitlines()
@@ -2006,7 +2004,15 @@ def conflict_features(unit: ConflictUnit) -> dict[str, float | int | str | bool]
 
     cur_n = sum(1 for ln in cur if ln.strip())
     rep_n = sum(1 for ln in rep if ln.strip())
-    bal = float(_balance(unit))
+    # One grain for both balance measures: derive balance from the same
+    # counts imbalance_ratio uses (the refined triple when present).
+    # sbcr.balance re-read the RAW marker sides, so a refined hunk
+    # narrower than its marker block carried two different answers to
+    # "how imbalanced is this conflict" in one vector. Same formula
+    # (min/max over non-blank line counts; a 0-count side is the
+    # degenerate 0.0 the SBCR gate's own definition returns).
+    bal = (min(cur_n, rep_n) / max(cur_n, rep_n)
+           if max(cur_n, rep_n) else 0.0)
     # imbalance_ratio: how many times larger the bigger side is (>=1.0). 1.0 =
     # balanced; large = one side dominates (the §4.2 LLM-favored regime). One
     # side empty reads IMBALANCE_EMPTY_SIDE — a finite sentinel for feature
