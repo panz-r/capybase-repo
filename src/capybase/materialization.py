@@ -58,24 +58,12 @@ class AnchorCheck:
 
 
 def _git(repo, *args):
-    # rerere OFF for every invocation (uniform with rewind_replay):
-    # the target is always freshly built so its OWN rr-cache starts
-    # empty — but one invariant stated once is simpler to audit
-    # than a per-call argument about why THIS rebase is safe.
-    # The canonical runner (RF-870): stdin closed, the CAPYBASE_GIT_WALL
-    # wall, replace-decode — `rebase` prints the replayed subject, and a
-    # legacy commit's raw latin-1 byte strict-decoded into a crash.
-    from capybase.git_backend import run_git
-    return run_git(
-        repo, "-c", "rerere.enabled=false",
-        # RR18-03 followup: the pinned env cuts the user's global
-        # config, so a REBASE in this scratch can no longer
-        # auto-detect an identity — the machinery's own commits
-        # (replayed picks' committer, materializer resolutions)
-        # carry a pinned, machine-independent identity instead.
-        "-c", "user.email=capybase@rebase-agent",
-        "-c", "user.name=capybase-rebase-agent", *args,
-        env=plumbing_env())
+    # the scratch invariants (rerere OFF, the pinned machinery
+    # identity, plumbing_env, the canonical runner's legs) have ONE
+    # spelling — git_backend.scratch_git; this wrapper is the
+    # module's name for it.
+    from capybase.git_backend import scratch_git
+    return scratch_git(repo, *args)
 
 
 def read_blob(repo, rev, path):

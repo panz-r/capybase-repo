@@ -24,30 +24,19 @@ import hashlib
 import os
 from dataclasses import dataclass
 
-from capybase.lookahead import plumbing_env
 
 def _git(repo, *args):
-    # rerere OFF explicitly: a global config's recorded resolutions
-    # would make a re-drive silently DIFFERENT from the original
-    # stop — the
-    # S30-80b probe: a populated rr-cache replaces the worktree's
-    # markers with the recorded resolution while the rebase still
-    # stops and the INDEX still shows the same unmerged stages.
-    # The canonical runner (RF-870): stdin closed, the CAPYBASE_GIT_WALL
-    # wall (a repo-local pre-rebase hook parked the re-drive forever),
-    # replace-decode (the re-rebase prints the replayed subject — a
-    # legacy commit's raw latin-1 byte crashed the re-drive AFTER an
-    # abort had already discarded the caller's stop).
-    from capybase.git_backend import run_git
-    return run_git(
-        repo, "-c", "rerere.enabled=false",
-        # RR18-03 followup: pinned identity — the pinned env cuts
-        # the user's global config and a rebase cannot auto-detect
-        # one; the replay machinery's committer identity is part
-        # of its reproducibility contract.
-        "-c", "user.email=capybase@rebase-agent",
-        "-c", "user.name=capybase-rebase-agent", *args,
-        env=plumbing_env())
+    # the scratch invariants (rerere OFF — a populated rr-cache
+    # replaces the worktree's markers with the recorded resolution
+    # while the rebase still stops and the INDEX still shows the same
+    # unmerged stages, the S30-80b probe; the pinned machinery
+    # identity — part of the replay's reproducibility contract;
+    # plumbing_env; the canonical runner's legs — a repo-local
+    # pre-rebase hook parked the re-drive forever) have ONE spelling:
+    # git_backend.scratch_git. This wrapper is the module's name for
+    # it.
+    from capybase.git_backend import scratch_git
+    return scratch_git(repo, *args)
 
 
 def _git_bytes(repo, *args):
@@ -55,13 +44,9 @@ def _git_bytes(repo, *args):
     non-UTF-8 filename would crash it) and quotepath quoting would
     LIE about the path's identity (the S30-80b probe: a CJK
     conflict path compared unequal to itself and the stage law
-    read vacuously). Same legs as _git (run_git_bytes)."""
-    from capybase.git_backend import run_git_bytes
-    return run_git_bytes(
-        repo, "-c", "rerere.enabled=false",
-        "-c", "user.email=capybase@rebase-agent",
-        "-c", "user.name=capybase-rebase-agent", *args,
-        env=plumbing_env())
+    read vacuously). The same scratch invariants, raw=True."""
+    from capybase.git_backend import scratch_git
+    return scratch_git(repo, *args, raw=True)
 
 
 def _rebase_merge_dir(repo, git_path_output: str) -> str:

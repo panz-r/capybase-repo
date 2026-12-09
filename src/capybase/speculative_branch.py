@@ -25,16 +25,19 @@ from capybase.escalation_snapshot import (
     COUNTEREVIDENCE_FOUND,
     DISCARDED,
 )
-from capybase.lookahead import plumbing_env
 
 
 def _git(repo, *args):
     # RR42-06: the canonical runner (stdin, wall, replace-decode) —
     # this twin ran bare text=True: a hook ran unbounded inside the
-    # fork and a raw-byte filename strict-decoded into a crash
-    from capybase.git_backend import run_git
-    return run_git(repo, "-c", "rerere.enabled=false", *args,
-                   env=plumbing_env())
+    # fork and a raw-byte filename strict-decoded into a crash. The
+    # scratch invariants come by construction now
+    # (git_backend.scratch_git); NO identity pin — today's verbs
+    # (update-ref, worktree) never commit, and identity=None keeps
+    # that honest: a future committing verb fails loudly on a host
+    # with no global identity instead of silently relying on it.
+    from capybase.git_backend import scratch_git
+    return scratch_git(repo, *args, identity=None)
 
 
 def _teardown_git(repo, *args):

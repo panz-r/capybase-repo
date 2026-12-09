@@ -127,6 +127,47 @@ def run_git_bytes(cwd, *args, env: dict | None = None,
             cmd, -1, stdout=b"", stderr=b"git command timed out")
 
 
+#: the scratch-repo invariants, ONE spelling — five per-module
+#: scratch wrappers carried three different invariant sets, each
+#: re-spelling the `-c` groups in front of plumbing_env (which is
+#: itself the documented ONE source of truth for the environment).
+#: rerere OFF: a scratch repo is freshly built and its rr-cache must
+#: start empty, and a global config's recorded resolutions would
+#: make a re-drive silently DIFFERENT from the original stop. The
+#: pinned identity: the plumbing env cuts the user's global config,
+#: so a rebase in a scratch cannot auto-detect one — without the pin
+#: a scratch commit fails on a host with no global identity.
+SCRATCH_RERERE_OFF = ("-c", "rerere.enabled=false")
+#: the machinery's scratch identity (materialization, rewind/replay)
+SCRATCH_IDENTITY = ("-c", "user.email=capybase@rebase-agent",
+                    "-c", "user.name=capybase-rebase-agent")
+#: the counterfactual probe's own identity — kept distinct on
+#: purpose (its scratch commits' OIDs are today's behavior)
+SPECULATIVE_IDENTITY = ("-c", "user.email=spec@capybase",
+                        "-c", "user.name=capybase-spec")
+
+
+def scratch_git(repo, *args, identity=SCRATCH_IDENTITY,
+                env=None, raw=False):
+    """The scratch-repo git runner: the invariants every scratch
+    wrapper must carry, by construction — rerere off, the pinned
+    scratch ``identity``, plumbing_env() (ONE source of truth; pass
+    ``env`` only to compose something stricter), and the canonical
+    runner's legs (stdin closed, the CAPYBASE_GIT_WALL wall,
+    replace-decode). ``identity=None`` runs without an identity pin
+    (a wrapper whose verbs never commit — true today; a future
+    committing verb then fails loudly on a host with no global
+    identity instead of silently relying on it). ``raw=True`` returns
+    the bytes twin for callers that parse raw paths or blobs — a path
+    must never pass the replace-decode decoder."""
+    if env is None:
+        from capybase.lookahead import plumbing_env
+        env = plumbing_env()
+    runner = run_git_bytes if raw else run_git
+    return runner(repo, *SCRATCH_RERERE_OFF, *(identity or ()),
+                  *args, env=env)
+
+
 @dataclass(frozen=True)
 class UnmergedPath:
     """One entry from ``git ls-files -u``.

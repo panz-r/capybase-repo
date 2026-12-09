@@ -34,7 +34,6 @@ import subprocess
 import time
 from dataclasses import dataclass
 
-from capybase.lookahead import plumbing_env
 from capybase.rewind_replay import capture_stopped_state
 from capybase.speculative_branch import (
     close_speculative_branch,
@@ -47,18 +46,18 @@ UNCHANGED = "unchanged"
 
 
 def _git(worktree, *args):
-    """RR37-39: s27-85's stdin law and the replace-decode law, carried
-    by the git_backend runner this twin never had — a rebase reading
-    stdin hung a non-interactive run, and one non-UTF-8 byte in a
-    replayed commit's subject strict-decoded into a crash that killed
-    the whole counterfactual attribution. RR42-05: the third leg — the
-    wall — was never ported (a repo-local hook parked the escalation
-    tail forever); the twin now IS the canonical runner (run_git)."""
-    from capybase.git_backend import run_git
-    return run_git(
-        worktree, "-c", "rerere.enabled=false",
-        "-c", "user.email=spec@capybase",
-        "-c", "user.name=capybase-spec", *args, env=plumbing_env())
+    """RR37-39: s27-85's stdin law, the replace-decode law and the
+    wall — the canonical runner under the scratch invariants, ONE
+    spelling (git_backend.scratch_git); a repo-local hook parked the
+    escalation tail forever and one non-UTF-8 byte in a replayed
+    commit's subject strict-decoded into a crash that killed the
+    whole counterfactual attribution. This seat's own identity stays
+    as it is today (spec@capybase)."""
+    from capybase.git_backend import (
+        SPECULATIVE_IDENTITY,
+        scratch_git,
+    )
+    return scratch_git(worktree, *args, identity=SPECULATIVE_IDENTITY)
 
 
 @dataclass
