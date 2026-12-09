@@ -2705,20 +2705,19 @@ def _diag_last_position_before(
     first (find_misplaced_declaration's law, stated at the dup-def
     locator: the FIRST match anchored a preface line and cut a
     legitimate repair), so the phrase — not the message head — bounds
-    the search. When no position precedes the phrase, the locator's
-    own fallback applies: the FIRST position anywhere."""
+    the search: the ordered positions of the message UP TO the phrase
+    (the locator's own spelling). When no position precedes the
+    phrase, the locator's own fallback applies: the FIRST position
+    anywhere."""
     text = msg or ""
     at = text.find(phrase or "")
     if at < 0:
         at = len(text)
-    hit = None
-    for m in _DIAG_LINECOL_RE.finditer(text, 0, at):
-        hit = (int(m.group(1)), int(m.group(2)))
-    if hit is None:
-        for m in _DIAG_LINECOL_RE.finditer(text):
-            hit = (int(m.group(1)), int(m.group(2)))
-            break
-    return hit
+    before = _diag_positions(text[:at])
+    if before:
+        return before[-1]
+    hit = _diag_positions(text)
+    return hit[0] if hit else None
 
 
 def _brace_depth_before(masked_lines: "list[str]", idx: int) -> int:
