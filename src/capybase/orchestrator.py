@@ -18586,8 +18586,7 @@ attach_brief_advisory(
                 # one shape, so the failure text alone routes the order.
                 # The injection declines (visibly) and the deletion rung
                 # gets the round; both re-validate unchanged.
-                if (True
-                        and _failures_shape_is_type_only(failures)):
+                if _failures_shape_is_type_only(failures):
                     self.journal.emit(
                         "inject_arbitration_declined",
                         {"path": path,
@@ -19211,8 +19210,7 @@ attach_brief_advisory(
             # own era errors (0127) — this is LOCAL surgery. Both
             # directions tried, each gated; accept only on pass. Zero
             # model requests.
-            if (True
-                    and f"hunksub:{_sig}" not in _tried):
+            if f"hunksub:{_sig}" not in _tried:
                 _tried.add(f"hunksub:{_sig}")
                 try:
                     from capybase.verification import (
