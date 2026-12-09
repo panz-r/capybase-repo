@@ -1185,7 +1185,6 @@ def _strip_snippet_echo(data: dict, warnings: list[str]) -> None:
         )
         warnings.append(
             f"stripped shattered-snippet line prefixes from {coded}/{len(lines)} lines")
-    return data, warnings
 
 
 def parse_micro_json(raw: str) -> "dict | None":
