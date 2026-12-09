@@ -28268,11 +28268,20 @@ attach_brief_advisory(prompt, _brief, _window)
             return None
         if not cmd:
             return None
+        # read_worktree_file raises on BOTH an absent file and a failed
+        # read — record existence before the probe so a file the probe
+        # CREATED is unlinked instead of left behind (the sibling undo
+        # pair in the model-merge window unlinks when the pre-bytes
+        # were None). A file that existed but could not be read is
+        # still left as before: nothing trustworthy to restore.
+        _pre_path = Path(str(self.git.repo)) / path
+        _pre_exists = _pre_path.exists() or _pre_path.is_symlink()
         saved = None
-        try:
-            saved = self.git.read_worktree_file(path)
-        except Exception:  # noqa: BLE001
-            saved = None
+        if _pre_exists:
+            try:
+                saved = self.git.read_worktree_file(path)
+            except Exception:  # noqa: BLE001
+                saved = None
         try:
             self.git.write_worktree_file(path, carrier_bytes(text))
             ok, _out = self._run_raw_test(cmd)
@@ -28284,6 +28293,11 @@ attach_brief_advisory(prompt, _brief, _window)
                 try:
                     self.git.write_worktree_file(path, saved)
                 except Exception:  # noqa: BLE001 — best-effort restore
+                    pass
+            elif not _pre_exists and _pre_path.exists():
+                try:
+                    _pre_path.unlink()
+                except OSError:  # noqa: BLE001 — best-effort restore
                     pass
 
     def _deletion_respect_build_adjudication(
