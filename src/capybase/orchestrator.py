@@ -18879,7 +18879,6 @@ attach_brief_advisory(
             # oracle-exact.)
             if (language in ("c", "cpp", "c++")
                     and f"rename:{_sig}" not in _tried):
-                _tried.add(f"rename:{_sig}")
                 try:
                     import re as _re_rn
                     _rn_absent, _rn_hint = (
@@ -18912,6 +18911,13 @@ attach_brief_advisory(
                              "reason": "no_compiler_absent_member"},
                             step_index=self.step, path=path)
                     else:
+                        # the trigger ENGAGED — claim the key only now
+                        # (the tree-absent rung's rule): the accumulated
+                        # union above is an input the (signature, buffer)
+                        # key does not carry, so a trigger-declined round
+                        # must leave the rung armed for a later round
+                        # whose union names a member.
+                        _tried.add(f"rename:{_sig}")
                         _rn_buf0 = _resolved_buffer(original, accepted)
                         _rn_lines = _rn_buf0.split("\n")
                         _rn_line = None

@@ -159,6 +159,64 @@ def test_rung_declines_no_rename_hint_shape(monkeypatch):
     assert declined[0]["symbol"] == "abcd"
 
 
+def test_a_trigger_decline_leaves_the_rung_armed_for_the_later_union(
+        monkeypatch):
+    """The tried key is claimed when the trigger ENGAGES, not at entry
+    (the tree-absent rung's rule): the accumulated union is an input the
+    (signature, buffer) key does not carry, so a round whose trigger saw
+    no member must not consume the rung for a later round whose
+    accumulated union names one — the same failures on the same buffer
+    come back (an answer put back by the restoration door) and the rung
+    must re-evaluate instead of sitting silently skipped."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = _FakeJournal()
+    orch.step = 1
+    orch.git = SimpleNamespace(repo=_ISOLATED_REPO)
+    orch.config = SimpleNamespace(
+        future=SimpleNamespace(),
+        policy=SimpleNamespace(max_whole_file_repair_seconds=1),
+    )
+
+    def _verify_file(*a, **k):
+        return SimpleNamespace(passed=False, hard_failures=[])
+
+    orch.verification = SimpleNamespace(verify_file=_verify_file)
+    monkeypatch.setattr(
+        "capybase.orchestrator._true_stage_sides",
+        lambda git, path: ({"current": ""}, ""))
+    monkeypatch.setattr(
+        orch, "_micro_stage_sides", lambda path: ({}, ""))
+    accepted = [(_unit(), _cand("int main() {\n  return q();\n}\n", "c0"))]
+    buf = "int main() {\n  return q();\n}\n"
+    plain = SimpleNamespace(
+        message="src/x.cpp:2:12: error: lvalue required as increment operand",
+        validator="c_builds")
+
+    # Round 1: no absent member anywhere — the trigger declines by name.
+    orch._whole_file_repair(
+        "src/x.cpp", accepted, buf, [plain], deterministic_only=True)
+    first = [p for et, p in orch.journal.events
+             if et == "rename_rung_declined"]
+    assert [p["reason"] for p in first] == ["no_compiler_absent_member"]
+
+    # Round 2: the SAME failures on the SAME buffer — the key's inputs
+    # are unchanged — but the accumulated union now names the member.
+    # The rung re-evaluates, engages, and its no-hint half declines by
+    # name. A key claimed at entry left this round silently rung-less.
+    union = SimpleNamespace(
+        message="src/x.cpp:2:22: error: 'class X' has no member named 'abcd'",
+        validator="c_builds")
+    orch._whole_file_repair(
+        "src/x.cpp", accepted, buf, [plain],
+        deterministic_only=True, accumulated_failures=[union])
+    second = [p for et, p in orch.journal.events
+              if et == "rename_rung_declined"]
+    assert any(p["reason"] == "no_rename_hint"
+               and p.get("symbol") == "abcd" for p in second), (
+        "the accumulated union must re-arm the rung its trigger decline "
+        "left armed")
+
+
 def test_exptok_variant_loop_prev_line_tail_wins_end_to_end(monkeypatch):
     """S29-113's loop driven through _whole_file_repair: the ladder
     reaches exptok (tree-absent and rename both decline on the
