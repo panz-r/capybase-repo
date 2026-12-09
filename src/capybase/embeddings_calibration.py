@@ -772,7 +772,8 @@ def _mad_ratio(current: float, baseline: float) -> float:
 
 
 def _median_shift(current: ScoreDistribution, baseline: ScoreDistribution) -> float:
-    """Absolute median shift between two distributions (0.0 if either is empty)."""
+    """Signed median shift (current − baseline) between two distributions
+    (0.0 if either is empty)."""
     if current.count == 0 or baseline.count == 0:
         return 0.0
     return current.median - baseline.median
