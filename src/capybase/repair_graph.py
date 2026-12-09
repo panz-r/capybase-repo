@@ -118,11 +118,27 @@ class Edge:
     tier: int = TIER_SPINE
 
 
-_LANG_FOR_EXT = {
-    ".py": "python", ".rs": "rust", ".c": "c", ".h": "c",
-    ".cpp": "cpp", ".hpp": "cpp", ".cc": "cpp", ".cxx": "cpp",
-    ".go": "go", ".js": "javascript", ".ts": "typescript",
-}
+#: extension → language, filled lazily from the abstract parser's map.
+_LANG_FOR_EXT: dict | None = None
+
+
+def _ensure_lang_for_ext() -> dict:
+    """Populate ``_LANG_FOR_EXT`` from the parser's extension map.
+
+    Done lazily (first call) rather than at import time so
+    ``repair_graph`` imports without pulling in the adapter stack, the
+    way ``cross_commit._ensure_lang_maps`` does. The hand table this
+    replaces was already behind the catalog — ``.mjs``/``.cjs``/``.jsx``/
+    ``.tsx``/``.hh`` read as "text", so those files got no entity,
+    reference or include edge in the repair arc — while the parser's map
+    makes the arc track parser coverage by construction.
+    """
+    global _LANG_FOR_EXT
+    if _LANG_FOR_EXT is None:
+        from capybase.adapters import abstract_parser
+        _LANG_FOR_EXT = dict(abstract_parser._EXT_LANG)
+    return _LANG_FOR_EXT
+
 
 _INCLUDE_RES = {
     # C/C++: #include "util.h" (quoted — the project-internal form)
@@ -140,7 +156,8 @@ _IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 def language_for(path: str) -> str:
     from pathlib import PurePosixPath
 
-    return _LANG_FOR_EXT.get(PurePosixPath(path).suffix.lower(), "text")
+    return _ensure_lang_for_ext().get(
+        PurePosixPath(path).suffix.lower(), "text")
 
 
 def _entities(text: str, language: str):

@@ -163,5 +163,20 @@ def test_lazy_stash_preserves_compile_units():
     assert "compile_commands" in edges[0].provenance
 
 
+def test_language_for_tracks_parser_coverage():
+    """repair_graph's extension table was a hand copy already behind the
+    parser's catalog: .tsx/.mjs/.hh read as "text", so those files got
+    no entity, reference or include edge in the repair arc. The table is
+    filled from the parser's extension map — the way the cross-commit
+    guardian fills its own — so the arc tracks parser coverage by
+    construction."""
+    from capybase.repair_graph import language_for
+
+    assert language_for("app.tsx") == "typescript"
+    assert language_for("loader.mjs") == "javascript"
+    assert language_for("util.hh") == "cpp"
+    assert language_for("notes.txt") == "text"    # unknown ext → text
+
+
 def test_tier_constants_declare_the_frontier():
     assert TIER_SPINE < TIER_SYMBOLS < TIER_INCLUDES < TIER_LANGUAGE
