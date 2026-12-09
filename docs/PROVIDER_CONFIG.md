@@ -87,16 +87,21 @@ python scripts/systemone_probe.py --provider <name>
 ## Resolution rules
 
 Precedence **per field**: CLI flag → environment variable → provider file.
+The `capybase` CLI itself defines only the two selection flags
+(`--provider`, `--profile`, plus the global `--config`); the per-field
+endpoint flags in the middle column live in the **eval harnesses**
+(`scripts/live_eval.py`, `scripts/live_eval_realworld.py`) — they are not
+`capybase` subcommand flags.
 
 | Field | CLI | Environment |
 |---|---|---|
-| provider selection | `--provider NAME_OR_PATH` | `CAPYBASE_PROVIDER` |
-| LLM base URL | `--base-url` | `CAPYBASE_BASE_URL` |
-| LLM model id | `--model` | `CAPYBASE_MODEL` |
-| API key | `--api-key` | `CAPYBASE_API_KEY` |
-| calibration profile | `--profile` | `CAPYBASE_PROFILE` |
-| embeddings URL / model | `--embeddings-base-url` / `--embeddings-model` | `CAPYBASE_EMBEDDINGS_BASE_URL` / `CAPYBASE_EMBEDDINGS_MODEL` |
-| decisions URL / model / key | `--systemone-base-url` / `--systemone-model` / `--systemone-api-key` | `CAPYBASE_SYSTEMONE_BASE_URL` / `CAPYBASE_SYSTEMONE_MODEL` / `CAPYBASE_SYSTEMONE_API_KEY` |
+| provider selection | `--provider NAME_OR_PATH` (`capybase`) | `CAPYBASE_PROVIDER` |
+| calibration profile | `--profile` (`capybase`) | `CAPYBASE_PROFILE` |
+| LLM base URL | `--base-url` (harness only) | `CAPYBASE_BASE_URL` |
+| LLM model id | `--model` (harness only) | `CAPYBASE_MODEL` |
+| API key | `--api-key` (harness only) | `CAPYBASE_API_KEY` |
+| embeddings URL / model | `--embeddings-base-url` / `--embeddings-model` (harness only) | `CAPYBASE_EMBEDDINGS_BASE_URL` / `CAPYBASE_EMBEDDINGS_MODEL` |
+| decisions URL / model / key | `--systemone-base-url` / `--systemone-model` / `--systemone-api-key` (harness only) | `CAPYBASE_SYSTEMONE_BASE_URL` / `CAPYBASE_SYSTEMONE_MODEL` / `CAPYBASE_SYSTEMONE_API_KEY` |
 
 Hard refusals — `ProviderError` with fix instructions, never a guess:
 
