@@ -345,6 +345,32 @@ def test_rr22_36_code_shaped_at_lines_stay_literal():
     assert "def serialize():" in out
 
 
+def test_factor_declines_on_a_literal_the_recognizer_consumes():
+    """The factoring guard matched the RAW side cell while ref_index (the
+    expansion recognizer) matches the STRIPPED line. Two literal shapes
+    slip past the raw guard yet are consumed as references once echoed:
+    an indented, decorator-shaped `    @A1`, and a column-0 `@A1` in a
+    CRLF side (the raw cell ends in \\r, which the reference anchor's
+    end-of-line never accepts). The guard must apply the recognizer's
+    own predicate, so factoring declines and the caller keeps the
+    unfactored prompt."""
+    common = [f"shared_value_{i} = {i}" for i in range(8)]
+    lf_base = "\n".join(["start()"] + common + ["end()"]) + "\n"
+    lf_cur = "\n".join(["start()", "    @A1"] + common + ["end()"]) + "\n"
+    lf_rep = "\n".join(["START()"] + common + ["end()"]) + "\n"
+    # the recognizer consumes both shapes the raw guard passes
+    assert ref_index("    @A1") == 0
+    assert ref_index("@A1\r") == 0
+    assert factor_common_spans(
+        lf_base, lf_cur, lf_rep, min_run=2, min_shared_lines=8) is None
+    # CRLF sides: the column-0 literal hides behind the \r terminator
+    crlf_base = "\r\n".join(["start()"] + common + ["end()"]) + "\r\n"
+    crlf_cur = "\r\n".join(["start()", "@A1"] + common + ["end()"]) + "\r\n"
+    crlf_rep = "\r\n".join(["START()"] + common + ["end()"]) + "\r\n"
+    assert factor_common_spans(
+        crlf_base, crlf_cur, crlf_rep, min_run=2, min_shared_lines=8) is None
+
+
 def _csp_lines(base, edits):
     """Apply {start: (n_delete, [new_lines])} edits to a base line
     list, returning the edited list (1-based start, inclusive)."""

@@ -156,7 +156,12 @@ def factor_common_spans(
     # position, passing the exactly-once/ascending checks). Factoring
     # DECLINES on the shape (the cap-declines law's form); the
     # caller keeps the unfactored prompt, byte-identical.
-    if any(_REF_RE.match(ln) for ln in
+    # The guard applies the RECOGNIZER's predicate (ref_index strips
+    # before matching): an indented literal (`    @A1`, decorator-
+    # shaped) or a column-0 literal in a CRLF side (the raw cell ends
+    # in \r) passes a raw-line match, ships as a factored prompt, and
+    # is consumed as a reference once the resolution echoes it.
+    if any(_REF_RE.match(ln.strip()) for ln in
            cur_lines + rep_lines + base_lines):
         return None
 
