@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 from dataclasses import dataclass
 
 from capybase.lookahead import plumbing_env
@@ -189,14 +188,20 @@ def _ensure_series_objects(source_repo, base_sha, upstream_sha,
     # A stalled promisor (dead VPN, hung mirror) wedged the gate
     # until the case wall burned — the R34-F2 pattern here: an
     # env-overridable wall breaching into the named refusal the
-    # failure branch below already carries.
+    # failure branch below already carries. The wall must kill the
+    # WHOLE GROUP: cat-file serves the batch by spawning `git fetch`
+    # as a child, and that grandchild holds the captured pipes —
+    # subprocess.run killed only the direct child and then blocked
+    # on communicate() until the pipes closed, parking the call
+    # past the wall in the one scenario the wall was built for (the
+    # bounded runner kills the group before it reads).
     import os as _os
     import math as _math
     try:
         _fetch_wall = float(_os.environ.get(
             "CAPYBASE_PROMISOR_FETCH_WALL", "300"))
         # RR33-30: float() catches only ValueError — inf/nan escaped
-        # as OverflowError/TypeError from subprocess.run's timeout,
+        # as OverflowError/TypeError from the runner's timeout,
         # crashing materialize_series_context before its fallback;
         # 0 silently REMOVED the wall RR28-12 built. Non-finite or
         # non-positive reads as the documented default (RR33-07's
@@ -205,13 +210,12 @@ def _ensure_series_objects(source_repo, base_sha, upstream_sha,
             _fetch_wall = 300.0
     except ValueError:
         _fetch_wall = 300.0
-    try:
-        batch = subprocess.run(
-            ["git", "-C", str(source_repo), "cat-file",
-             "--batch-check"],
-            input=bare, capture_output=True, text=True,
-            env=plumbing_env(), timeout=_fetch_wall or None)
-    except subprocess.TimeoutExpired:
+    from capybase.process_hygiene import _run_bounded
+    batch, _expired = _run_bounded(
+        ["git", "-C", str(source_repo), "cat-file", "--batch-check"],
+        timeout=_fetch_wall or None, cwd=None, env=plumbing_env(),
+        input=bare, text=True)
+    if _expired:
         return False, ("the promisor's lazy fetch breached the "
                        f"wall ({_fetch_wall:.0f}s; "
                        "CAPYBASE_PROMISOR_FETCH_WALL) — the series' "

@@ -30,7 +30,10 @@ def test_rr28_12_promisor_fetch_wall_breaches_into_the_refusal(
     wedged the partial-clone gate until the case wall burned — the
     exact shape R34-F2 eliminated for probes. The env-overridable
     wall breaches into the named refusal the failure branch already
-    carries."""
+    carries. The stall is simulated at the reader's deadline — the
+    wall lives in the bounded runner's expiry now (group kill, drain,
+    the expired flag the refusal reads); the env wall's REACH and the
+    named refusal are pinned live."""
     import subprocess
     repo = tmp_path / "r"
     repo.mkdir()
@@ -43,16 +46,22 @@ def test_rr28_12_promisor_fetch_wall_breaches_into_the_refusal(
     head = git(repo, "rev-parse", "HEAD").stdout.strip()
 
     from capybase import materialization as M
-    real_run = subprocess.run
+    from capybase import process_hygiene as _ph
+    real_reader = _ph.capped_communicate
 
     seen_timeout = {}
-    def stalled_batch(cmd, *a, **k):
+    def stalled_read(proc, cmd, timeout, deadline, **k):
         if "cat-file" in cmd:
-            seen_timeout["wall"] = k.get("timeout")
-            raise subprocess.TimeoutExpired(cmd, k.get("timeout") or 1)
-        return real_run(cmd, *a, **k)
+            seen_timeout["wall"] = timeout
+            # the stalled promisor: the read never returns inside the
+            # wall — force the deadline arm the real stall reaches,
+            # through the runner's own expiry machinery (the group
+            # kill, the drain, the expired flag the refusal reads)
+            return real_reader(proc, cmd, timeout,
+                               _ph.time.monotonic(), **k)
+        return real_reader(proc, cmd, timeout, deadline, **k)
 
-    monkeypatch.setattr(M.subprocess, "run", stalled_batch)
+    monkeypatch.setattr(_ph, "capped_communicate", stalled_read)
     monkeypatch.setenv("CAPYBASE_PROMISOR_FETCH_WALL", "0.5")
     ok, reason = M._ensure_series_objects(str(repo), head, head, head)
     assert ok is False
