@@ -9341,8 +9341,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         ``persisted`` = the injected symbol is still named by a
         symbol-error (the declaration form/scope was ineffective —
         0126: `cache` declared, still 'not declared' one build later);
-        ``cleared`` = the error is gone. Journal-only: the declaration
-        arm's tuning rests on this distribution."""
+        ``cleared`` = the error is gone; the declaration arm's tuning
+        rests on this distribution. The same event decides a revert:
+        when the symbol persists AND the same gate counts more errors
+        than before the inject, the stash — the pre-inject accepted
+        pairs, with the tried set and its key — is returned and the
+        caller puts it back in place of the accepted list. None is
+        returned otherwise. A stash made in another step is never
+        resolved here."""
         pend = getattr(self, "_pending_inject_outcome", None)
         if not pend or pend.get("path") != path:
             return
