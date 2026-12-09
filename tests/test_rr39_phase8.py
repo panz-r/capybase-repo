@@ -204,19 +204,31 @@ def test_rr39_64_missing_reason_field_never_keys():
 
 
 def test_rr39_65_fenced_adjudication_json_parses():
-    import inspect
-    from capybase import orchestrator as O
-    src = inspect.getsource(O)
-    region = src[src.index("def _adjudicate_raw"):]
-    region = region[:region.index("def ", 10)]
-    # count fences on CODE lines only (the second review: a comment
-    # mentioning ```json satisfied the window while the strip line
-    # could regress unseen)
-    code = "\n".join(l for l in region.split("\n")
-                     if not l.lstrip().startswith("#"))
-    assert "```" in code, (
-        "the adjudication strips markdown fences before json.loads "
-        "(pre-fix: local backends' fenced payloads failed to None)")
+    """RR39-65, behavioral since the adjudication ask parses its reply
+    through the shared micro JSON parser (the source-grep pin — RF-977's
+    family — died with the local fence regex): a fenced reply parses
+    like a bare one (pre-fix: local backends' fenced payloads failed
+    to None) and an unparseable reply still declines."""
+    from types import SimpleNamespace as NS
+    from capybase.orchestrator import Orchestrator
+
+    def adjudicate(reply):
+        o = Orchestrator.__new__(Orchestrator)
+        o.resolution_engine = NS(
+            raw_complete=lambda *a, **k: NS(
+                text=reply, finish_reason="stop"),
+            config=NS(max_tokens=2048))
+        return o._adjudicate_raw("decide")
+
+    fenced = ('```json\n{"choice": "current", "confidence": 0.9,\n'
+              ' "reason": "replayed drops the check"}\n```\n')
+    assert adjudicate(fenced) == {
+        "choice": "current", "confidence": 0.9,
+        "reason": "replayed drops the check"}
+    assert adjudicate('{"choice": "replayed", "confidence": 0.8,'
+                      ' "reason": "ok"}') == {
+        "choice": "replayed", "confidence": 0.8, "reason": "ok"}
+    assert adjudicate("I cannot decide.") is None
 
 
 def test_rr39_66_fence_tag_trailing_space_matches():
