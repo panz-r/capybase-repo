@@ -308,7 +308,6 @@ from capybase.edit_patterns import (  # noqa: F401 — compat surface
 # so every existing import and monkeypatch seam keeps working.
 from capybase.diagnostic_text import (  # noqa: F401 — compat surface
     _FIXIT_RE,
-    _UNIT_VARIANT_PROV,
     _categorize_failure_mode,
     _count_gcc_errors,
     _error_class,
@@ -9160,7 +9159,9 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 unit_id=unit.unit_id,
                 model_name="deterministic",
                 prompt_version="deterministic_unit_variant",
-                provenance=_UNIT_VARIANT_PROV.get(_uv_family, ""),
+                provenance=("deterministic_mismatch_closer"
+                            if _uv_family == "closer"
+                            else "deterministic_string_close"),
                 resolved_text=region_text,
                 self_reported_confidence=0.7,
                 explanation=(

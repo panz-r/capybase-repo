@@ -202,14 +202,6 @@ def _python_seam_delimiter_variants(
             break
     return out
 
-#: The unit-variant families' provenance values (S30-16) — a module
-#: map so the provenance scanner's dynamic-lookup form covers the site
-#: and the registration test holds the values.
-_UNIT_VARIANT_PROV: dict[str, str] = {
-    "closer": "deterministic_mismatch_closer",
-    "string": "deterministic_string_close",
-}
-
 def _python_find_unterminated_string_line(text: str) -> "tuple[int, str] | None":
     """(line_1based, quote_char) of the first physical line that opens a
     non-triple string and ends the line unclosed, or None.

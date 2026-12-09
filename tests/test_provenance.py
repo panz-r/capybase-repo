@@ -298,6 +298,16 @@ def test_each_resolution_site_stamps_a_known_provenance():
                     f"{f.name}: f-string provenance head {head!r} matches no "
                     f"registered value")
             
+            elif (pt := re.search(
+                    r'provenance\s*=\s*\(\s*"([^"]*)"\s+if\b.*?\belse\s+'
+                    r'"([^"]*)"\s*\)', body, re.S)) and all(
+                    t == LEGACY_PROVENANCE
+                    or base_provenance(t) in PROVENANCE_LABELS
+                    for t in pt.groups()):
+                # A two-literal ternary (e.g. the unit-variant stamp's
+                # family pick): both arms are static values, validated
+                # here like the plain literal above.
+                pass
             elif re.search(r'provenance\s*=\s*\w+\.(?:get|__getitem__)', body):
                 # Dynamic lookup (e.g. _PROV_MAP.get(cand_id)) — the values
                 # are validated at runtime via PROVENANCE_VALUES registration.
