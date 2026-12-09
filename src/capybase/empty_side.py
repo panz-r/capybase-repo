@@ -530,6 +530,14 @@ class EmptySideMixin:
             wire_error = f"{type(_fk).__name__}"
 
         if chosen == honor:
+            _u = self._dr_union(unit, region_base, other_block,
+                                region_survivor)
+            if _u is False:
+                return None
+            # the union is the acceptance authority (the sibling
+            # deleted-kind arm's order): journal the honor decision only
+            # for a unit the union did not decline — an emit before it
+            # recorded "honor" for a merge that never resolved
             self.journal.emit(
                 "empty_side_decision",
                 {"outcome": "honor", "chosen": chosen,
@@ -542,10 +550,6 @@ class EmptySideMixin:
                  "obligations": len(ev["obligated"]),
                  "commit_subject": ev["subject"]},
                 step_index=self.step, path=unit.path, unit_id=unit.unit_id)
-            _u = self._dr_union(unit, region_base, other_block,
-                                region_survivor)
-            if _u is False:
-                return None
             return self._accept_empty_side_winner(
                 unit, _u or "", "regional deletion honored (decision fork)",
                 deleting_is_current)

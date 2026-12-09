@@ -370,3 +370,27 @@ def test_numbers_only_payload_fits_any_window():
         fake, unit, survivor, False, 0.95, base, survivor)
     q = _question_of(client)
     assert q.packet_chars() < 3_000     # the payload asymmetry, pinned
+
+
+# ---------------------------------------------------------------------------
+# the journal order and the packet shape (the decision fork's record)
+# ---------------------------------------------------------------------------
+
+
+def test_honor_journals_only_after_the_union_holds():
+    """(fails pre-fix): the honor arm journaled `outcome: honor` BEFORE
+    the deletion-respecting union could decline — the journal then held
+    an honor decision for a unit the caller declined (the union's False
+    arm returns None and the caller's decline reads "ambiguous"), and
+    any honored-deletion census overcounted. The sibling deleted-kind
+    arm runs the union first; the fork arm now does too."""
+    fake = _FakeOrch()
+    client = _Client(_outcome(HONOR))
+    # the union's documented decline contract: False — the keeper's
+    # addition lives in a non-grouping body (a modify/delete the model
+    # judges); the arm must return None with no decision journaled
+    fake._dr_union = lambda *a, **k: False
+    out, unit = _drive_full(fake, client)
+    assert out is None
+    assert fake._accepts == []
+    assert fake.journal.events == []   # never an honor for a declined unit
