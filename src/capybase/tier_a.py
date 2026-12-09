@@ -102,13 +102,14 @@ def consider_tier_a(correctness_rate, judged: int, *,
     becomes the documented default here (the verdict stays gated,
     never vacuous); the CLI names the refusal for flag-supplied
     values before any work runs."""
-    from capybase.numeric import finite_float
+    from capybase.numeric import finite_float, positive_int
     rate_bar = finite_float(rate_bar, RATE_BAR)
     if rate_bar <= 0:
         rate_bar = RATE_BAR
-    if not isinstance(min_judged, int) or isinstance(min_judged, bool) \
-            or min_judged <= 0:
-        min_judged = MIN_JUDGED
+    # the corpus bar crosses the named intake reader (ONE spelling
+    # each): garbage walls to the documented default, an integral
+    # float survives — the hand-rolled isinstance test refused it
+    min_judged = positive_int(min_judged) or MIN_JUDGED
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     if correctness_rate is None:
         return TierADecision(

@@ -144,13 +144,14 @@ def consider_enforcement(rows, *, min_shadowed: int = MIN_SHADOWED,
     shares the unvalidated float intake; the polarity here is the
     dangerous direction). Garbage bars become the documented
     defaults; the CLI names the refusal for flag values."""
-    from capybase.numeric import finite_float
+    from capybase.numeric import finite_float, positive_int
     rate_bar = finite_float(rate_bar, RATE_BAR)
     if rate_bar <= 0:
         rate_bar = RATE_BAR
-    if not isinstance(min_shadowed, int) or isinstance(min_shadowed, bool) \
-            or min_shadowed <= 0:
-        min_shadowed = MIN_SHADOWED
+    # the corpus bar crosses the named intake reader (ONE spelling
+    # each): garbage walls to the documented default, an integral
+    # float survives — the hand-rolled isinstance test refused it
+    min_shadowed = positive_int(min_shadowed) or MIN_SHADOWED
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     deduped = dedup_verdicts(rows)
     n = len(deduped)
