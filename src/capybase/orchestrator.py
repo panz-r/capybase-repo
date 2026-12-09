@@ -8361,14 +8361,14 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         pristine_side_texts: list | None = None,
         sibling_only_failure: bool = False,
     ):
-        """S28-358: re-validate the session's gate-passing buffers for
+        """S28-358: re-validate this step's gate-passing buffers for
         ``path``, newest first; return ``(accepted, buffer, validation)``
         for the first that passes the gate AGAIN, or None.
 
         The t44 duckdb-0001 anatomy: the same bytes passed verify_file in
         one repeat and failed in the other; the failure cascade ended at
         the side-takeover rescue replacing the near-oracle candidate. The
-        stash is a GATE fact (it passed this session's gate) — the rescue
+        stash is a GATE fact (it passed this step's gate) — the rescue
         re-validates through the same gate, never a preservation proxy
         (S28-341). Skips the entry identical to the just-failed buffer."""
         entries = list(reversed(
@@ -8395,6 +8395,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _rescue_counts = getattr(
                 self, "_gate_pass_rescue_counts", None)
             if _rescue_counts is None:
+                # session-scoped: the cap persists across steps — only the
+                # stash it caps is cleared at each step open
                 _rescue_counts = self._gate_pass_rescue_counts = {}
             _rk = (path, _sha)
             _rn = _rescue_counts.get(_rk, 0)
@@ -8431,6 +8433,8 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             _sib_counts = getattr(
                 self, "_gate_pass_sibling_rescue_counts", None)
             if _sib_counts is None:
+                # session-scoped: the cap persists across steps — only the
+                # stash it caps is cleared at each step open
                 _sib_counts = self._gate_pass_sibling_rescue_counts = {}
             _sn = _sib_counts.get(_rk, 0)
             if sibling_only_failure and _sn >= 8:
@@ -8470,7 +8474,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 self_reported_confidence=0.7,
                 explanation=(
                     "S28-358: this exact buffer passed the file gate "
-                    "earlier this session; the later candidate failed, "
+                    "earlier this step; the later candidate failed, "
                     "so the stash head was re-validated and restored"),
             )
             self.journal.emit(
@@ -15920,7 +15924,8 @@ attach_brief_advisory(prompt, _brief, _budget)
         of a non-UTF-8 side post-Phase-1) strict-raised here and the
         best-effort guard swallowed it: the near-oracle dropped from
         the rescue memory on exactly the cases that thrash the ladder.
-        The stash is session-local, so the encoding form is free.
+        The stash is step-scoped (cleared at each step open), so the
+        encoding form is free.
         """
         try:
             _gpc_sha = hashlib.sha1(
