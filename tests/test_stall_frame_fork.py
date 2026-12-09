@@ -850,6 +850,9 @@ def test_the_probe_flavor_gates_a_throwaway_result_and_the_take_the_steps_own():
         return True
     holder = SimpleNamespace(step=3, journal=_Journal(), _micro_patched_paths=[])
     holder._run_tests = _run_tests
+    # the take stages through the real helper (nothing is patched here)
+    holder._stage_shipped_paths = (
+        Orchestrator._stage_shipped_paths.__get__(holder))
     result = StepResult(step_index=3)
     result.tests_passed = False
     result.units_by_path = {"pkg/a.c": []}
