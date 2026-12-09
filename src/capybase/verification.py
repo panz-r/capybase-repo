@@ -12190,7 +12190,7 @@ class VerificationEngine:
         try:
             from capybase.adapters import lsp as lsp_mod
         except Exception:  # noqa: BLE001
-            return False
+            return False, None
         runner = lsp_mod.RustAnalyzerRunner(
             cargo_path=self.config.cargo_path,
             rust_analyzer_path=self.config.rust_analyzer_path,

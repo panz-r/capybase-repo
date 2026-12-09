@@ -453,6 +453,25 @@ def test_preexisting_errors_in_baseline_are_not_new():
     assert hard == []
 
 
+def test_lsp_import_failure_returns_the_pair_contract(monkeypatch):
+    # The arm exists for the case the lsp adapter cannot import at all;
+    # it kept the pre-pair return shape and gave back the scalar False,
+    # so the caller's `used_cargo, cargo_repaired = ...` unpack raised
+    # TypeError and the whole file gate aborted instead of falling back
+    # to standalone rustc — the fallback this arm is the door to.
+    import sys
+    import capybase.adapters as adapters_pkg
+    monkeypatch.setitem(sys.modules, "capybase.adapters.lsp", None)
+    monkeypatch.delattr(adapters_pkg, "lsp", raising=False)
+    eng = _syntax_engine()
+    hard = []
+    features: dict = {}
+    ran, repaired = eng._run_cargo_syntax_check(
+        "f.rs", "<<<<<<<\na\n=======\nb\n>>>>>>>\n", "fn a() {}\n",
+        "/tmp/r", hard, features)
+    assert ran is False and repaired is None
+
+
 # ---------------------------------------------------------------------------
 # S30-115: the use rung's FIRE-SITE — _run_cargo_syntax_check composes
 # _try_cross_file_use (its first caller ever; the C arm's ladder seat is
