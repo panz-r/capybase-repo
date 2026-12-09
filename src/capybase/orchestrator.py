@@ -30954,9 +30954,10 @@ attach_brief_advisory(prompt, _brief, _window)
             RUNG_NOTES, TYPED_KINDS, apply_typed_transform,
             build_repair_prompt, parse_transform_plan)
 
+        from capybase.repair_graph import diagnostic_node_key
         diag = next((d for d in roots
-                     if f"D{roots.index(d)}:{d.path or '?'}:"
-                     f"{(d.symbol or '')[:40]}" == cluster.diagnostic), None)
+                     if diagnostic_node_key(roots.index(d), d)
+                     == cluster.diagnostic), None)
         if diag is None:
             return []
 

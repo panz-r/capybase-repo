@@ -213,3 +213,18 @@ def test_distance_cap_enforced_by_depth():
     # the walk itself is depth-bounded
     assert g.files_including("far.h", max_depth=2) == {"mid2.h", "mid1.h"}
     assert g.files_including("far.h") == {"mid2.h", "mid1.h", "main.c"}
+
+
+def test_every_cluster_lookup_key_goes_through_the_one_spelling():
+    """The diagnostic node key is spelled once, in repair_graph
+    (diagnostic_node_key): the producer and every orchestrator seat
+    that builds or compares a key call it. The causal repair's
+    typed-plan seat hand-spelled a fourth copy to find a cluster's root
+    diagnostic; a drift from the producer's spelling reads as "no
+    repair application" on every round."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parent.parent
+           / "src" / "capybase" / "orchestrator.py").read_text()
+    assert 'f"D{' not in src
+    assert src.count("diagnostic_node_key(") == 3
