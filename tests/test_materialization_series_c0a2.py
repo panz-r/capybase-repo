@@ -827,8 +827,10 @@ def test_a_non_utf8_conflicted_path_is_recognised():
             repo, merge_sha, case_path=name,
             current_text="guide v2\n", replayed_text="")
         assert check.usable is True
-        target = Path(tempfile.mkdtemp(
-            prefix="c0a2-utf8-t-", dir=str(repo.parent))) / "r"
+        # the target nests INSIDE the fixture's own scratch dir, so
+        # the finally below removes everything (a separate mkdtemp
+        # parent for it littered tmpfs)
+        target = repo / "target-work"
         result = materialize_series_context(
             repo, merge_sha, target, conflict_path=name,
             current_text="guide v2\n", replayed_text="")
