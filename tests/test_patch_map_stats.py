@@ -21,6 +21,7 @@ import pytest
 from capybase.candidate_ref import run_candidate_rebase
 from capybase.config import Config
 from capybase.patch_map.stats import UNIQUELY_LOCATABLE, aggregate_roots
+from capybase.patch_map.types import MappingKind
 from capybase.resolution_engine import ResolutionEngine
 
 @pytest.fixture(autouse=True)
@@ -423,3 +424,46 @@ def test_rr23_24_non_dict_lines_and_refused_reads_never_crash_the_sweep(
         assert stats2.errors == 1
     finally:
         os.chmod(j, 0o644)
+
+
+def _journal_events(report) -> list[dict]:
+    journal = Path(report.state_path).parent / "session" / "journal.jsonl"
+    return [json.loads(line) for line in journal.read_text().splitlines()]
+
+
+def _value_conflict_flagged(tmp_path: Path, name: str, monkeypatch):
+    """The value-conflict rebase under BOTH patch-map flags: the rescue
+    attempts at the conflict and the at-conflict shadow runs at gather
+    — two patch_map_conflict events, two writers of report files."""
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP", "1")
+    monkeypatch.setenv("CAPYBASE_PATCH_MAP_TRANSPORT", "1")
+    repo = _value_conflict_repo(tmp_path, name)
+    engine = ResolutionEngine(_config(repo).model, client=FailingClient())
+    report = run_candidate_rebase(
+        _config(repo), repo, "main", resolution_engine=engine)
+    assert report.escalated
+    events = [e for e in _journal_events(report)
+              if e.get("event_type") == "patch_map_conflict"]
+    rescue = [e for e in events if "paths" in e.get("payload", {})]
+    assert rescue, "the rescue's own conflict event (carries the paths)"
+    return report, rescue[0]["payload"]
+
+
+def test_rescue_summary_writes_its_own_filename(tmp_path, monkeypatch):
+    """The at-conflict shadow (the full report) and the transport rescue
+    (the flat summary) both wrote patch_map/conflict-{oid}.json — the
+    last writer won and each event's report pointer could name the
+    other shape. The rescue's summary carries its own filename."""
+    report, payload = _value_conflict_flagged(
+        tmp_path, "r-summary-file", monkeypatch)
+    session = Path(report.state_path).parent / "session"
+    oid12 = payload["commit"][:12]
+    full = session / "patch_map" / f"conflict-{oid12}.json"
+    transport = session / "patch_map" / f"conflict-{oid12}-transport.json"
+    assert full.is_file(), full
+    assert transport.is_file(), transport
+    full_data = json.loads(full.read_text())
+    t_data = json.loads(transport.read_text())
+    assert "counts_by_kind" in full_data       # the shadow's full schema
+    assert "files" in t_data and "counts_by_kind" not in t_data
+    assert payload["report"].endswith(f"conflict-{oid12}-transport.json")

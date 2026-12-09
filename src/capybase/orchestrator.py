@@ -7199,6 +7199,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
         # rescued step must read as the conflict it resolved, not as
         # "(no conflicts)".
         conflicted = [u.path for u in self.git.list_unmerged_paths()]
+        # A DISTINCT filename for this flat summary: the at-conflict
+        # shadow writes its FULL report to conflict-{oid}.json and both
+        # producers fire for a stop the rescue declines — one filename
+        # meant the last writer won and each event's report pointer
+        # could name the other shape.
         self._shadow_emit(
             "patch_map_conflict",
             {"commit": stopped, "head": head,
@@ -7206,11 +7211,11 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
              "paths": conflicted,
              "counts": kind_counts,
              "eligibility_counts": plan.counts(),
-             "report": f"patch_map/conflict-{stopped[:12]}.json"},
+             "report": f"patch_map/conflict-{stopped[:12]}-transport.json"},
             self.step)
         out_dir = self.paths.root / "patch_map"
         out_dir.mkdir(parents=True, exist_ok=True)
-        (out_dir / f"conflict-{stopped[:12]}.json").write_text(
+        (out_dir / f"conflict-{stopped[:12]}-transport.json").write_text(
             _json.dumps({"commit": stopped, "head": head,
                          "counts": plan.counts(),
                          "eligibility_counts": plan.counts(),
