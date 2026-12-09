@@ -26535,7 +26535,28 @@ attach_brief_advisory(prompt, _brief, _window)
                                         f"F1 rescue from no-progress: "
                                         f"{_np_f1_side} compiles cleanly"),
                                 )
+                                # 2026-12-01: the validation on the outcome
+                                # is the accepted text's own — the rescue
+                                # used to return with the REJECTED
+                                # candidate's failed verdict still stamped,
+                                # so the experience store recorded an
+                                # accepted side-take labelled with the
+                                # failed unit's features. Verify the
+                                # landed side (as the whole file it is)
+                                # and stamp that verdict.
+                                _np_val = None
+                                try:
+                                    _np_val = self.verification.verify(
+                                        _np_unit, _np_cand)
+                                    self._journal_validation(
+                                        unit, _np_cand, _np_val)
+                                except Exception as _np_exc:  # noqa: BLE001 — rescue is best-effort
+                                    self._note_swallowed(
+                                        "f1_noprogress_rescue", _np_exc,
+                                        unit.path)
+                                    _np_val = None
                                 outcome.accepted = _np_cand
+                                outcome.validation = _np_val
                                 outcome.escalated = False
                                 outcome.mechanism = "f1_noprogress_rescue"
                                 # RF-959: the ACCEPT record on the returned
@@ -26544,7 +26565,7 @@ attach_brief_advisory(prompt, _brief, _window)
                                 self._record_resolution_attempt(
                                     outcome,
                                     mechanism="f1_noprogress_rescue",
-                                    candidate=_np_cand, validation=None,
+                                    candidate=_np_cand, validation=_np_val,
                                     decision="accept",
                                     reason=(
                                         f"F1 rescue from no-progress: "

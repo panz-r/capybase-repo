@@ -114,3 +114,123 @@ def test_best_of_n_seat_records_what_it_swallows():
     assert engine.draws == [0.4, 0.6]     # the swallow still falls through
     assert any(seat == "r3_best_of_n"
                for seat, _exc in journal.swallowed)
+
+
+# ----------------------------------------------- F1 no-progress rescue accept
+
+_BASE = "fn keep() {\n    done();\n}\n"
+_CUR = _BASE + "cur_only();\n"
+_REP = _BASE + "rep_only();\n"
+_WT = (_BASE + "<<<<<<< OURS\ncur_only();\n=======\nrep_only();\n"
+       ">>>>>>> THEIRS\n")
+
+
+def _rust_unit():
+    from capybase.conflict_model import ConflictSide, ConflictUnit
+    return ConflictUnit(
+        session_id="s", step_index=1, path="src/lib.rs", language="rust",
+        unit_id="src/lib.rs:u1", marker_span=(3, 7),
+        base=ConflictSide(label="BASE", text=_BASE),
+        current=ConflictSide(label="CURRENT_UPSTREAM_SIDE", text=_CUR),
+        replayed=ConflictSide(label="REPLAYED_COMMIT_SIDE", text=_REP),
+        original_worktree_text=_WT)
+
+
+def _rescue_orch(journal, calls, recorded):
+    """A bare orchestrator whose collaborators drive
+    ``_resolve_unit_core_inner`` to the no-progress rescue: a candidate
+    whose hard-failure signature repeats (line number shifts, the
+    normalized shape does not), a risk engine that keeps retrying, and
+    an F1 probe whose current side compiles cleanly."""
+    orch = object.__new__(Orchestrator)
+    orch.journal = journal
+    orch.step = 1
+    orch.config = NS(
+        policy=NS(max_wall_time_per_unit_seconds=600.0,
+                  max_retries_per_unit=3, cegis_convergence_threshold=2),
+        routing=NS(enabled=False),
+        model=NS(enable_self_consistency=False, two_pass=False,
+                 diverse_sampling=False, temperature=0.2,
+                 sampling_temperature=0.4, samples=1, samples_complex=None),
+        journal=NS(enabled=False, store_validations=False,
+                   store_prompts=False, store_candidates=False,
+                   store_raw_responses=False),
+        future=NS())
+    orch._history_service = None
+    orch._history_plan = None
+    orch._future_obligation_validator = NS(
+        set_obligations=lambda o: None)
+    orch._set_future_obligations_prompt_block = lambda u: None
+    orch.context_builder = NS(
+        build=lambda u: NS(token_estimate=42, retrieval_scores=[],
+                           retrieval_explanations=[]),
+        last_retrieval_error=None)
+    from capybase.conflict_model import CandidateResolution
+    broken = CandidateResolution(
+        candidate_id="broken", unit_id="u", model_name="fake",
+        prompt_version="v",
+        resolved_text="fn compute() {\n    let v = 1\n")
+
+    def _propose(u, ctx, **k):
+        return [broken]
+
+    def _verify(u, c, **k):
+        if (getattr(c, "prompt_version", "") or "") == "f1_noprogress_rescue":
+            return NS(passed=True, hard_failures=[], warnings=[])
+        calls["verify"] += 1
+        fail = NS(validator="rustc", severity="error",
+                  message="src/lib.rs:%d: error[E0308]: mismatched kinds"
+                          % (11 * calls["verify"]))
+        return NS(passed=False, hard_failures=[fail], warnings=[])
+
+    def _verify_file(*a, **k):
+        return NS(passed="cur_only" in (k.get("whole_text") or ""))
+
+    orch.resolution_engine = NS(propose=_propose)
+    orch.verification = NS(verify=_verify, verify_file=_verify_file)
+    orch.risk = NS(decide=lambda *a, **k: NS(
+        action="retry", reasons=[], required_followups=[]))
+    orch.git = NS(repo="fake-repo")
+    orch._f1_compile_clean_mech = NS(
+        set_compiling_sides=lambda d, path=None: None)
+    orch._pipeline = lambda: NS(execute=lambda stage, ctx: NS(
+        action="takeover", mechanism="f1_compile_clean_takeover",
+        metadata={"side": "current"}))
+    orch._micro_stage_sides = lambda p: (
+        {"current": _CUR, "replayed": _REP}, _BASE)
+    orch._record_resolution_attempt = (
+        lambda *a, **k: recorded.append((a, k)))
+    orch._journal_validation = \
+        Orchestrator._journal_validation.__get__(orch)
+    orch._note_swallowed = Orchestrator._note_swallowed.__get__(orch)
+    orch.cost_ledger = NS(totals=lambda: {"model_calls": 0})
+    orch._validation_calls = 0
+    orch._step_residual_count = lambda: 0
+    orch._unit_obligation_count = lambda u: 0
+    orch._shared_embedder = None
+    return orch
+
+
+def test_f1_noprogress_rescue_stamps_the_landed_sides_verdict():
+    """The validation on the outcome is the accepted text's own. Before
+    the fix the no-progress rescue returned with the REJECTED
+    candidate's failed verdict still on ``outcome.validation`` — the
+    experience store then recorded an accepted side-take labelled with
+    the failed unit's features, and the coverage rollup folded those
+    hard failures into the session sample."""
+    journal = _RecJournal()
+    calls = {"verify": 0}
+    recorded = []
+    orch = _rescue_orch(journal, calls, recorded)
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=2)
+    assert outcome.mechanism == "f1_noprogress_rescue"
+    assert (outcome.accepted is not None
+            and outcome.accepted.prompt_version == "f1_noprogress_rescue")
+    assert outcome.validation is not None, "no verdict stamped on the accept"
+    assert outcome.validation.passed, (
+        "the rejected candidate's failed verdict is still on the outcome")
+    assert recorded and recorded[0][1]["validation"] is outcome.validation
