@@ -297,7 +297,7 @@ def _owned_worktrees(git: GitBackend, repo: Path) -> list[str]:
 
 #: Session-journal events that close a session. A journal whose LAST
 #: event is neither is a crashed run (the diag flights end mid-stream
-#: exactly like this — e.g. on ``side_collapse_adjudication``).
+#: exactly like this — e.g. on ``side_collapse_adjudicated``).
 _TERMINAL_SESSION_EVENTS = ("session_completed", "escalated")
 
 
