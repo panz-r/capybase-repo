@@ -34,6 +34,24 @@ def test_does_not_support_python():
     assert not supports("python")
 
 
+def test_supported_languages_are_the_catalog_family_set():
+    """The projection's language set was a hand copy of the catalog's
+    Family-A set and had drifted: dart — catalog Family A — got no
+    projection while c# — neither a catalog id nor an alias — was
+    accepted. Derived from the catalog, the membership IS the catalog's:
+    a Family-A language or alias projects, nothing else does. The
+    recorded side texts a dart/cs/jsx/tsx unit contributes to a prompt
+    change shape with this membership."""
+    assert supports("dart") is True
+    assert supports("cs") is True         # the catalog's csharp alias
+    assert supports("jsx") is True and supports("tsx") is True
+    assert supports("c#") is False        # neither a catalog id nor an alias
+    assert supports("rust") is True and supports("python") is False
+    # the model-facing consequence: a Family-A unit's sides project
+    assert project_separators("fn f() { x; }\n", "dart") == \
+        "fn f\n(\n)\n \n{\n x\n;\n \n}\n"
+
+
 def test_does_not_support_none():
     assert not supports(None)
 

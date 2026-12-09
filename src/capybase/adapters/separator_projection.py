@@ -19,32 +19,17 @@ meaningless. The projection is a no-op for unsupported languages.
 
 from __future__ import annotations
 
-# Language families the projection applies to. The's separator set is
-# for brace/semicolon languages; Python (indentation/colon) is deliberately
-# excluded — projecting ``:`` would shred Python structure. ``rust``/``c``/
-# ``cpp``/``java``/``javascript``/``typescript``/``go``/``csharp``/``php`` all
-# use braces for blocks and semicolons to terminate statements.
-_SEPARATOR_LANGUAGES = frozenset(
-    {
-        "rust",
-        "c",
-        "cpp",
-        "c++",
-        "java",
-        "javascript",
-        "js",
-        "typescript",
-        "ts",
-        "go",
-        "golang",
-        "csharp",
-        "c#",
-        "php",
-        "kotlin",
-        "swift",
-        "scala",
-    }
-)
+from capybase.adapters.language import _DERIVED as _LANG_DERIVED
+
+# Language families the projection applies to: the language catalog's
+# Family-A set (brace/semicolon languages — the catalog is the single
+# literal source of truth, the same derived set the string lexer
+# consumes). Python (indentation/colon) is Family B / non-source and is
+# excluded by construction — projecting ``:`` would shred Python
+# structure. The set was a HAND COPY of the family set and had drifted:
+# dart (catalog Family A) got no projection while c# — neither a
+# catalog id nor an alias — was accepted.
+_SEPARATOR_LANGUAGES = _LANG_DERIVED.family_a_langs
 
 # The separators Sesame projects: the block/paren delimiters and the statement
 # terminator. Each is placed on its own line so a line-merger treats them as
