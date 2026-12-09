@@ -2685,6 +2685,42 @@ def _diag_file_matches(diag_file: str, unit_path: str) -> bool:
     return a == b or a.endswith("/" + b) or b.endswith("/" + a)
 
 
+#: every ``line:col`` pair a diagnostic names — the raw material of the
+#: "which line does this diagnostic name" law the error-driven rungs
+#: share.
+_DIAG_LINECOL_RE = re.compile(r":(\d+):(\d+)")
+
+
+def _diag_positions(msg: str) -> "list[tuple[int, int]]":
+    """Every ``(line, col)`` position the diagnostic names, in message
+    order."""
+    return [(int(m.group(1)), int(m.group(2)))
+            for m in _DIAG_LINECOL_RE.finditer(msg or "")]
+
+
+def _diag_last_position_before(
+        msg: str, phrase: str) -> "tuple[int, int] | None":
+    """The diagnostic's OWN position: the LAST ``line:col`` BEFORE the
+    key phrase. An include-chain preface names the includers' lines
+    first (find_misplaced_declaration's law, stated at the dup-def
+    locator: the FIRST match anchored a preface line and cut a
+    legitimate repair), so the phrase — not the message head — bounds
+    the search. When no position precedes the phrase, the locator's
+    own fallback applies: the FIRST position anywhere."""
+    text = msg or ""
+    at = text.find(phrase or "")
+    if at < 0:
+        at = len(text)
+    hit = None
+    for m in _DIAG_LINECOL_RE.finditer(text, 0, at):
+        hit = (int(m.group(1)), int(m.group(2)))
+    if hit is None:
+        for m in _DIAG_LINECOL_RE.finditer(text):
+            hit = (int(m.group(1)), int(m.group(2)))
+            break
+    return hit
+
+
 def _brace_depth_before(masked_lines: "list[str]", idx: int) -> int:
     """RR43-18 (RF-895): the brace depth at the START of line ``idx``
     over the MASKED buffer — 0 is file scope (a prototype's home), >= 1
@@ -5309,11 +5345,15 @@ def _try_adapt_member_receiver(whole: str, error_msg: str, sides):
     if not m:
         return None
     member = m.group(2)
-    lm = _ra.search(r":(\d+):\d+", error_msg or "")
-    if not lm:
+    # the diagnostic's OWN position: the LAST path:line:col before the
+    # no-member phrase (an include-chain preface names other lines —
+    # find_misplaced_declaration's law; the FIRST match anchored a
+    # preface line and the rung lost the repair)
+    pos = _diag_last_position_before(error_msg or "", m.group(0))
+    if pos is None:
         return None
     lines = whole.split("\n")
-    i = int(lm.group(1)) - 1
+    i = pos[0] - 1
     if not (0 <= i < len(lines)):
         return None
     failing = lines[i]
@@ -5470,15 +5510,20 @@ def _try_repair_struct_semicolon(text: str, error_msg: str):
     insert ``;`` after that line's closing brace. One-shot; declines
     when no closing brace is findable."""
     import re as _rs
-    if not _rs.search(
+    sm = _rs.search(
             r"expected ';' after (?:struct|class|union|enum) "
-            r"definition", error_msg or ""):
+            r"definition", error_msg or "")
+    if not sm:
         return None
-    lm = _rs.search(r":(\d+):\d+", error_msg or "")
-    if not lm:
+    # the diagnostic's OWN position: the LAST path:line:col before the
+    # error phrase (an include-chain preface names other lines —
+    # find_misplaced_declaration's law; the FIRST match anchored a
+    # preface line and the ';' landed on another construct's brace)
+    pos = _diag_last_position_before(error_msg or "", sm.group(0))
+    if pos is None:
         return None
     lines = text.split("\n")
-    i = int(lm.group(1)) - 1
+    i = pos[0] - 1
     if not (0 <= i < len(lines)):
         return None
     # the error may point at the NEXT construct's line — walk back to
