@@ -10935,7 +10935,18 @@ class VerificationEngine:
                 # tree can't finish under any cap we're willing to pay.
                 _is_full_build = not target_tmpl
                 target_path = Path(repo_root) / path
-                saved = target_path.read_bytes() if target_path.exists() else None
+                # temp_worktree_file's RR17-13 legs, inline (this branch
+                # predates the helper and is too wide to re-indent into a
+                # `with`): a symlink is its own state — a broken link
+                # reads as not-existing, a valid link is never written
+                # through; the link is unlinked for the swap and
+                # re-created on restore, its bytes never riding `saved`.
+                _target_is_symlink = target_path.is_symlink()
+                _symlink_dest = (
+                    os.readlink(target_path) if _target_is_symlink else None)
+                saved = (target_path.read_bytes()
+                         if target_path.exists() and not _target_is_symlink
+                         else None)
                 msg = ""
                 _all_real_errors: list[str] = []
                 _build_env = _ccache_env()
@@ -11017,6 +11028,8 @@ class VerificationEngine:
                     _bs_t0 = _bs_time.monotonic()
                     try:
                         target_path.parent.mkdir(parents=True, exist_ok=True)
+                        if _target_is_symlink:
+                            target_path.unlink()
                         target_path.write_bytes(
                             whole.encode("utf-8", "surrogateescape"))
                         syntax_checked = True
@@ -11516,8 +11529,13 @@ class VerificationEngine:
                     finally:
                         # Restore the pre-check worktree state immediately; the
                         # orchestrator writes the final buffer later iff validation
-                        # passes. Mirrors _run_clippy_check's restore dance.
-                        if saved is not None:
+                        # passes. The symlink leg is temp_worktree_file's
+                        # (RR17-13): the link is re-created on restore, never
+                        # replaced by a stray regular file.
+                        if _target_is_symlink and _symlink_dest is not None:
+                            target_path.unlink(missing_ok=True)
+                            os.symlink(_symlink_dest, target_path)
+                        elif saved is not None:
                             target_path.write_bytes(saved)
                         elif target_path.exists():
                             target_path.unlink(missing_ok=True)
