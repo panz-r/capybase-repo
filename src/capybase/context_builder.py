@@ -38,9 +38,10 @@ class SharedBuilderCore:
     builder-independent by construction: the window-budget arithmetic
     (context_window minus completion-reserve), the advisory-brief
     attachment and its budget guard (advisory means droppable — the
-    brief never displaces the task or blows the window), the chars/4
-    fit check, and the failure-line parser both builders' windowing
-    needs. The untrusted-data framing conventions (UNTRUSTED_BEGIN/END)
+    brief never displaces the task or blows the window), the shared
+    token-estimator fit check, and the failure-line parser both
+    builders' windowing needs. The untrusted-data framing conventions
+    (UNTRUSTED_BEGIN/END)
     were already shared — they stay in ``model_probes``; nothing here
     duplicates them.
     """
@@ -55,7 +56,7 @@ class SharedBuilderCore:
 
     @staticmethod
     def fits(prompt: str, budget: int) -> bool:
-        """The chars/4 heuristic against the site budget (0 = uncapped)."""
+        """The shared token estimator against the site budget (0 = uncapped)."""
         if not budget:
             return True
         from capybase.conflict_model import estimate_tokens as _est

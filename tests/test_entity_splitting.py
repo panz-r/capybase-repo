@@ -437,6 +437,22 @@ def test_src_block_truncates_long_siblings():
     assert len(block) < 1000
 
 
+def test_src_block_bounds_through_the_shared_estimator():
+    """The sibling-resolution block is bounded by the shared token
+    estimator, not a local chars-per-token constant: a body the
+    estimator reads as over-budget is truncated even when a
+    4-chars-per-token reading would pass it whole."""
+    u = _make_unit("x", (0, 0), "a", "b")
+    # 35 ASCII chars: the shared estimator reads 35//3 = 11 tokens,
+    # over a 10-token budget, while 35 <= 10*4 leaves the local
+    # chars-per-token constant passing it whole.
+    u.structural_metadata["sibling_resolutions"] = ["a" * 35]
+    assert "truncated" in _sibling_resolutions_block(u, max_tokens=10)
+    # the estimator's own boundary does not move: 11 tokens fits a
+    # 12-token budget untouched
+    assert "truncated" not in _sibling_resolutions_block(u, max_tokens=12)
+
+
 # ---------------------------------------------------------------------------
 # Preprocessor (#if/#endif) safety — never split inside a conditional block
 # ---------------------------------------------------------------------------

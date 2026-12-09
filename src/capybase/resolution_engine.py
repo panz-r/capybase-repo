@@ -1200,12 +1200,15 @@ def _sibling_resolutions_block(unit: ConflictUnit, *, max_tokens: int = 300) -> 
     siblings = unit.structural_metadata.get("sibling_resolutions") or []
     if not siblings:
         return ""
-    # Join then bound to ~max_tokens chars (4 chars/token heuristic, matching the
-    # skeleton block's budgeting). Truncate the tail so the most recent (closest
-    # upstream) siblings are kept; they are the most likely to be referenced.
-    max_chars = max_tokens * 4
+    # Join then bound through the shared token estimator (one chars-per-token
+    # arithmetic — the skeleton block budgets the same way). Cut the char
+    # window by the measured chars-to-tokens ratio, and truncate the tail so
+    # the most recent (closest upstream) siblings are kept; they are the most
+    # likely to be referenced.
     rendered = "\n".join(s.rstrip() for s in siblings if s and s.strip())
-    if len(rendered) > max_chars:
+    est = estimate_tokens(rendered)
+    if est > max_tokens:
+        max_chars = max(1, len(rendered) * max_tokens // est)
         rendered = "…(earlier resolutions truncated)…\n" + rendered[-max_chars:]
     return (
         "Already resolved in this conflict block (be consistent with these; "
