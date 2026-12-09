@@ -23110,15 +23110,14 @@ attach_brief_advisory(prompt, _brief, _window)
         routing_dispatch {tier: learned} — the decision's provenance
         from day one; the shadow events continue beside every attempt
         (their rework is M11-4's, the vocabulary preserved)."""
-        from capybase.policy_v1 import rank
+        from capybase.policy_v1 import _context_bucket, rank
         eligible = self._v1_eligible_mechanisms()
         # RR20-32: the dispatch rides the CONTEXT tier — the unit's
         # file-suffix bucket, the same key learn() trained its
         # per-context rates by (the hierarchical backoff finally
         # acts at decision time, not just at training time).
         _path_s = str(getattr(unit, "path", "") or "")
-        _ctx = (_path_s.rsplit("/", 1)[-1].rsplit(".", 1)[-1]
-                if "." in _path_s.rsplit("/", 1)[-1] else "none")
+        _ctx = _context_bucket({"path": _path_s})
         order = rank(eligible, snap, context=_ctx)
         if not order:
             return None
@@ -23414,13 +23413,12 @@ attach_brief_advisory(prompt, _brief, _window)
             snap = self._v1_snapshot
             if snap is None:
                 return
-            from capybase.policy_v1 import rank
+            from capybase.policy_v1 import _context_bucket, rank
             eligible = self._v1_eligible_mechanisms()
             # RR20-32: the counterfactual ranks under the SAME
             # context tier the dispatch now uses (apples to apples).
             _path_s = str(getattr(unit, "path", "") or "")
-            _ctx = (_path_s.rsplit("/", 1)[-1].rsplit(".", 1)[-1]
-                    if "." in _path_s.rsplit("/", 1)[-1] else "none")
+            _ctx = _context_bucket({"path": _path_s})
             order = rank(eligible, snap, context=_ctx)
             v1_choice = order[0] if order else None
             entry = (snap["mechanisms"].get(v1_choice)
