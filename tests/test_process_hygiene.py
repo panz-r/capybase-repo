@@ -220,3 +220,52 @@ def test_rr26_07_deleted_cwd_spares_non_build_tools():
                 p.wait()
             except Exception:
                 pass
+
+
+def _record_selectors(monkeypatch):
+    """Every selector the module creates, and every close() on one."""
+    import selectors
+
+    real = selectors.DefaultSelector
+    made, closed = [], []
+
+    class _Recorded(real):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            made.append(self)
+
+        def close(self):
+            closed.append(self)
+            super().close()
+
+    monkeypatch.setattr(selectors, "DefaultSelector", _Recorded)
+    return made, closed
+
+
+def test_the_capped_reader_closes_its_selector_when_the_child_is_done(monkeypatch, tmp_path):
+    """A selector holds a descriptor, and an unclosed selector is kept
+    alive by a reference cycle: only the cycle collector releases it, at
+    its own timing. A loop of bounded calls that allocates little between
+    two collections held one descriptor per call open at once; under a
+    service's 1,024-descriptor limit the next pipe failed, and a session
+    was lost to it. The reader closes what it creates."""
+    from capybase.process_hygiene import _run_bounded
+    made, closed = _record_selectors(monkeypatch)
+    for _ in range(3):
+        proc, expired = _run_bounded(
+            ["/bin/sh", "-c", "echo done"], timeout=60, cwd=str(tmp_path))
+        assert not expired and proc.returncode == 0
+    assert len(made) == 3
+    assert closed == made
+
+
+def test_the_capped_reader_closes_its_selector_when_the_wall_fires(monkeypatch, tmp_path):
+    """The wall raises out of the read and the runner drains the killed
+    child's pipes through a second read: both selectors are closed."""
+    from capybase.process_hygiene import _run_bounded
+    made, closed = _record_selectors(monkeypatch)
+    proc, expired = _run_bounded(
+        ["/bin/sh", "-c", "sleep 30"], timeout=0.5, cwd=str(tmp_path))
+    assert expired is True
+    assert len(made) >= 2
+    assert closed == made

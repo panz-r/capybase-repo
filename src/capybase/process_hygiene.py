@@ -324,73 +324,78 @@ def capped_communicate(proc, cmd, timeout, deadline, *, text=True,
         return out_b
 
     drained_total = [0]
-    sel = selectors.DefaultSelector()
-    sel.register(proc.stdout, selectors.EVENT_READ)
-    sel.register(proc.stderr, selectors.EVENT_READ)
-    stdin_key = None
-    if feed is not None:
-        try:
-            proc.stdin.fileno()
-            stdin_key = sel.register(proc.stdin, selectors.EVENT_WRITE)
-        except (AttributeError, ValueError, OSError):
-            stdin_key = None
-    open_streams = 2
-    while open_streams:
-        remaining = (None if deadline is None
-                     else deadline - time.monotonic())
-        if remaining is not None and remaining <= 0:
-            if stdin_key is not None:
-                _close_stdin()
-            # RR28-21: subprocess.run's contract attaches the output
-            # captured SO FAR — the accumulated head (up to the cap,
-            # with the same truncation-marker rendering the return
-            # path uses), never a bare raise that drops the buffers
-            # on the floor (every wall-killed prepare lost the
-            # configure output that explains the wall).
-            raise subprocess.TimeoutExpired(
-                cmd, timeout, output=_render(proc.stdout),
-                stderr=_render(proc.stderr))
-        for key, _mask in sel.select(
-                timeout=max(0.05, remaining)
-                if remaining is not None else None):
-            stream = key.fileobj
-            if stream is proc.stdin:
-                # the stdin feed: chunked writes, only while the
-                # pipe takes them (select-writable), then EOF
-                chunk = feed[feed_pos:feed_pos + 32768]
-                if chunk:
-                    feed_pos += os.write(stream.fileno(), chunk)
-                if feed_pos >= len(feed):
-                    sel.unregister(stream)
+    # The with-statement closes the selector on every way out (the wall's
+    # raise included). A selector holds a descriptor, and an unclosed one
+    # is released only by the cycle collector: a loop of bounded calls that
+    # allocates little between two collections held one descriptor per call
+    # open at once.
+    with selectors.DefaultSelector() as sel:
+        sel.register(proc.stdout, selectors.EVENT_READ)
+        sel.register(proc.stderr, selectors.EVENT_READ)
+        stdin_key = None
+        if feed is not None:
+            try:
+                proc.stdin.fileno()
+                stdin_key = sel.register(proc.stdin, selectors.EVENT_WRITE)
+            except (AttributeError, ValueError, OSError):
+                stdin_key = None
+        open_streams = 2
+        while open_streams:
+            remaining = (None if deadline is None
+                         else deadline - time.monotonic())
+            if remaining is not None and remaining <= 0:
+                if stdin_key is not None:
                     _close_stdin()
-                    stdin_key = None
-                continue
-            # R35b: 1MB reads (16x fewer transient objects) — the 64KB
-            # churn over minutes of GB/s firehose grew glibc arenas the
-            # allocator never returns (the post-R35 certificate still
-            # hit the 16G cap WITH bounded capture); and every 256MB
-            # drained, malloc_trim(0) hands freed arenas back to the OS.
-            chunk = os.read(stream.fileno(), 1 << 20)
-            if not chunk:
-                sel.unregister(stream)
-                open_streams -= 1
-                continue
-            drained_total[0] += len(chunk)
-            if drained_total[0] >= (256 << 20):
-                drained_total[0] = 0
-                try:
-                    import ctypes
-                    ctypes.CDLL("libc.so.6").malloc_trim(0)
-                except Exception:  # noqa: BLE001 — advisory
-                    pass
-            kept = sum(len(b) for b in bufs[stream])
-            if kept < _CAPTURE_CAP_BYTES:
-                bufs[stream].append(
-                    chunk[:_CAPTURE_CAP_BYTES - kept])
-                trunc[stream] += max(
-                    0, len(chunk) - (_CAPTURE_CAP_BYTES - kept))
-            else:
-                trunc[stream] += len(chunk)
+                # RR28-21: subprocess.run's contract attaches the output
+                # captured SO FAR — the accumulated head (up to the cap,
+                # with the same truncation-marker rendering the return
+                # path uses), never a bare raise that drops the buffers
+                # on the floor (every wall-killed prepare lost the
+                # configure output that explains the wall).
+                raise subprocess.TimeoutExpired(
+                    cmd, timeout, output=_render(proc.stdout),
+                    stderr=_render(proc.stderr))
+            for key, _mask in sel.select(
+                    timeout=max(0.05, remaining)
+                    if remaining is not None else None):
+                stream = key.fileobj
+                if stream is proc.stdin:
+                    # the stdin feed: chunked writes, only while the
+                    # pipe takes them (select-writable), then EOF
+                    chunk = feed[feed_pos:feed_pos + 32768]
+                    if chunk:
+                        feed_pos += os.write(stream.fileno(), chunk)
+                    if feed_pos >= len(feed):
+                        sel.unregister(stream)
+                        _close_stdin()
+                        stdin_key = None
+                    continue
+                # R35b: 1MB reads (16x fewer transient objects) — the 64KB
+                # churn over minutes of GB/s firehose grew glibc arenas the
+                # allocator never returns (the post-R35 certificate still
+                # hit the 16G cap WITH bounded capture); and every 256MB
+                # drained, malloc_trim(0) hands freed arenas back to the OS.
+                chunk = os.read(stream.fileno(), 1 << 20)
+                if not chunk:
+                    sel.unregister(stream)
+                    open_streams -= 1
+                    continue
+                drained_total[0] += len(chunk)
+                if drained_total[0] >= (256 << 20):
+                    drained_total[0] = 0
+                    try:
+                        import ctypes
+                        ctypes.CDLL("libc.so.6").malloc_trim(0)
+                    except Exception:  # noqa: BLE001 — advisory
+                        pass
+                kept = sum(len(b) for b in bufs[stream])
+                if kept < _CAPTURE_CAP_BYTES:
+                    bufs[stream].append(
+                        chunk[:_CAPTURE_CAP_BYTES - kept])
+                    trunc[stream] += max(
+                        0, len(chunk) - (_CAPTURE_CAP_BYTES - kept))
+                else:
+                    trunc[stream] += len(chunk)
     if stdin_key is not None:
         _close_stdin()
     return _render(proc.stdout), _render(proc.stderr)
