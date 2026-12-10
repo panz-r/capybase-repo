@@ -10355,6 +10355,7 @@ class VerificationEngine:
         repo_root: str = ".",
         whole_text: str | None = None,
         pristine_side_texts: list[str] | None = None,
+        whole_is_pristine_side: bool = False,
     ) -> VerificationResult:
         """Validate the file after *all* units in it have been resolved.
 
@@ -10381,6 +10382,18 @@ class VerificationEngine:
         ``resolutions``. Mirrors the whole-file-span branch below. Without
         it, a caller that dedups the spliced buffer would see its dedup
         silently discarded (verify_file re-splices the un-deduped spans).
+
+        ``whole_is_pristine_side`` states that ``whole_text`` is one of the
+        file's pristine sides, verbatim. Nothing in such a text is
+        merge-introduced, so it is its own baseline for the
+        duplicate-definition check whatever ``original`` holds — the probe
+        seats hand the marker-bearing original so the diagnostic delta can
+        compare against the pre-conflict file, and that original is the base
+        with its conflict regions blanked, which carries fewer rows of every
+        name the regions repeat. A ``whole_text`` that is itself one of
+        ``pristine_side_texts`` needs no separate statement. This keyword
+        feeds the duplicate check alone: ``pristine_side_texts`` also feeds
+        the brace doctrine and the repair rungs that borrow from a side.
 
         Returns the same ``VerificationResult`` shape so ``RiskEngine.decide``
         and the orchestrator consume it unchanged. ``unit_id``/``candidate_id``
@@ -12003,7 +12016,11 @@ class VerificationEngine:
         # error. These catch the two "plausible but wrong" merge shapes a small
         # model produces that pass line/token validators: a duplicated block
         # (both sides present, just twice) and stacked terminators (dead code).
-        self._run_duplicate_definition_check(path, language, whole, hard, features, original=original)
+        self._run_duplicate_definition_check(
+            path, language, whole, hard, features, original=original,
+            whole_is_pristine=(
+                whole_is_pristine_side or bool(pristine_side_texts) and any(
+                    _pre_repair_whole == t for t in pristine_side_texts)))
         self._run_unreachable_code_check(
             path, language, whole, hard, features,
             original=original)
@@ -12515,6 +12532,7 @@ class VerificationEngine:
         features: dict[str, float | int | str | bool],
         *,
         original: str = "",
+        whole_is_pristine: bool = False,
     ) -> None:
         """Reject a merge that defines the same name twice in one scope.
 
@@ -12539,6 +12557,16 @@ class VerificationEngine:
         languages / no language: no-op. Degrades to a silent pass on any parse
         gap (a missing grammar or a syntax error — the latter is the syntax
         check's failure to report, not this one's).
+
+        A whole that is one of the file's pristine sides (``whole_is_pristine``)
+        is its own baseline whatever ``original`` holds: nothing in it is
+        merge-introduced. The probe seats hand the marker-bearing original so
+        the diagnostic delta can compare against the pre-conflict file; for
+        this check that baseline is the base with its regions blanked, and a
+        side carrying MORE rows of a name than the blanked base (a gtest
+        file's TEST macros above all) read as merge-introduced duplicates —
+        a side that built clean lost its takeover to this check
+        (fmt-history-0005).
         """
         features.setdefault("duplicate_definition_checked", False)
         features.setdefault("duplicate_definition_count", 0)
@@ -12571,6 +12599,10 @@ class VerificationEngine:
             # syntax check owns reporting that. Record not-checked and stop.
             return
         features["duplicate_definition_checked"] = True
+        if whole_is_pristine:
+            # its own baseline: nothing in a pristine side is merge-introduced
+            features["duplicate_definition_count"] = 0
+            return
         # Baseline-aware: compute the duplicates in the pre-conflict text and
         # suppress any (kind, name) pair that already existed pre-conflict.
         # This prevents false-positives on real-world patterns like config

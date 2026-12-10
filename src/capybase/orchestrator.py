@@ -13872,7 +13872,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                 or _base_f1 or "",
                                                 [],
                                                 repo_root=str(self.git.repo),
-                                                whole_text=_f1_text)
+                                                whole_text=_f1_text,
+                                                whole_is_pristine_side=True)
                                             if not _f1_check.passed:
                                                 # Journal the veto — the
                                                 # d40d105a forensics needed a
@@ -13921,7 +13922,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                                 or _base_f1 or "",
                                                 [],
                                                 repo_root=str(self.git.repo),
-                                                whole_text=_side_text)
+                                                whole_text=_side_text,
+                                                whole_is_pristine_side=True)
                                             if not _side_check.passed:
                                                 # Same observability as Phase A:
                                                 # a side marked non-compiling on
@@ -14094,7 +14096,8 @@ attach_brief_advisory(prompt, _brief, _budget)
                                             or _base_f1 or "",
                                             [],
                                             repo_root=str(self.git.repo),
-                                            whole_text=_f2_text)
+                                            whole_text=_f2_text,
+                                            whole_is_pristine_side=True)
                                         _f2_ok = bool(_f2_check.passed)
                                     except Exception:  # noqa: BLE001
                                         _f2_ok = False
@@ -20987,7 +20990,8 @@ attach_brief_advisory(prompt, _brief, _window)
                         or _base_p2 or "",
                         [],
                         repo_root=str(self.git.repo),
-                        whole_text=_side_text)
+                        whole_text=_side_text,
+                        whole_is_pristine_side=True)
                     if _val_p2.passed:
                         _wf_unit = unit.model_copy(
                             update={"marker_span": None,
@@ -25115,7 +25119,8 @@ attach_brief_advisory(prompt, _brief, _window)
                                                 or _np_base or "",
                                                 [],
                                                 repo_root=str(self.git.repo),
-                                                whole_text=_np_st)
+                                                whole_text=_np_st,
+                                                whole_is_pristine_side=True)
                                             _np_compiling[_np_sn] = bool(_np_chk.passed)
                                     self._f1_compile_clean_mech.set_compiling_sides(
                                         _np_compiling, path=unit.path)
@@ -27136,7 +27141,8 @@ attach_brief_advisory(prompt, _brief, _window)
         self._write_worktree_only(path, cur, accepted=None)
         val = self.verification.verify_file(
             path, language, units[0].original_worktree_text or base_text, [],
-            repo_root=str(self.git.repo), whole_text=cur)
+            repo_root=str(self.git.repo), whole_text=cur,
+            whole_is_pristine_side=True)
         if not val.passed:
             return None
         # R1 (s22): the rung may have repaired the swapped-in text — write

@@ -103,6 +103,86 @@ def test_merge_introduced_duplicate_still_fires_with_marker_free_original():
     )
 
 
+def _dup_failures(res):
+    return [f for f in res.hard_failures
+            if getattr(f, "validator", "") == "duplicate_definition"]
+
+
+def test_pristine_side_is_its_own_baseline_against_the_marker_file():
+    """The probe seats hand the marker-bearing original, so the diagnostic
+    delta compares a pristine side against the pre-conflict file. The
+    duplicate check read that same original as its baseline: the base with
+    its conflict regions blanked, which carries fewer rows of every name
+    the regions repeat (a gtest file's TEST macros above all) — so a side
+    that built clean was vetoed as introducing duplicates (fmt-history-0005:
+    the replayed side lost its takeover to this check). A whole the caller
+    names as a pristine side is its own baseline, whatever `original`
+    holds; a merged whole is still measured against the base."""
+    if not _cc_available():
+        pytest.skip("the C++ parser is not available")
+    head = "#include <cstdio>\n#define TEST(suite, name) void suite##_##name()\n"
+    side = head + ("TEST(Suite, One) {}\nTEST(Suite, Two) {}\n"
+                   "TEST(Suite, Three) {}\nint main() { return 0; }\n")
+    marked = head + ("TEST(Suite, One) {}\n<<<<<<< CURRENT\n=======\n"
+                     "TEST(Suite, Two) {}\nTEST(Suite, Three) {}\n"
+                     ">>>>>>> REPLAYED\nint main() { return 0; }\n")
+    # the side named among the pristine side texts (the whole-side probes)
+    res = _engine().verify_file("t.cc", "cpp", marked, [],
+                                whole_text=side, pristine_side_texts=[side])
+    assert not _dup_failures(res), [str(f.message) for f in _dup_failures(res)]
+    # the side named by its own keyword (the F1 gates)
+    res = _engine().verify_file("t.cc", "cpp", marked, [],
+                                whole_text=side, whole_is_pristine_side=True)
+    assert not _dup_failures(res), [str(f.message) for f in _dup_failures(res)]
+    # control: a MERGED whole keeps the base as its baseline
+    res = _engine().verify_file("t.cc", "cpp", marked, [], whole_text=side)
+    assert _dup_failures(res), "a merge-introduced duplicate stopped flagging"
+
+
+def test_the_pristine_side_seats_name_the_side_they_verify():
+    """Every seat that verifies a PRISTINE side as the whole text against
+    the marker-bearing original names that side for the duplicate check —
+    the F1 gates (the tier-1 takeover's check, the compile-clean probe of
+    both sides, the tier-2 ballot's check), the phase-2 whole-side
+    fallback, the no-progress rescue's compiling-side probe and the
+    deletion-respect swap. Without the name the check measured the side
+    against the pre-conflict base and vetoed compiling sides. (The seats
+    that pass ``pristine_side_texts`` with the side itself need no name:
+    the check reads the membership.)"""
+    import ast
+    import inspect
+
+    from capybase import orchestrator
+
+    # the texts the seats verify as a pristine side, by the name they carry
+    side_names = {"_f1_text", "_side_text", "_f2_text", "_np_st", "cur"}
+    named = {}
+    for node in ast.walk(ast.parse(inspect.getsource(orchestrator))):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "verify_file"):
+            continue
+        kws = {k.arg: k.value for k in node.keywords}
+        whole = kws.get("whole_text")
+        baseline = node.args[2] if len(node.args) > 2 else None
+        if (isinstance(whole, ast.Name) and whole.id in side_names
+                and baseline is not None
+                and "original_worktree_text" in ast.unparse(baseline)
+                and "pristine_side_texts" not in kws):
+            keyword = kws.get("whole_is_pristine_side")
+            assert isinstance(keyword, ast.Constant) and keyword.value is True, (
+                ast.unparse(node)[:160])
+            named[(whole.id, ast.unparse(baseline))] = True
+    assert set(named) == {
+        ("_f1_text", "units[0].original_worktree_text or _base_f1 or ''"),
+        ("_side_text", "units[0].original_worktree_text or _base_f1 or ''"),
+        ("_f2_text", "units[0].original_worktree_text or _base_f1 or ''"),
+        ("_side_text", "unit.original_worktree_text or _base_p2 or ''"),
+        ("_np_st", "unit.original_worktree_text or _np_base or ''"),
+        ("cur", "units[0].original_worktree_text or base_text"),
+    }, set(named)
+
+
 # ---------------------------------------------------------------------------
 # Duplicate definitions (Python)
 # ---------------------------------------------------------------------------
