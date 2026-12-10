@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING
 from capybase.adapters.parsers import MarkerBlock, parse_marker_blocks
 from capybase.conflict_model import (
     ConflictSide, ConflictUnit,
-    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED)
+    SIDE_LABEL_BASE, SIDE_LABEL_CURRENT_UPSTREAM, SIDE_LABEL_REPLAYED,
+    _side_label)
 from capybase.merge_intent import direction
 from capybase.union_text import newline_lines
 from capybase.git_backend import (
@@ -357,18 +358,12 @@ class ConflictExtractor:
                 # on the contradiction; the bundle annotated the
                 # wrong side as DELETED). Prefer the refined triple
                 # when present — the same refinement the resolver
-                # prefers; without it both seats read the same raw
-                # texts (whole-file units: already the right grain).
-                # _unit_side_texts is that accessor, shared.
-                _cur, _base, _rep = _unit_side_texts(u)
-                d = direction(_base, _cur, _rep)
-                u.structural_metadata["merge_direction"] = {
-                    "kind": d.kind,
-                    "current": d.current,
-                    "replayed": d.replayed,
-                    "summary": d.summary,
-                    "deleting_side": d.deleting_side,
-                }
+                # prefers; whole-file units are already at the right
+                # grain. A marker unit with no refinement keeps the
+                # whole-file base, and _merge_direction_of withholds
+                # the one label that grain cannot give.
+                u.structural_metadata["merge_direction"] = (
+                    _merge_direction_of(u))
             except Exception:  # noqa: BLE001 - classification is advisory
                 pass
 
@@ -1918,6 +1913,44 @@ def _unit_side_texts(unit: "ConflictUnit") -> tuple[str, str, str]:
             unit.replayed.text or "")
 
 
+def _merge_direction_of(unit: "ConflictUnit") -> dict[str, object]:
+    """:func:`merge_intent.direction` over the unit's texts, as the stash
+    and the classifier's feature both read it.
+
+    A top-level marker unit with no matched refinement carries the whole
+    stage-1 blob as its base beside its two arms. Measured against a file,
+    an arm whose every line stands somewhere in that file reads ``deleted``
+    — it lacks the other lines — so a block one side blanked and the other
+    kept came out ``delete_delete``: "both sides deleted this block (no
+    ambiguity)", in the prompt and in the escalation bundle, beside a
+    visible side. The kept arm did not delete the block. Whether it kept,
+    trimmed or reordered it is not known at this grain, so its own label
+    is left out; the shape is the modify/delete it is. Split sub-units
+    carry a base of their own and whole-file units their own sides: both
+    are classified as they stand.
+    """
+    cur, base, rep = _unit_side_texts(unit)
+    d = direction(base, cur, rep)
+    cur_blank = not cur.strip()
+    rep_blank = not rep.strip()
+    if (unit.marker_span is None
+            or unit.refined_sides is not None
+            or "parent_unit_id" in (unit.structural_metadata or {})
+            or d.kind != "delete_delete"
+            or cur_blank == rep_blank):
+        return {"kind": d.kind, "current": d.current, "replayed": d.replayed,
+                "summary": d.summary, "deleting_side": d.deleting_side}
+    who = "current" if cur_blank else "replayed"
+    other = "replayed" if cur_blank else "current"
+    return {
+        "kind": "modify_delete",
+        who: "deleted",
+        "summary": (f"modify/delete: {_side_label(who)} DELETED this block; "
+                    f"{_side_label(other)} kept/changed it"),
+        "deleting_side": who,
+    }
+
+
 def compute_severity(unit: "ConflictUnit") -> str:
     """Grade a conflict's severity from cheap pre-LLM signals.
 
@@ -2133,8 +2166,7 @@ def _merge_kind_of(unit: ConflictUnit) -> str:
         # WHOLE-FILE base for marker units whenever the cache ran
         # cold, stamping junk-direction features the resolver's own
         # classification contradicts.
-        _cur, _base, _rep = _unit_side_texts(unit)
-        return direction(_base, _cur, _rep).kind
+        return str(_merge_direction_of(unit)["kind"])
     except Exception:  # noqa: BLE001 - advisory feature
         return "both_modify"
 
