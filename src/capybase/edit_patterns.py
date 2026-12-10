@@ -338,12 +338,14 @@ def _instantiate_pattern(
 ) -> str | None:
     """Apply a normalized edit pattern to a sibling's base text.
 
-    Walks the pattern's ops: for each, matches the op's category sequence
-    against the sibling's token categories — the same normalization the
-    extractor produced, so a sibling with different identifiers or values
-    still matches. If found unambiguously, applies the edit (replace,
-    insert, or delete). If ambiguous (the sequence appears multiple times)
-    or not found, skips the op.
+    Walks the pattern's ops: for each, looks for the donor's own tokens in
+    the sibling first; an anchor the sibling spells differently (another
+    identifier, another number) takes the op's category sequence against the
+    sibling's token categories — the same normalization the extractor
+    produced. The guard runs on what matched, tokens or categories. If found
+    unambiguously, applies the edit (replace, insert, or delete). If
+    ambiguous (the sequence appears multiple times) or not found, skips the
+    op.
 
     Supports four op types (4th tuple element; legacy 3-tuples default to
     ``"replace"``):
@@ -369,16 +371,28 @@ def _instantiate_pattern(
         anchor_seq = base_cats.split("\x00") if base_cats else []
         if not anchor_seq:
             continue
-        idx = _find_subsequence_simple(cats, anchor_seq)
+        # The donor's own tokens first. A keyword or punctuation anchor is
+        # the edit itself (``and`` -> ``&&``, ``;`` -> ``{};``), and a
+        # keyword's category is IDENT — every identifier's — so on a sibling
+        # with more than one identifier the category sequence is ambiguous
+        # where the token is unique.
+        anchor_toks = base_raw.split("\x00") if base_raw else []
+        idx = (_find_subsequence_simple(applied, anchor_toks)
+               if anchor_toks else -1)
+        if idx >= 0:
+            matched, hay = anchor_toks, applied
+        else:
+            idx = _find_subsequence_simple(cats, anchor_seq)
+            matched, hay = anchor_seq, cats
         if idx < 0:
             continue
         # Ambiguity guard: skip if the sequence appears again after the match.
-        next_idx = _find_subsequence_simple(cats[idx + len(anchor_seq):], anchor_seq)
+        next_idx = _find_subsequence_simple(hay[idx + len(matched):], matched)
         if next_idx >= 0:
             continue
         if op_type == "delete":
-            del applied[idx:idx + len(anchor_seq)]
-            del cats[idx:idx + len(anchor_seq)]
+            del applied[idx:idx + len(matched)]
+            del cats[idx:idx + len(matched)]
             any_applied = True
             continue
         # Build the replacement/insertion tokens from the category sequence.
@@ -391,11 +405,11 @@ def _instantiate_pattern(
             applied[idx:idx] = repl_toks
             cats[idx:idx] = repl_cats_list
         elif op_type == "insert_after":
-            applied[idx + len(anchor_seq):idx + len(anchor_seq)] = repl_toks
-            cats[idx + len(anchor_seq):idx + len(anchor_seq)] = repl_cats_list
+            applied[idx + len(matched):idx + len(matched)] = repl_toks
+            cats[idx + len(matched):idx + len(matched)] = repl_cats_list
         else:  # replace
-            applied[idx:idx + len(anchor_seq)] = repl_toks
-            cats[idx:idx + len(anchor_seq)] = repl_cats_list
+            applied[idx:idx + len(matched)] = repl_toks
+            cats[idx:idx + len(matched)] = repl_cats_list
         any_applied = True
     if not any_applied:
         return None

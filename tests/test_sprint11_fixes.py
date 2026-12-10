@@ -114,6 +114,39 @@ def test_pattern_anchors_on_categories_not_donor_tokens():
     assert inst == "    total = x;"
 
 
+def test_a_keyword_anchor_is_tried_on_its_own_tokens_first():
+    """A keyword -> operator op is the literal substitution the seat exists
+    for. The keyword's category is IDENT — every identifier's — so on a
+    sibling with more than one identifier the category sequence is ambiguous
+    and the op was skipped: the sibling kept its keyword. The donor's own
+    tokens are tried first; the category sequence stays the fallback for an
+    anchor the sibling spells differently."""
+    base = ("    Widget item;\n"
+            "    return send<Widget, true>(kind, item) and sink->emit(item);")
+    resolved = ("    Widget item{};\n"
+                "    return send<Widget, true>(kind, item) && sink->emit(item);")
+    pat = _extract_edit_pattern(base, resolved)
+    assert pat is not None
+    sibling = ("    Gadget thing;\n"
+               "    return ship<Gadget, true>(mode, thing) and hook->emit(thing);")
+    assert _instantiate_pattern(sibling, pat) == (
+        "    Gadget thing{};\n"
+        "    return ship<Gadget, true>(mode, thing) && hook->emit(thing);")
+
+
+def test_a_literal_anchor_found_once_applies_where_only_its_category_repeats():
+    """The donor dropped `` + 1``; the sibling holds that once and `` + 2``
+    after it. The tokens are found once and the op applies there; a guard on
+    the category sequence alone saw the second run and declined the edit the
+    sibling does carry."""
+    base = "    count = alpha + 1;"
+    resolved = "    count = alpha;"
+    pat = _extract_edit_pattern(base, resolved)
+    assert pat is not None
+    assert _instantiate_pattern("    total = alpha + 1 + 2;", pat) == (
+        "    total = alpha + 2;")
+
+
 def test_tail_insert_anchors_on_the_last_base_token():
     """An insertion after the last base token used to be emitted with an
     empty anchor, which the instantiate step skips — the pattern could
