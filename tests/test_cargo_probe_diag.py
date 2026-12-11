@@ -46,3 +46,24 @@ def test_cargo_probe_returns_empty_on_timeout(tmp_path, monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert rust_cargo_probe_diag(tmp_path) == {}
+
+
+def test_cargo_probe_diag_runs_the_configured_cargo(tmp_path):
+    """``cargo_path`` — the knob the syntax seats resolve — reaches the
+    probe diagnostic: a configured toolchain off PATH is run where it
+    stands, and its output lands in the payload (the bare-name spawn
+    answered an empty mapping for exactly this setup)."""
+    stub = tmp_path / "stub-cargo"
+    stub.write_text("#!/bin/sh\necho 'stub check' >&2\nexit 0\n")
+    stub.chmod(0o755)
+    out = rust_cargo_probe_diag(str(tmp_path), cargo_path=str(stub))
+    assert out["diag_rc"] == 0
+    assert "stub check" in out["diag_tail"]
+
+
+def test_cargo_probe_diag_absent_configured_cargo_is_empty(tmp_path):
+    """A configured ``cargo_path`` that does not exist stays best-effort
+    empty — diagnostics never block a probe."""
+    out = rust_cargo_probe_diag(
+        str(tmp_path), cargo_path=str(tmp_path / "absent-cargo"))
+    assert out == {}

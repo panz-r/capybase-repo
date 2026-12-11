@@ -844,7 +844,7 @@ def _categorize_failure_mode(accepted, outcome) -> str:
     return "escalated"
 
 
-def rust_cargo_probe_diag(repo_root) -> dict:
+def rust_cargo_probe_diag(repo_root, cargo_path: str = "cargo") -> dict:
     """S27-extend instrumentation (relocated from orchestrator's wsr
     probe loop by the TRIAL-R86 size re-triage — behavior identical).
 
@@ -853,6 +853,9 @@ def rust_cargo_probe_diag(repo_root) -> dict:
     env). Captures the RAW cargo output + the cargo-relevant env subset
     so the delta is readable from the journal. Best-effort: any failure
     returns an empty dict (diagnostics never block a probe).
+    ``cargo_path`` is the configured toolchain (the same knob the syntax
+    seats resolve) — the check runs where the config points, not on
+    whatever bare ``cargo`` happens to be on PATH.
     """
     try:
         import subprocess as _sp
@@ -860,7 +863,7 @@ def rust_cargo_probe_diag(repo_root) -> dict:
         from capybase.adapters.lsp import _CARGO_HARD_CEILING_S
 
         _diag = _sp.run(
-            ["cargo", "check", "--message-format=short"],
+            [cargo_path, "check", "--message-format=short"],
             cwd=str(repo_root),
             stdin=_sp.DEVNULL,
             capture_output=True,

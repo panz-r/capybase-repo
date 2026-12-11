@@ -12929,7 +12929,8 @@ class VerificationEngine:
         if lang == "rust":
             # Run against the RESOLVED file, restoring whatever was on disk.
             with temp_worktree_file(repo_root, path, whole):
-                ok, rc, outpath = _run_rust_shadow_test(target, repo_root)
+                ok, rc, outpath = _run_rust_shadow_test(
+                    target, repo_root, cargo_path=self.config.cargo_path)
             if ok is None:
                 return  # cargo absent / no Cargo.toml → not run
             features["shadow_tests_run"] = True
@@ -13224,7 +13225,8 @@ def _locate_shadow_test(path: str, repo_root: str) -> tuple[str, str] | None:
 
 
 def _run_rust_shadow_test(
-    target: str, repo_root: str, *, timeout: "int | None" = 300
+    target: str, repo_root: str, *, timeout: "int | None" = 300,
+    cargo_path: str = "cargo",
 ) -> tuple[bool | None, int, str]:
     """Run ``cargo test`` and return ``(passed, returncode, target)``.
 
@@ -13238,14 +13240,17 @@ def _run_rust_shadow_test(
     `#[test]` code — a `loop {}` test — parking verify_file forever;
     every sibling seat is capped). RR57-78: the session-kill runner —
     cargo's test binaries are grandchildren holding the pipes.
+    ``cargo_path`` is the configured toolchain (the same knob the syntax
+    seats resolve) — the argv is built from the RESOLVED path, so a
+    configured toolchain off PATH still runs, here where it stands.
     """
     from shutil import which
 
     from capybase.process_hygiene import _run_bounded
-    cargo = which("cargo")
+    cargo = which(cargo_path)
     if cargo is None:
         return (None, -1, target)
-    argv = ["cargo", "test", "--quiet"]
+    argv = [cargo, "test", "--quiet"]
     if target:
         argv.append(target)
     try:

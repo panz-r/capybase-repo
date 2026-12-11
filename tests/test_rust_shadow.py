@@ -114,7 +114,7 @@ def test_shadow_tests_rust_dispatch_calls_rust_runner(tmp_path, monkeypatch):
     (tmp_path / "Cargo.toml").write_text('[package]\nname="x"\nversion="0"\n')
     calls: list[str] = []
 
-    def fake_runner(target, repo_root, *, timeout=180):
+    def fake_runner(target, repo_root, *, timeout=180, cargo_path="cargo"):
         calls.append(target)
         return (False, 1, target)  # simulate a failing test
 
@@ -142,3 +142,30 @@ def test_shadow_tests_rust_none_when_no_cargo_project(tmp_path):
     assert features.get("shadow_tests_run") is not True
     assert hard == []
 
+
+
+# ---------------------------------------------------------------------------
+# the configured cargo_path drives the shadow test
+# ---------------------------------------------------------------------------
+
+def test_run_rust_shadow_test_builds_argv_from_the_configured_cargo(
+    tmp_path,
+):
+    """``cargo_path`` — the knob the syntax seats resolve — reaches the
+    shadow test: the argv is built from the resolved tool (a stub stands
+    in for a configured toolchain that is not on PATH), so the stub's own
+    verdict answers. A configured tool that does not exist is "not run"."""
+    stub = tmp_path / "stub-cargo"
+    stub.write_text("#!/bin/sh\nexit 3\n")
+    stub.chmod(0o755)
+    passed, rc, target = _run_rust_shadow_test(
+        "", str(tmp_path), cargo_path=str(stub))
+    assert (passed, rc, target) == (False, 3, "")
+
+
+def test_run_rust_shadow_test_absent_configured_cargo_is_not_run(tmp_path):
+    """A configured ``cargo_path`` that does not exist answers "not run"
+    ((None, -1, target)), never a crash and never a bare-name fallback."""
+    passed, rc, target = _run_rust_shadow_test(
+        "", str(tmp_path), cargo_path=str(tmp_path / "absent-cargo"))
+    assert (passed, rc, target) == (None, -1, "")

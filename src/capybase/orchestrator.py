@@ -28745,8 +28745,9 @@ attach_brief_advisory(prompt, _brief, _window)
                 # S27-extend instrumentation (relocated to
                 # diagnostic_text by the TRIAL-R86 size re-triage).
                 from capybase.diagnostic_text import rust_cargo_probe_diag
-                _probe_payload.update(
-                    rust_cargo_probe_diag(self.git.repo))
+                _probe_payload.update(rust_cargo_probe_diag(
+                    self.git.repo,
+                    cargo_path=self.config.validation.cargo_path))
             self.journal.emit(
                 "whole_side_probe", _probe_payload,
                 step_index=self.step, path=path,
