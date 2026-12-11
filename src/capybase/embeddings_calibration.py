@@ -726,8 +726,9 @@ class DriftReport:
 
     drifted: bool
     reasons: list[str] = field(default_factory=list)
-    # Hodges-Lehmann-style location shift: how far the related
-    # distribution's median moved, in absolute calibrated-scale units.
+    # Median shift (current − baseline): a plain difference of medians,
+    # in raw-cosine units — the stored distributions are built from the
+    # raw cosines; only the KS statistic below is calibrated.
     related_median_shift: float = 0.0
     unrelated_median_shift: float = 0.0
     # MAD ratio (current/baseline): 1.0 = no dispersion change.
