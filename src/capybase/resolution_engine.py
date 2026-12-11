@@ -1024,9 +1024,12 @@ def _function_local_context(unit: ConflictUnit) -> str:
     # "void g(void) { int a; } void f(int x) {").
     for i in range(conflict_start - 1, -1, -1):
         line = lines[i] if i < len(lines) else ""
-        # Count braces in this line (rough — strings masked by stripping)
-        stripped = line
-        for ch in stripped:
+        # Count braces in this line — every brace character, string contents
+        # included (nothing is masked): a brace inside a literal on a line
+        # between the conflict and the signature shifts the depth, so the
+        # depth-zero test can fire early or late and the enclosing-function
+        # line names the wrong one.
+        for ch in line:
             if ch == '{':
                 brace_depth -= 1
             elif ch == '}':
