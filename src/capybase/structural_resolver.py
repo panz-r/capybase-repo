@@ -5726,6 +5726,13 @@ def _statement_block_sides(base_ents, cur_ents, rep_ents,
     return not any(_declaration_shaped(e, lang) for e in ents)
 
 
+#: Languages the entity merge family accepts (the structural parser's
+#: grammar set). Named once: the rename engagement probe reports
+#: ``language_supported`` from the same constant — the probe diagnoses
+#: this gate, so both seats must spell the same membership.
+_ENTITY_MERGE_LANGUAGES = ("python", "rust", "c", "cpp", "c++")
+
+
 def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     """The shared preamble for entity-level merge strategies.
 
@@ -5749,7 +5756,7 @@ def _prepare_entity_merge(unit: ConflictUnit) -> _EntityMergeCtx | None:
     except Exception:  # noqa: BLE001
         return None
     lang = unit.language
-    if lang not in ("python", "rust", "c", "cpp", "c++"):
+    if lang not in _ENTITY_MERGE_LANGUAGES:
         return None
     meta = unit.structural_metadata
     enc_text = meta.get("enclosing_node_text")
@@ -6750,7 +6757,7 @@ def _rename_engagement_probe(unit: ConflictUnit) -> dict | None:
     out: dict = {
         "identifier_only_pairs": {"current": cur_pairs, "replayed": rep_pairs},
         "language": lang,
-        "language_supported": lang in ("python", "rust", "c", "cpp", "c++"),
+        "language_supported": lang in _ENTITY_MERGE_LANGUAGES,
         "enclosing_metadata": bool(meta.get("enclosing_node_text")),
     }
     if not out["language_supported"]:
