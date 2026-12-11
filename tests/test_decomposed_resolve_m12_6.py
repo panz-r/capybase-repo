@@ -201,8 +201,7 @@ def test_rr6_33_reassemble_declines_overlapping_edits():
     from capybase.oversized import reassemble, Component, EntityRegion
 
     def _r(span):
-        return EntityRegion(name="x", kind="function",
-                            body="b", span=span)
+        return EntityRegion(body="b", span=span)
 
     # two components whose spans OVERLAP (the duplicate-body disease)
     comps = [

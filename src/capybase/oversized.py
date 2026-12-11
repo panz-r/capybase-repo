@@ -29,8 +29,6 @@ class EntityRegion:
     """One entity's occurrence in ONE side's text: the exact body and
     its (start, end) byte span in that side."""
 
-    name: str
-    kind: str
     body: str
     span: tuple[int, int]
 
@@ -90,8 +88,7 @@ def _regions_of(ents, side_text: str) -> dict[str, EntityRegion]:
         if i < 0:
             continue
         occurrences[body] = nth + 1
-        out[e.name] = EntityRegion(
-            name=e.name, kind=e.kind, body=body, span=(i, i + len(body)))
+        out[e.name] = EntityRegion(body=body, span=(i, i + len(body)))
     return out
 
 
