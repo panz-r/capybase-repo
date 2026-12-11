@@ -151,7 +151,9 @@ class HypothesisGraph:
     ``split_competing`` partitions live contradictory claims into one
     hypothesis per competing alternative (deterministic grouping); the
     graph NEVER resolves the competition by judgment — that is what the
-    discriminating-evidence acquisition (M15-4) is for.
+    discriminating-evidence acquisition (M15-4) is for. UNWIRED TODAY:
+    no production path calls ``split_competing`` or
+    ``unresolved_differences`` — the callers are tests.
     """
 
     def __init__(self, hypotheses: list[EvolutionHypothesis] | None = None):
@@ -196,7 +198,8 @@ class HypothesisGraph:
         object, plus the DELETED-vs-MOVED_TO shape on one subject. Each
         difference names its competing objects — this is what
         discriminating-evidence acquisition exists to separate.
-        Deterministic; never a judgment.
+        UNWIRED: no production path calls this yet (the callers are
+        tests). Deterministic; never a judgment.
         """
         groups: dict[tuple, dict[str, str]] = {}
         subj_pred: dict[tuple, set[str]] = {}
@@ -241,7 +244,8 @@ class HypothesisGraph:
     def split_competing(self, claims: list[ClaimVerdict]) -> None:
         """Group LIVE claims into competing hypotheses along structural
         contradictions, so that NO two live claims within one hypothesis
-        contradict. Two contradiction shapes split:
+        contradict. UNWIRED: no production path calls this yet (the
+        callers are tests). Two contradiction shapes split:
 
         - same subject+predicate, different objects (RENAMED_TO X vs
           RENAMED_TO Y) — one hypothesis per object;
