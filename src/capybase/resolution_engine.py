@@ -581,7 +581,8 @@ def _factor_unit_sides(unit: ConflictUnit) -> "dict | None":
     return factored
 
 
-def _prompt_sides_display(unit: ConflictUnit) -> tuple[str, str, str]:
+def _prompt_sides_display(unit: ConflictUnit, *,
+                          expand: bool = False) -> tuple[str, str, str]:
     """S31T4-IMPROVE β3 (FU-1: 6 of 16 over-window fork rows fit, ALL
     oracle=deleted): the DISPLAY-layer sides — identical to
     :func:`_prompt_sides` except the ONE-SIDE-EMPTY class renders the
@@ -590,13 +591,18 @@ def _prompt_sides_display(unit: ConflictUnit) -> tuple[str, str, str]:
     the rendering is information-lossless by construction and the
     splice contract is untouched — base is informational input only).
 
+    ``expand`` passes through to :func:`_prompt_sides`: a prompt whose
+    contract asks for the complete merged text and whose tag carries no
+    ``#f`` must show the sides IN FULL — the factored rendering would
+    mix two answer protocols into one prompt.
+
     DISPLAY LAYER ONLY, deliberately: _prompt_sides' other callers
     PARSE the sides as code (the obligations derivation, the
     common-span factoring) and must never see diff text. The
     resolve-prompt builder (the model's actual prompt, and the journal
     mirror through it) is the sole consumer here.
     """
-    cur, base, rep = _prompt_sides(unit)
+    cur, base, rep = _prompt_sides(unit, expand=expand)
     if (not cur.strip()) != (not rep.strip()):
         survivor = rep if not cur.strip() else cur
         side_name = "REPLAYED" if not cur.strip() else "CURRENT"
@@ -2088,6 +2094,7 @@ def _resolve_prompt_parts(
     failures: "Iterable[VerificationFailure] | None" = None,
     evidence: "Iterable[str] | None" = None,
     previous: str | None = None,
+    expand: bool = False,
 ):
     """Build the reusable building blocks of the resolve prompt.
 
@@ -2096,6 +2103,11 @@ def _resolve_prompt_parts(
     re-order or re-frame them without re-deriving the data — guaranteeing the
     spliced-resolved_text contract is invariant across variants. Returns a dict
     of named string fragments plus the already-rendered baseline sections.
+
+    ``expand`` passes through to the sides rendering (see
+    :func:`_prompt_sides`): for a carrier that asks for the complete
+    merged text under a tag without ``#f`` — the recovery prompt — the
+    sides must render in full, not factored.
 
     ``profile`` (the prompt-rendering layer) selects the output layout
     (JSON vs markdown-code), history framing, and example cap. ``None`` (the
@@ -2124,7 +2136,8 @@ def _resolve_prompt_parts(
     # β3's display layer: the model's resolve prompt (and the journal
     # mirror through it) sees base-as-delta for the one-side-empty
     # class; the parsing callers keep _prompt_sides pure.
-    cur_lines, base_lines, rep_lines = _prompt_sides_display(unit)
+    cur_lines, base_lines, rep_lines = _prompt_sides_display(
+        unit, expand=expand)
     # RR29-68: the projection notice leads the sides block (see
     # _separator_projection_note).
     _proj_note = _separator_projection_note(unit)
@@ -3478,9 +3491,16 @@ def build_recovery_prompt(
         or _prev_failure_bullet(prev_candidate)
     )
     profile = active_profile()
+    # The sides IN FULL, as the repair twin renders them: this prompt asks
+    # for the complete merged text and its tag carries no "#f", so the
+    # factored rendering would let an answer echoing an @An reference line
+    # ride resolved_text verbatim into validation and the splice (the
+    # stash stays armed across the unit's retries — only a failed "#f"
+    # parse disarms it, and this path never parses under that tag).
     parts = _resolve_prompt_parts(unit, context,
                                   budget=budget or TokenBudget(),
-                                  near_miss=near_miss, failures=failures)
+                                  near_miss=near_miss, failures=failures,
+                                  expand=True)
     # Recovery framing: the same DATA (the sides + structural anchor) as a fresh
     # resolve, but a CUSTOM contract+rules block. The standard contract/rules
     # mention needs_human (the escape hatch the recovery retry must strip so the

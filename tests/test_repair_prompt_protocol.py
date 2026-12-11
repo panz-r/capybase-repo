@@ -102,6 +102,39 @@ def test_the_repair_prompt_shows_the_sides_in_full_under_no_factored_tag():
     assert "#f" not in pv and "repair" in pv
 
 
+def _recovery(unit):
+    engine = ResolutionEngine(ModelConfig())
+    return engine, engine.build_attempt_prompt(
+        unit, ResolveContextBuilder().build(unit),
+        failures=[VerificationFailure(
+            validator="needs_human", severity="error", message="gave up",
+            detail={})],
+        prev_candidate=_prev(unit), pending_recovery=True)
+
+
+def _recovery_side_bodies(prompt):
+    """The two side bodies as the recovery prompt renders them (the
+    resolve data block's exact-text headers)."""
+    head = "CURRENT_UPSTREAM_SIDE body (exact, including leading spaces):\n"
+    mid = "REPLAYED_COMMIT_SIDE body (exact, including leading spaces):\n"
+    a = prompt.index(head) + len(head)
+    b = prompt.index(mid)
+    return prompt[a:b], prompt[b + len(mid):]
+
+
+def test_the_recovery_prompt_shows_the_sides_in_full_under_no_factored_tag():
+    """The recovery retry asks for the complete merged text too, and its
+    tag carries no `#f` — but it is built from the same parts function as
+    the fresh resolve, so the armed stash showed it the factored sides:
+    an answer echoing an `@An (...)` line rode `resolved_text` verbatim
+    into validation and the splice. It renders the sides in full, as the
+    repair twin does."""
+    _engine, (prompt, pv, _trims) = _recovery(_factored_unit())
+    cur_body, _rep_body = _recovery_side_bodies(prompt)
+    assert "@A" not in cur_body and "shared_0_0 = 0" in cur_body
+    assert "#f" not in pv and "recovery" in pv
+
+
 def test_a_repair_without_reference_lines_is_a_candidate():
     """The pin: the natural repair over a factored unit — the corrected
     full text — is accepted by the parse seat."""
