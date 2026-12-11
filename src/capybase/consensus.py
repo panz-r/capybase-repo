@@ -253,8 +253,6 @@ def cluster(
 def select(
     candidates: list[CandidateResolution],
     language: str | None = None,
-    *,
-    min_agreement: float = 0.0,
 ) -> ConsensusReport:
     """Pick the consensus winner by majority vote.
 
@@ -269,10 +267,6 @@ def select(
        resolution that doesn't invent extra code; formatting, comments,
        and blank lines the normalizer strips never decide a tie), then
        shortest raw ``resolved_text`` as the last resort.
-
-    ``min_agreement`` does NOT change the winner — it only affects whether
-    ``has_majority`` reports confidence; callers use the agreement score in
-    risk policy.
     """
     n = len(candidates)
     if n == 0:
