@@ -486,6 +486,17 @@ def test_homing_evidence_finds_the_move():
     assert hev["stray_private"] == []
 
 
+def test_top_level_definition_names_walk_the_one_splitter_grid():
+    """The definition scan feeds the homing evidence, which walks the
+    split("\\n") grid (the one-splitter law): splitlines() also breaks at
+    form feed and friends, so a separator inside a string literal minted a
+    phantom module-level definition into the evidence."""
+    from capybase.resolution_engine import _top_level_definition_names
+    # the \x0c inside the string literal is a boundary for splitlines only
+    assert _top_level_definition_names('x = "a\x0cdef ghost():\n"',
+                                       "python") == []
+
+
 def test_homing_fast_path_drops_without_a_model_call(repo: Path):
     """The decisive shape settles deterministically: accept_deletion, zero
     model requests, the spliced empty deletion still validated."""

@@ -2607,7 +2607,11 @@ def _top_level_definition_names(text: str, language: str) -> list[dict]:
     if not heads:
         return []
     out: list[dict] = []
-    for ln in text.splitlines():
+    # ONE splitter: the homing evidence walks this scan's names against the
+    # split("\n") grid (parse_marker_blocks' law) — splitlines() also breaks
+    # at form feed and friends, so a separator inside a string literal minted
+    # a phantom module-level definition into the evidence.
+    for ln in text.split("\n"):
         if ln[:1].isspace():
             continue  # indented ⇒ nested, never a module-level binding
         for head in heads:
