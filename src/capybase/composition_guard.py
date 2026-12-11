@@ -436,7 +436,7 @@ def intent_contradiction_consult(orch, path, accepted, buffer):
     (no new merge machinery — the construction and the floor already
     exist); decline/NONE/not-ready keeps today's buffer. Latched once
     per path; journaled both ways; never raises into the write."""
-    model_id = str(getattr(orch.config.model, "model", "") or "")
+    model_id = str(orch.config.model.model)
     facts = intent_contradiction_due(accepted, buffer,
                                      (getattr(orch, "_step_file_era",
                                               None) or {}).get(path),
@@ -650,7 +650,7 @@ def add_add_consult(orch, path, accepted, buffer):
     # llm_whole_file_region merge, a decorated stamp could all be
     # replaced by the take), exactly the class RR58-43 closed at the
     # two sibling seats.
-    _model_id = str(getattr(orch.config.model, "model", "") or "")
+    _model_id = str(orch.config.model.model)
     if any(_model_made(c, _model_id) for _u, c in (accepted or [])):
         return None
     tried = getattr(orch, "_add_add_consult_tried", None)

@@ -6875,9 +6875,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
             from capybase.policies import PlannerPolicy
             cand_ref = EntityRef(
                 "candidate", f"{self.session_id}:step{self.step}")
-            provider = getattr(
-                getattr(self.config, "model", None),
-                "model", "") or ""
+            provider = self.config.model.model
             fab = adapt_replay_plan(
                 plan, stopped_oid=stopped, candidate_ref=cand_ref,
                 upstream_verdicts=report.verdicts,
@@ -6916,9 +6914,7 @@ class Orchestrator(_JuryPipelineMixin, _TestExecutionMixin,
                 ExperienceStore,
                 RepairExperience,
             )
-            provider = getattr(
-                getattr(self.config, "model", None),
-                "model", "") or ""
+            provider = self.config.model.model
             store = ExperienceStore(
                 self.journal.paths.root / "experience.jsonl")
             for plan, stopped, _spans in plans:
@@ -19749,8 +19745,7 @@ attach_brief_advisory(
             candidate_id=(getattr(_old_cand, "candidate_id", unit.unit_id)
                           or unit.unit_id) + ":wfregion",
             unit_id=unit.unit_id,
-            model_name=(getattr(self.config.model, "model", "micro")
-                        or "micro"),
+            model_name=self.config.model.model,
             prompt_version="whole_file_region_round",
             provenance="llm_whole_file_region",
             resolved_text=new_buffer,
@@ -19971,7 +19966,7 @@ attach_brief_advisory(prompt, _brief, _window)
         wf_cand = _CR(
             candidate_id=(getattr(_old_cand, "candidate_id", unit.unit_id) or unit.unit_id) + ":micropatch",
             unit_id=unit.unit_id,
-            model_name=getattr(self.config.model, "model", "micro") or "micro",
+            model_name=self.config.model.model,
             resolved_text=new_buffer,
             prompt_version="micro_patch_repair",
             provenance="micro_patch_repair",
@@ -26378,7 +26373,7 @@ attach_brief_advisory(prompt, _brief, _window)
         _fb = composition_fallback(
             buffer, accepted,
             (getattr(self, "_step_file_era", None) or {}).get(path),
-            model_id=str(getattr(self.config.model, "model", "") or ""))
+            model_id=str(self.config.model.model))
         if _fb is not None:
             _fb_buf, _fb_ev, _fb_payload = _fb
             if _fb_buf is not None:
@@ -26855,7 +26850,7 @@ attach_brief_advisory(prompt, _brief, _window)
         text (the same synthetic whole_file shape the true-side portfolio
         stages), or None when the floor doesn't apply.
         """
-        if not getattr(self.config.future, "enable_wholesale_winner_floor", False):
+        if not self.config.future.enable_wholesale_winner_floor:
             return None
         if not units:
             return None

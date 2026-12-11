@@ -308,7 +308,7 @@ class BraceDepthValidator:
         language = unit.language
         candidate = ctx.candidate
         if (language not in DUPLICATE_CHECK_LANGUAGES
-                or not getattr(ctx.config, "require_syntax_if_supported", False)
+                or not ctx.config.require_syntax_if_supported
                 or provenance_mechanism(
                     getattr(candidate, "provenance", "")) != "llm"):
             return VerificationCheckResult(name=self.name, passed=True)
@@ -1635,7 +1635,7 @@ class VerifierModelValidator:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
-                severity=getattr(cfg, "verifier_severity", "warning"),
+                severity=cfg.verifier_severity,
                 message="verifier model disabled",
                 features={"verifier_checked": False},
             )
@@ -1651,7 +1651,7 @@ class VerifierModelValidator:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
-                severity=getattr(cfg, "verifier_severity", "warning"),
+                severity=cfg.verifier_severity,
                 message="deterministic candidate: intent-judging skipped",
                 features={"verifier_checked": False},
             )
@@ -1674,7 +1674,7 @@ class VerifierModelValidator:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
-                severity=getattr(cfg, "verifier_severity", "warning"),
+                severity=cfg.verifier_severity,
                 message="verifier model call failed; skipped",
                 features={"verifier_checked": False},
             )
@@ -1683,7 +1683,7 @@ class VerifierModelValidator:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
-                severity=getattr(cfg, "verifier_severity", "warning"),
+                severity=cfg.verifier_severity,
                 message="verifier model returned unparseable verdict; skipped",
                 features={"verifier_checked": False},
             )
@@ -1710,7 +1710,7 @@ class VerifierModelValidator:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
-                severity=getattr(cfg, "verifier_severity", "warning"),
+                severity=cfg.verifier_severity,
                 message="verifier model returned unparseable verdict; skipped",
                 features={"verifier_checked": False},
             )
@@ -1814,7 +1814,7 @@ class VerifierModelValidator:
         return VerificationCheckResult(
             name=self.name,
             passed=preserves_both,
-            severity=getattr(cfg, "verifier_severity", "warning"),
+            severity=cfg.verifier_severity,
             message=(
                 "resolution preserves both sides' intent"
                 if preserves_both
@@ -2257,13 +2257,13 @@ class CodeSmellValidator:
             return VerificationCheckResult(
                 name=self.name,
                 passed=True,
-                severity=getattr(cfg, "code_smell_severity", "warning"),
+                severity=cfg.code_smell_severity,
                 message="code smell checks disabled",
                 features={"smell_checked": False},
             )
 
         findings = _detect_code_smells(ctx.candidate.resolved_text, ctx.unit.language)
-        severity = getattr(cfg, "code_smell_severity", "warning")
+        severity = cfg.code_smell_severity
         features: dict[str, float | int | str | bool] = {"smell_checked": True}
         for f in findings:
             features[f"smell_{f.name}"] = True
@@ -11057,9 +11057,7 @@ class VerificationEngine:
                         # first full build of this content (the ordering
                         # optimization survives the timeout removal — it
                         # saves a build, not a cap).
-                        if (
-                                getattr(self.config, "enable_syntax_preflight",
-                                        False)
+                        if (self.config.enable_syntax_preflight
                                 and not target_tmpl):
                             _pf_ok, _pf_msg = _syntax_only_fallback(
                                 "preflight")

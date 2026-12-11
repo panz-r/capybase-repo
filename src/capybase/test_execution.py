@@ -462,7 +462,7 @@ class TestExecutionMixin:
             # misconfiguration that must escalate (return False) so the rebase
             # doesn't continue past a gate the user demanded. When required=False
             # (the permissive case), no command means no gate configured → pass.
-            if getattr(self.config.tests, "required", False):
+            if self.config.tests.required:
                 self.journal.emit(
                     "tests_required_but_no_command",
                     {"label": label},
@@ -690,8 +690,7 @@ class TestExecutionMixin:
                     "compiler_indictment_content_independent",
                     {"label": label, "command": cmd,
                      "attributed_merge_errors": _attributed,
-                     "tests_required": bool(getattr(
-                         self.config.tests, "required", False))},
+                     "tests_required": bool(self.config.tests.required)},
                     step_index=self.step,
                 )
                 self.out(
@@ -717,8 +716,7 @@ class TestExecutionMixin:
                     "compiler_authority_override",
                     {"label": label, "command": cmd,
                      "attributed_merge_errors": _attributed,
-                     "tests_required": bool(getattr(
-                         self.config.tests, "required", False))},
+                     "tests_required": bool(self.config.tests.required)},
                     step_index=self.step,
                 )
                 self.out(
@@ -892,8 +890,7 @@ class TestExecutionMixin:
                     {"label": label,
                      "new_diagnostics": new_only[:5],
                      "acceptance_limit": acceptance_limit(causal_conclusion),
-                     "tests_required": bool(getattr(
-                         self.config.tests, "required", False))},
+                     "tests_required": bool(self.config.tests.required)},
                     step_index=self.step)
             if (causal_decides and not run.passed and delta is not None
                     and causal_conclusion is ValidationConclusion.NO_NEW_REGRESSION):
