@@ -13140,6 +13140,9 @@ def temp_worktree_file(repo_root: str, path: str, text: str) -> Iterator[Path]:
     was copy-pasted at 4+ sites (cargo manifest, clippy after+baseline, C build);
     this context manager centralizes it so the restore is never skipped on an
     exception (a missed restore would leave a corrupt file for the next case).
+    One seat stays inline: the C build's branch predates the helper and is
+    too wide to re-indent into a ``with``, so it carries the same
+    symlink/restore legs by hand (see its own comment).
 
     If the file did not exist before, it is removed on exit (we created it).
     Yields the ``Path`` of the written file.
