@@ -238,6 +238,25 @@ def test_f1_noprogress_rescue_stamps_the_landed_sides_verdict():
     assert recorded and recorded[0][1]["validation"] is outcome.validation
 
 
+def test_f1_noprogress_rescue_accept_stamps_retry_count():
+    """The accept stamps the retry count like every other accept seat.
+    The rescue fires from the no-progress guard — an outcome that took
+    failed rounds to reach — so the count cannot legitimately read as
+    the unstamped default: the feature vector and the memory record
+    both reported "accepted in 0 retries" for it."""
+    journal = _RecJournal()
+    calls = {"verify": 0}
+    recorded = []
+    orch = _rescue_orch(journal, calls, recorded)
+    outcome = Orchestrator._resolve_unit_core_inner(
+        orch, _rust_unit(),
+        seed_failures=[NS(validator="rustc", severity="error",
+                          message="seed: error")],
+        wall_deadline=None, max_retries=2)
+    assert outcome.mechanism == "f1_noprogress_rescue"
+    assert outcome.retry_count >= 1
+
+
 # ----------------------------------------- the candidate_accepted event census
 # Every accept seat in the loop marks the journal with
 # ``candidate_accepted``; the funnel scripts count accepts through it. Each

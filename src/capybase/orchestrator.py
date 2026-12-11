@@ -25374,6 +25374,13 @@ attach_brief_advisory(prompt, _brief, _window)
                                 outcome.validation = _np_val
                                 outcome.escalated = False
                                 outcome.mechanism = "f1_noprogress_rescue"
+                                # every accept seat stamps the count: the
+                                # feature vector and the memory record read
+                                # it, and an unstamped accept reports
+                                # "accepted in 0 retries" for an outcome
+                                # the no-progress guard produced (which
+                                # needs at least two recorded failures)
+                                outcome.retry_count = retry_count
                                 # RF-959: the ACCEPT record on the returned
                                 # outcome (the rescue's own journal event was
                                 # the only trace)
