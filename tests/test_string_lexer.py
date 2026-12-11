@@ -664,6 +664,52 @@ def test_rr21_26_nested_string_braces_do_not_end_interpolation():
     assert "}" not in plain
 
 
+def test_plain_braced_string_and_cpp_raw_body_do_not_ride_verbatim():
+    """(fails pre-fix): the interpolation entry asked "is this a ``{``
+    inside a double-quoted string" — never "is this an f-string". A
+    plain string's ``{`` opened an interpolation in EVERY language, so
+    the string rode the mask verbatim from the brace on: the family
+    gate's code mask then counted a string mention as a code use, and
+    the applier rewrote the stale shape inside string content. The
+    empty-delimiter C++ raw string ``R"({...})"`` rode too — the guard
+    spelled ``cpp_raw_delim == ""``, TRUE for the empty delimiter, the
+    one case ``in_cpp_raw`` exists for. The entry now requires the
+    opener's f-string prefix (the word-boundary law _match_string_prefix
+    uses) and refuses raw strings; every real f-string keeps riding."""
+    from capybase.adapters.string_lexer import blank_strings_and_comments
+    # the plain string blanks WHOLE (the old control used `}`, which can
+    # never enter the branch — with `{` the tail rode verbatim)
+    content = "plain string { here"
+    plain = blank_strings_and_comments(
+        f'y = "{content}"\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{" not in plain
+    # delimiters included in the blanking (the blanker's own law)
+    assert plain == f'y = {"_" * (len(content) + 2)}\n'
+    # a real f-string keeps riding (the interpolation is live code)
+    real = blank_strings_and_comments(
+        'msg = f"configure {max_retries}"\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{max_retries}" in real
+    # the empty-delimiter C++ raw string: its whole body is string
+    # content (a JSON body inside R"(...)" is not code)
+    from capybase.families import _code_mask
+    mask = _code_mask('d = R"({"sym": 1})"', "cpp")
+    assert mask is not None
+    assert "{" not in mask and "}" not in mask and "sym" not in mask
+    assert mask.startswith("d = R")
+    # the triple-quote entry had the same missing prefix test: a braced
+    # plain triple string blanks whole, a triple f-string rides
+    tri = blank_strings_and_comments(
+        'doc = """plain {here}"""\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{" not in tri and "}" not in tri
+    tri_f = blank_strings_and_comments(
+        'doc = f"""keep {this} code"""\n', lang="python",
+        preserve_fstring_interpolation=True)
+    assert "{this}" in tri_f
+
+
 def test_rr23_25_cpp_raw_and_spanning_backslash_newlines_mask_true():
     """RR23-25 (fails pre-fix): both backslash branches keyed raw-ness
     on hash_count alone — a C++ raw string R"(...)" carries hash_count

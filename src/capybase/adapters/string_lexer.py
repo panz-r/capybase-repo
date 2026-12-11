@@ -118,6 +118,11 @@ def comment_style_table(lang: str | None) -> tuple[bool, bool, bool]:
 #: quote rule differs from a bare ``"``. Used to recover Rust raw strings.
 _RAW_PREFIX_RUNES = frozenset("rRbB")
 
+#: String-prefix runes that can carry an f-string prefix (``f`` alone or the
+#: raw combos ``fr``/``rf``, any case). Python-only — no other language here
+#: prefixes a string literal with ``f``.
+_FSTRING_PREFIX_RUNES = frozenset("fFrR")
+
 #: Hex-digit characters — used to detect C++14 digit separators (``1'000``).
 _HEXDIGITS = frozenset("0123456789abcdefABCDEF")
 
@@ -164,6 +169,27 @@ def _match_string_prefix(src: str, quote_idx: int) -> int:
         return 0
     # Unrecognized rune combination — treat as plain (no special closer).
     return 0
+
+
+def _match_fstring_prefix(src: str, quote_idx: int) -> bool:
+    """Detect a Python f-string prefix ending at ``src[quote_idx]``.
+
+    The word-boundary law ``_match_string_prefix`` uses: the rune run
+    before the quote must be an f-bearing prefix (``f``/``F``, raw combos
+    included) preceded by a non-identifier character (or start of input) —
+    else the ``f`` is the tail of an identifier and the quote opens a
+    plain string.
+    """
+    j = quote_idx - 1
+    runes: list[str] = []
+    while j >= 0 and src[j] in _FSTRING_PREFIX_RUNES:
+        runes.append(src[j])
+        j -= 1
+    if not runes:
+        return False
+    if j >= 0 and (src[j].isalnum() or src[j] == "_"):
+        return False
+    return "".join(reversed(runes)).lower() in ("f", "fr", "rf")
 
 
 def _match_cpp_raw_prefix(src: str, quote_idx: int, n: int) -> str | None:
@@ -238,6 +264,11 @@ class _LexState:
     Rust raw string (``r#"..."#``). When ``in_cpp_raw`` is True we're inside a
     C++ raw string (whose delimiter may be empty — ``R"(...)"`` — so a separate
     flag is needed rather than testing ``cpp_raw_delim`` for truthiness).
+    ``in_fstring`` is True when the current string's opener carried an
+    f-string prefix (``f``/``F``, raw combos included): the interpolation
+    entries require it — a plain string's ``{`` is string content, not
+    interpolation — and, like ``in_cpp_raw``, it is a flag because the
+    opener branch only marks prefixes.
     """
     in_str: str | None = None
     # R30-F1: the 0-based line where the CURRENT string opened (the
@@ -246,6 +277,7 @@ class _LexState:
     hash_count: int = 0
     in_cpp_raw: bool = False
     cpp_raw_delim: str = ""
+    in_fstring: bool = False
     in_line_comment: bool = False
     in_block_comment: bool = False
     # Python f-string: when non-None, we're inside the ``{...}`` interpolation of
@@ -528,6 +560,7 @@ def _blank_strings_and_comments_scan(
                 # f-string interpolation entry inside a triple-quote string.
                 if (
                     preserve_fstring_interpolation
+                    and st.in_fstring
                     and ch == "{"
                     and st.in_fstring_interp is None
                 ):
@@ -544,8 +577,9 @@ def _blank_strings_and_comments_scan(
             if (
                 st.in_str == '"'
                 and preserve_fstring_interpolation
+                and st.in_fstring
                 and ch == "{"
-                and st.cpp_raw_delim == ""
+                and not st.in_cpp_raw
                 and st.hash_count == 0
                 and st.in_fstring_interp is None
             ):
@@ -585,6 +619,7 @@ def _blank_strings_and_comments_scan(
             # Python triple-quote opener?
             if src[i : i + 3] == '"""':
                 st.in_str = "triple_d"
+                st.in_fstring = _match_fstring_prefix(src, i)
                 out.append(string_char if blank_strings else ch)
                 out.append(string_char if blank_strings else ch)
                 out.append(string_char if blank_strings else ch)
@@ -596,6 +631,7 @@ def _blank_strings_and_comments_scan(
                 st.in_str = '"'
                 st.in_cpp_raw = True
                 st.cpp_raw_delim = cpp_delim
+                st.in_fstring = False
                 out.append(string_char if blank_strings else ch)
                 i += 1
                 continue
@@ -603,8 +639,10 @@ def _blank_strings_and_comments_scan(
             prefix = _match_string_prefix(src, i)
             st.in_str = '"'
             st.hash_count = prefix
+            st.in_fstring = _match_fstring_prefix(src, i)
             # f-string interpolation entry on the NEXT ``{`` is handled in the
-            # in_str branch above (we only mark the prefix here).
+            # in_str branch above (we mark the raw prefix and the f-string
+            # prefix here).
             out.append(string_char if blank_strings else ch)
             i += 1
             continue
@@ -612,6 +650,7 @@ def _blank_strings_and_comments_scan(
             # Triple single-quote (Python)?
             if src[i : i + 3] == "'''":
                 st.in_str = "triple_s"
+                st.in_fstring = _match_fstring_prefix(src, i)
                 out.append(string_char if blank_strings else ch)
                 out.append(string_char if blank_strings else ch)
                 out.append(string_char if blank_strings else ch)
